@@ -32,6 +32,11 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     /// <summary>The point-read window's backing store: real pages, real words, real models.</summary>
     public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, _vision);
 
+    public IReadOnlyList<OutboundLogRow> OutboundRecords(int count) =>
+        _rt.Audit.Recent(Math.Max(1, count))
+            .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons))
+            .ToList();
+
     // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
 
     private SandboxStore? Store => _rt.Sandbox as SandboxStore;

@@ -74,7 +74,7 @@
         </Button>
       </StackPanel>
 
-      <Button Grid.Column="4" Classes="chip" Content="{DynamicResource Reader.OpenFile}"
+      <Button Grid.Column="4" Name="ReaderOpenFile" Classes="chip" Content="{DynamicResource Reader.OpenFile}"
               Click="OnOpenFileClicked" Margin="10,0,0,0" VerticalAlignment="Center" />
 
       <Button Grid.Column="6" Classes="roundClose" Width="30" Height="30" Margin="12,0,0,0"

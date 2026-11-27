@@ -95,7 +95,15 @@ internal static class SelfCheck
                             && editFailure is null && briefAfter is { Text: "edited by the user", EditedByUser: true };
             Console.WriteLine($"sandbox  : activity {activityOk}, edit {editFailure is null && briefAfter.EditedByUser}");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk;
+            // the privacy section: the real outbound audit, read through the source
+            runtime.Audit.Record(new OutboundRecord(DateTimeOffset.Now, "stub://check", "hash", 12, true, "refused-no-consent",
+                ["student_id: ******32"]));
+            var records = source.OutboundRecords(10);
+            var privacyOk = records.Any(r => r.Decision == "refused-no-consent" && r.Provider == "stub://check"
+                                             && r.Reasons.Contains("student_id: ******32"));
+            Console.WriteLine($"privacy  : outbound records {records.Count}, ok {privacyOk}");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

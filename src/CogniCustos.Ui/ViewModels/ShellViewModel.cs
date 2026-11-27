@@ -34,7 +34,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     public ShellViewModel(IShellDataSource? source = null)
     {
         _source = source ?? new DemoShellDataSource();
-        Settings = new SettingsViewModel();
+        Settings = new SettingsViewModel(includeDeveloperPreview: _source.IsSample);
+        Settings.Privacy.Attach(() => _source.OutboundRecords(PrivacyViewModel.Shown));
         WireModelSection();
         Today = new TodayViewModel();
         Calendar = new CalendarViewModel();

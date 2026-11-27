@@ -446,16 +446,16 @@ internal static class Program
         {
             vm.ToggleSettingsCommand.Execute(null);
             Pump();
-            vm.Settings.Selected = vm.Settings.Sections.First(section => section.Key == "Section.StudentNetwork");
+            vm.Settings.Selected = vm.Settings.Sections.First(section => section.Key == "Section.EmailRetrieval");
             Pump();
-            Check(vm.Settings.SelectedTitle == Localizer.Get("Section.StudentNetwork"),
+            Check(vm.Settings.SelectedTitle == Localizer.Get("Section.EmailRetrieval"),
                 "precondition: selection not applied");
 
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
-            Check(vm.Settings.Selected?.Key == "Section.StudentNetwork", "selection was reset by the language switch");
-            Check(vm.Settings.SelectedTitle == Localizer.Get("Section.StudentNetwork"), "selection title went stale");
-            Check(vm.Settings.SelectedTitle == "学生网络配置", $"unexpected title: {vm.Settings.SelectedTitle}");
+            Check(vm.Settings.Selected?.Key == "Section.EmailRetrieval", "selection was reset by the language switch");
+            Check(vm.Settings.SelectedTitle == Localizer.Get("Section.EmailRetrieval"), "selection title went stale");
+            Check(vm.Settings.SelectedTitle == "邮件抓取配置", $"unexpected title: {vm.Settings.SelectedTitle}");
         });
 
         // ---- regression C: user rows ----
@@ -679,10 +679,194 @@ internal static class Program
             Check(!vm.Settings.ShowPlaceholder, "the placeholder still shows over the form");
             Check(!vm.Settings.ShowPreviewGallery, "the appearance gallery shows on the model section");
 
-            vm.Settings.Selected = vm.Settings.Sections.First(section => section.Key == "Section.General");
+            vm.Settings.Selected = vm.Settings.Sections.First(section => section.Key == "Section.Privacy");
             Pump();
-            Check(!vm.Settings.ShowModelConfiguration, "the model form leaked into General");
-            Check(vm.Settings.ShowPlaceholder, "General lost its placeholder");
+            Check(!vm.Settings.ShowModelConfiguration, "the model form leaked into the privacy section");
+            Check(vm.Settings.ShowPrivacy && !vm.Settings.ShowPlaceholder, "the privacy section does not show its content");
+        });
+
+        // ---- plan A1: no entry that does nothing when pressed ----
+        Test("settings_lists_only_sections_that_do_something", (vm, _) =>
+        {
+            var listed = vm.Settings.Sections.Select(section => section.Key).ToList();
+            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Privacy" }),
+                $"unexpected sections: {string.Join(", ", listed)}");
+            Check(vm.Settings.Selected?.Key == "Section.Model", "settings must open on a section with content");
+            foreach (var section in vm.Settings.Sections)
+            {
+                vm.Settings.Selected = section;
+                Pump();
+                Check(!vm.Settings.ShowPlaceholder, $"{section.Key} only shows the 'not implemented' placeholder");
+            }
+
+            // the real app (not the demo data) does not get the developer gallery: its buttons put made-up states on screen
+            var real = new ShellViewModel(new RecordingSource());
+            Check(real.Settings.Sections.All(section => section.Key != "Section.Appearance"), "the developer gallery is listed outside the demo");
+            Check(real.Settings.Selected?.Key == "Section.Model", "the real app's settings do not open on the model section");
+        });
+
+        Test("settings_gallery_has_no_buttons_for_removed_screens", (vm, w) =>
+        {
+            ShellScenarios.Apply(vm, "appearance");
+            Pump();
+            var buttons = w.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("preview")).ToList();
+            var states = buttons.Select(b => b.CommandParameter as string).ToList();
+            Check(!states.Contains("drawer") && !states.Contains("expanded"), "the gallery still opens the removed drawer");
+            Check(buttons.Count == 6, $"expected 6 gallery buttons, got {buttons.Count}");
+        });
+
+        Test("privacy_section_shows_the_outbound_record_in_words", (vm, w) =>
+        {
+            ShellScenarios.Apply(vm, "settings");
+            vm.Settings.Selected = vm.Settings.Sections.First(section => section.Key == "Section.Privacy");
+            Pump();
+            var records = vm.Settings.Privacy.Records;
+            Check(records.Count == 5 && vm.Settings.Privacy.HasRecords, $"expected the 5 demo records, got {records.Count}");
+            Check(records.Select(r => r.Row.At).SequenceEqual(records.Select(r => r.Row.At).OrderByDescending(t => t)),
+                "the record must be newest first");
+            var redacted = records.Single(r => r.Row.Decision == "sent-redacted");
+            Check(redacted.Decision == Localizer.Get("Privacy.Decision.sent-redacted") && redacted.WasSentAfterCheck && !redacted.WasRefused,
+                "a redacted send is not described as such");
+            Check(redacted.Where == "api.example-cloud.com" && redacted.Detail.Contains("******32"), "the record must show where it went and what was found");
+            Check(redacted.Detail.Contains(Localizer.Get("Privacy.Kind.student_id") + " ******32") && !redacted.Detail.Contains("student_id"),
+                $"the kind of finding must be in words, not the internal name: {redacted.Detail}");
+            var failed = records.Single(r => r.Row.Decision == "send-failed");
+            Check(failed.Detail == string.Format(Localizer.Get("Privacy.Log.Failed"), string.Format(Localizer.Get("Privacy.Log.Clean"), 291),
+                    Localizer.Get("Privacy.Attempt.sent"), "connection refused"),
+                $"a failed send must say what was attempted and the error, not list them as findings: {failed.Detail}");
+            Check(Localizer.Get("Privacy.Log.Sep") == "; ", "the English separator lost its space");
+            var several = new OutboundLogItem(new OutboundLogRow(DateTime.Now, "refused-by-user", "stub://check", 10,
+                ["student_id: ******32", "email: ***du", "a reason in another form"]));
+            Check(several.Detail == string.Format(Localizer.Get("Privacy.Log.Found"), 10, "Student ID ******32; Email ***du; a reason in another form"),
+                $"several findings are not listed in words: {several.Detail}");
+            Check(records.Single(r => r.Row.Decision == "refused-by-user").WasRefused, "a refusal is not marked as such");
+            Check(records.Single(r => r.Row.Decision == "send-failed").Failed, "a failed send is not marked as such");
+            Check(records.Single(r => r.Row.Decision == "sent").Detail == string.Format(Localizer.Get("Privacy.Log.Clean"), 538),
+                "a clean send must say nothing was found");
+            Check(new OutboundLogItem(new OutboundLogRow(DateTime.Now, "something-new", "x", 1, [])).Decision == "something-new",
+                "an unknown decision must show as it is");
+
+            var section = w.GetVisualDescendants().OfType<ScrollViewer>().First(v => v.Name == "PrivacySection");
+            Check(section.IsEffectivelyVisible, "the privacy section is not on screen");
+            var chips = section.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("decisionChip")).ToList();
+            Check(chips.Count == 5 && chips.Count(c => c.Classes.Contains("refused")) == 2, "the decisions are not shown as chips");
+            var hosts = section.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("logWhere")).ToList();
+            var lefts = hosts.Select(t => t.TranslatePoint(new Point(0, 0), section)?.X ?? -1).ToList();
+            Check(hosts.Count == 5 && lefts.Max() - lefts.Min() < 0.5, $"the host column does not line up: {string.Join(", ", lefts)}");
+
+            var empty = new ShellViewModel(new RecordingSource());
+            empty.Settings.Selected = empty.Settings.Sections.First(s => s.Key == "Section.Privacy");
+            Check(empty.Settings.Privacy.IsEmpty, "a source without records must show the empty line");
+        });
+
+        Test("privacy_records_follow_the_language_switch", (vm, _) =>
+        {
+            ShellScenarios.Apply(vm, "settings");
+            vm.Settings.Selected = vm.Settings.Sections.First(section => section.Key == "Section.Privacy");
+            Pump();
+            var before = vm.Settings.Privacy.Records.Single(r => r.Row.Decision == "sent-redacted").Decision;
+            vm.ToggleLanguageCommand.Execute(null);
+            Pump();
+            var after = vm.Settings.Privacy.Records.Single(r => r.Row.Decision == "sent-redacted");
+            Check(after.Decision == Localizer.Get("Privacy.Decision.sent-redacted") && after.Decision != before,
+                $"the record stayed in the old language: {after.Decision}");
+            Check(after.Detail.Contains(Localizer.Get("Privacy.Kind.student_id")) && after.Detail.Contains("******32"),
+                $"the finding stayed in the old language: {after.Detail}");
+        });
+
+        // ---- plan A1: every button on every screen does something ----
+        Test("every_visible_button_does_something", (vm, w) =>
+        {
+            // Buttons wired in code-behind (file pickers, export) are named in the XAML; every other one needs a command.
+            var views = Path.GetDirectoryName(FindSourceFile("src/CogniCustos.Ui/Views/ShellView.axaml"))!;
+            var files = Directory.GetFiles(views, "*.axaml").Append(FindSourceFile("src/CogniCustos.Ui/ShellWindow.axaml"));
+            var clickNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var file in files)
+            {
+                foreach (var element in XDocument.Load(file).Descendants().Where(e => e.Attribute("Click") is not null))
+                {
+                    var name = element.Attribute("Name")?.Value ?? element.Attribute(XName.Get("Name", XamlNs))?.Value;
+                    Check(name is not null, $"{Path.GetFileName(file)}: a button with a Click handler has no Name, so this test cannot recognise it");
+                    clickNames.Add(name!);
+                }
+            }
+
+            var steps = new (string State, Action Apply)[]
+            {
+                ("home", () => ShellScenarios.Apply(vm, "home")),
+                ("assistant", () => ShellScenarios.Apply(vm, "assistant")),
+                ("today-list", () => ShellScenarios.Apply(vm, "today-list")),
+                ("language-menu", () => ShellScenarios.Apply(vm, "language-menu")),
+                ("help", () => ShellScenarios.Apply(vm, "help")),
+                ("calendar", () => ShellScenarios.Apply(vm, "calendar")),
+                ("calendar-add", () => { ShellScenarios.Apply(vm, "calendar"); vm.Calendar.OpenForAdd(DateTime.Today); }),
+                ("calendar-assistant", () => ShellScenarios.Apply(vm, "calendar-assistant")),
+                ("inbox", () => ShellScenarios.Apply(vm, "inbox")),
+                ("study", () => ShellScenarios.Apply(vm, "study")),
+                ("review-open", () => ShellScenarios.Apply(vm, "review-open")),
+                ("review-cover-zh", () => ShellScenarios.Apply(vm, "review-cover-zh")),
+                ("sandbox", () => ShellScenarios.Apply(vm, "sandbox")),
+                ("sandbox-edit-zh", () => ShellScenarios.Apply(vm, "sandbox-edit-zh")),
+                ("appearance", () => ShellScenarios.Apply(vm, "appearance")),
+                ("settings-model", () => ShellScenarios.Apply(vm, "settings-model")),
+                ("advanced", () => ShellScenarios.Apply(vm, "advanced")),
+                ("settings-ollama", () => ShellScenarios.Apply(vm, "settings-ollama")),
+                ("settings-email", () => ShellScenarios.Apply(vm, "settings-email")),
+                ("settings-web", () => ShellScenarios.Apply(vm, "settings-web")),
+                ("settings-privacy-zh", () => ShellScenarios.Apply(vm, "settings-privacy-zh")),
+                ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
+                ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
+                ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
+                ("reader-ask", () => ShellScenarios.Apply(vm, "reader-ask")),
+                ("reader-review-zh", () => ShellScenarios.Apply(vm, "reader-review-zh")),
+                ("privacy-zh", () => ShellScenarios.Apply(vm, "privacy-zh")),
+            };
+
+            var looked = 0;
+            var dead = new List<string>();
+            foreach (var (state, apply) in steps)
+            {
+                apply();
+                Pump();
+                // an open popup (the language menu) has its own visual root
+                var roots = new List<Visual> { w };
+                roots.AddRange(w.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
+                    .Where(p => p.IsOpen && p.Child is not null).Select(p => (Visual)p.Child!));
+                foreach (var button in roots.SelectMany(r => r.GetVisualDescendants()).OfType<Button>().Distinct())
+                {
+                    if (!button.IsEffectivelyVisible || !button.IsEffectivelyEnabled) continue;
+                    if (button.TemplatedParent is not null) continue; // parts of a control's own template: scroll bars, pickers
+                    looked++;
+                    if (button.Command is not null || button.Flyout is not null) continue;
+                    // a check box acts through the value its IsChecked is bound to
+                    if (button is Avalonia.Controls.Primitives.ToggleButton toggle
+                        && Avalonia.Data.BindingOperations.GetBindingExpressionBase(toggle, Avalonia.Controls.Primitives.ToggleButton.IsCheckedProperty) is not null) continue;
+                    if (button.Name is { } name && clickNames.Contains(name)) continue;
+                    var label = button.Name ?? (button.Content as string) ?? (ToolTip.GetTip(button) as string) ?? string.Join(".", button.Classes);
+                    dead.Add($"{state}: {label}");
+                }
+            }
+
+            Console.WriteLine($"      looked at {looked} buttons on {steps.Length} screens; {clickNames.Count} are wired in code-behind");
+            Check(looked > 100, $"only {looked} buttons were looked at; the walk did not reach the screens");
+            Check(dead.Count == 0, "buttons that do nothing: " + string.Join(" | ", dead.Distinct()));
+        });
+
+        Test("help_panel_explains_the_app_instead_of_a_placeholder", (vm, w) =>
+        {
+            vm.ToggleHelpCommand.Execute(null);
+            Pump();
+            var panel = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "HelpPanel");
+            Check(panel.IsEffectivelyVisible, "the help panel did not open");
+            var texts = panel.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty).ToList();
+            Check(!texts.Contains(Localizer.Get("Help.Placeholder")), "the help panel still shows the placeholder");
+            foreach (var key in new[] { "Help.Today", "Help.Calendar", "Help.Study", "Help.Inbox", "Help.Sandbox", "Help.Privacy", "Help.Keys" })
+                Check(texts.Contains(Localizer.Get(key)), $"the help panel misses {key}");
+            var close = panel.GetVisualDescendants().OfType<Button>().First();
+            Check(close.Bounds.Height >= 36, "the close button is under 36 high");
+            close.Command!.Execute(null);
+            Pump();
+            Check(!vm.HelpOpen, "the close button did not close the help panel");
         });
 
         Test("model_field_edits_by_double_click_and_commits", (vm, _) =>
@@ -2271,14 +2455,15 @@ internal static class Program
             Check(vm.Settings.Selected?.Key == "Section.Appearance", "the appearance section was not selected");
             Check(vm.Settings.ShowPreviewGallery, "the gallery did not replace the placeholder");
 
+            // the two drawer buttons were removed with the drawer (re-layout v2): they did nothing on screen
             var buttons = w.GetVisualDescendants().OfType<Button>()
                 .Where(b => b.Classes.Contains("preview")).ToList();
-            Check(buttons.Count >= 8, $"expected the gallery buttons, got {buttons.Count}");
+            Check(buttons.Count >= 6, $"expected the gallery buttons, got {buttons.Count}");
 
-            var drawerButton = buttons.First(b => (string?)b.CommandParameter == "drawer");
-            drawerButton.Command!.Execute(drawerButton.CommandParameter);
+            var helpButton = buttons.First(b => (string?)b.CommandParameter == "help");
+            helpButton.Command!.Execute(helpButton.CommandParameter);
             Pump();
-            Check(vm.MenuOpen, "a gallery button did not open its interface piece");
+            Check(vm.HelpOpen, "a gallery button did not open its interface piece");
             Check(!vm.SettingsOpen, "the gallery should leave the settings page");
         });
 

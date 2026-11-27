@@ -1622,6 +1622,8 @@ internal static class Program
             var answer = await lecture.AskAsync(
                 new DocQuestion("f.pdf", 1, "page text", "选中的这一句", "这是什么？"), null);
 
+            // pooled connections keep the database file open; without this the folder stays behind
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(cloudRoot, true); } catch { }
 
             Console.WriteLine($"      saved={saved} resolved={resolved.Id} answer='{Trim(answer)}'");

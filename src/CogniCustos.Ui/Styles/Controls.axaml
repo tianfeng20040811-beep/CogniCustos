@@ -902,6 +902,36 @@
     <Setter Property="Padding" Value="0,8" />
   </Style>
 
+  <!-- the decision on one outbound record: neutral, checked (redacted / with consent), refused, failed -->
+  <Style Selector="Border.decisionChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.decisionChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Border.decisionChip.checked">
+    <Setter Property="Background" Value="{DynamicResource TodayChip}" />
+  </Style>
+  <Style Selector="Border.decisionChip.refused">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+  </Style>
+  <Style Selector="Border.decisionChip.refused TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+  <!-- a failed send: outlined, so it reads apart from "sent"; Text2 keeps 12 px text above 4.5:1 -->
+  <Style Selector="Border.decisionChip.failed">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Text3}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="7,1" />
+  </Style>
+  <Style Selector="Border.decisionChip.failed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+
   <!-- the legend's colour squares -->
   <Style Selector="Border.swatch">
     <Setter Property="Width" Value="12" />

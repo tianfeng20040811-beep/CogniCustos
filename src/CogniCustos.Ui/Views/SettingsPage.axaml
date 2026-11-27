@@ -263,10 +263,6 @@
                         Command="{Binding PreviewCommand}" CommandParameter="today-list" />
                 <Button Classes="preview" Content="{DynamicResource Appearance.ReminderLong}"
                         Command="{Binding PreviewCommand}" CommandParameter="today-list-long" />
-                <Button Classes="preview" Content="{DynamicResource Appearance.MenuDrawer}"
-                        Command="{Binding PreviewCommand}" CommandParameter="drawer" />
-                <Button Classes="preview" Content="{DynamicResource Appearance.FutureDrawer}"
-                        Command="{Binding PreviewCommand}" CommandParameter="expanded" />
                 <Button Classes="preview" Content="{DynamicResource Appearance.Language}"
                         Command="{Binding PreviewCommand}" CommandParameter="language-menu" />
                 <Button Classes="preview" Content="{DynamicResource Appearance.Help}"
@@ -426,6 +422,53 @@
                              IsVisible="{Binding Settings.EmailRetrieval.HasAddStatus}" />
                 </StackPanel>
               </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- 隐私设置: how text is checked before it may go to a cloud model, and the outbound record -->
+          <ScrollViewer Grid.Row="2" Name="PrivacySection" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+                        IsVisible="{Binding Settings.ShowPrivacy}">
+            <StackPanel Spacing="12">
+              <TextBlock Text="{DynamicResource Privacy.Section.Header}" FontSize="16.5" FontWeight="SemiBold"
+                         Foreground="{StaticResource Ink}" />
+              <TextBlock Text="{DynamicResource Privacy.Section.How}" FontSize="13.5" LineHeight="20"
+                         Foreground="#FF45454F" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
+                <TextBlock Grid.Column="0" Text="{DynamicResource Privacy.Log.Title}" FontSize="16.5" FontWeight="SemiBold"
+                           Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Name="PrivacyRefresh" Classes="mini" Content="{DynamicResource Privacy.Log.Refresh}"
+                        Command="{Binding Settings.Privacy.RefreshCommand}" />
+              </Grid>
+              <TextBlock Text="{DynamicResource Privacy.Log.Note}" FontSize="12.5" Foreground="#FF6D7C79" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Privacy.Message}" IsVisible="{Binding Settings.Privacy.HasMessage}"
+                         FontSize="13" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+              <TextBlock Name="PrivacyEmpty" Text="{DynamicResource Privacy.Log.Empty}" IsVisible="{Binding Settings.Privacy.IsEmpty}"
+                         FontSize="13.5" Foreground="#FF6D7C79" TextWrapping="Wrap" />
+              <ItemsControl Name="PrivacyRecords" ItemsSource="{Binding Settings.Privacy.Records}" Grid.IsSharedSizeScope="True">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:OutboundLogItem">
+                    <Border BorderBrush="#FFD7E2DF" BorderThickness="0,0,0,1" Padding="0,8">
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="92" />
+                          <ColumnDefinition Width="Auto" SharedSizeGroup="PrivacyDecision" />
+                          <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="12.5" Foreground="#FF6D7C79" />
+                        <Border Grid.Column="1" Classes="decisionChip" Classes.refused="{Binding WasRefused}"
+                                Classes.checked="{Binding WasSentAfterCheck}" Classes.failed="{Binding Failed}"
+                                Margin="0,0,12,0" VerticalAlignment="Top" HorizontalAlignment="Left">
+                          <TextBlock Text="{Binding Decision}" />
+                        </Border>
+                        <StackPanel Grid.Column="2" Spacing="1">
+                          <TextBlock Classes="logWhere" Text="{Binding Where}" FontSize="13" Foreground="{StaticResource Ink}" />
+                          <TextBlock Text="{Binding Detail}" FontSize="12.5" Foreground="#FF6D7C79" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
             </StackPanel>
           </ScrollViewer>
 
@@ -617,9 +660,6 @@
     <!-- footer -->
     <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8"
                 HorizontalAlignment="Right" Margin="0,14,22,16">
-      <Button Classes="icon" Width="30" Height="30" ToolTip.Tip="{DynamicResource Help.Title}">
-        <TextBlock Classes="glyph" Text="{StaticResource GlyphHelp}" FontSize="18" />
-      </Button>
       <Button Classes="icon" Width="30" Height="30" Command="{Binding ToggleSettingsCommand}"
               ToolTip.Tip="{DynamicResource Tip.Back}">
         <TextBlock Classes="glyph" Text="&#xE7A7;" FontSize="18" />

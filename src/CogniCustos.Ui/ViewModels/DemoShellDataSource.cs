@@ -279,6 +279,23 @@ public sealed class DemoShellDataSource : IShellDataSource
             .Select((text, i) => new CardItem(text) { Ref = i.ToString(System.Globalization.CultureInfo.InvariantCulture) })
             .ToList());
 
+    public bool IsSample => true;
+
+    /// <summary>Made-up records, one of each kind, so the privacy section can be looked at.</summary>
+    public IReadOnlyList<OutboundLogRow> OutboundRecords(int count)
+    {
+        var now = DateTime.Now;
+        const string cloud = "https://api.example-cloud.com/v1";
+        return new List<OutboundLogRow>
+        {
+            new(now.AddMinutes(-3), "sent-redacted", cloud, 412, ["student_id: ******32"]),
+            new(now.AddMinutes(-20), "sent", cloud, 538, []),
+            new(now.AddHours(-2), "refused-by-user", cloud, 377, ["email: **********du"]),
+            new(now.AddHours(-5), "send-failed", cloud, 291, ["attempted: sent", "error: connection refused"]),
+            new(now.AddDays(-1), "refused-no-consent", cloud, 650, ["student_id: ******32"]),
+        }.Take(Math.Max(0, count)).ToList();
+    }
+
     // ---------- the AI notes page: an in-memory sandbox ----------
 
     private string? _notes;

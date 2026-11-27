@@ -170,6 +170,15 @@ public interface IShellDataSource
     /// <summary>Remove the file from the list, together with its questions. Null on success.</summary>
     string? StudyForget(string path) => CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Unsupported");
 
+    /// <summary>
+    /// True for the built-in demo data. Developer-only screens (the interface gallery, which
+    /// puts made-up states on screen) are shown only then.
+    /// </summary>
+    bool IsSample => false;
+
+    /// <summary>The most recent outbound records (every request meant for a cloud model), any order.</summary>
+    IReadOnlyList<OutboundLogRow> OutboundRecords(int count) => [];
+
     // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
 
     /// <summary>The current text of each sandbox section (brief, notes, output, proposals).</summary>

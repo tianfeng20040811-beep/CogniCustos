@@ -60,7 +60,7 @@ public static class ShellScenarios
                 break;
             case "settings-deep":
                 vm.ToggleSettingsCommand.Execute(null);
-                vm.Settings.Selected = vm.Settings.Sections[5];
+                vm.Settings.Selected = vm.Settings.Sections[^1]; // the deepest listed section
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 break;
             case "settings-model":
@@ -166,6 +166,15 @@ public static class ShellScenarios
             case "chat":
                 vm.InputText = "帮我把 SDLC 复习排进下周";
                 vm.SubmitInputCommand.Execute(null);
+                break;
+            case "settings-privacy-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleSettingsCommand.Execute(null);
+                Select(vm, "Section.Privacy");
+                break;
+            case "help-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleHelpCommand.Execute(null);
                 break;
             case "sandbox":
                 vm.Navigate(NavPage.Sandbox);
