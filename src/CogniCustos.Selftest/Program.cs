@@ -2102,6 +2102,159 @@ internal static class Program
             return cloud.Users.Count == 0 && result.Flagged;
         });
 
+        // ---------- cloud down: the local model answers, and says so (plan F4, defect 11) ----------
+
+        await Check("fallback: the cloud fails, the local model answers with a note; the cloud rests 60 s", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = new FailingCloud();
+                var local = new LocalStub("LOCAL_ANSWER");
+                runtime.CloudModels.SetFactory((url, model, key) => cloud);
+                runtime.AddModel(local);
+                runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+
+                var clock = new DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.FromHours(8));
+                ((ModelRouter)runtime.Models).Clock = () => clock;
+
+                var first = await runtime.ChatAsync("解释一下 SDLC");
+                var attemptsAfterFirst = cloud.Attempts;
+                var second = await runtime.ChatAsync("再解释一下需求分析");
+                var attemptsAfterSecond = cloud.Attempts;
+                clock = clock.AddSeconds(61);
+                await runtime.ChatAsync("第三个问题");
+
+                Console.WriteLine($"      first='{Trim(first)}' attempts={attemptsAfterFirst}/{attemptsAfterSecond}/{cloud.Attempts}");
+                return first.EndsWith("LOCAL_ANSWER") && first.Contains("cloud:failing")
+                       && first.Contains(local.Id) && second.EndsWith("LOCAL_ANSWER")
+                       && attemptsAfterFirst == 1 && attemptsAfterSecond == 1 && cloud.Attempts == 2
+                       && local.Calls == 3
+                       && runtime.Models.Resolve(ModelRole.Reasoning) is FallbackModelProvider chain
+                       && chain.Primary is GuardedModelProvider && chain.Fallbacks.Single() == local
+                       && runtime.Audit.Recent(10).Count(r => r.Decision == "send-failed") == 2
+                       && runtime.Audit.Recent(10).All(r => r.Decision != "sent")
+                       && runtime.Audit.Recent(10).First().Reasons.Any(x => x == "attempted: sent");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("fallback: the user's 'don't send' is not overruled by the local model", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = new CapturingCloud();
+                var local = new LocalStub("LOCAL_ANSWER");
+                runtime.CloudModels.SetFactory((url, model, key) => cloud);
+                runtime.AddModel(local);
+                runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+                runtime.Outbound.Consent = new ScriptedConsent(OutboundChoice.Cancel);
+
+                var answer = await runtime.ChatAsync("我的学号是 98765432，帮我总结");
+                return cloud.Users.Count == 0 && local.Calls == 0 && !answer.Contains("LOCAL_ANSWER")
+                       && runtime.Audit.Recent(5).Any(r => r.Decision == "refused-by-user");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("fallback: the cloud model is registered in front of local ones, and removed alone", () =>
+        {
+            var router = new ModelRouter();
+            var local = new LocalStub("L");
+            router.Add(local);
+            var settings = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6] + ".json");
+            try
+            {
+                var service = new CloudModelService(router, settings, (url, model, key) => new CapturingCloud());
+                service.UseCloud("m", "http://127.0.0.1:9/v1", "k");
+                var withCloud = router.All.Select(p => p.Id).ToList();
+                service.UseCloud("m2", "http://127.0.0.1:9/v1", "k");   // registering again replaces only the cloud
+                var again = router.All.Count;
+                service.Unregister();
+                var after = router.All.ToList();
+
+                return Task.FromResult(withCloud.Count == 2 && withCloud[0] == "cloud:capturing" && withCloud[1] == local.Id
+                                       && again == 2 && after.Count == 1 && after[0] == local
+                                       && router.Resolve(ModelRole.Reasoning) == local);
+            }
+            finally
+            {
+                try { File.Delete(settings); } catch { }
+            }
+        });
+
+        await Check("fallback: when nothing answers, one message says what was tried", async () =>
+        {
+            var router = new ModelRouter();
+            router.Add(new FailingCloud());
+            router.Add(new LocalStub(null));
+            var chain = router.Resolve(ModelRole.Reasoning);
+            try
+            {
+                await chain.CompleteAsync("s", "u");
+                return false;
+            }
+            catch (InvalidOperationException ex)
+            {
+                Console.WriteLine($"      message='{Trim(ex.Message)}'");
+                return chain is FallbackModelProvider && ex.Message.Contains("actively refused") && ex.Message.Contains("local is down");
+            }
+        });
+
+        await Check("fallback: the reader's answer says the local model answered", async () =>
+        {
+            var router = new ModelRouter();
+            router.Add(new FailingCloud());
+            router.Add(new LocalStub("LOCAL_ANSWER"));
+            var answer = await new DocLecture(router).AskAsync(
+                new DocQuestion("f.pdf", 1, "page text", "选中的句子", "这是什么？", true), null);
+            return answer.EndsWith("LOCAL_ANSWER") && answer.Contains("cloud:failing") && answer.Contains("local:stub");
+        });
+
+        await Check("local model: the saved choice is registered at startup, the bundled one only when installed", () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(own, "state"));
+                var settingsPath = Path.Combine(own, "state", "settings.json");
+                SettingsStore.Save(settingsPath, new AppSettings() with { LocalModelSource = "ollama", OllamaModel = "qwen2.5:3b" });
+                var router = new ModelRouter();
+                var service = new LocalModelService(router, settingsPath, Path.Combine(own, "models"))
+                {
+                    OllamaFactory = (url, model) => new LocalStub("x", "ollama:" + model),
+                };
+                var registered = service.RegisterSaved();
+                var twice = service.RegisterSaved();
+
+                SettingsStore.Save(settingsPath, new AppSettings() with { LocalModelSource = "builtin" });
+                var builtinRouter = new ModelRouter();
+                var builtin = new LocalModelService(builtinRouter, settingsPath, Path.Combine(own, "models"))
+                {
+                    BuiltInFactory = (path, gpu) => new LocalStub("x", "builtin:test"),
+                };
+                var notInstalled = builtin.RegisterSaved();
+
+                return Task.FromResult(registered?.Id == "ollama:qwen2.5:3b" && twice is null && router.All.Count == 1
+                                       && notInstalled is null && builtinRouter.All.Count == 0);
+            }
+            finally
+            {
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
         // ---------- study record and review sheet (schema v9) ----------
 
         await Check("study log: opening twice is one document; last page and questions read back", () =>
@@ -2262,6 +2415,53 @@ internal static class Program
     }
 
     /// <summary>A cloud that never leaves the machine: lets the outbound gate be tested offline.</summary>
+    /// <summary>A cloud model that cannot be reached: every call fails the way a refused connection does.</summary>
+    private sealed class FailingCloud : ICloudModelProvider
+    {
+        public int Attempts { get; private set; }
+        public string Endpoint => "stub://failing";
+        public string Id => "cloud:failing";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Attempts++;
+            throw new HttpRequestException("No connection could be made because the target machine actively refused it.");
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => throw new HttpRequestException("actively refused");
+    }
+
+    /// <summary>A local model: answers with a fixed text, or fails when the text is null.</summary>
+    private sealed class LocalStub : IModelProvider
+    {
+        private readonly string? _reply;
+
+        public LocalStub(string? reply, string id = "local:stub")
+        {
+            _reply = reply;
+            Id = id;
+        }
+
+        public int Calls { get; private set; }
+        public string Id { get; }
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Calls++;
+            return _reply is null
+                ? throw new InvalidOperationException("local is down")
+                : Task.FromResult(_reply);
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => Task.FromResult(Array.Empty<float>());
+    }
+
     /// <summary>An outbound audit in memory, so a guard can be tested without a file.</summary>
     private sealed class MemoryAudit : IOutboundAudit
     {

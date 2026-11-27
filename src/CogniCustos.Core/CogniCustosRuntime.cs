@@ -494,13 +494,17 @@ public sealed class CogniCustosRuntime
         var maxSteps = MaxToolSteps;
         var transcript = new StringBuilder();
         var workingUser = userMessage;
+        string? note = null;
+        string Noted(string answer) => note is null ? answer : note + "\n\n" + answer;
 
         for (var step = 0; step < maxSteps; step++)
         {
             string raw;
             try
             {
-                raw = await provider.CompleteAsync(ChatSystemPrompt(), workingUser, ct).ConfigureAwait(false);
+                var reply = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(), workingUser, ct).ConfigureAwait(false);
+                raw = reply.Text;
+                if (reply.FellBack) note ??= ModelCalls.FallbackNote(reply);
             }
             catch (OutboundRefusedException refused)
             {
@@ -514,10 +518,10 @@ public sealed class CogniCustosRuntime
 
             var call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null);
             if (call is null)
-                return raw.Trim();
+                return Noted(raw.Trim());
 
             if (call.Kind == AgentProtocol.Kind.Answer)
-                return call.Text;
+                return Noted(call.Text);
 
             var result = await _registry.InvokeAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
             Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
@@ -526,7 +530,7 @@ public sealed class CogniCustosRuntime
             workingUser = userMessage + "\n\n--- 你已经调用的工具与结果 ---\n" + transcript + "\n请据此要么继续调用一个工具，要么给出最终回答。";
         }
 
-        return "已达到工具调用上限。已知信息：\n" + transcript;
+        return Noted("已达到工具调用上限。已知信息：\n" + transcript);
     }
 
     private async Task<string?> TryDirectCommandAsync(string message, CancellationToken ct)

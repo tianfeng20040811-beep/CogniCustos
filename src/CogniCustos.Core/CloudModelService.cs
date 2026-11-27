@@ -15,6 +15,7 @@ public sealed class CloudModelService
     private readonly string _settingsPath;
     private Func<string, string, string?, IModelProvider> _factory;
     private Func<IModelProvider, IModelProvider>? _guard;
+    private IModelProvider? _registered;
 
     public CloudModelService(ModelRouter router, string settingsPath,
         Func<string, string, string?, IModelProvider>? factory = null)
@@ -84,13 +85,17 @@ public sealed class CloudModelService
     /// Stop using the cloud model without forgetting the configuration (the user may be
     /// trying the local one for a while; the fields stay filled).
     /// </summary>
-    public void Unregister() => _router.ReplaceRole(ModelRole.Reasoning, null);
+    public void Unregister()
+    {
+        if (_registered is not null) _router.Remove(_registered);
+        _registered = null;
+    }
 
     public (bool Ok, string Message) ClearCloud()
     {
         Settings = Settings with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null };
         SettingsStore.Save(_settingsPath, Settings);
-        _router.ReplaceRole(ModelRole.Reasoning, null);
+        Unregister();
 
         return (true, "已清除主推理模型");
     }
@@ -103,11 +108,17 @@ public sealed class CloudModelService
     private static string HostOf(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
 
+    /// <summary>
+    /// Put the cloud model first. Only the provider this service registered before is replaced:
+    /// local models stay registered behind it, so the router can fall back to them when the cloud
+    /// cannot be reached (plan F4). This used to remove every reasoning model.
+    /// </summary>
     private void Register(string model, string baseUrl, string? apiKey)
     {
-        _router.ReplaceRole(ModelRole.Reasoning, null);
+        Unregister();
         var provider = _factory(baseUrl, model, apiKey);
-        _router.AddFirst(_guard is null ? provider : _guard(provider));
+        _registered = _guard is null ? provider : _guard(provider);
+        _router.AddFirst(_registered);
     }
 }
 

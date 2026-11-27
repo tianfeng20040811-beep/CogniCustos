@@ -43,6 +43,8 @@ public static class ModelStatus
         var standby = resolved is StandbyModelProvider;
         Console.WriteLine();
         Console.WriteLine($"resolve(reasoning) = {resolved.Id}   {(standby ? "→ NOTHING CAN ANSWER" : "→ questions will use this")}");
+        if (resolved is FallbackModelProvider chain)
+            Console.WriteLine($"when the cloud cannot be reached: {string.Join(" → ", chain.Fallbacks.Select(p => p.Id))} answers instead");
 
         if (standby)
         {

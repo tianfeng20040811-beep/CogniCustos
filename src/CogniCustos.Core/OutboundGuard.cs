@@ -98,8 +98,8 @@ public sealed class OutboundGuard
 
         if (findings.Count == 0)
         {
-            Record(endpoint, hash, length, flagged: false, "sent", []);
-            return await send(system, user, ct).ConfigureAwait(false);
+            return await SendAndRecordAsync(endpoint, hash, length, flagged: false, "sent", [],
+                () => send(system, user, ct)).ConfigureAwait(false);
         }
 
         var reasons = findings.Select(f => $"{f.Kind}: {Mask(f.Value)}").Distinct().ToList();
@@ -140,13 +140,13 @@ public sealed class OutboundGuard
         switch (choice)
         {
             case OutboundChoice.SendRedacted:
-                Record(endpoint, hash, length, flagged: true, "sent-redacted", reasons);
-                return await send(SensitiveContentChecker.RedactForSending(system),
-                    SensitiveContentChecker.RedactForSending(user), ct).ConfigureAwait(false);
+                return await SendAndRecordAsync(endpoint, hash, length, flagged: true, "sent-redacted", reasons,
+                    () => send(SensitiveContentChecker.RedactForSending(system),
+                        SensitiveContentChecker.RedactForSending(user), ct)).ConfigureAwait(false);
 
             case OutboundChoice.SendOriginal:
-                Record(endpoint, hash, length, flagged: true, "sent-after-consent", reasons);
-                return await send(system, user, ct).ConfigureAwait(false);
+                return await SendAndRecordAsync(endpoint, hash, length, flagged: true, "sent-after-consent", reasons,
+                    () => send(system, user, ct)).ConfigureAwait(false);
 
             default:
                 Record(endpoint, hash, length, flagged: true, "refused-by-user", reasons);
@@ -155,6 +155,30 @@ public sealed class OutboundGuard
                     "Not sent: you cancelled it when asked before sending."),
                     "refused-by-user");
         }
+    }
+
+    /// <summary>
+    /// Send, then record what happened. A call that fails (no network, the endpoint refused the
+    /// connection, an HTTP error) is recorded as "send-failed" with what had been decided and why it
+    /// failed — it used to be recorded as "sent" before the request was even made.
+    /// </summary>
+    private async Task<string> SendAndRecordAsync(string endpoint, string hash, int length, bool flagged,
+        string decision, IReadOnlyList<string> reasons, Func<Task<string>> send)
+    {
+        string reply;
+        try
+        {
+            reply = await send().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var detail = reasons.Concat(["attempted: " + decision, "error: " + OneLine(ex.Message)]).ToList();
+            Record(endpoint, hash, length, flagged, "send-failed", detail);
+            throw;
+        }
+
+        Record(endpoint, hash, length, flagged, decision, reasons);
+        return reply;
     }
 
     // ---------- findings ----------

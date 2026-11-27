@@ -212,7 +212,8 @@ public sealed class DocLecture
         try
         {
             PromptTrace?.Invoke(Persona, user.ToString());
-            return (await provider.CompleteAsync(Persona, user.ToString(), ct).ConfigureAwait(false)).Trim();
+            var reply = await ModelCalls.CompleteAsync(provider, Persona, user.ToString(), ct).ConfigureAwait(false);
+            return reply.FellBack ? ModelCalls.FallbackNote(reply) + "\n\n" + reply.Text.Trim() : reply.Text.Trim();
         }
         catch (OutboundRefusedException refused)
         {

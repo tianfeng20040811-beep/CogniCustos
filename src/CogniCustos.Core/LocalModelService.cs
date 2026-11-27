@@ -28,7 +28,7 @@ public sealed class LocalModelService
 {
     private readonly string _settingsPath;
     private readonly ModelRouter _router;
-    private readonly Func<string, string, IModelProvider> _ollamaFactory;
+    private Func<string, string, IModelProvider> _ollamaFactory;
     private readonly string _modelsRoot;
 
     public LocalModelService(ModelRouter router, string settingsPath, string modelsRoot,
@@ -52,6 +52,38 @@ public sealed class LocalModelService
     /// LLamaSharp provider; Core cannot reference the adapter that owns it.
     /// </summary>
     public Func<string, bool, IModelProvider>? BuiltInFactory { get; set; }
+
+    /// <summary>
+    /// Creates the provider for an Ollama model. Core only has a stand-in that reports itself
+    /// unavailable; the app sets the real HTTP adapter here. Without it the settings page's
+    /// "use Ollama" registered the stand-in, so no model answered after choosing Ollama.
+    /// </summary>
+    public Func<string, string, IModelProvider> OllamaFactory
+    {
+        get => _ollamaFactory;
+        set => _ollamaFactory = value ?? ((url, model) => new StandbyOllamaProvider(url, model));
+    }
+
+    /// <summary>
+    /// At startup: register the local model the settings name (the bundled one when installed,
+    /// or the chosen Ollama model). It goes behind a configured cloud model and is the one that
+    /// answers when the cloud cannot be reached. The bundled model loads lazily, so this costs
+    /// nothing until it is used. Returns what was registered, or null.
+    /// </summary>
+    public IModelProvider? RegisterSaved()
+    {
+        IModelProvider? provider = null;
+        if (Source == LocalModelSource.Ollama && !string.IsNullOrWhiteSpace(OllamaModel))
+            provider = _ollamaFactory(OllamaBaseUrl, OllamaModel);
+        else if (Source == LocalModelSource.BuiltIn && Installer.IsInstalled && BuiltInFactory is not null)
+            provider = BuiltInFactory(Installer.ModelPath, UseGpu);
+
+        if (provider is null) return null;
+        if (_router.All.Any(p => p.Id == provider.Id)) return null;
+
+        _router.Add(provider);
+        return provider;
+    }
 
     /// <summary>Hardware acceleration for the bundled model (Vulkan on AMD/Intel, CUDA on NVIDIA).</summary>
     public bool UseGpu
