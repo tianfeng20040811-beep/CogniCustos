@@ -254,6 +254,12 @@ public sealed class CogniCustosRuntime
     public ISensitiveContentChecker Checker { get; }
     public IOutboundAudit Audit { get; }
     public CloudGateway? Cloud { get; private set; }
+
+    /// <summary>
+    /// The gate every cloud request passes (plan C2/C3/C10). The interface sets
+    /// <see cref="OutboundGuard.Consent"/>; without it flagged text is never sent.
+    /// </summary>
+    public OutboundGuard Outbound { get; private init; } = null!;
     public IToolRegistry Tools => _registry;
     public event Action<string>? Log;
 
@@ -291,12 +297,18 @@ public sealed class CogniCustosRuntime
         var selfDocs = new SelfDocs(appRoot ?? CogniCustos.Core.SelfDocs.ResolveAppRoot());
         var checker = new SensitiveContentChecker(models);
         var audit = new OutboundAudit(Path.Combine(state, "outbound-audit.jsonl"));
+        var outbound = new OutboundGuard(audit);
+
+        // the primary cloud model is only ever registered behind the guard: chat, the reader and
+        // the review sheet cannot reach the cloud around the local check
+        cloudModels.SetGuard(provider => new GuardedModelProvider(provider, outbound));
 
         var rt = new CogniCustosRuntime(root, sandbox, gate, tasks, schedule, raw, knowledge, registry, models, selfDocs, checker, audit)
         {
             LocalModels = localModels,
             CloudModels = cloudModels,
             Study = new SqliteStudyLog(tasks.DbPath),
+            Outbound = outbound,
             Poller = poller,
             EmailAccounts = emailAccounts,
             WebSources = webSources,
@@ -399,7 +411,7 @@ public sealed class CogniCustosRuntime
     /// <summary>The only way a cloud model becomes reachable: through the gated gateway.</summary>
     public void AddCloud(ICloudModelProvider provider)
     {
-        Cloud = new CloudGateway(provider, Checker, Audit);
+        Cloud = new CloudGateway(provider, Checker, Outbound);
         Log?.Invoke($"cloud registered: {provider.Endpoint} (available={provider.IsAvailable})");
     }
 
@@ -489,6 +501,11 @@ public sealed class CogniCustosRuntime
             try
             {
                 raw = await provider.CompleteAsync(ChatSystemPrompt(), workingUser, ct).ConfigureAwait(false);
+            }
+            catch (OutboundRefusedException refused)
+            {
+                // nothing left the device: say so plainly instead of calling it a failure
+                return refused.Message;
             }
             catch (Exception ex)
             {

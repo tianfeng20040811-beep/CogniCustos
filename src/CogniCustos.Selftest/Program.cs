@@ -205,24 +205,26 @@ internal static class Program
             return r.Ok && r.Content == "STUB_REPLY" && audit.Any(a => a.Decision == "sent");
         });
 
-        await Check("gate-outbound: flagged text is refused and audited as 'refused'", async () =>
+        await Check("gate-outbound: flagged text with nobody to ask is refused and audited", async () =>
         {
             var t = rt.Tools.Find("cloud.ask")!;
-            var r = await t.InvokeAsync(new Dictionary<string, string> { ["text"] = "我的学号是 23300348，帮我填表" });
+            var r = await t.InvokeAsync(new Dictionary<string, string> { ["text"] = "我的学号是 98765432，帮我填表" });
             var audit = rt.Audit.Recent(5);
-            return !r.Ok && r.Content.Contains("拦截") && audit.Any(a => a.Decision == "refused");
+            return !r.Ok && r.Content.Contains("脱敏预览") && audit.Any(a => a.Decision == "refused-no-consent");
         });
 
-        await Check("gate-outbound: the human can explicitly override, and it is audited", async () =>
+        await Check("gate-outbound: the model's allowFlagged no longer releases flagged text", async () =>
         {
             var t = rt.Tools.Find("cloud.ask")!;
+            var before = rt.Audit.Recent(50).Count(a => a.Decision.StartsWith("sent", StringComparison.Ordinal));
             var r = await t.InvokeAsync(new Dictionary<string, string>
             {
-                ["text"] = "我的学号是 23300348，帮我填表",
-                ["allowFlagged"] = "true"
+                ["text"] = "我的学号是 98765432，帮我填表",
+                ["allowFlagged"] = "true",
             });
-            var audit = rt.Audit.Recent(5);
-            return r.Ok && audit.Any(a => a.Decision == "sent-overridden");
+            var after = rt.Audit.Recent(50).Count(a => a.Decision.StartsWith("sent", StringComparison.Ordinal));
+            var described = t.Describe().Parameters.All(p => p.Name != "allowFlagged");
+            return !r.Ok && after == before && described;
         });
 
         await Check("audit.recent: lists the attempts newest-first", () =>
@@ -1947,6 +1949,159 @@ internal static class Program
                    && blocks.Count(b => !b.Line.Contains("地点")) == 1;
         });
 
+        // ---------- outbound guard: nothing flagged leaves without the user (plan C2/C3/C10) ----------
+
+        await Check("outbound: clean text goes out at once; flagged text with nobody to ask does not", async () =>
+        {
+            var audit = new MemoryAudit();
+            var guard = new OutboundGuard(audit);
+            var sent = new List<string>();
+            Task<string> Send(string s, string u, CancellationToken _) { sent.Add(u); return Task.FromResult("ok"); }
+
+            var clean = await guard.SendAsync("stub://x", "sys", "解释一下 RAG", Send);
+            string? refusal = null;
+            try { await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，这一段讲什么？", Send); }
+            catch (OutboundRefusedException ex) { refusal = ex.Decision; }
+
+            return clean == "ok" && sent.Count == 1 && sent[0] == "解释一下 RAG"
+                   && refusal == "refused-no-consent"
+                   && audit.Records.Select(r => r.Decision).SequenceEqual(new[] { "sent", "refused-no-consent" })
+                   && audit.Records[1].Flagged && audit.Records[1].Reasons.Any(r => r.StartsWith("student_id"))
+                   && audit.Records.All(r => !r.Reasons.Any(x => x.Contains("98765432")));
+        });
+
+        await Check("outbound: 'send redacted' sends placeholders only; 'as it is' needs the user; 'cancel' sends nothing", async () =>
+        {
+            var audit = new MemoryAudit();
+            var consent = new ScriptedConsent(OutboundChoice.SendRedacted, OutboundChoice.SendOriginal, OutboundChoice.Cancel);
+            var guard = new OutboundGuard(audit) { Consent = consent };
+            var sent = new List<string>();
+            Task<string> Send(string s, string u, CancellationToken _) { sent.Add(u); return Task.FromResult("ok"); }
+
+            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.usm.my", Send);
+            guard.Forget();
+            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.usm.my", Send);
+            guard.Forget();
+            var cancelled = false;
+            try { await guard.SendAsync("stub://x", "sys", "我的学号是 98765432", Send); }
+            catch (OutboundRefusedException ex) { cancelled = ex.Decision == "refused-by-user"; }
+
+            var question = consent.Asked[0];
+            Console.WriteLine($"      redacted='{sent[0]}' findings={question.Findings.Count}");
+            return sent.Count == 2
+                   && sent[0] == "我的学号是 [STUDENT_ID]，邮箱 [EMAIL]"
+                   && sent[1].Contains("98765432")
+                   && cancelled && consent.Asked.Count == 3
+                   && question.Findings.Count == 2 && question.Redacted.Contains("[STUDENT_ID]") && question.Original.Contains("98765432")
+                   && question.Findings[0].After.Contains("[STUDENT_ID]") && question.Findings[0].Before.Contains("98765432")
+                   && audit.Records.Select(r => r.Decision).SequenceEqual(new[] { "sent-redacted", "sent-after-consent", "refused-by-user" });
+        });
+
+        await Check("outbound: one answer covers the same findings for ten minutes, then it asks again", async () =>
+        {
+            var clock = new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.FromHours(8));
+            var consent = new ScriptedConsent(OutboundChoice.SendRedacted, OutboundChoice.SendRedacted, OutboundChoice.SendRedacted);
+            var guard = new OutboundGuard(new MemoryAudit(), () => clock) { Consent = consent };
+            Task<string> Send(string s, string u, CancellationToken _) => Task.FromResult(u);
+
+            // the tool loop resends the same question with each tool result: one question, not three
+            await guard.SendAsync("stub://x", "sys", "学号 98765432", Send);
+            await guard.SendAsync("stub://x", "sys", "学号 98765432\n--- 你已经调用的工具与结果 ---\n[tool] task.list()", Send);
+            var askedOnce = consent.Asked.Count == 1;
+
+            await guard.SendAsync("stub://x", "sys", "学号 12345678", Send);          // a different value is a new question
+            var askedForNew = consent.Asked.Count == 2;
+
+            clock = clock.AddMinutes(11);
+            var third = await guard.SendAsync("stub://x", "sys", "学号 98765432", Send);
+            return askedOnce && askedForNew && consent.Asked.Count == 3 && third == "学号 [STUDENT_ID]";
+        });
+
+        await Check("outbound: the primary cloud model cannot be reached around the check (chat and reader)", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "guardrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = new CapturingCloud();
+                runtime.CloudModels.SetFactory((url, model, key) => cloud);
+                var (saved, _) = runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+
+                // no one to ask: the 11-27 leak (a student id reaching the cloud) is closed
+                var refused = await runtime.ChatAsync("我的学号是 98765432，帮我总结这一段");
+                var nothingSent = cloud.Users.Count == 0;
+
+                // with the user's "send redacted": only placeholders leave
+                runtime.Outbound.Consent = new ScriptedConsent(OutboundChoice.SendRedacted, OutboundChoice.SendRedacted);
+                var answered = await runtime.ChatAsync("我的学号是 98765432，帮我总结这一段");
+                var lecture = new DocLecture(runtime.Models);
+                await lecture.AskAsync(new DocQuestion("名单.pdf", 1, "联系人：ali@student.usm.my", "联系人：ali@student.usm.my", "这是谁？", true), null);
+
+                var leaked = cloud.Users.Any(u => u.Contains("98765432") || u.Contains("ali@student.usm.my"));
+                var audit = runtime.Audit.Recent(20).Select(r => r.Decision).ToList();
+                Console.WriteLine($"      saved={saved} sent={cloud.Users.Count} leaked={leaked} audit=[{string.Join(",", audit)}]");
+
+                return saved && nothingSent && !refused.Contains("98765432")
+                       && cloud.Users.Count >= 2 && !leaked
+                       && cloud.Users.Any(u => u.Contains("[STUDENT_ID]")) && cloud.Users.Any(u => u.Contains("[EMAIL]"))
+                       && answered == "STUB_REPLY"
+                       && audit.Contains("refused-no-consent") && audit.Count(d => d == "sent-redacted") >= 2
+                       && runtime.Models.Resolve(ModelRole.Reasoning) is GuardedModelProvider;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("checker: passwords in Chinese sentences are found; 密码学 and 'password policy' are not", async () =>
+        {
+            var checker = new SensitiveContentChecker(new ModelRouter());
+            async Task<bool> Hit(string text, string kind) =>
+                (await checker.CheckAsync(text)).Reasons.Any(r => r.StartsWith(kind + ":", StringComparison.Ordinal));
+
+            var cases = new (string Text, string Kind, bool Expected)[]
+            {
+                ("顺便说一下我的密码是 abcd1234，帮我记着", "password", true),
+                ("密码：Abc!2345", "password", true),
+                ("my password is hunter22", "password", true),
+                ("password: hunter22", "password", true),
+                ("密码学是一门研究加密的学科", "password", false),
+                ("The password policy requires twelve characters", "password", false),
+                ("验证码是 482913，五分钟内有效", "otp", true),
+                ("OTP: 123456", "otp", true),
+                ("我的学号是 98765432", "student_id", true),
+            };
+
+            var ok = true;
+            foreach (var (text, kind, expected) in cases)
+            {
+                if (await Hit(text, kind) == expected) continue;
+                ok = false;
+                Console.WriteLine($"      {kind} on '{text}': expected {expected}");
+            }
+
+            var key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nAAAA\n-----END RSA PRIVATE KEY-----\nafter";
+            var redactedKey = SensitiveContentChecker.RedactForSending(key);
+            var label = SensitiveContentChecker.RedactForSending("我的学号是 98765432。密码是 abcd1234");
+            Console.WriteLine($"      key='{redactedKey.Replace("\n", "\\n")}' label='{label}'");
+            return ok
+                   && redactedKey == "[PRIVATE_KEY]\nafter"
+                   && label == "我的学号是 [STUDENT_ID]。密码是 [PASSWORD]"
+                   && SensitiveContentChecker.Find("").Count == 0;
+        });
+
+        await Check("checker: the second opinion never asks a cloud model", async () =>
+        {
+            var router = new ModelRouter();
+            var cloud = new CapturingCloud();
+            router.Add(cloud);
+            var checker = new SensitiveContentChecker(router, useModel: true);
+            var result = await checker.CheckAsync("我的学号是 98765432");
+            return cloud.Users.Count == 0 && result.Flagged;
+        });
+
         // ---------- study record and review sheet (schema v9) ----------
 
         await Check("study log: opening twice is one document; last page and questions read back", () =>
@@ -2107,6 +2262,51 @@ internal static class Program
     }
 
     /// <summary>A cloud that never leaves the machine: lets the outbound gate be tested offline.</summary>
+    /// <summary>An outbound audit in memory, so a guard can be tested without a file.</summary>
+    private sealed class MemoryAudit : IOutboundAudit
+    {
+        public List<OutboundRecord> Records { get; } = [];
+
+        public void Record(OutboundRecord record) => Records.Add(record);
+
+        public IReadOnlyList<OutboundRecord> Recent(int count = 20) => Records.TakeLast(count).ToList();
+    }
+
+    /// <summary>Answers the outbound question with the next scripted choice and keeps the questions.</summary>
+    private sealed class ScriptedConsent : IOutboundConsent
+    {
+        private readonly Queue<OutboundChoice> _choices;
+
+        public ScriptedConsent(params OutboundChoice[] choices) => _choices = new Queue<OutboundChoice>(choices);
+
+        public List<OutboundQuestion> Asked { get; } = [];
+
+        public Task<OutboundChoice> AskAsync(OutboundQuestion question, CancellationToken ct = default)
+        {
+            Asked.Add(question);
+            return Task.FromResult(_choices.Count > 0 ? _choices.Dequeue() : OutboundChoice.Cancel);
+        }
+    }
+
+    /// <summary>A cloud model that records exactly what reached it.</summary>
+    private sealed class CapturingCloud : ICloudModelProvider
+    {
+        public List<string> Users { get; } = [];
+        public string Endpoint => "stub://capturing";
+        public string Id => "cloud:capturing";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Users.Add(user);
+            return Task.FromResult("STUB_REPLY");
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => Task.FromResult(Array.Empty<float>());
+    }
+
     private sealed class StubCloud : ICloudModelProvider
     {
         public string Endpoint => "stub://cloud";

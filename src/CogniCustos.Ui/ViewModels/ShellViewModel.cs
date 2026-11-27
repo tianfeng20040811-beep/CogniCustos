@@ -42,6 +42,10 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Dialog = new DialogViewModel();
         Reader = new ReaderViewModel(() => _source.CreateReader());
 
+        // Before flagged text goes to the cloud the user is asked here, on the UI thread, and only
+        // their answer releases it (plan C2/C3/C10).
+        _source.SetOutboundConsent(AskOutboundAsync);
+
         // Study page: the reader says what happened, the shell records it and refreshes the page.
         Study = new StudyViewModel(_source, OpenStudyDocumentAsync);
         Reader.DocumentOpened += (_, _) =>
@@ -877,6 +881,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Reasoning.RefreshText();
         Reader.RefreshText();
         Study.RefreshText();
+        Outbound.RefreshText();
         Advanced.RefreshText();
         foreach (var card in Cards) card.Refresh();
         Today.ResetSeeds(BuildTodaySeeds());
@@ -1283,6 +1288,15 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         _toastTimer.Stop();
         if (HasToast) _toastTimer.Start();
     }
+
+    /// <summary>The dialog shown before flagged text goes to the cloud.</summary>
+    public OutboundConsentViewModel Outbound { get; } = new();
+
+    /// <summary>Cloud calls run off the UI thread; the question is always shown on it.</summary>
+    private Task<OutboundAnswer> AskOutboundAsync(OutboundPrompt prompt) =>
+        Avalonia.Threading.Dispatcher.UIThread.CheckAccess()
+            ? Outbound.AskAsync(prompt)
+            : Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => Outbound.AskAsync(prompt));
 
     /// <summary>The study page: documents read, where the user left off, and the pages asked about most.</summary>
     public StudyViewModel Study { get; }

@@ -79,11 +79,10 @@ public static class ObjectiveTools
             });
 
         yield return new DelegateTool(
-            new ToolDescriptor("cloud.ask", "Send a question to the configured cloud model. The local gatekeeper runs first; flagged text is refused unless allowFlagged is true.",
+            new ToolDescriptor("cloud.ask", "Send a question to the configured cloud model. The local gatekeeper runs first; flagged text goes out only if the user agrees in the confirmation dialog.",
                 new[]
                 {
                     new ToolParameter("text", "string", "What to ask", true),
-                    new ToolParameter("allowFlagged", "bool", "true only after the user explicitly agreed to send flagged content"),
                 },
                 ToolKind.Write),
             async (args, ct) =>
@@ -92,9 +91,8 @@ public static class ObjectiveTools
                 if (cloud is null) return ToolResult.Fail("未配置云端模型（设置里填 OpenAI 兼容端点）。这条链路已按接口预留。");
                 args.TryGetValue("text", out var text);
                 if (string.IsNullOrWhiteSpace(text)) return ToolResult.Fail("text is required");
-                var allow = args.TryGetValue("allowFlagged", out var a) && bool.TryParse(a, out var b) && b;
-
-                var result = await cloud.SendAsync("你是家用学习助手，用中文简洁回答。", text!, allow, ct).ConfigureAwait(false);
+                // an "allowFlagged" argument is ignored: only the user's answer in the dialog releases flagged text
+                var result = await cloud.SendAsync("你是家用学习助手，用中文简洁回答。", text!, ct).ConfigureAwait(false);
                 if (!result.Sent) return ToolResult.Fail(result.Refusal ?? "未发送");
                 return ToolResult.Ok0(result.Reply, result);
             });

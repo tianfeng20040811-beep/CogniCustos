@@ -1001,6 +1001,86 @@
       </Border>
     </Grid>
 
+    <!-- ===================== BEFORE FLAGGED TEXT GOES TO THE CLOUD ===================== -->
+    <!-- above everything, the reader included: the cloud call is waiting for this answer -->
+    <Grid Grid.ColumnSpan="3" ZIndex="45" Name="OutboundOverlay" IsVisible="{Binding Outbound.IsOpen}">
+      <Border Background="#47000000" />
+      <Border Name="OutboundCard" Classes="surface" Width="700" Padding="28,24"
+              HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="0 24 60 0 #33000000">
+        <StackPanel Spacing="14">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource AlertSoft}">
+              <TextBlock Classes="glyph" Text="&#xE72E;" FontSize="15" Foreground="{DynamicResource PendingInk}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Classes="sectionTitle" FontSize="18" Text="{DynamicResource Privacy.Title}"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+          <TextBlock Classes="body" TextWrapping="Wrap" Text="{Binding Outbound.Summary}" />
+
+          <!-- each place: what it says now, and what the redacted version says instead -->
+          <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="OutboundSpots" ItemsSource="{Binding Outbound.Spots}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:OutboundSpotRow">
+                  <Border Classes="spotRow">
+                    <Grid ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto">
+                      <Border Grid.RowSpan="2" Classes="tagChip" VerticalAlignment="Top" Margin="0,1,12,0">
+                        <TextBlock Text="{Binding KindLabel}" />
+                      </Border>
+                      <TextBlock Grid.Column="1" Classes="caption" FontSize="12" Text="{DynamicResource Privacy.Before}"
+                                 Margin="0,1,10,0" />
+                      <TextBlock Grid.Column="2" Text="{Binding Before}" FontSize="13" TextWrapping="Wrap"
+                                 Foreground="{DynamicResource Text2}" />
+                      <TextBlock Grid.Row="1" Grid.Column="1" Classes="caption" FontSize="12"
+                                 Text="{DynamicResource Privacy.After}" Margin="0,3,10,0" />
+                      <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding After}" FontSize="13" FontWeight="SemiBold"
+                                 TextWrapping="Wrap" Foreground="{DynamicResource Text1}" Margin="0,2,0,0" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <TextBlock Classes="caption" Text="{Binding Outbound.MoreText}" IsVisible="{Binding Outbound.HasMore}" />
+
+          <!-- everything that would go out, as written and redacted -->
+          <Button Classes="link" FontSize="13" Padding="0,4" HorizontalAlignment="Left"
+                  Content="{Binding Outbound.FullToggleText}" Command="{Binding Outbound.ToggleFullCommand}" />
+          <Grid ColumnDefinitions="*,12,*" IsVisible="{Binding Outbound.ShowFull}">
+            <StackPanel Grid.Column="0" Spacing="4">
+              <TextBlock Classes="caption" Text="{DynamicResource Privacy.Before}" />
+              <Border Classes="quote">
+                <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <SelectableTextBlock Text="{Binding Outbound.Original}" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource Text2}" />
+                </ScrollViewer>
+              </Border>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4">
+              <TextBlock Classes="caption" Text="{DynamicResource Privacy.After}" />
+              <Border Classes="quote">
+                <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <SelectableTextBlock Text="{Binding Outbound.Redacted}" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource Text1}" />
+                </ScrollViewer>
+              </Border>
+            </StackPanel>
+          </Grid>
+
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Privacy.Note}" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Name="OutboundCancel" Classes="mini" Content="{DynamicResource Privacy.Cancel}"
+                    Command="{Binding Outbound.CancelCommand}" />
+            <Button Name="OutboundOriginal" Classes="mini" Content="{DynamicResource Privacy.SendOriginal}"
+                    Command="{Binding Outbound.SendOriginalCommand}" />
+            <Button Name="OutboundRedacted" Classes="mini filled" Content="{DynamicResource Privacy.SendRedacted}"
+                    Command="{Binding Outbound.SendRedactedCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+
     <!-- ============================ CALENDAR WINDOW ============================ -->
     <!-- floating mode only (not used by the v2 layout, which embeds the calendar as a page) -->
     <Canvas Grid.ColumnSpan="3" ZIndex="30" IsVisible="{Binding Calendar.IsVisible}">

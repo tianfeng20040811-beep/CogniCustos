@@ -71,47 +71,47 @@ public sealed record CloudSendResult(
     string? Refusal);
 
 /// <summary>
-/// The only way to reach a cloud model. It checks locally first, records the
-/// attempt, and refuses unless the human explicitly allowed flagged content.
+/// The model's own way to ask the cloud (the cloud.ask tool). It goes through the same
+/// <see cref="OutboundGuard"/> as every other cloud call: flagged text is sent only when the
+/// user agrees in the confirmation dialog. The model can no longer release it itself — the
+/// old allowFlagged argument was the model's to set (plan C3).
 /// </summary>
 public sealed class CloudGateway
 {
     private readonly ICloudModelProvider _provider;
     private readonly ISensitiveContentChecker _checker;
-    private readonly IOutboundAudit _audit;
+    private readonly OutboundGuard _guard;
 
-    public CloudGateway(ICloudModelProvider provider, ISensitiveContentChecker checker, IOutboundAudit audit)
+    public CloudGateway(ICloudModelProvider provider, ISensitiveContentChecker checker, OutboundGuard guard)
     {
         _provider = provider;
         _checker = checker;
-        _audit = audit;
+        _guard = guard;
     }
 
     public string Endpoint => _provider.Endpoint;
     public bool IsAvailable => _provider.IsAvailable;
 
-    public async Task<CloudSendResult> SendAsync(string system, string text, bool allowFlagged = false, CancellationToken ct = default)
+    public async Task<CloudSendResult> SendAsync(string system, string text, CancellationToken ct = default)
     {
         var check = await _checker.CheckAsync(system + "\n" + text, ct).ConfigureAwait(false);
 
-        if (check.Flagged && !allowFlagged)
-        {
-            _audit.Record(new OutboundRecord(DateTimeOffset.Now, _provider.Endpoint, OutboundAudit.Hash(text),
-                text.Length, true, "refused", check.Reasons));
-            var refusal = "本地检查发现可能敏感的内容，已拦截，未发送。\n"
-                        + string.Join("\n", check.Reasons.Select(r => "  - " + r))
-                        + "\n\n脱敏预览：\n" + check.RedactedPreview
-                        + "\n\n如果确实要发送，请显式确认（allowFlagged = true）。";
-            return new CloudSendResult(false, "", check, refusal);
-        }
-
-        _audit.Record(new OutboundRecord(DateTimeOffset.Now, _provider.Endpoint, OutboundAudit.Hash(text),
-            text.Length, check.Flagged, check.Flagged ? "sent-overridden" : "sent", check.Reasons));
-
         try
         {
-            var reply = await _provider.CompleteAsync(system, text, ct).ConfigureAwait(false);
+            var reply = await _guard.SendAsync(_provider.Endpoint, system, text,
+                (s, u, token) => _provider.CompleteAsync(s, u, token), ct).ConfigureAwait(false);
             return new CloudSendResult(true, reply, check, null);
+        }
+        catch (OutboundRefusedException ex)
+        {
+            var refusal = ex.Message;
+            if (check.Flagged)
+            {
+                refusal += "\n" + string.Join("\n", check.Reasons.Select(r => "  - " + r))
+                         + "\n\n脱敏预览：\n" + check.RedactedPreview;
+            }
+
+            return new CloudSendResult(false, "", check, refusal);
         }
         catch (Exception ex)
         {

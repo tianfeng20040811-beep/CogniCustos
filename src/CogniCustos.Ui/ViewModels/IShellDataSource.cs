@@ -170,6 +170,17 @@ public interface IShellDataSource
     /// <summary>Remove the file from the list, together with its questions. Null on success.</summary>
     string? StudyForget(string path) => CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Unsupported");
 
+    // ---------- before flagged text goes to the cloud ----------
+
+    /// <summary>
+    /// The shell hands over how to ask the user before flagged text leaves the device. A source
+    /// with a cloud model must route every flagged request through it; without it nothing
+    /// flagged is sent. Sources without a cloud ignore it.
+    /// </summary>
+    void SetOutboundConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask)
+    {
+    }
+
     // ---------- review sheet: explanations the user chose to keep ----------
     // An item holds AI output, so it is written only when the user presses "add to review
     // sheet" in the reader: that press is the confirmation (docs/PARTITION-MODEL.md §1.3).

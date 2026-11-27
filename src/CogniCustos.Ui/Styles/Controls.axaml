@@ -895,6 +895,13 @@
     <Setter Property="Padding" Value="10,6" />
   </Style>
 
+  <!-- one finding in the dialog before sending to the cloud -->
+  <Style Selector="Border.spotRow">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="0,8" />
+  </Style>
+
   <!-- the legend's colour squares -->
   <Style Selector="Border.swatch">
     <Setter Property="Width" Value="12" />

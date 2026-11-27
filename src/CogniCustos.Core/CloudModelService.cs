@@ -14,6 +14,7 @@ public sealed class CloudModelService
     private readonly ModelRouter _router;
     private readonly string _settingsPath;
     private Func<string, string, string?, IModelProvider> _factory;
+    private Func<IModelProvider, IModelProvider>? _guard;
 
     public CloudModelService(ModelRouter router, string settingsPath,
         Func<string, string, string?, IModelProvider>? factory = null)
@@ -23,7 +24,18 @@ public sealed class CloudModelService
         _factory = factory ?? ((url, model, key) => new UnconfiguredCloudProvider(url, model));
 
         Settings = SettingsStore.Load(_settingsPath);
-        if (IsConfigured) Register(Settings.CloudBaseUrl!, Settings.CloudModel!, Settings.CloudApiKey);
+        // Register takes (model, baseUrl, key); this call used to pass the two the other way round
+        if (IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+    }
+
+    /// <summary>
+    /// Every provider this service registers is wrapped by <paramref name="guard"/> (the outbound
+    /// check). Setting it re-registers a saved configuration so nothing stays unwrapped.
+    /// </summary>
+    public void SetGuard(Func<IModelProvider, IModelProvider> guard)
+    {
+        _guard = guard;
+        if (IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     /// <summary>
@@ -95,7 +107,7 @@ public sealed class CloudModelService
     {
         _router.ReplaceRole(ModelRole.Reasoning, null);
         var provider = _factory(baseUrl, model, apiKey);
-        _router.AddFirst(provider);
+        _router.AddFirst(_guard is null ? provider : _guard(provider));
     }
 }
 

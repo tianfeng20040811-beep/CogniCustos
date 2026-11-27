@@ -1748,6 +1748,89 @@ internal static class Program
             Check(hot.Count == 3 && hot.All(b => b.Bounds.Height >= 36), "the most-asked pages are not three usable rows");
         });
 
+        // ---- before flagged text goes to the cloud (plan C2/C3/C10) ----
+        Test("outbound_dialog_shows_each_place_before_and_after_and_returns_the_answer", (vm, w) =>
+        {
+            var prompt = new OutboundPrompt("https://api.example-cloud.com/v1",
+            [
+                new OutboundSpot("student_id", "…my id is 98765432, please…", "…my id is [STUDENT_ID], please…"),
+                new OutboundSpot("email", "…write to ali@student.example.edu…", "…write to [EMAIL]…"),
+            ], "my id is 98765432, please check. write to ali@student.example.edu", "my id is [STUDENT_ID], please check. write to [EMAIL]");
+
+            var answer = vm.Outbound.AskAsync(prompt);
+            Pump();
+            var overlay = w.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "OutboundOverlay");
+            Check(vm.Outbound.IsOpen && overlay.IsEffectivelyVisible, "the question is not on screen");
+            Check(vm.Outbound.Summary.Contains("api.example-cloud.com") && vm.Outbound.Summary.Contains("2"),
+                $"the summary must name where it goes and how many places: '{vm.Outbound.Summary}'");
+            Check(vm.Outbound.Spots.Count == 2 && vm.Outbound.Spots[0].KindLabel == Localizer.Get("Privacy.Kind.student_id"),
+                "each place needs its kind in words");
+
+            var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "OutboundSpots");
+            var texts = list.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
+            Check(texts.Contains("…my id is 98765432, please…") && texts.Contains("…my id is [STUDENT_ID], please…"),
+                "the place is not shown both as written and redacted");
+
+            Button Named(string name) => w.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
+            var buttons = new[] { Named("OutboundCancel"), Named("OutboundOriginal"), Named("OutboundRedacted") };
+            Check(buttons.All(b => b.IsEffectivelyVisible && b.Bounds.Height >= 36), "an answer button is missing or under 36 high");
+            Check(Named("OutboundRedacted").Classes.Contains("filled"), "sending the redacted version must be the main action");
+
+            // the redacted version is the default answer, not the original
+            Named("OutboundRedacted").Command!.Execute(null);
+            Pump();
+            Check(answer.IsCompleted && answer.Result == OutboundAnswer.SendRedacted && !vm.Outbound.IsOpen,
+                "send redacted did not answer and close");
+
+            var second = vm.Outbound.AskAsync(prompt);
+            Named("OutboundOriginal").Command!.Execute(null);
+            var third = vm.Outbound.AskAsync(prompt);
+            Named("OutboundCancel").Command!.Execute(null);
+            Pump();
+            Check(second.Result == OutboundAnswer.SendOriginal && third.Result == OutboundAnswer.Cancel, "the other two answers are wrong");
+        });
+
+        Test("outbound_dialog_can_show_everything_and_follows_the_language", (vm, w) =>
+        {
+            var prompt = new OutboundPrompt("stub://cloud",
+                Enumerable.Range(1, 8).Select(i => new OutboundSpot("phone", $"call 01{i}-555 0000", "call [PHONE]")).ToList(),
+                "the whole text as written", "the whole text redacted");
+            _ = vm.Outbound.AskAsync(prompt);
+            Pump();
+
+            Check(vm.Outbound.Spots.Count == OutboundConsentViewModel.MaxSpotsShown && vm.Outbound.HasMore,
+                "a long list must be cut and say how many more");
+            Check(vm.Outbound.MoreText == string.Format(Localizer.Get("Privacy.More"), 2), $"wrong 'more' line: {vm.Outbound.MoreText}");
+
+            vm.Outbound.ToggleFullCommand.Execute(null);
+            Pump();
+            var full = w.GetVisualDescendants().OfType<SelectableTextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text).ToList();
+            Check(full.Contains("the whole text as written") && full.Contains("the whole text redacted"), "the full texts are not shown side by side");
+            Check(vm.Outbound.FullToggleText == Localizer.Get("Privacy.HideAll"), "the toggle does not say how to hide");
+
+            vm.SetLanguageCommand.Execute(Localizer.Chinese);
+            Pump();
+            Check(vm.Outbound.Spots[0].KindLabel == "电话" && vm.Outbound.FullToggleText == Localizer.Get("Privacy.HideAll")
+                  && vm.Outbound.Summary.Contains("可能敏感"), "the open question did not follow the language");
+            Check(new OutboundSpotRow(new OutboundSpot("made_up_kind", "a", "b")).KindLabel == "made_up_kind",
+                "an unknown kind must fall back to its own name");
+            vm.Outbound.CancelCommand.Execute(null);
+        });
+
+        Test("shell_hands_the_question_to_the_data_source", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            Check(source.Consent is not null, "the shell did not hand over how to ask before sending");
+
+            var pending = source.Consent!(new OutboundPrompt("stub://cloud", [new OutboundSpot("email", "a@b.cd", "[EMAIL]")], "a@b.cd", "[EMAIL]"));
+            Pump();
+            Check(shell.Outbound.IsOpen && !pending.IsCompleted, "asking must open the dialog and wait for the user");
+            shell.Outbound.SendRedactedCommand.Execute(null);
+            Pump();
+            Check(pending.IsCompleted && pending.Result == OutboundAnswer.SendRedacted, "the user's answer did not reach the data source");
+        });
+
         // ---- review sheet: kept explanations, one key point each ----
         Test("review_sheet_groups_by_document_in_page_order", (vm, w) =>
         {
@@ -2986,6 +3069,11 @@ internal sealed class RecordingSource : IShellDataSource
     public List<StudyDocument> StudyDocs { get; } = [];
 
     public IReadOnlyList<StudyDocument> StudyDocuments() => StudyDocs;
+
+    /// <summary>How the shell asks before flagged text goes to the cloud (set by the shell).</summary>
+    public Func<OutboundPrompt, Task<OutboundAnswer>>? Consent { get; private set; }
+
+    public void SetOutboundConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask) => Consent = ask;
 
     /// <summary>What the reader asked to keep on the review sheet.</summary>
     public List<ReviewDraft> Drafts { get; } = [];

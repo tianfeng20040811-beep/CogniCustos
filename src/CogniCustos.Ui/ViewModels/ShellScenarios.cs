@@ -142,6 +142,17 @@ public static class ShellScenarios
                 vm.Reader.AskAsync().GetAwaiter().GetResult();
                 vm.Reader.AddToReviewAsync(vm.Reader.Exchanges[0]).GetAwaiter().GetResult();
                 break;
+            case "privacy-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                _ = vm.Outbound.AskAsync(new OutboundPrompt("https://api.example-cloud.com/v1",
+                [
+                    new OutboundSpot("student_id", "…这一页是我的作业，我的学号是 98765432，帮我看看这一段…",
+                        "…这一页是我的作业，我的学号是 [STUDENT_ID]，帮我看看这一段…"),
+                    new OutboundSpot("email", "…有问题请联系 ali@student.example.edu 或者…",
+                        "…有问题请联系 [EMAIL] 或者…"),
+                ], "这一页是我的作业，我的学号是 98765432，帮我看看这一段。有问题请联系 ali@student.example.edu 或者组长。",
+                "这一页是我的作业，我的学号是 [STUDENT_ID]，帮我看看这一段。有问题请联系 [EMAIL] 或者组长。"));
+                break;
             case "study-empty":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.Navigate(NavPage.Study);

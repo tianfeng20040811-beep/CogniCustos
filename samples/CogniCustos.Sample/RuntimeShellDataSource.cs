@@ -32,6 +32,30 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     /// <summary>The point-read window's backing store: real pages, real words, real models.</summary>
     public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, _vision);
 
+    // ---------- before flagged text goes to the cloud (plan C2/C3/C10) ----------
+
+    public void SetOutboundConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask) =>
+        _rt.Outbound.Consent = new DialogConsent(ask);
+
+    /// <summary>The core's question, asked through the shell's dialog; only the user's answer comes back.</summary>
+    private sealed class DialogConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask) : IOutboundConsent
+    {
+        public async Task<OutboundChoice> AskAsync(OutboundQuestion question, CancellationToken ct = default)
+        {
+            var prompt = new OutboundPrompt(question.Endpoint,
+                question.Findings.Select(f => new OutboundSpot(f.Kind, f.Before, f.After)).ToList(),
+                question.Original, question.Redacted);
+
+            var answer = await ask(prompt).WaitAsync(ct).ConfigureAwait(false);
+            return answer switch
+            {
+                OutboundAnswer.SendRedacted => OutboundChoice.SendRedacted,
+                OutboundAnswer.SendOriginal => OutboundChoice.SendOriginal,
+                _ => OutboundChoice.Cancel,
+            };
+        }
+    }
+
     // ---------- study page and review sheet (SqliteStudyLog, schema v9) ----------
 
     public IReadOnlyList<StudyDocument> StudyDocuments() =>

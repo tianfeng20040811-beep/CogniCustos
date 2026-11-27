@@ -214,6 +214,10 @@ public sealed class DocLecture
             PromptTrace?.Invoke(Persona, user.ToString());
             return (await provider.CompleteAsync(Persona, user.ToString(), ct).ConfigureAwait(false)).Trim();
         }
+        catch (OutboundRefusedException refused)
+        {
+            return refused.Message;
+        }
         catch (Exception ex)
         {
             return "模型调用失败：" + ex.Message;
