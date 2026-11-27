@@ -8,6 +8,15 @@
              Background="{StaticResource AppBg}"
              ClipToBounds="True">
 
+  <!-- Re-layout v2 (plan task A8): left navigation, page area, assistant panel.
+       Ctrl+1..4 switch pages; the same shortcuts appear in each item's tooltip. -->
+  <UserControl.KeyBindings>
+    <KeyBinding Gesture="Ctrl+D1" Command="{Binding NavigateCommand}" CommandParameter="Today" />
+    <KeyBinding Gesture="Ctrl+D2" Command="{Binding NavigateCommand}" CommandParameter="Calendar" />
+    <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateCommand}" CommandParameter="Study" />
+    <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateCommand}" CommandParameter="Inbox" />
+  </UserControl.KeyBindings>
+
   <UserControl.Resources>
 
     <!-- one row inside a board card -->
@@ -98,91 +107,93 @@
       </Border>
     </DataTemplate>
 
+    <!-- one entry of the left navigation (option A): icon over label, pill when active, badge -->
+    <DataTemplate x:Key="NavItemTemplate" x:DataType="vm:NavItem">
+      <Button Classes="nav" Classes.active="{Binding IsActive}" Command="{Binding Command}"
+              ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding Label}"
+              HorizontalAlignment="Center" Margin="0,2">
+        <Grid>
+          <StackPanel Spacing="3" HorizontalAlignment="Center">
+            <TextBlock Classes="glyph navGlyph" Text="{Binding Glyph}" FontSize="20" />
+            <TextBlock Classes="navLabel" Text="{Binding Label}" FontSize="11.5"
+                       HorizontalAlignment="Center" TextAlignment="Center"
+                       TextWrapping="Wrap" MaxWidth="62" />
+          </StackPanel>
+          <Border IsVisible="{Binding HasBadge}" Background="{StaticResource BadgeRed}"
+                  BorderBrush="{StaticResource RailBg}" BorderThickness="2"
+                  CornerRadius="9" MinWidth="18" Height="18" Padding="4,0"
+                  HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,8,0">
+            <TextBlock Text="{Binding BadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="White"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+        </Grid>
+      </Button>
+    </DataTemplate>
+
   </UserControl.Resources>
 
-  <Grid ColumnDefinitions="187,*,88">
+  <Grid ColumnDefinitions="84,*,344">
 
-    <!-- ============================ LEFT SIDEBAR ============================ -->
-    <Border Grid.Column="0" Background="{StaticResource SidebarBg}">
-      <Grid RowDefinitions="Auto,*,Auto,Auto">
+    <!-- ============================ LEFT NAVIGATION ============================ -->
+    <Border Grid.Column="0" Background="{StaticResource RailBg}"
+            BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" Margin="0,14,0,12">
 
-        <!-- logo -->
-        <Border Grid.Row="0" Width="72" Height="72" CornerRadius="36" BorderThickness="3"
-                BorderBrush="{StaticResource Ink}" Margin="22,18,0,0" HorizontalAlignment="Left">
-          <TextBlock Classes="glyph" Text="{StaticResource GlyphPerson}" FontSize="40"
-                     Foreground="{StaticResource Ink}" />
+        <!-- brand mark -->
+        <Border Grid.Row="0" Width="38" Height="38" CornerRadius="11" Margin="0,0,0,14"
+                Background="{StaticResource AccentSoft}" HorizontalAlignment="Center"
+                ToolTip.Tip="CogniCustos">
+          <TextBlock Text="C" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource Accent}"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
 
-        <!-- reasoning record caption: the entry of the record list -->
-        <Button Grid.Row="2" Classes="rowLink" Margin="8,0,6,40"
-                HorizontalAlignment="Left" VerticalAlignment="Center"
-                Command="{Binding Reasoning.OpenListCommand}"
-                ToolTip.Tip="{DynamicResource Reasoning.Title}">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Classes="glyph" Text="{StaticResource GlyphDoc}" FontSize="17"
-                       Foreground="{StaticResource InkSoft}" />
-            <TextBlock Text="{DynamicResource Reasoning.Title}" FontSize="13.5"
-                       Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" />
-          </StackPanel>
-        </Button>
+        <!-- group 1: learning -->
+        <ItemsControl Grid.Row="1" ItemsSource="{Binding NavLearning}"
+                      ItemTemplate="{StaticResource NavItemTemplate}" />
 
-        <!-- reasoning panel -->
-        <Border Grid.Row="3" Height="165" Background="{StaticResource Surface}">
-          <Grid RowDefinitions="*,Auto" ColumnDefinitions="*,Auto" Margin="12,14,10,12">
-            <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="4"
-                        VerticalAlignment="Top">
-              <TextBlock Text="{DynamicResource Reasoning.Thinking}" FontSize="14.5"
-                         IsVisible="{Binding !HasToast}" TextWrapping="Wrap" Width="170"
-                         Foreground="{StaticResource InkSoft}" />
-              <TextBlock Text="{Binding Toast}" FontSize="14.5" IsVisible="{Binding HasToast}"
-                         TextWrapping="Wrap" Width="170"
-                         Foreground="{StaticResource InkSoft}" />
-              <TextBlock Classes="glyph" Text="{StaticResource GlyphChat}" FontSize="15.5"
-                         IsVisible="{Binding !HasToast}" Foreground="{StaticResource InkSoft}" />
+        <Border Grid.Row="2" Width="34" Height="1" Margin="0,8" Background="{StaticResource Line}" />
+
+        <!-- group 2: what the AI proposed -->
+        <ItemsControl Grid.Row="3" ItemsSource="{Binding NavAi}"
+                      ItemTemplate="{StaticResource NavItemTemplate}" />
+
+        <!-- group 3: system, kept at the bottom -->
+        <Border Grid.Row="5" Width="34" Height="1" Margin="0,8" Background="{StaticResource Line}" />
+        <StackPanel Grid.Row="6" Spacing="4" HorizontalAlignment="Center">
+          <views:LanguagePicker HorizontalAlignment="Center" Margin="0,0,0,4" />
+          <Button Classes="nav" Classes.active="{Binding IsHelpActive}" Command="{Binding ToggleHelpCommand}"
+                  ToolTip.Tip="{DynamicResource Nav.Help}" AutomationProperties.Name="{DynamicResource Nav.Help}">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="glyph navGlyph" Text="{StaticResource GlyphHelp}" FontSize="19" />
+              <TextBlock Classes="navLabel" Text="{DynamicResource Nav.Help}" FontSize="11.5"
+                         HorizontalAlignment="Center" />
             </StackPanel>
-            <Button Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Classes="icon"
-                    Width="24" Height="24" HorizontalAlignment="Right"
-                    Command="{Binding Reasoning.ToggleTrajectoryCommand}"
-                    ToolTip.Tip="{DynamicResource Reasoning.Trajectory}">
-              <TextBlock Classes="glyph" Text="{Binding Reasoning.TrajectoryChevron}" FontSize="13" />
-            </Button>
-          </Grid>
-        </Border>
-
+          </Button>
+          <Button Classes="nav" Classes.active="{Binding IsSettingsActive}" Command="{Binding ToggleSettingsCommand}"
+                  ToolTip.Tip="{DynamicResource Nav.Settings}" AutomationProperties.Name="{DynamicResource Nav.Settings}">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="glyph navGlyph" Text="{StaticResource GlyphSettings}" FontSize="19" />
+              <TextBlock Classes="navLabel" Text="{DynamicResource Nav.Settings}" FontSize="11.5"
+                         HorizontalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
       </Grid>
     </Border>
 
-    <!-- ============================ CONTENT ============================ -->
-    <Grid Grid.Column="1" ClipToBounds="True">
+    <!-- ============================ PAGE AREA ============================ -->
+    <Grid Grid.Column="1" Name="PageArea" ClipToBounds="True">
 
-      <Grid RowDefinitions="76,*,140">
+      <!-- page: today (the home board) -->
+      <Grid RowDefinitions="76,*" IsVisible="{Binding IsTodayPage}">
         <Grid.Effect>
           <BlurEffect Radius="{Binding HomeBlurRadius}" />
         </Grid.Effect>
 
-
-        <!-- top bar: brand chip + today's reminder line + home + sound -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="27,0,39,0">
-
-          <Border Grid.Column="0" Classes="chip" Width="181" VerticalAlignment="Center">
-            <TextBlock Text="CogniCustos" FontSize="20" FontWeight="SemiBold"
-                       HorizontalAlignment="Center"
-                       Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
-          </Border>
-
-          <!-- the real reminder pill is an overlay (it must sit above the click-outside
-               backdrop so it can toggle its own drawer); this keeps the row laid out -->
-          <Border Grid.Column="1" Width="559" Height="36" Margin="38,0,0,0" />
-
-          <Button Grid.Column="3" Classes="link" FontSize="17.5" Content="{DynamicResource App.Home}"
-                  Command="{Binding GoHomeCommand}" VerticalAlignment="Center" Margin="0,0,34,0" />
-
-          <Button Grid.Column="4" Classes="icon"
-                  VerticalAlignment="Center" Margin="14,0,0,0" ToolTip.Tip="{DynamicResource Tip.Sound}">
-            <TextBlock Classes="glyph" Text="{StaticResource GlyphVolume}" FontSize="18"
-                       Foreground="{StaticResource Ink}" />
-          </Button>
-        </Grid>
+        <!-- top bar: today's date; the reminder pill is an overlay drawn above the backdrop -->
+        <TextBlock Grid.Row="0" Text="{Binding TodayTitle}" FontSize="21" FontWeight="SemiBold"
+                   Foreground="{StaticResource Ink}" VerticalAlignment="Center" Margin="27,0,0,0"
+                   Width="200" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left" />
 
         <!-- board -->
         <Grid Grid.Row="1" Margin="27,9,0,0" VerticalAlignment="Top">
@@ -190,53 +201,84 @@
             <ItemsControl ItemsSource="{Binding Cards}" ItemTemplate="{StaticResource CardTemplate}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                  <StackPanel Orientation="Horizontal" Spacing="45" />
+                  <StackPanel Orientation="Horizontal" Spacing="20" />
                 </ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
             </ItemsControl>
           </ScrollViewer>
         </Grid>
+      </Grid>
 
-        <!-- input -->
-        <Grid Grid.Row="2" VerticalAlignment="Bottom" Margin="0,0,-88,19">
-          <StackPanel HorizontalAlignment="Center" Spacing="4">
-            <Border Width="220" Height="48" CornerRadius="24"
-                    Background="#FFE9E9EE">
-              <Grid ColumnDefinitions="Auto,*" Margin="6,0,14,0">
-                <!-- the microphone: one press, one utterance, text lands in the box -->
-                <Button Grid.Column="0" Width="38" Height="38" CornerRadius="19"
-                        Background="{Binding MicBackground}" BorderThickness="0"
-                        Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}">
-                  <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="17"
-                             Foreground="{StaticResource InkSoft}" />
-                </Button>
-                <TextBox x:Name="InputBox" Grid.Column="1" Classes="pill" Margin="8,0,0,0"
-                         PlaceholderText="{DynamicResource App.EnterText}" Text="{Binding InputText}">
-                  <TextBox.KeyBindings>
-                    <KeyBinding Gesture="Enter" Command="{Binding SubmitInputCommand}" />
-                  </TextBox.KeyBindings>
-                </TextBox>
-              </Grid>
-            </Border>
+      <!-- page: calendar (the calendar window, embedded) -->
+      <views:CalendarWindow IsVisible="{Binding IsCalendarPage}" Margin="16,14,16,16" />
 
-            <!-- what the microphone is doing, or why it refused -->
-            <TextBlock Text="{Binding VoiceHint}" IsVisible="{Binding HasVoiceHint}"
-                       FontSize="10.5" Foreground="#FF6D7C79" HorizontalAlignment="Center"
-                       MaxWidth="420" TextWrapping="Wrap" TextAlignment="Center" />
+      <!-- page: study (point-read entry) -->
+      <StackPanel IsVisible="{Binding IsStudyPage}" Margin="32,28,32,0" Spacing="12">
+        <TextBlock Text="{DynamicResource Study.Title}" FontSize="22" FontWeight="SemiBold"
+                   Foreground="{StaticResource Ink}" />
+        <TextBlock Text="{DynamicResource Study.Hint}" FontSize="14.5" TextWrapping="Wrap"
+                   Foreground="{StaticResource InkSoft}" MaxWidth="560" HorizontalAlignment="Left" />
+        <Button Name="ReadFileTile" Classes="primaryAction" Click="OnReadFileClicked"
+                HorizontalAlignment="Left" Margin="0,6,0,0"
+                AutomationProperties.Name="{DynamicResource Study.OpenFile}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Classes="glyph" Text="&#xE736;" FontSize="16" Foreground="White" />
+            <TextBlock Text="{DynamicResource Study.OpenFile}" FontSize="14.5" Foreground="White"
+                       VerticalAlignment="Center" />
           </StackPanel>
+        </Button>
+      </StackPanel>
+
+      <!-- page: inbox (what waits for the user's decision) -->
+      <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,*" Margin="32,26,24,16">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
+          <TextBlock Grid.Column="0" Text="{DynamicResource Inbox.Title}" FontSize="22" FontWeight="SemiBold"
+                     Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="secondaryAction" Command="{Binding CheckMailCommand}" Margin="0,0,8,0">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Classes="glyph" Text="{StaticResource GlyphMail}" FontSize="14" />
+              <TextBlock Text="{DynamicResource Inbox.CheckMail}" FontSize="13.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Grid.Column="2" Classes="secondaryAction" Command="{Binding CheckWebCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Classes="glyph" Text="{StaticResource GlyphGlobe}" FontSize="14" />
+              <TextBlock Text="{DynamicResource Inbox.ReadWeb}" FontSize="13.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
+        <TextBlock Grid.Row="1" Text="{DynamicResource Inbox.Hint}" FontSize="14" TextWrapping="Wrap"
+                   Foreground="{StaticResource InkSoft}" Margin="0,8,0,0" />
+        <TextBlock Grid.Row="2" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
+                   TextWrapping="Wrap" Foreground="{StaticResource Accent}" Margin="0,6,0,0" />
+        <Grid Grid.Row="3" Margin="0,14,0,0">
+          <TextBlock Text="{DynamicResource Inbox.Empty}" IsVisible="{Binding Cards[1].IsEmpty}"
+                     Classes="muted" VerticalAlignment="Top" />
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Cards[1].Items}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:CardItem">
+                  <Border Background="{StaticResource CardPink}" CornerRadius="10" Padding="14,8"
+                          Margin="0,0,0,10">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CardRow}" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
         </Grid>
       </Grid>
 
-      <!-- click-outside catcher: covers the whole content area, so a click anywhere
-           outside the pill and its drawer closes it. The pill is drawn above this. -->
+      <!-- click-outside catcher for the reminder list and the help panel -->
       <Border Name="OverlayBackdrop" ZIndex="5" Background="Transparent"
               IsVisible="{Binding IsBackdropVisible}"
               PointerPressed="OnBackdropPressed" />
 
-      <!-- reminder pill: drawn above the backdrop so it can toggle its own drawer -->
+      <!-- reminder pill (today page only): drawn above the backdrop so it can toggle its own drawer -->
       <Button Name="ReminderPill" ZIndex="6" Classes="pill" Width="559" Height="36"
               Margin="246,20,0,0"
               HorizontalAlignment="Left" VerticalAlignment="Top"
+              IsVisible="{Binding IsTodayPage}"
               Command="{Binding Today.ToggleListCommand}"
               ToolTip.Tip="{DynamicResource Today.Title}">
         <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
@@ -296,7 +338,7 @@
       <!-- help panel -->
       <Border ZIndex="7" Width="300" Height="180" CornerRadius="14" Background="{StaticResource Surface}"
               BoxShadow="0 8 26 0 #16000000"
-              HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,20,0"
+              HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,16"
               IsVisible="{Binding HelpOpen}">
         <Grid RowDefinitions="Auto,*" Margin="16,14">
           <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
@@ -312,211 +354,91 @@
                      Foreground="{StaticResource InkFaint}" Margin="0,12,0,0" TextWrapping="Wrap" />
         </Grid>
       </Border>
-
     </Grid>
 
-      <!-- ===== drawer stack: layer 1 (icon grid) + layer 2 (future area) =====
-           The stack covers the whole content area including the top bar; home blurs
-           and dims behind it. Clicking the page closes one layer at a time. -->
+    <!-- ============================ ASSISTANT PANEL ============================ -->
+    <!-- on every page: the conversation, which model answers, and the input -->
+    <Border Grid.Column="2" Background="{StaticResource Surface}"
+            BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0">
+      <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="16,16,16,14">
 
-      <Border Name="DrawerScrim" Grid.Column="1" ZIndex="8" Background="Transparent"
-              IsVisible="{Binding IsScrimVisible}"
-              PointerPressed="OnScrimPressed">
-        <Border Background="Black" Opacity="{Binding HomeDimOpacity}" />
-      </Border>
-
-      <Border Name="MenuDrawer" Grid.Column="1" ZIndex="9"
-              Width="{Binding MenuWidth}"
-              HorizontalAlignment="Right" VerticalAlignment="Stretch"
-              Background="{StaticResource RailBg}"
-              BorderBrush="#FFDCD9E8" BorderThickness="1,0,0,0"
-              ClipToBounds="True"
-              Opacity="{Binding MenuOpacity}"
-              IsHitTestVisible="{Binding MenuHitTest}">
-        <Border.RenderTransform>
-          <TranslateTransform X="{Binding MenuOffset}">
-            <TranslateTransform.Transitions>
-              <Transitions>
-                <DoubleTransition Property="X" Duration="0:0:0.24" Easing="CubicEaseOut" />
-              </Transitions>
-            </TranslateTransform.Transitions>
-          </TranslateTransform>
-        </Border.RenderTransform>
-        <Border.Transitions>
-          <Transitions>
-            <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
-          </Transitions>
-        </Border.Transitions>
-
-        <Grid RowDefinitions="*,Auto">
-          <Grid Grid.Row="0" Margin="16,26,16,0" VerticalAlignment="Top"
-                ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto,Auto">
-              <Button Grid.Row="0" Grid.Column="0" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      ToolTip.Tip="{DynamicResource Tile.Knowledge}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="glyph" Text="{StaticResource GlyphKnowledge}" FontSize="30" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.Knowledge}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button Grid.Row="0" Grid.Column="1" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      ToolTip.Tip="{DynamicResource Tile.DataBase}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <Path Width="24" Height="24" Data="{StaticResource GeoDataBase}" Stroke="{StaticResource InkSoft}"
-                        StrokeThickness="1.2" Fill="Transparent" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.DataBase}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button Grid.Row="0" Grid.Column="2" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      ToolTip.Tip="{DynamicResource Tile.Sandbox}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="glyph" Text="{StaticResource GlyphSandbox}" FontSize="30" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.Sandbox}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button Grid.Row="1" Grid.Column="0" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      ToolTip.Tip="{DynamicResource Tile.AddFiles}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="glyph" Text="{StaticResource GlyphAttach}" FontSize="30" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.AddFiles}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button Grid.Row="1" Grid.Column="1" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      ToolTip.Tip="{DynamicResource Tile.AddAddress}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="glyph" Text="{StaticResource GlyphFolder}" FontSize="30" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.AddAddress}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button Grid.Row="2" Grid.Column="0" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      Command="{Binding CheckMailCommand}"
-                      ToolTip.Tip="{DynamicResource Tile.CheckMail}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="glyph" Text="{StaticResource GlyphMail}" FontSize="30" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.CheckMail}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button Grid.Row="2" Grid.Column="1" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      ToolTip.Tip="{DynamicResource Tile.SearchGraphical}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <Grid Width="30" Height="24" HorizontalAlignment="Center">
-                    <TextBlock Classes="glyph" Text="{StaticResource GlyphPerson}" FontSize="24" HorizontalAlignment="Left" />
-                    <TextBlock Classes="glyph" Text="{StaticResource GlyphSearch}" FontSize="16" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
-                  </Grid>
-                  <TextBlock Text="{DynamicResource Tile.SearchGraphical}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-
-              <!-- third row, right of mail + chat search: read a web page -->
-              <Button Grid.Row="2" Grid.Column="2" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      Command="{Binding CheckWebCommand}"
-                      ToolTip.Tip="{DynamicResource Tile.ReadWeb}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="glyph" Text="{StaticResource GlyphGlobe}" FontSize="30" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.ReadWeb}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <!-- one extra row at the bottom: open a document and have it explained -->
-              <Button Grid.Row="3" Grid.Column="0" Classes="tile" Width="100" Height="112"
-                      Margin="0,0,0,18" HorizontalAlignment="Center"
-                      Name="ReadFileTile" Click="OnReadFileClicked"
-                      ToolTip.Tip="{DynamicResource Tile.ReadFile}">
-                <StackPanel Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="glyph" Text="&#xE736;" FontSize="30" HorizontalAlignment="Center" />
-                  <TextBlock Text="{DynamicResource Tile.ReadFile}" FontSize="11"
-                             Foreground="{StaticResource InkSoft}" TextAlignment="Center"
-                             Width="86" TextWrapping="Wrap" HorizontalAlignment="Center" />
-                </StackPanel>
-              </Button>
+        <StackPanel Grid.Row="0" Spacing="7">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="{DynamicResource Assistant.Title}" FontSize="18"
+                       FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="link" FontSize="12.5" Padding="6,3"
+                    Content="{DynamicResource Assistant.Reasoning}"
+                    Command="{Binding Reasoning.OpenListCommand}" />
           </Grid>
+          <Border HorizontalAlignment="Left" CornerRadius="8" Padding="8,3"
+                  Classes="modelBadge" Classes.cloud="{Binding ModelIsCloud}">
+            <TextBlock Text="{Binding ModelBadge}" FontSize="12" TextTrimming="CharacterEllipsis"
+                       MaxWidth="290" />
+          </Border>
+        </StackPanel>
 
-          <!-- footer: open/close the second layer, then the calendar placeholder -->
-          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
-                      Margin="16,0,0,18" VerticalAlignment="Bottom">
-            <Button Classes="icon" Width="30" Height="30" Command="{Binding ExpandDrawerCommand}"
-                    ToolTip.Tip="{DynamicResource Tip.Expand}">
-              <TextBlock Classes="glyph" FontSize="17" Text="{Binding ExpandGlyph}" />
-            </Button>
-            <Button Classes="icon" Width="30" Height="30" ToolTip.Tip="{DynamicResource Tip.Calendar}">
-              <TextBlock Classes="glyph" Text="{StaticResource GlyphCalendar}" FontSize="18" />
-            </Button>
-          </StackPanel>
+        <Grid Grid.Row="1" Margin="0,12,0,8">
+          <TextBlock Text="{DynamicResource Assistant.Empty}" IsVisible="{Binding ChatIsEmpty}"
+                     FontSize="13.5" TextWrapping="Wrap" Foreground="{StaticResource InkFaint}"
+                     VerticalAlignment="Top" />
+          <ScrollViewer Name="ChatScroll" VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Chat}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ChatMessage">
+                  <Panel Margin="0,4">
+                    <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="258"
+                            Background="{StaticResource AccentSoft}" CornerRadius="12,12,4,12" Padding="10,7">
+                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14"
+                                           Foreground="{StaticResource Ink}" />
+                    </Border>
+                    <Border IsVisible="{Binding IsAssistant}" HorizontalAlignment="Left" MaxWidth="290"
+                            Background="{StaticResource AppBg}" CornerRadius="12,12,12,4" Padding="10,7"
+                            Classes.pending="{Binding IsPending}">
+                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14"
+                                           Foreground="{StaticResource Ink}" />
+                    </Border>
+                  </Panel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
         </Grid>
-      </Border>
 
-      <!-- layer 2: another drawer, pinned to the left edge of layer 1 (390) -->
-      <Border Name="FutureDrawer" Grid.Column="1" ZIndex="9"
-              Width="{Binding FutureWidth}"
-              Margin="0,0,390,0"
-              HorizontalAlignment="Right" VerticalAlignment="Stretch"
-              Background="{StaticResource Surface}"
-              BorderBrush="#FFDCD9E8" BorderThickness="1,0,0,0"
-              ClipToBounds="True"
-              Opacity="{Binding FutureOpacity}"
-              IsHitTestVisible="{Binding FutureHitTest}">
-        <Border.RenderTransform>
-          <TranslateTransform X="{Binding FutureOffset}">
-            <TranslateTransform.Transitions>
-              <Transitions>
-                <DoubleTransition Property="X" Duration="0:0:0.24" Easing="CubicEaseOut" />
-              </Transitions>
-            </TranslateTransform.Transitions>
-          </TranslateTransform>
-        </Border.RenderTransform>
-        <TextBlock Text="{DynamicResource Drawer.FutureArea}"
-                   FontSize="32" FontWeight="Thin"
-                   Foreground="#FF4B4B58"
-                   TextWrapping="Wrap" Width="232"
-                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                   LineHeight="40" />
-      </Border>
+        <!-- status line: what the last action did (mail check, web read, errors) -->
+        <TextBlock Grid.Row="2" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="12"
+                   TextWrapping="Wrap" Foreground="{StaticResource InkSoft}" Margin="0,0,0,6" />
 
-    <!-- ============================ RIGHT RAIL ============================ -->
-    <Border Grid.Column="2" ZIndex="15" Background="{StaticResource RailBg}">
-      <Grid RowDefinitions="76,*,Auto,30">
+        <StackPanel Grid.Row="3" Spacing="4">
+          <Border CornerRadius="14" BorderBrush="#FFCFCFDA" BorderThickness="1"
+                  Background="{StaticResource Surface}" Padding="6">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <!-- the microphone: one press, one utterance, text lands in the box -->
+              <Button Grid.Column="0" Width="36" Height="36" CornerRadius="18" VerticalAlignment="Bottom"
+                      Background="{Binding MicBackground}" BorderThickness="0"
+                      Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}">
+                <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16"
+                           Foreground="{StaticResource InkSoft}" />
+              </Button>
+              <TextBox x:Name="InputBox" Grid.Column="1" Classes="pill" Margin="8,0,6,0"
+                       FontSize="14.5" TextWrapping="Wrap" MaxHeight="110" MinHeight="36"
+                       PlaceholderText="{DynamicResource App.EnterText}" Text="{Binding InputText}">
+                <TextBox.KeyBindings>
+                  <KeyBinding Gesture="Enter" Command="{Binding SubmitInputCommand}" />
+                </TextBox.KeyBindings>
+              </TextBox>
+              <Button Grid.Column="2" Classes="icon" Width="36" Height="36" VerticalAlignment="Bottom"
+                      Command="{Binding SubmitInputCommand}" ToolTip.Tip="{DynamicResource Assistant.Send}"
+                      AutomationProperties.Name="{DynamicResource Assistant.Send}">
+                <TextBlock Classes="glyph" Text="&#xE724;" FontSize="16" Foreground="{StaticResource Accent}" />
+              </Button>
+            </Grid>
+          </Border>
 
-        <views:LanguagePicker Grid.Row="0"
-                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-
-        <StackPanel Grid.Row="2" Spacing="28" HorizontalAlignment="Center">
-          <Button Classes="icon" Classes.open="{Binding IsMenuActive}"
-                  Command="{Binding ToggleDrawerCommand}" ToolTip.Tip="{DynamicResource Tip.Menu}">
-            <TextBlock Classes="glyph" Text="{StaticResource GlyphMenu}" FontSize="30"
-                       Foreground="{StaticResource Ink}" />
-          </Button>
-          <Button Classes="icon" Classes.open="{Binding IsHelpActive}"
-                  Command="{Binding ToggleHelpCommand}" ToolTip.Tip="{DynamicResource Tip.Help}">
-            <TextBlock Classes="glyph" Text="{StaticResource GlyphHelp}" FontSize="30"
-                       Foreground="{StaticResource Ink}" />
-          </Button>
-          <Button Classes="icon" Classes.open="{Binding IsSettingsActive}"
-                  Command="{Binding ToggleSettingsCommand}" ToolTip.Tip="{DynamicResource Tip.Settings}">
-            <TextBlock Classes="glyph" Text="{StaticResource GlyphSettings}" FontSize="30"
-                       Foreground="{StaticResource Ink}" />
-          </Button>
+          <!-- what the microphone is doing, or why it refused -->
+          <TextBlock Text="{Binding VoiceHint}" IsVisible="{Binding HasVoiceHint}"
+                     FontSize="10.5" Foreground="#FF6D7C79" HorizontalAlignment="Center"
+                     MaxWidth="300" TextWrapping="Wrap" TextAlignment="Center" />
         </StackPanel>
       </Grid>
     </Border>
@@ -664,7 +586,7 @@
     </Grid>
 
     <!-- ============================ CALENDAR WINDOW ============================ -->
-    <!-- a floating child window: positioned in a Canvas so the title bar can drag it -->
+    <!-- floating mode only (not used by the v2 layout, which embeds the calendar as a page) -->
     <Canvas Grid.ColumnSpan="3" ZIndex="30" IsVisible="{Binding Calendar.IsVisible}">
       <views:CalendarWindow Canvas.Left="{Binding Calendar.X}" Canvas.Top="{Binding Calendar.Y}" />
     </Canvas>

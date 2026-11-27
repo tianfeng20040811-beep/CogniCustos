@@ -23,6 +23,7 @@ internal static class Program
     [
         "home", "drawer", "expanded", "settings", "help",
         "toast", "settings-zh", "settings-deep", "appearance", "calendar", "dialog-incoming", "dialog-note", "dialog-compose", "reasoning", "trajectory", "cards-full", "settings-model", "settings-model-zh", "settings-ollama", "settings-email", "settings-web", "today-list", "today-list-long", "language-menu", "reader", "reader-ask", "advanced",
+        "inbox", "study", "chat",
     ];
 
     [STAThread]

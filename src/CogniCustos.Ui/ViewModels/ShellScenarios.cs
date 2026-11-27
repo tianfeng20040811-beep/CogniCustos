@@ -79,7 +79,18 @@ public static class ShellScenarios
                 vm.IsLanguageMenuOpen = true;
                 break;
             case "calendar":
-                vm.Calendar.Open();
+                // v2: the calendar is a page
+                vm.Navigate(NavPage.Calendar);
+                break;
+            case "inbox":
+                vm.Navigate(NavPage.Inbox);
+                break;
+            case "study":
+                vm.Navigate(NavPage.Study);
+                break;
+            case "chat":
+                vm.InputText = "帮我把 SDLC 复习排进下周";
+                vm.SubmitInputCommand.Execute(null);
                 break;
             case "reasoning":
                 vm.Reasoning.OpenList();

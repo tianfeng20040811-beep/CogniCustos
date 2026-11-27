@@ -38,13 +38,41 @@ public sealed partial class ShellView : UserControl
 
     protected override void OnDataContextChanged(EventArgs e)
     {
-        if (_vm is not null) _vm.Today.PropertyChanged -= OnTodayChanged;
+        if (_vm is not null)
+        {
+            _vm.Today.PropertyChanged -= OnTodayChanged;
+            _vm.Chat.CollectionChanged -= OnChatChanged;
+        }
+
         _vm = DataContext as ShellViewModel;
-        if (_vm is not null) _vm.Today.PropertyChanged += OnTodayChanged;
+        if (_vm is not null)
+        {
+            _vm.Today.PropertyChanged += OnTodayChanged;
+            _vm.Chat.CollectionChanged += OnChatChanged;
+        }
+
         ResetTicker();
 
         base.OnDataContextChanged(e);
     }
+
+    // ---------- assistant panel: keep the newest message in view ----------
+
+    private void OnChatChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        if (e.NewItems is not null)
+        {
+            // the pending line grows when its answer arrives: follow it too
+            foreach (var message in e.NewItems.OfType<ChatMessage>())
+                message.PropertyChanged += (_, _) => ScrollChatToEnd();
+        }
+
+        ScrollChatToEnd();
+    }
+
+    private void ScrollChatToEnd() =>
+        Dispatcher.UIThread.Post(() => this.FindControl<ScrollViewer>("ChatScroll")?.ScrollToEnd(),
+            DispatcherPriority.Background);
 
     /// <summary>The page behind the drawer stack closes one layer at a time.</summary>
     private void OnScrimPressed(object? sender, PointerPressedEventArgs e)

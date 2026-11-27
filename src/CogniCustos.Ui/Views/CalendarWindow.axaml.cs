@@ -22,6 +22,7 @@ public sealed partial class CalendarWindow : UserControl
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (Calendar is not { } calendar) return;
+        if (calendar.IsEmbedded) return; // a page does not move
 
         _dragging = true;
         _dragStart = e.GetPosition(TopLevel.GetTopLevel(this));

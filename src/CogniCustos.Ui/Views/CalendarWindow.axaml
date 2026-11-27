@@ -8,8 +8,8 @@
 
   <!-- A floating child window: title bar drags it, minimize collapses it to the bar,
        close hides it. Opened by clicking the date on the first card. -->
-  <Border Width="{Binding Calendar.WindowWidth}"
-          Height="{Binding Calendar.WindowHeight}"
+  <Border Width="{Binding Calendar.FrameWidth}"
+          Height="{Binding Calendar.FrameHeight}"
           Background="{StaticResource CalendarBg}"
           BorderBrush="{StaticResource CalendarLine}" BorderThickness="1"
           CornerRadius="4"
@@ -61,11 +61,13 @@
           </StackPanel>
 
           <Button Classes="winBtn" Command="{Binding Calendar.ToggleMinimizeCommand}"
+                  IsVisible="{Binding Calendar.IsFloating}"
                   ToolTip.Tip="{DynamicResource Calendar.Minimize}">
             <TextBlock Classes="glyph" Text="{Binding Calendar.MinimizeGlyph}" FontSize="14" />
           </Button>
 
           <Button Classes="winBtn" Command="{Binding Calendar.CloseCommand}"
+                  IsVisible="{Binding Calendar.IsFloating}"
                   ToolTip.Tip="{DynamicResource Calendar.Close}">
             <TextBlock Classes="glyph" Text="&#xE711;" FontSize="14" />
           </Button>

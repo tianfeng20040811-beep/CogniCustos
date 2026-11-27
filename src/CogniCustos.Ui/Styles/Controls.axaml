@@ -473,4 +473,89 @@
     <Setter Property="MinHeight" Value="0" />
   </Style>
 
+  <!-- ===== re-layout v2: left navigation (option A) ===== -->
+  <Style Selector="Button.nav">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0,8" />
+    <Setter Property="Width" Value="66" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.nav /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="12" />
+  </Style>
+  <Style Selector="Button.nav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#10000000" />
+  </Style>
+  <Style Selector="Button.nav.active /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+  </Style>
+  <Style Selector="Button.nav TextBlock.navGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+  </Style>
+  <Style Selector="Button.nav TextBlock.navLabel">
+    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+  </Style>
+  <Style Selector="Button.nav.active TextBlock.navGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Button.nav.active TextBlock.navLabel">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- ===== page actions: one filled main action, outlined secondary ones ===== -->
+  <Style Selector="Button.primaryAction">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="16,9" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.primaryAction /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.primaryAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FF3F51BF" />
+  </Style>
+  <Style Selector="Button.secondaryAction">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="#FFCFCFDA" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.secondaryAction /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.secondaryAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FFF1F1F6" />
+  </Style>
+
+  <!-- ===== assistant panel: which model answers (local green, cloud amber) ===== -->
+  <Style Selector="Border.modelBadge">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.modelBadge TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+  <Style Selector="Border.modelBadge.cloud">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.modelBadge.cloud TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+
+  <!-- an answer that has not arrived yet reads as faint -->
+  <Style Selector="Border.pending SelectableTextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource InkFaint}" />
+    <Setter Property="FontStyle" Value="Italic" />
+  </Style>
+
 </Styles>

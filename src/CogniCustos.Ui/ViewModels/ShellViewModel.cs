@@ -82,8 +82,12 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         [
             // 1: compressed calendar — the date title plus the confirmed plan rows.
             new CardViewModel(CardKind.Calendar, "\uE787", BuildCalendar, () => Localizer.Get("Card.Row.New"),
-                onDateClick: Calendar.Open,
-                onAdd: () => Calendar.OpenForAdd(DateTime.Today)),
+                onDateClick: () => Navigate(NavPage.Calendar),
+                onAdd: () =>
+                {
+                    Navigate(NavPage.Calendar);
+                    Calendar.OpenForAdd(DateTime.Today);
+                }),
             // 2: pending items — pink, no "+" in the sketch.
             new CardViewModel(CardKind.Pending, "\uE9D5", BuildPending, () => Localizer.Get("Card.Row.New"),
                 onItemClick: item => BeginIncoming(item, Cards[1])),
@@ -94,6 +98,27 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
         // The calendar window writes the user's own entries; the home card re-reads after each write.
         Calendar.Attach(_source, () => Cards[0].Refresh());
+
+        // Re-layout v2 (plan A8): the calendar is a page, not a floating window.
+        Calendar.SetEmbedded(true);
+        NavigateCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is NavPage page) Navigate(page);
+            else if (parameter is string name && Enum.TryParse<NavPage>(name, out var parsed)) Navigate(parsed);
+        });
+        NavLearning =
+        [
+            new NavItem(NavPage.Today, "\uE80F", "Nav.Today", "Ctrl+1", NavigateTo(NavPage.Today)),
+            new NavItem(NavPage.Calendar, "\uE787", "Nav.Calendar", "Ctrl+2", NavigateTo(NavPage.Calendar)),
+            new NavItem(NavPage.Study, "\uE736", "Nav.Study", "Ctrl+3", NavigateTo(NavPage.Study)),
+        ];
+        NavAi =
+        [
+            new NavItem(NavPage.Inbox, "\uE9D5", "Nav.Inbox", "Ctrl+4", NavigateTo(NavPage.Inbox)),
+        ];
+        Cards[1].Items.CollectionChanged += (_, _) => UpdateInboxBadge();
+        UpdateNavState();
+        UpdateInboxBadge();
 
         // The backdrop also covers the reminder drawer; keep its binding in sync.
         Today.PropertyChanged += (_, e) =>
@@ -114,6 +139,100 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     }
 
     public SettingsViewModel Settings { get; }
+
+    // ---------- re-layout v2: navigation, pages and the assistant panel ----------
+
+    private NavPage _page = NavPage.Today;
+
+    /// <summary>Parameter is a <see cref="NavPage"/> or its name ("Calendar"); used by keyboard shortcuts.</summary>
+    public RelayCommand NavigateCommand { get; }
+
+    /// <summary>The learning group of the left navigation: today, calendar, study.</summary>
+    public ObservableCollection<NavItem> NavLearning { get; }
+
+    /// <summary>The AI group of the left navigation: what waits for the user's decision.</summary>
+    public ObservableCollection<NavItem> NavAi { get; }
+
+    public NavPage CurrentPage => _page;
+    public bool IsTodayPage => _page == NavPage.Today;
+    public bool IsCalendarPage => _page == NavPage.Calendar;
+    public bool IsStudyPage => _page == NavPage.Study;
+    public bool IsInboxPage => _page == NavPage.Inbox;
+
+    /// <summary>The conversation in the assistant panel, oldest first.</summary>
+    public ObservableCollection<ChatMessage> Chat { get; } = [];
+
+    public bool ChatIsEmpty => Chat.Count == 0;
+
+    /// <summary>Header line of the page area on "today": the date in the chosen language.</summary>
+    public string TodayTitle
+    {
+        get
+        {
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(Localizer.Current);
+            return DateTime.Today.ToString(Localizer.Get("Today.DateFormat"), culture);
+        }
+    }
+
+    private string _modelBadge = string.Empty;
+    private bool _modelIsCloud;
+
+    /// <summary>Which model answers in the assistant panel: local or cloud, and its name.</summary>
+    public string ModelBadge
+    {
+        get => _modelBadge;
+        private set => Set(ref _modelBadge, value);
+    }
+
+    public bool ModelIsCloud
+    {
+        get => _modelIsCloud;
+        private set => Set(ref _modelIsCloud, value);
+    }
+
+    public int PendingCount => Cards.Count > 1 ? Cards[1].Items.Count : 0;
+
+    private RelayCommand NavigateTo(NavPage page) => new(() => Navigate(page));
+
+    /// <summary>Switch the page area. Overlays close, so the page is what the user sees.</summary>
+    public void Navigate(NavPage page)
+    {
+        if (SettingsOpen) SettingsOpen = false;
+        HelpOpen = false;
+        MenuOpen = false;
+        Today.CloseList();
+        if (page == NavPage.Calendar) Calendar.Open();
+
+        _page = page;
+        UpdateNavState();
+    }
+
+    private void UpdateNavState()
+    {
+        if (NavLearning is null || NavAi is null) return;
+        foreach (var item in NavLearning.Concat(NavAi)) item.IsActive = item.Page == _page;
+        OnPropertyChanged(nameof(CurrentPage));
+        OnPropertyChanged(nameof(IsTodayPage));
+        OnPropertyChanged(nameof(IsCalendarPage));
+        OnPropertyChanged(nameof(IsStudyPage));
+        OnPropertyChanged(nameof(IsInboxPage));
+    }
+
+    private void UpdateInboxBadge()
+    {
+        if (NavAi is null) return;
+        foreach (var item in NavAi.Where(i => i.Page == NavPage.Inbox)) item.Badge = PendingCount;
+        OnPropertyChanged(nameof(PendingCount));
+    }
+
+    private void UpdateModelBadge()
+    {
+        var cloud = _source.CloudSettings();
+        ModelIsCloud = cloud.Configured;
+        ModelBadge = cloud.Configured
+            ? string.Format(Localizer.Get("Assistant.Cloud"), cloud.Model)
+            : string.Format(Localizer.Get("Assistant.Local"), _source.LocalModelStatus());
+    }
 
     /// <summary>Today's reminders: the line at the top of the window.</summary>
     public TodayViewModel Today { get; }
@@ -526,6 +645,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + cloud.Model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
         Calendar.RefreshText();
+        if (NavLearning is not null)
+            foreach (var item in NavLearning.Concat(NavAi)) item.RefreshText();
+        UpdateModelBadge();
         Dialog.RefreshText(BuildDialogButtons);
         Reasoning.RefreshText();
         Reader.RefreshText();
@@ -556,48 +678,48 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Toast = string.Empty;
     }
 
-    /// <summary>The input box adds to today's reminders (the top line), not to a card.</summary>
+    /// <summary>
+    /// Re-layout v2: the input box is the assistant's. The question goes into the chat,
+    /// a "thinking…" line holds the answer's place, and the answer replaces it. Before v2
+    /// the text and the answer were both added to today's reminder line.
+    /// </summary>
     private void SubmitInput()
     {
         var text = InputText.Trim();
         if (text.Length == 0) return;
 
-        Today.Add(text);
+        Chat.Add(new ChatMessage(ChatRole.User, text));
+        var pending = new ChatMessage(ChatRole.Assistant, Localizer.Get("Assistant.Thinking"), isPending: true);
+        Chat.Add(pending);
+        OnPropertyChanged(nameof(ChatIsEmpty));
         InputText = string.Empty;
-        SetToast(Localizer.Get("Toast.AddedToToday"));
 
-        _ = AskAndShowAsync(text);
+        _ = AskAndShowAsync(text, pending);
     }
 
-    /// <summary>Free text goes to the backing service; a non-empty answer lands on the line.</summary>
-    private async Task AskAndShowAsync(string text)
+    /// <summary>Free text goes to the backing service; the answer replaces the pending line.</summary>
+    private async Task AskAndShowAsync(string text, ChatMessage pending)
     {
         try
         {
             var answer = await _source.AskAsync(text).ConfigureAwait(true);
-            if (string.IsNullOrWhiteSpace(answer)) return;
-
-            var line = answer.Trim();
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                ShowAnswer(line);
-            }
-            else
-            {
-                // A backing service may answer from a worker thread; the board is UI state.
-                Dispatcher.UIThread.Post(() => ShowAnswer(line));
-            }
+            var line = string.IsNullOrWhiteSpace(answer) ? Localizer.Get("Assistant.NoAnswer") : answer.Trim();
+            if (Dispatcher.UIThread.CheckAccess()) ShowAnswer(pending, line);
+            else Dispatcher.UIThread.Post(() => ShowAnswer(pending, line)); // a service may answer from a worker thread
         }
         catch (Exception ex)
         {
-            Dispatcher.UIThread.Post(() => SetToast(ex.Message));
+            Dispatcher.UIThread.Post(() => ShowAnswer(pending, ex.Message));
         }
     }
 
-    private void ShowAnswer(string line)
+    private void ShowAnswer(ChatMessage pending, string line)
     {
-        Today.Add(line, urgent: false);
-        SetToast(line);
+        pending.Text = line;
+        pending.IsPending = false;
+        // an answer may have proposed changes: the inbox and the cards re-read
+        ReloadBoards();
+        UpdateInboxBadge();
     }
 
     /// <summary>

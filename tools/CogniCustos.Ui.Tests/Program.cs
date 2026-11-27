@@ -76,21 +76,24 @@ internal static class Program
         });
 
         // ---- input box ----
-        Test("enter_adds_to_today_and_clears_input", (vm, w) =>
+        // re-layout v2 (A8): the input box belongs to the assistant panel. Before v2 the text
+        // (and the answer) were added to today's reminder line; now they go into the chat.
+        Test("enter_sends_to_the_assistant_and_clears_input", (vm, w) =>
         {
             var input = InputBox(w);
-            var before = vm.Today.Items.Count;
+            var remindersBefore = vm.Today.Items.Count;
             input.Focus();
-            input.Text = "typed reminder";
+            input.Text = "typed question";
             Pump();
             w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             Pump();
-            Check(vm.Today.Items.Count == before + 1, "reminder was not added");
-            Check(vm.Today.Items[^1].Text == "typed reminder", "wrong reminder text");
+            Check(vm.Chat.Count == 2, $"expected the question and its answer line, got {vm.Chat.Count} lines");
+            Check(vm.Chat[0].IsUser && vm.Chat[0].Text == "typed question", "the question is not the first chat line");
+            Check(vm.Chat[1].IsAssistant && !vm.Chat[1].IsPending, "the answer line did not settle");
             Check(vm.InputText.Length == 0, "input was not cleared");
-            Check(vm.HasToast, "no status line after submit");
-            Check(vm.Cards[0].Items.All(item => item.Title != "typed reminder"),
-                "the calendar card must not receive today's entries");
+            Check(vm.Today.Items.Count == remindersBefore, "a question must not become a reminder");
+            Check(vm.Cards[0].Items.All(item => item.Title != "typed question"),
+                "the calendar card must not receive chat text");
         });
 
         Test("empty_enter_does_nothing", (vm, w) =>
@@ -330,29 +333,37 @@ internal static class Program
         // ---- regression C: user rows ----
         Test("language_switch_keeps_user_rows", (vm, w) =>
         {
+            // a reminder the user added, and a conversation line: both must survive the switch
+            vm.Today.Add("kept row");
             var input = InputBox(w);
             input.Focus();
-            input.Text = "kept row";
+            input.Text = "kept question";
             Pump();
             w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             Pump();
             var before = vm.Today.Items.Count;
+            var chatBefore = vm.Chat.Count;
 
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
             Check(vm.Today.Items.Count == before, $"rows lost: {before} -> {vm.Today.Items.Count}");
             Check(vm.Today.Items.Any(i => i.Text == "kept row"), "user reminder disappeared");
+            Check(vm.Chat.Count == chatBefore && vm.Chat.Any(m => m.Text == "kept question"),
+                "the conversation was lost on a language switch");
         });
 
         // ---- DynamicResource plumbing ----
         Test("dynamic_resource_text_updates_on_language_switch", (vm, w) =>
         {
-            var homeButton = w.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("link"));
-            Check((string?)homeButton.Content == "Home", $"expected Home, got {homeButton.Content}");
+            // v2: the "Home" link is gone; the Help label in the navigation is a DynamicResource
+            var helpLabel = w.GetVisualDescendants().OfType<TextBlock>()
+                .First(t => t.Classes.Contains("navLabel") && t.Text == "Help");
+            Check(helpLabel.Text == "Help", $"expected Help, got {helpLabel.Text}");
 
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
-            Check((string?)homeButton.Content == "主页", $"dynamic resource did not refresh: {homeButton.Content}");
+            Check(helpLabel.Text == "帮助", $"dynamic resource did not refresh: {helpLabel.Text}");
+            Check(vm.NavLearning[0].Label == "今天", $"navigation labels did not refresh: {vm.NavLearning[0].Label}");
             Check(vm.Cards[1].Title == Localizer.Get("Card.Pending"), $"card title did not refresh: {vm.Cards[1].Title}");
             Check(vm.Cards[1].Title == "待办事项", $"unexpected pending title: {vm.Cards[1].Title}");
         });
@@ -478,83 +489,57 @@ internal static class Program
             Check(!vm.IsBackdropVisible, "the reminder backdrop must not double up");
         });
 
-        Test("drawer_stack_adds_a_second_layer_without_moving_the_first", (vm, w) =>
+        // ---- re-layout v2 (A8): the drawer and its rail button are gone; navigation replaces them ----
+        Test("nav_switches_pages_and_marks_one_active_item", (vm, w) =>
         {
-            vm.ToggleDrawerCommand.Execute(null);
+            Check(vm.IsTodayPage, "the app must start on today");
+            var all = vm.NavLearning.Concat(vm.NavAi).ToList();
+            Check(all.Count(i => i.IsActive) == 1 && all.Single(i => i.IsActive).Page == NavPage.Today,
+                "exactly one item, today, must be active at start");
+
+            foreach (var page in new[] { NavPage.Calendar, NavPage.Study, NavPage.Inbox, NavPage.Today })
+            {
+                var item = all.Single(i => i.Page == page);
+                item.Command.Execute(null);
+                Pump();
+                Check(vm.CurrentPage == page, $"clicking {page} did not switch the page");
+                Check(all.Count(i => i.IsActive) == 1 && item.IsActive, $"{page}: exactly one item must be active");
+            }
+
+            // the keyboard shortcut path (Ctrl+1..4) uses the page name
+            vm.NavigateCommand.Execute("Inbox");
             Pump();
+            Check(vm.IsInboxPage, "NavigateCommand with a page name did not switch the page");
 
-            var layer1 = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "MenuDrawer");
-            Check(layer1.Transitions is { Count: >= 1 }, "layer 1 needs a transition");
-            Check(Math.Abs(layer1.Bounds.Width - 390) < 1, $"layer 1 should be 390 wide, got {layer1.Bounds.Width}");
-
-            vm.ExpandDrawerCommand.Execute(null);
+            // settings is an overlay; choosing a page closes it
+            vm.ToggleSettingsCommand.Execute(null);
             Pump();
-            Check(vm.MenuOpen, "opening layer 2 must not close layer 1");
-            Check(vm.FutureOpen, "layer 2 did not open");
-            Check(Math.Abs(vm.FutureWidth - 290) < 0.1, "layer 2 should be 290 wide");
-
-            var layer2 = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "FutureDrawer");
-            Check(layer2.IsVisible, "layer 2 is not visible");
-            Check(layer2.Bounds.Right <= layer1.Bounds.Left + 1, "layer 2 must sit left of layer 1");
-
-            vm.CloseTopDrawer();
+            Check(vm.SettingsOpen, "the settings button did not open settings");
+            vm.Navigate(NavPage.Today);
             Pump();
-            Check(!vm.FutureOpen && vm.MenuOpen, "CloseTopDrawer should close only layer 2");
+            Check(!vm.SettingsOpen && vm.IsTodayPage, "choosing a page must close settings");
 
-            vm.CloseTopDrawer();
-            Pump();
-            Check(!vm.MenuOpen, "a second CloseTopDrawer should close layer 1");
-            Check(Math.Abs(vm.HomeBlurRadius) < 0.01, "home must be sharp again");
+            // every navigation button carries a name a screen reader can read
+            var navButtons = w.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("nav")).ToList();
+            Check(navButtons.Count >= 6, $"expected 4 page buttons plus help and settings, got {navButtons.Count}");
+            Check(navButtons.All(b => !string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(b))),
+                "a navigation button has no accessible name");
         });
 
-        Test("menu_button_toggles_the_drawer_open_and_closed", (vm, w) =>
+        Test("inbox_badge_follows_the_pending_items", (vm, _) =>
         {
-            // the rail sits outside the scrim, so these are real clicks on ≡
-            var rail = w.GetVisualDescendants().OfType<StackPanel>()
-                .First(panel => panel.Children.OfType<Button>().Any(b =>
-                    b.Classes.Contains("icon") && b.Command == vm.ToggleDrawerCommand));
-            var button = rail.Children.OfType<Button>().First(b => b.Command == vm.ToggleDrawerCommand);
-            var centre = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), w);
-            Check(centre is not null, "could not locate the menu button");
+            var inbox = vm.NavAi.Single(i => i.Page == NavPage.Inbox);
+            var count = vm.Cards[1].Items.Count;
+            Check(count > 0, "the demo source should start with pending items");
+            Check(inbox.Badge == count && inbox.HasBadge, $"badge {inbox.Badge} does not match {count} pending items");
 
-            void Click()
-            {
-                w.MouseDown(centre!.Value, MouseButton.Left);
-                w.MouseUp(centre.Value, MouseButton.Left);
-                Pump();
-            }
+            vm.Cards[1].Remove(vm.Cards[1].Items[0]);
+            Pump();
+            Check(inbox.Badge == count - 1, $"badge did not follow a resolved item: {inbox.Badge}");
 
-            void Settle()
-            {
-                for (var i = 0; i < 20; i++)
-                {
-                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                    Thread.Sleep(16);
-                }
-            }
-
-            Click();
-            Check(vm.MenuOpen, "clicking ≡ did not open the drawer");
-
-            // the fast case: right after opening, the drawer is still sliding in over the
-            // rail. The rail sits above the stack (ZIndex 15) so this click must still land.
-            Click();
-            Check(!vm.MenuOpen, "a quick second click on ≡ did not close the drawer");
-
-            Click();
-            Check(vm.MenuOpen, "≡ did not reopen the drawer");
-            Settle();
-            Click();
-            Settle();
-            Check(!vm.MenuOpen, "clicking ≡ again did not close the drawer");
-            Check(Math.Abs(vm.HomeBlurRadius) < 0.01, "home should be sharp again");
-
-            var blurred = w.GetVisualDescendants().OfType<Grid>()
-                .Select(grid => grid.Effect)
-                .OfType<BlurEffect>()
-                .FirstOrDefault();
-            Check(blurred is not null, "the home grid lost its blur effect");
-            Check(Math.Abs(blurred!.Radius) < 0.01, $"the rendered blur stayed at {blurred.Radius}");
+            inbox.Command.Execute(null);
+            Pump();
+            Check(vm.IsInboxPage, "the inbox item did not open the inbox page");
         });
 
         // ---- settings: the Model Configuration form ----
@@ -1172,7 +1157,8 @@ internal static class Program
         // ---- calendar window ----
         Test("calendar_opens_from_the_card_date", (vm, w) =>
         {
-            Check(!vm.Calendar.IsVisible, "the calendar starts closed");
+            // v2: the calendar is a page; the card's date switches to it
+            Check(!vm.IsCalendarPage, "the app must not start on the calendar page");
 
             var dateButton = w.GetVisualDescendants().OfType<Button>()
                 .FirstOrDefault(b => b.Classes.Contains("cardDate"));
@@ -1180,7 +1166,8 @@ internal static class Program
 
             dateButton!.Command!.Execute(dateButton.CommandParameter);
             Pump();
-            Check(vm.Calendar.IsVisible, "the date did not open the calendar");
+            Check(vm.IsCalendarPage && vm.Calendar.IsOpen, "the date did not open the calendar page");
+            Check(!vm.Calendar.IsVisible, "the floating window must stay hidden when the calendar is a page");
 
             var today = DateTime.Today;
             Check(vm.Calendar.Year == today.Year && vm.Calendar.Month == today.Month,
@@ -1243,14 +1230,16 @@ internal static class Program
             Check(firstInMonth.Number == "1", $"first in-month cell should be 1, got {firstInMonth.Number}");
         });
 
-        Test("calendar_drags_within_the_canvas", (vm, w) =>
+        // v2: the calendar is a page and does not move; the floating mode keeps its clamping
+        Test("calendar_page_stays_put_and_floating_mode_still_clamps", (vm, w) =>
         {
-            vm.Calendar.Open();
+            vm.Navigate(NavPage.Calendar);
             Pump();
             var startX = vm.Calendar.X;
             var startY = vm.Calendar.Y;
 
-            var bar = w.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "CalendarTitleBar");
+            var bar = w.GetVisualDescendants().OfType<Grid>()
+                .First(g => g.Name == "CalendarTitleBar" && g.IsEffectivelyVisible);
             var origin = bar.TranslatePoint(new Point(60, 26), w);
             Check(origin is not null, "the title bar is not in the visual tree");
 
@@ -1259,16 +1248,18 @@ internal static class Program
             w.MouseUp(new Point(origin.Value.X + 90, origin.Value.Y + 60), MouseButton.Left);
             Pump();
 
-            Check(vm.Calendar.X > startX + 40, $"dragging did not move X: {startX} -> {vm.Calendar.X}");
-            Check(vm.Calendar.Y > startY + 20, $"dragging did not move Y: {startY} -> {vm.Calendar.Y}");
+            Check(Math.Abs(vm.Calendar.X - startX) < 0.01 && Math.Abs(vm.Calendar.Y - startY) < 0.01,
+                "the calendar page moved when its title was dragged");
 
-            // and it cannot leave the canvas
+            // floating mode: it cannot leave the canvas
+            vm.Calendar.SetEmbedded(false);
             vm.Calendar.MoveTo(-500, -500);
             Pump();
             Check(Math.Abs(vm.Calendar.X) < 0.01 && Math.Abs(vm.Calendar.Y) < 0.01, "the window escaped the top-left corner");
             vm.Calendar.MoveTo(5000, 5000);
             Pump();
             Check(vm.Calendar.X <= 1280 - vm.Calendar.WindowWidth + 0.01, "the window escaped the right edge");
+            vm.Calendar.SetEmbedded(true);
         });
 
         Test("settings_has_an_appearance_gallery", (vm, w) =>

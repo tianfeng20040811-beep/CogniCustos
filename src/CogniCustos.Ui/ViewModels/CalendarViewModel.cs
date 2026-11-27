@@ -453,7 +453,31 @@ public sealed class CalendarViewModel : ObservableObject
         }
     }
 
-    public bool IsVisible => _open;
+    /// <summary>The floating window is shown only when the calendar is not embedded as a page.</summary>
+    public bool IsVisible => _open && !_embedded;
+
+    private bool _embedded;
+
+    /// <summary>Re-layout v2: the calendar lives in the page area instead of a floating window.</summary>
+    public bool IsEmbedded => _embedded;
+
+    public bool IsFloating => !_embedded;
+
+    public void SetEmbedded(bool embedded)
+    {
+        if (_embedded == embedded) return;
+        _embedded = embedded;
+        OnPropertyChanged(nameof(IsEmbedded));
+        OnPropertyChanged(nameof(IsFloating));
+        OnPropertyChanged(nameof(IsVisible));
+        OnPropertyChanged(nameof(FrameWidth));
+        OnPropertyChanged(nameof(FrameHeight));
+    }
+
+    /// <summary>What the view sizes itself to: fixed as a window, stretched as a page (NaN = auto).</summary>
+    public double FrameWidth => _embedded ? double.NaN : WindowWidth;
+
+    public double FrameHeight => _embedded ? double.NaN : WindowHeight;
 
     public bool IsMinimized
     {
@@ -462,6 +486,7 @@ public sealed class CalendarViewModel : ObservableObject
         {
             if (!Set(ref _minimized, value)) return;
             OnPropertyChanged(nameof(WindowHeight));
+            OnPropertyChanged(nameof(FrameHeight));
             OnPropertyChanged(nameof(BodyVisible));
             OnPropertyChanged(nameof(MinimizeGlyph));
         }
