@@ -1949,6 +1949,26 @@ internal static class Program
                    && blocks.Count(b => !b.Line.Contains("地点")) == 1;
         });
 
+        await Check("sandbox: a user's edit is recorded as theirs and becomes the section's text", async () =>
+        {
+            var store = (SandboxStore)rt.Sandbox;
+            await store.WriteSectionAsync("brief", "AI 写的简报");
+            var before = store.Latest("brief");
+            await store.EditSectionAsync("brief", "周五下午不排复习");
+            var after = store.Latest("brief");
+            var exported = await store.ReadAsync("brief");
+            var history = store.Entries("brief", 10);
+            bool refused;
+            try { await store.EditSectionAsync("not-a-section", "x"); refused = false; }
+            catch (ArgumentException) { refused = true; }
+
+            return before is { Kind: "section", Text: "AI 写的简报" }
+                   && after is { Kind: "user-edit", Text: "周五下午不排复习", SourceRef: "user" }
+                   && exported.Contains("周五下午不排复习")
+                   && history.Count >= 2 && history.Any(h => h.Text == "AI 写的简报")
+                   && refused;
+        });
+
         // ---------- outbound guard: nothing flagged leaves without the user (plan C2/C3/C10) ----------
 
         await Check("outbound: clean text goes out at once; flagged text with nobody to ask does not", async () =>

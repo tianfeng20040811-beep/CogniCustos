@@ -167,11 +167,17 @@ public static class ShellScenarios
                 vm.InputText = "帮我把 SDLC 复习排进下周";
                 vm.SubmitInputCommand.Execute(null);
                 break;
-            case "reasoning":
-                vm.Reasoning.OpenList();
+            case "sandbox":
+                vm.Navigate(NavPage.Sandbox);
                 break;
-            case "trajectory":
-                vm.Reasoning.ToggleTrajectory();
+            case "sandbox-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Sandbox);
+                break;
+            case "sandbox-edit-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Sandbox);
+                vm.Sandbox.Sections[0].EditCommand.Execute(null);
                 break;
             case "dialog-incoming":
                 OpenFirstRow(vm.Cards[1]);

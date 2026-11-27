@@ -972,83 +972,106 @@ internal static class Program
         });
 
         // ---- reasoning record list and thought trace (two independent entries) ----
-        Test("reasoning_row_opens_the_record_list", (vm, _) =>
+        // ---- the AI notes page: the sandbox made visible (plan C1); it replaced the demo reasoning panels ----
+        Test("ai_notes_page_shows_what_the_ai_wrote_and_did", (vm, w) =>
         {
-            Check(!vm.Reasoning.IsAnyOpen, "a panel is open before anything was clicked");
-
-            vm.Reasoning.OpenListCommand.Execute(null);
+            vm.Navigate(NavPage.Sandbox);
             Pump();
+            var sandbox = vm.Sandbox;
 
-            Check(vm.Reasoning.IsListOpen, "the record list did not open");
-            Check(!vm.Reasoning.IsTrajectoryOpen, "the trace opened as well");
-            Check(vm.Reasoning.Groups.Count >= 3, "the list has no day groups");
-            Check(vm.Reasoning.Groups[^1].IsExpanded, "today's group must start expanded");
-            Check(vm.Reasoning.Groups[^1].Records.Count > 0, "today's group has no records");
-            Check(vm.Reasoning.Groups[0].Chevron == "\uE70D", "a collapsed group must show a down chevron");
-            Check(vm.Reasoning.Groups[^1].Chevron == "\uE70E", "an expanded group must show an up chevron");
+            Check(vm.IsSandboxPage && vm.NavAi.Any(n => n.Page == NavPage.Sandbox && n.IsActive), "the AI notes page is not the active page");
+            Check(sandbox.Sections.Select(r => r.Key).SequenceEqual(SandboxViewModel.SectionKeys), "the sections are missing or out of order");
+            var brief = sandbox.Sections[0];
+            Check(brief.Text == Localizer.Get("Demo.Sandbox.Brief") && !brief.EditedByUser && brief.Stamp.Contains(Localizer.Get("Sandbox.ByAi")),
+                "the brief must show the AI's text and say the AI wrote it");
+            var output = sandbox.Sections.Single(r => r.Key == "output");
+            Check(output.IsEmpty && output.ShowEmpty && !output.HasStamp, "an empty section must say it is empty");
+
+            Check(sandbox.HasActivity && sandbox.Days.Count >= 2, "the activity record is missing");
+            var today = sandbox.Days[0];
+            Check(today.Header == Localizer.Get("Sandbox.Today"), "the newest day must come first");
+            Check(today.Events[0].Text == string.Format(Localizer.Get("Sandbox.Did.Asked"), Localizer.Get("Demo.Sandbox.Q1"))
+                  || today.Events.Any(e => e.Text.StartsWith(Localizer.Get("Sandbox.Did.Asked")[..4], StringComparison.Ordinal)),
+                "the user's question is not described in words");
+            Check(today.Events.Any(e => e.Raw.StartsWith("proposed block") && e.Text != e.Raw), "a proposed block is not described in words");
+
+            var card = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "SandboxSectionsCard");
+            Check(card.IsEffectivelyVisible, "the sections card is not on screen");
+            // the card scrolls, so its scroll bar has buttons too: count the section buttons only
+            var buttons = card.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("mini")).ToList();
+            Check(buttons.Count == 4 && buttons.All(b => b.Bounds.Height >= 36),
+                $"each section needs a usable edit button (found {buttons.Count})");
+            var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
+            var bottom = card.TranslatePoint(new Point(0, card.Bounds.Height), w)!.Value.Y;
+            Check(bottom < pill.TranslatePoint(new Point(0, 0), w)!.Value.Y, "the AI notes page runs under the ask pill");
         });
 
-        Test("reasoning_groups_collapse_and_expand", (vm, _) =>
+        Test("ai_notes_edit_is_saved_and_marked_as_yours", (vm, _) =>
         {
-            var group = vm.Reasoning.Groups[0];
-            Check(!group.IsExpanded, "the oldest group should start collapsed");
-
-            group.ToggleCommand.Execute(null);
+            vm.Navigate(NavPage.Sandbox);
             Pump();
-            Check(group.IsExpanded, "the group did not expand");
+            var brief = vm.Sandbox.Sections[0];
 
-            group.ToggleCommand.Execute(null);
+            brief.EditCommand.Execute(null);
+            Check(brief.IsEditing && brief.EditText == brief.Text && !brief.ShowText, "edit did not open with the current text");
+            brief.EditText = "  Friday afternoon is for the test, not for revision.  ";
+            brief.SaveCommand.Execute(null);
             Pump();
-            Check(!group.IsExpanded, "the group did not collapse again");
+
+            var saved = vm.Sandbox.Sections[0];
+            Check(saved.Text == "Friday afternoon is for the test, not for revision." && saved.EditedByUser,
+                "the edit was not saved, trimmed and marked as the user's");
+            Check(saved.Stamp.Contains(Localizer.Get("Sandbox.ByUser")), "the stamp does not say the user edited it");
         });
 
-        Test("the_bottom_chevron_opens_the_thought_trace", (vm, _) =>
+        Test("ai_notes_and_the_today_notes_card_are_one_text", (vm, _) =>
         {
-            vm.Reasoning.ToggleTrajectoryCommand.Execute(null);
+            vm.Navigate(NavPage.Sandbox);
             Pump();
+            var notes = vm.Sandbox.Sections.Single(r => r.Key == "notes");
+            Check(notes.Text == vm.Cards[2].Items.Single().Title, "the notes section and the notes card differ");
 
-            Check(vm.Reasoning.IsTrajectoryOpen, "the trace did not open");
-            Check(!vm.Reasoning.IsListOpen, "the record list should not be open at the same time");
-            Check(vm.Reasoning.TrajectoryText.Length > 0, "the trace is empty");
-            Check(vm.Reasoning.TrajectoryText.Contains("think:"), "the trace does not look like a thought stream");
-            Check(vm.Reasoning.TrajectoryRecordTitle.Length > 0, "the trace has no record title");
-
-            vm.Reasoning.ToggleTrajectoryCommand.Execute(null);
+            notes.EditCommand.Execute(null);
+            notes.EditText = "First note.\n\nSecond note.";
+            notes.SaveCommand.Execute(null);
             Pump();
-            Check(!vm.Reasoning.IsTrajectoryOpen, "the trace did not close");
+            Check(vm.Cards[2].Items.Select(i => i.Title).SequenceEqual(new[] { "First note.", "Second note." }),
+                "an edit on the AI notes page did not reach the today page's notes card");
         });
 
-        Test("the_two_reasoning_panels_are_exclusive", (vm, _) =>
+        Test("assistant_link_opens_the_ai_notes_page", (vm, w) =>
         {
-            vm.Reasoning.OpenListCommand.Execute(null);
+            vm.ToggleAssistantCommand.Execute(null);
             Pump();
-            Check(vm.Reasoning.IsListOpen, "the list did not open");
-
-            vm.Reasoning.ToggleTrajectoryCommand.Execute(null);
+            var link = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "AssistantNotesLink");
+            Check((string?)link.Content == Localizer.Get("Assistant.Reasoning"), "the link text is wrong");
+            link.Command!.Execute(link.CommandParameter);
             Pump();
-            Check(vm.Reasoning.IsTrajectoryOpen && !vm.Reasoning.IsListOpen,
-                "opening the trace must close the list");
-
-            vm.Reasoning.OpenListCommand.Execute(null);
-            Pump();
-            Check(vm.Reasoning.IsListOpen && !vm.Reasoning.IsTrajectoryOpen,
-                "opening the list must close the trace");
-
-            vm.Reasoning.CloseCommand.Execute(null);
-            Pump();
-            Check(!vm.Reasoning.IsAnyOpen, "closing did not hide both panels");
+            Check(vm.IsSandboxPage, "the link did not open the AI notes page");
+            Check(!w.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "ReasoningScrim"), "the old demo panels are still there");
         });
 
-        Test("reasoning_titles_follow_the_language", (vm, _) =>
+        Test("ai_notes_describes_each_kind_of_record", (_, _) =>
         {
-            var englishTitle = vm.Reasoning.ListTitle;
-            var englishToday = vm.Reasoning.Groups[^1].Header;
+            var cases = new (string Raw, string Expected)[]
+            {
+                ("user: 帮我排复习", string.Format(Localizer.Get("Sandbox.Did.Asked"), "帮我排复习")),
+                ("proposed task 'Write the report' -> p-1", string.Format(Localizer.Get("Sandbox.Did.ProposedTask"), "Write the report")),
+                ("proposed completing #12 -> p-2", string.Format(Localizer.Get("Sandbox.Did.ProposedComplete"), "12")),
+                ("proposed indexing 'notes.pdf' -> p-3", string.Format(Localizer.Get("Sandbox.Did.ProposedIndex"), "notes.pdf")),
+                ("proposed plan item 'Exam week' (mid) -> p-4", string.Format(Localizer.Get("Sandbox.Did.ProposedPlan"), "Exam week")),
+                ("proposed block 2026-12-21 15:00-17:00 'Test（地点：Hall B）' -> p-5",
+                    string.Format(Localizer.Get("Sandbox.Did.ProposedBlock"), "2026-12-21 15:00–17:00", "Test（地点：Hall B）")),
+                ("accepted raw #3 into the knowledge base", string.Format(Localizer.Get("Sandbox.Did.Accepted"), "3")),
+                ("something the core says in a new way", "something the core says in a new way"),
+            };
 
-            vm.ToggleLanguageCommand.Execute(null);
-            Pump();
-
-            Check(vm.Reasoning.ListTitle != englishTitle, "the list title did not switch language");
-            Check(vm.Reasoning.Groups[^1].Header != englishToday, "today's header did not switch language");
+            foreach (var (raw, expected) in cases)
+            {
+                var got = SandboxText.Describe(raw);
+                Check(got == expected, $"'{raw}' became '{got}', expected '{expected}'");
+            }
         });
 
         // ---- fixture states live outside the shell ----
@@ -1058,9 +1081,9 @@ internal static class Program
             Pump();
             Check(vm.MenuOpen && vm.FutureOpen, "the expanded drawer fixture did not apply");
 
-            ShellScenarios.Apply(vm, "reasoning");
+            ShellScenarios.Apply(vm, "sandbox");
             Pump();
-            Check(vm.Reasoning.IsListOpen, "the reasoning fixture did not apply");
+            Check(vm.IsSandboxPage, "the AI notes fixture did not apply");
             Check(!vm.MenuOpen, "the previous fixture was not reset");
 
             ShellScenarios.Apply(vm, "settings-model");

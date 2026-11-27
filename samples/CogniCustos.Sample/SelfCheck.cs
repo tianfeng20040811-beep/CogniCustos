@@ -84,7 +84,18 @@ internal static class SelfCheck
                           && review[0].KeyPointKind == ReviewKinds.User;
             Console.WriteLine($"study    : documents {source.StudyDocuments().Count}, review {review.Count}, ok {studyOk}");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk;
+            // the AI notes page: the AI's record and a section, read and edited through the real source
+            runtime.Sandbox.AppendThoughtAsync("user: what is due this week").GetAwaiter().GetResult();
+            runtime.Sandbox.WriteSectionAsync("brief", "written by the AI").GetAwaiter().GetResult();
+            var activityOk = source.SandboxActivity(10).Any(e => e.Text == "user: what is due this week");
+            var briefBefore = source.SandboxSections().Single(x => x.Key == "brief");
+            var editFailure = source.SandboxEdit("brief", "edited by the user");
+            var briefAfter = source.SandboxSections().Single(x => x.Key == "brief");
+            var sandboxOk = activityOk && briefBefore is { Text: "written by the AI", EditedByUser: false }
+                            && editFailure is null && briefAfter is { Text: "edited by the user", EditedByUser: true };
+            Console.WriteLine($"sandbox  : activity {activityOk}, edit {editFailure is null && briefAfter.EditedByUser}");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

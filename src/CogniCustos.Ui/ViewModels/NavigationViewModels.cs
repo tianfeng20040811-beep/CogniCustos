@@ -10,6 +10,7 @@ public enum NavPage
     Calendar,
     Study,
     Inbox,
+    Sandbox,
 }
 
 /// <summary>

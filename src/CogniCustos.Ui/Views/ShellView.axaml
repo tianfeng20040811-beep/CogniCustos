@@ -17,6 +17,7 @@
     <KeyBinding Gesture="Ctrl+D2" Command="{Binding NavigateCommand}" CommandParameter="Calendar" />
     <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateCommand}" CommandParameter="Study" />
     <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateCommand}" CommandParameter="Inbox" />
+    <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
   </UserControl.KeyBindings>
 
   <UserControl.Resources>
@@ -590,6 +591,96 @@
         </Grid>
       </Grid>
 
+      <!-- page: AI notes — the sandbox made visible: what the AI wrote (editable) and what it did -->
+      <Grid IsVisible="{Binding IsSandboxPage}" RowDefinitions="Auto,*" Margin="40,28,40,84">
+        <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,24">
+          <TextBlock Classes="pageTitle" Text="{DynamicResource Sandbox.Title}" />
+          <TextBlock Classes="caption" FontSize="14" TextWrapping="Wrap" MaxWidth="820" HorizontalAlignment="Left"
+                     Text="{DynamicResource Sandbox.Hint}" />
+          <TextBlock Name="SandboxMessage" Text="{Binding Sandbox.Message}" IsVisible="{Binding Sandbox.HasMessage}"
+                     FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnDefinitions="1.4*,28,*">
+          <!-- what the AI wrote, section by section; every section can be rewritten -->
+          <Border Grid.Column="0" Name="SandboxSectionsCard" Classes="surface" Padding="0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="24,16,20,12">
+                <TextBlock Classes="sectionTitle" Text="{DynamicResource Sandbox.Written}" Margin="0,0,0,6" />
+                <ItemsControl Name="SandboxSections" ItemsSource="{Binding Sandbox.Sections}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SandboxSectionRow">
+                      <Border Classes="reviewRow" Padding="0,12,0,10">
+                        <StackPanel Spacing="6">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="2">
+                              <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                                <Border Classes="fallbackTag" IsVisible="{Binding EditedByUser}" VerticalAlignment="Center">
+                                  <TextBlock Text="{DynamicResource Sandbox.ByUser}" />
+                                </Border>
+                              </StackPanel>
+                              <TextBlock Classes="caption" Text="{Binding Hint}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="mini" VerticalAlignment="Top" IsVisible="{Binding IsIdle}"
+                                    Content="{DynamicResource Sandbox.Edit}" Command="{Binding EditCommand}" />
+                          </Grid>
+                          <SelectableTextBlock Text="{Binding Text}" IsVisible="{Binding ShowText}" FontSize="14"
+                                               TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Text1}" />
+                          <TextBlock Classes="caption" Text="{DynamicResource Sandbox.Empty.Section}" IsVisible="{Binding ShowEmpty}" />
+                          <TextBlock Classes="caption" FontSize="12" Text="{Binding Stamp}" IsVisible="{Binding HasStamp}"
+                                     Foreground="{DynamicResource Text3}" />
+                          <StackPanel Spacing="8" IsVisible="{Binding IsEditing}">
+                            <TextBox Classes="field" Text="{Binding EditText}" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="88" VerticalContentAlignment="Top" Padding="12,8" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <Button Classes="mini filled" Content="{DynamicResource Sandbox.Save}" Command="{Binding SaveCommand}" />
+                              <Button Classes="mini" Content="{DynamicResource Sandbox.Cancel}" Command="{Binding CancelCommand}" />
+                            </StackPanel>
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+
+          <!-- what the AI did, newest first: the real record behind "reasoning record" -->
+          <Border Grid.Column="2" Name="SandboxActivityCard" Classes="surface" Padding="0">
+            <Grid RowDefinitions="Auto,*">
+              <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Sandbox.Activity}" Margin="20,16,20,8" />
+              <TextBlock Grid.Row="1" Classes="caption" TextWrapping="Wrap" Margin="20,0,20,0"
+                         Text="{DynamicResource Sandbox.Empty.Activity}" IsVisible="{Binding Sandbox.NoActivity}" />
+              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl Name="SandboxDays" ItemsSource="{Binding Sandbox.Days}" Margin="20,0,16,12">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SandboxDay">
+                      <StackPanel Margin="0,4,0,8">
+                        <TextBlock Classes="caption" FontSize="12" FontWeight="SemiBold" Text="{Binding Header}" Margin="0,0,0,4" />
+                        <ItemsControl ItemsSource="{Binding Events}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SandboxEventRow">
+                              <Grid ColumnDefinitions="48,*" Margin="0,3" ToolTip.Tip="{Binding Raw}">
+                                <TextBlock Grid.Column="0" Classes="caption" Text="{Binding Time}" Foreground="{DynamicResource Text3}" />
+                                <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="13" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Text1}" />
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Grid>
+          </Border>
+        </Grid>
+      </Grid>
+
       <!-- page: inbox (what waits for the user's decision) -->
       <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,*" Margin="40,28,40,84">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
@@ -773,9 +864,9 @@
           <Grid ColumnDefinitions="*,Auto,Auto">
             <TextBlock Grid.Column="0" Classes="sectionTitle" FontSize="18"
                        Text="{DynamicResource Assistant.Title}" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Classes="link" FontSize="13" Padding="6,3"
+            <Button Grid.Column="1" Name="AssistantNotesLink" Classes="link" FontSize="13" Padding="6,3"
                     Content="{DynamicResource Assistant.Reasoning}"
-                    Command="{Binding Reasoning.OpenListCommand}" />
+                    Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
             <Button Grid.Column="2" Classes="icon" Width="36" Height="36" Margin="4,-6,-8,-6"
                     Command="{Binding ToggleAssistantCommand}" ToolTip.Tip="{DynamicResource Assistant.Collapse}"
                     AutomationProperties.Name="{DynamicResource Assistant.Collapse}">
@@ -865,92 +956,6 @@
     <!-- ============================ POINT-READ READER ============================ -->
     <!-- a full-canvas page like the settings page: the document, the box, the answer -->
     <views:ReaderPage ZIndex="21" Grid.ColumnSpan="3" IsVisible="{Binding Reader.IsOpen}" />
-
-    <!-- ============ REASONING RECORD (list) and THOUGHT TRAJECTORY (trace) ============ -->
-    <!-- two independent panels, two independent entries; neither dims the page -->
-    <Border Name="ReasoningScrim" Grid.ColumnSpan="3" ZIndex="11" Background="Transparent"
-            IsVisible="{Binding Reasoning.IsAnyOpen}"
-            PointerPressed="OnReasoningScrimPressed" />
-
-    <Border Grid.ColumnSpan="3" ZIndex="12" Width="617" Height="600"
-            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="211,104,0,0"
-            Background="{StaticResource Surface}" CornerRadius="4"
-            BoxShadow="0 18 44 0 #26000000"
-            IsVisible="{Binding Reasoning.IsListOpen}">
-      <Grid RowDefinitions="Auto,*" Margin="26,18,18,18">
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-          <TextBlock Grid.Column="0" Text="{Binding Reasoning.ListTitle}" FontSize="23"
-                     Foreground="{StaticResource Ink}" />
-          <Button Grid.Column="1" Classes="roundClose" Width="30" Height="30"
-                  Command="{Binding Reasoning.CloseCommand}"
-                  ToolTip.Tip="{DynamicResource Tip.Close}">
-            <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="13"
-                       Foreground="{StaticResource Ink}" />
-          </Button>
-        </Grid>
-
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-          <ItemsControl ItemsSource="{Binding Reasoning.Groups}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:ReasoningGroup">
-                <StackPanel>
-                  <Button Classes="reasonHeader" Command="{Binding ToggleCommand}">
-                    <Grid ColumnDefinitions="*,Auto" Height="34">
-                      <TextBlock Grid.Column="0" Text="{Binding Header}" FontSize="17"
-                                 Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="1" Classes="glyph" Text="{Binding Chevron}"
-                                 FontSize="13" Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
-                    </Grid>
-                  </Button>
-                  <ItemsControl ItemsSource="{Binding Records}" IsVisible="{Binding IsExpanded}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:ReasoningRecord">
-                        <Grid ColumnDefinitions="Auto,*" Margin="0,8,0,8">
-                          <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="13"
-                                     Width="128" Foreground="#FF45454F" VerticalAlignment="Top" />
-                          <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13"
-                                     TextWrapping="Wrap" Foreground="#FF45454F" />
-                        </Grid>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
-      </Grid>
-    </Border>
-
-    <Border Grid.ColumnSpan="3" ZIndex="12" Width="823" Height="468"
-            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="211,242,0,0"
-            Background="{StaticResource Surface}" CornerRadius="4"
-            BoxShadow="0 18 44 0 #26000000"
-            IsVisible="{Binding Reasoning.IsTrajectoryOpen}">
-      <Grid RowDefinitions="Auto,*" Margin="22,16,16,16">
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
-          <TextBlock Grid.Column="0" Text="{Binding Reasoning.TrajectoryTitle}" FontSize="23"
-                     Foreground="{StaticResource Ink}" VerticalAlignment="Top" />
-          <TextBlock Grid.Column="1" Text="{Binding Reasoning.TrajectoryRecordTitle}"
-                     FontSize="14" TextWrapping="Wrap" Margin="14,4,14,0"
-                     Foreground="{StaticResource Ink}" />
-          <Button Grid.Column="2" Classes="roundClose" Width="32" Height="32"
-                  Command="{Binding Reasoning.CloseCommand}"
-                  ToolTip.Tip="{DynamicResource Tip.Close}">
-            <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="14"
-                       Foreground="{StaticResource Ink}" />
-          </Button>
-        </Grid>
-
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-          <TextBlock Text="{Binding Reasoning.TrajectoryText}"
-                     FontFamily="{StaticResource MonoFont}" FontSize="12.5"
-                     LineHeight="17" TextWrapping="Wrap" Foreground="#FF2B2B32" />
-        </ScrollViewer>
-      </Grid>
-    </Border>
 
     <!-- ============================ DIALOG ============================ -->
     <!-- one surface for: incoming decision, ignore confirm, composer, note edit -->

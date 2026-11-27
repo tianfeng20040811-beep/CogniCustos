@@ -170,6 +170,18 @@ public interface IShellDataSource
     /// <summary>Remove the file from the list, together with its questions. Null on success.</summary>
     string? StudyForget(string path) => CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Unsupported");
 
+    // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
+
+    /// <summary>The current text of each sandbox section (brief, notes, output, proposals).</summary>
+    IReadOnlyList<SandboxSection> SandboxSections() => [];
+
+    /// <summary>What the AI did, newest first, at most <paramref name="limit"/> lines.</summary>
+    IReadOnlyList<SandboxEvent> SandboxActivity(int limit) => [];
+
+    /// <summary>The user rewrote a section. Null on success, else the reason.</summary>
+    string? SandboxEdit(string section, string text) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+
     // ---------- before flagged text goes to the cloud ----------
 
     /// <summary>

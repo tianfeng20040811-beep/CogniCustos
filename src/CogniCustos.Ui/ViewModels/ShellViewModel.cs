@@ -38,7 +38,6 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         WireModelSection();
         Today = new TodayViewModel();
         Calendar = new CalendarViewModel();
-        Reasoning = new ReasoningViewModel();
         Dialog = new DialogViewModel();
         Reader = new ReaderViewModel(() => _source.CreateReader());
 
@@ -165,6 +164,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         NavAi =
         [
             new NavItem(NavPage.Inbox, "\uE9D5", "Nav.Inbox", "Ctrl+4", NavigateTo(NavPage.Inbox)),
+            new NavItem(NavPage.Sandbox, "\uE8A5", "Nav.Sandbox", "Ctrl+5", NavigateTo(NavPage.Sandbox)),
         ];
         Cards[1].Items.CollectionChanged += (_, _) => UpdateInboxBadge();
         UpdateNavState();
@@ -251,6 +251,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     public bool IsCalendarPage => _page == NavPage.Calendar;
     public bool IsStudyPage => _page == NavPage.Study;
     public bool IsInboxPage => _page == NavPage.Inbox;
+    public bool IsSandboxPage => _page == NavPage.Sandbox;
 
     /// <summary>The conversation in the assistant panel, oldest first.</summary>
     public ObservableCollection<ChatMessage> Chat { get; } = [];
@@ -296,6 +297,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         MenuOpen = false;
         Today.CloseList();
         if (page == NavPage.Calendar) Calendar.Open();
+        if (page == NavPage.Sandbox) Sandbox.Refresh();
 
         _page = page;
         UpdateNavState();
@@ -310,6 +312,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         OnPropertyChanged(nameof(IsCalendarPage));
         OnPropertyChanged(nameof(IsStudyPage));
         OnPropertyChanged(nameof(IsInboxPage));
+        OnPropertyChanged(nameof(IsSandboxPage));
     }
 
     private void UpdateInboxBadge()
@@ -467,8 +470,17 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>The floating calendar window (opened from the first card's date).</summary>
     public CalendarViewModel Calendar { get; }
 
-    /// <summary>The record list and the thought trace; two independent panels.</summary>
-    public ReasoningViewModel Reasoning { get; }
+    /// <summary>
+    /// The "AI notes" page: what the AI wrote in its sandbox and what it did (plan C1). It
+    /// replaces the record list and the thought trace, which only ever showed fixed demo text.
+    /// </summary>
+    public SandboxViewModel Sandbox => _sandbox ??= new SandboxViewModel(_source, section =>
+    {
+        // notes are also the today page's notes card
+        if (section == "notes" && Cards.Count > 2) Cards[2].Refresh();
+    });
+
+    private SandboxViewModel? _sandbox;
 
     /// <summary>The point-read window: a document on screen, a box, and an answer.</summary>
     public ReaderViewModel Reader { get; }
@@ -878,7 +890,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         RefreshOverview();
         RefreshPendingPreview();
         Dialog.RefreshText(BuildDialogButtons);
-        Reasoning.RefreshText();
+        Sandbox.RefreshText();
         Reader.RefreshText();
         Study.RefreshText();
         Outbound.RefreshText();
@@ -952,6 +964,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         // an answer may have proposed changes: the inbox and the cards re-read
         ReloadBoards();
         UpdateInboxBadge();
+        // the question and what the AI did are on the AI notes page now
+        if (IsSandboxPage) Sandbox.Refresh();
     }
 
     /// <summary>
@@ -1337,7 +1351,6 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Everything except the reader: used when the reader itself is what opens.</summary>
     public void ClosePanels()
     {
-        Reasoning.Close();
         Advanced.Close();
         Settings.Model.ResetAdvancedChevron();
         MenuOpen = false;

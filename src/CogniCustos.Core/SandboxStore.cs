@@ -77,6 +77,27 @@ public sealed class SandboxStore : ISandbox
         finally { _gate.Release(); }
     }
 
+    /// <summary>
+    /// The user changed a section on the "AI notes" page (or a note on the today page). It is
+    /// recorded like the AI's own writes, but with kind "user-edit", so the page can say whose
+    /// text it is and a later step can treat the user's words as guidance (plan C6).
+    /// </summary>
+    public async Task EditSectionAsync(string section, string content, CancellationToken ct = default)
+    {
+        section = Normalise(section);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            Record(section, "user-edit", content ?? string.Empty, "user");
+            await ExportAsync(ct).ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>The latest entry of one section, or null when it was never written.</summary>
+    public SandboxEntry? Latest(string section) => Entries(section, 1).FirstOrDefault();
+
     /// <summary>Append one entry without replacing the section; the itemised form for findings.</summary>
     public async Task AppendEntryAsync(string section, string kind, string text, string? sourceRef = null,
         CancellationToken ct = default)

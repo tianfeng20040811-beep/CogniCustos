@@ -32,6 +32,41 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     /// <summary>The point-read window's backing store: real pages, real words, real models.</summary>
     public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, _vision);
 
+    // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
+
+    private SandboxStore? Store => _rt.Sandbox as SandboxStore;
+
+    public IReadOnlyList<SandboxSection> SandboxSections()
+    {
+        if (Store is not { } store) return [];
+        return SandboxViewModel.SectionKeys
+            .Select(key => store.Latest(key) is { } entry
+                ? new SandboxSection(key, entry.Text, entry.CreatedAt.LocalDateTime, entry.Kind == "user-edit")
+                : new SandboxSection(key, string.Empty, null, false))
+            .ToList();
+    }
+
+    public IReadOnlyList<SandboxEvent> SandboxActivity(int limit) =>
+        Store is { } store
+            ? store.Entries("thoughts", Math.Max(1, limit)).Select(e => new SandboxEvent(e.CreatedAt.LocalDateTime, e.Text)).ToList()
+            : [];
+
+    public string? SandboxEdit(string section, string text)
+    {
+        if (Store is not { } store) return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+        try
+        {
+            store.EditSectionAsync(section, text ?? string.Empty).GetAwaiter().GetResult();
+        }
+        catch (ArgumentException ex)
+        {
+            return ex.Message;
+        }
+
+        if (section == "notes") LoadNotes();
+        return null;
+    }
+
     // ---------- before flagged text goes to the cloud (plan C2/C3/C10) ----------
 
     public void SetOutboundConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask) =>
@@ -314,7 +349,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         if (!int.TryParse(item.Ref, out var index) || index < 0 || index >= _notes.Count) return;
 
         _notes[index] = text;
-        _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
+        // the user's own words: recorded as their edit, so the AI notes page says whose text it is
+        if (Store is { } store) store.EditSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
+        else _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
     }
 
     public string LocalModelStatus() => _rt.LocalModels.StatusText();
