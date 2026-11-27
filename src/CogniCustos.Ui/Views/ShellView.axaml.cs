@@ -68,7 +68,7 @@ public sealed partial class ShellView : UserControl
     /// <summary>Click outside the help panel or the reminder list closes it.</summary>
     private void OnBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (DataContext is ShellViewModel vm) vm.CloseOverlays();
+        if (DataContext is ShellViewModel vm) vm.CloseFloating();
         e.Handled = true;
     }
 

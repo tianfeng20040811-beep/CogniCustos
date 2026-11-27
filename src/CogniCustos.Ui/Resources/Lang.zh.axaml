@@ -488,6 +488,7 @@
   <x:String x:Key="Reader.Selection">框选内容</x:String>
   <x:String x:Key="Reader.SelectionPicture">框选的是图片 / 图形，不是文字</x:String>
   <x:String x:Key="Reader.Log">讲评</x:String>
+  <x:String x:Key="Reader.LogEmpty">框选页面上的一段，再点"询问 AI 教导"；也可以直接在下面提问。讲解会出现在这里。</x:String>
   <x:String x:Key="Reader.DefaultQuestion">这块内容是什么意思？为什么重要？</x:String>
   <x:String x:Key="Reader.OpenFile">换一个文件</x:String>
   <x:String x:Key="Reader.PickTitle">选择要读的文件</x:String>

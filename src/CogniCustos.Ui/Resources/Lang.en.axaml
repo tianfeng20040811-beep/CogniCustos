@@ -483,12 +483,13 @@
   <x:String x:Key="Reader.Reading">Reading the whole file…</x:String>
   <x:String x:Key="Reader.Ask">Ask the senior</x:String>
   <x:String x:Key="Reader.Thinking">Thinking…</x:String>
-  <x:String x:Key="Reader.AskPlaceholder">Or just ask: what should I explain on this page?</x:String>
+  <x:String x:Key="Reader.AskPlaceholder">Or ask about this page</x:String>
   <x:String x:Key="Reader.ClearSelection">Clear box</x:String>
   <x:String x:Key="Reader.NoSelection">Drag a box on the page to point at something</x:String>
   <x:String x:Key="Reader.Selection">In the box</x:String>
   <x:String x:Key="Reader.SelectionPicture">The box covers a picture, not text</x:String>
   <x:String x:Key="Reader.Log">Commentary</x:String>
+  <x:String x:Key="Reader.LogEmpty">Box a part of the page and press Ask the senior, or just type a question below. The explanation appears here.</x:String>
   <x:String x:Key="Reader.DefaultQuestion">What does this mean, and why does it matter?</x:String>
   <x:String x:Key="Reader.OpenFile">Another file</x:String>
   <x:String x:Key="Reader.PickTitle">Choose a document to read</x:String>

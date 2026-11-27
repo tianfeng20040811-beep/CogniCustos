@@ -832,36 +832,6 @@
         </Grid>
       </Border>
 
-      <!-- help panel -->
-      <Border Name="HelpPanel" ZIndex="7" Width="440" MaxHeight="520" Classes="surface" Padding="0"
-              BoxShadow="0 12 34 0 #1F000000"
-              HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,16"
-              IsVisible="{Binding HelpOpen}">
-        <Grid RowDefinitions="Auto,*" Margin="20,14,12,16">
-          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
-            <TextBlock Grid.Column="0" Classes="glyph" Text="{StaticResource GlyphHelp}" FontSize="18"
-                       Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Classes="sectionTitle" Text="{DynamicResource Help.Title}"
-                       Margin="8,0,0,0" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="icon" Width="36" Height="36" Command="{Binding ToggleHelpCommand}"
-                    ToolTip.Tip="{DynamicResource Tip.Close}" AutomationProperties.Name="{DynamicResource Tip.Close}">
-              <TextBlock Classes="glyph" Text="&#xE711;" FontSize="13" />
-            </Button>
-          </Grid>
-          <ScrollViewer Grid.Row="1" Margin="0,8,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Name="HelpContent" Spacing="10" Margin="0,0,8,0">
-              <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Intro}" />
-              <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Today}" />
-              <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Calendar}" />
-              <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Study}" />
-              <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Inbox}" />
-              <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Sandbox}" />
-              <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Privacy}" />
-              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Help.Keys}" />
-            </StackPanel>
-          </ScrollViewer>
-        </Grid>
-      </Border>
     </Grid>
 
     <!-- ============================ ASSISTANT PANEL ============================ -->
@@ -966,7 +936,42 @@
 
     <!-- ============================ POINT-READ READER ============================ -->
     <!-- a full-canvas page like the settings page: the document, the box, the answer -->
-    <views:ReaderPage ZIndex="21" Grid.ColumnSpan="3" IsVisible="{Binding Reader.IsOpen}" />
+    <!-- the reader is a page: it keeps the navigation, and Study is marked while it is open -->
+    <views:ReaderPage ZIndex="21" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="{Binding Reader.IsOpen}" />
+
+    <!-- help opens over any page, the reader included; a click beside it closes it -->
+    <Border Name="HelpBackdrop" Grid.Column="1" Grid.ColumnSpan="2" ZIndex="22" Background="Transparent"
+            IsVisible="{Binding HelpOpen}" PointerPressed="OnBackdropPressed" />
+    <Border Name="HelpPanel" Grid.Column="1" ZIndex="23" Width="440" MaxHeight="520" Classes="surface" Padding="0"
+            BoxShadow="0 12 34 0 #1F000000"
+            HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,16"
+            IsVisible="{Binding HelpOpen}">
+      <Grid RowDefinitions="Auto,*" Margin="20,14,12,16">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Grid.Column="0" Classes="glyph" Text="{StaticResource GlyphHelp}" FontSize="18"
+                     Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Classes="sectionTitle" Text="{DynamicResource Help.Title}"
+                     Margin="8,0,0,0" VerticalAlignment="Center" />
+          <Button Grid.Column="2" Classes="icon" Width="36" Height="36" Command="{Binding ToggleHelpCommand}"
+                  ToolTip.Tip="{DynamicResource Tip.Close}" AutomationProperties.Name="{DynamicResource Tip.Close}">
+            <TextBlock Classes="glyph" Text="&#xE711;" FontSize="13" />
+          </Button>
+        </Grid>
+        <ScrollViewer Grid.Row="1" Margin="0,8,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Name="HelpContent" Spacing="10" Margin="0,0,8,0">
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Intro}" />
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Today}" />
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Calendar}" />
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Study}" />
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Inbox}" />
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Sandbox}" />
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Privacy}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Help.Keys}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+
 
     <!-- ============================ DIALOG ============================ -->
     <!-- one surface for: incoming decision, ignore confirm, composer, note edit -->

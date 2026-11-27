@@ -3,30 +3,33 @@
              xmlns:vm="using:CogniCustos.Ui.ViewModels"
              x:Class="CogniCustos.Ui.Views.ReaderPage"
              x:DataType="vm:ShellViewModel"
-             Background="{StaticResource AppBg}"
+             Background="{DynamicResource Bg}"
              ClipToBounds="True">
+
+  <!-- The point-read page. It sits beside the navigation like every other page (the Study item is
+       marked while it is open); cards, type and buttons are the same as on the other pages. -->
 
   <UserControl.Resources>
     <!-- one page-index row: the page number then what the lecture called it -->
     <DataTemplate x:Key="ContentsRow" x:DataType="vm:ReaderSectionRow">
-      <Button Classes="cardRow" Command="{Binding Open}" Margin="0,0,0,2">
-        <Grid ColumnDefinitions="32,*">
-          <TextBlock Grid.Column="0" Text="{Binding Page}" FontSize="12"
-                     Foreground="{StaticResource InkFaint}" VerticalAlignment="Top" />
+      <Button Classes="cardRow" Command="{Binding Open}" Margin="0,0,0,2" Padding="4,3">
+        <Grid ColumnDefinitions="30,*">
+          <TextBlock Grid.Column="0" Text="{Binding Page}" FontSize="12.5"
+                     Foreground="{DynamicResource Text3}" VerticalAlignment="Top" Margin="0,1,0,0" />
           <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13.5"
-                     Foreground="#FF3C4A47" TextWrapping="Wrap" />
+                     Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
         </Grid>
       </Button>
     </DataTemplate>
 
     <!-- one question/answer pair in the right-hand log -->
     <DataTemplate x:Key="ExchangeRow" x:DataType="vm:ReaderExchange">
-      <StackPanel Spacing="4" Margin="0,0,0,14">
-        <TextBlock Text="{Binding PageTag}" FontSize="11" Foreground="{StaticResource InkFaint}" />
-        <TextBlock Text="{Binding Question}" FontSize="13" FontWeight="SemiBold"
-                   Foreground="#FF2B2B32" TextWrapping="Wrap" />
-        <TextBlock Text="{Binding Answer}" FontSize="13" Foreground="#FF45454F" TextWrapping="Wrap"
-                   LineHeight="19" />
+      <StackPanel Spacing="4" Margin="0,0,0,16">
+        <TextBlock Text="{Binding PageTag}" FontSize="11.5" Foreground="{DynamicResource Text3}" />
+        <TextBlock Text="{Binding Question}" FontSize="13.5" FontWeight="SemiBold"
+                   Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding Answer}" FontSize="13.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap"
+                   LineHeight="20" />
         <!-- keep this explanation on the review sheet (one key point); pressing it is the consent -->
         <Panel Margin="0,4,0,0">
           <Button Classes="mini" HorizontalAlignment="Left" Command="{Binding AddToReviewCommand}"
@@ -49,59 +52,53 @@
     </DataTemplate>
   </UserControl.Resources>
 
-  <Grid RowDefinitions="76,*,18">
+  <Grid RowDefinitions="Auto,*" Margin="40,24,40,20">
 
-    <!-- header: what is open, where we are, and the two ways out -->
-    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" Margin="28,0,22,0">
-      <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE736;" FontSize="24"
-                 Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
-      <TextBlock Grid.Column="1" Text="{DynamicResource Reader.Title}" FontSize="24" FontWeight="SemiBold"
-                 Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Ink}" />
+    <!-- header: the page title with the open file under it; where we are; the two ways out -->
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,16">
+      <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+        <TextBlock Classes="pageTitle" Text="{DynamicResource Reader.Title}" />
+        <TextBlock Name="ReaderFileName" Classes="caption" Text="{Binding Reader.Title}" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
 
-      <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-        <TextBlock Text="{Binding Reader.Title}" FontSize="13" Foreground="{StaticResource InkSoft}"
-                   VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis" />
-        <Button Classes="icon" Width="26" Height="26" Command="{Binding Reader.PreviousPageCommand}"
-                ToolTip.Tip="{DynamicResource Reader.Previous}">
-          <TextBlock Classes="glyph" Text="&#xE76B;" FontSize="14" Foreground="{StaticResource InkSoft}" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <Button Classes="icon" Width="36" Height="36" Command="{Binding Reader.PreviousPageCommand}"
+                ToolTip.Tip="{DynamicResource Reader.Previous}" AutomationProperties.Name="{DynamicResource Reader.Previous}">
+          <TextBlock Classes="glyph" Text="&#xE76B;" FontSize="14" Foreground="{DynamicResource Text2}" />
         </Button>
         <TextBlock Text="{Binding Reader.PageLabel}" FontSize="14" FontWeight="SemiBold"
-                   Foreground="{StaticResource Ink}" VerticalAlignment="Center" MinWidth="52"
+                   Foreground="{DynamicResource Text1}" VerticalAlignment="Center" MinWidth="52"
                    TextAlignment="Center" />
-        <Button Classes="icon" Width="26" Height="26" Command="{Binding Reader.NextPageCommand}"
-                ToolTip.Tip="{DynamicResource Reader.Next}">
-          <TextBlock Classes="glyph" Text="&#xE76C;" FontSize="14" Foreground="{StaticResource InkSoft}" />
+        <Button Classes="icon" Width="36" Height="36" Command="{Binding Reader.NextPageCommand}"
+                ToolTip.Tip="{DynamicResource Reader.Next}" AutomationProperties.Name="{DynamicResource Reader.Next}">
+          <TextBlock Classes="glyph" Text="&#xE76C;" FontSize="14" Foreground="{DynamicResource Text2}" />
         </Button>
       </StackPanel>
 
-      <Button Grid.Column="4" Name="ReaderOpenFile" Classes="chip" Content="{DynamicResource Reader.OpenFile}"
-              Click="OnOpenFileClicked" Margin="10,0,0,0" VerticalAlignment="Center" />
+      <Button Grid.Column="2" Name="ReaderOpenFile" Classes="mini" Content="{DynamicResource Reader.OpenFile}"
+              Click="OnOpenFileClicked" Margin="12,0,0,0" VerticalAlignment="Center" />
 
-      <Button Grid.Column="6" Classes="roundClose" Width="30" Height="30" Margin="12,0,0,0"
+      <Button Grid.Column="3" Name="ReaderClose" Classes="icon" Width="36" Height="36" Margin="8,0,0,0"
               VerticalAlignment="Center" Command="{Binding Reader.CloseCommand}"
-              ToolTip.Tip="{DynamicResource Tip.Close}">
-        <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="13"
-                   Foreground="{StaticResource Ink}" />
+              ToolTip.Tip="{DynamicResource Tip.Close}" AutomationProperties.Name="{DynamicResource Tip.Close}">
+        <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="14" />
       </Button>
     </Grid>
 
-    <Grid Grid.Row="1" ColumnDefinitions="262,*,344" Margin="22,0,22,0">
+    <Grid Grid.Row="1" ColumnDefinitions="236,*,324">
 
       <!-- left: what the whole file is about, and the page index -->
-      <Border Grid.Column="0" Background="#FFE7EFED" CornerRadius="10" Padding="16,14">
+      <Border Grid.Column="0" Name="ReaderSummaryCard" Classes="surface" Padding="18,16">
         <Grid RowDefinitions="Auto,Auto,Auto,*">
-          <TextBlock Grid.Row="0" Text="{DynamicResource Reader.Summary}" FontSize="15.5"
-                     FontWeight="SemiBold" Foreground="#FF3C4A47" />
-          <ScrollViewer Grid.Row="1" MaxHeight="196" VerticalScrollBarVisibility="Auto"
-                        Margin="0,8,0,0">
-            <TextBlock Text="{Binding Reader.Summary}" FontSize="13" Foreground="#FF45454F"
-                       TextWrapping="Wrap" LineHeight="19" />
+          <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Reader.Summary}" />
+          <ScrollViewer Grid.Row="1" MaxHeight="196" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+            <TextBlock Text="{Binding Reader.Summary}" FontSize="13.5" Foreground="{DynamicResource Text2}"
+                       TextWrapping="Wrap" LineHeight="20" Margin="0,0,12,0" />
           </ScrollViewer>
 
-          <TextBlock Grid.Row="2" Text="{Binding Reader.OutlineHint}" FontSize="15.5"
-                     FontWeight="SemiBold" Foreground="#FF3C4A47" Margin="0,14,0,0" />
+          <TextBlock Grid.Row="2" Classes="sectionTitle" Text="{Binding Reader.OutlineHint}" Margin="0,16,0,0" />
 
-          <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0">
+          <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="-4,6,-4,0">
             <ItemsControl ItemsSource="{Binding Reader.Contents}" ItemTemplate="{StaticResource ContentsRow}" />
           </ScrollViewer>
         </Grid>
@@ -109,8 +106,8 @@
 
       <!-- middle: the page, the box, and the ask row right under it -->
       <Grid Grid.Column="1" RowDefinitions="*,Auto" Margin="16,0,16,0">
-        <Border Grid.Row="0" Name="PageHost" Background="White" CornerRadius="8"
-                ClipToBounds="True" BorderBrush="#FFDCD9E8" BorderThickness="1"
+        <Border Grid.Row="0" Name="PageHost" Background="{DynamicResource Card}" CornerRadius="14"
+                ClipToBounds="True" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
                 PointerPressed="OnPagePointerPressed"
                 PointerMoved="OnPagePointerMoved"
                 PointerReleased="OnPagePointerReleased">
@@ -118,28 +115,30 @@
             <Image Name="PageImage" Source="{Binding Reader.PageBitmap}" Stretch="Uniform" />
             <Canvas Name="SelectionCanvas" IsHitTestVisible="False">
               <Rectangle Name="SelectionBand" IsVisible="False"
-                         Fill="#339E6A5A" Stroke="#CC9E6A5A" StrokeThickness="1.5" />
+                         Fill="#2E4C5FD5" Stroke="#CC4C5FD5" StrokeThickness="1.5" />
             </Canvas>
             <TextBlock Text="{DynamicResource Reader.Empty}" FontSize="14"
-                       Foreground="#FF8B95A3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Text3}" HorizontalAlignment="Center" VerticalAlignment="Center"
                        TextWrapping="Wrap" Width="320" TextAlignment="Center"
                        IsVisible="{Binding !Reader.HasPage}" />
           </Grid>
         </Border>
 
-        <Border Grid.Row="1" Background="{StaticResource Surface}" CornerRadius="8"
-                Padding="12,10" Margin="0,10,0,0">
+        <Border Grid.Row="1" Name="ReaderAskRow" Classes="surface" Padding="14,12" Margin="0,12,0,0">
           <StackPanel Spacing="8">
-            <TextBlock Text="{Binding Reader.SelectionLabel}" FontSize="12"
-                       Foreground="#FF6D7C79" TextWrapping="Wrap" MaxHeight="34" />
+            <TextBlock Classes="caption" FontSize="12.5" Text="{Binding Reader.SelectionLabel}"
+                       TextWrapping="Wrap" MaxHeight="36" />
             <Grid ColumnDefinitions="Auto,*,Auto">
-              <Button Grid.Column="0" Classes="dialog primary" Content="{Binding Reader.AskLabel}"
+              <Button Grid.Column="0" Name="ReaderAsk" Classes="mini filled" Content="{Binding Reader.AskLabel}"
                       Command="{Binding Reader.AskCommand}" VerticalAlignment="Center" />
-              <TextBox Grid.Column="1" Margin="8,0,8,0" FontSize="13" Height="32" Padding="8,4"
-                       VerticalContentAlignment="Center"
+              <TextBox Grid.Column="1" Name="ReaderQuestion" Classes="field" Margin="10,0,10,0" FontSize="13.5"
                        PlaceholderText="{DynamicResource Reader.AskPlaceholder}"
-                       Text="{Binding Reader.Question, Mode=TwoWay}" />
-              <Button Grid.Column="2" Classes="dialog" Content="{DynamicResource Reader.ClearSelection}"
+                       Text="{Binding Reader.Question, Mode=TwoWay}">
+                <TextBox.KeyBindings>
+                  <KeyBinding Gesture="Enter" Command="{Binding Reader.AskCommand}" />
+                </TextBox.KeyBindings>
+              </TextBox>
+              <Button Grid.Column="2" Name="ReaderClear" Classes="mini" Content="{DynamicResource Reader.ClearSelection}"
                       Command="{Binding Reader.ClearSelectionCommand}" VerticalAlignment="Center" />
             </Grid>
           </StackPanel>
@@ -147,13 +146,14 @@
       </Grid>
 
       <!-- right: what the lecture said, newest last -->
-      <Border Grid.Column="2" Background="{StaticResource Surface}" CornerRadius="10" Padding="16,14">
-        <Grid RowDefinitions="Auto,Auto,*">
-          <TextBlock Grid.Row="0" Text="{DynamicResource Reader.Log}" FontSize="15.5"
-                     FontWeight="SemiBold" Foreground="#FF3C4A47" />
+      <Border Grid.Column="2" Name="ReaderLogCard" Classes="surface" Padding="18,16">
+        <Grid RowDefinitions="Auto,Auto,Auto,*">
+          <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Reader.Log}" />
           <TextBlock Grid.Row="1" Text="{Binding Reader.Status}" IsVisible="{Binding Reader.HasStatus}"
-                     FontSize="12" Foreground="#FF8E1B1B" TextWrapping="Wrap" Margin="0,6,0,0" />
-          <ScrollViewer Grid.Row="2" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+                     FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" Margin="0,6,0,0" />
+          <TextBlock Grid.Row="2" Name="ReaderLogEmpty" Classes="caption" Text="{DynamicResource Reader.LogEmpty}"
+                     IsVisible="{Binding !Reader.HasExchanges}" TextWrapping="Wrap" Margin="0,10,0,0" />
+          <ScrollViewer Grid.Row="3" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
             <ItemsControl ItemsSource="{Binding Reader.Exchanges}" ItemTemplate="{StaticResource ExchangeRow}" />
           </ScrollViewer>
         </Grid>

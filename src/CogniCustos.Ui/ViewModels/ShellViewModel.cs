@@ -65,8 +65,10 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         };
         Reader.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName != nameof(ReaderViewModel.IsOpen)) return;
+            UpdateNavState();
             // back from the reader: the last page has moved on
-            if (e.PropertyName == nameof(ReaderViewModel.IsOpen) && !Reader.IsOpen) Study.Refresh();
+            if (!Reader.IsOpen) Study.Refresh();
         };
         Study.Refresh();
 
@@ -293,6 +295,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Switch the page area. Overlays close, so the page is what the user sees.</summary>
     public void Navigate(NavPage page)
     {
+        // the reader is a page too: another page in the navigation replaces it
+        if (Reader.IsOpen) Reader.Close();
         if (SettingsOpen) SettingsOpen = false;
         HelpOpen = false;
         MenuOpen = false;
@@ -307,7 +311,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     private void UpdateNavState()
     {
         if (NavLearning is null || NavAi is null) return;
-        foreach (var item in NavLearning.Concat(NavAi)) item.IsActive = item.Page == _page;
+        // settings marks its own button; the reader belongs to Study
+        var shown = Reader is { IsOpen: true } ? NavPage.Study : _page;
+        foreach (var item in NavLearning.Concat(NavAi)) item.IsActive = !_settingsOpen && item.Page == shown;
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(IsTodayPage));
         OnPropertyChanged(nameof(IsCalendarPage));
@@ -742,6 +748,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         private set
         {
             if (!Set(ref _settingsOpen, value)) return;
+            UpdateNavState();
             OnPropertyChanged(nameof(IsMenuActive));
             OnPropertyChanged(nameof(IsSettingsActive));
             OnPropertyChanged(nameof(IsBackdropVisible));
@@ -838,6 +845,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
     private void ToggleSettings()
     {
+        // settings would open under the reader
+        if (!SettingsOpen && Reader.IsOpen) Reader.Close();
         MenuOpen = false;
         HelpOpen = false;
         Today.CloseList();
@@ -1354,6 +1363,17 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     {
         Reader.Close();
         ClosePanels();
+    }
+
+    /// <summary>
+    /// What a click beside a floating panel closes: the help panel, the reminder list and the
+    /// language menu. The page under them stays open, the reader included.
+    /// </summary>
+    public void CloseFloating()
+    {
+        HelpOpen = false;
+        IsLanguageMenuOpen = false;
+        Today.CloseList();
     }
 
     /// <summary>Everything except the reader: used when the reader itself is what opens.</summary>

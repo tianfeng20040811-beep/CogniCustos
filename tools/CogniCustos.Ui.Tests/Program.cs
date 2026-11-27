@@ -902,6 +902,81 @@ internal static class Program
             Check(shell.InputText == "改到下周三", "with the dialog closed the microphone must fill the bottom box again");
         });
 
+        // ---- restyle step 2: the reader is a page beside the navigation ----
+        Test("reader_keeps_the_navigation_and_is_left_through_it", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Today);
+            vm.Reader.OpenPreview("demo-lecture.pdf");
+            Pump();
+            var page = w.GetVisualDescendants().OfType<ReaderPage>().First();
+            Check(page.IsEffectivelyVisible && Grid.GetColumn(page) == 1, "the reader covers the navigation");
+            Check(vm.NavLearning.Concat(vm.NavAi).Single(i => i.IsActive).Page == NavPage.Study,
+                "the navigation must mark Study while the reader is open");
+
+            vm.Navigate(NavPage.Calendar);
+            Pump();
+            Check(!vm.Reader.IsOpen && vm.IsCalendarPage, "a page in the navigation did not replace the reader");
+
+            vm.Reader.OpenPreview("demo-lecture.pdf");
+            Pump();
+            vm.ToggleSettingsCommand.Execute(null);
+            Pump();
+            Check(!vm.Reader.IsOpen && vm.SettingsOpen, "settings opened under the reader");
+            Check(vm.NavLearning.Concat(vm.NavAi).All(i => !i.IsActive) && vm.IsSettingsActive,
+                "with settings open, only the settings button may be marked");
+            vm.ToggleSettingsCommand.Execute(null);
+            Pump();
+
+            vm.Reader.OpenPreview("demo-lecture.pdf");
+            Pump();
+            vm.ToggleHelpCommand.Execute(null);
+            Pump();
+            var help = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "HelpPanel");
+            Check(vm.Reader.IsOpen && help.IsEffectivelyVisible && help.ZIndex > page.ZIndex,
+                "help must open over the reader without closing it");
+            w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Pump();
+            Check(!vm.HelpOpen && vm.Reader.IsOpen, "Escape must close the help panel first, not the reader under it");
+            vm.ToggleHelpCommand.Execute(null);
+            Pump();
+            vm.CloseFloating(); // what a click beside the panel does
+            Pump();
+            Check(!vm.HelpOpen && vm.Reader.IsOpen, "a click beside the help panel closed the reader as well");
+            w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Pump();
+            Check(!vm.Reader.IsOpen, "Escape with nothing above the reader must close it");
+        });
+
+        Test("reader_uses_the_page_cards_and_buttons", (vm, w) =>
+        {
+            ShellScenarios.Apply(vm, "reader-ask");
+            Pump();
+            var page = w.GetVisualDescendants().OfType<ReaderPage>().First();
+            Border Card(string name) => page.GetVisualDescendants().OfType<Border>().First(b => b.Name == name);
+            Check(new[] { "ReaderSummaryCard", "ReaderAskRow", "ReaderLogCard" }.All(n => Card(n).Classes.Contains("surface")),
+                "the reader's panels are not the page cards");
+            Button ButtonNamed(string name) => page.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
+            Check(ButtonNamed("ReaderAsk").Classes.Contains("mini") && ButtonNamed("ReaderAsk").Classes.Contains("filled"),
+                "asking is the page's one main action");
+            Check(new[] { "ReaderClear", "ReaderOpenFile" }.All(n => ButtonNamed(n).Classes.Contains("mini") && !ButtonNamed(n).Classes.Contains("filled")),
+                "the other reader buttons are not the outlined page buttons");
+            Check(page.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "ReaderQuestion").Classes.Contains("field"),
+                "the question box is not the page text box");
+            var small = page.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("icon"))
+                .Where(b => b.Bounds.Height < 36).ToList();
+            Check(small.Count == 0, "an icon button in the reader is under 36 high");
+
+            // the empty commentary column says what to do; it goes once there is an answer
+            vm.Reader.OpenPreview("demo-lecture.pdf");
+            Pump();
+            var empty = page.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "ReaderLogEmpty");
+            Check(!vm.Reader.HasExchanges && empty.IsEffectivelyVisible, "an empty commentary column gives no hint");
+            vm.Reader.Question = Localizer.Get("Reader.DefaultQuestion");
+            vm.Reader.AskAsync().GetAwaiter().GetResult();
+            Pump();
+            Check(vm.Reader.HasExchanges && !empty.IsEffectivelyVisible, "the hint stays next to an answer");
+        });
+
         Test("help_panel_explains_the_app_instead_of_a_placeholder", (vm, w) =>
         {
             vm.ToggleHelpCommand.Execute(null);
