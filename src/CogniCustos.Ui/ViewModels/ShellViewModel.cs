@@ -41,6 +41,30 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Reasoning = new ReasoningViewModel();
         Dialog = new DialogViewModel();
         Reader = new ReaderViewModel(() => _source.CreateReader());
+
+        // Study page: the reader says what happened, the shell records it and refreshes the page.
+        Study = new StudyViewModel(_source, OpenStudyDocumentAsync);
+        Reader.DocumentOpened += (_, _) =>
+        {
+            Record(() =>
+            {
+                _source.StudyOpened(Reader.DocumentPath, Reader.Title, Reader.PageCount);
+                _source.StudyPageSeen(Reader.DocumentPath, Reader.CurrentPage);
+            });
+            Study.Refresh(Reader.DocumentPath);
+        };
+        Reader.PageShown += (_, page) => Record(() => _source.StudyPageSeen(Reader.DocumentPath, page));
+        Reader.QuestionAnswered += (_, exchange) =>
+        {
+            Record(() => _source.StudyAsked(Reader.DocumentPath, exchange.Page, exchange.Question));
+            Study.Refresh();
+        };
+        Reader.PropertyChanged += (_, e) =>
+        {
+            // back from the reader: the last page has moved on
+            if (e.PropertyName == nameof(ReaderViewModel.IsOpen) && !Reader.IsOpen) Study.Refresh();
+        };
+        Study.Refresh();
         Advanced = new AdvancedViewModel(
             save: (row, text) =>
             {
@@ -834,6 +858,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Dialog.RefreshText(BuildDialogButtons);
         Reasoning.RefreshText();
         Reader.RefreshText();
+        Study.RefreshText();
         Advanced.RefreshText();
         foreach (var card in Cards) card.Refresh();
         Today.ResetSeeds(BuildTodaySeeds());
@@ -1239,6 +1264,33 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Toast = text;
         _toastTimer.Stop();
         if (HasToast) _toastTimer.Start();
+    }
+
+    /// <summary>The study page: documents read, where the user left off, and the pages asked about most.</summary>
+    public StudyViewModel Study { get; }
+
+    /// <summary>Open a document from the study page at a page; null on success, else the reason.</summary>
+    private async Task<string?> OpenStudyDocumentAsync(string path, int page)
+    {
+        // the reader is a full page: get the drawer and the settings page out of its way
+        ClosePanels();
+        return await Reader.OpenAsync(path, page).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// The reading record is a convenience: a write that fails must not get in the way of
+    /// reading, so the failure is dropped here and the page simply shows what was stored.
+    /// </summary>
+    private static void Record(Action write)
+    {
+        try
+        {
+            write();
+        }
+        catch (Exception)
+        {
+            // see above
+        }
     }
 
     /// <summary>Show a one-line message on the reasoning panel; used by the reader too.</summary>

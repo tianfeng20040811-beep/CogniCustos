@@ -17,11 +17,30 @@ public sealed class DemoReaderService : IReaderService
         0xFF4B6B63, 0xFF5B4B6B, 0xFF6B5B4B, 0xFF4B5B6B, 0xFF695B5B, 0xFF4B6B5B, 0xFF5B6B4B, 0xFF5B4B5B,
     ];
 
-    public string Title => Localizer.Get("Demo.Reader.Title");
+    private readonly Func<string, (string TitleKey, int Pages)?>? _known;
+    private string? _titleKey;
+    private int _pages = DefaultPages;
 
-    public int PageCount => 8;
+    /// <summary>Pages of the drawn document when the path is not one the demo knows.</summary>
+    public const int DefaultPages = 8;
 
-    public string? Open(string path) => null;
+    /// <param name="known">
+    /// Optional: the demo's own study documents, so "continue" on one of them opens it under
+    /// its name and page count. Any other path opens the default drawn document.
+    /// </param>
+    public DemoReaderService(Func<string, (string TitleKey, int Pages)?>? known = null) => _known = known;
+
+    public string Title => Localizer.Get(_titleKey ?? "Demo.Reader.Title");
+
+    public int PageCount => _pages;
+
+    public string? Open(string path)
+    {
+        var hit = _known?.Invoke(path);
+        _titleKey = hit?.TitleKey;
+        _pages = hit?.Pages ?? DefaultPages;
+        return null;
+    }
 
     public ReaderPageImage Render(int page, int targetWidth)
     {

@@ -110,6 +110,24 @@ public static class ShellScenarios
             case "study":
                 vm.Navigate(NavPage.Study);
                 break;
+            case "study-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                break;
+            case "study-assistant":
+                vm.Navigate(NavPage.Study);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "study-empty":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                foreach (var row in vm.Study.Documents.ToList())
+                {
+                    row.ForgetCommand.Execute(null); // arms
+                    row.ForgetCommand.Execute(null); // removes
+                }
+
+                break;
             case "chat":
                 vm.InputText = "帮我把 SDLC 复习排进下周";
                 vm.SubmitInputCommand.Execute(null);

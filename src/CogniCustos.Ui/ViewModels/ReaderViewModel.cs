@@ -93,6 +93,21 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         private set => Set(ref _isOpen, value);
     }
 
+    // ---------- what the shell records for the study page ----------
+    // The reader never touches a data source; it says what happened and the shell records it.
+
+    /// <summary>The file that is open (empty when the reader is closed).</summary>
+    public string DocumentPath { get; private set; } = string.Empty;
+
+    /// <summary>A file opened and its first page is on screen.</summary>
+    public event EventHandler? DocumentOpened;
+
+    /// <summary>The user moved to another page of the open file.</summary>
+    public event EventHandler<int>? PageShown;
+
+    /// <summary>A question was answered (raised after it is added to <see cref="Exchanges"/>).</summary>
+    public event EventHandler<ReaderExchange>? QuestionAnswered;
+
     public string Title
     {
         get => _title;
@@ -251,9 +266,10 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     /// Open a file and show its first page. Returns null on success, or the reason the file
     /// could not be opened (the caller shows it; the window stays closed).
     /// </summary>
-    public async Task<string?> OpenAsync(string path)
+    /// <param name="startPage">The page to show first; the study page passes the page the user left off on.</param>
+    public async Task<string?> OpenAsync(string path, int startPage = 1)
     {
-        if (OpenCore(path) is { } failure) return failure;
+        if (OpenCore(path, startPage) is { } failure) return failure;
         await ReadOutlineAsync().ConfigureAwait(true);
         return null;
     }
@@ -262,7 +278,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     /// Everything that must happen before the window appears: open, first page, clear the
     /// previous document's state. Shared by the async path and the fixture path.
     /// </summary>
-    private string? OpenCore(string path)
+    private string? OpenCore(string path, int startPage = 1)
     {
         _service ??= _factory();
 
@@ -284,16 +300,19 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
 
         Title = _service.Title;
         PageCount = _service.PageCount;
-        CurrentPage = 1;
+        var first = Math.Clamp(startPage, 1, Math.Max(1, PageCount));
+        CurrentPage = first;
         Summary = string.Empty;
         Status = string.Empty;
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
         Contents.Clear();
         ClearSelection();
+        DocumentPath = path;
         IsOpen = true;
 
-        ShowPage(1);
+        ShowPage(first);
+        DocumentOpened?.Invoke(this, EventArgs.Empty);
         return null;
     }
 
@@ -367,6 +386,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         CurrentPage = target;
         ClearSelection();
         ShowPage(target);
+        PageShown?.Invoke(this, target);
     }
 
     private void ShowPage(int page)
@@ -436,9 +456,11 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         try
         {
             var answer = await _service.AskAsync(page, x0, y0, x1, y1, question).ConfigureAwait(true);
-            Exchanges.Add(new ReaderExchange(page, question, answer));
+            var exchange = new ReaderExchange(page, question, answer);
+            Exchanges.Add(exchange);
             OnPropertyChanged(nameof(HasExchanges));
             Question = string.Empty;
+            QuestionAnswered?.Invoke(this, exchange);
         }
         catch (Exception ex)
         {
@@ -461,6 +483,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         _service?.Close();
         _service = null;
 
+        DocumentPath = string.Empty;
         IsOpen = false;
         Title = string.Empty;
         Summary = string.Empty;

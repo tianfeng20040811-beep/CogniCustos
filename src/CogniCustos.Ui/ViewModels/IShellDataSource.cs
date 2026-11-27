@@ -141,6 +141,35 @@ public interface IShellDataSource
     /// </summary>
     IReaderService CreateReader();
 
+    // ---------- study page: what was read and asked (plan, "学习页方案") ----------
+    // The user's own reading record. The program writes it directly, like a calendar entry
+    // the user adds by hand: it is not AI output, so it does not go through the approval
+    // gate. The defaults keep sources without a store working: the page shows its empty state.
+
+    /// <summary>Documents opened in the reader, any order (the page sorts by last opened).</summary>
+    IReadOnlyList<StudyDocument> StudyDocuments() => [];
+
+    /// <summary>The questions asked in one document, any order.</summary>
+    IReadOnlyList<StudyQuestion> StudyQuestions(string path) => [];
+
+    /// <summary>The reader opened this file. A file seen before keeps its last page.</summary>
+    void StudyOpened(string path, string title, int pageCount)
+    {
+    }
+
+    /// <summary>The user is now on this page of the file.</summary>
+    void StudyPageSeen(string path, int page)
+    {
+    }
+
+    /// <summary>A question was asked about this page and answered. The answer is not passed.</summary>
+    void StudyAsked(string path, int page, string question)
+    {
+    }
+
+    /// <summary>Remove the file from the list, together with its questions. Null on success.</summary>
+    string? StudyForget(string path) => CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Unsupported");
+
     /// <summary>
     /// What the advanced panel shows: every prompt the app sends plus the inference parameters.
     /// P0 renders it read-only; the values must be the ones the call sites really use.

@@ -1501,6 +1501,253 @@ internal static class Program
             Check(!Root().Classes.Contains("compact"), "the month did not go back to titles");
         });
 
+        // ---- study page: recent documents and the weak-point map (plan, "学习页方案") ----
+        Test("study_lists_recent_documents_newest_first", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            var study = vm.Study;
+
+            Check(study.HasDocuments && !study.IsEmpty, "the demo has a reading record");
+            Check(study.Documents.Count == 3, $"expected 3 documents, got {study.Documents.Count}");
+            Check(study.Documents[0].Path == DemoShellDataSource.DemoSadPath
+                  && study.Documents[1].Path == DemoShellDataSource.DemoPlanPath
+                  && study.Documents[2].Path == DemoShellDataSource.DemoObPath,
+                "documents must be listed by when they were last opened, newest first");
+            Check(study.Summary == string.Format(Localizer.Get("Study.Summary"), 3, 9), $"wrong summary '{study.Summary}'");
+
+            var first = study.Documents[0];
+            Check(first.Detail == string.Format(Localizer.Get("Study.Doc.Detail"), 24, 12, Localizer.Get("Study.Today"), 7),
+                $"wrong detail line '{first.Detail}'");
+            Check(first.IsSelected && study.Selected == first, "the newest document is selected at first");
+
+            var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "StudyDocList");
+            var rows = list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("docRow")).ToList();
+            Check(rows.Count == 3 && rows.Count(r => r.Classes.Contains("selected")) == 1, "one row per document, one selected");
+            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+            Check(buttons.All(b => b.Bounds.Height >= 36), "a button in the document list is under 36 high");
+            Check(w.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "StudyEmpty").IsVisible == false,
+                "the empty state shows although there are documents");
+        });
+
+        Test("study_map_has_a_square_per_page_in_three_shades", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            var study = vm.Study;
+
+            Check(study.Cells.Count == 24, $"one square per page: expected 24, got {study.Cells.Count}");
+            StudyPageCell Cell(int page) => study.Cells[page - 1];
+            Check(!Cell(1).IsAsked && !Cell(1).IsHot, "page 1 was never asked about");
+            Check(Cell(3).IsAsked && !Cell(3).IsHot, "page 3 was asked about once");
+            Check(Cell(12).IsHot && Cell(18).IsHot, "pages asked about twice or more are dark");
+
+            var map = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "StudyMap");
+            var squares = map.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("pageCell")).ToList();
+            Check(squares.Count == 24, $"expected 24 squares on screen, got {squares.Count}");
+            Check(squares.All(b => b.Bounds.Width >= 40 && b.Bounds.Height >= 40), "a page square is under 40");
+            Check(squares.Count(b => b.Classes.Contains("hot")) == 2 && squares.Count(b => b.Classes.Contains("asked")) == 2,
+                "the shades on screen do not match the counts");
+
+            Avalonia.Media.Color Fill(Button b) =>
+                ((Avalonia.Media.ISolidColorBrush)b.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
+                    .First(p => p.Name == "PART_ContentPresenter").Background!).Color;
+            var hot = Fill(squares[11]);
+            var asked = Fill(squares[2]);
+            var none = Fill(squares[0]);
+            Check(hot != asked && asked != none && hot != none, "the three shades are not three colours");
+
+            // most-asked pages under the map: most first, then the latest
+            Check(study.HotPages.Select(h => h.Page).SequenceEqual(new[] { 12, 18, 13 }),
+                $"wrong most-asked pages: {string.Join(",", study.HotPages.Select(h => h.Page))}");
+            Check(study.HotPages[0].LastQuestion == string.Format(Localizer.Get("Study.Hot.Last"), Localizer.Get("Demo.Study.Q1")),
+                "the most-asked page must show the latest question asked there");
+            Check(study.MapCaption.Contains(study.Selected!.Title), "the caption does not name the document");
+        });
+
+        Test("study_selecting_a_document_switches_the_map", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            var study = vm.Study;
+
+            study.Documents[1].SelectCommand.Execute(null);
+            Pump();
+            Check(study.Selected?.Path == DemoShellDataSource.DemoPlanPath, "selecting did not switch the document");
+            Check(study.Documents.Count(d => d.IsSelected) == 1 && study.Documents[1].IsSelected, "the row highlight did not follow");
+            Check(study.Cells.Count == DemoReaderService.DefaultPages && study.HotPages.Single().Page == 6,
+                "the map does not show the second document");
+
+            study.Documents[2].SelectCommand.Execute(null);
+            Pump();
+            Check(study.Cells.Count == 18 && study.HotPages.Count == 0 && study.SelectedHasNoQuestions,
+                "a document without questions must show its pages and the no-questions line");
+            var empty = w.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "StudyMapEmpty");
+            Check(empty.IsEffectivelyVisible, "the no-questions line is not shown");
+        });
+
+        Test("study_square_opens_the_reader_at_that_page", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+
+            vm.Study.Cells[17].OpenCommand.Execute(null);
+            Pump();
+            Check(vm.Reader.IsOpen, "the square did not open the reader");
+            Check(vm.Reader.CurrentPage == 18, $"the reader opened on page {vm.Reader.CurrentPage}, expected 18");
+            Check(vm.Reader.PageCount == 24 && vm.Reader.Title == Localizer.Get("Demo.Study.Doc1"),
+                "the reader opened another document");
+            Check(vm.Reader.DocumentPath == DemoShellDataSource.DemoSadPath, "the reader does not know which file is open");
+        });
+
+        Test("study_continue_returns_to_the_last_page_and_remembers_the_next", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+
+            vm.Study.Documents[1].ContinueCommand.Execute(null);
+            Pump();
+            Check(vm.Reader.IsOpen && vm.Reader.CurrentPage == 3, $"continue opened page {vm.Reader.CurrentPage}, expected 3");
+
+            vm.Reader.NextPageCommand.Execute(null);
+            vm.Reader.NextPageCommand.Execute(null);
+            Pump();
+            vm.Reader.CloseCommand.Execute(null);
+            Pump();
+
+            var plan = vm.Study.Documents.First(d => d.Path == DemoShellDataSource.DemoPlanPath);
+            Check(plan.Document.LastPage == 5, $"the last page was not remembered: {plan.Document.LastPage}");
+            Check(vm.Study.Documents[0] == plan, "the document just read must move to the top");
+            Check(vm.Study.Selected == plan, "the document just read must be the one shown on the map");
+            Check(plan.Detail.Contains(Localizer.Get("Study.Today")), "the detail line does not say it was read today");
+        });
+
+        Test("study_counts_a_question_asked_in_the_reader", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            Check(!vm.Study.Cells[4].IsAsked, "page 5 starts without questions");
+
+            vm.Study.Cells[4].OpenCommand.Execute(null);
+            Pump();
+            vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
+            vm.Reader.Question = "What is a stakeholder?";
+            vm.Reader.AskAsync().GetAwaiter().GetResult();
+            Pump();
+
+            Check(vm.Study.Summary == string.Format(Localizer.Get("Study.Summary"), 3, 10), $"the count did not go up: '{vm.Study.Summary}'");
+            var cell = vm.Study.Cells[4];
+            Check(cell.Count == 1 && cell.IsAsked, "page 5 is not marked as asked about");
+            Check(vm.Study.HotPages.All(h => h.Page != 5) || vm.Study.HotPages.Any(h => h.LastQuestion.Contains("stakeholder")),
+                "a listed page shows another question");
+
+            // the record keeps the question, never the answer
+            var data = (IShellDataSource)typeof(ShellViewModel)
+                .GetField("_source", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(vm)!;
+            var stored = data.StudyQuestions(DemoShellDataSource.DemoSadPath).Last();
+            Check(stored.Page == 5 && stored.Question == "What is a stakeholder?", "the question was not stored with its page");
+            Check(!stored.Question.Contains(Localizer.Get("Demo.Reader.Answer")[..10]), "the AI's answer was stored");
+        });
+
+        Test("study_records_a_document_opened_from_the_file_picker", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            vm.Reader.OpenPreview("my-notes.pdf");
+            Pump();
+            vm.Reader.CloseCommand.Execute(null);
+            Pump();
+
+            Check(vm.Study.Documents.Count == 4, $"the new document was not recorded ({vm.Study.Documents.Count})");
+            var added = vm.Study.Documents[0];
+            Check(added.Path == "my-notes.pdf" && added.Document.PageCount == DemoReaderService.DefaultPages && added.Document.LastPage == 1,
+                "the new document has the wrong page count or last page");
+            Check(vm.Study.Selected == added && vm.Study.SelectedHasNoQuestions, "the new document should be shown, without questions");
+        });
+
+        Test("study_remove_takes_two_presses_and_drops_the_questions", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            var row = vm.Study.Documents[0];
+
+            row.ForgetCommand.Execute(null);
+            Pump();
+            Check(vm.Study.Documents.Count == 3 && row.ForgetArmed, "the first press must only arm");
+            var armed = w.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.Classes.Contains("danger") && b.IsEffectivelyVisible);
+            Check(armed is not null && (string?)armed.Content == Localizer.Get("Study.Forget.Confirm"),
+                "the armed remove is not shown as a worded button");
+
+            row.ForgetCommand.Execute(null);
+            Pump();
+            Check(vm.Study.Documents.Count == 2 && vm.Study.Documents.All(d => d.Path != DemoShellDataSource.DemoSadPath),
+                "the second press did not remove the document");
+            Check(vm.Study.Summary == string.Format(Localizer.Get("Study.Summary"), 2, 2), $"its questions were not dropped: '{vm.Study.Summary}'");
+            Check(vm.Study.Selected?.Path == DemoShellDataSource.DemoPlanPath, "the next document should be shown");
+        });
+
+        Test("study_without_a_record_shows_how_to_start", (_, _) =>
+        {
+            var shell = new ShellViewModel(new RecordingSource());
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            try
+            {
+                shell.Navigate(NavPage.Study);
+                Pump();
+
+                Check(shell.Study.IsEmpty && shell.Study.Documents.Count == 0, "a source without a record must be empty");
+                var empty = window.GetVisualDescendants().OfType<Border>().First(b => b.Name == "StudyEmpty");
+                Check(empty.IsEffectivelyVisible, "the empty state is not shown");
+                var open = window.GetVisualDescendants().OfType<Button>().First(b => b.Name == "StudyEmptyOpen");
+                Check(open.IsEffectivelyVisible && open.Bounds.Height >= 36, "the empty state has no usable open button");
+                Check(!window.GetVisualDescendants().OfType<Border>().First(b => b.Name == "StudyDocsCard").IsEffectivelyVisible,
+                    "the document list shows although there is nothing in it");
+                Check(!window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "StudySummary").IsEffectivelyVisible,
+                    "a summary of nothing is shown");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("study_says_when_a_document_cannot_be_opened", (_, _) =>
+        {
+            var source = new RecordingSource();
+            source.StudyDocs.Add(new StudyDocument("moved.pdf", "Moved away", 10, 4, DateTime.Now, 0));
+            source.Reader.OpenFailure = "the file is not there";
+            var shell = new ShellViewModel(source);
+            Pump();
+
+            shell.Study.Documents[0].ContinueCommand.Execute(null);
+            Pump();
+            Check(!shell.Reader.IsOpen, "a failed open must not show the reader");
+            Check(shell.Study.HasMessage && shell.Study.Message.Contains("the file is not there"),
+                $"the failure was not said on the study page: '{shell.Study.Message}'");
+        });
+
+        Test("study_page_stays_clear_of_the_ask_pill", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
+            var pillTop = pill.TranslatePoint(new Point(0, 0), w)!.Value.Y;
+            foreach (var name in new[] { "StudyDocsCard", "StudyMapCard" })
+            {
+                var card = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == name);
+                var bottom = card.TranslatePoint(new Point(0, card.Bounds.Height), w)!.Value.Y;
+                Check(bottom < pillTop, $"{name} ({bottom:F0}) runs under the ask pill ({pillTop:F0})");
+            }
+
+            var hot = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "StudyHotList")
+                .GetVisualDescendants().OfType<Button>().ToList();
+            Check(hot.Count == 3 && hot.All(b => b.Bounds.Height >= 36), "the most-asked pages are not three usable rows");
+        });
+
         Test("inbox_marks_the_tag_red_and_sets_time_and_place_apart", (vm, w) =>
         {
             vm.Navigate(NavPage.Inbox);
@@ -2442,6 +2689,11 @@ internal sealed class RecordingSource : IShellDataSource
 
     /// <summary>The stub the reader tests drive; the shell keeps the same instance.</summary>
     public StubReader Reader { get; } = new();
+
+    /// <summary>The study record this source reports (empty unless a test fills it).</summary>
+    public List<StudyDocument> StudyDocs { get; } = [];
+
+    public IReadOnlyList<StudyDocument> StudyDocuments() => StudyDocs;
 }
 
 /// <summary>Refuses every decision, so the "write failed" path can be asserted.</summary>

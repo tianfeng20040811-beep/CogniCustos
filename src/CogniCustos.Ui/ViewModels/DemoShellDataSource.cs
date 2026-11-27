@@ -32,7 +32,119 @@ public sealed class DemoShellDataSource : IShellDataSource
         Seed(today.AddDays(5), "09:00", "10:00", "Demo.Strip2");
         Seed(today.AddDays(5), "13:00", "14:00", "Demo.Strip1");
         Seed(today.AddDays(5), "23:00", "23:59", "Demo.Strip4");
+        SeedStudy();
     }
+
+    // ---------- study page: an in-memory reading record ----------
+
+    private sealed class DemoStudyDoc
+    {
+        public required string Path { get; init; }
+
+        /// <summary>Demo documents are named through the resources so they follow the language.</summary>
+        public string? TitleKey { get; init; }
+
+        public string Title { get; set; } = string.Empty;
+
+        public int Pages { get; set; }
+
+        public int LastPage { get; set; } = 1;
+
+        public DateTime OpenedAt { get; set; }
+
+        public string DisplayTitle => TitleKey is null ? Title : Localizer.Get(TitleKey);
+    }
+
+    private sealed record DemoStudyQuestion(string Path, int Page, string? Key, string Text, DateTime AskedAt)
+    {
+        public string Question => Key is null ? Text : Localizer.Get(Key);
+    }
+
+    private readonly List<DemoStudyDoc> _studyDocs = [];
+    private readonly List<DemoStudyQuestion> _studyQuestions = [];
+
+    /// <summary>Paths of the demo's own study documents (none of them exists on disk).</summary>
+    public const string DemoSadPath = "demo-sad-05.pdf";
+    public const string DemoPlanPath = "demo-lecture.pdf";
+    public const string DemoObPath = "demo-ob-02.pptx";
+
+    private void SeedStudy()
+    {
+        var now = DateTime.Now;
+        _studyDocs.Add(new DemoStudyDoc
+        {
+            Path = DemoSadPath, TitleKey = "Demo.Study.Doc1", Pages = 24, LastPage = 12, OpenedAt = now.AddMinutes(-40),
+        });
+        _studyDocs.Add(new DemoStudyDoc
+        {
+            Path = DemoPlanPath, TitleKey = "Demo.Reader.Title", Pages = DemoReaderService.DefaultPages, LastPage = 3,
+            OpenedAt = now.AddDays(-1),
+        });
+        _studyDocs.Add(new DemoStudyDoc
+        {
+            Path = DemoObPath, TitleKey = "Demo.Study.Doc3", Pages = 18, LastPage = 7, OpenedAt = now.AddDays(-3),
+        });
+
+        // page 12 is the one the user keeps coming back to; page 18 twice; pages 3 and 13 once
+        AskSeed(DemoSadPath, 12, "Demo.Study.Q2", now.AddDays(-3));
+        AskSeed(DemoSadPath, 12, "Demo.Study.Q2", now.AddDays(-1));
+        AskSeed(DemoSadPath, 12, "Demo.Study.Q1", now.AddMinutes(-45));
+        AskSeed(DemoSadPath, 18, "Demo.Study.Q5", now.AddDays(-2));
+        AskSeed(DemoSadPath, 18, "Demo.Study.Q5", now.AddDays(-1).AddHours(-2));
+        AskSeed(DemoSadPath, 3, "Demo.Study.Q3", now.AddDays(-3).AddHours(1));
+        AskSeed(DemoSadPath, 13, "Demo.Study.Q4", now.AddMinutes(-50));
+        AskSeed(DemoPlanPath, 6, "Demo.Study.Q6", now.AddDays(-2));
+        AskSeed(DemoPlanPath, 6, "Demo.Study.Q6", now.AddDays(-1));
+    }
+
+    private void AskSeed(string path, int page, string key, DateTime at) =>
+        _studyQuestions.Add(new DemoStudyQuestion(path, page, key, string.Empty, at));
+
+    public IReadOnlyList<StudyDocument> StudyDocuments() =>
+        _studyDocs.Select(d => new StudyDocument(d.Path, d.DisplayTitle, d.Pages, d.LastPage, d.OpenedAt,
+                _studyQuestions.Count(q => q.Path == d.Path)))
+            .ToList();
+
+    public IReadOnlyList<StudyQuestion> StudyQuestions(string path) =>
+        _studyQuestions.Where(q => q.Path == path)
+            .OrderBy(q => q.AskedAt)
+            .Select(q => new StudyQuestion(q.Page, q.Question, q.AskedAt))
+            .ToList();
+
+    public void StudyOpened(string path, string title, int pageCount)
+    {
+        var doc = _studyDocs.FirstOrDefault(d => d.Path == path);
+        if (doc is null)
+        {
+            _studyDocs.Add(new DemoStudyDoc { Path = path, Title = title, Pages = pageCount, OpenedAt = DateTime.Now });
+            return;
+        }
+
+        if (doc.TitleKey is null) doc.Title = title;
+        if (pageCount > 0) doc.Pages = pageCount;
+        doc.OpenedAt = DateTime.Now;
+    }
+
+    public void StudyPageSeen(string path, int page)
+    {
+        if (_studyDocs.FirstOrDefault(d => d.Path == path) is { } doc && page >= 1) doc.LastPage = page;
+    }
+
+    public void StudyAsked(string path, int page, string question) =>
+        _studyQuestions.Add(new DemoStudyQuestion(path, page, null, question, DateTime.Now));
+
+    public string? StudyForget(string path)
+    {
+        if (_studyDocs.RemoveAll(d => d.Path == path) == 0) return Localizer.Get("Study.Error.Missing");
+        _studyQuestions.RemoveAll(q => q.Path == path);
+        return null;
+    }
+
+    /// <summary>The demo reader opens the demo's own documents under their names and page counts.</summary>
+    private (string TitleKey, int Pages)? KnownDocument(string path) =>
+        _studyDocs.FirstOrDefault(d => d.Path == path && d.TitleKey is not null) is { } doc
+            ? (doc.TitleKey!, doc.Pages)
+            : null;
 
     private void Seed(DateTime date, string start, string end, string titleKey) =>
         _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, Localizer.Get(titleKey)));
@@ -163,7 +275,7 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public string? SetGpu(bool enabled) => null;
 
-    public IReaderService CreateReader() => new DemoReaderService();
+    public IReaderService CreateReader() => new DemoReaderService(KnownDocument);
 
     // ---------- advanced panel (demo store) ----------
     //

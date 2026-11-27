@@ -291,21 +291,161 @@
       <!-- page: calendar (month and selected day) -->
       <views:CalendarPage IsVisible="{Binding IsCalendarPage}" Margin="40,28,40,84" />
 
-      <!-- page: study (point-read entry) -->
-      <StackPanel IsVisible="{Binding IsStudyPage}" Margin="40,28,40,0" Spacing="12">
-        <TextBlock Classes="pageTitle" Text="{DynamicResource Study.Title}" />
-        <TextBlock Text="{DynamicResource Study.Hint}" FontSize="15" TextWrapping="Wrap"
-                   Foreground="{DynamicResource Text2}" MaxWidth="560" HorizontalAlignment="Left" />
-        <Button Name="ReadFileTile" Classes="primaryAction" Click="OnReadFileClicked"
-                HorizontalAlignment="Left" Margin="0,6,0,0"
-                AutomationProperties.Name="{DynamicResource Study.OpenFile}">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <TextBlock Classes="glyph" Text="&#xE736;" FontSize="16" Foreground="White" />
-            <TextBlock Text="{DynamicResource Study.OpenFile}" FontSize="14.5" Foreground="White"
-                       VerticalAlignment="Center" />
+      <!-- page: study — the documents being read, where the user left off, and which pages
+           raised the most questions ("weak points", counted by questions asked) -->
+      <Grid IsVisible="{Binding IsStudyPage}" RowDefinitions="Auto,*" Margin="40,28,40,84">
+
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,28">
+          <StackPanel Grid.Column="0" Spacing="4">
+            <TextBlock Classes="pageTitle" Text="{DynamicResource Study.Title}" />
+            <TextBlock Name="StudySummary" Classes="caption" FontSize="14" Text="{Binding Study.Summary}"
+                       IsVisible="{Binding Study.HasDocuments}" />
+            <TextBlock Name="StudyMessage" Text="{Binding Study.Message}" IsVisible="{Binding Study.HasMessage}"
+                       FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
           </StackPanel>
-        </Button>
-      </StackPanel>
+          <Button Grid.Column="1" Name="ReadFileTile" Classes="mini filled" Click="OnReadFileClicked"
+                  VerticalAlignment="Top" IsVisible="{Binding Study.HasDocuments}"
+                  AutomationProperties.Name="{DynamicResource Study.OpenFile}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="glyph" Text="&#xE8E5;" FontSize="14" Foreground="{DynamicResource OnAccent}" />
+              <TextBlock Text="{DynamicResource Study.OpenFile}" FontSize="13" VerticalAlignment="Center"
+                         Foreground="{DynamicResource OnAccent}" />
+            </StackPanel>
+          </Button>
+        </Grid>
+
+        <!-- nothing read yet: say how the page fills up -->
+        <Border Grid.Row="1" Name="StudyEmpty" Classes="surface" IsVisible="{Binding Study.IsEmpty}"
+                Width="560" Padding="28,24" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0">
+          <StackPanel Spacing="16">
+            <TextBlock Classes="sectionTitle" Text="{DynamicResource Study.Empty.Title}" />
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto">
+              <Border Grid.Row="0" Classes="stepNumber"><TextBlock Text="1" /></Border>
+              <TextBlock Grid.Row="0" Grid.Column="1" Classes="body" TextWrapping="Wrap" Margin="12,2,0,12"
+                         Text="{DynamicResource Study.Empty.Step1}" />
+              <Border Grid.Row="1" Classes="stepNumber"><TextBlock Text="2" /></Border>
+              <TextBlock Grid.Row="1" Grid.Column="1" Classes="body" TextWrapping="Wrap" Margin="12,2,0,12"
+                         Text="{DynamicResource Study.Empty.Step2}" />
+              <Border Grid.Row="2" Classes="stepNumber"><TextBlock Text="3" /></Border>
+              <TextBlock Grid.Row="2" Grid.Column="1" Classes="body" TextWrapping="Wrap" Margin="12,2,0,0"
+                         Text="{DynamicResource Study.Empty.Step3}" />
+            </Grid>
+            <Button Name="StudyEmptyOpen" Classes="mini filled" Click="OnReadFileClicked" HorizontalAlignment="Left"
+                    AutomationProperties.Name="{DynamicResource Study.OpenFile}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="glyph" Text="&#xE8E5;" FontSize="14" Foreground="{DynamicResource OnAccent}" />
+                <TextBlock Text="{DynamicResource Study.OpenFile}" FontSize="13" VerticalAlignment="Center"
+                           Foreground="{DynamicResource OnAccent}" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1" ColumnDefinitions="1.6*,28,*" IsVisible="{Binding Study.HasDocuments}">
+
+          <!-- recent documents: pick one to see its map, or continue where it was left -->
+          <Border Grid.Column="0" Name="StudyDocsCard" Classes="surface">
+            <Grid RowDefinitions="Auto,*">
+              <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Study.Recent.Title}"
+                         Margin="0,0,0,12" />
+              <ScrollViewer Grid.Row="1" Name="StudyDocsScroll" VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl Name="StudyDocList" ItemsSource="{Binding Study.Documents}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:StudyDocumentRow">
+                      <Border Classes="docRow" Classes.selected="{Binding IsSelected}">
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                          <Button Grid.Column="0" Classes="plainRow" Padding="0" Command="{Binding SelectCommand}"
+                                  AutomationProperties.Name="{Binding Title}">
+                            <StackPanel Spacing="3">
+                              <TextBlock Classes="body" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="caption" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                          </Button>
+                          <Button Grid.Column="1" Classes="mini" Classes.filled="{Binding IsSelected}"
+                                  Margin="12,0,0,0" VerticalAlignment="Center"
+                                  Content="{DynamicResource Study.Continue}" Command="{Binding ContinueCommand}" />
+                          <Button Grid.Column="2" Classes="icon" Width="36" Height="36" Margin="4,0,0,0"
+                                  VerticalAlignment="Center" IsVisible="{Binding ForgetIdle}"
+                                  Command="{Binding ForgetCommand}" ToolTip.Tip="{Binding ForgetTip}"
+                                  AutomationProperties.Name="{Binding ForgetTip}">
+                            <TextBlock Classes="glyph" Text="&#xE711;" FontSize="12" Foreground="{DynamicResource Text3}" />
+                          </Button>
+                          <!-- the second press removes, so it says so in words -->
+                          <Button Grid.Column="3" Classes="mini danger" Margin="8,0,0,0" VerticalAlignment="Center"
+                                  IsVisible="{Binding ForgetArmed}"
+                                  Content="{Binding ForgetText}" Command="{Binding ForgetCommand}" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Grid>
+          </Border>
+
+          <!-- the weak-point map of the selected document: one square per page -->
+          <Border Grid.Column="2" Name="StudyMapCard" Classes="surface">
+            <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+              <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Study.Map.Title}" />
+              <TextBlock Grid.Row="1" Classes="caption" Text="{Binding Study.MapCaption}" Margin="0,4,0,0"
+                         TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+              <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,10">
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,14,4">
+                  <Border Classes="swatch" Background="{DynamicResource CardAlt}" />
+                  <TextBlock Classes="caption" FontSize="12" Text="{DynamicResource Study.Legend.None}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,14,4">
+                  <Border Classes="swatch" Background="{DynamicResource TodayChip}" />
+                  <TextBlock Classes="caption" FontSize="12" Text="{DynamicResource Study.Legend.One}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,4">
+                  <Border Classes="swatch" Background="{DynamicResource Accent}" />
+                  <TextBlock Classes="caption" FontSize="12" Text="{DynamicResource Study.Legend.Many}" />
+                </StackPanel>
+              </WrapPanel>
+              <ScrollViewer Grid.Row="3" Name="StudyMapScroll" VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl Name="StudyMap" ItemsSource="{Binding Study.Cells}" Margin="-3">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel Orientation="Horizontal" ItemWidth="46" ItemHeight="46" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:StudyPageCell">
+                      <Button Classes="pageCell" Classes.asked="{Binding IsAsked}" Classes.hot="{Binding IsHot}"
+                              Content="{Binding Number}" Command="{Binding OpenCommand}"
+                              ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding Tip}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+              <Border Grid.Row="4" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0"
+                      Padding="0,10,0,0" Margin="0,10,0,0">
+                <Panel>
+                  <TextBlock Name="StudyMapEmpty" Classes="caption" TextWrapping="Wrap"
+                             Text="{DynamicResource Study.Map.Empty}" IsVisible="{Binding Study.SelectedHasNoQuestions}" />
+                  <ItemsControl Name="StudyHotList" ItemsSource="{Binding Study.HotPages}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:StudyHotPage">
+                        <Button Classes="plainRow" Padding="0,4" MinHeight="40" Command="{Binding OpenCommand}"
+                                AutomationProperties.Name="{Binding Heading}">
+                          <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding Heading}" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Text1}" />
+                            <TextBlock Classes="caption" Text="{Binding LastQuestion}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Panel>
+              </Border>
+            </Grid>
+          </Border>
+        </Grid>
+      </Grid>
 
       <!-- page: inbox (what waits for the user's decision) -->
       <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,*" Margin="40,28,40,84">
