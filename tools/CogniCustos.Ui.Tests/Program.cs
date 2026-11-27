@@ -174,6 +174,7 @@ internal static class Program
             Pump();
             var cal = shell.Calendar;
             cal.OpenForAdd(DateTime.Today);
+            var before = cal.DayEntries.Count;
 
             cal.FormTitle = "   ";
             cal.SaveCommand.Execute(null);
@@ -189,7 +190,7 @@ internal static class Program
             cal.SaveCommand.Execute(null);
             Check(cal.ShowErrorMessage, "an end before the start was accepted");
 
-            Check(cal.DayEntries.Count == 0, "a refused form still wrote an entry");
+            Check(cal.DayEntries.Count == before, "a refused form still wrote an entry");
         });
 
         Test("calendar_without_editing_support_says_so", (_, _) =>
@@ -253,12 +254,11 @@ internal static class Program
             Check(!vm.Today.IsListOpen, "clicking outside the drawer did not close it");
         });
 
-        Test("card_chevrons_page_the_body_instead_of_collapsing", (vm, w) =>
+        Test("notes_scroll_inside_their_card", (vm, w) =>
         {
-            // the arrows must not be a collapse control at all
+            // cards do not collapse, and the paging arrows are gone: a long list scrolls
             Check(typeof(CardViewModel).GetProperty("IsCollapsed") is null, "cards can still collapse");
 
-            // make the third card overflow, then page it with the two chevrons
             var card = vm.Cards[2];
             for (var i = 0; i < 14; i++) card.AddCommand.Execute(null);
             Pump();
@@ -269,28 +269,156 @@ internal static class Program
             }
 
             var scroll = w.GetVisualDescendants().OfType<ScrollViewer>()
-                .Last(sv => sv.Name == "CardScrollViewer");
+                .First(sv => sv.Name == "NotesScroll");
             Check(scroll.Extent.Height > scroll.Viewport.Height,
                 $"the fixture did not overflow ({scroll.Extent.Height} <= {scroll.Viewport.Height})");
 
-            var root = scroll.GetVisualAncestors().OfType<Control>()
-                .First(control => control.Name == "CardRoot");
-            var buttons = root.GetVisualDescendants().OfType<Button>().ToList();
-            var up = buttons.First(button => button.Name == "CardScrollUp");
-            var down = buttons.First(button => button.Name == "CardScrollDown");
+            // however many notes there are, the card must stay clear of the ask pill
+            var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
+            var scrollBottom = scroll.TranslatePoint(new Point(0, scroll.Bounds.Height), w)!.Value.Y;
+            var pillTop = pill.TranslatePoint(new Point(0, 0), w)!.Value.Y;
+            Check(scrollBottom < pillTop, $"the notes ({scrollBottom:F0}) run under the ask pill ({pillTop:F0})");
+        });
 
-            Check(!up.IsEnabled, "the up arrow must be dead at the top");
-            Check(down.IsEnabled, "the down arrow must be live while there is more below");
+        // ---- today page (visual unification): week strip, summary, inline decisions, assistant ----
+        Test("week_strip_shows_seven_days_from_today", (vm, w) =>
+        {
+            Check(vm.Strip.Count == 7, $"the strip should hold 7 days, got {vm.Strip.Count}");
+            Check(vm.Strip[0].IsToday && vm.Strip.Skip(1).All(d => !d.IsToday), "only the first column is today");
+            for (var i = 0; i < 7; i++)
+            {
+                Check(vm.Strip[i].Date == DateTime.Today.AddDays(i), $"column {i} is not today+{i}");
+            }
 
-            down.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            // the demo data: today 1, tomorrow 2, a free day, and one day with more than fits
+            Check(vm.Strip[0].Count == 1 && vm.Strip[1].Count == 2 && vm.Strip[2].Count == 0,
+                "the strip does not show the demo entries on their days");
+            var busy = vm.Strip[5];
+            Check(busy.Count == 3 && busy.Entries.Count == StripDay.MaxShown && busy.HasMore && busy.MoreText == "+1",
+                "a day with more entries than fit must show the first ones and a +N");
+
+            var columns = w.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.Classes.Contains("dayColumn")).ToList();
+            Check(columns.Count == 7, $"expected 7 day columns on screen, got {columns.Count}");
+            Check(columns.All(c => c.Bounds.Height >= 36 && c.Bounds.Width >= 36), "a day column is too small to click");
+            Check(columns.Count(c => c.Classes.Contains("today")) == 1, "exactly one column is marked as today");
+        });
+
+        Test("week_strip_and_summary_follow_the_calendar", (vm, _) =>
+        {
+            var summaryBefore = vm.TodaySummary;
+            var cal = vm.Calendar;
+
+            cal.OpenForAdd(DateTime.Today.AddDays(2));
+            cal.FormTitle = "Lab report";
+            cal.FormStart = "8:00";
+            cal.FormEnd = "9:00";
+            cal.SaveCommand.Execute(null);
             Pump();
-            Check(scroll.Offset.Y > 0, "the down chevron did not scroll the card");
-            Check(up.IsEnabled, "the up arrow did not come alive after scrolling");
+            Check(vm.Strip[2].Count == 1 && vm.Strip[2].Entries[0].Title == "Lab report",
+                "an entry added in the calendar did not reach the strip");
+            Check(vm.TodaySummary == summaryBefore, "an entry on another day changed today's summary");
 
-            var afterDown = scroll.Offset.Y;
-            up.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            cal.OpenForAdd(DateTime.Today);
+            cal.FormTitle = "Quiz";
+            cal.FormStart = "20:00";
+            cal.FormEnd = "21:00";
+            cal.SaveCommand.Execute(null);
             Pump();
-            Check(scroll.Offset.Y < afterDown, "the up chevron did not scroll back");
+            Check(vm.Strip[0].Count == 2, "today's column did not count the new entry");
+            Check(vm.TodaySummary != summaryBefore, "today's summary did not follow the new entry");
+        });
+
+        Test("strip_add_button_opens_the_form_on_today", (vm, w) =>
+        {
+            var add = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "StripAdd");
+            add.Command!.Execute(add.CommandParameter);
+            Pump();
+            Check(vm.IsCalendarPage && vm.Calendar.SelectedDate == DateTime.Today,
+                "the strip's add button did not open the calendar on today");
+        });
+
+        Test("pending_is_decided_on_the_today_page", (vm, w) =>
+        {
+            var pending = vm.Cards[1];
+            Check(vm.PendingPreview.Count == Math.Min(pending.Items.Count, ShellViewModel.PendingPreviewCount),
+                "the today page shows the wrong number of pending items");
+            Check(!vm.PendingIsEmpty, "the demo starts with pending items");
+
+            var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "PendingPreviewList");
+            var buttons = list.GetVisualDescendants().OfType<Button>().ToList();
+            Check(buttons.Count == vm.PendingPreview.Count * 2, "every pending row needs a confirm and an ignore button");
+            Check(buttons.All(b => b.Bounds.Height >= 36), "an inline decision button is under 36 high");
+
+            // confirm, pressed on the row itself: the item leaves pending and lands in the calendar card
+            var first = vm.PendingPreview[0];
+            var countBefore = pending.Items.Count;
+            buttons[0].Command!.Execute(buttons[0].CommandParameter);
+            Pump();
+            Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
+                "confirm did not take the item out of pending");
+            Check(vm.Cards[0].Items.Any(i => i.Title == first.Title), "the confirmed item did not reach the calendar card");
+            Check(!vm.PendingPreview.Contains(first), "the today page still lists the confirmed item");
+            Check(vm.PendingCount == countBefore - 1, "the count next to the title did not follow");
+
+            // ignore cannot be undone, so it still asks once
+            var second = vm.PendingPreview[0];
+            vm.IgnoreIncomingCommand.Execute(second);
+            Pump();
+            Check(vm.Dialog.IsOpen && vm.Dialog.Kind == DialogKind.IgnoreConfirm, "ignore must ask before it removes");
+            Check(pending.Items.Contains(second), "ignore removed the item before the user agreed");
+        });
+
+        Test("assistant_stays_closed_until_asked", (vm, w) =>
+        {
+            var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
+            Border Panel() => w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AssistantPanel");
+
+            Check(!vm.AssistantOpen && pill.IsVisible, "the app must start with the assistant closed and the ask pill shown");
+            Check(!Panel().IsVisible, "the assistant panel is visible while closed");
+            Check(Math.Abs(pill.Bounds.Width - 560) < 0.5 && Math.Abs(pill.Bounds.Height - 48) < 0.5,
+                $"the ask pill should be 560x48, got {pill.Bounds.Width}x{pill.Bounds.Height}");
+
+            var input = InputBox(w);
+            input.Focus();
+            input.Text = "what is due this week";
+            Pump();
+            w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Pump();
+            Check(vm.AssistantOpen, "asking did not open the assistant panel");
+            Check(Panel().IsVisible && Math.Abs(Panel().Bounds.Width - 360) < 0.5, "the open panel should be 360 wide");
+            Check(!pill.IsVisible, "the ask pill must make way for the panel's own input");
+            Check(vm.Chat.Any(m => m.IsUser && m.Text == "what is due this week"), "the question is not in the conversation");
+
+            vm.ToggleAssistantCommand.Execute(null);
+            Pump();
+            Check(!vm.AssistantOpen && pill.IsVisible, "collapse did not bring the ask pill back");
+            Check(vm.Chat.Count > 0, "collapsing must not clear the conversation");
+        });
+
+        Test("assistant_suggestions_ask_for_the_user", (vm, _) =>
+        {
+            Check(vm.Suggestions.Count == 3 && vm.Suggestions.All(s => s.Length > 0), "three suggestions are offered");
+            var text = vm.Suggestions[0];
+            vm.AskSuggestionCommand.Execute(text);
+            Pump();
+            Check(vm.AssistantOpen, "a suggestion did not open the assistant");
+            Check(vm.Chat.Any(m => m.IsUser && m.Text == text), "the suggestion was not asked");
+        });
+
+        Test("reminders_button_counts_and_opens_the_list", (vm, w) =>
+        {
+            var pill = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "ReminderPill");
+            Check(vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                "the reminders button does not show the count");
+            Check(pill.Bounds.Height >= 36, "the reminders button is under 36 high");
+            vm.Today.Add("one more", urgent: false);
+            Pump();
+            Check(vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                "the count did not follow a new reminder");
+            pill.Command!.Execute(pill.CommandParameter);
+            Pump();
+            Check(vm.Today.IsListOpen, "the reminders button did not open the list");
         });
 
         Test("added_rows_use_current_language_and_are_not_retranslated", (vm, _) =>
@@ -1155,14 +1283,14 @@ internal static class Program
         });
 
         // ---- calendar window ----
-        Test("calendar_opens_from_the_card_date", (vm, w) =>
+        Test("calendar_opens_from_the_week_strip", (vm, w) =>
         {
-            // v2: the calendar is a page; the card's date switches to it
+            // v2: the calendar is a page; a day column of the strip switches to it
             Check(!vm.IsCalendarPage, "the app must not start on the calendar page");
 
             var dateButton = w.GetVisualDescendants().OfType<Button>()
-                .FirstOrDefault(b => b.Classes.Contains("cardDate"));
-            Check(dateButton is not null, "the first card has no clickable date");
+                .FirstOrDefault(b => b.Classes.Contains("dayColumn"));
+            Check(dateButton is not null, "the week strip has no clickable day");
 
             dateButton!.Command!.Execute(dateButton.CommandParameter);
             Pump();

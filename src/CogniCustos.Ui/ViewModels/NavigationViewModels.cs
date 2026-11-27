@@ -72,6 +72,53 @@ public sealed class NavItem : ObservableObject
     }
 }
 
+/// <summary>One entry shown in a day column of the 7-day strip.</summary>
+public sealed record StripEntry(string Time, string Title);
+
+/// <summary>
+/// One day of the rolling 7-day strip on the today page: the weekday, the date, up to
+/// <see cref="MaxShown"/> entries and a "+N" for the rest. The whole column is a button
+/// that opens the calendar page on that day.
+/// </summary>
+public sealed class StripDay
+{
+    public const int MaxShown = 2;
+
+    public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarEntry> entries, RelayCommand open)
+    {
+        Date = date.Date;
+        Weekday = weekday;
+        IsToday = Date == DateTime.Today;
+        Count = entries.Count;
+        Entries = entries.Take(MaxShown).Select(e => new StripEntry(e.Start, e.Title)).ToList();
+        OpenCommand = open;
+    }
+
+    public DateTime Date { get; }
+
+    public string Weekday { get; }
+
+    public string DayNumber => Date.Day.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public bool IsToday { get; }
+
+    public bool IsOtherDay => !IsToday;
+
+    /// <summary>All entries of the day, not only the ones shown.</summary>
+    public int Count { get; }
+
+    public IReadOnlyList<StripEntry> Entries { get; }
+
+    public bool HasMore => Count > MaxShown;
+
+    public string MoreText => "+" + (Count - MaxShown).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public RelayCommand OpenCommand { get; }
+
+    /// <summary>Screen-reader name: "Fri 27, 2".</summary>
+    public string AccessibleName => $"{Weekday} {DayNumber}, {Count}";
+}
+
 public enum ChatRole
 {
     User,

@@ -97,7 +97,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ];
 
         // The calendar window writes the user's own entries; the home card re-reads after each write.
-        Calendar.Attach(_source, () => Cards[0].Refresh());
+        Calendar.Attach(_source, () =>
+        {
+            Cards[0].Refresh();
+            RefreshOverview();
+        });
 
         // Re-layout v2 (plan A8): the calendar is a page, not a floating window.
         Calendar.SetEmbedded(true);
@@ -119,6 +123,40 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Cards[1].Items.CollectionChanged += (_, _) => UpdateInboxBadge();
         UpdateNavState();
         UpdateInboxBadge();
+
+        // Today page (visual unification): the 7-day strip, the summary line, inline decisions,
+        // and an assistant panel that stays closed until it is asked something.
+        ToggleAssistantCommand = new RelayCommand(() => AssistantOpen = !AssistantOpen);
+        ConfirmIncomingCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is not CardItem item) return;
+            _dialogItem = item;
+            _dialogCard = Cards[1];
+            _dialogOrigin = DialogOrigin.Pending;
+            ConfirmIncoming();
+        });
+        IgnoreIncomingCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is not CardItem item) return;
+            _dialogItem = item;
+            _dialogCard = Cards[1];
+            _dialogOrigin = DialogOrigin.Pending;
+            AskIgnore(); // ignoring still asks once: it cannot be undone
+        });
+        AskSuggestionCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is not string text || text.Length == 0) return;
+            InputText = text;
+            SubmitInput();
+        });
+        AddEntryTodayCommand = new RelayCommand(() =>
+        {
+            Navigate(NavPage.Calendar);
+            Calendar.OpenForAdd(DateTime.Today);
+        });
+        Cards[0].Items.CollectionChanged += (_, _) => RefreshOverview();
+        Today.Items.CollectionChanged += (_, _) => OnPropertyChanged(nameof(RemindersText));
+        RefreshOverview();
 
         // The backdrop also covers the reminder drawer; keep its binding in sync.
         Today.PropertyChanged += (_, e) =>
@@ -223,6 +261,120 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         if (NavAi is null) return;
         foreach (var item in NavAi.Where(i => i.Page == NavPage.Inbox)) item.Badge = PendingCount;
         OnPropertyChanged(nameof(PendingCount));
+        RefreshPendingPreview();
+    }
+
+    // ---------- today page: strip, summary, inline decisions, assistant open/closed ----------
+
+    /// <summary>How many pending items the today page shows before "view all".</summary>
+    public const int PendingPreviewCount = 2;
+
+    private bool _assistantOpen;
+
+    public RelayCommand ToggleAssistantCommand { get; }
+
+    /// <summary>Confirm a pending item straight from its row; parameter is the <see cref="CardItem"/>.</summary>
+    public RelayCommand ConfirmIncomingCommand { get; }
+
+    /// <summary>Ignore a pending item from its row; still asks once before it is dropped.</summary>
+    public RelayCommand IgnoreIncomingCommand { get; }
+
+    /// <summary>A suggestion row in the empty assistant panel: parameter is the text to ask.</summary>
+    public RelayCommand AskSuggestionCommand { get; }
+
+    /// <summary>The strip's "new" button: the calendar page on today with an empty form.</summary>
+    public RelayCommand AddEntryTodayCommand { get; }
+
+    /// <summary>
+    /// The assistant panel is closed until it is asked something, so the page has the room.
+    /// While it is closed, the input lives in a pill at the bottom of the page.
+    /// </summary>
+    public bool AssistantOpen
+    {
+        get => _assistantOpen;
+        set
+        {
+            if (!Set(ref _assistantOpen, value)) return;
+            OnPropertyChanged(nameof(AssistantClosed));
+        }
+    }
+
+    public bool AssistantClosed => !_assistantOpen;
+
+    /// <summary>Today and the six days after it.</summary>
+    public ObservableCollection<StripDay> Strip { get; } = [];
+
+    /// <summary>The first pending items, shown on the today page with inline decisions.</summary>
+    public ObservableCollection<CardItem> PendingPreview { get; } = [];
+
+    public bool PendingIsEmpty => PendingCount == 0;
+
+    public bool HasMorePending => PendingCount > PendingPreviewCount;
+
+    public string PendingViewAllText => string.Format(Localizer.Get("Today.ViewAll"), PendingCount);
+
+    /// <summary>One line under the date: "2 entries today · 2 to confirm".</summary>
+    public string TodaySummary =>
+        string.Format(Localizer.Get("Today.Summary"), Strip.Count > 0 ? Strip[0].Count : 0, PendingCount);
+
+    public string RemindersText => string.Format(Localizer.Get("Today.Reminders"), Today.Items.Count);
+
+    public IReadOnlyList<string> Suggestions =>
+    [
+        Localizer.Get("Assistant.Suggest1"),
+        Localizer.Get("Assistant.Suggest2"),
+        Localizer.Get("Assistant.Suggest3"),
+    ];
+
+    /// <summary>Re-read the next seven days. Called when the plan, the language or the day may have changed.</summary>
+    public void RefreshOverview()
+    {
+        if (Strip is null || Calendar is null) return;
+
+        var today = DateTime.Today;
+        IReadOnlyList<CalendarEntry> week;
+        try
+        {
+            week = _source.CalendarEntries(today, today.AddDays(6));
+        }
+        catch (Exception)
+        {
+            // The strip is an overview: a store that cannot answer must not stop the shell
+            // from opening. The calendar page reports the error when it is used.
+            week = [];
+        }
+
+        var byDay = week
+            .GroupBy(e => e.Date.Date)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<CalendarEntry>)g.OrderBy(e => e.Start, StringComparer.Ordinal).ToList());
+        var weekdays = Calendar.WeekdayHeaders;
+
+        Strip.Clear();
+        for (var i = 0; i < 7; i++)
+        {
+            var date = today.AddDays(i);
+            var entries = byDay.TryGetValue(date, out var found) ? found : [];
+            Strip.Add(new StripDay(date, weekdays[((int)date.DayOfWeek + 6) % 7], entries,
+                new RelayCommand(() =>
+                {
+                    Navigate(NavPage.Calendar);
+                    Calendar.OpenForAdd(date);
+                })));
+        }
+
+        OnPropertyChanged(nameof(TodaySummary));
+    }
+
+    private void RefreshPendingPreview()
+    {
+        if (PendingPreview is null || Cards is null || Cards.Count < 2) return;
+
+        PendingPreview.Clear();
+        foreach (var item in Cards[1].Items.Take(PendingPreviewCount)) PendingPreview.Add(item);
+        OnPropertyChanged(nameof(PendingIsEmpty));
+        OnPropertyChanged(nameof(HasMorePending));
+        OnPropertyChanged(nameof(PendingViewAllText));
+        OnPropertyChanged(nameof(TodaySummary));
     }
 
     private void UpdateModelBadge()
@@ -648,6 +800,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         if (NavLearning is not null)
             foreach (var item in NavLearning.Concat(NavAi)) item.RefreshText();
         UpdateModelBadge();
+        RefreshOverview();
+        RefreshPendingPreview();
         Dialog.RefreshText(BuildDialogButtons);
         Reasoning.RefreshText();
         Reader.RefreshText();
@@ -688,6 +842,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         var text = InputText.Trim();
         if (text.Length == 0) return;
 
+        AssistantOpen = true; // asking is what opens the panel
         Chat.Add(new ChatMessage(ChatRole.User, text));
         var pending = new ChatMessage(ChatRole.Assistant, Localizer.Get("Assistant.Thinking"), isPending: true);
         Chat.Add(pending);

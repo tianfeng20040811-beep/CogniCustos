@@ -20,11 +20,28 @@ public sealed class DemoShellDataSource : IShellDataSource
     private readonly List<CalendarEntry> _entries = [];
     private int _nextEntryId = 1;
 
+    public DemoShellDataSource()
+    {
+        // A few entries so the 7-day strip is not empty in the screenshots. Day +2 stays
+        // free: the calendar round-trip test adds its own entry there.
+        var today = DateTime.Today;
+        Seed(today, "15:00", "17:00", "Demo.Plan1.Title");
+        Seed(today.AddDays(1), "10:00", "12:00", "Demo.Strip1");
+        Seed(today.AddDays(1), "19:30", "20:30", "Demo.Strip2");
+        Seed(today.AddDays(4), "14:00", "16:00", "Demo.Strip3");
+        Seed(today.AddDays(5), "09:00", "10:00", "Demo.Strip2");
+        Seed(today.AddDays(5), "13:00", "14:00", "Demo.Strip1");
+        Seed(today.AddDays(5), "23:00", "23:59", "Demo.Strip4");
+    }
+
+    private void Seed(DateTime date, string start, string end, string titleKey) =>
+        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, Localizer.Get(titleKey)));
+
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
     {
-        var rows = new List<CardItem> { new(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When")) };
-        rows.AddRange(CalendarEntries(DateTime.Today, DateTime.Today.AddDays(14))
-            .Select(e => new CardItem(e.Title, $"{e.Date:MM/dd} {e.Start}–{e.End}") { Ref = e.Id }));
+        var rows = CalendarEntries(DateTime.Today, DateTime.Today.AddDays(14))
+            .Select(e => new CardItem(e.Title, $"{e.Date:MM/dd} {e.Start}–{e.End}") { Ref = e.Id })
+            .ToList();
         return (DateTime.Today.ToString("yy/MM/dd"), string.Empty, rows);
     }
 

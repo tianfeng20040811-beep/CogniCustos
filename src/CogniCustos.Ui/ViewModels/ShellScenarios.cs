@@ -18,6 +18,16 @@ public static class ShellScenarios
         {
             case "home":
                 break;
+            case "home-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                break;
+            case "assistant":
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "assistant-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
             case "appearance":
                 vm.ToggleSettingsCommand.Execute(null);
                 Select(vm, "Section.Appearance");
