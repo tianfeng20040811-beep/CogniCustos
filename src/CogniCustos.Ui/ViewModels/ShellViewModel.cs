@@ -623,6 +623,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             return;
         }
 
+        // pressed inside the dialog's composer: the words belong there, not in the bottom box
+        var intoComposer = Dialog.IsOpen && Dialog.ShowComposer;
         using var cts = new CancellationTokenSource();
         _listenCts = cts;
         IsListening = true;
@@ -636,9 +638,14 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
                 return;
             }
 
-            InputText = InputText.Trim().Length == 0
-                ? result.Text
-                : InputText.TrimEnd() + " " + result.Text;
+            if (intoComposer && Dialog.IsOpen)
+                Dialog.ComposerText = Dialog.ComposerText.Trim().Length == 0
+                    ? result.Text
+                    : Dialog.ComposerText.TrimEnd() + " " + result.Text;
+            else
+                InputText = InputText.Trim().Length == 0
+                    ? result.Text
+                    : InputText.TrimEnd() + " " + result.Text;
             VoiceHint = Localizer.Get("Composer.Heard") + " · " + result.Engine + " · " + result.ElapsedMs + " ms";
         }
         catch (OperationCanceledException)
@@ -1392,7 +1399,19 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     private void OpenDialog(DialogKind kind, string title, string body, bool composer = false,
         bool editor = false, string editorText = "", string composerText = "")
     {
-        Dialog.Open(kind, title, body, BuildDialogButtons(kind), composer, editor, editorText, composerText);
+        // a decision about a pending item shows the item the way its row does
+        var entry = _dialogOrigin == DialogOrigin.Pending
+                    && kind is DialogKind.IncomingDecision or DialogKind.IgnoreConfirm or DialogKind.Composer
+            ? EntryFor(_dialogItem)
+            : null;
+        Dialog.Open(kind, title, body, BuildDialogButtons(kind), composer, editor, editorText, composerText, entry);
+    }
+
+    /// <summary>The inbox entry a pending row belongs to (all rows of one proposal), or the row alone.</summary>
+    private InboxEntry? EntryFor(CardItem? item)
+    {
+        if (item is null) return null;
+        return InboxEntry.Group(Cards[1].Items).FirstOrDefault(entry => entry.Rows.Contains(item)) ?? new InboxEntry([item]);
     }
 
     /// <summary>Buttons for a kind; also used to re-label them after a language switch.</summary>
@@ -1406,7 +1425,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ],
         DialogKind.IgnoreConfirm =>
         [
-            new(Localizer.Get("Dialog.IgnoreYes"), new RelayCommand(ConfirmIgnore), true),
+            new(Localizer.Get("Dialog.IgnoreYes"), new RelayCommand(ConfirmIgnore), true, Danger: true),
             new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
         ],
         DialogKind.Composer =>
@@ -1426,7 +1445,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ],
         DialogKind.LocalModelDelete =>
         [
-            new(Localizer.Get("Dialog.Delete"), new RelayCommand(ConfirmRemoveLocalModel), true),
+            new(Localizer.Get("Dialog.Delete"), new RelayCommand(ConfirmRemoveLocalModel), true, Danger: true),
             new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
         ],
         DialogKind.NoteEdit =>

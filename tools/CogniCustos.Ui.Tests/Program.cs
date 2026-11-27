@@ -852,6 +852,56 @@ internal static class Program
             Check(dead.Count == 0, "buttons that do nothing: " + string.Join(" | ", dead.Distinct()));
         });
 
+        // ---- restyle: the old dialog uses the same card, type and buttons as the pages ----
+        Test("incoming_details_dialog_shows_the_rows_tag_time_place_and_source", (vm, w) =>
+        {
+            var row = vm.Inbox.First(entry => entry.HasTag && entry.HasPlace);
+            row.Command!.Execute(row.Head);
+            Pump();
+            Check(vm.Dialog.Kind == DialogKind.IncomingDecision && vm.Dialog.HasEntry, "the details dialog has no item");
+            Check(vm.Dialog.Entry!.Title == row.Title && vm.Dialog.Entry.Place == row.Place && vm.Dialog.Entry.Tag == row.Tag,
+                "the dialog does not show the row's own tag, title and place");
+            Check(!vm.Dialog.ShowBody, "the one-line summary is shown next to the item as well");
+            var card = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "DialogCard");
+            var texts = card.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty).ToList();
+            Check(texts.Contains(row.Title) && texts.Contains(row.Place) && row.Details.All(texts.Contains),
+                "the title, place and source lines are not on screen");
+            Check(card.GetVisualDescendants().OfType<Border>().Any(b => b.Classes.Contains("tagChip")), "the tag is not shown as a chip");
+            var buttons = card.GetVisualDescendants().OfType<ItemsControl>().First(i => i.Name == "DialogButtons")
+                .GetVisualDescendants().OfType<Button>().ToList();
+            Check(buttons.Count(b => b.Classes.Contains("filled")) == 1 && buttons.All(b => b.Classes.Contains("mini")),
+                "the dialog buttons are not the page buttons with one main action");
+
+            // Ignore asks once more, about the same item, with a red button
+            buttons.First(b => (b.Content as string) == Localizer.Get("Dialog.Ignore")).Command!.Execute(null);
+            Pump();
+            Check(vm.Dialog.Kind == DialogKind.IgnoreConfirm && vm.Dialog.Entry?.Title == row.Title, "the ignore question lost the item");
+            var yes = card.GetVisualDescendants().OfType<Button>().First(b => (b.Content as string) == Localizer.Get("Dialog.IgnoreYes"));
+            Check(yes.Classes.Contains("danger") && !yes.Classes.Contains("filled"), "ignoring cannot be undone, so its button must be red");
+
+            vm.Dialog.CancelCommand.Execute(null);
+            Pump();
+            Check(!vm.Dialog.IsOpen && !vm.Dialog.HasEntry, "closing the dialog kept the item");
+        });
+
+        Test("composer_microphone_fills_the_composer_not_the_input_box", (_, _) =>
+        {
+            var source = new RecordingSource { VoiceText = "改到下周三" };
+            var shell = new ShellViewModel(source);
+            Pump();
+            shell.Dialog.Open(DialogKind.Composer, "t", "b", [], composer: true);
+            shell.MicCommand.Execute(null);
+            Pump();
+            Pump();
+            Check(shell.Dialog.ComposerText == "改到下周三", $"the words did not reach the composer: '{shell.Dialog.ComposerText}'");
+            Check(shell.InputText.Length == 0, "the words went to the bottom box behind the dialog");
+            shell.Dialog.Close();
+            shell.MicCommand.Execute(null);
+            Pump();
+            Pump();
+            Check(shell.InputText == "改到下周三", "with the dialog closed the microphone must fill the bottom box again");
+        });
+
         Test("help_panel_explains_the_app_instead_of_a_placeholder", (vm, w) =>
         {
             vm.ToggleHelpCommand.Execute(null);

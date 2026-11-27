@@ -971,36 +971,71 @@
     <!-- ============================ DIALOG ============================ -->
     <!-- one surface for: incoming decision, ignore confirm, composer, note edit -->
     <Grid Grid.ColumnSpan="3" ZIndex="40" IsVisible="{Binding Dialog.IsOpen}">
-      <Border Background="#33000000" />
-      <Border Width="560" Background="{StaticResource Surface}" CornerRadius="16" Padding="24"
+      <Border Background="#47000000" />
+      <Border Name="DialogCard" Classes="surface" Width="580" Padding="28,24"
               HorizontalAlignment="Center" VerticalAlignment="Center"
               BoxShadow="0 24 60 0 #33000000">
         <StackPanel Spacing="14">
-          <TextBlock Text="{Binding Dialog.Title}" FontSize="19" FontWeight="SemiBold"
-                     Foreground="{StaticResource Ink}" />
-          <TextBlock Text="{Binding Dialog.Body}" FontSize="14.5" TextWrapping="Wrap"
-                     Foreground="{StaticResource InkSoft}" />
+          <TextBlock Classes="sectionTitle" FontSize="18" Text="{Binding Dialog.Title}" TextWrapping="Wrap" />
+          <TextBlock Classes="body" Text="{Binding Dialog.Body}" TextWrapping="Wrap"
+                     Foreground="{DynamicResource Text2}" IsVisible="{Binding Dialog.ShowBody}" />
 
-          <TextBox Text="{Binding Dialog.EditorText}" IsVisible="{Binding Dialog.ShowEditor}"
-                   AcceptsReturn="True" Height="140" TextWrapping="Wrap" FontSize="15"
-                   Background="#FFF4F4F8" BorderThickness="0" Padding="12" CornerRadius="10" />
+          <!-- a decision about a pending item: the same tag, time, place and source lines as its row -->
+          <ContentControl Name="DialogEntry" Content="{Binding Dialog.Entry}" IsVisible="{Binding Dialog.HasEntry}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="vm:InboxEntry">
+                <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
+                        CornerRadius="12" Padding="16,12">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="Auto,*">
+                      <Border Grid.Column="0" Classes="tagChip" IsVisible="{Binding HasTag}"
+                              Margin="0,0,10,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Tag}" />
+                      </Border>
+                      <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource Text1}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </Grid>
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
+                                    HorizontalAlignment="Left" />
+                    <ItemsControl ItemsSource="{Binding Details}" IsVisible="{Binding HasDetails}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="sys:String">
+                          <TextBlock Classes="caption" Text="{Binding}" Margin="0,1" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource Text3}" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
 
-          <!-- the bottom composer, lifted into the dialog -->
-          <Border IsVisible="{Binding Dialog.ShowComposer}" Background="#FFE9E9EE"
-                  CornerRadius="14" Padding="6">
-            <Grid ColumnDefinitions="Auto,*">
-              <Border Grid.Column="0" Width="36" Height="36" CornerRadius="18"
-                      Background="#FFCFCFD8" VerticalAlignment="Center">
-                <TextBlock Classes="glyph" Text="{StaticResource GlyphMic}" FontSize="16"
-                           Foreground="{StaticResource InkSoft}" />
-              </Border>
-              <TextBox Grid.Column="1" Text="{Binding Dialog.ComposerText}" Margin="8,0,0,0"
-                       Background="Transparent" BorderThickness="0" FontSize="15"
-                       PlaceholderText="{Binding Dialog.ComposerPrompt}" VerticalAlignment="Center" />
-            </Grid>
-          </Border>
+          <TextBox Name="DialogEditor" Classes="field" Text="{Binding Dialog.EditorText}" IsVisible="{Binding Dialog.ShowEditor}"
+                   AcceptsReturn="True" Height="140" TextWrapping="Wrap" Padding="12,10"
+                   VerticalContentAlignment="Top" />
 
-          <ItemsControl ItemsSource="{Binding Dialog.Buttons}" HorizontalAlignment="Right">
+          <!-- the bottom ask bar, lifted into the dialog; its microphone fills this box -->
+          <StackPanel Spacing="6" IsVisible="{Binding Dialog.ShowComposer}">
+            <Border Name="DialogComposer" Background="{DynamicResource Card}" BorderBrush="{DynamicResource HairlineStrong}"
+                    BorderThickness="1" CornerRadius="24" Padding="6">
+              <Grid ColumnDefinitions="Auto,*">
+                <Button Grid.Column="0" Name="DialogMic" Width="36" Height="36" CornerRadius="18"
+                        Background="{Binding MicBackground}" BorderThickness="0" VerticalAlignment="Center"
+                        Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}"
+                        AutomationProperties.Name="{Binding MicTooltip}">
+                  <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16"
+                             Foreground="{StaticResource InkSoft}" />
+                </Button>
+                <TextBox Grid.Column="1" Classes="pill" Text="{Binding Dialog.ComposerText}" Margin="10,0,6,0"
+                         FontSize="15" PlaceholderText="{Binding Dialog.ComposerPrompt}" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+            <TextBlock Classes="caption" Text="{Binding VoiceHint}" IsVisible="{Binding HasVoiceHint}"
+                       TextWrapping="Wrap" Margin="14,0,0,0" />
+          </StackPanel>
+
+          <ItemsControl Name="DialogButtons" ItemsSource="{Binding Dialog.Buttons}" HorizontalAlignment="Right" Margin="0,4,0,0">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal" Spacing="8" />
@@ -1008,7 +1043,7 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:DialogButton">
-                <Button Classes="dialog" Classes.primary="{Binding Primary}"
+                <Button Classes="mini" Classes.filled="{Binding IsFilled}" Classes.danger="{Binding Danger}"
                         Content="{Binding Text}" Command="{Binding Command}" />
               </DataTemplate>
             </ItemsControl.ItemTemplate>

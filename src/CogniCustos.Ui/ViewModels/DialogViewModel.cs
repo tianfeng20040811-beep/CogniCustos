@@ -17,8 +17,11 @@ public enum DialogKind
     NoteEdit,
 }
 
-/// <summary>One button in the dialog footer.</summary>
-public sealed record DialogButton(string Text, RelayCommand Command, bool Primary = false);
+/// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>
+public sealed record DialogButton(string Text, RelayCommand Command, bool Primary = false, bool Danger = false)
+{
+    public bool IsFilled => Primary && !Danger;
+}
 
 /// <summary>
 /// The single dialog surface used by all four flows (incoming decision, ignore
@@ -34,6 +37,7 @@ public sealed class DialogViewModel : ObservableObject
     private bool _showEditor;
     private string _editorText = string.Empty;
     private string _composerText = string.Empty;
+    private InboxEntry? _entry;
 
     public DialogViewModel()
     {
@@ -56,6 +60,16 @@ public sealed class DialogViewModel : ObservableObject
     public string Title => _title;
 
     public string Body => _body;
+
+    /// <summary>
+    /// The item a decision is about, when the dialog was opened from one: the dialog shows the
+    /// same tag, time, place and source lines as its row instead of a one-line summary.
+    /// </summary>
+    public InboxEntry? Entry => _entry;
+
+    public bool HasEntry => _entry is not null;
+
+    public bool ShowBody => _entry is null && !string.IsNullOrWhiteSpace(_body);
 
     public bool ShowComposer
     {
@@ -83,11 +97,12 @@ public sealed class DialogViewModel : ObservableObject
 
     public void Open(DialogKind kind, string title, string body,
         IEnumerable<DialogButton> buttons, bool composer = false, bool editor = false,
-        string editorText = "", string composerText = "")
+        string editorText = "", string composerText = "", InboxEntry? entry = null)
     {
         _kind = kind;
         _title = title;
         _body = body;
+        _entry = entry;
         ShowComposer = composer;
         ShowEditor = editor;
         EditorText = editorText;
@@ -100,11 +115,15 @@ public sealed class DialogViewModel : ObservableObject
         OnPropertyChanged(nameof(Kind));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Body));
+        OnPropertyChanged(nameof(Entry));
+        OnPropertyChanged(nameof(HasEntry));
+        OnPropertyChanged(nameof(ShowBody));
     }
 
     public void Close()
     {
         _kind = DialogKind.None;
+        _entry = null;
         Buttons.Clear();
         ShowComposer = false;
         ShowEditor = false;
@@ -112,6 +131,9 @@ public sealed class DialogViewModel : ObservableObject
         EditorText = string.Empty;
         OnPropertyChanged(nameof(IsOpen));
         OnPropertyChanged(nameof(Kind));
+        OnPropertyChanged(nameof(Entry));
+        OnPropertyChanged(nameof(HasEntry));
+        OnPropertyChanged(nameof(ShowBody));
     }
 
     /// <summary>Language switch: re-read the button labels the dialog was opened with.</summary>
