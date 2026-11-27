@@ -84,6 +84,7 @@
   <SolidColorBrush x:Key="NoteInk" Color="#FF6B5A1E" />
   <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
   <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
+  <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
 
   <!-- ============ Typography ============ -->
   <!-- the raw thought trace: monospace first, CJK fallback after it -->

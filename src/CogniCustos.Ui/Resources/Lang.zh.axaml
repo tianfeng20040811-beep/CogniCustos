@@ -22,6 +22,11 @@
   <x:String x:Key="Calendar.Today">今天</x:String>
   <x:String x:Key="Calendar.Prev">上个月</x:String>
   <x:String x:Key="Calendar.Next">下个月</x:String>
+  <x:String x:Key="Calendar.AskAi">让助手录入</x:String>
+  <x:String x:Key="Calendar.AskAi.Tip">用一句话告诉助手要加什么（时间、地点）。它只提议，要你在“待确认”里确认后才写进日历。</x:String>
+  <x:String x:Key="Calendar.AskAi.Prefill">帮我在 {0} 加一个日程：</x:String>
+  <x:String x:Key="Inbox.PlaceMissing">地点未写明</x:String>
+  <x:String x:Key="Demo.Incoming.Place">Dewan Kuliah A（A 讲堂）</x:String>
   <x:String x:Key="Calendar.Day.Empty">这一天还没有安排。</x:String>
   <x:String x:Key="Nav.Today">今天</x:String>
   <x:String x:Key="Nav.Calendar">日历</x:String>

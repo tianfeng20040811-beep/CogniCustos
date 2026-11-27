@@ -351,19 +351,19 @@ internal static class Program
             Check(buttons.All(b => b.Bounds.Height >= 36), "an inline decision button is under 36 high");
 
             // confirm, pressed on the row itself: the item leaves pending and lands in the calendar card
-            var first = vm.PendingPreview[0];
+            var first = vm.PendingPreview[0].Head;
             var countBefore = pending.Items.Count;
             buttons[0].Command!.Execute(buttons[0].CommandParameter);
             Pump();
             Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
                 "confirm did not take the item out of pending");
             Check(vm.Cards[0].Items.Any(i => i.Title == first.Title), "the confirmed item did not reach the calendar card");
-            Check(!vm.PendingPreview.Contains(first), "the today page still lists the confirmed item");
+            Check(vm.PendingPreview.All(e => e.Head != first), "the today page still lists the confirmed item");
             Check(vm.PendingCount == countBefore - 1, "the count next to the title did not follow");
 
             // ignore cannot be undone, so it still asks once
-            var second = vm.PendingPreview[0];
-            vm.IgnoreIncomingCommand.Execute(second);
+            var second = vm.PendingPreview[0].Head;
+            vm.IgnoreIncomingCommand.Execute(vm.PendingPreview[0]);
             Pump();
             Check(vm.Dialog.IsOpen && vm.Dialog.Kind == DialogKind.IgnoreConfirm, "ignore must ask before it removes");
             Check(pending.Items.Contains(second), "ignore removed the item before the user agreed");
@@ -1499,6 +1499,98 @@ internal static class Program
             Pump();
             Pump();
             Check(!Root().Classes.Contains("compact"), "the month did not go back to titles");
+        });
+
+        Test("inbox_marks_the_tag_red_and_sets_time_and_place_apart", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Inbox);
+            Pump();
+
+            var exam = vm.Inbox[0];
+            Check(exam.HasTag && exam.Tag == Localizer.Get("Card.Tag.Mail"), "the exam item lost its tag");
+            Check(exam.HasTime && exam.HasPlace && !exam.PlaceMissing, "the exam item must carry a time and a place");
+            Check(exam.Place == Localizer.Get("Demo.Incoming.Place"), $"unexpected place '{exam.Place}'");
+            var group = vm.Inbox[1];
+            Check(group.HasTime && !group.HasPlace && group.PlaceMissing,
+                "an item with a time but no place must say that the place is not stated");
+
+            var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "InboxList");
+            var chip = list.GetVisualDescendants().OfType<Border>()
+                .First(b => b.Classes.Contains("tagChip") && b.IsEffectivelyVisible);
+            var chipText = chip.GetVisualDescendants().OfType<TextBlock>().First();
+            Check(chip.Background is Avalonia.Media.ISolidColorBrush soft && soft.Color.R > soft.Color.B,
+                "the tag chip is not on a red ground");
+            Check(chipText.Foreground is Avalonia.Media.ISolidColorBrush ink && ink.Color.R > 150 && ink.Color.B < 100,
+                "the tag text is not red");
+
+            var strips = list.GetVisualDescendants().OfType<Border>()
+                .Where(b => b.Classes.Contains("factStrip") && b.IsEffectivelyVisible).ToList();
+            Check(strips.Count == 2, $"each entry with a time needs a time-and-place strip, got {strips.Count}");
+            var facts = strips[0].GetVisualDescendants().OfType<TextBlock>()
+                .Where(t => t.Classes.Contains("fact") && t.IsEffectivelyVisible).ToList();
+            Check(facts.Any(t => t.Text == exam.Time) && facts.Any(t => t.Text == exam.Place),
+                "the strip does not show both the time and the place");
+            Check(facts.All(t => t.FontWeight >= Avalonia.Media.FontWeight.SemiBold), "time and place are not emphasised");
+            var missing = strips[1].GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.IsEffectivelyVisible && t.Text == Localizer.Get("Inbox.PlaceMissing"));
+            Check(missing, "the second entry does not say that the place is not stated");
+        });
+
+        Test("inbox_shows_one_entry_per_proposal", (vm, w) =>
+        {
+            // a data source may describe one proposal as several rows (one per place it writes to)
+            var pending = vm.Cards[1];
+            var before = vm.Inbox.Count;
+            var head = new CardItem("task line", "proposal title", "task", "ok") { Ref = "p-77" };
+            head.Heading = "Midterm";
+            head.EventTime = "12/15 15:00–17:00";
+            head.Place = "Hall B";
+            head.Command = pending.Items[0].Command;
+            pending.Items.Add(head);
+            pending.Items.Add(new CardItem("schedule line", "", "schedule") { Ref = "p-77" });
+            Pump();
+
+            Check(vm.Inbox.Count == before + 1, "two rows of one proposal must be one inbox entry");
+            Check(vm.PendingCount == before + 1, "the badge must count proposals, not rows");
+            var entry = vm.Inbox[^1];
+            Check(entry.Rows.Count == 2 && entry.Title == "Midterm" && entry.Time == "12/15 15:00–17:00" && entry.Place == "Hall B",
+                "the entry does not carry the proposal's name, time and place");
+            Check(entry.Details.Contains("task line") && entry.Details.Contains("schedule line"),
+                "the entry must list every line that would be written");
+
+            vm.Navigate(NavPage.Inbox);
+            Pump();
+            var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "InboxList");
+            var decide = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini")).ToList();
+            Check(decide.Count == vm.Inbox.Count * 2, "one proposal must get exactly one confirm and one ignore");
+
+            // deciding it removes all of its rows
+            vm.ConfirmIncomingCommand.Execute(entry);
+            Pump();
+            Check(pending.Items.All(i => i.Ref != "p-77"), "a decided proposal left a row behind");
+            Check(vm.Inbox.Count == before, "the decided entry is still listed");
+        });
+
+        Test("calendar_page_hands_an_entry_to_the_assistant", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Calendar);
+            Pump();
+            var day = DateTime.Today.AddDays(3);
+            vm.Calendar.SelectDay(day);
+            Pump();
+
+            var ask = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "AskAiEntry");
+            Check(ask.IsEffectivelyVisible && ask.Bounds.Height >= 32, "the ask-the-assistant button is missing or too small");
+            ask.Command!.Execute(ask.CommandParameter);
+            Pump();
+            Pump();
+
+            Check(vm.AssistantOpen, "asking from the calendar did not open the assistant");
+            Check(vm.InputText.Contains(day.ToString("yyyy-MM-dd")), $"the sentence does not start from the selected day: '{vm.InputText}'");
+            Check(vm.Chat.Count == 0, "nothing may be sent before the user finishes the sentence");
+            var box = w.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "PanelInputBox");
+            Check(box.IsFocused, "the assistant's input did not take the keyboard");
+            Check(box.CaretIndex == (box.Text?.Length ?? 0), "the caret is not after the started sentence");
         });
 
         Test("inbox_rows_are_decided_in_place", (vm, w) =>

@@ -743,11 +743,30 @@
     <Setter Property="BorderThickness" Value="1" />
   </Style>
 
-  <!-- a small label on a row (where an inbox item came from) -->
+  <!-- the label on an inbox item ("important mail"): red, because it asks for attention -->
   <Style Selector="Border.tagChip">
-    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
     <Setter Property="CornerRadius" Value="6" />
-    <Setter Property="Padding" Value="8,1" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.tagChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+
+  <!-- when and where: the two facts a student acts on, set apart from the rest of the row -->
+  <Style Selector="Border.factStrip">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="10,5,12,5" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Border.factStrip TextBlock.fact">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
   <!-- a row that is clickable as a whole (notes) -->

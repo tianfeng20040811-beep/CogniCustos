@@ -22,6 +22,11 @@
   <x:String x:Key="Calendar.Today">Today</x:String>
   <x:String x:Key="Calendar.Prev">Previous month</x:String>
   <x:String x:Key="Calendar.Next">Next month</x:String>
+  <x:String x:Key="Calendar.AskAi">Ask the assistant</x:String>
+  <x:String x:Key="Calendar.AskAi.Tip">Tell the assistant in one sentence what to add (time, place). It proposes; you confirm it under To confirm.</x:String>
+  <x:String x:Key="Calendar.AskAi.Prefill">Add a calendar entry on {0}: </x:String>
+  <x:String x:Key="Inbox.PlaceMissing">Place not stated</x:String>
+  <x:String x:Key="Demo.Incoming.Place">Dewan Kuliah A</x:String>
   <x:String x:Key="Calendar.Day.Empty">Nothing planned for this day yet.</x:String>
   <x:String x:Key="Nav.Today">Today</x:String>
   <x:String x:Key="Nav.Calendar">Calendar</x:String>

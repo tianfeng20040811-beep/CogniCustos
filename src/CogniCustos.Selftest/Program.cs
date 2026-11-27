@@ -1838,6 +1838,111 @@ internal static class Program
                    && result.Titles.Count >= 1
                    && dueStillPending;         // a manual press must not eat today's scheduled run
         });
+        // ---------- place: stated places are carried, nothing is guessed ----------
+
+        await Check("place: a labelled place is found, a merely mentioned one is not guessed", () =>
+        {
+            var k = new InfoKeywords();
+            var cases = new (string Text, string? Expected)[]
+            {
+                ("考试地点：教学楼 A201，请提前 15 分钟到场", "教学楼 A201"),
+                ("期末考试安排：deadline 2026-12-10，地点 A301。", "A301"),
+                ("地点：图书馆 时间：15:00", "图书馆"),
+                ("Venue: Dewan Kuliah A. Time: 3pm", "Dewan Kuliah A"),
+                ("Location: Room 2.01, Level 2", "Room 2.01"),
+                ("Tempat: DK A", "DK A"),
+                ("考试在图书馆举行", null),
+                ("we will replace: the old timetable", null),
+                ("the place was full last year", null),
+                ("", null),
+            };
+
+            var ok = true;
+            foreach (var (text, expected) in cases)
+            {
+                var got = k.FindPlace(text);
+                if (got == expected) continue;
+                ok = false;
+                Console.WriteLine($"      place: '{text}' -> '{got ?? "null"}', expected '{expected ?? "null"}'");
+            }
+
+            return Task.FromResult(ok && k.FindPlace(null) is null);
+        });
+
+        await Check("place: the confirmation line says the place that would be written", () =>
+        {
+            var with = ChangeRenderer.Describe(new Change(PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"15:00","end":"17:00","title":"考试：组织行为学","place":"Dewan Kuliah A"}"""));
+            var without = ChangeRenderer.Describe(new Change(PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"15:00","end":"17:00","title":"考试：组织行为学","place":null}"""));
+
+            return Task.FromResult(with.Ok && with.Line.Contains("地点：Dewan Kuliah A")
+                                   && without.Ok && !without.Line.Contains("地点"));
+        });
+
+        await Check("place: confirming a block with a place stores the place with it", async () =>
+        {
+            var proposal = rt.Gate.Propose("place block", "place test", PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"15:00","end":"17:00","title":"考试：组织行为学","place":"Dewan Kuliah A"}""");
+            var plain = rt.Gate.Propose("plain block", "place test", PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"18:00","end":"19:00","title":"晚饭"}""");
+            var first = rt.Gate.Approve(proposal.Id);
+            var second = rt.Gate.Approve(plain.Id);
+            var blocks = await rt.Schedule.ListDayAsync("2026-12-21");
+
+            return first.Ok && second.Ok
+                   && blocks.Any(b => b.Title == "考试：组织行为学（地点：Dewan Kuliah A）")
+                   && blocks.Any(b => b.Title == "晚饭");
+        });
+
+        await Check("place: the assistant's schedule tool carries a stated place into the proposal", async () =>
+        {
+            var tool = rt.Tools.Find("schedule.add")!;
+            var result = await tool.InvokeAsync(new Dictionary<string, string>
+            {
+                ["date"] = "2026-12-22", ["start"] = "14:00", ["end"] = "15:00",
+                ["title"] = "小组讨论", ["place"] = " 图书馆二楼 ",
+            });
+            var proposal = rt.Gate.Pending().FirstOrDefault(p => p.Title.Contains("小组讨论"));
+            var payloadHasPlace = proposal is not null && proposal.Payload.Contains("\"place\":\"图书馆二楼\"")
+                                  || proposal is not null && proposal.Payload.Contains("place") && proposal.Payload.Contains("\\u56FE");
+            var titled = proposal is not null && proposal.Title.Contains("地点：图书馆二楼");
+            var approved = proposal is not null && rt.Gate.Approve(proposal.Id).Ok;
+            var blocks = await rt.Schedule.ListDayAsync("2026-12-22");
+
+            return result.Ok && payloadHasPlace && titled && approved
+                   && blocks.Any(b => b.Title == "小组讨论（地点：图书馆二楼）");
+        });
+
+        await Check("place: a fetched notice that labels a place proposes the block with that place", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "placerun-" + Guid.NewGuid().ToString("N")[..6]);
+            var runtime = CogniCustosRuntime.Create(own);
+            var inbox = Path.Combine(own, "inbox");
+            Directory.CreateDirectory(inbox);
+            File.WriteAllText(Path.Combine(inbox, "exam.txt"),
+                "期中考试通知\n考试时间 2026-12-15 15:00-17:00，考试地点：Dewan Kuliah A，请带学生证。");
+            File.WriteAllText(Path.Combine(inbox, "noplace.txt"),
+                "作业截止通知\n作业截止 2026-12-16 23:00，请在系统里提交。");
+
+            var settingsPath = Path.Combine(own, "state", "settings.json");
+            var poller = new InfoPoller(runtime.Raw, runtime.Gate,
+                new IInfoSource[] { new InboxInfoSource(inbox) }, settingsPath);
+            await poller.RunAsync(DateTime.Today);
+
+            var blocks = runtime.Gate.Pending()
+                .SelectMany(p => p.Changes)
+                .Where(c => c.Target == PlannerTools.TargetScheduleAdd)
+                .Select(ChangeRenderer.Describe)
+                .ToList();
+
+            try { Directory.Delete(own, true); } catch { }
+
+            return blocks.Count == 2
+                   && blocks.Count(b => b.Line.Contains("地点：Dewan Kuliah A")) == 1
+                   && blocks.Count(b => !b.Line.Contains("地点")) == 1;
+        });
+
         Console.WriteLine($"passed={_passed} failed={_failed}");
         try { Directory.Delete(root, true); } catch { }
         return _failed == 0 ? 0 : 1;

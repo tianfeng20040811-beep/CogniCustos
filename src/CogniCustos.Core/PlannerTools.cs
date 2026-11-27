@@ -14,6 +14,14 @@ public static class PlannerTools
     public const string TargetPlanAdd = "plans.add";
     public const string TargetScheduleAdd = "schedule.add";
 
+    /// <summary>
+    /// The title a block is stored with. Blocks have no place column, so a stated place
+    /// travels at the end of the title; the payload keeps it as its own field ("place")
+    /// so the confirmation card can show it separately before anything is written.
+    /// </summary>
+    public static string TitleWithPlace(string title, string? place) =>
+        string.IsNullOrWhiteSpace(place) ? title : $"{title}（地点：{place.Trim()}）";
+
     public static IEnumerable<ITool> Create(ISandbox sandbox, IApprovalGate gate, ITaskStore tasks, IScheduleStore schedule)
     {
         yield return new DelegateTool(
@@ -78,6 +86,7 @@ public static class PlannerTools
                     new ToolParameter("start", "string", "HH:mm, e.g. 09:00", true),
                     new ToolParameter("end", "string", "HH:mm, e.g. 11:00", true),
                     new ToolParameter("title", "string", "What happens in this block", true),
+                    new ToolParameter("place", "string", "Where it happens, only if the user or the source said so; never invent one"),
                     new ToolParameter("taskId", "int", "Optional task this block serves"),
                 }, ToolKind.Write),
             async (args, ct) =>
@@ -104,11 +113,14 @@ public static class PlannerTools
                 int? taskId = args.TryGetValue("taskId", out var t) && int.TryParse(t, out var tid) ? tid : null;
                 // Serialize as plain strings: a DateTime would round-trip as "...T00:00:00"
                 // and never match a stored "yyyy-MM-dd" key.
-                var payload = JsonSerializer.Serialize(new { date, start, end, title, taskId });
+                args.TryGetValue("place", out var placeRaw);
+                var place = string.IsNullOrWhiteSpace(placeRaw) ? null : placeRaw.Trim();
+                var payload = JsonSerializer.Serialize(new { date, start, end, title, place, taskId });
                 var note = startNote is null ? "" : $"（{startNote}）";
-                var proposal = gate.Propose($"Block {date} {start}-{end}: {title}", "calendar block" + note, TargetScheduleAdd, payload);
-                await sandbox.AppendThoughtAsync($"proposed block {date} {start}-{end} '{title}' -> {proposal.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {proposal.Id}: {date} {start}-{end} {title}. Waiting for confirmation.");
+                var shown = TitleWithPlace(title!, place);
+                var proposal = gate.Propose($"Block {date} {start}-{end}: {shown}", "calendar block" + note, TargetScheduleAdd, payload);
+                await sandbox.AppendThoughtAsync($"proposed block {date} {start}-{end} '{shown}' -> {proposal.Id}").ConfigureAwait(false);
+                return ToolResult.Ok0($"staged as proposal {proposal.Id}: {date} {start}-{end} {shown}. Waiting for confirmation.");
             });
 
         yield return new DelegateTool(

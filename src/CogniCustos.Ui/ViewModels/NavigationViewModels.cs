@@ -119,6 +119,93 @@ public sealed class StripDay
     public string AccessibleName => $"{Weekday} {DayNumber}, {Count}";
 }
 
+/// <summary>
+/// One thing waiting for a decision, as the inbox and the today page show it. A data source
+/// may describe one proposal as several rows (one per place it would be written to); rows
+/// that share a reference are one entry here, so there is one card and one decision.
+/// </summary>
+public sealed class InboxEntry
+{
+    public InboxEntry(IReadOnlyList<CardItem> rows)
+    {
+        Rows = rows;
+        Head = rows[0];
+
+        Title = string.IsNullOrWhiteSpace(Head.Heading) ? Head.Title : Head.Heading!;
+        Time = rows.Select(r => r.EventTime).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t))
+               // a plain row (no heading) keeps its time in the "when" line
+               ?? (string.IsNullOrWhiteSpace(Head.Heading) ? Head.When : string.Empty);
+        Place = rows.Select(r => r.Place).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)) ?? string.Empty;
+
+        var details = new List<string>();
+        if (string.IsNullOrWhiteSpace(Head.Heading))
+        {
+            if (Head.HasSource) details.Add(Head.Source!);
+            if (Head.HasSourceFile) details.Add(Head.SourceFile!);
+        }
+        else
+        {
+            // each row is one line that would really be written; the first row carries the check result
+            details.AddRange(rows.Select(r => r.Title).Where(t => !string.IsNullOrWhiteSpace(t)));
+            if (Head.HasSourceFile) details.Add(Head.SourceFile!);
+        }
+
+        Details = details;
+    }
+
+    public IReadOnlyList<CardItem> Rows { get; }
+
+    /// <summary>The row decisions are made on (it carries the reference and the command).</summary>
+    public CardItem Head { get; }
+
+    public string Title { get; }
+
+    public string Time { get; }
+
+    public bool HasTime => !string.IsNullOrWhiteSpace(Time);
+
+    public string Place { get; }
+
+    public bool HasPlace => !string.IsNullOrWhiteSpace(Place);
+
+    /// <summary>An event with a time but no stated place: say so instead of leaving a gap.</summary>
+    public bool PlaceMissing => HasTime && !HasPlace;
+
+    public bool HasTimeOrPlace => HasTime || HasPlace;
+
+    public string? Tag => Head.Tag;
+
+    public bool HasTag => Head.HasTag;
+
+    public IReadOnlyList<string> Details { get; }
+
+    public bool HasDetails => Details.Count > 0;
+
+    public RelayCommand? Command => Head.Command;
+
+    /// <summary>Consecutive rows with the same non-empty reference are one entry.</summary>
+    public static IReadOnlyList<InboxEntry> Group(IEnumerable<CardItem> rows)
+    {
+        var entries = new List<InboxEntry>();
+        List<CardItem>? current = null;
+
+        foreach (var row in rows)
+        {
+            if (current is not null && !string.IsNullOrEmpty(row.Ref) && row.Ref == current[0].Ref)
+            {
+                current.Add(row);
+                continue;
+            }
+
+            if (current is not null) entries.Add(new InboxEntry(current));
+            current = [row];
+        }
+
+        if (current is not null) entries.Add(new InboxEntry(current));
+        return entries;
+    }
+}
+
 public enum ChatRole
 {
     User,

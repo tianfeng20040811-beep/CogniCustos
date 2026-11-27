@@ -21,6 +21,30 @@
 
   <UserControl.Resources>
 
+    <!-- when and where an inbox entry takes place; says so when the place was not stated -->
+    <DataTemplate x:Key="TimePlaceLine" x:DataType="vm:InboxEntry">
+      <Border Classes="factStrip" IsVisible="{Binding HasTimeOrPlace}">
+        <WrapPanel Orientation="Horizontal">
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,0" IsVisible="{Binding HasTime}">
+            <TextBlock Classes="glyph" Text="&#xE823;" FontSize="13" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Accent}" />
+            <TextBlock Classes="fact" Text="{Binding Time}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasPlace}">
+            <TextBlock Classes="glyph" Text="&#xE707;" FontSize="13" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Accent}" />
+            <TextBlock Classes="fact" Text="{Binding Place}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding PlaceMissing}">
+            <TextBlock Classes="glyph" Text="&#xE707;" FontSize="13" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Text3}" />
+            <TextBlock Text="{DynamicResource Inbox.PlaceMissing}" FontSize="13" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Text3}" />
+          </StackPanel>
+        </WrapPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- one entry of the left navigation (option A): icon over label, pill when active, badge -->
     <DataTemplate x:Key="NavItemTemplate" x:DataType="vm:NavItem">
       <Button Classes="nav" Classes.active="{Binding IsActive}" Command="{Binding Command}"
@@ -202,17 +226,19 @@
                          IsVisible="{Binding PendingIsEmpty}" />
               <ItemsControl Name="PendingPreviewList" ItemsSource="{Binding PendingPreview}">
                 <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:CardItem">
-                    <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,2,0,6">
-                      <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                        <TextBlock Classes="body" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                  <DataTemplate x:DataType="vm:InboxEntry">
+                    <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,4,0,8">
+                      <StackPanel Grid.Column="0" Spacing="6" VerticalAlignment="Center">
                         <Grid ColumnDefinitions="Auto,*">
-                          <TextBlock Grid.Column="0" Classes="caption" Text="{Binding When}"
-                                     IsVisible="{Binding HasWhen}" Margin="0,0,8,0" />
-                          <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Source}"
-                                     IsVisible="{Binding HasSource}" TextTrimming="CharacterEllipsis"
-                                     Foreground="{DynamicResource Text3}" />
+                          <Border Grid.Column="0" Classes="tagChip" IsVisible="{Binding HasTag}"
+                                  Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Tag}" />
+                          </Border>
+                          <TextBlock Grid.Column="1" Classes="body" Text="{Binding Title}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </Grid>
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
+                                        HorizontalAlignment="Left" />
                       </StackPanel>
                       <Button Grid.Column="1" Classes="mini filled" Margin="12,0,0,0"
                               Content="{DynamicResource Dialog.Confirm}"
@@ -307,30 +333,35 @@
           <TextBlock Text="{DynamicResource Inbox.Empty}" IsVisible="{Binding Cards[1].IsEmpty}"
                      Classes="caption" VerticalAlignment="Top" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl Name="InboxList" ItemsSource="{Binding Cards[1].Items}">
+            <ItemsControl Name="InboxList" ItemsSource="{Binding Inbox}">
               <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:CardItem">
+                <DataTemplate x:DataType="vm:InboxEntry">
                   <!-- the row opens the details; the two buttons decide without opening them -->
                   <Border Classes="surface" Padding="20,14" Margin="0,0,0,12">
                     <Grid ColumnDefinitions="*,Auto,Auto">
                       <Button Grid.Column="0" Classes="plainRow" Padding="0"
-                              Command="{Binding Command}" CommandParameter="{Binding}">
-                        <StackPanel Spacing="4">
-                          <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
-                                     Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
-                          <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Classes="caption" Text="{Binding When}" IsVisible="{Binding HasWhen}"
-                                       VerticalAlignment="Center" />
-                            <Border Classes="tagChip" IsVisible="{Binding HasTag}">
-                              <TextBlock Text="{Binding Tag}" FontSize="12"
-                                         Foreground="{DynamicResource Accent}" />
+                              Command="{Binding Command}" CommandParameter="{Binding Head}">
+                        <StackPanel Spacing="8">
+                          <Grid ColumnDefinitions="Auto,*">
+                            <Border Grid.Column="0" Classes="tagChip" IsVisible="{Binding HasTag}"
+                                    Margin="0,0,10,0" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding Tag}" />
                             </Border>
-                          </StackPanel>
-                          <TextBlock Classes="caption" Text="{Binding Source}" IsVisible="{Binding HasSource}"
-                                     Foreground="{DynamicResource Text3}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Classes="caption" Text="{Binding SourceFile}"
-                                     IsVisible="{Binding HasSourceFile}"
-                                     Foreground="{DynamicResource Text3}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Text1}" TextWrapping="Wrap"
+                                       VerticalAlignment="Center" />
+                          </Grid>
+                          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
+                                          HorizontalAlignment="Left" />
+                          <ItemsControl ItemsSource="{Binding Details}" IsVisible="{Binding HasDetails}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="sys:String">
+                                <TextBlock Classes="caption" Text="{Binding}" Margin="0,1"
+                                           Foreground="{DynamicResource Text3}"
+                                           TextTrimming="CharacterEllipsis" />
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
                         </StackPanel>
                       </Button>
                       <Button Grid.Column="1" Classes="mini filled" Margin="16,0,0,0" VerticalAlignment="Center"

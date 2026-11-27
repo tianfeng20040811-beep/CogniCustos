@@ -148,10 +148,49 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                 items.Add(new CardItem(change.Line, head, change.Label, status,
                     tag: proposal.Tag));
                 items[^1].Ref = proposal.Id;
+
+                if (i == 0)
+                {
+                    // the inbox shows one entry per proposal: its name, then when and where
+                    var facts = ScheduleFacts(proposal);
+                    items[^1].Heading = facts.Title ?? proposal.Title;
+                    items[^1].EventTime = facts.Time;
+                    items[^1].Place = facts.Place;
+                }
             }
         }
 
         return ("Incoming", "Nothing waiting for a decision.", items);
+    }
+
+    /// <summary>
+    /// When and where, read from the calendar block a proposal would write (if it writes one).
+    /// Only what the payload states: no place in the payload means no place on the card.
+    /// </summary>
+    private static (string? Title, string? Time, string? Place) ScheduleFacts(Proposal proposal)
+    {
+        var block = proposal.Changes.FirstOrDefault(c =>
+            string.Equals(c.Target, PlannerTools.TargetScheduleAdd, StringComparison.OrdinalIgnoreCase));
+        if (block is null) return (null, null, null);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(block.Payload);
+            string? Text(string name) =>
+                doc.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString()
+                    : null;
+
+            var date = Text("date");
+            var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
+            var time = day is null ? null : $"{day} {Text("start")}–{Text("end")}";
+            var place = Text("place");
+            return (Text("title"), time, string.IsNullOrWhiteSpace(place) ? null : place);
+        }
+        catch (JsonException)
+        {
+            return (null, null, null);
+        }
     }
 
     // ---------- note card ----------
@@ -414,6 +453,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                 start = "15:00",
                 end = "17:00",
                 title = "AKP202w Organizational Behavior Test 1",
+                place = "Dewan Kuliah A",
             });
 
             _rt.Gate.Propose(

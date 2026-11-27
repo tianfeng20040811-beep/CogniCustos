@@ -66,8 +66,10 @@ public static class ChangeRenderer
         var start = Required(doc, "start");
         var end = Required(doc, "end");
         var title = Required(doc, "title");
+        var place = Optional(doc, "place");
         var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
-        return new ChangeNarrative(change.Target, "日程", $"日程 {day} {start}–{end}「{title}」", null);
+        var line = $"日程 {day} {start}–{end}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}");
+        return new ChangeNarrative(change.Target, "日程", line, null);
     }
 
     private static ChangeNarrative TasksComplete(Change change)

@@ -352,6 +352,9 @@ public sealed class CogniCustosRuntime
             var startTime = doc.RootElement.GetProperty("start").GetString() ?? "";
             var endTime = doc.RootElement.GetProperty("end").GetString() ?? "";
             var title = doc.RootElement.GetProperty("title").GetString() ?? "";
+            var place = doc.RootElement.TryGetProperty("place", out var pl) && pl.ValueKind == JsonValueKind.String
+                ? pl.GetString() : null;
+            title = PlannerTools.TitleWithPlace(title, place);
             int? taskId = doc.RootElement.TryGetProperty("taskId", out var t) && t.ValueKind == JsonValueKind.Number
                 ? t.GetInt32() : null;
 

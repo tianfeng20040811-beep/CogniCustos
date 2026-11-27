@@ -22,12 +22,30 @@ public sealed partial class ShellView : UserControl
 
     protected override void OnDataContextChanged(EventArgs e)
     {
-        if (_vm is not null) _vm.Chat.CollectionChanged -= OnChatChanged;
+        if (_vm is not null)
+        {
+            _vm.Chat.CollectionChanged -= OnChatChanged;
+            _vm.InputFocusRequested -= OnInputFocusRequested;
+        }
+
         _vm = DataContext as ShellViewModel;
-        if (_vm is not null) _vm.Chat.CollectionChanged += OnChatChanged;
+        if (_vm is not null)
+        {
+            _vm.Chat.CollectionChanged += OnChatChanged;
+            _vm.InputFocusRequested += OnInputFocusRequested;
+        }
 
         base.OnDataContextChanged(e);
     }
+
+    /// <summary>The assistant's input takes the keyboard, caret after what was started for the user.</summary>
+    private void OnInputFocusRequested(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (this.FindControl<TextBox>("PanelInputBox") is not { } box) return;
+            box.Focus();
+            box.CaretIndex = box.Text?.Length ?? 0;
+        }, DispatcherPriority.Background);
 
     // ---------- assistant panel: keep the newest message in view ----------
 

@@ -45,6 +45,18 @@ public sealed class CardItem
     /// <summary>Set by the owning card when rows are clickable; null for plain rows.</summary>
     public RelayCommand? Command { get; set; }
 
+    /// <summary>
+    /// Incoming items: the name of the whole item when one item shows as several rows
+    /// (one row per place it would be written to). Null when the row's own title is the name.
+    /// </summary>
+    public string? Heading { get; set; }
+
+    /// <summary>Incoming items: when the event takes place, e.g. "12/15 15:00–17:00".</summary>
+    public string? EventTime { get; set; }
+
+    /// <summary>Incoming items: where the event takes place, when the source stated it.</summary>
+    public string? Place { get; set; }
+
     /// <summary>The one-line form used in dialogs and tooltips.</summary>
     public string Summary => HasWhen ? $"{When} · {Title}" : Title;
 }

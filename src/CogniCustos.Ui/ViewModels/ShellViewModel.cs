@@ -129,7 +129,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ToggleAssistantCommand = new RelayCommand(() => AssistantOpen = !AssistantOpen);
         ConfirmIncomingCommand = new RelayCommand(parameter =>
         {
-            if (parameter is not CardItem item) return;
+            if (HeadOf(parameter) is not { } item) return;
             _dialogItem = item;
             _dialogCard = Cards[1];
             _dialogOrigin = DialogOrigin.Pending;
@@ -137,7 +137,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         });
         IgnoreIncomingCommand = new RelayCommand(parameter =>
         {
-            if (parameter is not CardItem item) return;
+            if (HeadOf(parameter) is not { } item) return;
             _dialogItem = item;
             _dialogCard = Cards[1];
             _dialogOrigin = DialogOrigin.Pending;
@@ -153,6 +153,15 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         {
             Navigate(NavPage.Calendar);
             Calendar.OpenForAdd(DateTime.Today);
+        });
+        // The calendar's "ask the assistant": start the sentence with the selected day and
+        // hand over to the assistant. What it proposes still waits in the inbox for a yes.
+        AskAssistantForEntryCommand = new RelayCommand(() =>
+        {
+            InputText = string.Format(Localizer.Get("Calendar.AskAi.Prefill"),
+                Calendar.SelectedDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            AssistantOpen = true;
+            InputFocusRequested?.Invoke(this, EventArgs.Empty);
         });
         Cards[0].Items.CollectionChanged += (_, _) => RefreshOverview();
         Today.Items.CollectionChanged += (_, _) => OnPropertyChanged(nameof(RemindersText));
@@ -228,7 +237,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         private set => Set(ref _modelIsCloud, value);
     }
 
-    public int PendingCount => Cards.Count > 1 ? Cards[1].Items.Count : 0;
+    /// <summary>How many things wait for a decision (one proposal counts once, however many rows it has).</summary>
+    public int PendingCount => Inbox.Count;
 
     private RelayCommand NavigateTo(NavPage page) => new(() => Navigate(page));
 
@@ -259,9 +269,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     private void UpdateInboxBadge()
     {
         if (NavAi is null) return;
+        RefreshPendingPreview();
         foreach (var item in NavAi.Where(i => i.Page == NavPage.Inbox)) item.Badge = PendingCount;
         OnPropertyChanged(nameof(PendingCount));
-        RefreshPendingPreview();
     }
 
     // ---------- today page: strip, summary, inline decisions, assistant open/closed ----------
@@ -304,8 +314,24 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Today and the six days after it.</summary>
     public ObservableCollection<StripDay> Strip { get; } = [];
 
-    /// <summary>The first pending items, shown on the today page with inline decisions.</summary>
-    public ObservableCollection<CardItem> PendingPreview { get; } = [];
+    /// <summary>Everything that waits for a decision, one entry per proposal (the inbox page).</summary>
+    public ObservableCollection<InboxEntry> Inbox { get; } = [];
+
+    /// <summary>The first pending entries, shown on the today page with inline decisions.</summary>
+    public ObservableCollection<InboxEntry> PendingPreview { get; } = [];
+
+    /// <summary>Opens the assistant with a sentence started for the calendar's selected day.</summary>
+    public RelayCommand AskAssistantForEntryCommand { get; }
+
+    /// <summary>Raised when the assistant's input should take the keyboard (the view focuses it).</summary>
+    public event EventHandler? InputFocusRequested;
+
+    private static CardItem? HeadOf(object? parameter) => parameter switch
+    {
+        InboxEntry entry => entry.Head,
+        CardItem item => item,
+        _ => null,
+    };
 
     public bool PendingIsEmpty => PendingCount == 0;
 
@@ -369,8 +395,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     {
         if (PendingPreview is null || Cards is null || Cards.Count < 2) return;
 
+        Inbox.Clear();
+        foreach (var entry in InboxEntry.Group(Cards[1].Items)) Inbox.Add(entry);
+
         PendingPreview.Clear();
-        foreach (var item in Cards[1].Items.Take(PendingPreviewCount)) PendingPreview.Add(item);
+        foreach (var entry in Inbox.Take(PendingPreviewCount)) PendingPreview.Add(entry);
         OnPropertyChanged(nameof(PendingIsEmpty));
         OnPropertyChanged(nameof(HasMorePending));
         OnPropertyChanged(nameof(PendingViewAllText));
@@ -1467,7 +1496,19 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>The one way a dialog ends: forget the item, forget the origin, close the surface.</summary>
     private void FinishDialog(bool removeSource = false)
     {
-        if (removeSource && _dialogItem is not null) _dialogCard?.Remove(_dialogItem);
+        if (removeSource && _dialogItem is not null)
+        {
+            var reference = _dialogItem.Ref;
+            var card = _dialogCard;
+            card?.Remove(_dialogItem);
+
+            // one proposal can show as several rows (one per place it writes to): once it is
+            // decided, all of them leave. Only the pending card: notes use the reference as an index.
+            if (card is not null && Cards.Count > 1 && ReferenceEquals(card, Cards[1]) && !string.IsNullOrEmpty(reference))
+            {
+                foreach (var sibling in card.Items.Where(i => i.Ref == reference).ToList()) card.Remove(sibling);
+            }
+        }
         _dialogItem = null;
         _dialogCard = null;
         _dialogOrigin = DialogOrigin.None;

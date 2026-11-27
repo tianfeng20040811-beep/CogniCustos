@@ -165,8 +165,22 @@
         <Border Grid.Row="2" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0"
                 Padding="0,14,0,0">
           <StackPanel Spacing="10">
-            <TextBlock Text="{Binding Calendar.FormHeading}" FontSize="15" FontWeight="SemiBold"
-                       Foreground="{DynamicResource Text1}" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="{Binding Calendar.FormHeading}" FontSize="15"
+                         FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                         VerticalAlignment="Center" />
+              <!-- the other way to add: say it in one sentence, the assistant proposes it -->
+              <Button Grid.Column="1" Name="AskAiEntry" Classes="mini" MinHeight="32" Padding="10,0"
+                      Command="{Binding AskAssistantForEntryCommand}"
+                      ToolTip.Tip="{DynamicResource Calendar.AskAi.Tip}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Classes="glyph" Text="{StaticResource GlyphChat}" FontSize="13"
+                             Foreground="{DynamicResource Accent}" />
+                  <TextBlock Text="{DynamicResource Calendar.AskAi}" FontSize="13"
+                             Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
             <TextBox Name="EntryTitleBox" Classes="field" Text="{Binding Calendar.FormTitle}"
                      PlaceholderText="{Binding Calendar.FormTitleLabel}" MaxLength="120" />
             <Grid ColumnDefinitions="*,12,*">

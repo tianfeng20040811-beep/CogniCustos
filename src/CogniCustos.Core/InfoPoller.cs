@@ -144,6 +144,31 @@ public sealed class InfoKeywords
         }
     }
 
+    /// <summary>
+    /// A place, only when the text labels one: "地点：教学楼 A201", "Venue: Dewan Kuliah A",
+    /// "Tempat: DK A". A place that is merely mentioned in a sentence is not picked up:
+    /// a wrong room is worse than "not stated", so nothing is guessed.
+    /// </summary>
+    public string? FindPlace(string? text)
+    {
+        // Chinese labels may be followed by a colon or just a space ("地点 A301");
+        // Latin labels need the colon, or ordinary sentences ("the place was full") would match.
+        var match = Regex.Match(text ?? string.Empty,
+            @"(?:(?:地点|地址|考场|教室|场地)\s*(?:[:：]|\s)|(?<![A-Za-z])(?:venue|location|place|room|tempat|lokasi)\s*[:：])\s*(?<p>[^\r\n。；;，,！!？?()（）]{1,60})",
+            RegexOptions.IgnoreCase);
+        if (!match.Success) return null;
+
+        var place = match.Groups["p"].Value;
+
+        // stop where the next field starts: "图书馆 时间：15:00", "Dewan Kuliah A. Time: 3pm"
+        var next = Regex.Match(place, @"(\.\s|\s+(时间|日期|time|date|masa|tarikh)\b)", RegexOptions.IgnoreCase);
+        if (next.Success) place = place[..next.Index];
+
+        place = place.Trim().TrimEnd('.', '、', ':', '：');
+        if (place.Length == 0) return null;
+        return place.Length > 40 ? place[..40] : place;
+    }
+
     /// <summary>One line that says what happened, when: what the pending card shows.</summary>
     public string Brief(string title, string text, DateTime? date, (string Start, string End)? time)
     {
@@ -381,6 +406,7 @@ public sealed class InfoPoller
                 var haystack = item.Text + " " + item.Title;
                 var due = _keywords.FindDate(haystack, today);
                 var time = _keywords.FindTime(item.Text);
+                var place = _keywords.FindPlace(item.Text);
                 var changes = new List<Change>
                 {
                     new(BuiltinTools.TargetTasksAdd, System.Text.Json.JsonSerializer.Serialize(new
@@ -388,7 +414,7 @@ public sealed class InfoPoller
                         title = item.Title.Length > 60 ? item.Title[..60] : item.Title,
                         due = (due ?? today.AddDays(7)).ToString("yyyy-MM-dd"),
                         level = "mid",
-                        note = $"抓取自 {item.Source}",
+                        note = $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
                     })),
                 };
 
@@ -401,12 +427,14 @@ public sealed class InfoPoller
                             start = time?.Start ?? "09:00",
                             end = time?.End ?? "10:00",
                             title = _keywords.Bucket(item.Title, item.Text) + "：" + item.Title,
+                            place,
                         })));
                 }
 
                 // the pending card leads with the brief: date/time first, then the category
                 var title = _keywords.Brief(item.Title, item.Text, due, time);
-                var description = $"重要邮件 · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n\n" +
+                var description = $"重要邮件 · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n" +
+                                  (place is null ? "" : $"地点：{place}\n") + "\n" +
                                   (item.Text.Length > 240 ? item.Text[..240] + "…" : item.Text);
 
                 var proposal = _gate.ProposeSet(title, description, changes, tag: "重要邮件");

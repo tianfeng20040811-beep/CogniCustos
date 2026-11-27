@@ -73,7 +73,7 @@ public sealed class DemoShellDataSource : IShellDataSource
         [
             new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When"),
                 Localizer.Get("Demo.Incoming.Source"), Localizer.Get("Demo.Incoming.File"),
-                tag: Localizer.Get("Card.Tag.Mail")),
+                tag: Localizer.Get("Card.Tag.Mail")) { Place = Localizer.Get("Demo.Incoming.Place") },
             new CardItem(Localizer.Get("Demo.Plan2.Title"), Localizer.Get("Demo.Plan2.When")),
         ]);
 
