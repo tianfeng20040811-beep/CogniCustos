@@ -66,6 +66,18 @@ public sealed class CalendarDay : ObservableObject
 
     /// <summary>Clicking the cell selects the day (set by the owning calendar).</summary>
     public RelayCommand? SelectCommand { get; set; }
+
+    /// <summary>How many entry titles a month cell shows before it says "+N".</summary>
+    public const int MaxChips = 2;
+
+    /// <summary>The first titles of the day, in time order (the calendar page shows them in the cell).</summary>
+    public IReadOnlyList<string> Chips { get; init; } = [];
+
+    public bool HasMore => _entryCount > Chips.Count && Chips.Count > 0;
+
+    public string MoreText => "+" + (_entryCount - Chips.Count).ToString(CultureInfo.InvariantCulture);
+
+    public bool IsOtherDay => !_isToday;
 }
 
 /// <summary>One entry in the selected day's list, with its own edit and two-step delete.</summary>
@@ -195,6 +207,39 @@ public sealed class CalendarViewModel : ObservableObject
 
     public DateTime SelectedDate => _selectedDate;
 
+    /// <summary>"November 2026" / "2026年11月": the heading of the calendar page.</summary>
+    public string HeaderTitle =>
+        new DateTime(_year, _month, 1).ToString(Localizer.Get("Calendar.HeaderFormat"),
+            CultureInfo.GetCultureInfo(Localizer.Current));
+
+    /// <summary>"Friday, 27 Nov" / "11月27日 星期五": the heading of the day panel.</summary>
+    public string SelectedDayLong =>
+        _selectedDate.ToString(Localizer.Get("Today.DateFormat"), CultureInfo.GetCultureInfo(Localizer.Current));
+
+    /// <summary>Back to the current month with today selected.</summary>
+    public RelayCommand GoTodayCommand => _goToday ??= new RelayCommand(() =>
+    {
+        var today = DateTime.Today;
+        _year = today.Year;
+        _month = today.Month;
+        NotifyMonth();
+        _selectedDate = today;
+        ResetForm();
+        BuildGrid();
+        LoadSelectedDay();
+    });
+
+    private RelayCommand? _goToday;
+
+    private void NotifyMonth()
+    {
+        OnPropertyChanged(nameof(Year));
+        OnPropertyChanged(nameof(Month));
+        OnPropertyChanged(nameof(YearTitle));
+        OnPropertyChanged(nameof(MonthTitle));
+        OnPropertyChanged(nameof(HeaderTitle));
+    }
+
     public string SelectedDayTitle
     {
         get
@@ -276,10 +321,7 @@ public sealed class CalendarViewModel : ObservableObject
         {
             _year = date.Year;
             _month = date.Month;
-            OnPropertyChanged(nameof(Year));
-            OnPropertyChanged(nameof(Month));
-            OnPropertyChanged(nameof(YearTitle));
-            OnPropertyChanged(nameof(MonthTitle));
+            NotifyMonth();
         }
 
         _selectedDate = date.Date;
@@ -308,6 +350,7 @@ public sealed class CalendarViewModel : ObservableObject
 
         OnPropertyChanged(nameof(DayIsEmpty));
         OnPropertyChanged(nameof(SelectedDayTitle));
+        OnPropertyChanged(nameof(SelectedDayLong));
         OnPropertyChanged(nameof(SelectedDate));
     }
 
@@ -547,6 +590,7 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(YearTitle));
         OnPropertyChanged(nameof(MonthTitle));
+        OnPropertyChanged(nameof(HeaderTitle));
         OnPropertyChanged(nameof(WeekdayHeaders));
         OnPropertyChanged(nameof(SelectedDayTitle));
         OnPropertyChanged(nameof(DayEmptyText));
@@ -564,18 +608,14 @@ public sealed class CalendarViewModel : ObservableObject
         var date = new DateTime(_year, _month, 1).AddMonths(delta);
         _year = date.Year;
         _month = date.Month;
-        OnPropertyChanged(nameof(Year));
-        OnPropertyChanged(nameof(Month));
-        OnPropertyChanged(nameof(YearTitle));
-        OnPropertyChanged(nameof(MonthTitle));
+        NotifyMonth();
         BuildGrid();
     }
 
     private void ShiftYear(int delta)
     {
         _year += delta;
-        OnPropertyChanged(nameof(Year));
-        OnPropertyChanged(nameof(YearTitle));
+        NotifyMonth();
         BuildGrid();
     }
 
@@ -587,12 +627,12 @@ public sealed class CalendarViewModel : ObservableObject
         var start = first.AddDays(-offset);
         var today = DateTime.Today;
 
-        // one query for the whole visible grid, then a count per day
-        var counts = _source is null
-            ? new Dictionary<DateTime, int>()
+        // one query for the whole visible grid, then per day: the count and the first titles
+        var byDay = _source is null
+            ? new Dictionary<DateTime, List<CalendarEntry>>()
             : _source.CalendarEntries(start, start.AddDays(WeeksShown * 7 - 1))
                 .GroupBy(e => e.Date.Date)
-                .ToDictionary(g => g.Key, g => g.Count());
+                .ToDictionary(g => g.Key, g => g.OrderBy(e => e.Start, StringComparer.Ordinal).ToList());
 
         Weeks.Clear();
         for (var week = 0; week < WeeksShown; week++)
@@ -601,6 +641,7 @@ public sealed class CalendarViewModel : ObservableObject
             for (var day = 0; day < 7; day++)
             {
                 var date = start.AddDays(week * 7 + day);
+                var entries = byDay.TryGetValue(date.Date, out var found) ? found : [];
                 var cell = new CalendarDay
                 {
                     Date = date,
@@ -608,7 +649,8 @@ public sealed class CalendarViewModel : ObservableObject
                     InMonth = date.Month == _month,
                     IsToday = date.Date == today,
                     IsSelected = date.Date == _selectedDate,
-                    EntryCount = counts.TryGetValue(date.Date, out var n) ? n : 0,
+                    Chips = entries.Take(CalendarDay.MaxChips).Select(e => e.Title).ToList(),
+                    EntryCount = entries.Count,
                 };
                 cell.SelectCommand = new RelayCommand(() => SelectDay(cell.Date));
                 days.Add(cell);

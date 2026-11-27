@@ -1359,25 +1359,18 @@ internal static class Program
         });
 
         // v2: the calendar is a page and does not move; the floating mode keeps its clamping
-        Test("calendar_page_stays_put_and_floating_mode_still_clamps", (vm, w) =>
+        Test("calendar_page_has_no_window_chrome_and_floating_mode_still_clamps", (vm, w) =>
         {
             vm.Navigate(NavPage.Calendar);
             Pump();
-            var startX = vm.Calendar.X;
-            var startY = vm.Calendar.Y;
 
-            var bar = w.GetVisualDescendants().OfType<Grid>()
-                .First(g => g.Name == "CalendarTitleBar" && g.IsEffectivelyVisible);
-            var origin = bar.TranslatePoint(new Point(60, 26), w);
-            Check(origin is not null, "the title bar is not in the visual tree");
-
-            w.MouseDown(origin!.Value, MouseButton.Left);
-            w.MouseMove(new Point(origin.Value.X + 90, origin.Value.Y + 60));
-            w.MouseUp(new Point(origin.Value.X + 90, origin.Value.Y + 60), MouseButton.Left);
-            Pump();
-
-            Check(Math.Abs(vm.Calendar.X - startX) < 0.01 && Math.Abs(vm.Calendar.Y - startY) < 0.01,
-                "the calendar page moved when its title was dragged");
+            // the page is not a window: nothing to drag, minimise or close
+            Check(!vm.Calendar.IsVisible, "the floating window is showing behind the calendar page");
+            Check(!w.GetVisualDescendants().OfType<Grid>()
+                    .Any(g => g.Name == "CalendarTitleBar" && g.IsEffectivelyVisible),
+                "the calendar page still shows a window title bar");
+            Check(w.GetVisualDescendants().OfType<Grid>().Any(g => g.Name == "CalendarRoot" && g.IsEffectivelyVisible),
+                "the calendar page is not on screen");
 
             // floating mode: it cannot leave the canvas
             vm.Calendar.SetEmbedded(false);
@@ -1388,6 +1381,150 @@ internal static class Program
             Pump();
             Check(vm.Calendar.X <= 1280 - vm.Calendar.WindowWidth + 0.01, "the window escaped the right edge");
             vm.Calendar.SetEmbedded(true);
+        });
+
+        // ---- calendar page (visual unification): a month that reads like a calendar ----
+        Test("calendar_page_shows_entry_titles_in_the_month", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Calendar);
+            Pump();
+            var cal = vm.Calendar;
+            var days = cal.Weeks.SelectMany(week => week.Days).ToList();
+
+            var today = days.First(d => d.IsToday);
+            Check(today.Chips.Count == 1 && today.EntryCount == 1, "today's cell does not show its entry");
+            var busy = days.First(d => d.Date.Date == DateTime.Today.AddDays(5));
+            Check(busy.EntryCount == 3 && busy.Chips.Count == CalendarDay.MaxChips && busy.HasMore && busy.MoreText == "+1",
+                "a day with more entries than fit must show the first titles and a +N");
+            var free = days.First(d => d.Date.Date == DateTime.Today.AddDays(2));
+            Check(free.Chips.Count == 0 && !free.HasMore && !free.HasEntries, "a free day must stay empty");
+
+            var cells = w.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.Classes.Contains("dayCell") && b.IsEffectivelyVisible).ToList();
+            Check(cells.Count == 42, $"expected 42 day cells on screen, got {cells.Count}");
+            Check(cells.All(c => c.Bounds.Width >= 36 && c.Bounds.Height >= 36), "a day cell is too small to click");
+            Check(cells.Count(c => c.Classes.Contains("selected")) == 1, "exactly one day is selected");
+            var heights = cells.Select(c => Math.Round(c.Bounds.Height)).Distinct().ToList();
+            Check(heights.Count == 1, "the week rows are not the same height");
+
+            var heading = w.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "CalendarHeading");
+            Check(heading.Text == cal.HeaderTitle
+                  && cal.HeaderTitle.Contains(DateTime.Today.Year.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                $"the heading should name the month and year, got '{heading.Text}'");
+
+            // nothing of the page may sit under the ask pill
+            var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
+            var month = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "MonthCard");
+            var monthBottom = month.TranslatePoint(new Point(0, month.Bounds.Height), w)!.Value.Y;
+            var pillTop = pill.TranslatePoint(new Point(0, 0), w)!.Value.Y;
+            Check(monthBottom < pillTop, $"the month ({monthBottom:F0}) runs under the ask pill ({pillTop:F0})");
+        });
+
+        Test("calendar_page_moves_by_month_and_comes_back_to_today", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Calendar);
+            Pump();
+            var cal = vm.Calendar;
+            var before = cal.HeaderTitle;
+
+            var next = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "CalendarNext");
+            next.Command!.Execute(next.CommandParameter);
+            next.Command!.Execute(next.CommandParameter);
+            Pump();
+            var expected = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(2);
+            Check(cal.Year == expected.Year && cal.Month == expected.Month, "next did not move two months ahead");
+            Check(cal.HeaderTitle != before, "the heading did not follow the month");
+
+            cal.SelectDay(expected.AddDays(9));
+            var back = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "CalendarToday");
+            back.Command!.Execute(back.CommandParameter);
+            Pump();
+            Check(cal.Year == DateTime.Today.Year && cal.Month == DateTime.Today.Month, "today did not return to this month");
+            Check(cal.SelectedDate == DateTime.Today, "today did not select today");
+            Check(cal.Weeks.SelectMany(week => week.Days).Single(d => d.IsSelected).IsToday, "the selected cell is not today");
+            Check(cal.HeaderTitle == before, "the heading did not come back");
+        });
+
+        Test("calendar_page_adds_from_the_day_panel", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Calendar);
+            Pump();
+            var cal = vm.Calendar;
+            var day = DateTime.Today.AddDays(2);
+            cal.SelectDay(day);
+            Pump();
+
+            var title = w.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "EntryTitleBox");
+            title.Text = "Tutorial";
+            Pump();
+            var save = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "EntrySave");
+            Check(save.Bounds.Height >= 36, "the save button is under 36 high");
+            save.Command!.Execute(save.CommandParameter);
+            Pump();
+
+            Check(cal.DayEntries.Count == 1 && cal.DayEntries[0].Title == "Tutorial", "the form did not add the entry");
+            var cell = cal.Weeks.SelectMany(week => week.Days).First(d => d.Date.Date == day);
+            Check(cell.Chips.Count == 1 && cell.Chips[0] == "Tutorial", "the month cell does not show the new entry");
+            Check(vm.Strip[2].Count == 1, "the today page's strip did not follow");
+
+            // delete: the first press arms and says so in words, the second deletes
+            var row = cal.DayEntries[0];
+            row.DeleteCommand.Execute(null);
+            Pump();
+            var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "DayEntriesList");
+            var danger = list.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.Classes.Contains("danger") && b.IsEffectivelyVisible);
+            Check(danger is not null && (string?)danger!.Content == row.DeleteText, "the armed delete is not shown as a worded button");
+            danger!.Command!.Execute(danger.CommandParameter);
+            Pump();
+            Check(cal.DayEntries.Count == 0, "the second press did not delete");
+        });
+
+        Test("calendar_page_goes_compact_beside_the_assistant", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Calendar);
+            Pump();
+            Grid Root() => w.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "CalendarRoot");
+            Check(!Root().Classes.Contains("compact"), "the month should show titles at full width");
+
+            vm.ToggleAssistantCommand.Execute(null);
+            Pump();
+            Pump();
+            Check(Root().Classes.Contains("compact"), "a narrow month must switch to counts");
+            var cells = w.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.Classes.Contains("dayCell") && b.IsEffectivelyVisible).ToList();
+            Check(cells.Count == 42 && cells.All(c => c.Bounds.Width >= 36), "compact day cells are too small to click");
+
+            vm.ToggleAssistantCommand.Execute(null);
+            Pump();
+            Pump();
+            Check(!Root().Classes.Contains("compact"), "the month did not go back to titles");
+        });
+
+        Test("inbox_rows_are_decided_in_place", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Inbox);
+            Pump();
+            var pending = vm.Cards[1];
+            var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "InboxList");
+            var decide = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini")).ToList();
+            Check(decide.Count == pending.Items.Count * 2, "every inbox row needs a confirm and an ignore button");
+            Check(decide.All(b => b.Bounds.Height >= 36), "an inbox decision button is under 36 high");
+
+            // the row itself still opens the details
+            var first = pending.Items[0];
+            first.Command!.Execute(first);
+            Pump();
+            Check(vm.Dialog.IsOpen && vm.Dialog.Kind == DialogKind.IncomingDecision, "the row did not open the details");
+            vm.Dialog.CancelCommand.Execute(null);
+            Pump();
+            Check(!vm.Dialog.IsOpen, "cancel did not close the details");
+
+            var countBefore = pending.Items.Count;
+            decide[0].Command!.Execute(decide[0].CommandParameter);
+            Pump();
+            Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
+                "confirm on the row did not take the item out of the inbox");
         });
 
         Test("settings_has_an_appearance_gallery", (vm, w) =>

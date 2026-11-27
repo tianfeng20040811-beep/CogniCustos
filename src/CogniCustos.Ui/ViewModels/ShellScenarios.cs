@@ -24,6 +24,18 @@ public static class ShellScenarios
             case "assistant":
                 vm.ToggleAssistantCommand.Execute(null);
                 break;
+            case "calendar-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Calendar);
+                break;
+            case "calendar-assistant":
+                vm.Navigate(NavPage.Calendar);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "inbox-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Inbox);
+                break;
             case "assistant-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.ToggleAssistantCommand.Execute(null);

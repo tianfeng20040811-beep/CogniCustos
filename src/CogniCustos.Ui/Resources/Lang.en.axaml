@@ -18,6 +18,10 @@
   <x:String x:Key="Calendar.Minimize">Minimize</x:String>
   <x:String x:Key="Calendar.Close">Close</x:String>
   <x:String x:Key="Calendar.Reserved">Reserved for later content</x:String>
+  <x:String x:Key="Calendar.HeaderFormat">MMMM yyyy</x:String>
+  <x:String x:Key="Calendar.Today">Today</x:String>
+  <x:String x:Key="Calendar.Prev">Previous month</x:String>
+  <x:String x:Key="Calendar.Next">Next month</x:String>
   <x:String x:Key="Calendar.Day.Empty">Nothing planned for this day yet.</x:String>
   <x:String x:Key="Nav.Today">Today</x:String>
   <x:String x:Key="Nav.Calendar">Calendar</x:String>
