@@ -18,6 +18,25 @@ public interface IShellDataSource
 
     (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard();
 
+    // ---------- calendar: the user's own entries ----------
+    // The user writes the main database directly (docs/PARTITION-MODEL.md, partition table);
+    // only AI changes go through the approval gate. Defaults keep older sources compiling.
+
+    /// <summary>Every entry whose date lies in [from, to], both inclusive.</summary>
+    IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) => [];
+
+    /// <summary>Add an entry. Null on success, else the reason it was refused.</summary>
+    string? AddCalendarEntry(DateTime date, string start, string end, string title) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
+    /// <summary>Change an entry. Null on success, else the reason it was refused.</summary>
+    string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
+    /// <summary>Delete an entry. Null on success, else the reason it was refused.</summary>
+    string? DeleteCalendarEntry(string id) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
     (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard();
 
     (string Title, string Empty, IReadOnlyList<CardItem> Items) NoteCard();

@@ -112,7 +112,7 @@ internal static class Program
             Check(calendar.Kind == CardKind.Calendar, "first card must be the calendar card");
             Check(calendar.Items.All(item => item.HasWhen),
                 "the calendar card holds plan entries with a date/time line, not today's reminders");
-            Check(!calendar.CanAdd, "calendar card has no working add button yet");
+            Check(calendar.CanAdd, "the calendar card's + opens the calendar on today for a new entry");
             Check(vm.Today.Items.Count > 0, "today's reminders must live in the top line");
         });
 
@@ -120,6 +120,85 @@ internal static class Program
         {
             Check(!vm.Cards[1].ShowAdd, "the sketch has no + on the pending card");
             Check(vm.Cards[2].ShowAdd && vm.Cards[2].CanAdd, "the note card keeps its +");
+        });
+
+        // ---- calendar: the user's own entries (B1–B3) ----
+        Test("calendar_add_edit_delete_roundtrip", (_, _) =>
+        {
+            var shell = new ShellViewModel(new DemoShellDataSource());
+            Pump();
+            var cal = shell.Calendar;
+            var day = DateTime.Today.AddDays(2);
+
+            shell.Cards[0].AddCommand.Execute(null);
+            Check(cal.IsOpen && cal.SelectedDate == DateTime.Today, "the card's + did not open the calendar on today");
+
+            cal.OpenForAdd(day);
+            cal.FormTitle = "Group meeting";
+            cal.FormStart = "9:30";
+            cal.FormEnd = "10:45";
+            cal.SaveCommand.Execute(null);
+            Pump();
+            Check(!cal.ShowErrorMessage, $"a valid entry was refused: {cal.Message}");
+            Check(cal.DayEntries.Count == 1 && cal.DayEntries[0].TimeText == "09:30–10:45",
+                "the entry is not listed with normalised times");
+            var cell = cal.Weeks.SelectMany(w => w.Days).First(d => d.Date.Date == day.Date);
+            Check(cell.EntryCount == 1 && cell.HasEntries, "the day cell does not count the entry");
+            Check(shell.Cards[0].Items.Any(i => i.Title == "Group meeting"), "the home card did not pick up the entry");
+
+            cal.DayEntries[0].EditCommand.Execute(null);
+            Check(cal.IsEditing && cal.FormTitle == "Group meeting", "edit did not load the entry into the form");
+            cal.FormTitle = "Group meeting (room 2)";
+            cal.SaveCommand.Execute(null);
+            Pump();
+            Check(cal.DayEntries.Count == 1 && cal.DayEntries[0].Title == "Group meeting (room 2)",
+                "saving an edit did not replace the entry");
+            Check(!cal.IsEditing, "the form stayed in edit mode after saving");
+
+            var row = cal.DayEntries[0];
+            row.DeleteCommand.Execute(null);
+            Check(cal.DayEntries.Count == 1 && row.DeleteArmed, "the first delete press must only arm");
+            row.DeleteCommand.Execute(null);
+            Pump();
+            Check(cal.DayEntries.Count == 0, "the second press did not delete");
+            Check(shell.Cards[0].Items.All(i => !i.Title.StartsWith("Group meeting")),
+                "the home card still shows the deleted entry");
+        });
+
+        Test("calendar_form_refuses_bad_input", (_, _) =>
+        {
+            var shell = new ShellViewModel(new DemoShellDataSource());
+            Pump();
+            var cal = shell.Calendar;
+            cal.OpenForAdd(DateTime.Today);
+
+            cal.FormTitle = "   ";
+            cal.SaveCommand.Execute(null);
+            Check(cal.ShowErrorMessage, "an empty title was accepted");
+
+            cal.FormTitle = "x";
+            cal.FormStart = "25:00";
+            cal.SaveCommand.Execute(null);
+            Check(cal.ShowErrorMessage, "an impossible time was accepted");
+
+            cal.FormStart = "10:00";
+            cal.FormEnd = "09:00";
+            cal.SaveCommand.Execute(null);
+            Check(cal.ShowErrorMessage, "an end before the start was accepted");
+
+            Check(cal.DayEntries.Count == 0, "a refused form still wrote an entry");
+        });
+
+        Test("calendar_without_editing_support_says_so", (_, _) =>
+        {
+            var shell = new ShellViewModel(new RecordingSource());
+            Pump();
+            var cal = shell.Calendar;
+            cal.OpenForAdd(DateTime.Today);
+            cal.FormTitle = "x";
+            cal.SaveCommand.Execute(null);
+            Check(cal.ShowErrorMessage && cal.Message == Localizer.Get("Calendar.Error.Unsupported"),
+                "a source without calendar editing must refuse with a message, not silently");
         });
 
         Test("today_list_toggles", (vm, w) =>

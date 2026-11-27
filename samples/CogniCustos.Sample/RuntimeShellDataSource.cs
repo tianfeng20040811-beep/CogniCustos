@@ -72,6 +72,50 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return (from.ToString("yy/MM/dd"), "Nothing planned in the next two weeks.", items);
     }
 
+    // ---------- calendar window: the user's own entries (written directly, no proposal) ----------
+
+    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
+        _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd"))
+            .GetAwaiter().GetResult()
+            .Select(b => new CalendarEntry(b.Id.ToString(),
+                DateTime.ParseExact(b.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                b.Start, b.End, b.Title))
+            .ToList();
+
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title)
+    {
+        try
+        {
+            _rt.Schedule.AddAsync(date.ToString("yyyy-MM-dd"), start, end, title, null).GetAwaiter().GetResult();
+            return null;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title)
+    {
+        if (!int.TryParse(id, out var key)) return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        try
+        {
+            return _rt.Schedule.UpdateAsync(key, date.ToString("yyyy-MM-dd"), start, end, title).GetAwaiter().GetResult()
+                ? null
+                : CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    public string? DeleteCalendarEntry(string id)
+    {
+        if (!int.TryParse(id, out var key)) return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        try
+        {
+            return _rt.Schedule.DeleteAsync(key).GetAwaiter().GetResult()
+                ? null
+                : CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
     // ---------- incoming card ----------
 
     /// <summary>

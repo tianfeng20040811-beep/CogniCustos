@@ -500,6 +500,26 @@ internal static class Program
                    && blocks.Any(b => b.Title == "组织行为学复习");
         });
 
+        await Check("schedule: the user can change and delete their own block directly", async () =>
+        {
+            var id = await rt.Schedule.AddAsync("2027-02-03", "09:00", "10:00", "小组讨论", null);
+            var changed = await rt.Schedule.UpdateAsync(id, "2027-02-04", "14:00", "15:30", "小组讨论（改到周四）");
+            var moved = await rt.Schedule.ListRangeAsync("2027-02-04", "2027-02-04");
+            var oldDay = await rt.Schedule.ListRangeAsync("2027-02-03", "2027-02-03");
+            var deleted = await rt.Schedule.DeleteAsync(id);
+            var afterDelete = await rt.Schedule.ListRangeAsync("2027-02-04", "2027-02-04");
+            var missingUpdate = await rt.Schedule.UpdateAsync(id, "2027-02-04", "14:00", "15:30", "x");
+            var missingDelete = await rt.Schedule.DeleteAsync(id);
+
+            return changed
+                   && moved.Any(b => b.Id == id && b.Start == "14:00" && b.End == "15:30" && b.Title == "小组讨论（改到周四）")
+                   && oldDay.All(b => b.Id != id)
+                   && deleted
+                   && afterDelete.All(b => b.Id != id)
+                   && !missingUpdate
+                   && !missingDelete;
+        });
+
         await Check("change set: one failing change rolls the whole set back", async () =>
         {
             var beforeTasks = rt.Tasks.ListAsync().Result.Count;

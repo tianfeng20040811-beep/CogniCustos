@@ -16,12 +16,39 @@ public sealed class DemoShellDataSource : IShellDataSource
         new(Localizer.Get("Demo.TodayUrgent3"), true),
     ];
 
-    public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard() => (
-        DateTime.Today.ToString("yy/MM/dd"),
-        string.Empty,
-        [
-            new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When")),
-        ]);
+    // In-memory calendar entries, so the calendar window can be exercised without a database.
+    private readonly List<CalendarEntry> _entries = [];
+    private int _nextEntryId = 1;
+
+    public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
+    {
+        var rows = new List<CardItem> { new(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When")) };
+        rows.AddRange(CalendarEntries(DateTime.Today, DateTime.Today.AddDays(14))
+            .Select(e => new CardItem(e.Title, $"{e.Date:MM/dd} {e.Start}–{e.End}") { Ref = e.Id }));
+        return (DateTime.Today.ToString("yy/MM/dd"), string.Empty, rows);
+    }
+
+    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
+        _entries.Where(e => e.Date.Date >= from.Date && e.Date.Date <= to.Date)
+            .OrderBy(e => e.Date).ThenBy(e => e.Start, StringComparer.Ordinal)
+            .ToList();
+
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title)
+    {
+        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, title));
+        return null;
+    }
+
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title)
+    {
+        var index = _entries.FindIndex(e => e.Id == id);
+        if (index < 0) return Localizer.Get("Calendar.Error.Missing");
+        _entries[index] = new CalendarEntry(id, date.Date, start, end, title);
+        return null;
+    }
+
+    public string? DeleteCalendarEntry(string id) =>
+        _entries.RemoveAll(e => e.Id == id) == 1 ? null : Localizer.Get("Calendar.Error.Missing");
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard() => (
         Localizer.Get("Card.Pending"),

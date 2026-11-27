@@ -237,4 +237,28 @@ public sealed class SqliteScheduleStore : IScheduleStore
         }
         return Task.FromResult<IReadOnlyList<ScheduleBlock>>(list);
     }
+
+    public Task<bool> UpdateAsync(int id, string date, string start, string end, string title, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE schedule_blocks SET date = $d, start = $s, end = $e, title = $t WHERE id = $id;
+            """;
+        cmd.Parameters.AddWithValue("$d", date);
+        cmd.Parameters.AddWithValue("$s", start);
+        cmd.Parameters.AddWithValue("$e", end);
+        cmd.Parameters.AddWithValue("$t", title);
+        cmd.Parameters.AddWithValue("$id", id);
+        return Task.FromResult(cmd.ExecuteNonQuery() == 1);
+    }
+
+    public Task<bool> DeleteAsync(int id, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM schedule_blocks WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return Task.FromResult(cmd.ExecuteNonQuery() == 1);
+    }
 }

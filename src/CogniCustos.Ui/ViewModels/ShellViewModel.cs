@@ -82,7 +82,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         [
             // 1: compressed calendar — the date title plus the confirmed plan rows.
             new CardViewModel(CardKind.Calendar, "\uE787", BuildCalendar, () => Localizer.Get("Card.Row.New"),
-                onDateClick: Calendar.Open),
+                onDateClick: Calendar.Open,
+                onAdd: () => Calendar.OpenForAdd(DateTime.Today)),
             // 2: pending items — pink, no "+" in the sketch.
             new CardViewModel(CardKind.Pending, "\uE9D5", BuildPending, () => Localizer.Get("Card.Row.New"),
                 onItemClick: item => BeginIncoming(item, Cards[1])),
@@ -90,6 +91,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             new CardViewModel(CardKind.Note, "\uE70F", BuildNote, () => Localizer.Get("Card.Row.New"),
                 onItemClick: item => BeginNote(item, Cards[2])),
         ];
+
+        // The calendar window writes the user's own entries; the home card re-reads after each write.
+        Calendar.Attach(_source, () => Cards[0].Refresh());
 
         // The backdrop also covers the reminder drawer; keep its binding in sync.
         Today.PropertyChanged += (_, e) =>

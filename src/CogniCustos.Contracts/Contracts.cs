@@ -148,6 +148,13 @@ public interface IScheduleStore
     Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default);
     Task<IReadOnlyList<ScheduleBlock>> ListDayAsync(string date, CancellationToken ct = default);
     Task<IReadOnlyList<ScheduleBlock>> ListRangeAsync(string fromDate, string toDate, CancellationToken ct = default);
+
+    /// <summary>The user's own edit (docs/PARTITION-MODEL.md, partition table: the user writes the
+    /// main database directly; only the AI has to propose). Returns false when no block has this id.</summary>
+    Task<bool> UpdateAsync(int id, string date, string start, string end, string title, CancellationToken ct = default);
+
+    /// <summary>The user's own delete. Returns false when no block has this id.</summary>
+    Task<bool> DeleteAsync(int id, CancellationToken ct = default);
 }
 
 /// <summary>One itemised sandbox write: never overwritten, always timestamped.</summary>
