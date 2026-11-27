@@ -1647,6 +1647,8 @@ internal static class Program
             var lecture = new DocLecture(second.Models);
             var answer = await lecture.AskAsync(new DocQuestion("f.pdf", 2, "text", "选中的句子", "讲讲"), null);
 
+            // pooled connections keep the database file open; without this the folder stays behind
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, true); } catch { }
 
             Console.WriteLine($"      resolved={resolved.Id} answer='{Trim(answer)}'");
@@ -1829,6 +1831,7 @@ internal static class Program
 
             var dueStillPending = runtime.Poller.IsDue(DateTime.Today);
 
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, true); } catch { }
 
             Console.WriteLine($"      summary='{result?.Summary}'");
@@ -1936,11 +1939,166 @@ internal static class Program
                 .Select(ChangeRenderer.Describe)
                 .ToList();
 
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(own, true); } catch { }
 
             return blocks.Count == 2
                    && blocks.Count(b => b.Line.Contains("地点：Dewan Kuliah A")) == 1
                    && blocks.Count(b => !b.Line.Contains("地点")) == 1;
+        });
+
+        // ---------- study record and review sheet (schema v9) ----------
+
+        await Check("study log: opening twice is one document; last page and questions read back", () =>
+        {
+            var log = rt.Study;
+            log.Opened("C:/notes/sad-05.pdf", "SAD 5.pdf", 24);
+            log.PageSeen("C:/notes/sad-05.pdf", 12);
+            log.Opened("C:/notes/sad-05.pdf", "SAD 5.pdf", 0);           // 0 = unknown: keeps 24
+            log.Asked("C:/notes/sad-05.pdf", 12, "include 和 extend 有什么区别？");
+            log.Asked("C:/notes/sad-05.pdf", 12, "参与者是谁？");
+            log.Asked("C:/notes/sad-05.pdf", 3, "功能需求怎么分？");
+            log.PageSeen("C:/notes/never-opened.pdf", 5);                 // unknown file: ignored
+
+            var docs = log.Documents().Where(d => d.Path == "C:/notes/sad-05.pdf").ToList();
+            var questions = log.Questions("C:/notes/sad-05.pdf");
+            var ok = docs.Count == 1
+                     && docs[0].Pages == 24 && docs[0].LastPage == 12 && docs[0].QuestionCount == 3
+                     && questions.Count == 3 && questions.Count(q => q.Page == 12) == 2
+                     && log.Documents().All(d => d.Path != "C:/notes/never-opened.pdf");
+            Console.WriteLine($"      docs={docs.Count} pages={docs.FirstOrDefault()?.Pages} last={docs.FirstOrDefault()?.LastPage} q={questions.Count}");
+            return Task.FromResult(ok);
+        });
+
+        await Check("study log: forgetting drops the document and its questions, review items stay", () =>
+        {
+            var log = rt.Study;
+            log.Opened("C:/notes/forget-me.pdf", "Forget me", 5);
+            log.Asked("C:/notes/forget-me.pdf", 2, "q");
+            var kept = log.ReviewAdd("C:/notes/forget-me.pdf", "Forget me", 2, "q", "要点", KeyPointKinds.Model, "", "answer");
+
+            var removed = log.Forget("C:/notes/forget-me.pdf");
+            var again = log.Forget("C:/notes/forget-me.pdf");
+
+            return Task.FromResult(removed && !again
+                                   && log.Documents().All(d => d.Path != "C:/notes/forget-me.pdf")
+                                   && log.Questions("C:/notes/forget-me.pdf").Count == 0
+                                   && log.ReviewItem(kept.Id) is not null);
+        });
+
+        await Check("review: the same explanation twice is one item; an edit makes the point the user's", () =>
+        {
+            var log = rt.Study;
+            var first = log.ReviewAdd("C:/notes/sad-05.pdf", "SAD 5.pdf", 12, "include 和 extend？",
+                "include 必经，extend 有条件才插入。", KeyPointKinds.Model, "<<include>> <<extend>>", "完整讲解……");
+            var second = log.ReviewAdd("C:/notes/sad-05.pdf", "SAD 5.pdf", 12, "include 和 extend？",
+                "另一种说法", KeyPointKinds.Fallback, "<<include>> <<extend>>", "完整讲解……");
+            var count = log.ReviewItems().Count(i => i.Path == "C:/notes/sad-05.pdf" && i.Page == 12);
+
+            var edited = log.ReviewUpdateKeyPoint(first.Id, "  include = 一定执行；extend = 条件满足才执行  ");
+            var after = log.ReviewItem(first.Id)!;
+            var removed = log.ReviewRemove(first.Id) && log.ReviewItem(first.Id) is null && !log.ReviewRemove(first.Id);
+
+            Console.WriteLine($"      same={first.Id == second.Id} count={count} kind={after.KeyPointKind} point='{after.KeyPoint}'");
+            return Task.FromResult(first.Id == second.Id && count == 1
+                                   && first.KeyPointKind == KeyPointKinds.Model && first.Excerpt.Contains("include")
+                                   && edited && after.KeyPointKind == KeyPointKinds.User
+                                   && after.KeyPoint == "include = 一定执行；extend = 条件满足才执行"
+                                   && removed);
+        });
+
+        await Check("review: an empty key point or an unknown kind is refused, not defaulted", () =>
+        {
+            var log = rt.Study;
+            var before = log.ReviewItems().Count;
+            bool Refused(Action add)
+            {
+                try { add(); return false; }
+                catch (ArgumentException) { return true; }
+            }
+
+            var emptyPoint = Refused(() => log.ReviewAdd("C:/x.pdf", "x", 1, "q", "   ", KeyPointKinds.Model, "", "a"));
+            var unknownKind = Refused(() => log.ReviewAdd("C:/x.pdf", "x", 1, "q", "p", "guess", "", "a"));
+            var noPage = Refused(() => log.ReviewAdd("C:/x.pdf", "x", 0, "q", "p", KeyPointKinds.Model, "", "a"));
+            var emptyEdit = Refused(() => log.ReviewUpdateKeyPoint(1, ""));
+            return Task.FromResult(emptyPoint && unknownKind && noPage && emptyEdit && log.ReviewItems().Count == before);
+        });
+
+        await Check("schema: a v8 file upgrades to v9 and keeps its rows", async () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "schemarun-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var db = Path.Combine(dir, "old.db");
+            try
+            {
+                var tasks = new SqliteTaskStore(db);
+                await tasks.AddAsync("survives the upgrade", "2026-12-01");
+
+                // turn the file back into what a v8 build left behind
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+                {
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = """
+                        DROP TABLE study_documents; DROP TABLE study_questions; DROP TABLE review_items;
+                        PRAGMA user_version = 8;
+                        """;
+                    cmd.ExecuteNonQuery();
+                }
+
+                var log = new SqliteStudyLog(db);
+                log.Opened("a.pdf", "A", 3);
+                var item = log.ReviewAdd("a.pdf", "A", 1, "q", "p", KeyPointKinds.Fallback, "", "a");
+
+                int version;
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+                {
+                    conn.Open();
+                    version = SqliteSchema.UserVersion(conn);
+                }
+
+                var survived = (await tasks.ListAsync()).Any(t => t.Title == "survives the upgrade");
+                Console.WriteLine($"      version={version} survived={survived}");
+                return version == SqliteSchema.Version && version == 9 && survived
+                       && log.Documents().Count == 1 && item.Id > 0;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
+        await Check("lecture: a key point is one clean line from the model; without a model there is none", async () =>
+        {
+            var router = new ModelRouter();
+            var systems = new List<string>();
+            var users = new List<string>();
+            router.Add(new KeyPointProvider("要点：include 是一定会执行的子流程，extend 只在条件满足时插入。\n下面再展开说……", systems, users));
+            var lecture = new DocLecture(router);
+
+            var point = await lecture.KeyPointAsync("include 和 extend 有什么区别？",
+                "先看定义：include 是一定会执行的子流程……extend 只在条件满足时插入……");
+            var none = await new DocLecture(new ModelRouter()).KeyPointAsync("q", "an explanation");
+            var empty = await lecture.KeyPointAsync("q", "   ");
+
+            var cleaned = new[]
+            {
+                DocLecture.CleanKeyPoint("- 1. 要点：先写结论") == "先写结论",
+                DocLecture.CleanKeyPoint("2.5 倍于原来的值") == "2.5 倍于原来的值",
+                DocLecture.CleanKeyPoint("好的：\n“结论在这一行”") == "结论在这一行",
+                DocLecture.CleanKeyPoint("Key point: write the conclusion first") == "write the conclusion first",
+                DocLecture.CleanKeyPoint(new string('长', 200))!.Length == DocLecture.KeyPointMaxChars + 1,
+                DocLecture.CleanKeyPoint("要点：\n\n") is null,
+                DocLecture.CleanKeyPoint(null) is null,
+            };
+
+            Console.WriteLine($"      point='{point}' cleaned=[{string.Join(",", cleaned)}]");
+            return point == "include 是一定会执行的子流程，extend 只在条件满足时插入。"
+                   && none is null && empty is null && users.Count == 1
+                   && systems[0].Contains("复习要点") && users[0].Contains("extend 只在条件满足时插入")
+                   && users[0].Contains("请用简体中文")
+                   && cleaned.All(c => c);
         });
 
         Console.WriteLine($"passed={_passed} failed={_failed}");
@@ -2067,6 +2225,35 @@ internal static class Program
 
         public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
             => Task.FromResult("local stand-in");
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => Task.FromResult(Array.Empty<float>());
+    }
+
+    /// <summary>Answers with a fixed reply and records what was sent.</summary>
+    private sealed class KeyPointProvider : IModelProvider
+    {
+        private readonly string _reply;
+        private readonly List<string> _systems;
+        private readonly List<string> _users;
+
+        public KeyPointProvider(string reply, List<string> systems, List<string> users)
+        {
+            _reply = reply;
+            _systems = systems;
+            _users = users;
+        }
+
+        public string Id => "test:scripted";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            _systems.Add(system);
+            _users.Add(user);
+            return Task.FromResult(_reply);
+        }
 
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
             => Task.FromResult(Array.Empty<float>());

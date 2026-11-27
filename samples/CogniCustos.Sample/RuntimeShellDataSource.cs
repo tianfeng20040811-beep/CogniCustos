@@ -32,6 +32,68 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     /// <summary>The point-read window's backing store: real pages, real words, real models.</summary>
     public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, _vision);
 
+    // ---------- study page and review sheet (SqliteStudyLog, schema v9) ----------
+
+    public IReadOnlyList<StudyDocument> StudyDocuments() =>
+        _rt.Study.Documents()
+            .Select(d => new StudyDocument(d.Path, d.Title, d.Pages, d.LastPage, d.OpenedAt.LocalDateTime, d.QuestionCount))
+            .ToList();
+
+    public IReadOnlyList<StudyQuestion> StudyQuestions(string path) =>
+        _rt.Study.Questions(path)
+            .Select(q => new StudyQuestion(q.Page, q.Question, q.AskedAt.LocalDateTime))
+            .ToList();
+
+    public void StudyOpened(string path, string title, int pageCount) => _rt.Study.Opened(path, title, pageCount);
+
+    public void StudyPageSeen(string path, int page) => _rt.Study.PageSeen(path, page);
+
+    public void StudyAsked(string path, int page, string question) => _rt.Study.Asked(path, page, question);
+
+    public string? StudyForget(string path) =>
+        _rt.Study.Forget(path) ? null : CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Missing");
+
+    public IReadOnlyList<ReviewItem> ReviewItems() => _rt.Study.ReviewItems().Select(ToReviewItem).ToList();
+
+    public (ReviewItem? Item, string? Failure) ReviewAdd(ReviewDraft draft)
+    {
+        try
+        {
+            var stored = _rt.Study.ReviewAdd(draft.Path, draft.DocumentTitle, draft.Page, draft.Question,
+                draft.KeyPoint, draft.KeyPointKind, draft.Excerpt, draft.Answer);
+            return (ToReviewItem(stored), null);
+        }
+        catch (ArgumentException ex)
+        {
+            // refused, not defaulted (docs §6.3): say why instead of writing something else
+            return (null, ex.Message);
+        }
+    }
+
+    public string? ReviewUpdateKeyPoint(string id, string keyPoint)
+    {
+        if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var key))
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        if (string.IsNullOrWhiteSpace(keyPoint))
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.EmptyPoint");
+
+        return _rt.Study.ReviewUpdateKeyPoint(key, keyPoint)
+            ? null
+            : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+    }
+
+    public string? ReviewRemove(string id)
+    {
+        if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var key))
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+
+        return _rt.Study.ReviewRemove(key) ? null : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+    }
+
+    private static ReviewItem ToReviewItem(ReviewItemRecord r) => new(
+        r.Id.ToString(CultureInfo.InvariantCulture), r.Path, r.DocumentTitle, r.Page, r.Question, r.KeyPoint,
+        r.KeyPointKind, r.Excerpt, r.Answer, r.CreatedAt.LocalDateTime);
+
     // ---------- reminder line ----------
 
     public IReadOnlyList<ReminderItem> Today()

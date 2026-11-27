@@ -83,6 +83,43 @@ public sealed partial class ShellView : UserControl
     /// The study page's button: pick a document and open it in the reader. Picking needs a
     /// TopLevel, which is why this one small step lives in the view and not in the view-model.
     /// </summary>
+    /// <summary>Save the review sheet as a short Markdown file the user picks.</summary>
+    private async void OnExportReviewClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
+
+        var review = vm.Study.Review;
+        try
+        {
+            var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+            {
+                Title = CogniCustos.Ui.Localization.Localizer.Get("Review.Export.PickTitle"),
+                SuggestedFileName = CogniCustos.Ui.Localization.Localizer.Get("Review.Export.FileName")
+                                    + "_" + DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ".md",
+                DefaultExtension = "md",
+                FileTypeChoices =
+                [
+                    new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] },
+                    new Avalonia.Platform.Storage.FilePickerFileType("Text") { Patterns = ["*.txt"] },
+                ],
+            });
+            if (file is null) return;
+
+            await using (var stream = await file.OpenWriteAsync())
+            await using (var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(true)))
+            {
+                await writer.WriteAsync(review.BuildExport(DateTime.Today));
+            }
+
+            review.SayExported(file.Name);
+        }
+        catch (Exception ex)
+        {
+            review.SayExportFailed(ex.Message);
+        }
+    }
+
     private void OnReadFileClicked(object? sender, RoutedEventArgs e)
     {
         if (DataContext is ShellViewModel vm)

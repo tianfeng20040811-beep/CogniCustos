@@ -14,7 +14,7 @@ namespace CogniCustos.Core;
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 8;
+    public const int Version = 9;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -35,6 +35,7 @@ public static class SqliteSchema
         if (version < 6) Step6IngestLedger(conn);
         if (version < 7) Step7Label(conn);
         if (version < 8) Step8ProposalTag(conn);
+        if (version < 9) Step9StudyAndReview(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -71,6 +72,68 @@ public static class SqliteSchema
     {
         if (!Columns(conn, "proposals").Contains("tag"))
             Exec(conn, "ALTER TABLE proposals ADD COLUMN tag TEXT;");
+    }
+
+    /// <summary>
+    /// The study page and the review sheet. Every table carries the four provenance columns.
+    /// The reading record (documents, questions) is the user's own activity: main zone. A
+    /// review item keeps an explanation the model wrote and the user chose to keep: knowledge
+    /// zone, author 'model', citable (K). <c>key_point_kind</c> says who wrote the key point
+    /// (model / fallback / user), so a cut-out fallback can be told from a real summary.
+    /// </summary>
+    private static void Step9StudyAndReview(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS study_documents (
+                path           TEXT PRIMARY KEY,
+                title          TEXT NOT NULL,
+                pages          INTEGER NOT NULL DEFAULT 0,
+                last_page      INTEGER NOT NULL DEFAULT 1,
+                opened_at      TEXT NOT NULL,
+                partition      TEXT NOT NULL DEFAULT 'main',
+                author         TEXT NOT NULL DEFAULT 'user',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'value'
+            );
+            """);
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS study_questions (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                path           TEXT NOT NULL,
+                page           INTEGER NOT NULL,
+                question       TEXT NOT NULL,
+                asked_at       TEXT NOT NULL,
+                partition      TEXT NOT NULL DEFAULT 'main',
+                author         TEXT NOT NULL DEFAULT 'user',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'original'
+            );
+            """);
+
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_study_questions_path ON study_questions(path, page);");
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS review_items (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                path           TEXT NOT NULL,
+                doc_title      TEXT NOT NULL,
+                page           INTEGER NOT NULL,
+                question       TEXT NOT NULL,
+                key_point      TEXT NOT NULL,
+                key_point_kind TEXT NOT NULL,
+                excerpt        TEXT NOT NULL DEFAULT '',
+                answer         TEXT NOT NULL DEFAULT '',
+                created_at     TEXT NOT NULL,
+                partition      TEXT NOT NULL DEFAULT 'kb',
+                author         TEXT NOT NULL DEFAULT 'model',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'summary',
+                visibility     TEXT NOT NULL DEFAULT 'K'
+            );
+            """);
+
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_review_items_path ON review_items(path, page);");
     }
 
     public static int UserVersion(SqliteConnection conn)

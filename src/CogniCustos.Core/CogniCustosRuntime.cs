@@ -54,6 +54,9 @@ public sealed class CogniCustosRuntime
     /// <summary>The primary inference model from the settings page (OpenAI-compatible).</summary>
     public CloudModelService CloudModels { get; private init; } = null!;
 
+    /// <summary>The study page's reading record and the review sheet (same database file).</summary>
+    public SqliteStudyLog Study { get; private init; } = null!;
+
     /// <summary>
     /// Startup entry point: run today's fetch if it has not run yet. Silent about the
     /// reasons a source may be unconfigured; the result says what happened.
@@ -293,6 +296,7 @@ public sealed class CogniCustosRuntime
         {
             LocalModels = localModels,
             CloudModels = cloudModels,
+            Study = new SqliteStudyLog(tasks.DbPath),
             Poller = poller,
             EmailAccounts = emailAccounts,
             WebSources = webSources,

@@ -71,6 +71,14 @@ public static class ReaderAsk
         Console.WriteLine($"answer ({sw.ElapsedMilliseconds} ms, {answer.Length} chars):");
         Console.WriteLine(answer);
 
+        // what "add to review sheet" would keep: the model's one-line key point, or the cut-out
+        // fallback when no model writes one
+        sw.Restart();
+        var point = reader.KeyPointAsync(question, answer).GetAwaiter().GetResult();
+        Console.WriteLine(point is null
+            ? $"key point ({sw.ElapsedMilliseconds} ms): none from the model -> fallback: {CogniCustos.Ui.ViewModels.ReviewText.Fallback(answer)}"
+            : $"key point ({sw.ElapsedMilliseconds} ms, {point.Length} chars): {point}");
+
         reader.Close();
         return answer.Length == 0 ? 2 : 0;
     }

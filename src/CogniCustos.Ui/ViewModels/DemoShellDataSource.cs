@@ -33,6 +33,7 @@ public sealed class DemoShellDataSource : IShellDataSource
         Seed(today.AddDays(5), "13:00", "14:00", "Demo.Strip1");
         Seed(today.AddDays(5), "23:00", "23:59", "Demo.Strip4");
         SeedStudy();
+        SeedReview();
     }
 
     // ---------- study page: an in-memory reading record ----------
@@ -139,6 +140,88 @@ public sealed class DemoShellDataSource : IShellDataSource
         _studyQuestions.RemoveAll(q => q.Path == path);
         return null;
     }
+
+    // ---------- review sheet: in memory ----------
+
+    private sealed class DemoReviewItem
+    {
+        public required string Id { get; init; }
+        public required string Path { get; init; }
+        public string? TitleKey { get; init; }
+        public string Title { get; init; } = string.Empty;
+        public int Page { get; init; }
+        public string? QuestionKey { get; init; }
+        public string Question { get; init; } = string.Empty;
+        public string? PointKey { get; set; }
+        public string Point { get; set; } = string.Empty;
+        public string Kind { get; set; } = ReviewKinds.Model;
+        public string? ExcerptKey { get; init; }
+        public string Excerpt { get; init; } = string.Empty;
+        public string? AnswerKey { get; init; }
+        public string Answer { get; init; } = string.Empty;
+        public DateTime CreatedAt { get; init; }
+
+        private static string Text(string? key, string text) => key is null ? text : Localizer.Get(key);
+
+        public ReviewItem ToItem() => new(Id, Path, Text(TitleKey, Title), Page, Text(QuestionKey, Question),
+            Text(PointKey, Point), Kind, Text(ExcerptKey, Excerpt), Text(AnswerKey, Answer), CreatedAt);
+    }
+
+    private readonly List<DemoReviewItem> _review = [];
+    private int _nextReviewId = 1;
+
+    private void SeedReview()
+    {
+        var now = DateTime.Now;
+        void Add(string path, string titleKey, int page, string questionKey, string pointKey, string kind, DateTime at) =>
+            _review.Add(new DemoReviewItem
+            {
+                Id = (_nextReviewId++).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Path = path, TitleKey = titleKey, Page = page, QuestionKey = questionKey,
+                PointKey = pointKey, Kind = kind, ExcerptKey = "Demo.Review.Excerpt", AnswerKey = "Demo.Review.Answer",
+                CreatedAt = at,
+            });
+
+        Add(DemoSadPath, "Demo.Study.Doc1", 12, "Demo.Study.Q1", "Demo.Review.P1", ReviewKinds.Model, now.AddMinutes(-44));
+        Add(DemoSadPath, "Demo.Study.Doc1", 12, "Demo.Study.Q2", "Demo.Review.P2", ReviewKinds.Model, now.AddDays(-1));
+        Add(DemoSadPath, "Demo.Study.Doc1", 3, "Demo.Study.Q3", "Demo.Review.P3", ReviewKinds.Model, now.AddDays(-3));
+        Add(DemoSadPath, "Demo.Study.Doc1", 18, "Demo.Study.Q5", "Demo.Review.P4", ReviewKinds.Fallback, now.AddDays(-2));
+        Add(DemoPlanPath, "Demo.Reader.Title", 6, "Demo.Study.Q6", "Demo.Review.P5", ReviewKinds.User, now.AddDays(-1).AddHours(-3));
+    }
+
+    public IReadOnlyList<ReviewItem> ReviewItems() => _review.Select(i => i.ToItem()).ToList();
+
+    public (ReviewItem? Item, string? Failure) ReviewAdd(ReviewDraft draft)
+    {
+        if (string.IsNullOrWhiteSpace(draft.KeyPoint)) return (null, Localizer.Get("Review.Error.EmptyPoint"));
+
+        var same = _review.FirstOrDefault(i => i.Path == draft.Path && i.Page == draft.Page
+                                                && i.ToItem().Question == draft.Question && i.ToItem().Answer == draft.Answer);
+        if (same is not null) return (same.ToItem(), null);
+
+        var item = new DemoReviewItem
+        {
+            Id = (_nextReviewId++).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Path = draft.Path, Title = draft.DocumentTitle, Page = draft.Page, Question = draft.Question,
+            Point = draft.KeyPoint.Trim(), Kind = draft.KeyPointKind, Excerpt = draft.Excerpt, Answer = draft.Answer,
+            CreatedAt = DateTime.Now,
+        };
+        _review.Add(item);
+        return (item.ToItem(), null);
+    }
+
+    public string? ReviewUpdateKeyPoint(string id, string keyPoint)
+    {
+        if (string.IsNullOrWhiteSpace(keyPoint)) return Localizer.Get("Review.Error.EmptyPoint");
+        if (_review.FirstOrDefault(i => i.Id == id) is not { } item) return Localizer.Get("Review.Error.Missing");
+        item.PointKey = null;
+        item.Point = keyPoint.Trim();
+        item.Kind = ReviewKinds.User;
+        return null;
+    }
+
+    public string? ReviewRemove(string id) =>
+        _review.RemoveAll(i => i.Id == id) == 1 ? null : Localizer.Get("Review.Error.Missing");
 
     /// <summary>The demo reader opens the demo's own documents under their names and page counts.</summary>
     private (string TitleKey, int Pages)? KnownDocument(string path) =>

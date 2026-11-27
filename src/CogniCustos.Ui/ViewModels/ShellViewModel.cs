@@ -65,6 +65,24 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             if (e.PropertyName == nameof(ReaderViewModel.IsOpen) && !Reader.IsOpen) Study.Refresh();
         };
         Study.Refresh();
+
+        // "add to review sheet" in the reader: the press is the user's consent; the shell carries it
+        Reader.SaveToReview = draft =>
+        {
+            (ReviewItem? Item, string? Failure) result;
+            try
+            {
+                result = _source.ReviewAdd(draft);
+            }
+            catch (Exception ex)
+            {
+                result = (null, ex.Message);
+            }
+
+            if (result.Failure is null) Study.Review.Refresh();
+            return result.Failure;
+        };
+        Study.Review.Refresh();
         Advanced = new AdvancedViewModel(
             save: (row, text) =>
             {

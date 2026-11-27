@@ -67,7 +67,24 @@ internal static class SelfCheck
 
             Console.WriteLine($"card rows: {setRows.Count} (multi landing point: {multiOk})");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk;
+            // study page and review sheet: written through the source, read back from SQLite
+            source.StudyOpened(Path.Combine(root, "lecture.pdf"), "lecture.pdf", 12);
+            source.StudyPageSeen(Path.Combine(root, "lecture.pdf"), 7);
+            source.StudyAsked(Path.Combine(root, "lecture.pdf"), 7, "what does this mean?");
+            var studied = source.StudyDocuments().SingleOrDefault();
+            var (kept, refused) = source.ReviewAdd(new ReviewDraft(Path.Combine(root, "lecture.pdf"), "lecture.pdf", 7,
+                "what does this mean?", "The point in one line.", ReviewKinds.Fallback, "boxed words", "the full answer"));
+            var (_, badKind) = source.ReviewAdd(new ReviewDraft(Path.Combine(root, "lecture.pdf"), "lecture.pdf", 7,
+                "q", "p", "guessed", "", "a"));
+            var edited = kept is not null && source.ReviewUpdateKeyPoint(kept.Id, "My own words.") is null;
+            var review = source.ReviewItems();
+            var studyOk = studied is { PageCount: 12, LastPage: 7, QuestionCount: 1 }
+                          && refused is null && badKind is not null
+                          && edited && review.Count == 1 && review[0].KeyPoint == "My own words."
+                          && review[0].KeyPointKind == ReviewKinds.User;
+            Console.WriteLine($"study    : documents {source.StudyDocuments().Count}, review {review.Count}, ok {studyOk}");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

@@ -42,5 +42,12 @@ public interface IReaderService
     Task<string> AskAsync(int page, double x0, double y0, double x1, double y1, string question,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Condense an explanation into one review key point. Null when nothing can (no model, a
+    /// failed call): the reader then cuts a sentence from the explanation and marks it as such.
+    /// </summary>
+    Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default) =>
+        Task.FromResult<string?>(null);
+
     void Close();
 }

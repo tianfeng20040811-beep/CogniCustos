@@ -150,12 +150,75 @@ public sealed class StudyViewModel : ObservableObject
     private int _documentCount;
     private int _questionCount;
     private string _message = string.Empty;
+    private bool _showReview;
 
     /// <param name="open">Opens a file in the reader at a page; returns null or why it failed.</param>
     public StudyViewModel(IShellDataSource source, Func<string, int, Task<string?>> open)
     {
         _source = source;
         _open = open;
+
+        Review = new ReviewSheetViewModel(source, open);
+        Review.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ReviewSheetViewModel.Count) or nameof(ReviewSheetViewModel.Summary))
+                NotifyView();
+        };
+
+        ShowDocumentsCommand = new RelayCommand(() => ShowReview = false);
+        ShowReviewCommand = new RelayCommand(() => ShowReview = true);
+    }
+
+    // ---------- the page's two views ----------
+
+    /// <summary>Explanations the user kept, one key point each.</summary>
+    public ReviewSheetViewModel Review { get; }
+
+    /// <summary>The review sheet is the view on screen (otherwise: documents and the map).</summary>
+    public bool ShowReview
+    {
+        get => _showReview;
+        set
+        {
+            if (!Set(ref _showReview, value)) return;
+            NotifyView();
+        }
+    }
+
+    public bool ShowDocuments => !_showReview;
+
+    public RelayCommand ShowDocumentsCommand { get; }
+
+    public RelayCommand ShowReviewCommand { get; }
+
+    public string DocumentsTabText => Localizer.Get("Study.Tab.Documents");
+
+    /// <summary>"Review sheet 5".</summary>
+    public string ReviewTabText => string.Format(Localizer.Get("Study.Tab.Review"), Review.Count);
+
+    public bool ShowDocumentsEmpty => !_showReview && IsEmpty;
+
+    public bool ShowDocumentCards => !_showReview && HasDocuments;
+
+    public bool ShowReviewEmpty => _showReview && Review.IsEmpty;
+
+    public bool ShowReviewSheet => _showReview && Review.HasItems;
+
+    /// <summary>The line under the page title: what the view on screen holds.</summary>
+    public string HeaderSummary => _showReview ? Review.Summary : Summary;
+
+    public bool HasHeaderSummary => _showReview ? Review.HasItems : HasDocuments;
+
+    private void NotifyView()
+    {
+        OnPropertyChanged(nameof(ShowDocuments));
+        OnPropertyChanged(nameof(ReviewTabText));
+        OnPropertyChanged(nameof(ShowDocumentsEmpty));
+        OnPropertyChanged(nameof(ShowDocumentCards));
+        OnPropertyChanged(nameof(ShowReviewEmpty));
+        OnPropertyChanged(nameof(ShowReviewSheet));
+        OnPropertyChanged(nameof(HeaderSummary));
+        OnPropertyChanged(nameof(HasHeaderSummary));
     }
 
     public ObservableCollection<StudyDocumentRow> Documents { get; } = [];
@@ -230,9 +293,16 @@ public sealed class StudyViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasDocuments));
         OnPropertyChanged(nameof(Summary));
+        NotifyView();
     }
 
-    public void RefreshText() => Refresh();
+    public void RefreshText()
+    {
+        Refresh();
+        Review.RefreshText();
+        OnPropertyChanged(nameof(DocumentsTabText));
+        NotifyView();
+    }
 
     /// <summary>"Today", "Yesterday", else the date: when a document was last opened.</summary>
     public static string DayText(DateTime when)

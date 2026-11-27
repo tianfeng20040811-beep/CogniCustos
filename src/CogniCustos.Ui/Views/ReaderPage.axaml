@@ -27,6 +27,24 @@
                    Foreground="#FF2B2B32" TextWrapping="Wrap" />
         <TextBlock Text="{Binding Answer}" FontSize="13" Foreground="#FF45454F" TextWrapping="Wrap"
                    LineHeight="19" />
+        <!-- keep this explanation on the review sheet (one key point); pressing it is the consent -->
+        <Panel Margin="0,4,0,0">
+          <Button Classes="mini" HorizontalAlignment="Left" Command="{Binding AddToReviewCommand}"
+                  IsVisible="{Binding CanAddToReview}" IsEnabled="{Binding ReviewButtonEnabled}"
+                  AutomationProperties.Name="{Binding ReviewButtonText}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Classes="glyph" Text="&#xE710;" FontSize="11" Foreground="{DynamicResource Accent}" />
+              <TextBlock Text="{Binding ReviewButtonText}" FontSize="12.5" VerticalAlignment="Center"
+                         Foreground="{DynamicResource Accent}" />
+            </StackPanel>
+          </Button>
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding InReview}" MinHeight="36">
+            <TextBlock Classes="glyph" Text="&#xE73E;" FontSize="12" VerticalAlignment="Center"
+                       Foreground="{DynamicResource OkInk}" />
+            <TextBlock Text="{Binding InReviewText}" FontSize="12.5" VerticalAlignment="Center"
+                       Foreground="{DynamicResource OkInk}" />
+          </StackPanel>
+        </Panel>
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>

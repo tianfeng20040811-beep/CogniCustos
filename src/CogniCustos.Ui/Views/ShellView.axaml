@@ -298,24 +298,167 @@
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,28">
           <StackPanel Grid.Column="0" Spacing="4">
             <TextBlock Classes="pageTitle" Text="{DynamicResource Study.Title}" />
-            <TextBlock Name="StudySummary" Classes="caption" FontSize="14" Text="{Binding Study.Summary}"
-                       IsVisible="{Binding Study.HasDocuments}" />
+            <TextBlock Name="StudySummary" Classes="caption" FontSize="14" Text="{Binding Study.HeaderSummary}"
+                       IsVisible="{Binding Study.HasHeaderSummary}" />
             <TextBlock Name="StudyMessage" Text="{Binding Study.Message}" IsVisible="{Binding Study.HasMessage}"
                        FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+            <TextBlock Name="ReviewError" Text="{Binding Study.Review.Message}" IsVisible="{Binding Study.Review.HasError}"
+                       FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+            <TextBlock Name="ReviewNotice" Text="{Binding Study.Review.Message}" IsVisible="{Binding Study.Review.HasNotice}"
+                       FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource OkInk}" />
           </StackPanel>
-          <Button Grid.Column="1" Name="ReadFileTile" Classes="mini filled" Click="OnReadFileClicked"
-                  VerticalAlignment="Top" IsVisible="{Binding Study.HasDocuments}"
-                  AutomationProperties.Name="{DynamicResource Study.OpenFile}">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock Classes="glyph" Text="&#xE8E5;" FontSize="14" Foreground="{DynamicResource OnAccent}" />
-              <TextBlock Text="{DynamicResource Study.OpenFile}" FontSize="13" VerticalAlignment="Center"
-                         Foreground="{DynamicResource OnAccent}" />
-            </StackPanel>
-          </Button>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Top">
+            <!-- the page's two views -->
+            <Border Classes="tabStrip">
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button Name="StudyTabDocuments" Classes="tab" Classes.active="{Binding Study.ShowDocuments}"
+                        Content="{Binding Study.DocumentsTabText}" Command="{Binding Study.ShowDocumentsCommand}" />
+                <Button Name="StudyTabReview" Classes="tab" Classes.active="{Binding Study.ShowReview}"
+                        Content="{Binding Study.ReviewTabText}" Command="{Binding Study.ShowReviewCommand}" />
+              </StackPanel>
+            </Border>
+            <Button Name="ReadFileTile" Classes="mini filled" Click="OnReadFileClicked"
+                    IsVisible="{Binding Study.ShowDocumentCards}"
+                    AutomationProperties.Name="{DynamicResource Study.OpenFile}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="glyph" Text="&#xE8E5;" FontSize="14" Foreground="{DynamicResource OnAccent}" />
+                <TextBlock Text="{DynamicResource Study.OpenFile}" FontSize="13" VerticalAlignment="Center"
+                           Foreground="{DynamicResource OnAccent}" />
+              </StackPanel>
+            </Button>
+            <!-- review sheet: cover the points to test recall, or take the sheet away as a file -->
+            <Button Name="ReviewCover" Classes="mini" Classes.filled="{Binding Study.Review.Cover}"
+                    IsVisible="{Binding Study.ShowReviewSheet}" Command="{Binding Study.Review.ToggleCoverCommand}"
+                    AutomationProperties.Name="{Binding Study.Review.CoverText}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Classes="glyph" Text="&#xE7B3;" FontSize="13" />
+                <TextBlock Text="{Binding Study.Review.CoverText}" FontSize="13" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Name="ReviewExport" Classes="mini" Click="OnExportReviewClicked"
+                    IsVisible="{Binding Study.ShowReviewSheet}"
+                    AutomationProperties.Name="{DynamicResource Review.Export}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Classes="glyph" Text="&#xE896;" FontSize="13" />
+                <TextBlock Text="{DynamicResource Review.Export}" FontSize="13" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
         </Grid>
 
+        <!-- the review sheet is empty: say how it fills up -->
+        <Border Grid.Row="1" Name="ReviewEmpty" Classes="surface" IsVisible="{Binding Study.ShowReviewEmpty}"
+                Width="560" Padding="28,24" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0">
+          <StackPanel Spacing="12">
+            <TextBlock Classes="sectionTitle" Text="{DynamicResource Review.Empty.Title}" />
+            <TextBlock Classes="body" TextWrapping="Wrap" Text="{DynamicResource Review.Empty.Body}" />
+          </StackPanel>
+        </Border>
+
+        <!-- the review sheet: per document, one line per kept explanation -->
+        <Border Grid.Row="1" Name="ReviewCard" Classes="surface" Padding="0" IsVisible="{Binding Study.ShowReviewSheet}">
+          <ScrollViewer Name="ReviewScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="ReviewGroups" ItemsSource="{Binding Study.Review.Groups}" Margin="24,14,20,10">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ReviewGroup">
+                  <StackPanel Margin="0,0,0,14">
+                    <Grid ColumnDefinitions="Auto,*" Margin="0,4,0,2">
+                      <TextBlock Grid.Column="0" Classes="sectionTitle" FontSize="15" Text="{Binding Title}"
+                                 TextTrimming="CharacterEllipsis" MaxWidth="640" />
+                      <TextBlock Grid.Column="1" Classes="caption" Text="{Binding CountText}" Margin="10,0,0,0"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding Rows}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ReviewRow">
+                          <Border Classes="reviewRow">
+                            <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+                              <Border Grid.Column="0" Classes="pageChip" VerticalAlignment="Top" Margin="0,2,14,0">
+                                <TextBlock Text="{Binding PageText}" />
+                              </Border>
+
+                              <!-- what was asked, small; the key point, prominent -->
+                              <StackPanel Grid.Column="1" Spacing="3">
+                                <TextBlock Classes="caption" Text="{Binding Question}" TextTrimming="CharacterEllipsis" />
+                                <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding ShowKeyPoint}">
+                                  <!-- a cut-out point (no model) says so right where it is read -->
+                                  <Border Grid.Column="0" Classes="fallbackTag" IsVisible="{Binding IsFallback}"
+                                          ToolTip.Tip="{Binding FallbackTip}" Margin="0,3,8,0" VerticalAlignment="Top">
+                                    <TextBlock Text="{Binding FallbackText}" />
+                                  </Border>
+                                  <TextBlock Grid.Column="1" Classes="keyPoint" Text="{Binding KeyPoint}"
+                                             TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <Button Classes="mini" HorizontalAlignment="Left" IsVisible="{Binding ShowCover}"
+                                        Content="{DynamicResource Review.Reveal}" Command="{Binding RevealCommand}" />
+                                <StackPanel Spacing="8" IsVisible="{Binding IsEditing}" Margin="0,2,0,0">
+                                  <TextBox Classes="field" Text="{Binding EditText}" MaxLength="200" TextWrapping="Wrap" />
+                                  <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="mini filled" Content="{DynamicResource Review.Save}"
+                                            Command="{Binding SaveEditCommand}" />
+                                    <Button Classes="mini" Content="{DynamicResource Review.Cancel}"
+                                            Command="{Binding CancelEditCommand}" />
+                                  </StackPanel>
+                                </StackPanel>
+                              </StackPanel>
+
+                              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top"
+                                          Margin="12,0,0,0" IsVisible="{Binding IsIdle}">
+                                <Button Classes="icon" Width="36" Height="36" Command="{Binding ToggleExpandCommand}"
+                                        ToolTip.Tip="{DynamicResource Review.More}"
+                                        AutomationProperties.Name="{DynamicResource Review.More}">
+                                  <TextBlock Classes="glyph" Text="{Binding ExpandGlyph}" FontSize="11"
+                                             Foreground="{DynamicResource Text2}" />
+                                </Button>
+                                <Button Classes="icon" Width="36" Height="36" Command="{Binding OpenCommand}"
+                                        ToolTip.Tip="{DynamicResource Review.Open}"
+                                        AutomationProperties.Name="{DynamicResource Review.Open}">
+                                  <TextBlock Classes="glyph" Text="&#xE8A7;" FontSize="13" Foreground="{DynamicResource Text2}" />
+                                </Button>
+                                <Button Classes="icon" Width="36" Height="36" Command="{Binding EditCommand}"
+                                        ToolTip.Tip="{DynamicResource Review.Edit}"
+                                        AutomationProperties.Name="{DynamicResource Review.Edit}">
+                                  <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="13" Foreground="{DynamicResource Text2}" />
+                                </Button>
+                                <Button Classes="icon" Width="36" Height="36" Command="{Binding DeleteCommand}"
+                                        IsVisible="{Binding DeleteIdle}" ToolTip.Tip="{DynamicResource Review.Delete}"
+                                        AutomationProperties.Name="{DynamicResource Review.Delete}">
+                                  <TextBlock Classes="glyph" Text="&#xE711;" FontSize="12" Foreground="{DynamicResource Text3}" />
+                                </Button>
+                                <Button Classes="mini danger" Margin="6,0,0,0" IsVisible="{Binding DeleteArmed}"
+                                        Content="{DynamicResource Review.Delete.Confirm}" Command="{Binding DeleteCommand}" />
+                              </StackPanel>
+
+                              <!-- folded away: the boxed text and the full explanation -->
+                              <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Spacing="8" Margin="0,10,0,2"
+                                          IsVisible="{Binding IsExpanded}">
+                                <Border Classes="quote" IsVisible="{Binding HasExcerpt}">
+                                  <StackPanel Spacing="2">
+                                    <TextBlock Classes="caption" FontSize="12" Text="{DynamicResource Review.Excerpt}" />
+                                    <TextBlock Text="{Binding Excerpt}" FontSize="13" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource Text2}" />
+                                  </StackPanel>
+                                </Border>
+                                <StackPanel Spacing="2" IsVisible="{Binding HasAnswer}">
+                                  <TextBlock Classes="caption" FontSize="12" Text="{DynamicResource Review.Answer}" />
+                                  <SelectableTextBlock Text="{Binding Answer}" FontSize="13" TextWrapping="Wrap" LineHeight="19"
+                                                       Foreground="{DynamicResource Text1}" />
+                                </StackPanel>
+                              </StackPanel>
+                            </Grid>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Border>
+
         <!-- nothing read yet: say how the page fills up -->
-        <Border Grid.Row="1" Name="StudyEmpty" Classes="surface" IsVisible="{Binding Study.IsEmpty}"
+        <Border Grid.Row="1" Name="StudyEmpty" Classes="surface" IsVisible="{Binding Study.ShowDocumentsEmpty}"
                 Width="560" Padding="28,24" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0">
           <StackPanel Spacing="16">
             <TextBlock Classes="sectionTitle" Text="{DynamicResource Study.Empty.Title}" />
@@ -341,7 +484,7 @@
           </StackPanel>
         </Border>
 
-        <Grid Grid.Row="1" ColumnDefinitions="1.6*,28,*" IsVisible="{Binding Study.HasDocuments}">
+        <Grid Grid.Row="1" ColumnDefinitions="1.6*,28,*" IsVisible="{Binding Study.ShowDocumentCards}">
 
           <!-- recent documents: pick one to see its map, or continue where it was left -->
           <Border Grid.Column="0" Name="StudyDocsCard" Classes="surface">

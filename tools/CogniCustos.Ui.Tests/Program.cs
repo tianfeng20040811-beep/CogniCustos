@@ -1748,6 +1748,298 @@ internal static class Program
             Check(hot.Count == 3 && hot.All(b => b.Bounds.Height >= 36), "the most-asked pages are not three usable rows");
         });
 
+        // ---- review sheet: kept explanations, one key point each ----
+        Test("review_sheet_groups_by_document_in_page_order", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowReviewCommand.Execute(null);
+            Pump();
+            var review = vm.Study.Review;
+
+            Check(review.Count == 5 && review.Groups.Count == 2, $"expected 5 items in 2 documents, got {review.Count}/{review.Groups.Count}");
+            Check(review.Groups[0].Title == Localizer.Get("Demo.Study.Doc1"), "the document with the newest item comes first");
+            Check(review.Groups[0].Rows.Select(r => r.Item.Page).SequenceEqual(new[] { 3, 12, 12, 18 }),
+                "inside a document the lines must be in page order");
+            Check(review.Groups[1].Rows.Single().Item.Page == 6, "the second document has its one line");
+            Check(vm.Study.ReviewTabText == string.Format(Localizer.Get("Study.Tab.Review"), 5), "the tab does not show the count");
+            Check(vm.Study.HeaderSummary == review.Summary, "the line under the title must describe the review sheet");
+
+            Check(review.AllRows().All(r => r.ShowKeyPoint && !r.ShowCover && !r.IsExpanded),
+                "lines start with the key point showing and the explanation folded away");
+            Check(review.AllRows().Count(r => r.IsFallback) == 1 && review.AllRows().Single(r => r.IsFallback).Item.Page == 18,
+                "only the cut-out point carries the fallback tag");
+
+            Border Named(string name) => w.GetVisualDescendants().OfType<Border>().First(b => b.Name == name);
+            Check(Named("ReviewCard").IsEffectivelyVisible && !Named("StudyDocsCard").IsEffectivelyVisible,
+                "the review sheet must replace the documents view");
+            var card = Named("ReviewCard");
+            var rows = card.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("reviewRow")).ToList();
+            Check(rows.Count == 5, $"expected 5 lines on screen, got {rows.Count}");
+            var tags = card.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("fallbackTag") && b.IsEffectivelyVisible).ToList();
+            Check(tags.Count == 1, $"expected one visible fallback tag, got {tags.Count}");
+            var answers = card.GetVisualDescendants().OfType<SelectableTextBlock>().Where(t => t.IsEffectivelyVisible).ToList();
+            Check(answers.Count == 0, "full explanations must stay folded away");
+            var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+            Check(buttons.All(b => b.Bounds.Height >= 36), "a button on the review sheet is under 36 high");
+
+            Button Btn(string name) => w.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
+            Check(Btn("ReviewCover").IsEffectivelyVisible && Btn("ReviewExport").IsEffectivelyVisible && !Btn("ReadFileTile").IsEffectivelyVisible,
+                "the header must offer cover and export on the review sheet, not open");
+
+            var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
+            var bottom = card.TranslatePoint(new Point(0, card.Bounds.Height), w)!.Value.Y;
+            Check(bottom < pill.TranslatePoint(new Point(0, 0), w)!.Value.Y, "the review sheet runs under the ask pill");
+        });
+
+        Test("review_cover_hides_points_until_each_is_shown", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowReviewCommand.Execute(null);
+            Pump();
+            var review = vm.Study.Review;
+            var rows = review.AllRows().ToList();
+
+            review.ToggleCoverCommand.Execute(null);
+            Pump();
+            Check(review.Cover && review.CoverText == Localizer.Get("Review.Uncover"), "cover did not switch on");
+            Check(rows.All(r => !r.ShowKeyPoint && r.ShowCover), "a key point is still showing while covered");
+            var points = w.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("keyPoint") && t.IsEffectivelyVisible).ToList();
+            Check(points.Count == 0, "a key point is visible on screen while covered");
+
+            rows[1].RevealCommand.Execute(null);
+            Pump();
+            Check(rows[1].ShowKeyPoint && rows.Where((_, i) => i != 1).All(r => !r.ShowKeyPoint), "showing one point uncovered others");
+
+            review.ToggleCoverCommand.Execute(null);
+            Pump();
+            Check(rows.All(r => r.ShowKeyPoint && !r.IsRevealed), "switching cover off must show every point and forget the reveals");
+            review.ToggleCoverCommand.Execute(null);
+            Pump();
+            Check(!rows[1].ShowKeyPoint, "covering again must cover the point shown before");
+        });
+
+        Test("review_line_unfolds_to_the_full_explanation", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowReviewCommand.Execute(null);
+            Pump();
+            var row = vm.Study.Review.AllRows().First();
+
+            row.ToggleExpandCommand.Execute(null);
+            Pump();
+            Check(row.IsExpanded && row.ExpandGlyph == "\uE70E", "the line did not unfold");
+            var answer = w.GetVisualDescendants().OfType<SelectableTextBlock>().FirstOrDefault(t => t.IsEffectivelyVisible);
+            Check(answer is not null && answer.Text == Localizer.Get("Demo.Review.Answer"), "the full explanation is not shown");
+            var quote = w.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("quote") && b.IsEffectivelyVisible);
+            Check(quote.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == Localizer.Get("Demo.Review.Excerpt")),
+                "the boxed text is not shown");
+        });
+
+        Test("review_rewrite_makes_the_point_the_users", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowReviewCommand.Execute(null);
+            Pump();
+            var review = vm.Study.Review;
+            var cut = review.AllRows().Single(r => r.IsFallback);
+            var id = cut.Id;
+
+            cut.EditCommand.Execute(null);
+            Check(cut.IsEditing && cut.EditText == cut.KeyPoint && !cut.ShowKeyPoint, "edit did not open with the current point");
+
+            cut.EditText = "   ";
+            cut.SaveEditCommand.Execute(null);
+            Check(review.HasError && review.Message == Localizer.Get("Review.Error.EmptyPoint"), "an empty point was not refused");
+            Check(review.AllRows().Single(r => r.Id == id).KeyPoint == cut.KeyPoint, "a refused edit changed the point");
+
+            cut.EditText = "  RTM: requirement → design → code → test  ";
+            cut.SaveEditCommand.Execute(null);
+            Pump();
+            var saved = review.AllRows().Single(r => r.Id == id);
+            Check(saved.KeyPoint == "RTM: requirement → design → code → test", $"the point was not saved trimmed: '{saved.KeyPoint}'");
+            Check(saved.Item.KeyPointKind == ReviewKinds.User && !saved.IsFallback, "a rewritten point must count as the user's");
+            Check(!review.HasError, "the error stayed after a good save");
+        });
+
+        Test("review_remove_takes_two_presses", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowReviewCommand.Execute(null);
+            Pump();
+            var review = vm.Study.Review;
+            var row = review.AllRows().First();
+
+            row.DeleteCommand.Execute(null);
+            Pump();
+            Check(review.Count == 5 && row.DeleteArmed, "the first press must only arm");
+            var armed = w.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("danger") && b.IsEffectivelyVisible);
+            Check(armed is not null && (string?)armed.Content == Localizer.Get("Review.Delete.Confirm"), "the armed remove is not a worded button");
+
+            row.DeleteCommand.Execute(null);
+            Pump();
+            Check(review.Count == 4 && review.AllRows().All(r => r.Id != row.Id), "the second press did not remove the line");
+            Check(vm.Study.ReviewTabText == string.Format(Localizer.Get("Study.Tab.Review"), 4), "the tab count did not follow");
+        });
+
+        Test("review_line_opens_its_page", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowReviewCommand.Execute(null);
+            Pump();
+            var row = vm.Study.Review.AllRows().First(r => r.Item.Page == 18);
+
+            row.OpenCommand.Execute(null);
+            Pump();
+            Check(vm.Reader.IsOpen && vm.Reader.CurrentPage == 18 && vm.Reader.DocumentPath == DemoShellDataSource.DemoSadPath,
+                $"the line opened page {vm.Reader.CurrentPage} of '{vm.Reader.DocumentPath}'");
+        });
+
+        Test("reader_adds_an_explanation_to_the_review_sheet", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            vm.Study.Cells[4].OpenCommand.Execute(null);
+            Pump();
+            vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
+            vm.Reader.Question = "What is a stakeholder?";
+            vm.Reader.AskAsync().GetAwaiter().GetResult();
+            Pump();
+
+            var exchange = vm.Reader.Exchanges.Single();
+            Check(exchange.CanAddToReview && !exchange.InReview, "a new explanation must offer the review sheet");
+            var add = w.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Command == exchange.AddToReviewCommand && b.IsEffectivelyVisible);
+            Check(add is not null && add.Bounds.Height >= 36, "the add button is missing under the explanation or too small");
+
+            add!.Command!.Execute(null);
+            Pump();
+            Check(exchange.InReview && !exchange.CanAddToReview, "the explanation was not marked as kept");
+            var kept = w.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == Localizer.Get("Reader.InReview"));
+            Check(kept, "the reader does not say the explanation is on the review sheet");
+
+            var review = vm.Study.Review;
+            Check(review.Count == 6, $"the review sheet did not grow: {review.Count}");
+            var item = review.AllRows().Select(r => r.Item).Single(i => i.Page == 5);
+            Check(item.KeyPoint == Localizer.Get("Demo.Reader.KeyPoint") && item.KeyPointKind == ReviewKinds.Model,
+                "the key point must come from the model when one answers");
+            Check(item.Question == "What is a stakeholder?" && item.Excerpt == Localizer.Get("Demo.Reader.SelectionText")
+                  && item.Answer == Localizer.Get("Demo.Reader.Answer") && item.Path == DemoShellDataSource.DemoSadPath,
+                "the item does not carry the question, the boxed text, the explanation and the file");
+
+            // the same explanation again is one item
+            var again = vm.Reader.SaveToReview!(new ReviewDraft(item.Path, item.DocumentTitle, item.Page, item.Question,
+                "another point", ReviewKinds.Fallback, item.Excerpt, item.Answer));
+            Check(again is null && review.Count == 6, "the same explanation was kept twice");
+        });
+
+        Test("reader_cuts_a_point_when_no_model_writes_one", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            shell.Reader.OpenPreview("lecture.pdf");
+            Pump();
+            shell.Reader.SelectRectangle(0.1, 0.1, 0.6, 0.4);
+            shell.Reader.Question = "why?";
+            shell.Reader.AskAsync().GetAwaiter().GetResult();
+            var exchange = shell.Reader.Exchanges.Single();
+
+            shell.Reader.AddToReviewAsync(exchange).GetAwaiter().GetResult();
+            Check(source.Drafts.Count == 1 && exchange.InReview, "the explanation was not kept");
+            var draft = source.Drafts[0];
+            Check(draft.KeyPointKind == ReviewKinds.Fallback && draft.KeyPoint == ReviewText.Fallback(exchange.Answer) && draft.KeyPoint.Length > 0,
+                $"without a model the point must be cut from the explanation and marked: '{draft.KeyPoint}' ({draft.KeyPointKind})");
+            Check(draft.Path == "lecture.pdf" && draft.Page == 1 && draft.Excerpt == "selected words", "the draft lost where it came from");
+
+            // a source that cannot keep a review sheet says so instead of pretending
+            var refusing = new ShellViewModel(new RefusingSource());
+            refusing.Reader.OpenPreview("x.pdf");
+            refusing.Reader.Question = "q";
+            refusing.Reader.AskAsync().GetAwaiter().GetResult();
+            var other = refusing.Reader.Exchanges.Single();
+            refusing.Reader.AddToReviewAsync(other).GetAwaiter().GetResult();
+            Check(!other.InReview && refusing.Reader.Status.Contains(Localizer.Get("Review.Error.Unsupported")),
+                $"a refused save must say why: '{refusing.Reader.Status}'");
+        });
+
+        Test("review_fallback_cuts_one_sentence", (_, _) =>
+        {
+            Check(ReviewText.Fallback("") == string.Empty && ReviewText.Fallback(null) == string.Empty, "no text, no point");
+            Check(ReviewText.Fallback("Sure — here is how I would read that part:\n\nFirst comes the rule itself. Then the example.")
+                  == "First comes the rule itself.", "an opener line must be skipped and the first sentence kept");
+            Check(ReviewText.Fallback("可以，我这样读这一段：\n\n先看定义，再看例子。例子才是考点。") == "先看定义，再看例子。",
+                "a Chinese opener must be skipped and the first sentence kept");
+            Check(ReviewText.Fallback("- 1. Short.") == "- 1. Short.".Replace("- 1. ", ""), "list markers must go");
+            var longText = ReviewText.Fallback(new string('长', 200));
+            Check(longText.Length == ReviewText.FallbackMaxChars + 1 && longText.EndsWith('…'), "a long point must be clipped");
+            Check(ReviewText.Fallback("2.5 times the original value, roughly") == "2.5 times the original value, roughly",
+                "a decimal number is not a list marker or a sentence end");
+        });
+
+        Test("review_export_is_the_short_version", (vm, _) =>
+        {
+            vm.Study.Review.Refresh();
+            var text = vm.Study.Review.BuildExport(new DateTime(2026, 11, 27));
+            var lines = text.Replace("\r", string.Empty).Split('\n');
+
+            Check(lines[0] == "# " + string.Format(Localizer.Get("Review.Export.Title"), "2026-11-27"), $"wrong title line '{lines[0]}'");
+            var sad = Array.IndexOf(lines, "## " + Localizer.Get("Demo.Study.Doc1"));
+            var plan = Array.IndexOf(lines, "## " + Localizer.Get("Demo.Reader.Title"));
+            Check(sad > 0 && plan > sad, "each document is a heading, newest first");
+            var page3 = string.Format(Localizer.Get("Review.Export.Row"), string.Format(Localizer.Get("Review.Page"), 3), Localizer.Get("Demo.Study.Q3"));
+            Check(lines.Contains(page3), $"missing the page 3 line '{page3}'");
+            Check(lines.Contains(string.Format(Localizer.Get("Review.Export.Point"), Localizer.Get("Demo.Review.P3"))), "missing the key point under it");
+            Check(!text.Contains(Localizer.Get("Demo.Review.Answer")) && !text.Contains(Localizer.Get("Demo.Review.Excerpt")),
+                "the export must leave the full explanations out");
+            Check(lines.Count(l => l.StartsWith("- ")) == 5, "one line per item");
+        });
+
+        Test("review_empty_says_how_to_fill_it", (_, _) =>
+        {
+            var shell = new ShellViewModel(new RecordingSource());
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            try
+            {
+                shell.Navigate(NavPage.Study);
+                shell.Study.ShowReviewCommand.Execute(null);
+                Pump();
+                Border Named(string name) => window.GetVisualDescendants().OfType<Border>().First(b => b.Name == name);
+                Check(shell.Study.Review.IsEmpty && Named("ReviewEmpty").IsEffectivelyVisible && !Named("ReviewCard").IsEffectivelyVisible,
+                    "an empty review sheet must explain how it fills up");
+                Check(!Named("StudyEmpty").IsEffectivelyVisible, "the documents' empty state shows on the review view");
+                Check(!window.GetVisualDescendants().OfType<Button>().First(b => b.Name == "ReviewExport").IsEffectivelyVisible,
+                    "there is nothing to export");
+                Check(shell.Study.ReviewTabText == string.Format(Localizer.Get("Study.Tab.Review"), 0), "the tab must say 0");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("study_tabs_switch_between_documents_and_review", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            Button Tab(string name) => w.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
+            Border Named(string name) => w.GetVisualDescendants().OfType<Border>().First(b => b.Name == name);
+
+            Check(Tab("StudyTabDocuments").Classes.Contains("active") && !Tab("StudyTabReview").Classes.Contains("active"),
+                "the page starts on documents");
+            Check(Tab("StudyTabDocuments").Bounds.Height >= 36 && Tab("StudyTabReview").Bounds.Height >= 36, "a tab is under 36 high");
+
+            Tab("StudyTabReview").Command!.Execute(null);
+            Pump();
+            Check(vm.Study.ShowReview && Tab("StudyTabReview").Classes.Contains("active"), "the review tab did not switch");
+            Check(Named("ReviewCard").IsEffectivelyVisible && !Named("StudyDocsCard").IsEffectivelyVisible, "the view did not change");
+
+            Tab("StudyTabDocuments").Command!.Execute(null);
+            Pump();
+            Check(!vm.Study.ShowReview && Named("StudyDocsCard").IsEffectivelyVisible && !Named("ReviewCard").IsEffectivelyVisible,
+                "the documents tab did not come back");
+            Check(vm.Study.HeaderSummary == vm.Study.Summary, "the line under the title did not follow the view");
+        });
+
         Test("inbox_marks_the_tag_red_and_sets_time_and_place_apart", (vm, w) =>
         {
             vm.Navigate(NavPage.Inbox);
@@ -2694,6 +2986,24 @@ internal sealed class RecordingSource : IShellDataSource
     public List<StudyDocument> StudyDocs { get; } = [];
 
     public IReadOnlyList<StudyDocument> StudyDocuments() => StudyDocs;
+
+    /// <summary>What the reader asked to keep on the review sheet.</summary>
+    public List<ReviewDraft> Drafts { get; } = [];
+
+    public (ReviewItem? Item, string? Failure) ReviewAdd(ReviewDraft draft)
+    {
+        Drafts.Add(draft);
+        return (ToItem(Drafts.Count - 1), null);
+    }
+
+    public IReadOnlyList<ReviewItem> ReviewItems() => Drafts.Select((_, i) => ToItem(i)).ToList();
+
+    private ReviewItem ToItem(int i)
+    {
+        var d = Drafts[i];
+        return new ReviewItem((i + 1).ToString(), d.Path, d.DocumentTitle, d.Page, d.Question, d.KeyPoint,
+            d.KeyPointKind, d.Excerpt, d.Answer, DateTime.Now);
+    }
 }
 
 /// <summary>Refuses every decision, so the "write failed" path can be asserted.</summary>

@@ -43,7 +43,8 @@ public sealed record PromptSpec(
         or PromptKeys.JudgeSystem
         or PromptKeys.LecturePersona
         or PromptKeys.LectureOutline
-        or PromptKeys.LectureVision;
+        or PromptKeys.LectureVision
+        or PromptKeys.LectureKeyPoint;
 }
 
 /// <summary>Stable keys. Code refers to these; the UI never contains the prompt text.</summary>
@@ -57,6 +58,7 @@ public static class PromptKeys
     public const string LecturePersona = "lecture.persona";
     public const string LectureOutline = "lecture.outline";
     public const string LectureVision = "lecture.vision-describe";
+    public const string LectureKeyPoint = "lecture.key-point";
     public const string ProviderChatTemplate = "provider.chat-template";
 
     public const string GroupPrompt = "prompt";
@@ -197,6 +199,21 @@ public static class PromptCatalog
                      "sections":[{"page":1,"title":"这一页/这一章的一句话小标题"}]}
                     sections 只给有实际内容的页，最多 40 条。
                     """, PromptSegmentKind.Locked),
+            ],
+            []),
+
+        new(
+            PromptKeys.LectureKeyPoint,
+            PromptKeys.GroupPrompt,
+            "Prompt.LectureKeyPoint.Title",
+            "Prompt.LectureKeyPoint.Purpose",
+            "DocLecture.KeyPointAsync（点读讲解加入复习表时）",
+            [
+                new("instruction", "Prompt.LectureKeyPoint.Instruction",
+                    "把下面这段讲解提炼成一条复习要点，让学生扫一眼就能想起这一处讲的是什么。" +
+                    "只写一句，不超过 40 个字；直接写结论或关键概念，不要写“这段讲的是”之类的开场白，" +
+                    "不要列表，不要加引号，不要编造讲解里没有的内容。",
+                    PromptSegmentKind.Editable),
             ],
             []),
 

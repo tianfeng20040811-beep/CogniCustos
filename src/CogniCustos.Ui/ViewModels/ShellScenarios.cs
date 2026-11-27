@@ -118,6 +118,30 @@ public static class ShellScenarios
                 vm.Navigate(NavPage.Study);
                 vm.ToggleAssistantCommand.Execute(null);
                 break;
+            case "review-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowReview = true;
+                break;
+            case "review-cover-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowReview = true;
+                vm.Study.Review.Cover = true;
+                vm.Study.Review.AllRows().First().IsRevealed = true;
+                break;
+            case "review-open":
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowReview = true;
+                vm.Study.Review.AllRows().First().IsExpanded = true;
+                break;
+            case "reader-review-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                vm.Reader.Question = Localizer.Get("Reader.DefaultQuestion");
+                vm.Reader.AskAsync().GetAwaiter().GetResult();
+                vm.Reader.AddToReviewAsync(vm.Reader.Exchanges[0]).GetAwaiter().GetResult();
+                break;
             case "study-empty":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.Navigate(NavPage.Study);

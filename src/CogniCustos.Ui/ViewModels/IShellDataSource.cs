@@ -170,6 +170,24 @@ public interface IShellDataSource
     /// <summary>Remove the file from the list, together with its questions. Null on success.</summary>
     string? StudyForget(string path) => CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Unsupported");
 
+    // ---------- review sheet: explanations the user chose to keep ----------
+    // An item holds AI output, so it is written only when the user presses "add to review
+    // sheet" in the reader: that press is the confirmation (docs/PARTITION-MODEL.md §1.3).
+
+    /// <summary>Every review item, any order (the sheet groups and sorts them).</summary>
+    IReadOnlyList<ReviewItem> ReviewItems() => [];
+
+    /// <summary>Keep an explanation. The same explanation twice is one item. Failure is the reason.</summary>
+    (ReviewItem? Item, string? Failure) ReviewAdd(ReviewDraft draft) =>
+        (null, CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Unsupported"));
+
+    /// <summary>The user rewrote a key point. Null on success.</summary>
+    string? ReviewUpdateKeyPoint(string id, string keyPoint) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Unsupported");
+
+    /// <summary>Remove an item from the review sheet. Null on success.</summary>
+    string? ReviewRemove(string id) => CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Unsupported");
+
     /// <summary>
     /// What the advanced panel shows: every prompt the app sends plus the inference parameters.
     /// P0 renders it read-only; the values must be the ones the call sites really use.

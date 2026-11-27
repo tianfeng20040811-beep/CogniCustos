@@ -96,6 +96,10 @@ public sealed class DemoReaderService : IReaderService
         string question, CancellationToken ct = default) =>
         Task.FromResult(Localizer.Get("Demo.Reader.Answer"));
 
+    /// <summary>The demo's "model" condenses every explanation into the same short point.</summary>
+    public Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default) =>
+        Task.FromResult<string?>(Localizer.Get("Demo.Reader.KeyPoint"));
+
     public void Close()
     {
     }
