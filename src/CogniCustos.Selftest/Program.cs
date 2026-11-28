@@ -99,6 +99,66 @@ internal static class Program
         await Check("protocol: refuses non-JSON", () =>
             Task.FromResult(AgentProtocol.Parse("就是随便说一句话") is null));
 
+        // F2: what qwen2.5:3b actually wrote instead of the JSON object (live run of 2026-11-28)
+        IReadOnlyList<ToolParameter>? PlannerParams(string n) => n switch
+        {
+            "task.add" => [new("title", "string", "", true), new("due", "string", ""), new("level", "string", "")],
+            "plan.add" => [new("title", "string", "", true), new("level", "string", "", true), new("due", "string", ""), new("parentId", "string", "")],
+            "schedule.add" => [new("date", "string", "", true), new("start", "string", "", true), new("end", "string", "", true),
+                new("title", "string", "", true), new("place", "string", "")],
+            "time.now" => [],
+            _ => null,
+        };
+        bool PlannerKnown(string n) => PlannerParams(n) is not null;
+
+        await Check("protocol: a call written out the way small models copy it is read as a tool call", () =>
+        {
+            var a = AgentProtocol.Parse("[tool] task.add(\"复习 SDLC\",\"short\")", PlannerKnown, PlannerParams);
+            var b = AgentProtocol.Parse("[tool] plan.add({\"title\":\"这学期完成终稿\",\"level\":\"long\",\"due\":\"2026-12-27\"})", PlannerKnown, PlannerParams);
+            var c = AgentProtocol.Parse("task.add() {\"title\":\"x\",\"level\":\"long\"}", PlannerKnown, PlannerParams);
+            var d = AgentProtocol.Parse("plan.add(title=写终稿, level=long, due=2026-12-27)", PlannerKnown, PlannerParams);
+            var e = AgentProtocol.Parse("schedule.add(\"2026-12-27\", \"09:00\", \"11:00\", \"写草稿\")", PlannerKnown, PlannerParams);
+            var f = AgentProtocol.Parse("task.add(\"复习 SDLC\",\"mid\",\"2026-12-27\")", PlannerKnown, PlannerParams);
+            var g = AgentProtocol.Parse("```\ntime.now()\n```", PlannerKnown, PlannerParams);
+            return Task.FromResult(
+                a is { Kind: AgentProtocol.Kind.ToolCall, ToolName: "task.add" } && a.Args["title"] == "复习 SDLC" && a.Args["level"] == "short"
+                && b?.ToolName == "plan.add" && b.Args["title"] == "这学期完成终稿" && b.Args["level"] == "long" && b.Args["due"] == "2026-12-27"
+                && c?.ToolName == "task.add" && c.Args["title"] == "x" && c.Args["level"] == "long"
+                && d?.ToolName == "plan.add" && d.Args["title"] == "写终稿" && d.Args["level"] == "long" && d.Args["due"] == "2026-12-27"
+                && e?.ToolName == "schedule.add" && e.Args["date"] == "2026-12-27" && e.Args["start"] == "09:00" && e.Args["end"] == "11:00" && e.Args["title"] == "写草稿"
+                && f?.Args["title"] == "复习 SDLC" && f.Args["level"] == "mid" && f.Args["due"] == "2026-12-27"
+                && g is { ToolName: "time.now" } && g.Args.Count == 0);
+        });
+
+        await Check("protocol: prose, an unknown tool, an undeclared name or a value with no place stays text", () =>
+            Task.FromResult(
+                AgentProtocol.Parse("我会调用 task.add(\"x\") 来添加", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("unknown.tool(\"x\")", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("task.add(owner=me)", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("task.add(\"a\", \"b\")", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("task.add(\"unclosed)", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("schedule.add()", PlannerKnown, PlannerParams) is null));
+
+        await Check("chat: the tools already called are shown back as the protocol's JSON, not as a call", async () =>
+        {
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "transcript-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            var scripted = new ScriptedChatProvider("""{"action":"tool","tool":"time.now","args":{}}""", """{"action":"answer","text":"done"}""");
+            chatRuntime.AddModel(scripted);
+            var answer = await chatRuntime.ChatAsync("几点了？");
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            var second = scripted.Users.Count > 1 ? scripted.Users[1] : string.Empty;
+            Console.WriteLine($"      model calls {scripted.Users.Count}; second prompt shows the call as JSON: {second.Contains("{\"action\":\"tool\",\"tool\":\"time.now\"")}");
+            return answer.Contains("done") && second.Contains("{\"action\":\"tool\",\"tool\":\"time.now\"") && !second.Contains("[tool]");
+        });
+
+        await Check("tools: the prompt's tool list is not written as calls", () =>
+        {
+            var list = rt.Tools.DescribeForPrompt();
+            return Task.FromResult(list.Contains("task.add") && !list.Contains("task.add(") && !list.Contains("[Write]"));
+        });
+
         await Check("runtime: /add goes through the gate, not around it", async () =>
         {
             await rt.ChatAsync("/add 复习 SDLC");
@@ -318,13 +378,16 @@ internal static class Program
             return Task.FromResult(items.Count == 1 && items[0].Level == "short");
         });
 
-        if (Environment.GetEnvironmentVariable("COGNICUSTOS_LIVE_MODEL") == "1")
+        // COGNICUSTOS_LIVE_MODEL=1 runs the live checks with qwen2.5:7b; a model name runs them with that model
+        var liveModel = Environment.GetEnvironmentVariable("COGNICUSTOS_LIVE_MODEL");
+        if (liveModel == "1") liveModel = "qwen2.5:7b";
+        if (!string.IsNullOrWhiteSpace(liveModel))
         {
             Console.WriteLine();
-            Console.WriteLine("== live model round-trip (Ollama) ==");
+            Console.WriteLine($"== live model round-trip (Ollama, {liveModel}) ==");
             var liveRoot = Path.Combine(AppContext.BaseDirectory, "selftest-live-" + Guid.NewGuid().ToString("N")[..8]);
             var live = CogniCustosRuntime.Create(liveRoot);
-            var ollama = new OllamaModelProvider("http://127.0.0.1:11434", "qwen2.5:7b");
+            var ollama = new OllamaModelProvider("http://127.0.0.1:11434", liveModel);
             live.AddModel(ollama);
             Console.WriteLine($"  provider available: {ollama.IsAvailable}");
 
@@ -365,6 +428,7 @@ internal static class Program
                 return items.Any(t => t.Level == "long") && blocks.Count > 0;
             });
 
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(liveRoot, true); } catch { }
         }
 
@@ -2678,6 +2742,28 @@ internal static class Program
     }
 
     /// <summary>A stand-in for "some other model already answers": the save must still win.</summary>
+    /// <summary>Answers with the given replies in turn (the last one repeats) and records each user message.</summary>
+    private sealed class ScriptedChatProvider(params string[] replies) : IModelProvider
+    {
+        private int _next;
+
+        public List<string> Users { get; } = [];
+
+        public string Id => "stub:scripted";
+
+        public ModelRole Role => ModelRole.Reasoning;
+
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Users.Add(user);
+            return Task.FromResult(replies[Math.Min(_next++, replies.Length - 1)]);
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
     private sealed class StubReasoningProvider : IModelProvider
     {
         public string Id => "stub:local";

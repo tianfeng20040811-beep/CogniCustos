@@ -497,6 +497,7 @@ public sealed class CogniCustosRuntime
             return await provider.CompleteAsync("", userMessage, ct).ConfigureAwait(false);
 
         var maxSteps = MaxToolSteps;
+        var pendingBefore = Gate.Pending().Count;
         var transcript = new StringBuilder();
         var workingUser = userMessage;
         string? note = null;
@@ -521,7 +522,8 @@ public sealed class CogniCustosRuntime
                 return PromptLanguage.L($"模型调用失败（{provider.Id}）：{ex.Message}", $"The model call failed ({provider.Id}): {ex.Message}");
             }
 
-            var call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null);
+            var call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null,
+                name => _registry.Find(name)?.Describe().Parameters);
             if (call is null)
                 return Noted(raw.Trim());
 
@@ -530,12 +532,20 @@ public sealed class CogniCustosRuntime
 
             var result = await _registry.InvokeAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
             Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
-            transcript.AppendLine($"[tool] {call.ToolName}({string.Join(",", call.Args.Select(kv => kv.Key + "=" + kv.Value))})");
-            transcript.AppendLine($"[result] {(result.Ok ? "" : "ERROR: ")}{result.Content}");
+            // the earlier calls are shown in the form the model has to answer in (it copies what it sees)
+            transcript.AppendLine(PromptLanguage.L("调用：", "Call: ") + AgentProtocol.Format(call));
+            transcript.AppendLine(PromptLanguage.L("结果：", "Result: ") + (result.Ok ? "" : PromptLanguage.L("错误：", "Error: ")) + result.Content);
             workingUser = userMessage + "\n\n--- 你已经调用的工具与结果 ---\n" + transcript + "\n请据此要么继续调用一个工具，要么给出最终回答。";
         }
 
-        return Noted("已达到工具调用上限。已知信息：\n" + transcript);
+        // The model kept calling tools. What it proposed is waiting in To confirm, so say that instead of
+        // showing the student the raw calls (small local models often stop only at the limit).
+        var staged = Gate.Pending().Count - pendingBefore;
+        if (staged > 0)
+            return Noted(PromptLanguage.L($"我生成了 {staged} 条提议，正在“待确认”里等你确认。",
+                $"I made {staged} proposals; they are waiting for you in To confirm."));
+        return Noted(PromptLanguage.L("已达到工具调用上限，还没有得出回答。已调用的工具：\n",
+            "The tool-call limit was reached before an answer. Tools called:\n") + transcript);
     }
 
     private async Task<string?> TryDirectCommandAsync(string message, CancellationToken ct)

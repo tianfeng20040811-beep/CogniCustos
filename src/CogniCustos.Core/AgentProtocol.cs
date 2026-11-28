@@ -1,12 +1,16 @@
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using CogniCustos.Contracts;
 
 namespace CogniCustos.Core;
 
 /// <summary>
-/// The wire protocol between the reasoning model and the tool registry.
-/// Kept deliberately tiny and strict: a model that cannot produce this JSON gets
-/// its text shown verbatim instead of being guessed at.
+/// The wire protocol between the reasoning model and the tool registry. The canonical form is one
+/// JSON object. A reply that is neither that object nor a call written out in front (see
+/// <see cref="ParseCallSyntax"/>) is shown verbatim instead of being guessed at.
 /// </summary>
 public static class AgentProtocol
 {
@@ -14,12 +18,31 @@ public static class AgentProtocol
 
     public sealed record Call(Kind Kind, string ToolName, IReadOnlyDictionary<string, string> Args, string Text);
 
-    public static Call? Parse(string raw, Func<string, bool>? isKnownTool = null)
+    /// <param name="isKnownTool">Only a registered tool name is taken as a call.</param>
+    /// <param name="parametersOf">The tool's declared parameters; needed to read a call written as text.</param>
+    public static Call? Parse(string raw, Func<string, bool>? isKnownTool = null,
+        Func<string, IReadOnlyList<ToolParameter>?>? parametersOf = null)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
         var json = ExtractJsonObject(raw);
-        if (json is null) return null;
+        var parsed = json is null ? null : ParseJson(json, isKnownTool);
+        return parsed ?? ParseCallSyntax(raw, isKnownTool, parametersOf);
+    }
 
+    /// <summary>
+    /// A call in the canonical form. The runtime shows the model its earlier calls this way, so the
+    /// examples in front of the model are the form it has to answer in.
+    /// </summary>
+    public static string Format(Call call)
+    {
+        var args = new JsonObject();
+        foreach (var (key, value) in call.Args) args[key] = value;
+        var obj = new JsonObject { ["action"] = "tool", ["tool"] = call.ToolName, ["args"] = args };
+        return obj.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+
+    private static Call? ParseJson(string json, Func<string, bool>? isKnownTool)
+    {
         try
         {
             var node = JsonNode.Parse(json);
@@ -47,24 +70,206 @@ public static class AgentProtocol
                 || obj["text"] is not null)
                 return new Call(Kind.Answer, "", new Dictionary<string, string>(), obj["text"]?.ToString() ?? obj["answer"]?.ToString() ?? "");
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
             return null;
         }
+
         return null;
     }
 
-    private static Dictionary<string, string> ReadArgs(JsonObject obj)
+    // ---------- a call written out as text ----------
+
+    /// <summary>The reply starts with a tool name and "(": "[tool] task.add(", "```task.add(" or "task.add(".</summary>
+    private static readonly Regex CallHead = new(
+        @"\A\s*(?:`{1,3}[A-Za-z]*\s*)?(?:\[[^\]\r\n]{1,16}\]\s*)?(?<name>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_\-]+)+)\s*\(",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex NamedArg = new(@"\A(?<key>[A-Za-z_][A-Za-z0-9_]*)\s*[=:：]\s*(?<value>.*)\z",
+        RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    private static readonly Regex DateValue = new(@"\A\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2})?\z", RegexOptions.CultureInvariant);
+    private static readonly Regex TimeValue = new(@"\A\d{1,2}:\d{2}\z", RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> LevelWords = new(StringComparer.OrdinalIgnoreCase) { "long", "mid", "short" };
+    private static readonly HashSet<string> ShapedNames = new(StringComparer.OrdinalIgnoreCase) { "level", "due", "date", "start", "end" };
+
+    /// <summary>
+    /// Small local models copy a call out of the prompt instead of writing the JSON object (measured
+    /// 2026-11-28 with qwen2.5:3b): <c>[tool] task.add("复习 SDLC","short")</c>,
+    /// <c>plan.add({"title":"…"})</c>, <c>task.add() {"title":"…"}</c>, <c>plan.add(title=…, level=long)</c>.
+    /// Read as a call only when the reply opens with a registered tool and every argument finds a
+    /// declared parameter: a named one by its name, a positional one by its shape (a date goes to
+    /// due or date, a time to start then end, long/mid/short to level, anything else to the next
+    /// ordinary parameter such as title). Anything else stays text. A call still goes through the
+    /// tool's own checks, and what a writing tool produces is only a proposal the student confirms.
+    /// </summary>
+    private static Call? ParseCallSyntax(string raw, Func<string, bool>? isKnownTool,
+        Func<string, IReadOnlyList<ToolParameter>?>? parametersOf)
+    {
+        if (isKnownTool is null) return null;
+        var head = CallHead.Match(raw);
+        if (!head.Success) return null;
+        var name = head.Groups["name"].Value;
+        if (!isKnownTool(name)) return null;
+
+        var open = head.Index + head.Length - 1;
+        var close = MatchingParen(raw, open);
+        if (close < 0) return null;
+        var inside = raw[(open + 1)..close].Trim();
+        var parameters = parametersOf?.Invoke(name) ?? [];
+
+        if (inside.StartsWith('{'))
+            return ObjectArgs(name, inside); // plan.add({"title":"…"})
+
+        if (inside.Length == 0)
+        {
+            // task.add() {"title":"…"}; or a tool that takes nothing: time.now()
+            var after = ExtractJsonObject(raw[(close + 1)..]);
+            if (after is not null) return ObjectArgs(name, after);
+            return parameters.Any(p => p.Required) ? null : new Call(Kind.ToolCall, name, new Dictionary<string, string>(), "");
+        }
+
+        var parts = SplitArguments(inside);
+        if (parts is null) return null;
+
+        var args = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var positional = new List<string>();
+        foreach (var (key, value) in parts)
+        {
+            if (key is null)
+            {
+                positional.Add(value);
+                continue;
+            }
+
+            // a named argument must be a declared parameter
+            var declared = parameters.FirstOrDefault(p => p.Name.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (declared is null) return null;
+            args[declared.Name] = value;
+        }
+
+        return PlaceByShape(positional, parameters, args) ? new Call(Kind.ToolCall, name, args, "") : null;
+    }
+
+    private static bool PlaceByShape(List<string> values, IReadOnlyList<ToolParameter> parameters, Dictionary<string, string> args)
+    {
+        string? Free(string wanted) =>
+            parameters.FirstOrDefault(p => p.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase)) is { } p && !args.ContainsKey(p.Name)
+                ? p.Name
+                : null;
+
+        foreach (var value in values)
+        {
+            string? target = null;
+            if (LevelWords.Contains(value)) target = Free("level");
+            else if (DateValue.IsMatch(value)) target = Free("due") ?? Free("date");
+            else if (TimeValue.IsMatch(value)) target = Free("start") ?? Free("end");
+            target ??= parameters.Select(p => p.Name)
+                .FirstOrDefault(n => !ShapedNames.Contains(n) && !args.ContainsKey(n));
+            if (target is null) return false;
+            args[target] = value;
+        }
+
+        return true;
+    }
+
+    private static Call? ObjectArgs(string name, string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject obj) return null;
+            var args = obj["args"] is JsonObject ? ReadArgs(obj) : ReadProperties(obj);
+            return new Call(Kind.ToolCall, name, args, "");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The index of the ")" that closes the "(" at <paramref name="open"/>, quotes respected; -1 if none.</summary>
+    private static int MatchingParen(string text, int open)
+    {
+        var depth = 0;
+        char? quote = null;
+        for (var i = open; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote is { } q)
+            {
+                if (c == '\\' && q is '"' or '\'') { i++; continue; }
+                if (c == Closing(q)) quote = null;
+                continue;
+            }
+
+            if (IsOpeningQuote(c)) quote = c;
+            else if (c == '(') depth++;
+            else if (c == ')' && --depth == 0) return i;
+        }
+
+        return -1;
+    }
+
+    /// <summary>"a", 'b', title=c, level: d — split on commas outside quotes; null when a quote is left open.</summary>
+    private static List<(string? Key, string Value)>? SplitArguments(string inside)
+    {
+        var items = new List<string>();
+        var current = new StringBuilder();
+        char? quote = null;
+        foreach (var c in inside)
+        {
+            if (quote is { } q)
+            {
+                current.Append(c);
+                if (c == Closing(q)) quote = null;
+                continue;
+            }
+
+            if (IsOpeningQuote(c)) quote = c;
+            if (c is ',' or '，')
+            {
+                items.Add(current.ToString());
+                current.Clear();
+                continue;
+            }
+
+            current.Append(c);
+        }
+
+        if (quote is not null) return null;
+        items.Add(current.ToString());
+
+        var parts = new List<(string?, string)>();
+        foreach (var item in items.Select(i => i.Trim()).Where(i => i.Length > 0))
+        {
+            var named = NamedArg.Match(item);
+            parts.Add(named.Success
+                ? (named.Groups["key"].Value, Unquote(named.Groups["value"].Value.Trim()))
+                : (null, Unquote(item)));
+        }
+
+        return parts;
+    }
+
+    private static bool IsOpeningQuote(char c) => c is '"' or '\'' or '“' or '「';
+
+    private static char Closing(char open) => open switch { '“' => '”', '「' => '」', _ => open };
+
+    private static string Unquote(string value) =>
+        value.Length >= 2 && IsOpeningQuote(value[0]) && value[^1] == Closing(value[0]) ? value[1..^1] : value;
+
+    private static Dictionary<string, string> ReadArgs(JsonObject obj) =>
+        obj["args"] is JsonObject argObj ? ReadProperties(argObj) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    private static Dictionary<string, string> ReadProperties(JsonObject obj)
     {
         var args = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (obj["args"] is JsonObject argObj)
+        foreach (var kv in obj)
         {
-            foreach (var kv in argObj)
-            {
-                var v = kv.Value;
-                args[kv.Key] = v is null ? "" : (v is JsonValue jv ? jv.ToString() : v.ToJsonString());
-            }
+            var v = kv.Value;
+            args[kv.Key] = v is null ? "" : (v is JsonValue jv ? jv.ToString() : v.ToJsonString());
         }
+
         return args;
     }
 
@@ -86,6 +291,7 @@ public static class AgentProtocol
                 else if (c == '"') inString = false;
                 continue;
             }
+
             switch (c)
             {
                 case '"': inString = true; break;
@@ -96,6 +302,7 @@ public static class AgentProtocol
                     break;
             }
         }
+
         return null;
     }
 }

@@ -17,14 +17,22 @@ public sealed class ToolRegistry : IToolRegistry
 
     public ITool? Find(string name) => _tools.TryGetValue(name, out var t) ? t : null;
 
+    /// <summary>
+    /// The tool list in the chat prompt (and the /tools answer). Not written as calls on purpose:
+    /// small local models copied "task.add(title, due?, level?)" into their replies instead of the
+    /// JSON object the protocol asks for (measured 2026-11-28 with qwen2.5:3b).
+    /// </summary>
     public string DescribeForPrompt()
     {
         var sb = new StringBuilder();
         foreach (var t in _tools.Values)
         {
             var d = t.Describe();
-            var args = string.Join(", ", d.Parameters.Select(p => p.Required ? p.Name : p.Name + "?"));
-            sb.AppendLine($"- {d.Name}({args}) [{d.Kind}] : {d.Description}");
+            var args = d.Parameters.Count == 0
+                ? PromptLanguage.L("无", "none")
+                : string.Join(PromptLanguage.L("、", ", "), d.Parameters.Select(p => p.Required ? p.Name + PromptLanguage.L("（必填）", " (required)") : p.Name));
+            var kind = d.Kind == ToolKind.Read ? PromptLanguage.L("只读", "read") : PromptLanguage.L("写入", "write");
+            sb.AppendLine($"- {d.Name}｜{PromptLanguage.L("参数：", "args: ")}{args}｜{kind}｜{d.Description}");
         }
         return sb.ToString().TrimEnd();
     }
