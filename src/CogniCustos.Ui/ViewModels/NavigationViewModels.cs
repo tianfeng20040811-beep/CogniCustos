@@ -222,6 +222,7 @@ public sealed class ChatMessage : ObservableObject
 {
     private string _text;
     private bool _isPending;
+    private string? _note;
 
     public ChatMessage(ChatRole role, string text, bool isPending = false)
     {
@@ -253,4 +254,19 @@ public sealed class ChatMessage : ObservableObject
         get => _isPending;
         set => Set(ref _isPending, value);
     }
+
+    /// <summary>
+    /// What goes with an answer but is not part of it (the local model answered because the cloud
+    /// could not; unconfirmed material looks relevant). Shown as a label above the answer.
+    /// </summary>
+    public string? Note
+    {
+        get => _note;
+        set
+        {
+            if (Set(ref _note, value)) OnPropertyChanged(nameof(HasNote));
+        }
+    }
+
+    public bool HasNote => !string.IsNullOrWhiteSpace(_note);
 }

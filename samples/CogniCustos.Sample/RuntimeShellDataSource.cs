@@ -495,10 +495,19 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public async Task<string?> AskAsync(string instruction)
     {
         var answer = await _rt.ChatAsync(instruction);
-        if (string.IsNullOrWhiteSpace(answer)) return null;
+        return string.IsNullOrWhiteSpace(answer) ? null : answer.Trim();
+    }
 
-        var line = answer.Trim().Split('\n')[0].Trim();
-        return line.Length > 120 ? line[..120] + "…" : line;
+    /// <summary>
+    /// The whole answer, its notes apart. Until 11-29 this source returned only the first line of
+    /// the answer, cut at 120 characters (from the first sample, where the answer went to one status
+    /// line), so a note placed in front of an answer hid the answer itself.
+    /// </summary>
+    public async Task<AssistantReply?> AskReplyAsync(string instruction)
+    {
+        var reply = await _rt.ChatReplyAsync(instruction);
+        if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes);
     }
 
     // ---------- helpers ----------

@@ -26,7 +26,47 @@ public static class AgentProtocol
         if (string.IsNullOrWhiteSpace(raw)) return null;
         var json = ExtractJsonObject(raw);
         var parsed = json is null ? null : ParseJson(json, isKnownTool);
-        return parsed ?? ParseCallSyntax(raw, isKnownTool, parametersOf);
+        return parsed ?? ParseCallSyntax(raw, isKnownTool, parametersOf) ?? RecoverAnswer(raw);
+    }
+
+    // ---------- an answer object that does not parse ----------
+
+    /// <summary>The reply opens as an answer object: {"action":"answer","text":" (or just {"text":").</summary>
+    private static readonly Regex AnswerHead = new(
+        @"\A\s*(?:```[A-Za-z]*\s*)?\{\s*(?:""action""\s*:\s*""answer""\s*,\s*)?""(?:text|answer)""\s*:\s*""",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>What closes it, when it was not cut off.</summary>
+    private static readonly Regex AnswerTail = new(
+        @"""\s*(?:,\s*""action""\s*:\s*""answer""\s*)?\}?\s*(?:```)?\s*\z", RegexOptions.CultureInvariant);
+
+    private static readonly Regex JsonEscape = new(@"\\(u[0-9a-fA-F]{4}|.)", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Small models leave the quotes inside "text" unescaped (measured 11-29 with qwen2.5:3b listing
+    /// steps), or the reply is cut off, and the object does not parse; the panel then showed the raw
+    /// object with literal "\n". The text is taken out of such an object. Only answers are recovered:
+    /// a broken tool call stays text, so nothing is ever run from a reply that does not parse.
+    /// </summary>
+    private static Call? RecoverAnswer(string raw)
+    {
+        var head = AnswerHead.Match(raw);
+        if (!head.Success) return null;
+        var body = raw[head.Length..];
+        var tail = AnswerTail.Match(body);
+        if (tail.Success) body = body[..tail.Index];
+        var text = JsonEscape.Replace(body, m => m.Groups[1].Value switch
+        {
+            "n" => "\n",
+            "t" => "\t",
+            "r" => "\r",
+            "\"" => "\"",
+            "\\" => "\\",
+            "/" => "/",
+            var u when u.Length == 5 => ((char)Convert.ToInt32(u[1..], 16)).ToString(),
+            var other => "\\" + other,
+        });
+        return new Call(Kind.Answer, "", new Dictionary<string, string>(), text);
     }
 
     /// <summary>

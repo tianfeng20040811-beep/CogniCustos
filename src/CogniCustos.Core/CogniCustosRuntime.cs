@@ -4,6 +4,15 @@ using CogniCustos.Contracts;
 
 namespace CogniCustos.Core;
 
+/// <summary>An assistant answer and the notes that go with it but are not part of it.</summary>
+public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
+{
+    public static ChatReply Of(string answer) => new(answer, []);
+
+    /// <summary>The answer as one text, notes first: what <see cref="CogniCustosRuntime.ChatAsync"/> has always returned.</summary>
+    public string Combined => Notes.Count == 0 ? Answer : string.Join("\n\n", Notes) + "\n\n" + Answer;
+}
+
 /// <summary>
 /// Wires the layers together. Everything below this class is replaceable through
 /// the interfaces in CogniCustos.Contracts; nothing here knows Avalonia exists.
@@ -401,7 +410,7 @@ public sealed class CogniCustosRuntime
         foreach (var tool in PlannerTools.Create(sandbox, gate, tasks, schedule))
             registry.Register(tool);
 
-        foreach (var tool in ObjectiveTools.Create(selfDocs, checker, () => rt.Cloud, audit, selfDocs.Root))
+        foreach (var tool in ObjectiveTools.Create(selfDocs, checker, () => rt.Cloud, audit, selfDocs.Root, root))
             registry.Register(tool);
 
         // Index the application's own docs/source once so doc.search works from the first turn.
@@ -435,11 +444,19 @@ public sealed class CogniCustosRuntime
     /// (docs/PARTITION-MODEL.md §3.2: the main conversation gets a verdict and a handle,
     /// never the material itself).
     /// </summary>
-    public async Task<string> ChatAsync(string userMessage, CancellationToken ct = default)
+    public async Task<string> ChatAsync(string userMessage, CancellationToken ct = default) =>
+        (await ChatReplyAsync(userMessage, ct).ConfigureAwait(false)).Combined;
+
+    /// <summary>
+    /// The same answer with its notes kept apart: whether unconfirmed material looks relevant, and
+    /// which model answered when the first choice could not. A chat panel shows the notes as a label
+    /// next to the answer, not as its first line (the first-line display used to hide the answer).
+    /// </summary>
+    public async Task<ChatReply> ChatReplyAsync(string userMessage, CancellationToken ct = default)
     {
         var notice = MaterialNotice(userMessage);
-        var answer = await ChatCoreAsync(userMessage, ct).ConfigureAwait(false);
-        return notice is null ? answer : notice + "\n\n" + answer;
+        var reply = await ChatCoreAsync(userMessage, ct).ConfigureAwait(false);
+        return notice is null ? reply : reply with { Notes = [notice, .. reply.Notes] };
     }
 
     /// <summary>
@@ -484,17 +501,17 @@ public sealed class CogniCustosRuntime
             $"(Unconfirmed material, not in the context) {handles} — should I use it once you confirm it?");
     }
 
-    private async Task<string> ChatCoreAsync(string userMessage, CancellationToken ct)
+    private async Task<ChatReply> ChatCoreAsync(string userMessage, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(userMessage)) return "";
+        if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
         await Sandbox.AppendThoughtAsync("user: " + userMessage, ct).ConfigureAwait(false);
 
         var direct = await TryDirectCommandAsync(userMessage, ct).ConfigureAwait(false);
-        if (direct is not null) return direct;
+        if (direct is not null) return ChatReply.Of(direct);
 
         var provider = Models.Resolve(ModelRole.Reasoning);
         if (provider is StandbyModelProvider)
-            return await provider.CompleteAsync("", userMessage, ct).ConfigureAwait(false);
+            return ChatReply.Of(await provider.CompleteAsync("", userMessage, ct).ConfigureAwait(false));
 
         var maxSteps = MaxToolSteps;
         var pendingBefore = Gate.Pending().Count;
@@ -506,7 +523,7 @@ public sealed class CogniCustosRuntime
         var workingUser = asked;
         var made = new HashSet<string>(StringComparer.Ordinal);
         string? note = null;
-        string Noted(string answer) => note is null ? answer : note + "\n\n" + answer;
+        ChatReply Noted(string answer) => new(answer, note is null ? [] : [note]);
 
         for (var step = 0; step < maxSteps; step++)
         {
@@ -520,11 +537,11 @@ public sealed class CogniCustosRuntime
             catch (OutboundRefusedException refused)
             {
                 // nothing left the device: say so plainly instead of calling it a failure
-                return refused.Message;
+                return ChatReply.Of(refused.Message);
             }
             catch (Exception ex)
             {
-                return PromptLanguage.L($"模型调用失败（{provider.Id}）：{ex.Message}", $"The model call failed ({provider.Id}): {ex.Message}");
+                return ChatReply.Of(PromptLanguage.L($"模型调用失败（{provider.Id}）：{ex.Message}", $"The model call failed ({provider.Id}): {ex.Message}"));
             }
 
             var call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null,

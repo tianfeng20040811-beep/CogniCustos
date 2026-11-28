@@ -96,6 +96,30 @@ internal static class Program
             return Task.FromResult(c is { Kind: AgentProtocol.Kind.ToolCall } && c.ToolName == "task.add" && c.Args["title"] == "x");
         });
 
+        // measured 11-29 through the demo window with qwen2.5:3b: quotes inside "text" are not escaped,
+        // so the object does not parse, and the panel showed the raw object with literal "\n"
+        const string brokenAnswer = """{"action":"answer","text":"好的，按顺序执行：\n1. task.add: {"title":"制定复习计划","level":"mid","due":"2026-12-01"}\n2. task.add: {"title":"回顾课程大纲","level":"mid","due":"2026-11-30"}"}""";
+
+        await Check("protocol: an answer object with unescaped quotes is still read as the answer", () =>
+        {
+            var c = AgentProtocol.Parse(brokenAnswer, PlannerKnown, PlannerParams);
+            var lines = c?.Text.Split('\n') ?? [];
+            Console.WriteLine($"      kind {c?.Kind.ToString() ?? "-"}; {lines.Length} lines");
+            return Task.FromResult(c is { Kind: AgentProtocol.Kind.Answer } && lines.Length == 3
+                                   && lines[0] == "好的，按顺序执行："
+                                   && lines[1] == "1. task.add: {\"title\":\"制定复习计划\",\"level\":\"mid\",\"due\":\"2026-12-01\"}"
+                                   && !c.Text.Contains("\"action\""));
+        });
+
+        await Check("protocol: a cut-off answer object keeps the text that arrived", () =>
+        {
+            var c = AgentProtocol.Parse("""{"action":"answer","text":"第一步：看例题。\n第二步：做""", PlannerKnown, PlannerParams);
+            return Task.FromResult(c is { Kind: AgentProtocol.Kind.Answer } && c.Text == "第一步：看例题。\n第二步：做");
+        });
+
+        await Check("protocol: a broken tool call is not recovered, so nothing runs from it", () =>
+            Task.FromResult(AgentProtocol.Parse("""{"action":"tool","tool":"task.add","args":{"title":"复习 "SDLC""}}""", PlannerKnown, PlannerParams) is null));
+
         await Check("protocol: refuses non-JSON", () =>
             Task.FromResult(AgentProtocol.Parse("就是随便说一句话") is null));
 
@@ -411,6 +435,38 @@ internal static class Program
 
         await Check("fs.read: is read-only (no write tool exists)", () =>
             Task.FromResult(rt.Tools.All.All(t => !t.Describe().Name.StartsWith("fs.w"))));
+
+        await Check("fs.read: a folder whose name only starts like the root's is outside it", () =>
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "app");
+            return Task.FromResult(ObjectiveTools.IsInside(Path.Combine(folder, "README.md"), folder)
+                                   && ObjectiveTools.IsInside(folder, folder)
+                                   && !ObjectiveTools.IsInside(folder + "-old" + Path.DirectorySeparatorChar + "notes.txt", folder)
+                                   && !ObjectiveTools.IsInside(Path.Combine(folder, "..", "app-old", "x.txt"), folder));
+        });
+
+        await Check("fs.read: the data folder (keys, mail passwords) is out of reach", async () =>
+        {
+            // a made-up secret where the real ones live: <data folder>/state
+            var stateDir = Path.Combine(root, "state");
+            Directory.CreateDirectory(stateDir);
+            var secret = Path.Combine(stateDir, "secrets-check.json");
+            File.WriteAllText(secret, "{\"app_password\":\"made-up-password-for-the-check\"}");
+            var appRoot = new DirectoryInfo(AppContext.BaseDirectory);
+            while (appRoot is not null && !(File.Exists(Path.Combine(appRoot.FullName, "README.md"))
+                                            && Directory.Exists(Path.Combine(appRoot.FullName, "src"))))
+                appRoot = appRoot.Parent;
+            var relative = appRoot is null ? secret : Path.GetRelativePath(appRoot.FullName, secret);
+            var byPath = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = secret });
+            var byRelative = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = relative });
+            // spellings Windows would still open: a trailing dot on the folder name, other letter case
+            var byDot = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = Path.Combine(root + ".", "state", "secrets-check.json") });
+            var byCase = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = secret.ToUpperInvariant() });
+            var readme = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = "README.md" });
+            File.Delete(secret);
+            Console.WriteLine($"      absolute: {(byPath.Ok ? "READ" : "refused")}; relative ({relative}): {(byRelative.Ok ? "READ" : "refused")}; trailing dot: {(byDot.Ok ? "READ" : "refused")}; upper case: {(byCase.Ok ? "READ" : "refused")}; README.md: {(readme.Ok ? "read" : "refused")}");
+            return !byPath.Ok && !byRelative.Ok && !byDot.Ok && !byCase.Ok && !byPath.Content.Contains("made-up-password") && readme.Ok;
+        });
 
         await Check("doc.search: answers from the app's own README", () =>
         {
@@ -1046,6 +1102,48 @@ internal static class Program
             var noBody = !reply.Contains("具体安排见附件");
 
             return mentioned && noBody;
+        });
+
+        await Check("chat: a broken answer object reaches the student as text, and proposes nothing", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "broken-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.AddModel(new LocalStub(brokenAnswer));
+                var before = runtime.Gate.Pending().Count;
+                var reply = await runtime.ChatReplyAsync("期中考试怎么准备");
+                return reply.Answer.Split('\n').Length == 3 && !reply.Answer.StartsWith('{')
+                       && runtime.Gate.Pending().Count == before;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("chat: the answer and its notes come back apart", async () =>
+        {
+            // a runtime of its own: the extra unconfirmed material must not reach the later checks
+            var own = Path.Combine(AppContext.BaseDirectory, "notes-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var artifact = runtime.Raw.Put("calendar", "portal.usm.my",
+                    "期中考试：2027-03-02，第三讲堂，带学生证。", "2027 期中考试（未确认）");
+                var reply = await runtime.ChatReplyAsync("期中考试是什么时候");
+                var combined = await runtime.ChatAsync("期中考试是什么时候");
+                Console.WriteLine($"      notes {reply.Notes.Count}; the notice inside the answer: {reply.Answer.Contains("#" + artifact.Id)}");
+                return reply.Notes.Count == 1 && reply.Notes[0].Contains("#" + artifact.Id)
+                       && !reply.Answer.Contains("#" + artifact.Id)
+                       && combined == reply.Combined && combined.StartsWith(reply.Notes[0], StringComparison.Ordinal);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
         });
 
         await Check("chat: an unrelated question gets no notice", async () =>
@@ -2100,6 +2198,74 @@ internal static class Program
 
         await Check("web: a parent-domain cookie reaches its subdomains, and nothing else", () => Task.FromResult(ParentCookieCase()));
 
+        // A real HTTP server on the loopback address, so .NET's own redirect handling runs (the stub
+        // handler above never follows a redirect). localhost and 127.0.0.1 reach the same server; the
+        // Host header tells them apart, which is enough to stand for "two different sites".
+        string Seen(RedirectStubServer server) =>
+            string.Join(", ", server.Requests.Select(r => $"{r.Host}{r.Path} cookie={(r.Cookie is null ? "-" : "sent")}"));
+        WebReader LoopbackReader() =>
+            new(new HttpWebFetcher(), () => ["localhost"], host => host == "localhost" ? "sid=check-session" : null);
+
+        await Check("web: a redirect to a host that is not allowed is not followed, and the session is not sent there", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/away");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.NotAllowed && page.Text.Length == 0
+                   && server.Requests.All(r => r.Host != "127.0.0.1")
+                   && server.Requests.Any(r => r.Host == "localhost" && r.Cookie == "sid=check-session");
+        });
+
+        await Check("web: a redirect within the allowed host is followed, with its session", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/same");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.Read && page.Title == "Course page"
+                   && server.Requests.Count(r => r.Host == "localhost" && r.Cookie == "sid=check-session") == 2;
+        });
+
+        await Check("web: a redirect to a sign-in page on another host reads as needing a login", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/to-login");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.NeedsLogin && server.Requests.All(r => r.Host != "127.0.0.1");
+        });
+
+        await Check("web: a redirect loop stops after a few hops", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/loop");
+            Console.WriteLine($"      verdict {page.Verdict}; {server.Requests.Count} requests");
+            return page.Verdict == WebVerdict.Failed && server.Requests.Count <= 6;
+        });
+
+        await Check("web: a redirect to another allowed site carries that site's own session, not this one's", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var reader = new WebReader(new HttpWebFetcher(), () => ["localhost", "127.0.0.1"],
+                host => host == "localhost" ? "sid=check-session" : null);
+            var page = await reader.ReadAsync($"http://localhost:{server.Port}/away");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.Read && page.Title == "Landing"
+                   && server.Requests.Any(r => r.Host == "localhost" && r.Cookie == "sid=check-session")
+                   && server.Requests.Any(r => r.Host == "127.0.0.1")
+                   && server.Requests.Where(r => r.Host == "127.0.0.1").All(r => r.Cookie is null);
+        });
+
+        await Check("web: a redirect from https never steps down to plain http", async () =>
+        {
+            var fetcher = new ScriptedFetcher(url => url.Scheme == Uri.UriSchemeHttps
+                ? new WebPage(url.ToString(), url.Host, 302, "", "", "", WebVerdict.Redirect, "", "http://localhost/plain")
+                : new WebPage(url.ToString(), url.Host, 200, "text/html", "Plain", new string('x', 60), WebVerdict.Read, "Plain"));
+            var reader = new WebReader(fetcher, () => ["localhost"], host => "sid=check-session");
+            var page = await reader.ReadAsync("https://localhost/secure");
+            Console.WriteLine($"      verdict {page.Verdict}; requested: {string.Join(", ", fetcher.Requested)}");
+            return page.Verdict == WebVerdict.Failed && fetcher.Requested.Count == 1
+                   && fetcher.Requested[0].StartsWith("https://", StringComparison.Ordinal);
+        });
+
         await Check("web: reading a page with a keyword produces a pending proposal", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "webrun-" + Guid.NewGuid().ToString("N")[..6]);
@@ -2435,6 +2601,27 @@ internal static class Program
                        && runtime.Audit.Recent(10).Count(r => r.Decision == "send-failed") == 2
                        && runtime.Audit.Recent(10).All(r => r.Decision != "sent")
                        && runtime.Audit.Recent(10).First().Reasons.Any(x => x == "attempted: sent");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("fallback: the note about the local model comes apart from its answer", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallnote-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var local = new LocalStub("LOCAL_ANSWER");
+                runtime.CloudModels.SetFactory((url, model, key) => new FailingCloud());
+                runtime.AddModel(local);
+                runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+                var reply = await runtime.ChatReplyAsync("解释一下 SDLC");
+                Console.WriteLine($"      answer '{reply.Answer}'; notes {reply.Notes.Count}");
+                return reply.Answer == "LOCAL_ANSWER" && reply.Notes.Count == 1 && reply.Notes[0].Contains(local.Id);
             }
             finally
             {
@@ -3083,6 +3270,110 @@ internal static class Program
                 WebVerdict.Read, string.Empty));
     }
     /// <summary>A handler that answers with one canned body, and records what it was asked for.</summary>
+    /// <summary>
+    /// A small HTTP server on 127.0.0.1, written on raw sockets so that the client's real redirect
+    /// handling runs. It records every request's Host and Cookie headers.
+    /// </summary>
+    private sealed class RedirectStubServer : IDisposable
+    {
+        private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        private readonly List<(string Host, string Path, string? Cookie)> _requests = [];
+
+        public RedirectStubServer()
+        {
+            _listener.Start();
+            Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(AcceptLoopAsync);
+        }
+
+        public int Port { get; }
+
+        public IReadOnlyList<(string Host, string Path, string? Cookie)> Requests
+        {
+            get { lock (_requests) return _requests.ToList(); }
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                System.Net.Sockets.TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
+                catch { return; }
+                _ = Task.Run(() => HandleAsync(client));
+            }
+        }
+
+        private async Task HandleAsync(System.Net.Sockets.TcpClient client)
+        {
+            using (client)
+            {
+                var stream = client.GetStream();
+                var buffer = new byte[8192];
+                var head = new System.Text.StringBuilder();
+                while (!head.ToString().Contains("\r\n\r\n"))
+                {
+                    var n = await stream.ReadAsync(buffer);
+                    if (n == 0) return;
+                    head.Append(System.Text.Encoding.ASCII.GetString(buffer, 0, n));
+                }
+
+                var lines = head.ToString().Split("\r\n");
+                var path = lines[0].Split(' ')[1];
+                string? Header(string name) => lines.Skip(1)
+                    .Select(l => l.Split(':', 2))
+                    .Where(parts => parts.Length == 2 && parts[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+                    .Select(parts => parts[1].Trim())
+                    .FirstOrDefault();
+                var host = (Header("Host") ?? string.Empty).Split(':')[0];
+                lock (_requests) _requests.Add((host, path, Header("Cookie")));
+                await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Route(path)));
+            }
+        }
+
+        private string Route(string path)
+        {
+            static string Redirect(string to) =>
+                $"HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            static string Page(string title, string body)
+            {
+                var html = $"<html><head><title>{title}</title></head><body><p>{body}</p></body></html>";
+                return "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                       + $"Content-Length: {System.Text.Encoding.UTF8.GetByteCount(html)}\r\nConnection: close\r\n\r\n{html}";
+            }
+
+            return path switch
+            {
+                "/away" => Redirect($"http://127.0.0.1:{Port}/landing"),
+                "/landing" => Page("Landing", "This page is on another host and must not receive the session."),
+                "/same" => Redirect("/page"),
+                "/page" => Page("Course page", "Week 12 notes are online for the students of this course."),
+                "/to-login" => Redirect($"http://127.0.0.1:{Port}/adfs/ls/?wa=wsignin1.0"),
+                "/loop" => Redirect("/loop"),
+                _ => Page("Other", "Nothing special lives at this address, but the text is long enough."),
+            };
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+        }
+    }
+
+    /// <summary>A fetcher that answers from a function and records what it was asked for: redirect rules without a server.</summary>
+    private sealed class ScriptedFetcher(Func<Uri, WebPage> answer) : IWebFetcher
+    {
+        public List<string> Requested { get; } = [];
+
+        public Task<WebPage> GetAsync(Uri url, string? cookieHeader, CancellationToken ct = default)
+        {
+            Requested.Add(url.ToString());
+            return Task.FromResult(answer(url));
+        }
+    }
+
     private sealed class StubWebHandler : HttpMessageHandler
     {
         private readonly string _body;

@@ -891,8 +891,13 @@
                     <Border IsVisible="{Binding IsAssistant}" HorizontalAlignment="Left" MaxWidth="300"
                             Background="{DynamicResource CardAlt}" CornerRadius="14,14,14,4" Padding="12,8"
                             Classes.pending="{Binding IsPending}">
-                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="15"
-                                           Foreground="{DynamicResource Text1}" />
+                      <StackPanel Spacing="4">
+                        <!-- what goes with the answer but is not part of it: which model answered, material waiting to be confirmed -->
+                        <TextBlock Name="AnswerNote" Text="{Binding Note}" IsVisible="{Binding HasNote}"
+                                   TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Text2}" />
+                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="15"
+                                             Foreground="{DynamicResource Text1}" />
+                      </StackPanel>
                     </Border>
                   </Panel>
                 </DataTemplate>

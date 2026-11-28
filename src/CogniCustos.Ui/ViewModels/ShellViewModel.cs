@@ -971,20 +971,29 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     {
         try
         {
-            var answer = await _source.AskAsync(text).ConfigureAwait(true);
-            var line = string.IsNullOrWhiteSpace(answer) ? Localizer.Get("Assistant.NoAnswer") : answer.Trim();
-            if (Dispatcher.UIThread.CheckAccess()) ShowAnswer(pending, line);
-            else Dispatcher.UIThread.Post(() => ShowAnswer(pending, line)); // a service may answer from a worker thread
+            var reply = await _source.AskReplyAsync(text).ConfigureAwait(true);
+            var line = reply is null || string.IsNullOrWhiteSpace(reply.Answer) ? Localizer.Get("Assistant.NoAnswer") : reply.Answer.Trim();
+            var note = NoteOf(reply);
+            if (Dispatcher.UIThread.CheckAccess()) ShowAnswer(pending, line, note);
+            else Dispatcher.UIThread.Post(() => ShowAnswer(pending, line, note)); // a service may answer from a worker thread
         }
         catch (Exception ex)
         {
-            Dispatcher.UIThread.Post(() => ShowAnswer(pending, ex.Message));
+            Dispatcher.UIThread.Post(() => ShowAnswer(pending, ex.Message, null));
         }
     }
 
-    private void ShowAnswer(ChatMessage pending, string line)
+    private static string? NoteOf(AssistantReply? reply)
+    {
+        if (reply is null) return null;
+        var notes = reply.Notes.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).ToList();
+        return notes.Count == 0 ? null : string.Join("\n", notes);
+    }
+
+    private void ShowAnswer(ChatMessage pending, string line, string? note)
     {
         pending.Text = line;
+        pending.Note = note;
         pending.IsPending = false;
         // an answer may have proposed changes: the inbox and the cards re-read
         ReloadBoards();

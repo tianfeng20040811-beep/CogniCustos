@@ -160,6 +160,106 @@ internal static class Program
             Check(vm.Chat.Count == 2 && vm.Chat[0].Text == "上一行", $"Enter in the panel did not send the trimmed question: '{(vm.Chat.Count > 0 ? vm.Chat[0].Text : "")}'");
         });
 
+        Test("the_whole_answer_is_shown_and_its_note_apart", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var answer = "第一点：先看第三章的例题。\n第二点：再做课后练习一到五。\n" + new string('长', 150);
+            source.NextReply = new AssistantReply(answer, ["（云端连不上，这次由本地模型 qwen2.5:3b 回答。）"]);
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                shell.InputText = "这一章怎么复习";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                var reply = shell.Chat.Last();
+                Check(reply.IsAssistant && !reply.IsPending, "the answer did not arrive");
+                Check(reply.Text == answer, $"the answer was cut or changed: {reply.Text.Length} of {answer.Length} characters");
+                Check(reply.HasNote && reply.Note!.Contains("qwen2.5:3b"), "the note did not reach the message");
+                var note = window.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Name == "AnswerNote" && t.IsEffectivelyVisible);
+                Check(note is not null && (note.Text ?? "").Contains("qwen2.5:3b"), "the note is not shown as its own label");
+                var shown = window.GetVisualDescendants().OfType<SelectableTextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? "").ToList();
+                Check(shown.Any(t => t == answer), "the whole answer is not on screen");
+                Check(shown.All(t => !t.Contains("qwen2.5:3b")), "the note is mixed into the answer text");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("an_answer_without_notes_shows_no_note_label", (_, _) =>
+        {
+            var source = new RecordingSource { NextReply = new AssistantReply("好的，已经记下了。", []) };
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                shell.InputText = "记一下";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                var reply = shell.Chat.Last();
+                Check(reply.Text == "好的，已经记下了。" && !reply.HasNote, "an answer without notes got a note");
+                Check(window.GetVisualDescendants().OfType<TextBlock>().All(t => t.Name != "AnswerNote" || !t.IsEffectivelyVisible),
+                    "an empty note label is on screen");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("a_long_answer_is_shown_from_its_first_line", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                for (var i = 0; i < 4; i++) // earlier turns, so the panel already scrolls
+                {
+                    shell.Chat.Add(new ChatMessage(ChatRole.User, $"早上的问题 {i}"));
+                    shell.Chat.Add(new ChatMessage(ChatRole.Assistant, "好的，记下了。\n还有别的吗？"));
+                }
+
+                source.NextReply = new AssistantReply(
+                    string.Join("\n", Enumerable.Range(1, 60).Select(i => $"第 {i} 步：看讲义第 {i} 页。")),
+                    ["（云端连不上，这次由本地模型 qwen2.5:3b 回答。）"]);
+                shell.InputText = "整本书怎么复习";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Pump();
+                var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().First(v => v.Name == "ChatScroll");
+                var note = window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "AnswerNote" && t.IsEffectivelyVisible);
+                var block = window.GetVisualDescendants().OfType<SelectableTextBlock>()
+                    .First(t => t.IsEffectivelyVisible && (t.Text ?? "").StartsWith("第 1 步", StringComparison.Ordinal));
+                Check(block.Bounds.Height > scroll.Viewport.Height,
+                    $"the fixture is not taller than the panel ({block.Bounds.Height:0} <= {scroll.Viewport.Height:0})");
+                var noteTop = note.TranslatePoint(new Point(0, 0), scroll)!.Value.Y;
+                Check(noteTop >= -1 && noteTop < scroll.Viewport.Height,
+                    $"the start of the answer is out of view (its note is at {noteTop:0} in a {scroll.Viewport.Height:0} panel)");
+
+                // a short answer after it is followed to the end, as before
+                source.NextReply = new AssistantReply("好的。", []);
+                shell.InputText = "谢谢";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Pump();
+                var end = scroll.Extent.Height - scroll.Viewport.Height;
+                Check(Math.Abs(scroll.Offset.Y - end) < 1.5, $"a short answer was not followed to the end ({scroll.Offset.Y:0} of {end:0})");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
         Test("empty_enter_does_nothing", (vm, w) =>
         {
             var before = vm.Today.Items.Count;
@@ -3382,6 +3482,11 @@ internal static class Program
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
 internal sealed class RecordingSource : IShellDataSource
 {
+    /// <summary>What the next question gets back, notes included; null answers like a source without a model.</summary>
+    public AssistantReply? NextReply { get; set; }
+
+    public Task<AssistantReply?> AskReplyAsync(string instruction) => Task.FromResult(NextReply);
+
     /// <summary>What DueReminders answers, whatever the time; DueFails makes it throw.</summary>
     public List<ReminderNotice> Due { get; } = [];
 

@@ -13,15 +13,28 @@ namespace CogniCustos.Core;
 /// </summary>
 public static class ObjectiveTools
 {
+    /// <summary>
+    /// The path is the folder itself or inside it. A bare prefix test would also accept a
+    /// neighbour whose name only starts the same way ("C:\app-old" for "C:\app").
+    /// </summary>
+    public static bool IsInside(string path, string folder)
+    {
+        var p = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var f = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return p.Equals(f, StringComparison.OrdinalIgnoreCase)
+               || p.StartsWith(f + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static IEnumerable<ITool> Create(
         ISelfDocs selfDocs,
         ISensitiveContentChecker checker,
         Func<CloudGateway?> cloudAccessor,
         IOutboundAudit audit,
-        string readRoot)
+        string readRoot,
+        string? dataRoot = null)
     {
         yield return new DelegateTool(
-            new ToolDescriptor("fs.read", "Read a text file. Read-only and confined to the application root; the AI can read code and documents but cannot write anything.",
+            new ToolDescriptor("fs.read", "Read a text file. Read-only and confined to the application root, except the data folder (settings, keys and the student's data are reached through their own tools); the AI can read code and documents but cannot write anything.",
                 new[] { new ToolParameter("path", "string", "Absolute path, or a path relative to the application root", true) },
                 ToolKind.Read),
             (args, ct) =>
@@ -30,9 +43,16 @@ public static class ObjectiveTools
                 if (string.IsNullOrWhiteSpace(raw)) return Task.FromResult(ToolResult.Fail("path is required"));
 
                 var full = Path.IsPathRooted(raw) ? Path.GetFullPath(raw) : Path.GetFullPath(Path.Combine(readRoot, raw));
-                if (!full.StartsWith(Path.GetFullPath(readRoot), StringComparison.OrdinalIgnoreCase))
+                if (!IsInside(full, readRoot))
                     return Task.FromResult(ToolResult.Fail(PromptLanguage.L($"拒绝：路径在应用目录之外（{readRoot}）",
                         $"Refused: the path is outside the application folder ({readRoot})")));
+                // The data folder holds the cloud key (state/settings.json), mail app passwords
+                // (state/secrets.json) and the student's data; the AI reaches data through tools,
+                // never as files (found 11-29: both files were readable here).
+                if (dataRoot is not null && IsInside(full, dataRoot))
+                    return Task.FromResult(ToolResult.Fail(PromptLanguage.L(
+                        "拒绝：这是程序的数据文件夹（里面有设置、密钥和学生的数据），只能通过对应的工具读取。",
+                        "Refused: this is the application's data folder (settings, keys and the student's data); it is read only through its own tools.")));
                 if (!File.Exists(full)) return Task.FromResult(ToolResult.Fail($"no such file: {full}"));
 
                 var info = new FileInfo(full);

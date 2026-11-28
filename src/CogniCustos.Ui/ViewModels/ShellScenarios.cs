@@ -169,6 +169,19 @@ public static class ShellScenarios
                 vm.InputText = "帮我安排下周的复习：" + Environment.NewLine + "周三下午两点到四点复习组织行为学"
                                + Environment.NewLine + "周五前读完第三到五章";
                 break;
+            case "chat-note-zh":
+                // 11-29: the whole answer in the panel, the note about which model answered on its own line
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.InputText = "第三章怎么复习比较好？";
+                vm.SubmitInputCommand.Execute(null); // asking opens the panel and clears its suggestions
+                var noted = vm.Chat[^1];
+                noted.Text = "可以分三步：" + Environment.NewLine
+                             + "1. 先把第三章的例题重新做一遍，只看题目，不看答案。" + Environment.NewLine
+                             + "2. 对照讲义第 12 到 15 页，把做错的地方标出来。" + Environment.NewLine
+                             + "3. 最后做课后练习一到五，做完再看答案。";
+                noted.Note = "（云端连不上，这次由本地模型 qwen2.5:3b 回答。）";
+                noted.IsPending = false;
+                break;
             case "chat":
                 vm.InputText = "帮我把 SDLC 复习排进下周";
                 vm.SubmitInputCommand.Execute(null);

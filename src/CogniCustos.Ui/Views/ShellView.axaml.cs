@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -60,7 +61,7 @@ public sealed partial class ShellView : UserControl
             box.CaretIndex = box.Text?.Length ?? 0;
         }, DispatcherPriority.Background);
 
-    // ---------- assistant panel: keep the newest message in view ----------
+    // ---------- assistant panel: keep the newest message in view, a long answer from its start ----------
 
     private void OnChatChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
@@ -68,7 +69,7 @@ public sealed partial class ShellView : UserControl
         {
             // the pending line grows when its answer arrives: follow it too
             foreach (var message in e.NewItems.OfType<ChatMessage>())
-                message.PropertyChanged += (_, _) => ScrollChatToEnd();
+                message.PropertyChanged += (_, _) => FollowChat(message);
         }
 
         ScrollChatToEnd();
@@ -77,6 +78,22 @@ public sealed partial class ShellView : UserControl
     private void ScrollChatToEnd() =>
         Dispatcher.UIThread.Post(() => this.FindControl<ScrollViewer>("ChatScroll")?.ScrollToEnd(),
             DispatcherPriority.Background);
+
+    /// <summary>
+    /// Follow a message that changes, such as the pending line turning into its answer. A short
+    /// answer is followed to the end; one taller than the panel is shown from its first line, so
+    /// the note above it and its beginning are what the student sees first.
+    /// </summary>
+    private void FollowChat(ChatMessage message) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (this.FindControl<ScrollViewer>("ChatScroll") is not { Content: ItemsControl list } scroll) return;
+            var end = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+            var top = message is { IsAssistant: true, IsPending: false } && list.ContainerFromItem(message) is { } item
+                ? item.TranslatePoint(default, list)?.Y
+                : null;
+            scroll.Offset = scroll.Offset.WithY(top is { } y ? Math.Min(y, end) : end);
+        }, DispatcherPriority.Background);
 
     /// <summary>Click outside the help panel or the reminder list closes it.</summary>
     private void OnBackdropPressed(object? sender, PointerPressedEventArgs e)

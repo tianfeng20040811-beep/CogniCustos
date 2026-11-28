@@ -25,7 +25,13 @@ public enum WebVerdict
     HttpError,
 
     /// <summary>The request itself failed (DNS, TLS, timeout).</summary>
-    Failed
+    Failed,
+
+    /// <summary>
+    /// The server answered with a redirect. Only the fetcher returns this: <see cref="WebReader"/>
+    /// decides hop by hop whether to follow, so its callers never see it.
+    /// </summary>
+    Redirect
 }
 
 /// <summary>One fetched page, with the verdict the caller should branch on instead of guessing.</summary>
@@ -37,7 +43,8 @@ public sealed record WebPage(
     string Title,
     string Text,
     WebVerdict Verdict,
-    string Detail)
+    string Detail,
+    string? RedirectTo = null)
 {
     public bool Ok => Verdict == WebVerdict.Read;
 
@@ -47,8 +54,9 @@ public sealed record WebPage(
 }
 
 /// <summary>
-/// Everything that can turn a URL into text. One implementation for now (anonymous HTTP); a
-/// cookie-bearing one slots in beside it without the reader or the UI changing.
+/// Everything that can turn a URL into text. A fetcher reads one address and does not follow
+/// redirects: it reports them, and <see cref="WebReader"/> checks every hop against the allow-list
+/// and picks that hop's session, so a session never travels to a host it does not belong to.
 /// </summary>
 public interface IWebFetcher
 {
@@ -86,7 +94,12 @@ public sealed class HttpWebFetcher : IWebFetcher
 
     public async Task<WebPage> GetAsync(Uri url, string? cookieHeader, CancellationToken ct = default)
     {
-        using var http = _handler is null ? new HttpClient() : new HttpClient(_handler);
+        // No automatic redirects: .NET would follow them with the hand-set Cookie header still on the
+        // request, to any host (found 11-29 with a loopback server: the session reached a second host).
+        // No cookie jar either: the only cookie sent is the one this request was given.
+        using var http = _handler is null
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            : new HttpClient(_handler, disposeHandler: false);
         http.Timeout = _timeout;
         http.DefaultRequestHeaders.UserAgent.ParseAdd("CogniCustos/1.0 (read-only; +https://example.invalid)");
 
@@ -102,6 +115,15 @@ public sealed class HttpWebFetcher : IWebFetcher
 
             var finalUrl = response.RequestMessage?.RequestUri ?? url;
             var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+
+            var status = (int)response.StatusCode;
+            if (status is >= 300 and < 400 && response.Headers.Location is { } location)
+            {
+                var target = location.IsAbsoluteUri ? location : new Uri(finalUrl, location);
+                return new WebPage(finalUrl.ToString(), finalUrl.Host, status, mediaType,
+                    string.Empty, string.Empty, WebVerdict.Redirect,
+                    PromptLanguage.L("转到 " + target, "Redirects to " + target), target.ToString());
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -178,14 +200,21 @@ public sealed class HttpWebFetcher : IWebFetcher
     public static string Clean(string text) =>
         Regex.Replace(WebUtility.HtmlDecode(text ?? string.Empty), @"\s+", " ").Trim();
 
+    /// <summary>The address itself is a sign-in page: its path is one that only exists to ask for credentials.</summary>
+    public static bool IsLoginAddress(Uri url)
+    {
+        var path = url.AbsolutePath.ToLowerInvariant();
+        return LoginPaths.Any(p => path.Contains(p, StringComparison.Ordinal));
+    }
+
     /// <summary>
-    /// A sign-in wall, three ways: the request ended on a login path, the page is short and talks
-    /// about signing in, or it redirected to a different host that asks for credentials.
+    /// A sign-in wall: the page ended on a login path, or it is short and talks about signing in.
+    /// (A redirect to a sign-in page on another host is caught by <see cref="WebReader"/>, which does
+    /// not follow it.)
     /// </summary>
     private static bool LooksLikeLogin(Uri finalUrl, string text)
     {
-        var path = finalUrl.AbsolutePath.ToLowerInvariant();
-        if (LoginPaths.Any(p => path.Contains(p, StringComparison.Ordinal))) return true;
+        if (IsLoginAddress(finalUrl)) return true;
 
         var head = text.Length <= 600 ? text : text[..600];
         var lowered = head.ToLowerInvariant();
@@ -235,6 +264,14 @@ public sealed class WebReader
         return host.Length > 0 && _allowedDomains().Any(d => DomainAllows(d, host));
     }
 
+    /// <summary>How many redirects one read follows before giving up.</summary>
+    public const int MaxRedirects = 5;
+
+    /// <summary>
+    /// Read a page, following redirects one hop at a time. Every hop must be on the allow-list and
+    /// gets only its own host's session; a hop to a host that is not allowed is not requested at all,
+    /// so neither the session nor the read reaches it.
+    /// </summary>
     public async Task<WebPage> ReadAsync(string url, CancellationToken ct = default)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
@@ -252,7 +289,40 @@ public sealed class WebReader
                     "The domain " + uri.Host + " is not allowed yet; it is read only after you allow it in Settings."));
         }
 
-        var verdict = await _fetcher.GetAsync(uri, _cookieFor(uri.Host), ct).ConfigureAwait(false);
-        return verdict;
+        var current = uri;
+        for (var hop = 0; ; hop++)
+        {
+            var page = await _fetcher.GetAsync(current, _cookieFor(current.Host), ct).ConfigureAwait(false);
+            if (page.Verdict != WebVerdict.Redirect) return page;
+
+            if (hop >= MaxRedirects)
+                return Stopped(current, WebVerdict.Failed, PromptLanguage.L(
+                    $"重定向超过 {MaxRedirects} 次，停止读取。", $"More than {MaxRedirects} redirects; stopped reading."));
+
+            if (!Uri.TryCreate(page.RedirectTo, UriKind.Absolute, out var next) ||
+                (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps))
+                return Stopped(current, WebVerdict.Failed, PromptLanguage.L(
+                    "重定向到了无法读取的地址。", "Redirected to an address that cannot be read."));
+
+            if (current.Scheme == Uri.UriSchemeHttps && next.Scheme == Uri.UriSchemeHttp)
+                return Stopped(current, WebVerdict.Failed, PromptLanguage.L(
+                    "不从 https 转到不加密的 http，停止读取。", "Will not go from https to unencrypted http; stopped reading."));
+
+            if (!IsAllowed(next.ToString()))
+            {
+                return HttpWebFetcher.IsLoginAddress(next)
+                    ? Stopped(next, WebVerdict.NeedsLogin, PromptLanguage.L(
+                        "这一页转到了登录页（" + next.Host + "）：需要登录后才能读到正文；会话没有发到那里。",
+                        "This page redirects to a sign-in page (" + next.Host + "): it can only be read after signing in; the session was not sent there."))
+                    : Stopped(next, WebVerdict.NotAllowed, PromptLanguage.L(
+                        "这一页转到了没有允许的网站 " + next.Host + "：没有继续读，也没有把会话发过去。",
+                        "This page redirects to " + next.Host + ", which is not allowed: it was not read, and the session was not sent there."));
+            }
+
+            current = next;
+        }
     }
+
+    private static WebPage Stopped(Uri at, WebVerdict verdict, string detail) =>
+        new(at.ToString(), at.Host, 0, string.Empty, string.Empty, string.Empty, verdict, detail);
 }

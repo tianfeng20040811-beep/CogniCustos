@@ -11,6 +11,25 @@ namespace CogniCustos.Sample;
 /// </summary>
 internal static class SelfCheck
 {
+    /// <summary>A model that always gives the same four-line answer, longer than the old 120-character cut.</summary>
+    private sealed class FixedAnswerModel : IModelProvider
+    {
+        public const string Answer =
+            "可以分三步复习：\n第一步，把第三章的例题重新做一遍，只看题目，不看答案，做完再对照讲义第 12 到 15 页。\n"
+            + "第二步，把做错的地方和讲义上的原文抄在复习表里，每条只写一句要点。\n第三步，做课后练习一到五，做完再看答案，错的题第二天再做一次。";
+
+        public string Id => "check:fixed";
+
+        public ModelRole Role => ModelRole.Reasoning;
+
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) =>
+            Task.FromResult(System.Text.Json.JsonSerializer.Serialize(new { action = "answer", text = Answer }));
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
     public static int Run()
     {
         var root = Path.Combine(Environment.CurrentDirectory, "artifacts", "sample-check");
@@ -117,6 +136,18 @@ internal static class SelfCheck
                              && reminders.All(r => r.Title != "check: starts later");
             Console.WriteLine($"reminder : due now {reminders.Count} ({string.Join("; ", reminders.Select(r => $"{r.Kind} {r.At:HH:mm} {r.Title}"))}), ok {reminderOk}");
 
+            // the whole answer comes back through the data source, with its note apart (11-29: the
+            // panel used to get only the first line, so a note in front of an answer hid the answer)
+            var answerRuntime = CogniCustosRuntime.Create(Path.Combine(root, "answer"));
+            answerRuntime.AddModel(new FixedAnswerModel());
+            answerRuntime.Raw.Put("calendar", "portal.example", "期中考试：2027-03-02，第三讲堂。", "2027 期中考试（未确认）");
+            IShellDataSource answerSource = new RuntimeShellDataSource(answerRuntime); // through the seam the panel uses
+            var answered = answerSource.AskReplyAsync("期中考试在哪里").GetAwaiter().GetResult();
+            var answerOk = answered is not null && answered.Answer == FixedAnswerModel.Answer
+                           && answered.Notes.Count == 1 && answered.Notes[0].Contains('#')
+                           && !answered.Answer.Contains(answered.Notes[0]);
+            Console.WriteLine($"answer   : {answered?.Answer.Length ?? 0} characters on {answered?.Answer.Split('\n').Length ?? 0} lines, notes {answered?.Notes.Count ?? 0}, ok {answerOk}");
+
             // plan A4: a student who uses the app in English from the start sees English. A second data
             // folder is made after the switch, so its first-run items and every text the program writes
             // are made in English; text stored earlier keeps the language it was written in. (Thunderbird
@@ -139,7 +170,7 @@ internal static class SelfCheck
             Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
             PromptCatalog.ConfigureLanguage("zh-CN");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && englishOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && englishOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

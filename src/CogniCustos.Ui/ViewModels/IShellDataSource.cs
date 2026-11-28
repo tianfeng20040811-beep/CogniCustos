@@ -12,6 +12,9 @@ public sealed record EmailAccountInfo(string Address, string Host, int Port, int
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
     double Megabytes, bool Enabled);
 
+/// <summary>An assistant answer and the notes that go with it but are not part of it.</summary>
+public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes);
+
 public interface IShellDataSource
 {
     IReadOnlyList<ReminderItem> Today();
@@ -52,8 +55,19 @@ public interface IShellDataSource
 
     void NoteEdited(CardItem item, string text);
 
-    /// <summary>Free-text instruction from the input box; the answer goes back to the line.</summary>
+    /// <summary>Free-text question from the input box; the whole answer, notes first, as one text.</summary>
     Task<string?> AskAsync(string instruction);
+
+    /// <summary>
+    /// The same answer with its notes kept apart: which model answered when the first choice could
+    /// not, unconfirmed material that looks relevant. The assistant panel shows the whole answer and
+    /// the notes as a label beside it. A source that only answers <see cref="AskAsync"/> has no notes.
+    /// </summary>
+    async Task<AssistantReply?> AskReplyAsync(string instruction)
+    {
+        var text = await AskAsync(instruction).ConfigureAwait(false);
+        return text is null ? null : new AssistantReply(text, []);
+    }
 
     /// <summary>What the settings page shows on the "Small local model" row.</summary>
     string LocalModelStatus();
