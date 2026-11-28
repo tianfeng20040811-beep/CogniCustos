@@ -2512,9 +2512,9 @@ internal static class Program
             var sent = new List<string>();
             Task<string> Send(string s, string u, CancellationToken _) { sent.Add(u); return Task.FromResult("ok"); }
 
-            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.usm.my", Send);
+            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.example.edu", Send);
             guard.Forget();
-            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.usm.my", Send);
+            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.example.edu", Send);
             guard.Forget();
             var cancelled = false;
             try { await guard.SendAsync("stub://x", "sys", "我的学号是 98765432", Send); }
@@ -2569,9 +2569,9 @@ internal static class Program
                 runtime.Outbound.Consent = new ScriptedConsent(OutboundChoice.SendRedacted, OutboundChoice.SendRedacted);
                 var answered = await runtime.ChatAsync("我的学号是 98765432，帮我总结这一段");
                 var lecture = new DocLecture(runtime.Models);
-                await lecture.AskAsync(new DocQuestion("名单.pdf", 1, "联系人：ali@student.usm.my", "联系人：ali@student.usm.my", "这是谁？", true), null);
+                await lecture.AskAsync(new DocQuestion("名单.pdf", 1, "联系人：ali@student.example.edu", "联系人：ali@student.example.edu", "这是谁？", true), null);
 
-                var leaked = cloud.Users.Any(u => u.Contains("98765432") || u.Contains("ali@student.usm.my"));
+                var leaked = cloud.Users.Any(u => u.Contains("98765432") || u.Contains("ali@student.example.edu"));
                 var audit = runtime.Audit.Recent(20).Select(r => r.Decision).ToList();
                 Console.WriteLine($"      saved={saved} sent={cloud.Users.Count} leaked={leaked} audit=[{string.Join(",", audit)}]");
 
