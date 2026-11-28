@@ -565,6 +565,7 @@
   <x:String x:Key="Prompt.Chat.Purpose">每次助手回合作为 system 消息发送；携带工具清单与 JSON 协议。</x:String>
   <x:String x:Key="Prompt.Chat.Persona">人设与规则</x:String>
   <x:String x:Key="Prompt.Chat.Tools">工具清单</x:String>
+  <x:String x:Key="Prompt.Chat.Today">今天的日期</x:String>
   <x:String x:Key="Prompt.Chat.Protocol">输出协议</x:String>
   <x:String x:Key="Prompt.Summary.Title">一句话摘要</x:String>
   <x:String x:Key="Prompt.Summary.Purpose">有模型时，把抓来的内容概括成原始区（R1）的一条摘要。</x:String>

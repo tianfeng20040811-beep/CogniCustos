@@ -43,9 +43,11 @@ public static class PlannerTools
                     return ToolResult.Fail(PromptLanguage.L($"level 只能是 long / mid / short（收到 '{rawLevel}'）",
                         $"level must be long / mid / short (got '{rawLevel}')"));
                 args.TryGetValue("due", out var due);
+                due = RelativeDates.Normalize(due, DateTime.Today); // "周五前" becomes the date
                 int? parent = args.TryGetValue("parentId", out var p) && int.TryParse(p, out var pid) ? pid : null;
 
                 var payload = JsonSerializer.Serialize(new { title, due, level, parentId = parent });
+                if (BuiltinTools.WaitingAlready(gate, TargetPlanAdd, payload) is { } same) return BuiltinTools.NotStagedAgain(same);
                 var proposal = gate.Propose($"[{level}] {title}", $"horizon={level}" + (due is null ? "" : $", due {due}"), TargetPlanAdd, payload);
                 await sandbox.AppendThoughtAsync($"proposed plan item '{title}' ({level}) -> {proposal.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {proposal.Id}. Waiting for confirmation.");
@@ -98,8 +100,11 @@ public static class PlannerTools
             async (args, ct) =>
             {
                 args.TryGetValue("date", out var dateRaw);
+                dateRaw = RelativeDates.Normalize(dateRaw, DateTime.Today); // "下周三" becomes the date
                 args.TryGetValue("start", out var startRaw);
                 args.TryGetValue("end", out var endRaw);
+                startRaw = SpokenTimes.Normalize(startRaw); // "下午两点" becomes 14:00
+                endRaw = SpokenTimes.Normalize(endRaw);
                 args.TryGetValue("title", out var title);
 
                 if (!TryNormalizeWhen(dateRaw, startRaw, out var date, out var start, out var startNote))
@@ -126,6 +131,7 @@ public static class PlannerTools
                 args.TryGetValue("place", out var placeRaw);
                 var place = string.IsNullOrWhiteSpace(placeRaw) ? null : placeRaw.Trim();
                 var payload = JsonSerializer.Serialize(new { date, start, end, title, place, taskId });
+                if (BuiltinTools.WaitingAlready(gate, TargetScheduleAdd, payload) is { } same) return BuiltinTools.NotStagedAgain(same);
                 var note = startNote is null ? "" : PromptLanguage.L($"（{startNote}）", $" ({startNote})");
                 var shown = TitleWithPlace(title!, place);
                 var proposal = gate.Propose($"Block {date} {start}-{end}: {shown}", "calendar block" + note, TargetScheduleAdd, payload);

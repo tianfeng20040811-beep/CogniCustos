@@ -566,6 +566,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Prompt.Chat.Purpose">Sent as the system message on every assistant turn; carries the tool catalogue and the JSON protocol.</x:String>
   <x:String x:Key="Prompt.Chat.Persona">Persona and rules</x:String>
   <x:String x:Key="Prompt.Chat.Tools">Tool catalogue</x:String>
+  <x:String x:Key="Prompt.Chat.Today">Today's date</x:String>
   <x:String x:Key="Prompt.Chat.Protocol">Output protocol</x:String>
   <x:String x:Key="Prompt.Summary.Title">One-line summary</x:String>
   <x:String x:Key="Prompt.Summary.Purpose">Summarises a fetched item into the raw zone (R1) when a model is available.</x:String>

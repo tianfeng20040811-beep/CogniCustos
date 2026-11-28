@@ -834,6 +834,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         var variables = new Dictionary<string, string>
         {
             ["tools"] = _rt.Tools.DescribeForPrompt(),
+            ["today"] = CogniCustosRuntime.TodayForPrompt(),
             ["system"] = "(system)",
             ["user"] = "(user)",
         };

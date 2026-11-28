@@ -101,6 +101,10 @@ public static class PromptCatalog
                     可用工具：
                     {{tools}}
                     """, PromptSegmentKind.Locked),
+                // without a date the models copied the example date below as the due date (F2, 2026-11-28)
+                new("today", "Prompt.Chat.Today", """
+                    今天：{{today}}。学生消息后面如果附了"日期换算"或"时间换算"，填 due、date、start、end 时直接照用那里的结果；没有附的，按今天换算成 yyyy-MM-dd 和 HH:mm。下面示例里的日期只是格式示范，不要照抄。
+                    """, PromptSegmentKind.Locked),
                 new("protocol", "Prompt.Chat.Protocol", """
                     输出格式：只输出一个 JSON 对象，不要代码块、不要解释。
                     - 调用工具：{"action":"tool","tool":"<名字>","args":{"<参数>":"<值>"} }
@@ -111,10 +115,11 @@ public static class PromptCatalog
                       level 只能是 long / mid / short 这三个英文词。
                     - schedule.add : {"date":"2026-12-27","start":"09:00","end":"11:00","title":"写草稿"}
                       date 是 yyyy-MM-dd，start/end 是 HH:mm，不要写成完整日期时间。
-                    - 一次只调用一个工具；拿到结果后再决定下一步或回答。
+                    - 有具体时间段（几点到几点）的安排用 schedule.add；没有时间段的目标和任务用 plan.add 或 task.add。
+                    - 一次只调用一个工具；拿到结果后再决定下一步或回答。学生一句话要做几件事时，每件事调用一次，不要重复同一个调用。
                     """, PromptSegmentKind.Locked),
             ],
-            ["tools"]),
+            ["tools", "today"]),
 
         new(
             PromptKeys.SummaryOneLine,

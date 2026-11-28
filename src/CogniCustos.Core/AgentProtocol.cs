@@ -45,7 +45,7 @@ public static class AgentProtocol
     {
         try
         {
-            var node = JsonNode.Parse(json);
+            var node = ParseLastWins(json);
             if (node is not JsonObject obj) return null;
             var action = obj["action"]?.GetValue<string>()?.Trim();
             var toolField = obj["tool"]?.GetValue<string>()?.Trim();
@@ -177,7 +177,7 @@ public static class AgentProtocol
     {
         try
         {
-            if (JsonNode.Parse(json) is not JsonObject obj) return null;
+            if (ParseLastWins(json) is not JsonObject obj) return null;
             var args = obj["args"] is JsonObject ? ReadArgs(obj) : ReadProperties(obj);
             return new Call(Kind.ToolCall, name, args, "");
         }
@@ -271,6 +271,37 @@ public static class AgentProtocol
         }
 
         return args;
+    }
+
+    /// <summary>
+    /// A small model sometimes writes the same key twice ({"title":"a","title":"b"}; F2, 2026-11-28,
+    /// qwen2.5:3b in two runs of three). JsonNode.Parse takes such text but throws once the object is
+    /// read, and the chat turn ended in that exception. Read through JsonDocument instead, the last
+    /// value of a repeated key winning, as in JavaScript; the call still only makes a proposal.
+    /// </summary>
+    private static JsonNode? ParseLastWins(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return Copy(doc.RootElement);
+    }
+
+    private static JsonNode? Copy(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var obj = new JsonObject();
+                foreach (var property in element.EnumerateObject()) obj[property.Name] = Copy(property.Value);
+                return obj;
+            case JsonValueKind.Array:
+                var array = new JsonArray();
+                foreach (var item in element.EnumerateArray()) array.Add(Copy(item));
+                return array;
+            case JsonValueKind.Null or JsonValueKind.Undefined:
+                return null;
+            default:
+                return JsonValue.Create(element.Clone());
+        }
     }
 
     /// <summary>Pulls the first balanced {...} block, tolerating code fences and prose around it.</summary>

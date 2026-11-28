@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using CogniCustos.Contracts;
 
@@ -44,8 +45,8 @@ public static class ChangeRenderer
         var due = Optional(doc, "due");
         var level = Optional(doc, "level") ?? "short";
         var line = PromptLanguage.L(
-            $"新增任务「{title}」" + (due is null ? "" : $"，截止 {due}") + $"（{Level(level)}）",
-            $"New task \"{title}\"" + (due is null ? "" : $", due {due}") + $" ({Level(level)})");
+            $"新增任务「{title}」（{Level(level)}）" + (due is null ? "" : $"，截止 {WithWeekday(due, due)}"),
+            $"New task \"{title}\" ({Level(level)})" + (due is null ? "" : $", due {WithWeekday(due, due)}"));
         return new ChangeNarrative(change.Target, PromptLanguage.L("任务", "Task"), line, null);
     }
 
@@ -60,10 +61,10 @@ public static class ChangeRenderer
             : null;
         var line = PromptLanguage.L(
             $"新增计划「{title}」（{Level(level)}）"
-            + (due is null ? "" : $"，截止 {due}")
+            + (due is null ? "" : $"，截止 {WithWeekday(due, due)}")
             + (parent is null ? "" : $"，属于 #{parent}"),
             $"New plan item \"{title}\" ({Level(level)})"
-            + (due is null ? "" : $", due {due}")
+            + (due is null ? "" : $", due {WithWeekday(due, due)}")
             + (parent is null ? "" : $", part of #{parent}"));
         return new ChangeNarrative(change.Target, PromptLanguage.L("计划", "Plan"), line, null);
     }
@@ -76,7 +77,7 @@ public static class ChangeRenderer
         var end = Required(doc, "end");
         var title = Required(doc, "title");
         var place = Optional(doc, "place");
-        var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
+        var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
         var line = PromptLanguage.L(
             $"日程 {day} {start}–{end}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
             $"Calendar entry {day} {start}–{end} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
@@ -100,6 +101,15 @@ public static class ChangeRenderer
             PromptLanguage.L($"收录到知识库「{source}」（{text.Length} 字）",
                 $"Add \"{source}\" to the knowledge base ({text.Length} characters)"), null);
     }
+
+    /// <summary>
+    /// "2026-12-04（周五）": the program may have worked the date out from "周五前", and with the
+    /// weekday beside it the student can check it before confirming (F2).
+    /// </summary>
+    private static string WithWeekday(string date, string shown) =>
+        DateTime.TryParseExact(date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? PromptLanguage.L($"{shown}（{RelativeDates.WeekdayName(d)}）", $"{shown} ({RelativeDates.WeekdayName(d)})")
+            : shown;
 
     private static string Required(JsonDocument doc, string name)
     {

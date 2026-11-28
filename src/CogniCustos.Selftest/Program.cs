@@ -153,6 +153,177 @@ internal static class Program
             return answer.Contains("done") && second.Contains("{\"action\":\"tool\",\"tool\":\"time.now\"") && !second.Contains("[tool]");
         });
 
+        await Check("prompts: the chat prompt says which day today is", () =>
+        {
+            var text = PromptCatalog.Render(PromptKeys.ChatSystem,
+                new Dictionary<string, string> { ["tools"] = "(tools)", ["today"] = CogniCustosRuntime.TodayForPrompt(new DateTime(2026, 11, 28)) });
+            return Task.FromResult(text.Contains("2026-11-28（周六）") && text.Contains("不要照抄"));
+        });
+
+        await Check("dates: the student's words become dates in code (today Saturday 2026-11-28)", () =>
+        {
+            var today = new DateTime(2026, 11, 28);
+            string D(string words) => RelativeDates.TryResolve(words, today, out var d) ? d.ToString("yyyy-MM-dd") : "-";
+            var cases = new (string Words, string Date)[]
+            {
+                ("周五前", "2026-12-04"), ("周五", "2026-12-04"), ("星期五之前", "2026-12-04"), ("下周三", "2026-12-02"),
+                ("下个礼拜一", "2026-11-30"), ("本周五", "2026-11-27"), ("这周日", "2026-11-29"), ("上周三", "2026-11-18"),
+                ("明天", "2026-11-29"), ("大后天", "2026-12-01"), ("昨天", "2026-11-27"),
+                ("12月27日", "2026-12-27"), ("12 月 27 日", "2026-12-27"), ("11/27", "2026-11-27"), ("1月5日", "2027-01-05"),
+                ("next Friday", "2026-12-04"), ("Friday", "2026-12-04"), ("this Friday", "2026-12-04"), ("last Friday", "2026-11-20"),
+                ("by tomorrow", "2026-11-29"), ("2026-12-27", "2026-12-27"),
+                ("每周三", "-"), ("周三次", "-"), ("Fridays", "-"), ("复习 SDLC", "-"), ("", "-"),
+            };
+            var wrong = cases.Where(c => D(c.Words) != c.Date).Select(c => $"{c.Words}→{D(c.Words)} (want {c.Date})").ToList();
+            var found = RelativeDates.FindAll("我每周三次复习，下周三前交报告", today);
+            var recurring = RelativeDates.FindAll("每周三交作业，一周五天都有课", today); // counts, not dates
+            var hint = RelativeDates.Hint("帮我加一个任务：周五前复习 SDLC。", today);
+            if (wrong.Count > 0) Console.WriteLine("      wrong: " + string.Join("; ", wrong));
+            Console.WriteLine($"      hint: {hint}; in a sentence with a count: {string.Join(", ", found.Select(f => $"{f.Text}={f.Date:MM-dd}"))}; recurring: {recurring.Count}");
+            return Task.FromResult(wrong.Count == 0
+                                   && found.Count == 1 && found[0].Date == new DateTime(2026, 12, 2)
+                                   && recurring.Count == 0
+                                   && hint.Contains("周五 → 2026-12-04（周五）")
+                                   && RelativeDates.Hint("把复习排进计划", today).Length == 0
+                                   && RelativeDates.Hint("截止 2026-12-27", today).Length == 0
+                                   && RelativeDates.Normalize("周五前", today) == "2026-12-04"
+                                   && RelativeDates.Normalize("2026-12-27", today) == "2026-12-27"
+                                   && RelativeDates.Normalize("下学期", today) == "下学期"
+                                   && RelativeDates.Normalize(null, today) is null);
+        });
+
+        await Check("times: the student's words become HH:mm in code, and only when the half of the day is clear", () =>
+        {
+            string T(string words) => SpokenTimes.Normalize(words) is { } v && v != words ? v : "-";
+            var cases = new (string Words, string Clock)[]
+            {
+                ("下午两点", "14:00"), ("下午两点半", "14:30"), ("上午九点", "09:00"), ("上午9点15分", "09:15"),
+                ("晚上八点", "20:00"), ("傍晚六点一刻", "18:15"), ("中午十二点", "12:00"), ("中午一点", "13:00"),
+                ("14点", "14:00"), ("下午3点05", "15:05"),
+                ("2pm", "14:00"), ("2:30 pm", "14:30"), ("9am", "09:00"), ("12pm", "12:00"), ("12am", "00:00"),
+                ("两点", "-"), ("三点建议", "-"), ("晚上十二点", "-"), ("13pm", "-"), ("14:00", "-"), ("复习 2 章", "-"),
+            };
+            var wrong = cases.Where(c => T(c.Words) != c.Clock).Select(c => $"{c.Words}→{T(c.Words)} (want {c.Clock})").ToList();
+            var spans = SpokenTimes.FindAll("下午两点到四点复习，上午十一点到一点开会，2-4pm 讨论，14点至16点自习，两点到四点午睡")
+                .Select(f => $"{f.Start}–{f.End}").ToArray();
+            var hint = SpokenTimes.Hint("再安排下周三下午两点到四点复习组织行为学。");
+            if (wrong.Count > 0) Console.WriteLine("      wrong: " + string.Join("; ", wrong));
+            Console.WriteLine($"      spans: {string.Join(", ", spans)}; hint: {hint}");
+            return Task.FromResult(wrong.Count == 0
+                                   && spans.SequenceEqual(["14:00–16:00", "11:00–13:00", "14:00–16:00", "14:00–16:00"])
+                                   && hint == "（时间换算：下午两点到四点 → 14:00–16:00）"
+                                   && SpokenTimes.Hint("两点到四点午睡").Length == 0);
+        });
+
+        await Check("dates: the planner tools turn the student's words into the date", async () =>
+        {
+            var today = DateTime.Today;
+            var todayIso = ((int)today.DayOfWeek + 6) % 7 + 1;
+            var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7).ToString("yyyy-MM-dd");
+            var tomorrow = today.AddDays(1).ToString("yyyy-MM-dd");
+            var nextWednesday = today.AddDays(1 - todayIso + 7 + 2).ToString("yyyy-MM-dd");
+            var task = await rt.Tools.InvokeAsync("task.add", new Dictionary<string, string> { ["title"] = "date words task", ["due"] = "周五前" });
+            var plan = await rt.Tools.InvokeAsync("plan.add", new Dictionary<string, string> { ["title"] = "date words plan", ["level"] = "mid", ["due"] = "明天" });
+            var block = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "下周三", ["start"] = "下午两点", ["end"] = "下午四点", ["title"] = "date words block" });
+            var staged = rt.Gate.Pending().Where(p => p.Title.Contains("date words")).ToList();
+            string PayloadOf(string title) => staged.FirstOrDefault(p => p.Title.Contains(title))?.Payload ?? "";
+            Console.WriteLine($"      task {PayloadOf("date words task")}; plan {PayloadOf("date words plan")}; block {PayloadOf("date words block")}");
+            var ok = task.Ok && plan.Ok && block.Ok && staged.Count == 3
+                     && PayloadOf("date words task").Contains($"\"due\":\"{friday}\"")
+                     && PayloadOf("date words plan").Contains($"\"due\":\"{tomorrow}\"")
+                     && PayloadOf("date words block").Contains($"\"date\":\"{nextWednesday}\"")
+                     && PayloadOf("date words block").Contains("\"start\":\"14:00\",\"end\":\"16:00\"");
+            foreach (var p in staged) rt.Gate.Reject(p.Id);
+            return ok;
+        });
+
+        await Check("tools: a proposal identical to one already waiting is not staged again", async () =>
+        {
+            var first = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "2026-12-30", ["start"] = "09:00", ["end"] = "11:00", ["title"] = "same block" });
+            var again = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "2026-12-30", ["start"] = "上午九点", ["end"] = "上午十一点", ["title"] = "same block", ["place"] = "" });
+            var other = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "2026-12-30", ["start"] = "14:00", ["end"] = "16:00", ["title"] = "same block" });
+            var staged = rt.Gate.Pending().Where(p => p.Title.Contains("same block")).ToList();
+            Console.WriteLine($"      staged {staged.Count}; second call: {again.Content}");
+            var ok = first.Ok && again.Ok && other.Ok && staged.Count == 2
+                     && staged.Any(p => again.Content.Contains(p.Id) && p.Payload.Contains("\"start\":\"09:00\""));
+            foreach (var p in staged) rt.Gate.Reject(p.Id);
+            return ok;
+        });
+
+        await Check("chat: the student's date and time words reach the model already worked out", async () =>
+        {
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "dates-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            var scripted = new ScriptedChatProvider("""{"action":"answer","text":"ok"}""");
+            chatRuntime.AddModel(scripted);
+            await chatRuntime.ChatAsync("帮我加一个任务：周五前复习 SDLC。");
+            await chatRuntime.ChatAsync("再安排下周三下午两点到四点复习组织行为学。");
+            await chatRuntime.ChatAsync("把复习排进计划");
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            var today = DateTime.Today;
+            var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7).ToString("yyyy-MM-dd");
+            var first = scripted.Users.ElementAtOrDefault(0) ?? string.Empty;
+            var second = scripted.Users.ElementAtOrDefault(1) ?? string.Empty;
+            var third = scripted.Users.ElementAtOrDefault(2) ?? string.Empty;
+            return first.Contains("日期换算") && first.Contains(friday) && !first.Contains("时间换算")
+                   && second.Contains("日期换算") && second.Contains("时间换算：下午两点到四点 → 14:00–16:00")
+                   && third == "把复习排进计划";
+        });
+
+        await Check("protocol: a reply that repeats a key is read with its last value, not thrown on", async () =>
+        {
+            var parsed = AgentProtocol.Parse(
+                """{"action":"tool","tool":"schedule.add","args":{"date":"2026-12-27","title":"草稿","start":"09:00","end":"11:00","title":"写草稿"}}""",
+                PlannerKnown, PlannerParams);
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "dupkey-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            var scripted = new ScriptedChatProvider("""{"action":"tool","tool":"task.add","args":{"title":"a","title":"review SDLC"}}""",
+                """{"action":"answer","text":"done"}""");
+            chatRuntime.AddModel(scripted);
+            string answer;
+            try { answer = await chatRuntime.ChatAsync("加个任务"); }
+            catch (Exception ex) { answer = "threw " + ex.GetType().Name; }
+            var staged = chatRuntime.Gate.Pending().Select(p => p.Payload).ToList();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            Console.WriteLine($"      title read: {parsed?.Args.GetValueOrDefault("title")}; chat: {answer}; staged {staged.Count}");
+            return parsed is { Kind: AgentProtocol.Kind.ToolCall } && parsed.Args["title"] == "写草稿"
+                   && answer.Contains("done") && staged.Count == 1 && staged[0].Contains("review SDLC");
+        });
+
+        await Check("chat: the same call made again in one turn is not run again", async () =>
+        {
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "repeat-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            const string call = """{"action":"tool","tool":"plan.add","args":{"title":"写终稿","level":"long"}}""";
+            const string reordered = """{"action":"tool","tool":"plan.add","args":{"level":"long","title":"写终稿"}}""";
+            var scripted = new ScriptedChatProvider(call, reordered, """{"action":"answer","text":"done"}""");
+            chatRuntime.AddModel(scripted);
+            var answer = await chatRuntime.ChatAsync("把写终稿放进长期计划");
+            var staged = chatRuntime.Gate.Pending().Count;
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            var third = scripted.Users.ElementAtOrDefault(2) ?? string.Empty;
+            Console.WriteLine($"      staged {staged}; the model was told: {third.Contains("没有再执行")}");
+            return staged == 1 && third.Contains("没有再执行") && answer.Contains("done");
+        });
+
+        await Check("renderer: a date on the card carries its weekday", () =>
+        {
+            var task = ChangeRenderer.Describe(new Change(BuiltinTools.TargetTasksAdd, """{"title":"复习 SDLC","due":"2026-12-04","level":"short"}"""));
+            var block = ChangeRenderer.Describe(new Change(PlannerTools.TargetScheduleAdd, """{"date":"2026-12-02","start":"09:00","end":"11:00","title":"复习"}"""));
+            var words = ChangeRenderer.Describe(new Change(BuiltinTools.TargetTasksAdd, """{"title":"x","due":"下学期"}"""));
+            Console.WriteLine($"      {task.Line} | {block.Line} | {words.Line}");
+            return Task.FromResult(task.Ok && task.Line.Contains("截止 2026-12-04（周五）")
+                                   && block.Ok && block.Line.Contains("12/02（周三）")
+                                   && words.Ok && words.Line.Contains("截止 下学期"));
+        });
+
         await Check("tools: the prompt's tool list is not written as calls", () =>
         {
             var list = rt.Tools.DescribeForPrompt();
@@ -408,12 +579,22 @@ internal static class Program
                 return r.Ok && tasks.Count == 1;
             });
 
+            await Check("live: '周五前' becomes the coming Friday, not a date copied from the prompt", async () =>
+            {
+                var task = (await live.Tasks.ListAsync()).FirstOrDefault();
+                var today = DateTime.Today;
+                var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7);
+                Console.WriteLine($"  task: '{task?.Title}' due '{task?.Due}' level '{task?.Level}' (the coming Friday is {friday:yyyy-MM-dd})");
+                return task?.Due is { } due && due.StartsWith(friday.ToString("yyyy-MM-dd"));
+            });
+
             await Check("live: a planning request yields a long-horizon item AND a calendar block", async () =>
             {
                 var reply = await live.ChatAsync("把「这学期完成终稿」放进长期计划，再安排 12 月 27 日上午九点到十一点写草稿。");
                 Console.WriteLine("  reply: " + reply.Replace("\n", " ")[..Math.Min(200, reply.Length)]);
                 var pending = live.Gate.Pending();
                 Console.WriteLine("  pending targets: " + string.Join(", ", pending.Select(p => p.Target)));
+                foreach (var p in pending) Console.WriteLine("    card: " + string.Join(" + ", p.Changes.Select(c => ChangeRenderer.Describe(c).Line)));
 
                 foreach (var p in pending.ToList())
                 {
@@ -426,6 +607,38 @@ internal static class Program
                 Console.WriteLine("  levels: " + string.Join(",", items.Select(t => t.Level)));
                 Console.WriteLine("  blocks: " + string.Join(",", blocks.Select(b => $"{b.Date} {b.Start}-{b.End}")));
                 return items.Any(t => t.Level == "long") && blocks.Count > 0;
+            });
+
+            // the request above uses the titles and the date of the prompt's own format examples, so a model
+            // can pass it by copying them; this one is worded differently and needs the date worked out (F2)
+            await Check("live: a planning request worded unlike the prompt's examples yields both parts", async () =>
+            {
+                var today = DateTime.Today;
+                var todayIso = ((int)today.DayOfWeek + 6) % 7 + 1;
+                var nextWednesday = today.AddDays(1 - todayIso + 7 + 2).ToString("yyyy-MM-dd");
+                foreach (var old in live.Gate.Pending().ToList()) live.Gate.Reject(old.Id);
+                var reply = await live.ChatAsync("把「期末前读完第三到五章」放进中期计划，再安排下周三下午两点到四点复习组织行为学。");
+                Console.WriteLine("  reply: " + reply.Replace("\n", " ")[..Math.Min(200, reply.Length)]);
+                var pending = live.Gate.Pending();
+                foreach (var p in pending) Console.WriteLine("    card: " + string.Join(" + ", p.Changes.Select(c => ChangeRenderer.Describe(c).Line)));
+                // each part has to be the part the student asked for: the reading goal as the mid-term item,
+                // the review as the block (a looser first version passed a run that put the reading goal in
+                // the calendar at a made-up time and called the review the mid-term item)
+                static string Field(Proposal p, string name)
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(p.Payload);
+                    return doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? v.GetString() ?? "" : "";
+                }
+
+                var mid = pending.Any(p => p.Target is PlannerTools.TargetPlanAdd or BuiltinTools.TargetTasksAdd
+                                           && Field(p, "level") == "mid" && Field(p, "title").Contains("三到五章"));
+                var block = pending.Any(p => p.Target == PlannerTools.TargetScheduleAdd && Field(p, "date") == nextWednesday
+                                             && Field(p, "start") == "14:00" && Field(p, "end") == "16:00"
+                                             && Field(p, "title").Contains("组织行为学"));
+                Console.WriteLine($"  the reading goal as a mid-term item: {mid}; the review on {nextWednesday} 14:00-16:00: {block}; cards: {pending.Count}");
+                foreach (var p in pending.ToList()) live.Gate.Reject(p.Id);
+                return mid && block;
             });
 
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
@@ -1472,7 +1685,7 @@ internal static class Program
 
         await Check("prompts: every catalogue entry renders with its declared variables", () =>
         {
-            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["system"] = "S", ["user"] = "U" };
+            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["today"] = "TODAY", ["system"] = "S", ["user"] = "U" };
             foreach (var spec in PromptCatalog.All)
             {
                 foreach (var segment in spec.Segments)
@@ -1504,7 +1717,7 @@ internal static class Program
         await Check("prompts: the chat protocol still carries the parser's action contract", () =>
         {
             var text = PromptCatalog.Render(PromptKeys.ChatSystem,
-                new Dictionary<string, string> { ["tools"] = "(tools)" });
+                new Dictionary<string, string> { ["tools"] = "(tools)", ["today"] = "(today)" });
 
             // AgentProtocol parses exactly these two shapes.
             return Task.FromResult(text.Contains("\"action\":\"tool\"")
@@ -2741,7 +2954,6 @@ internal static class Program
         }
     }
 
-    /// <summary>A stand-in for "some other model already answers": the save must still win.</summary>
     /// <summary>Answers with the given replies in turn (the last one repeats) and records each user message.</summary>
     private sealed class ScriptedChatProvider(params string[] replies) : IModelProvider
     {
@@ -2764,6 +2976,7 @@ internal static class Program
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
     }
 
+    /// <summary>A stand-in for "some other model already answers": the save must still win.</summary>
     private sealed class StubReasoningProvider : IModelProvider
     {
         public string Id => "stub:local";

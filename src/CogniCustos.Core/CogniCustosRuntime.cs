@@ -499,7 +499,12 @@ public sealed class CogniCustosRuntime
         var maxSteps = MaxToolSteps;
         var pendingBefore = Gate.Pending().Count;
         var transcript = new StringBuilder();
-        var workingUser = userMessage;
+        // small models get "周五" and "下午两点" wrong (F2): hand them the dates and times worked out in code
+        var hints = new[] { RelativeDates.Hint(userMessage, DateTime.Today), SpokenTimes.Hint(userMessage) }
+            .Where(h => h.Length > 0).ToList();
+        var asked = hints.Count == 0 ? userMessage : userMessage + "\n" + string.Join("\n", hints);
+        var workingUser = asked;
+        var made = new HashSet<string>(StringComparer.Ordinal);
         string? note = null;
         string Noted(string answer) => note is null ? answer : note + "\n\n" + answer;
 
@@ -530,12 +535,28 @@ public sealed class CogniCustosRuntime
             if (call.Kind == AgentProtocol.Kind.Answer)
                 return Noted(call.Text);
 
-            var result = await _registry.InvokeAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
-            Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
+            // Small models repeat a call they already made (F2: qwen2.5:1.5b staged the same two plan items
+            // twice and never reached the calendar block). The same call again in this turn is not run
+            // again, so the student does not get a duplicate card, and the model is told to move on.
+            string outcome;
+            if (made.Add(CallKey(call)))
+            {
+                var result = await _registry.InvokeAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
+                Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
+                outcome = (result.Ok ? "" : PromptLanguage.L("错误：", "Error: ")) + result.Content;
+            }
+            else
+            {
+                Log?.Invoke($"tool {call.ToolName} -> repeated, not run");
+                outcome = PromptLanguage.L(
+                    "这一项上面已经调用过，没有再执行。学生的请求如果还有没做的部分，用对应的工具接着做；都做完了就给出最终回答。",
+                    "This exact call was already made above and was not run again. If part of the student's request is not done yet, use the tool for that part; otherwise give the final answer.");
+            }
+
             // the earlier calls are shown in the form the model has to answer in (it copies what it sees)
             transcript.AppendLine(PromptLanguage.L("调用：", "Call: ") + AgentProtocol.Format(call));
-            transcript.AppendLine(PromptLanguage.L("结果：", "Result: ") + (result.Ok ? "" : PromptLanguage.L("错误：", "Error: ")) + result.Content);
-            workingUser = userMessage + "\n\n--- 你已经调用的工具与结果 ---\n" + transcript + "\n请据此要么继续调用一个工具，要么给出最终回答。";
+            transcript.AppendLine(PromptLanguage.L("结果：", "Result: ") + outcome);
+            workingUser = asked + "\n\n--- 你已经调用的工具与结果 ---\n" + transcript + "\n请据此要么继续调用一个工具，要么给出最终回答。";
         }
 
         // The model kept calling tools. What it proposed is waiting in To confirm, so say that instead of
@@ -547,6 +568,12 @@ public sealed class CogniCustosRuntime
         return Noted(PromptLanguage.L("已达到工具调用上限，还没有得出回答。已调用的工具：\n",
             "The tool-call limit was reached before an answer. Tools called:\n") + transcript);
     }
+
+    /// <summary>The tool and its arguments in a fixed order: two calls with the same key do the same thing.</summary>
+    private static string CallKey(AgentProtocol.Call call) =>
+        call.ToolName.ToLowerInvariant() + "|" + string.Join("|", call.Args
+            .OrderBy(a => a.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(a => a.Key.ToLowerInvariant() + "=" + (a.Value ?? string.Empty).Trim()));
 
     private async Task<string?> TryDirectCommandAsync(string message, CancellationToken ct)
     {
@@ -640,5 +667,14 @@ public sealed class CogniCustosRuntime
         PromptCatalog.Render(PromptKeys.ChatSystem, new Dictionary<string, string>
         {
             ["tools"] = Tools.DescribeForPrompt(),
+            ["today"] = TodayForPrompt(),
         });
+
+    /// <summary>"2026-11-28（周六）" or "2026-11-28 (Saturday)": the date the chat prompt gives the model.</summary>
+    public static string TodayForPrompt(DateTime? day = null)
+    {
+        var d = (day ?? DateTime.Today).Date;
+        var date = d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        return PromptLanguage.L($"{date}（{RelativeDates.WeekdayName(d)}）", $"{date} ({RelativeDates.WeekdayName(d)})");
+    }
 }

@@ -25,6 +25,21 @@ public static class BuiltinTools
     public const string TargetTasksComplete = "tasks.complete";
     public const string TargetKbIndex = "kb.index";
 
+    /// <summary>
+    /// The same proposal (same target, same payload) already waiting in To confirm. Small models repeat
+    /// a call with the arguments written another way ("09:00" and "上午九点"; F2, 2026-11-28), which the
+    /// chat loop's own repeat check cannot see; the payload is the same once the tool has read them.
+    /// </summary>
+    internal static Proposal? WaitingAlready(IApprovalGate gate, string target, string payload) =>
+        gate.Pending().FirstOrDefault(p => p.Changes.Count == 1
+                                           && string.Equals(p.Changes[0].Target, target, StringComparison.OrdinalIgnoreCase)
+                                           && p.Changes[0].Payload == payload);
+
+    internal static ToolResult NotStagedAgain(Proposal existing) =>
+        ToolResult.Ok0(PromptLanguage.L(
+            $"和待确认里的提议 {existing.Id} 完全一样，没有再生成一条。",
+            $"Identical to proposal {existing.Id}, which is already waiting in To confirm; not staged again."));
+
     public static IEnumerable<ITool> Create(
         ISandbox sandbox,
         IApprovalGate gate,
@@ -60,12 +75,14 @@ public static class BuiltinTools
             {
                 args.TryGetValue("title", out var title);
                 args.TryGetValue("due", out var due);
+                due = RelativeDates.Normalize(due, DateTime.Today); // "Friday" / "周五前" becomes the date
                 args.TryGetValue("level", out var rawLevel);
                 if (string.IsNullOrWhiteSpace(title)) return ToolResult.Fail("title is required");
 
                 if (!SqliteTaskStore.TryNormalizeLevel(rawLevel, out var level))
                 return ToolResult.Fail($"unknown level '{rawLevel}' (expected long | mid | short)");
                 var payload = JsonSerializer.Serialize(new { title, due, level });
+                if (WaitingAlready(gate, TargetTasksAdd, payload) is { } same) return NotStagedAgain(same);
                 var p = gate.Propose($"[{level}] Add task: {title}", $"Due: {(string.IsNullOrWhiteSpace(due) ? "(none)" : due)}", TargetTasksAdd, payload);
                 await sandbox.WriteSectionAsync("proposals", $"- [{p.CreatedAt:HH:mm:ss}] {p.Title}  ({p.Id})\n", CancellationToken.None).ConfigureAwait(false);
                 await sandbox.AppendThoughtAsync($"proposed task '{title}' -> {p.Id}", CancellationToken.None).ConfigureAwait(false);
