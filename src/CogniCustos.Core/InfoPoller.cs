@@ -262,11 +262,18 @@ public sealed class WebInfoSource : IInfoSource
             }
 
             items.Add(new FetchedItem("web", page.Host, page.Title, page.Text, page.Url,
-                $"web:{url}|{page.Text.Length}|{page.Text.GetHashCode():X}"));
+                $"web:{url}|{page.Text.Length}|{StableHash(page.Text)}"));
         }
 
         return items;
     }
+
+    /// <summary>
+    /// A short hash of the text that is the same in every run. string.GetHashCode() is not: it is
+    /// randomised per process, so every restart offered the same page again (plan defect 25).
+    /// </summary>
+    private static string StableHash(string text) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
 }
 
 /// <summary>
@@ -453,13 +460,17 @@ public sealed class InfoPoller
 
                 // the pending card leads with the brief: date/time first, then the category
                 var title = _keywords.Brief(item.Title, item.Text, due, time);
+                // a web page is a notice, not mail (plan defect 24)
+                var tag = item.Kind == "web"
+                    ? PromptLanguage.L("重要通知", "Important notice")
+                    : PromptLanguage.L("重要邮件", "Important mail");
                 var description = PromptLanguage.L(
-                                      $"重要邮件 · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n",
-                                      $"Important mail · {InfoKeywords.BucketLabel(_keywords.Bucket(item.Title, item.Text))}\nSource: {item.Source}\n") +
+                                      $"{tag} · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n",
+                                      $"{tag} · {InfoKeywords.BucketLabel(_keywords.Bucket(item.Title, item.Text))}\nSource: {item.Source}\n") +
                                   (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
                                   (item.Text.Length > 240 ? item.Text[..240] + "…" : item.Text);
 
-                var proposal = _gate.ProposeSet(title, description, changes, tag: PromptLanguage.L("重要邮件", "Important mail"));
+                var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
                 proposalIds.Add(proposal.Id);
                 titles.Add(item.Title);
             }

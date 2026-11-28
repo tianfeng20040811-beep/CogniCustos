@@ -978,8 +978,9 @@
 
     <!-- ============================ REMINDERS ============================ -->
     <!-- what is due (plan B5): over every page, the reader and settings included, below the dialogs;
-         each card stays until it is dismissed or opened -->
-    <ItemsControl Name="ReminderStack" Grid.Column="1" Grid.ColumnSpan="2" ZIndex="24" Width="360"
+         each card stays until it is dismissed or opened. Over the page column only, so it never
+         covers the assistant panel and an answer's note (plan defect 31) -->
+    <ItemsControl Name="ReminderStack" Grid.Column="1" ZIndex="24" Width="360"
                   HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,24,0"
                   ItemsSource="{Binding DueReminders}" IsVisible="{Binding HasDueReminders}">
       <ItemsControl.ItemsPanel>

@@ -125,8 +125,26 @@ public sealed class HttpWebFetcher : IWebFetcher
                     PromptLanguage.L("转到 " + target, "Redirects to " + target), target.ToString());
             }
 
+            // a sign-in wall can come with an error status (plan defect 27): 401 and 403 say so,
+            // and other error pages are read to see whether they are a sign-in page
+            if (status is 401 or 403)
+                return new WebPage(finalUrl.ToString(), finalUrl.Host, status, mediaType,
+                    string.Empty, string.Empty, WebVerdict.NeedsLogin,
+                    PromptLanguage.L("服务器拒绝访问（HTTP " + status + "）：这一页可能需要登录，或者没有权限。",
+                        "Access refused (HTTP " + status + "): the page may need a sign-in, or you may not have access."));
+
             if (!response.IsSuccessStatusCode)
             {
+                if (mediaType.Contains("html", StringComparison.OrdinalIgnoreCase))
+                {
+                    var errorText = ReadableText(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                    if (LooksLikeLogin(finalUrl, errorText))
+                        return new WebPage(finalUrl.ToString(), finalUrl.Host, status, mediaType,
+                            string.Empty, string.Empty, WebVerdict.NeedsLogin,
+                            PromptLanguage.L("这一页是登录页（HTTP " + status + "）：需要登录后才能读到正文。",
+                                "This is a sign-in page (HTTP " + status + "): the text can only be read after signing in."));
+                }
+
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     string.Empty, string.Empty, WebVerdict.HttpError,
                     PromptLanguage.L("服务器返回 HTTP " + (int)response.StatusCode + "（" + response.ReasonPhrase + "）",

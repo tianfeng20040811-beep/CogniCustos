@@ -1194,6 +1194,34 @@ internal static class Program
             }
         });
 
+        // plan defect 31 (11-29): a reminder card used to cover the assistant panel, an answer's note included
+        Test("a_reminder_card_does_not_cover_the_assistant_panel", (_, _) =>
+        {
+            var source = new RecordingSource();
+            source.Due.Add(new ReminderNotice("task:9:z", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null));
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                shell.CheckReminders(DateTime.Now);
+                if (!shell.AssistantOpen) shell.ToggleAssistantCommand.Execute(null);
+                Pump();
+                var stack = window.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "ReminderStack");
+                var panel = window.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AssistantPanel");
+                Check(shell.DueReminders.Count == 1 && stack.IsEffectivelyVisible && panel.IsEffectivelyVisible,
+                    "the reminder or the panel is not on screen");
+                var stackRight = stack.TranslatePoint(new Point(stack.Bounds.Width, 0), window)!.Value.X;
+                var panelLeft = panel.TranslatePoint(new Point(0, 0), window)!.Value.X;
+                Check(stackRight <= panelLeft + 0.5, $"the reminder (right edge {stackRight:0}) covers the panel (from {panelLeft:0})");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
         // ---- plan B5: a reminder at its time, shown until dismissed ----
         Test("reminders_due_now_show_once_and_stay_until_dismissed", (_, _) =>
         {

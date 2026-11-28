@@ -1419,6 +1419,75 @@ internal static class Program
             return dueAfterYesterday && !dueAgain;
         });
 
+        // ---------- plan defects 24, 25 and 27 (11-29) ----------
+        const string noticePage = "<html><head><title>SDLC assignment notice</title></head><body><p>Assignment "
+            + "deadline: 2026-12-10 23:59. Submit the SDLC report on the course page before the deadline.</p></body></html>";
+        WebReader StubReader(string body, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK) =>
+            new(new HttpWebFetcher(new StubWebHandler(body, status: status)), () => ["usm.my"]);
+
+        await Check("fetch: a page's dedupe key is the same in every run (a hash of the text, not GetHashCode)", async () =>
+        {
+            var source = new WebInfoSource(["https://ex.usm.my/notice"], StubReader(noticePage));
+            var item = (await source.FetchAsync(CancellationToken.None)).Single();
+            var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(item.Text)))[..16];
+            Console.WriteLine($"      key {item.Key}");
+            return item.Key == $"web:https://ex.usm.my/notice|{item.Text.Length}|{expected}";
+        });
+
+        await Check("fetch: a page is offered as a notice, a message as mail", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "tagrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var inbox = Path.Combine(own, "inbox-files");
+                Directory.CreateDirectory(inbox);
+                File.WriteAllText(Path.Combine(inbox, "exam.txt"), "考试通知\n2026 年 12 月 12 日考试，请带学生证。");
+                var poller = new InfoPoller(runtime.Raw, runtime.Gate, [], Path.Combine(own, "state", "settings.json"));
+                var result = await poller.RunSourcesAsync(
+                    [new WebInfoSource(["https://ex.usm.my/notice"], StubReader(noticePage)), new InboxInfoSource(inbox)],
+                    DateTime.Today);
+                var pendingNow = runtime.Gate.Pending();
+                var page = pendingNow.Single(x => x.Summary.Contains("ex.usm.my", StringComparison.Ordinal));
+                var mail = pendingNow.Single(x => x.Summary.Contains("inbox-files", StringComparison.Ordinal));
+                Console.WriteLine($"      page tag {page.Tag}; mail tag {mail.Tag}; proposals {result.ProposalIds.Count}");
+                return page.Tag == "重要通知" && page.Summary.StartsWith("重要通知", StringComparison.Ordinal)
+                       && mail.Tag == "重要邮件" && mail.Summary.StartsWith("重要邮件", StringComparison.Ordinal);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("web: 401 and 403 read as needing a login, not as an HTTP error", async () =>
+        {
+            var unauthorized = await StubReader("<html><body>Access denied for this area of the site, sorry.</body></html>",
+                System.Net.HttpStatusCode.Unauthorized).ReadAsync("https://portal.usm.my/marks");
+            var forbidden = await StubReader("<html><body>Access denied for this area of the site, sorry.</body></html>",
+                System.Net.HttpStatusCode.Forbidden).ReadAsync("https://portal.usm.my/marks");
+            Console.WriteLine($"      401 -> {unauthorized.Verdict}; 403 -> {forbidden.Verdict}");
+            return unauthorized.Verdict == WebVerdict.NeedsLogin && forbidden.Verdict == WebVerdict.NeedsLogin
+                   && unauthorized.Text.Length == 0 && forbidden.Text.Length == 0;
+        });
+
+        await Check("web: an error page that is a sign-in page reads as needing a login", async () =>
+        {
+            var page = await StubReader("<html><body><h1>Please sign in</h1><p>Username and password are required.</p></body></html>",
+                System.Net.HttpStatusCode.NotFound).ReadAsync("https://elearning.usm.my/course/view.php?id=7");
+            Console.WriteLine($"      404 sign-in page -> {page.Verdict}");
+            return page.Verdict == WebVerdict.NeedsLogin && page.Status == 404 && page.Text.Length == 0;
+        });
+
+        await Check("web: a plain missing page stays an HTTP error", async () =>
+        {
+            var page = await StubReader("<html><body><h1>Not found</h1><p>The page you asked for does not exist on this server.</p></body></html>",
+                System.Net.HttpStatusCode.NotFound).ReadAsync("https://ex.usm.my/gone");
+            return page.Verdict == WebVerdict.HttpError && page.Status == 404;
+        });
+
         // ---------- retrieval configuration: accounts, secrets, pages ----------
 
         await Check("email: an account is saved, its secret kept out of the account list", async () =>
@@ -3379,10 +3448,14 @@ internal static class Program
         private readonly string _body;
         private readonly string _contentType;
 
-        public StubWebHandler(string body, string contentType = "text/html")
+        private readonly System.Net.HttpStatusCode _status;
+
+        public StubWebHandler(string body, string contentType = "text/html",
+            System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK)
         {
             _body = body;
             _contentType = contentType;
+            _status = status;
         }
 
         public List<HttpRequestMessage> Requests { get; } = [];
@@ -3390,7 +3463,7 @@ internal static class Program
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
-            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            var response = new HttpResponseMessage(_status)
             {
                 Content = new StringContent(_body, System.Text.Encoding.UTF8, _contentType),
                 RequestMessage = request
