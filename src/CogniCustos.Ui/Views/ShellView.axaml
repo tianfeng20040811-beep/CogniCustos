@@ -932,7 +932,8 @@
     </Border>
 
     <!-- ============================ SETTINGS PAGE ============================ -->
-    <views:SettingsPage ZIndex="20" Grid.ColumnSpan="3" IsVisible="{Binding SettingsOpen}" />
+    <!-- settings is a page too: it keeps the navigation, whose Settings button is marked while it is open -->
+    <views:SettingsPage ZIndex="20" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="{Binding SettingsOpen}" />
 
     <!-- ============================ POINT-READ READER ============================ -->
     <!-- a full-canvas page like the settings page: the document, the box, the answer -->

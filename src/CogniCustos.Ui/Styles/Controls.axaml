@@ -112,21 +112,27 @@
     <Setter Property="Padding" Value="0" />
   </Style>
 
+  <!-- the section list: marked the way the navigation marks its page -->
   <Style Selector="ListBox.settings ListBoxItem">
-    <Setter Property="Padding" Value="10,6" />
-    <Setter Property="Margin" Value="0,1" />
-    <Setter Property="CornerRadius" Value="7" />
-    <Setter Property="FontSize" Value="15" />
-    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+    <Setter Property="Padding" Value="12,9" />
+    <Setter Property="Margin" Value="0,2" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
+  <Style Selector="ListBox.settings ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+
   <Style Selector="ListBox.settings ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFEFEDF8" />
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
   </Style>
 
   <Style Selector="ListBox.settings ListBoxItem:selected TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <!-- ===== plain text button ===== -->
@@ -219,10 +225,14 @@
     <Setter Property="Background" Value="#FFF0F4F3" />
   </Style>
 
+  <!-- a text-only action (show more, import, only this one): the link colour, 32 high to hit -->
   <Style Selector="Button.chipGhost">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="0" />
+    <Setter Property="Padding" Value="4,0" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 

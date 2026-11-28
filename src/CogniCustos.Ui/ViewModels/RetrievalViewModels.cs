@@ -249,7 +249,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
 
     public string OnlyOneHint => Localizer.Get("Settings.Email.OnlyOneHint");
 
-    /// <summary>"只读 wutianhao@student.usm.my"：one click keeps that mailbox and drops the rest.</summary>
+    /// <summary>"只读 student@student.example.edu"：one click keeps that mailbox and drops the rest.</summary>
     public event Action<string>? OnlyMailboxRequested;
 
     public void BuildMailboxes()

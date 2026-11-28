@@ -436,7 +436,8 @@
   <x:String x:Key="Drawer.FutureArea">An area designed for additional future features</x:String>
 
   <!-- settings page -->
-  <x:String x:Key="Settings.Title">Settings Page</x:String>
+  <x:String x:Key="Settings.Title">Settings</x:String>
+  <x:String x:Key="Settings.Subtitle">Models, mail and web sources, privacy. Changes are kept on this computer.</x:String>
   <x:String x:Key="Settings.Placeholder">Settings content area (not implemented yet)</x:String>
   <x:String x:Key="Section.General">General</x:String>
   <x:String x:Key="Section.Model">Model Configuration</x:String>

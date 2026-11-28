@@ -434,7 +434,8 @@
   <x:String x:Key="Drawer.FutureArea">一块为后续功能预留的区域</x:String>
 
   <!-- 设置页 -->
-  <x:String x:Key="Settings.Title">设置页</x:String>
+  <x:String x:Key="Settings.Title">设置</x:String>
+  <x:String x:Key="Settings.Subtitle">模型、邮件和网页来源、隐私。改动保存在这台电脑上。</x:String>
   <x:String x:Key="Settings.Placeholder">设置内容区（尚未实现）</x:String>
   <x:String x:Key="Section.General">通用</x:String>
   <x:String x:Key="Section.Model">模型配置</x:String>

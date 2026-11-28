@@ -387,10 +387,10 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public IReadOnlyList<MailFolderInfo> MailFolders() =>
     [
-        new("outlook.office365.com", "INBOX", "wutianhao@student.usm.my", "outlook.office365.com", 282.3, true),
-        new("imap.gmail-1.com", "INBOX", "wutianhao373737@gmail.com", "imap.gmail.com", 107.6, true),
-        new("imap.gmail-2.com", "INBOX", "wth373737@gmail.com", "imap.gmail.com", 76.6, false),
-        new("imap.163-1.com", "INBOX", "18916954605@163.com", "imap.163.com", 0.4, true),
+        new("outlook.office365.com", "INBOX", "student@student.example.edu", "outlook.office365.com", 282.3, true),
+        new("imap.gmail-1.com", "INBOX", "study.one@example.com", "imap.gmail.com", 107.6, true),
+        new("imap.gmail-2.com", "INBOX", "study.two@example.com", "imap.gmail.com", 76.6, false),
+        new("imap.163-1.com", "INBOX", "study@example.cn", "imap.163.com", 0.4, true),
     ];
 
     public bool SetMailFolderEnabled(string account, string folder, bool enabled) => true;

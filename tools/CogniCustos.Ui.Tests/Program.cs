@@ -977,6 +977,58 @@ internal static class Program
             Check(vm.Reader.HasExchanges && !empty.IsEffectivelyVisible, "the hint stays next to an answer");
         });
 
+        // ---- restyle step 3: settings is a page beside the navigation, with the page styles ----
+        Test("settings_is_a_page_with_the_page_cards_buttons_and_text_boxes", (vm, w) =>
+        {
+            vm.ToggleSettingsCommand.Execute(null);
+            Pump();
+            var page = w.GetVisualDescendants().OfType<SettingsPage>().First();
+            Check(page.IsEffectivelyVisible && Grid.GetColumn(page) == 1, "the settings page covers the navigation");
+            Check(vm.NavLearning.Concat(vm.NavAi).All(i => !i.IsActive) && vm.IsSettingsActive,
+                "with settings open, only the settings button may be marked");
+            Check(page.GetVisualDescendants().OfType<Border>().First(b => b.Name == "SettingsContent").Classes.Contains("surface"),
+                "the settings content is not the page card");
+            Check(!page.GetVisualDescendants().OfType<LanguagePicker>().Any(), "the settings page repeats the language picker of the navigation");
+
+            var old = new[] { "dialog", "chip", "wideAction", "roundClose" };
+            foreach (var section in vm.Settings.Sections)
+            {
+                vm.Settings.Selected = section;
+                Pump();
+                var buttons = page.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.IsEffectivelyVisible && b.TemplatedParent is null).ToList();
+                var stale = buttons.Where(b => old.Any(b.Classes.Contains) || (b.Classes.Contains("danger") && !b.Classes.Contains("mini")))
+                    .Select(b => b.Name ?? (b.Content as string) ?? string.Join(".", b.Classes)).ToList();
+                Check(stale.Count == 0, $"{section.Key} still has old buttons: {string.Join(" | ", stale)}");
+                var boxes = page.GetVisualDescendants().OfType<TextBox>()
+                    .Where(t => t.IsEffectivelyVisible && t.TemplatedParent is null && !t.Classes.Contains("field"))
+                    .Where(t => t.Background is not ISolidColorBrush { Color.A: 0 }).ToList();
+                Check(boxes.Count == 0, $"{section.Key} has a text box that is not the page text box");
+                var tiny = page.GetVisualDescendants().OfType<TextBlock>()
+                    .Where(t => t.IsEffectivelyVisible && !t.Classes.Contains("glyph") && t.FontSize < 11).ToList();
+                Check(tiny.Count == 0, $"{section.Key} has text under 11: {string.Join(" | ", tiny.Select(t => t.Text))}");
+            }
+        });
+
+        Test("restyled_pages_use_the_colour_tokens_not_old_literals", (_, _) =>
+        {
+            // the colours left on purpose: the dims, the locked / unsaved / overridden badges, the selection box
+            var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "#40000000", "#FF2E6B5A", "#FF8A5A1E", "#FFDDEBE6", "#FFF4E7D6", "#2E4C5FD5", "#CC4C5FD5",
+            };
+            foreach (var file in new[] { "SettingsPage.axaml", "ReaderPage.axaml" })
+            {
+                var text = File.ReadAllText(FindSourceFile("src/CogniCustos.Ui/Views/" + file));
+                var literals = Regex.Matches(text, "\"(#[0-9A-Fa-f]{6,8})\"").Select(m => m.Groups[1].Value)
+                    .Where(c => !allowed.Contains(c)).Distinct().ToList();
+                Check(literals.Count == 0, $"{file} hard-codes colours again: {string.Join(", ", literals)}");
+                var oldTokens = Regex.Matches(text, "StaticResource (Ink|InkSoft|InkFaint|AppBg|Surface)\\}").Select(m => m.Groups[1].Value)
+                    .Distinct().ToList();
+                Check(oldTokens.Count == 0, $"{file} uses the old tokens: {string.Join(", ", oldTokens)}");
+            }
+        });
+
         Test("help_panel_explains_the_app_instead_of_a_placeholder", (vm, w) =>
         {
             vm.ToggleHelpCommand.Execute(null);
@@ -1247,18 +1299,18 @@ internal static class Program
         Test("only_one_mailbox_keeps_it_and_drops_the_rest", (_, _) =>
         {
             var source = new RecordingSource();
-            source.Folders.Add(new("imap.gmail-1.com", "INBOX", "wutianhao373737@gmail.com", "imap.gmail.com", 107.6, true));
+            source.Folders.Add(new("imap.gmail-1.com", "INBOX", "study.one@example.com", "imap.gmail.com", 107.6, true));
 
             var shell = new ShellViewModel(source);
             Pump();
 
             Check(shell.Settings.EmailRetrieval.Mailboxes.Count == 2, "the mailbox groups did not build");
 
-            var target = shell.Settings.EmailRetrieval.Mailboxes.First(m => m.Mailbox == "wutianhao@student.usm.my");
+            var target = shell.Settings.EmailRetrieval.Mailboxes.First(m => m.Mailbox == "student@student.example.edu");
             target.OnlyCommand.Execute(null);
             Pump();
 
-            Check(source.OnlyMailbox == "wutianhao@student.usm.my", $"only-mailbox did not reach the store: '{source.OnlyMailbox}'");
+            Check(source.OnlyMailbox == "student@student.example.edu", $"only-mailbox did not reach the store: '{source.OnlyMailbox}'");
             Check(shell.Settings.EmailRetrieval.Mailboxes.Count(m => m.Enabled) == 1,
                 "more than one mailbox stayed on");
         });
@@ -3228,8 +3280,8 @@ internal sealed class RecordingSource : IShellDataSource
 
     public List<MailFolderInfo> Folders { get; } =
     [
-        new("outlook.office365.com", "INBOX", "wutianhao@student.usm.my", "outlook.office365.com", 282.3, true),
-        new("imap.gmail-1.com", "INBOX", "wutianhao373737@gmail.com", "imap.gmail.com", 107.6, true),
+        new("outlook.office365.com", "INBOX", "student@student.example.edu", "outlook.office365.com", 282.3, true),
+        new("imap.gmail-1.com", "INBOX", "study.one@example.com", "imap.gmail.com", 107.6, true),
     ];
 
     public IReadOnlyList<MailFolderInfo> MailFolders() => Folders;
