@@ -362,7 +362,7 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public Task<string?> AskAsync(string instruction) => Task.FromResult<string?>(null);
 
-    public string LocalModelStatus() => "qwen2.5:7b（内置）";
+    public string LocalModelStatus() => Localizer.Get("Demo.LocalModel");
 
     public string? EnableOllama(string model) => null;
 
@@ -374,14 +374,14 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public string? DeleteBuiltIn(out string message)
     {
-        message = "已删除内置模型（演示）";
+        message = Localizer.Get("Demo.LocalModelDeleted");
         return null;
     }
 
     public string? SwitchToBuiltIn() => null;
 
     public (string Status, bool Available, bool Enabled) ThunderbirdMail() =>
-        ("3 个文件夹 · 最大 943 MB", true, true);
+        (Localizer.Get("Demo.Thunderbird.Status"), true, true);
 
     public bool SetUseThunderbird(bool enabled) => true;
 
@@ -397,7 +397,7 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public bool SetOnlyMailbox(string mailbox) => true;
 
-    public string FetchNow() => "演示：抓到 1 条，生成 1 个待确认提议";
+    public string FetchNow() => Localizer.Get("Demo.FetchMail");
 
     public void RescanMail()
     {
@@ -411,10 +411,10 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public bool RemoveEmailAccount(string address) => true;
 
-    public string ImportEmailAccounts() => "演示：没有找到 Thunderbird 配置";
+    public string ImportEmailAccounts() => Localizer.Get("Demo.Thunderbird.Import");
 
     public (bool Ok, string Message) TestEmailAccount(string address) =>
-        (true, "已连接 outlook.office365.com（演示）");
+        (true, Localizer.Get("Demo.EmailTest"));
 
     public IReadOnlyList<string> WebSources() => ["https://elearning.usm.my/notices"];
 
@@ -452,7 +452,7 @@ public sealed class DemoShellDataSource : IShellDataSource
     public AdvancedSnapshot AdvancedSnapshot() => new(
     [
         new AdvancedItemData("prompt", "Prompt.Chat.Title", "Prompt.Chat.Purpose",
-            "CogniCustosRuntime.ChatAsync（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "CogniCustosRuntime.ChatAsync"),
             [
                 new AdvancedRowData("Prompt.Chat.Persona", "", "你是 CogniCustos 的助手，运行在学生的本地电脑上。…",
                     false, "chat.system", "persona"),
@@ -460,21 +460,21 @@ public sealed class DemoShellDataSource : IShellDataSource
                     "chat.system", "protocol"),
             ]),
         new AdvancedItemData("prompt", "Prompt.LecturePersona.Title", "Prompt.LecturePersona.Purpose",
-            "DocLecture.OutlineAsync / AskAsync（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "DocLecture.OutlineAsync / AskAsync"),
             [
                 new AdvancedRowData("Prompt.LecturePersona.Persona", "", Prompt("lecture.persona/persona"),
                     false, "lecture.persona", "persona", IsOverridden("lecture.persona/persona")),
             ],
             CanTry: true),
         new AdvancedItemData("prompt", "Prompt.Summary.Title", "Prompt.Summary.Purpose",
-            "RawStore.Summarizer（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "RawStore.Summarizer"),
             [
                 new AdvancedRowData("Prompt.Summary.Instruction", "", Prompt("summary.one-line/instruction"),
                     false, "summary.one-line", "instruction", IsOverridden("summary.one-line/instruction")),
             ],
             CanTry: true),
         new AdvancedItemData("parameter", "Advanced.Llama.Title", "Advanced.Llama.Purpose",
-            "LlamaModelProvider（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "LlamaModelProvider"),
             [
                 new AdvancedRowData(null, "contextSize", "2048", false),
                 new AdvancedRowData(null, "maxTokens", "512", false),
@@ -485,11 +485,11 @@ public sealed class DemoShellDataSource : IShellDataSource
     {
         var id = promptKey + "/" + segmentId;
         if (!PromptDefaults.ContainsKey(id))
-            return new PromptEditResult("演示数据里没有这一段。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Missing"), string.Empty, false);
         if (id == "chat.system/protocol")
-            return new PromptEditResult("这一段的格式由代码固定，不能编辑。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Locked"), string.Empty, false);
         if (string.IsNullOrWhiteSpace(text))
-            return new PromptEditResult("内容不能为空；想恢复原文请点「恢复默认」。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Empty"), string.Empty, false);
 
         _promptStore[id] = text.Trim();
         return new PromptEditResult(null, _promptStore[id], IsOverridden(id));
@@ -499,9 +499,9 @@ public sealed class DemoShellDataSource : IShellDataSource
     {
         var id = promptKey + "/" + segmentId;
         if (!PromptDefaults.TryGetValue(id, out var text))
-            return new PromptEditResult("演示数据里没有这一段。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Missing"), string.Empty, false);
         if (id == "chat.system/protocol")
-            return new PromptEditResult("这一段的格式由代码固定，不能编辑。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Locked"), string.Empty, false);
 
         _promptStore[id] = text;
         return new PromptEditResult(null, text, false);
@@ -509,7 +509,7 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public IReadOnlyList<string> WebAllowedDomains() => _demoAllowed;
 
-    public string FetchWebNow() => "演示：读到 2 个网页，生成 1 条待确认";
+    public string FetchWebNow() => Localizer.Get("Demo.FetchWeb");
 
     private static readonly List<string> _demoAllowed = ["www.usm.my"];
 
@@ -525,7 +525,7 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public string? SetWebCookie(string host, string cookieHeader)
     {
-        if (string.IsNullOrWhiteSpace(cookieHeader)) return "Cookie 内容为空。";
+        if (string.IsNullOrWhiteSpace(cookieHeader)) return Localizer.Get("Demo.CookieEmpty");
         _demoCookies.Add(host);
         return null;
     }
@@ -535,15 +535,15 @@ public sealed class DemoShellDataSource : IShellDataSource
     public bool WebCookieSet(string host) => _demoCookies.Contains(host);
 
     public Task<string> ReadWebOnceAsync(string url) =>
-        Task.FromResult("演示：读到 6631 字 · Universiti Sains Malaysia");
+        Task.FromResult(Localizer.Get("Demo.WebRead"));
 
-    public VoiceInfo SpeechStatus() => new(true, "system", "演示：系统语音识别");
+    public VoiceInfo SpeechStatus() => new(true, "system", Localizer.Get("Demo.Speech"));
 
     public Task<VoiceResult> ListenAsync(CancellationToken ct = default) =>
-        Task.FromResult(new VoiceResult(true, "演示的语音输入", "", 12, "system"));
+        Task.FromResult(new VoiceResult(true, Localizer.Get("Demo.VoiceText"), "", 12, "system"));
 
     public string? UseModelSpeech(bool useModel) =>
-        useModel ? "演示没有接语音识别模型。" : null;
+        useModel ? Localizer.Get("Demo.NoAsrModel") : null;
 
     public void LanguageChanged(string culture)
     {
@@ -552,12 +552,12 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public Task<CloudTestResult> TestCloudAsync(string model, string url, string apiKey) =>
         Task.FromResult(string.IsNullOrWhiteSpace(url)
-            ? new CloudTestResult(false, "演示：接口地址为空。", 1)
-            : new CloudTestResult(true, "演示：已连通 " + model, 42));
+            ? new CloudTestResult(false, Localizer.Get("Demo.CloudUrlEmpty"), 1)
+            : new CloudTestResult(true, string.Format(Localizer.Get("Demo.CloudOk"), model), 42));
     public Task<PromptTryResult> TryPromptAsync(string promptKey) =>
         Task.FromResult(new PromptTryResult(true,
-            "演示：这段提示词会作为 system 消息发送。",
-            "（演示回答）这条提示词看起来没问题。",
+            Localizer.Get("Demo.TryPrompt"),
+            Localizer.Get("Demo.TryAnswer"),
             12, string.Empty));
 
     private string Prompt(string id) => _promptStore.TryGetValue(id, out var text) ? text : string.Empty;

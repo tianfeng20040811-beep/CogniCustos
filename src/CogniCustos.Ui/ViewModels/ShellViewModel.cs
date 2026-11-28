@@ -1061,7 +1061,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         _source.SetUseThunderbird(enabled);
         var (status, available, _) = _source.ThunderbirdMail();
         Settings.EmailRetrieval.SetThunderbirdStatus(status, available, enabled);
-        SetToast(enabled ? "已开启：从 Thunderbird 读取邮件" : "已关闭 Thunderbird 读取");
+        SetToast(Localizer.Get(enabled ? "Mail.Toast.On" : "Mail.Toast.Off"));
     }
 
     /// <summary>A switch on one mailbox folder: persist it and keep the list in sync.</summary>
@@ -1069,7 +1069,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     {
         _source.SetMailFolderEnabled(account, folder, enabled);
         RefreshMailFolders();
-        SetToast($"{account} / {folder}：" + (enabled ? "会读取" : "不读取"));
+        SetToast(string.Format(Localizer.Get("Mail.Toast.Folder"), account, folder, Localizer.Get(enabled ? "Mail.Toast.Reads" : "Mail.Toast.Skips")));
     }
 
     /// <summary>A mailbox switch: every folder of that mailbox follows it.</summary>
@@ -1081,14 +1081,14 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         }
 
         RefreshMailFolders();
-        SetToast($"{mailbox}：" + (enabled ? "会读取" : "不读取"));
+        SetToast(string.Format(Localizer.Get("Mail.Toast.Mailbox"), mailbox, Localizer.Get(enabled ? "Mail.Toast.Reads" : "Mail.Toast.Skips")));
     }
 
     private void OnlyMailbox(string mailbox)
     {
         _source.SetOnlyMailbox(mailbox);
         RefreshMailFolders();
-        SetToast($"只读取 {mailbox}");
+        SetToast(string.Format(Localizer.Get("Mail.Toast.Only"), mailbox));
     }
 
     private void RefreshMailFolders()

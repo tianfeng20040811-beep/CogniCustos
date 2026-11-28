@@ -77,6 +77,21 @@ public sealed class InfoKeywords
         return "通知";
     }
 
+    /// <summary>The category as the interface shows it. <see cref="Bucket"/> keeps the Chinese key the rules compare.</summary>
+    public static string BucketLabel(string bucket) => bucket switch
+    {
+        "考试" => PromptLanguage.L("考试", "Exam"),
+        "行政" => PromptLanguage.L("行政", "Admin"),
+        "活动" => PromptLanguage.L("活动", "Event"),
+        "作业" => PromptLanguage.L("作业", "Assignment"),
+        "通知" => PromptLanguage.L("通知", "Notice"),
+        _ => bucket,
+    };
+
+    /// <summary>"Exam: subject" or "考试：subject", in the language current when the proposal is made.</summary>
+    public string Headline(string title, string text) =>
+        BucketLabel(Bucket(title, text)) + PromptLanguage.L("：", ": ") + title.Trim();
+
     /// <summary>The first plausible date in the text, as a date only (no time guessing).</summary>
     public DateTime? FindDate(string text, DateTime today)
     {
@@ -184,7 +199,7 @@ public sealed class InfoKeywords
             parts.Add(time.Value.Start);
         }
 
-        parts.Add(Bucket(title, text) + "：" + title.Trim());
+        parts.Add(Headline(title, text));
         return string.Join(" · ", parts);
     }
 
@@ -300,11 +315,14 @@ public sealed record PollResult(int Fetched, int Important, IReadOnlyList<string
 {
     public string Summary =>
         SourceCount == 0
-            ? "没有可抓取的来源"
+            ? PromptLanguage.L("没有可抓取的来源", "No sources to fetch from")
             : Fetched == 0 && Skipped > 0
-                ? $"没有新内容：{Skipped} 条都读过了"
-                : $"抓到 {Fetched} 条" + (Skipped > 0 ? $"（跳过已读 {Skipped} 条）" : "") +
-                  $"，其中 {Important} 条像重要变化，已生成 {ProposalIds.Count} 个待确认提议";
+                ? PromptLanguage.L($"没有新内容：{Skipped} 条都读过了", $"Nothing new: {Skipped} already read")
+                : PromptLanguage.L(
+                    $"抓到 {Fetched} 条" + (Skipped > 0 ? $"（跳过已读 {Skipped} 条）" : "") +
+                    $"，其中 {Important} 条像重要变化，已生成 {ProposalIds.Count} 个待确认提议",
+                    $"Fetched {Fetched}" + (Skipped > 0 ? $" (skipped {Skipped} already read)" : "") +
+                    $", likely important: {Important}, proposals to confirm: {ProposalIds.Count}");
 }
 
 /// <summary>
@@ -414,7 +432,9 @@ public sealed class InfoPoller
                         title = item.Title.Length > 60 ? item.Title[..60] : item.Title,
                         due = (due ?? today.AddDays(7)).ToString("yyyy-MM-dd"),
                         level = "mid",
-                        note = $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
+                        note = PromptLanguage.L(
+                            $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
+                            $"Fetched from {item.Source}" + (place is null ? "" : $", place: {place}")),
                     })),
                 };
 
@@ -426,18 +446,20 @@ public sealed class InfoPoller
                             date = due.Value.ToString("yyyy-MM-dd"),
                             start = time?.Start ?? "09:00",
                             end = time?.End ?? "10:00",
-                            title = _keywords.Bucket(item.Title, item.Text) + "：" + item.Title,
+                            title = _keywords.Headline(item.Title, item.Text),
                             place,
                         })));
                 }
 
                 // the pending card leads with the brief: date/time first, then the category
                 var title = _keywords.Brief(item.Title, item.Text, due, time);
-                var description = $"重要邮件 · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n" +
-                                  (place is null ? "" : $"地点：{place}\n") + "\n" +
+                var description = PromptLanguage.L(
+                                      $"重要邮件 · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n",
+                                      $"Important mail · {InfoKeywords.BucketLabel(_keywords.Bucket(item.Title, item.Text))}\nSource: {item.Source}\n") +
+                                  (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
                                   (item.Text.Length > 240 ? item.Text[..240] + "…" : item.Text);
 
-                var proposal = _gate.ProposeSet(title, description, changes, tag: "重要邮件");
+                var proposal = _gate.ProposeSet(title, description, changes, tag: PromptLanguage.L("重要邮件", "Important mail"));
                 proposalIds.Add(proposal.Id);
                 titles.Add(item.Title);
             }
@@ -476,19 +498,20 @@ public sealed class WebSourcesService
         url = (url ?? "").Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return (false, "请填写 http(s) 开头的网址。");
+            return (false, PromptLanguage.L("请填写 http(s) 开头的网址。", "Enter an address that starts with http(s)."));
 
         var settings = SettingsStore.Load(_settingsPath);
         var urls = (settings.WebSources ?? []).ToList();
-        if (urls.Contains(url)) return (true, "这个网址已经在列表里了");
+        if (urls.Contains(url)) return (true, PromptLanguage.L("这个网址已经在列表里了", "This address is already in the list"));
 
         urls.Add(url);
         SettingsStore.Save(_settingsPath, settings with { WebSources = urls });
 
         var approved = IsAllowed(url);
         return (true, approved
-            ? $"已添加 {uri.Host}"
-            : $"已添加 {uri.Host}，但还没有允许读取这个域名（点「允许」之后才会抓取）。");
+            ? PromptLanguage.L($"已添加 {uri.Host}", $"Added {uri.Host}")
+            : PromptLanguage.L($"已添加 {uri.Host}，但还没有允许读取这个域名（点「允许」之后才会抓取）。",
+                $"Added {uri.Host}, but this domain is not allowed yet (it is read only after you press \"Allow domain\")."));
     }
 
     public bool Remove(string url)
@@ -504,15 +527,16 @@ public sealed class WebSourcesService
     {
         var domain = (domainOrUrl ?? string.Empty).Trim().TrimStart('.');
         if (domain.Contains("://", StringComparison.Ordinal)) domain = HostOf(domain);
-        if (domain.Length == 0) return (false, "请填写要允许的域名。");
+        if (domain.Length == 0) return (false, PromptLanguage.L("请填写要允许的域名。", "Enter the domain to allow."));
 
         var settings = SettingsStore.Load(_settingsPath);
         var domains = (settings.WebAllowedDomains ?? []).ToList();
-        if (domains.Any(d => WebReader.DomainAllows(d, domain))) return (true, $"{domain} 已经在允许列表里");
+        if (domains.Any(d => WebReader.DomainAllows(d, domain))) return (true, PromptLanguage.L($"{domain} 已经在允许列表里",
+            $"{domain} is already on the allowed list"));
 
         domains.Add(domain.ToLowerInvariant());
         SettingsStore.Save(_settingsPath, settings with { WebAllowedDomains = domains });
-        return (true, $"已允许读取 {domain}");
+        return (true, PromptLanguage.L($"已允许读取 {domain}", $"Reading {domain} is now allowed"));
     }
 
     public (bool Ok, string Message) Revoke(string domain)
@@ -522,7 +546,7 @@ public sealed class WebSourcesService
             .Where(d => !string.Equals(d, domain, StringComparison.OrdinalIgnoreCase))
             .ToList();
         SettingsStore.Save(_settingsPath, settings with { WebAllowedDomains = domains });
-        return (true, $"已撤销 {domain}");
+        return (true, PromptLanguage.L($"已撤销 {domain}", $"Withdrew {domain}"));
     }
 }
 

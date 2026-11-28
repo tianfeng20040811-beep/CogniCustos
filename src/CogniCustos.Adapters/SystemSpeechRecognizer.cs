@@ -17,7 +17,7 @@ namespace CogniCustos.Adapters;
 /// </summary>
 public sealed class SystemSpeechRecognizer : ISpeechRecognizer
 {
-    private string? _detail;
+    private Func<string>? _detail; // built when read, so it follows a language switch
     private bool _probed;
     private bool _available;
 
@@ -38,7 +38,7 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
         get
         {
             Probe();
-            return _detail ?? string.Empty;
+            return _detail?.Invoke() ?? string.Empty;
         }
     }
 
@@ -57,19 +57,22 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
             if (installed.Count == 0)
             {
                 _available = false;
-                _detail = "系统里没有安装语音识别引擎（Windows 语音识别未启用）。";
+                _detail = () => PromptLanguage.L("系统里没有安装语音识别引擎（Windows 语音识别未启用）。",
+                    "No speech recognition engine is installed (Windows speech recognition is not turned on).");
                 return;
             }
 
             using var engine = new SpeechRecognitionEngine();
             engine.SetInputToDefaultAudioDevice();
             _available = true;
-            _detail = $"系统语音识别 · {installed.Count} 个引擎 · 默认麦克风可用";
+            _detail = () => PromptLanguage.L($"系统语音识别 · {installed.Count} 个引擎 · 默认麦克风可用",
+                $"Windows speech · {installed.Count} engine(s) · default microphone ready");
         }
         catch (Exception ex)
         {
             _available = false;
-            _detail = "没有可用的麦克风或语音识别引擎：" + ex.Message + NonAsciiPathHint();
+            _detail = () => PromptLanguage.L("没有可用的麦克风或语音识别引擎：",
+                "No usable microphone or speech recognition engine: ") + ex.Message + NonAsciiPathHint();
         }
     }
 
@@ -81,8 +84,11 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
     {
         var directory = AppContext.BaseDirectory;
         return directory.Any(c => c > 127)
-            ? "\n这个程序所在的路径含非 ASCII 字符（" + directory + "）。Windows 语音识别在这里会被拒绝"
-              + "（0x80070005），把它放到纯英文路径下（例如 C:\\CogniCustos）再试。"
+            ? PromptLanguage.L(
+                "\n这个程序所在的路径含非 ASCII 字符（" + directory + "）。Windows 语音识别在这里会被拒绝"
+                + "（0x80070005），把它放到纯英文路径下（例如 C:\\CogniCustos）再试。",
+                "\nThis program's folder path holds non-ASCII characters (" + directory + "). Windows speech recognition is refused there"
+                + " (0x80070005); move it to a plain English path (for example C:\\CogniCustos) and try again.")
             : string.Empty;
     }
 
@@ -127,10 +133,11 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
                 if (text.Length == 0)
                 {
                     var reason = stoppedByUser
-                        ? "已停止，没有听到内容。"
+                        ? PromptLanguage.L("已停止，没有听到内容。", "Stopped; nothing was heard.")
                         : timedOut
-                            ? $"没有听到内容（已等 {(int)timeout.TotalSeconds} 秒）。"
-                            : "没有听到内容。";
+                            ? PromptLanguage.L($"没有听到内容（已等 {(int)timeout.TotalSeconds} 秒）。",
+                                $"Nothing was heard (waited {(int)timeout.TotalSeconds} s).")
+                            : PromptLanguage.L("没有听到内容。", "Nothing was heard.");
                     return new SpeechResult(false, string.Empty, reason, elapsed, Id);
                 }
 
@@ -139,7 +146,8 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
             catch (Exception ex)
             {
                 return new SpeechResult(false, string.Empty,
-                    "语音识别失败：" + ex.Message + NonAsciiPathHint(), clock.ElapsedMilliseconds, Id);
+                    PromptLanguage.L("语音识别失败：", "Speech recognition failed: ") + ex.Message + NonAsciiPathHint(),
+                    clock.ElapsedMilliseconds, Id);
             }
             finally
             {

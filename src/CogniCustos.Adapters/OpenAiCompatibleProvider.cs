@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CogniCustos.Contracts;
+using CogniCustos.Core;
 
 namespace CogniCustos.Adapters;
 
@@ -96,7 +97,8 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
         using var _ = resp;
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException(
-                $"云端 HTTP {(int)resp.StatusCode}（{Endpoint}）：{(raw.Length > 200 ? raw[..200] : raw)}");
+                PromptLanguage.L($"云端 HTTP {(int)resp.StatusCode}（{Endpoint}）：{(raw.Length > 200 ? raw[..200] : raw)}",
+                    $"Cloud HTTP {(int)resp.StatusCode} ({Endpoint}): {(raw.Length > 200 ? raw[..200] : raw)}"));
 
         using var doc = JsonDocument.Parse(raw);
         if (doc.RootElement.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0)
@@ -106,7 +108,8 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
                 return content.GetString() ?? "";
         }
 
-        throw new InvalidOperationException("云端响应没有 choices[0].message.content");
+        throw new InvalidOperationException(PromptLanguage.L("云端响应没有 choices[0].message.content",
+            "The cloud reply has no choices[0].message.content"));
     }
 
     private async Task<(HttpResponseMessage Response, string Raw)> PostAsync(string path, object body,

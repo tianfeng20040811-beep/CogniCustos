@@ -25,12 +25,15 @@ public static class ChangeRenderer
                 PlannerTools.TargetScheduleAdd => ScheduleAdd(change),
                 BuiltinTools.TargetTasksComplete => TasksComplete(change),
                 BuiltinTools.TargetKbIndex => KbIndex(change),
-                _ => new ChangeNarrative(change.Target, change.Target, $"未知变更类型 {change.Target}", "目标没有对应的渲染规则"),
+                _ => new ChangeNarrative(change.Target, change.Target,
+                    PromptLanguage.L($"未知变更类型 {change.Target}", $"Unknown change type {change.Target}"),
+                    PromptLanguage.L("目标没有对应的渲染规则", "No rendering rule for this target")),
             };
         }
         catch (Exception ex)
         {
-            return new ChangeNarrative(change.Target, change.Target, $"无法解析 {change.Target}", ex.Message);
+            return new ChangeNarrative(change.Target, change.Target,
+                PromptLanguage.L($"无法解析 {change.Target}", $"Cannot parse {change.Target}"), ex.Message);
         }
     }
 
@@ -40,8 +43,10 @@ public static class ChangeRenderer
         var title = Required(doc, "title");
         var due = Optional(doc, "due");
         var level = Optional(doc, "level") ?? "short";
-        var line = $"新增任务「{title}」" + (due is null ? "" : $"，截止 {due}") + $"（{Level(level)}）";
-        return new ChangeNarrative(change.Target, "任务", line, null);
+        var line = PromptLanguage.L(
+            $"新增任务「{title}」" + (due is null ? "" : $"，截止 {due}") + $"（{Level(level)}）",
+            $"New task \"{title}\"" + (due is null ? "" : $", due {due}") + $" ({Level(level)})");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("任务", "Task"), line, null);
     }
 
     private static ChangeNarrative PlanAdd(Change change)
@@ -53,10 +58,14 @@ public static class ChangeRenderer
         var parent = doc.RootElement.TryGetProperty("parentId", out var p) && p.ValueKind == JsonValueKind.Number
             ? p.GetInt32().ToString()
             : null;
-        var line = $"新增计划「{title}」（{Level(level)}）"
-                   + (due is null ? "" : $"，截止 {due}")
-                   + (parent is null ? "" : $"，属于 #{parent}");
-        return new ChangeNarrative(change.Target, "计划", line, null);
+        var line = PromptLanguage.L(
+            $"新增计划「{title}」（{Level(level)}）"
+            + (due is null ? "" : $"，截止 {due}")
+            + (parent is null ? "" : $"，属于 #{parent}"),
+            $"New plan item \"{title}\" ({Level(level)})"
+            + (due is null ? "" : $", due {due}")
+            + (parent is null ? "" : $", part of #{parent}"));
+        return new ChangeNarrative(change.Target, PromptLanguage.L("计划", "Plan"), line, null);
     }
 
     private static ChangeNarrative ScheduleAdd(Change change)
@@ -68,15 +77,18 @@ public static class ChangeRenderer
         var title = Required(doc, "title");
         var place = Optional(doc, "place");
         var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
-        var line = $"日程 {day} {start}–{end}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}");
-        return new ChangeNarrative(change.Target, "日程", line, null);
+        var line = PromptLanguage.L(
+            $"日程 {day} {start}–{end}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
+            $"Calendar entry {day} {start}–{end} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
+        return new ChangeNarrative(change.Target, PromptLanguage.L("日程", "Calendar entry"), line, null);
     }
 
     private static ChangeNarrative TasksComplete(Change change)
     {
         using var doc = JsonDocument.Parse(change.Payload);
         var id = doc.RootElement.GetProperty("id").GetInt32();
-        return new ChangeNarrative(change.Target, "完成", $"完成任务 #{id}", null);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("完成", "Done"),
+            PromptLanguage.L($"完成任务 #{id}", $"Mark task #{id} done"), null);
     }
 
     private static ChangeNarrative KbIndex(Change change)
@@ -84,16 +96,18 @@ public static class ChangeRenderer
         using var doc = JsonDocument.Parse(change.Payload);
         var source = Required(doc, "source");
         var text = Optional(doc, "text") ?? "";
-        return new ChangeNarrative(change.Target, "知识库", $"收录到知识库「{source}」（{text.Length} 字）", null);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
+            PromptLanguage.L($"收录到知识库「{source}」（{text.Length} 字）",
+                $"Add \"{source}\" to the knowledge base ({text.Length} characters)"), null);
     }
 
     private static string Required(JsonDocument doc, string name)
     {
         if (!doc.RootElement.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
-            throw new ArgumentException($"缺少字段 '{name}'");
+            throw new ArgumentException(PromptLanguage.L($"缺少字段 '{name}'", $"Missing field '{name}'"));
 
         var text = value.GetString();
-        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException($"字段 '{name}' 为空");
+        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException(PromptLanguage.L($"字段 '{name}' 为空", $"Field '{name}' is empty"));
         return text;
     }
 
@@ -104,9 +118,9 @@ public static class ChangeRenderer
 
     private static string Level(string level) => level.ToLowerInvariant() switch
     {
-        "long" => "长期",
-        "mid" => "中期",
-        "short" => "短期",
-        _ => $"未知级别 {level}",
+        "long" => PromptLanguage.L("长期", "long-term"),
+        "mid" => PromptLanguage.L("中期", "mid-term"),
+        "short" => PromptLanguage.L("短期", "short-term"),
+        _ => PromptLanguage.L($"未知级别 {level}", $"unknown level {level}"),
     };
 }

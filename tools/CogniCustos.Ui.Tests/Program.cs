@@ -1099,6 +1099,58 @@ internal static class Program
             Check(vm.IsCalendarPage && vm.DueReminders.Count == 1, "opening the block reminder did not lead to the calendar");
         });
 
+        // ---- plan A4: in English, nothing the program writes is Chinese ----
+        Test("english_screens_show_no_chinese_the_program_wrote", (vm, w) =>
+        {
+            // user content is left out: what a text box holds, and the prompt text the advanced panel shows as it is sent
+            var allowed = new HashSet<string>(StringComparer.Ordinal) { Localizer.Get("Lang.Code.Zh"), Localizer.Get("Lang.Chinese") };
+            var steps = new (string State, Action Apply)[]
+            {
+                ("home", () => ShellScenarios.Apply(vm, "home")),
+                ("assistant", () => ShellScenarios.Apply(vm, "assistant")),
+                ("today-list", () => ShellScenarios.Apply(vm, "today-list")),
+                ("language-menu", () => ShellScenarios.Apply(vm, "language-menu")),
+                ("help", () => ShellScenarios.Apply(vm, "help")),
+                ("calendar", () => ShellScenarios.Apply(vm, "calendar")),
+                ("calendar-add", () => { ShellScenarios.Apply(vm, "calendar"); vm.Calendar.OpenForAdd(DateTime.Today); }),
+                ("inbox", () => ShellScenarios.Apply(vm, "inbox")),
+                ("study", () => ShellScenarios.Apply(vm, "study")),
+                ("review-open", () => ShellScenarios.Apply(vm, "review-open")),
+                ("sandbox", () => ShellScenarios.Apply(vm, "sandbox")),
+                ("appearance", () => ShellScenarios.Apply(vm, "appearance")),
+                ("settings-model", () => ShellScenarios.Apply(vm, "settings-model")),
+                ("advanced", () => ShellScenarios.Apply(vm, "advanced")),
+                ("settings-ollama", () => ShellScenarios.Apply(vm, "settings-ollama")),
+                ("settings-email", () => ShellScenarios.Apply(vm, "settings-email")),
+                ("settings-web", () => ShellScenarios.Apply(vm, "settings-web")),
+                ("settings-privacy", () => { ShellScenarios.Apply(vm, "settings"); vm.Settings.Selected = vm.Settings.Sections.First(x => x.Key == "Section.Privacy"); }),
+                ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
+                ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
+                ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
+                ("reader-ask", () => ShellScenarios.Apply(vm, "reader-ask")),
+                ("reminder", () => vm.ShowReminder(new ReminderNotice("block:en", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
+                    DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)))),
+            };
+
+            var leaks = new List<string>();
+            foreach (var (state, apply) in steps)
+            {
+                apply();
+                Pump();
+                var roots = new List<Visual> { w };
+                roots.AddRange(w.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
+                    .Where(p => p.IsOpen && p.Child is not null).Select(p => (Visual)p.Child!));
+                foreach (var text in roots.SelectMany(r => r.GetVisualDescendants()).OfType<TextBlock>()
+                             .Where(t => t.IsEffectivelyVisible && t is not SelectableTextBlock && t.FindAncestorOfType<TextBox>() is null)
+                             .Select(t => t.Text ?? string.Empty).Distinct())
+                {
+                    if (!allowed.Contains(text) && text.Any(c => c >= '\u4e00' && c <= '\u9fff')) leaks.Add($"{state}: {text}");
+                }
+            }
+
+            Check(leaks.Count == 0, "Chinese on the English screens: " + string.Join(" | ", leaks.Distinct().Take(12)));
+        });
+
         Test("help_panel_explains_the_app_instead_of_a_placeholder", (vm, w) =>
         {
             vm.ToggleHelpCommand.Execute(null);

@@ -108,14 +108,14 @@ public sealed class CloudGateway
             if (check.Flagged)
             {
                 refusal += "\n" + string.Join("\n", check.Reasons.Select(r => "  - " + r))
-                         + "\n\n脱敏预览：\n" + check.RedactedPreview;
+                         + PromptLanguage.L("\n\n脱敏预览：\n", "\n\nRedacted preview:\n") + check.RedactedPreview;
             }
 
             return new CloudSendResult(false, "", check, refusal);
         }
         catch (Exception ex)
         {
-            return new CloudSendResult(false, "", check, "云端调用失败：" + ex.Message);
+            return new CloudSendResult(false, "", check, PromptLanguage.L("云端调用失败：", "The cloud call failed: ") + ex.Message);
         }
     }
 }

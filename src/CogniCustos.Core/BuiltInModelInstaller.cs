@@ -45,7 +45,8 @@ public sealed class BuiltInModelInstaller
             using var response = await http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
-                return (false, $"下载失败：HTTP {(int)response.StatusCode}");
+                return (false, PromptLanguage.L($"下载失败：HTTP {(int)response.StatusCode}",
+                    $"Download failed: HTTP {(int)response.StatusCode}"));
 
             var total = response.Content.Headers.ContentLength ?? ExpectedBytes;
             await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
@@ -65,7 +66,8 @@ public sealed class BuiltInModelInstaller
             if (ExpectedBytes > 0 && new FileInfo(temp).Length != ExpectedBytes)
             {
                 File.Delete(temp);
-                return (false, $"校验失败：大小不符（{new FileInfo(temp).Length} B）");
+                return (false, PromptLanguage.L($"校验失败：大小不符（{new FileInfo(temp).Length} B）",
+                    $"Check failed: wrong size ({new FileInfo(temp).Length} B)"));
             }
 
             File.Move(temp, ModelPath, overwrite: true);
@@ -73,12 +75,12 @@ public sealed class BuiltInModelInstaller
                 $$"""{"name":"{{ModelFileName}}","sha256":"{{Sha256Of(ModelPath)}}"}""", ct).ConfigureAwait(false);
 
             var mb = Math.Round(new FileInfo(ModelPath).Length / 1024d / 1024d, 1);
-            return (true, $"已安装内置模型（{mb} MB）");
+            return (true, PromptLanguage.L($"已安装内置模型（{mb} MB）", $"Bundled model installed ({mb} MB)"));
         }
         catch (Exception ex)
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best effort */ }
-            return (false, $"下载失败：{ex.Message}");
+            return (false, PromptLanguage.L($"下载失败：{ex.Message}", $"Download failed: {ex.Message}"));
         }
     }
 

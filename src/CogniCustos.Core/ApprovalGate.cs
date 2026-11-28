@@ -251,7 +251,9 @@ public sealed class ApprovalGate : IApprovalGate
                 return new ProposalPreview(false, narratives, renderedProblem);
 
             if (proposal.Changes.Any(c => !_dbAppliers.ContainsKey(c.Target)))
-                return new ProposalPreview(true, narratives, "文件型目标：无法预演（确认时会直接执行）");
+                return new ProposalPreview(true, narratives, PromptLanguage.L(
+                    "文件型目标：无法预演（确认时会直接执行）",
+                    "File target: no dry run possible (it is carried out directly when you confirm)"));
 
             using var conn = Open();
             using var tx = conn.BeginTransaction();
@@ -261,14 +263,16 @@ public sealed class ApprovalGate : IApprovalGate
                 {
                     var result = _dbAppliers[change.Target](conn, tx, change.Payload);
                     if (!result.Ok)
-                        return new ProposalPreview(false, narratives, $"预演失败：{result.Content}");
+                        return new ProposalPreview(false, narratives,
+                            PromptLanguage.L($"预演失败：{result.Content}", $"Dry run failed: {result.Content}"));
                 }
 
                 return new ProposalPreview(true, narratives, null);
             }
             catch (Exception ex)
             {
-                return new ProposalPreview(false, narratives, $"预演异常：{ex.Message}");
+                return new ProposalPreview(false, narratives,
+                    PromptLanguage.L($"预演异常：{ex.Message}", $"Dry run error: {ex.Message}"));
             }
             finally
             {

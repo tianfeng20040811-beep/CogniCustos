@@ -107,14 +107,15 @@ public sealed class HttpWebFetcher : IWebFetcher
             {
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     string.Empty, string.Empty, WebVerdict.HttpError,
-                    "服务器返回 HTTP " + (int)response.StatusCode + "（" + response.ReasonPhrase + "）");
+                    PromptLanguage.L("服务器返回 HTTP " + (int)response.StatusCode + "（" + response.ReasonPhrase + "）",
+                        "The server returned HTTP " + (int)response.StatusCode + " (" + response.ReasonPhrase + ")"));
             }
 
             if (mediaType.Length > 0 && !mediaType.Contains("html", StringComparison.OrdinalIgnoreCase))
             {
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     string.Empty, string.Empty, WebVerdict.NotHtml,
-                    "这不是 HTML 页面（" + mediaType + "）");
+                    PromptLanguage.L("这不是 HTML 页面（" + mediaType + "）", "This is not an HTML page (" + mediaType + ")"));
             }
 
             var html = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -125,14 +126,16 @@ public sealed class HttpWebFetcher : IWebFetcher
             {
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     title, string.Empty, WebVerdict.NeedsLogin,
-                    "这一页是登录页（" + Host(finalUrl) + "）：需要登录后才能读到正文。");
+                    PromptLanguage.L("这一页是登录页（" + Host(finalUrl) + "）：需要登录后才能读到正文。",
+                        "This is a sign-in page (" + Host(finalUrl) + "): the text can only be read after signing in."));
             }
 
             if (text.Length < 40)
             {
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     title, text, WebVerdict.NoText,
-                    "这一页没有可读正文（可能整页由脚本渲染，或内容为空）。");
+                    PromptLanguage.L("这一页没有可读正文（可能整页由脚本渲染，或内容为空）。",
+                        "This page has no readable text (it may be drawn entirely by scripts, or be empty)."));
             }
 
             return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
@@ -145,7 +148,7 @@ public sealed class HttpWebFetcher : IWebFetcher
         catch (Exception ex)
         {
             return new WebPage(url.ToString(), url.Host, 0, string.Empty, string.Empty, string.Empty,
-                WebVerdict.Failed, "抓取失败：" + ex.Message);
+                WebVerdict.Failed, PromptLanguage.L("抓取失败：", "Fetch failed: ") + ex.Message);
         }
     }
 
@@ -238,14 +241,15 @@ public sealed class WebReader
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             return new WebPage(url ?? string.Empty, string.Empty, 0, string.Empty, string.Empty, string.Empty,
-                WebVerdict.Failed, "不是 http(s) 网址。");
+                WebVerdict.Failed, PromptLanguage.L("不是 http(s) 网址。", "Not an http(s) address."));
         }
 
         if (!IsAllowed(url))
         {
             return new WebPage(url, uri.Host, 0, string.Empty, string.Empty, string.Empty,
                 WebVerdict.NotAllowed,
-                "域名 " + uri.Host + " 还没有被允许读取；在设置里允许之后才会抓取。");
+                PromptLanguage.L("域名 " + uri.Host + " 还没有被允许读取；在设置里允许之后才会抓取。",
+                    "The domain " + uri.Host + " is not allowed yet; it is read only after you allow it in Settings."));
         }
 
         var verdict = await _fetcher.GetAsync(uri, _cookieFor(uri.Host), ct).ConfigureAwait(false);

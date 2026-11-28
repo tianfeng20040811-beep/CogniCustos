@@ -60,7 +60,7 @@ public sealed class CloudModelService
     public string BaseUrl => Settings.CloudBaseUrl ?? string.Empty;
 
     /// <summary>Never returns the key itself.</summary>
-    public string KeyHint => string.IsNullOrWhiteSpace(Settings.CloudApiKey) ? "" : "已填写";
+    public string KeyHint => string.IsNullOrWhiteSpace(Settings.CloudApiKey) ? "" : PromptLanguage.L("已填写", "filled in");
 
     public (bool Ok, string Message) UseCloud(string model, string baseUrl, string apiKey)
     {
@@ -68,17 +68,17 @@ public sealed class CloudModelService
         baseUrl = (baseUrl ?? string.Empty).Trim();
         apiKey = (apiKey ?? string.Empty).Trim();
 
-        if (model.Length == 0) return (false, "请填写模型名称。");
-        if (baseUrl.Length == 0) return (false, "请填写接口地址（OpenAI 格式）。");
+        if (model.Length == 0) return (false, PromptLanguage.L("请填写模型名称。", "Enter the model name."));
+        if (baseUrl.Length == 0) return (false, PromptLanguage.L("请填写接口地址（OpenAI 格式）。", "Enter the URL (OpenAI format)."));
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return (false, "接口地址必须是 http(s) 的绝对地址。");
+            return (false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The URL must be a full http(s) address."));
 
         Settings = Settings with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey };
         SettingsStore.Save(_settingsPath, Settings);
         Register(model, baseUrl, apiKey);
 
-        return (true, $"主推理模型已保存：{model} @ {uri.Host}");
+        return (true, PromptLanguage.L($"主推理模型已保存：{model} @ {uri.Host}", $"Primary model saved: {model} @ {uri.Host}"));
     }
 
     /// <summary>
@@ -97,13 +97,13 @@ public sealed class CloudModelService
         SettingsStore.Save(_settingsPath, Settings);
         Unregister();
 
-        return (true, "已清除主推理模型");
+        return (true, PromptLanguage.L("已清除主推理模型", "Primary model cleared"));
     }
 
     /// <summary>What the settings page shows under the three fields.</summary>
     public string StatusText() => IsConfigured
-        ? $"已保存：{Model} @ {HostOf(BaseUrl)}"
-        : "未配置：当前使用本地模型";
+        ? PromptLanguage.L($"已保存：{Model} @ {HostOf(BaseUrl)}", $"Saved: {Model} @ {HostOf(BaseUrl)}")
+        : PromptLanguage.L("未配置：当前使用本地模型", "Not configured: the local model answers");
 
     private static string HostOf(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;

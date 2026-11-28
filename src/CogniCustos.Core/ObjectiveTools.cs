@@ -31,20 +31,24 @@ public static class ObjectiveTools
 
                 var full = Path.IsPathRooted(raw) ? Path.GetFullPath(raw) : Path.GetFullPath(Path.Combine(readRoot, raw));
                 if (!full.StartsWith(Path.GetFullPath(readRoot), StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult(ToolResult.Fail($"拒绝：路径在应用目录之外（{readRoot}）"));
+                    return Task.FromResult(ToolResult.Fail(PromptLanguage.L($"拒绝：路径在应用目录之外（{readRoot}）",
+                        $"Refused: the path is outside the application folder ({readRoot})")));
                 if (!File.Exists(full)) return Task.FromResult(ToolResult.Fail($"no such file: {full}"));
 
                 var info = new FileInfo(full);
-                if (info.Length > 512 * 1024) return Task.FromResult(ToolResult.Fail($"文件过大（{info.Length} 字节），上限 512 KB"));
+                if (info.Length > 512 * 1024) return Task.FromResult(ToolResult.Fail(PromptLanguage.L($"文件过大（{info.Length} 字节），上限 512 KB",
+                    $"File too large ({info.Length} bytes); the limit is 512 KB")));
 
                 try
                 {
                     var text = File.ReadAllText(full, Encoding.UTF8);
-                    return Task.FromResult(ToolResult.Ok0(text.Length > 20000 ? text[..20000] + "\n…（已截断）" : text, full));
+                    return Task.FromResult(ToolResult.Ok0(text.Length > 20000
+                        ? text[..20000] + PromptLanguage.L("\n…（已截断）", "\n… (truncated)")
+                        : text, full));
                 }
                 catch (Exception ex)
                 {
-                    return Task.FromResult(ToolResult.Fail("读取失败：" + ex.Message));
+                    return Task.FromResult(ToolResult.Fail(PromptLanguage.L("读取失败：", "Read failed: ") + ex.Message));
                 }
             });
 
@@ -71,10 +75,11 @@ public static class ObjectiveTools
                 args.TryGetValue("text", out var text);
                 if (string.IsNullOrWhiteSpace(text)) return ToolResult.Fail("text is required");
                 var r = await checker.CheckAsync(text!, ct).ConfigureAwait(false);
-                if (!r.Flagged) return ToolResult.Ok0("未发现敏感内容（规则层；未启用本地模型复核）");
-                var sb = new StringBuilder("发现可能敏感的内容：\n");
+                if (!r.Flagged) return ToolResult.Ok0(PromptLanguage.L("未发现敏感内容（规则层；未启用本地模型复核）",
+                    "Nothing sensitive found (rules only; no local-model second check)"));
+                var sb = new StringBuilder(PromptLanguage.L("发现可能敏感的内容：\n", "Possibly sensitive content found:\n"));
                 foreach (var reason in r.Reasons) sb.AppendLine("  - " + reason);
-                sb.AppendLine("\n脱敏预览：\n" + r.RedactedPreview);
+                sb.AppendLine(PromptLanguage.L("\n脱敏预览：\n", "\nRedacted preview:\n") + r.RedactedPreview);
                 return ToolResult.Ok0(sb.ToString(), r);
             });
 
@@ -88,7 +93,9 @@ public static class ObjectiveTools
             async (args, ct) =>
             {
                 var cloud = cloudAccessor();
-                if (cloud is null) return ToolResult.Fail("未配置云端模型（设置里填 OpenAI 兼容端点）。这条链路已按接口预留。");
+                if (cloud is null) return ToolResult.Fail(PromptLanguage.L("未配置云端模型（设置里填 OpenAI 兼容端点）。这条链路已按接口预留。",
+                    "No cloud model is configured (enter an OpenAI-compatible endpoint in Settings). "
+                    + "This path is reserved in the interface."));
                 args.TryGetValue("text", out var text);
                 if (string.IsNullOrWhiteSpace(text)) return ToolResult.Fail("text is required");
                 // an "allowFlagged" argument is ignored: only the user's answer in the dialog releases flagged text

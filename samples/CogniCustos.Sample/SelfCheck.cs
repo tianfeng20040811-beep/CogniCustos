@@ -117,7 +117,29 @@ internal static class SelfCheck
                              && reminders.All(r => r.Title != "check: starts later");
             Console.WriteLine($"reminder : due now {reminders.Count} ({string.Join("; ", reminders.Select(r => $"{r.Kind} {r.At:HH:mm} {r.Title}"))}), ok {reminderOk}");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk;
+            // plan A4: a student who uses the app in English from the start sees English. A second data
+            // folder is made after the switch, so its first-run items and every text the program writes
+            // are made in English; text stored earlier keeps the language it was written in. (Thunderbird
+            // is not asked: the check does not touch the mailbox of the computer it runs on.)
+            PromptCatalog.ConfigureLanguage("en-US");
+            var englishSource = new RuntimeShellDataSource(CogniCustosRuntime.Create(Path.Combine(root, "english")));
+            var english = new List<string>();
+            english.AddRange(englishSource.Today().Select(r => r.Text));
+            foreach (var card in new[] { englishSource.CalendarCard(), englishSource.PendingCard(), englishSource.NoteCard() })
+            {
+                english.Add(card.Title);
+                english.Add(card.Empty);
+                english.AddRange(card.Items.SelectMany(i => new[] { i.Title, i.When, i.Tag ?? "", i.Source ?? "", i.Heading ?? "", i.EventTime ?? "" }));
+            }
+            english.Add(englishSource.TestEmailAccount("nobody@example.com").Message);
+            english.Add(englishSource.SetWebCookie("not-allowed.example", "a=b") ?? "");
+            english.Add(englishSource.LocalModelStatus());
+            var chinese = english.Where(t => t.Any(c => c >= '\u4e00' && c <= '\u9fff')).Distinct().ToList();
+            var englishOk = chinese.Count == 0;
+            Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
+            PromptCatalog.ConfigureLanguage("zh-CN");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && englishOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

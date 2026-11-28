@@ -184,7 +184,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
         if (items.Count == 0)
         {
-            items.Add(new ReminderItem("No open plan items yet — confirm something from the incoming card.", false));
+            items.Add(new ReminderItem(PromptLanguage.L("还没有未完成的计划——先在“待确认”里确认一条。", "No open plan items yet — confirm one in To confirm first."), false));
         }
 
         return items;
@@ -206,7 +206,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             .Select(b => new CardItem(b.Title, FormatWhen(b.Date, b.Start, b.End)) { Ref = b.Id.ToString() })
             .ToList();
 
-        return (from.ToString("yy/MM/dd"), "Nothing planned in the next two weeks.", items);
+        return (from.ToString("yy/MM/dd"), PromptLanguage.L("接下来两周没有安排。", "Nothing planned in the next two weeks."), items);
     }
 
     // ---------- calendar window: the user's own entries (written directly, no proposal) ----------
@@ -274,12 +274,12 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                 var status = i switch
                 {
                     0 when preview.Problem is not null && !preview.Ok => "✗ " + preview.Problem,
-                    0 => preview.Problem ?? "✓ 可确认",
+                    0 => preview.Problem ?? PromptLanguage.L("✓ 可确认", "✓ ready to confirm"),
                     _ => null,
                 };
 
                 var head = i == 0
-                    ? (count > 1 ? $"{proposal.Title} · 共 {count} 处写入" : proposal.Title)
+                    ? (count > 1 ? PromptLanguage.L($"{proposal.Title} · 共 {count} 处写入", $"{proposal.Title} · {count} changes") : proposal.Title)
                     : string.Empty;
 
                 items.Add(new CardItem(change.Line, head, change.Label, status,
@@ -297,7 +297,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             }
         }
 
-        return ("Incoming", "Nothing waiting for a decision.", items);
+        return (PromptLanguage.L("待确认", "To confirm"), PromptLanguage.L("没有等你决定的事。", "Nothing waiting for a decision."), items);
     }
 
     /// <summary>
@@ -339,7 +339,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             .Select((text, index) => new CardItem(text) { Ref = index.ToString(CultureInfo.InvariantCulture) })
             .ToList();
 
-        return ("Notes", "The sandbox notes section is empty.", items);
+        return (PromptLanguage.L("笔记", "Notes"), PromptLanguage.L("笔记还是空的。", "The notes are empty."), items);
     }
 
     // ---------- actions ----------
@@ -406,10 +406,10 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var folders = _rt.MailFolders;
         var enabled = SettingsStore.Load(_rt.SettingsPath).UseThunderbird;
-        if (folders.Count == 0) return ("没有找到 Thunderbird 的邮件", false, enabled);
+        if (folders.Count == 0) return (PromptLanguage.L("没有找到 Thunderbird 的邮件", "No Thunderbird mail found"), false, enabled);
 
         var biggest = Math.Round(folders[0].Bytes / 1024d / 1024d, 1);
-        return ($"{folders.Count} 个文件夹 · 最大 {biggest} MB", true, enabled);
+        return (PromptLanguage.L($"{folders.Count} 个文件夹 · 最大 {biggest} MB", $"{folders.Count} folders · largest {biggest} MB"), true, enabled);
     }
 
     public bool SetUseThunderbird(bool enabled)
@@ -442,7 +442,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var result = _rt.RunWebFetchAsync().GetAwaiter().GetResult();
         return result is null
-            ? "没有可读的网页：先在设置里添加网址并允许那个域名。"
+            ? PromptLanguage.L("没有可读的网页：先在设置里添加网址并允许那个域名。", "No page to read: add an address in Settings and allow its domain first.")
             : result.Summary;
     }
 
@@ -464,7 +464,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var account = _rt.EmailAccounts.Accounts.FirstOrDefault(a => a.Address == address);
         return account is null
-            ? (false, "没有这个账号")
+            ? (false, PromptLanguage.L("没有这个账号", "No such account"))
             : _rt.EmailAccounts.TestAsync(account).GetAwaiter().GetResult();
     }
 
@@ -649,48 +649,48 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             "CogniCustos.Adapters.LlamaModelProvider",
             [
                 Row("contextSize", llama?.ContextSize.ToString() ?? "2048",
-                    llama is null ? "工厂默认，本会话未加载" : "当前实例"),
-                Row("maxTokens", CogniCustos.Adapters.LlamaModelProvider.MaxTokens.ToString(), "常量"),
-                Row("backend", llama?.Backend ?? "cpu", llama is null ? "未加载" : "当前实例"),
+                    llama is null ? PromptLanguage.L("工厂默认，本会话未加载", "factory default, not loaded in this run") : PromptLanguage.L("当前实例", "this instance")),
+                Row("maxTokens", CogniCustos.Adapters.LlamaModelProvider.MaxTokens.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("backend", llama?.Backend ?? "cpu", llama is null ? PromptLanguage.L("未加载", "not loaded") : PromptLanguage.L("当前实例", "this instance")),
             ]));
 
         items.Add(new AdvancedItemData("parameter", "Advanced.Ollama.Title", "Advanced.Ollama.Purpose",
             "CogniCustos.Adapters.OllamaModelProvider",
             [
                 Row("model", ollama is null ? _rt.LocalModels.OllamaModel : ollama.Id.Replace("ollama:", ""),
-                    ollama is null ? "设置页默认" : "当前实例"),
-                Row("temperature", (ollama?.Temperature ?? 0.2).ToString("0.0#"), "当前实例"),
-                Row("num_predict", (ollama?.NumPredict ?? 700).ToString(), "当前实例"),
+                    ollama is null ? PromptLanguage.L("设置页默认", "Settings default") : PromptLanguage.L("当前实例", "this instance")),
+                Row("temperature", (ollama?.Temperature ?? 0.2).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
+                Row("num_predict", (ollama?.NumPredict ?? 700).ToString(), PromptLanguage.L("当前实例", "this instance")),
             ]));
 
         items.Add(new AdvancedItemData("parameter", "Advanced.Vision.Title", "Advanced.Vision.Purpose",
             "CogniCustos.Adapters.OllamaVisionModel",
             [
-                Row("model", vision?.Model ?? "qwen3-vl:4b", vision is null ? "默认" : "当前实例"),
-                Row("temperature", (vision?.Temperature ?? 0.1).ToString("0.0#"), "当前实例"),
-                Row("num_predict", (vision?.NumPredict ?? 500).ToString(), "当前实例"),
+                Row("model", vision?.Model ?? "qwen3-vl:4b", vision is null ? PromptLanguage.L("默认", "default") : PromptLanguage.L("当前实例", "this instance")),
+                Row("temperature", (vision?.Temperature ?? 0.1).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
+                Row("num_predict", (vision?.NumPredict ?? 500).ToString(), PromptLanguage.L("当前实例", "this instance")),
             ]));
 
         items.Add(new AdvancedItemData("parameter", "Advanced.Cloud.Title", "Advanced.Cloud.Purpose",
             "CogniCustos.Adapters.OpenAiCompatibleProvider",
             [
-                Row("model", cloud is null ? "未配置" : cloud.Id.Replace("cloud:", ""),
-                    cloud is null ? "设置页未填" : "当前实例"),
-                Row("temperature", (cloud?.Temperature ?? 0.2).ToString("0.0#"), "当前实例"),
-                Row("max_tokens", "未发送", "由服务端决定"),
+                Row("model", cloud is null ? PromptLanguage.L("未配置", "not set up") : cloud.Id.Replace("cloud:", ""),
+                    cloud is null ? PromptLanguage.L("设置页未填", "not filled in Settings") : PromptLanguage.L("当前实例", "this instance")),
+                Row("temperature", (cloud?.Temperature ?? 0.2).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
+                Row("max_tokens", PromptLanguage.L("未发送", "not sent"), PromptLanguage.L("由服务端决定", "decided by the server")),
             ]));
 
         items.Add(new AdvancedItemData("constant", "Advanced.Constants.Title", "Advanced.Constants.Purpose",
             "Judge / DocLecture / RawStore / SensitiveContentChecker / CogniCustosRuntime",
             [
-                Row("Judge.MaxCandidates", ModelJudge.MaxCandidates.ToString(), "常量"),
-                Row("Judge.MaxSummaryChars", ModelJudge.MaxSummaryChars.ToString(), "常量"),
-                Row("DocLecture.OutlineCharsPerPage", DocLecture.OutlineCharsPerPage.ToString(), "常量"),
-                Row("DocLecture.OutlineTotalBudget", DocLecture.OutlineTotalBudget.ToString(), "常量"),
-                Row("DocLecture.AskCharsPerPage", DocLecture.AskCharsPerPage.ToString(), "常量"),
-                Row("RawStore.SummaryChars", SqliteRawStore.SummaryChars.ToString(), "常量"),
-                Row("SensitiveContentChecker.MaxCheckedChars", SensitiveContentChecker.MaxCheckedChars.ToString(), "常量"),
-                Row("CogniCustosRuntime.MaxToolSteps", CogniCustosRuntime.MaxToolSteps.ToString(), "常量"),
+                Row("Judge.MaxCandidates", ModelJudge.MaxCandidates.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("Judge.MaxSummaryChars", ModelJudge.MaxSummaryChars.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("DocLecture.OutlineCharsPerPage", DocLecture.OutlineCharsPerPage.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("DocLecture.OutlineTotalBudget", DocLecture.OutlineTotalBudget.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("DocLecture.AskCharsPerPage", DocLecture.AskCharsPerPage.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("RawStore.SummaryChars", SqliteRawStore.SummaryChars.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("SensitiveContentChecker.MaxCheckedChars", SensitiveContentChecker.MaxCheckedChars.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("CogniCustosRuntime.MaxToolSteps", CogniCustosRuntime.MaxToolSteps.ToString(), PromptLanguage.L("常量", "constant")),
             ]));
 
         return new AdvancedSnapshot(items);
@@ -750,7 +750,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public string? SetWebCookie(string host, string cookieHeader)
     {
         if (!_rt.WebSources.IsAllowed("https://" + host + "/"))
-            return "请先允许这个域名，再设置它的 Cookie。";
+            return PromptLanguage.L("请先允许这个域名，再设置它的 Cookie。", "Allow this domain first, then set its cookie.");
 
         var (ok, message) = _rt.WebCookies.Set(host, cookieHeader);
         return ok ? null : message;
@@ -775,9 +775,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
         return page.Verdict switch
         {
-            WebVerdict.Read => $"读到 {page.Text.Length} 字 · {page.Title}",
+            WebVerdict.Read => PromptLanguage.L($"读到 {page.Text.Length} 字 · {page.Title}", $"{page.Text.Length} characters read · {page.Title}"),
             WebVerdict.NotAllowed => page.Detail,
-            WebVerdict.NeedsLogin => "需要登录：" + page.Detail,
+            WebVerdict.NeedsLogin => PromptLanguage.L("需要登录：", "Needs a login: ") + page.Detail,
             WebVerdict.NotHtml => page.Detail,
             WebVerdict.NoText => page.Detail,
             _ => page.Detail,
@@ -817,11 +817,11 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         url = (url ?? string.Empty).Trim();
         apiKey = (apiKey ?? string.Empty).Trim();
 
-        if (model.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, "请先填写模型名称。", 0);
-        if (url.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, "请先填写接口地址。", 0);
+        if (model.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("请先填写模型名称。", "Fill in the model name first."), 0);
+        if (url.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("请先填写接口地址。", "Fill in the endpoint address first."), 0);
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return new CogniCustos.Ui.ViewModels.CloudTestResult(false, "接口地址必须是 http(s) 的绝对地址。", 0);
+            return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The endpoint address must be an absolute http(s) address."), 0);
 
         if (apiKey.Length == 0) apiKey = _rt.CloudModels.Settings.CloudApiKey ?? string.Empty;
 
@@ -851,13 +851,13 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         var provider = _rt.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
         if (provider is StandbyModelProvider)
             return new PromptTryResult(false, prompt, string.Empty, 0,
-                "当前没有可用的推理模型；先在设置页配置一个模型再试跑。");
+                PromptLanguage.L("当前没有可用的推理模型；先在设置页配置一个模型再试跑。", "No reasoning model is available; set one up in Settings, then try again."));
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var reply = await provider
-                .CompleteAsync(prompt, "试跑：请只回复一句话，说明你已经理解这条提示词。")
+                .CompleteAsync(prompt, PromptLanguage.L("试跑：请只回复一句话，说明你已经理解这条提示词。", "Trial run: reply with one sentence saying that you understood this prompt."))
                 .ConfigureAwait(false);
             return new PromptTryResult(true, prompt, reply.Trim(), clock.ElapsedMilliseconds, string.Empty);
         }

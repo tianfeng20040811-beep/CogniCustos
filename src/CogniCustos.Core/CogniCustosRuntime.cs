@@ -230,7 +230,9 @@ public sealed class CogniCustosRuntime
                 return string.IsNullOrWhiteSpace(summary) ? null : summary;
             };
 
-        return (true, message + (provider is null ? "（未接内置运行时）" : "（已接内置运行时）"));
+        return (true, message + (provider is null
+            ? PromptLanguage.L("（未接内置运行时）", " (bundled runtime not attached)")
+            : PromptLanguage.L("（已接内置运行时）", " (bundled runtime attached)")));
     }
 
     /// <summary>Switch to Ollama and stop using a local model for summaries.</summary>
@@ -456,7 +458,8 @@ public sealed class CogniCustosRuntime
         Raw.SetStatus(artifact.Id, "accepted");
         await Sandbox.AppendThoughtAsync($"accepted raw #{artifact.Id} into the knowledge base", ct).ConfigureAwait(false);
 
-        return ToolResult.Ok0($"raw #{artifact.Id} 已确认为知识库资料（{text.Length} 字）");
+        return ToolResult.Ok0(PromptLanguage.L($"raw #{artifact.Id} 已确认为知识库资料（{text.Length} 字）",
+            $"raw #{artifact.Id} is now confirmed knowledge-base material ({text.Length} characters)"));
     }
 
     private string? MaterialNotice(string question)
@@ -475,8 +478,10 @@ public sealed class CogniCustosRuntime
 
         if (hits.Count == 0) return null;
 
-        var handles = string.Join("；", hits.Select(h => $"#{h.ArtifactId}「{h.Title}」{h.Category}"));
-        return $"（未确认材料，未进入上下文）{handles} —— 要确认后我再用吗？";
+        var handles = string.Join(PromptLanguage.L("；", "; "), hits.Select(h => PromptLanguage.L(
+            $"#{h.ArtifactId}「{h.Title}」{h.Category}", $"#{h.ArtifactId} \"{h.Title}\" ({h.Category})")));
+        return PromptLanguage.L($"（未确认材料，未进入上下文）{handles} —— 要确认后我再用吗？",
+            $"(Unconfirmed material, not in the context) {handles} — should I use it once you confirm it?");
     }
 
     private async Task<string> ChatCoreAsync(string userMessage, CancellationToken ct)
@@ -513,7 +518,7 @@ public sealed class CogniCustosRuntime
             }
             catch (Exception ex)
             {
-                return $"模型调用失败（{provider.Id}）：{ex.Message}";
+                return PromptLanguage.L($"模型调用失败（{provider.Id}）：{ex.Message}", $"The model call failed ({provider.Id}): {ex.Message}");
             }
 
             var call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null);
@@ -610,7 +615,10 @@ public sealed class CogniCustosRuntime
                 return r.Content;
             }
             default:
-                return $"未知命令 {cmd}。可用：/tools /tasks /sandbox /pending /add /search /models /audit /docs /check /cloud /plan /today /week";
+                return PromptLanguage.L(
+                    $"未知命令 {cmd}。可用：/tools /tasks /sandbox /pending /add /search /models /audit /docs /check /cloud /plan /today /week",
+                    $"Unknown command {cmd}. Available: "
+                    + "/tools /tasks /sandbox /pending /add /search /models /audit /docs /check /cloud /plan /today /week");
         }
     }
 

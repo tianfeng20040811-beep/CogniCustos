@@ -98,7 +98,9 @@ public sealed class LocalModelService
     }
 
     /// <summary>What the hardware-acceleration row shows.</summary>
-    public string GpuStatusText() => UseGpu ? "已开启（Vulkan）" : "已关闭（CPU）";
+    public string GpuStatusText() => UseGpu
+        ? PromptLanguage.L("已开启（Vulkan）", "On (Vulkan)")
+        : PromptLanguage.L("已关闭（CPU）", "Off (CPU)");
 
     public AppSettings Settings { get; private set; }
 
@@ -127,7 +129,9 @@ public sealed class LocalModelService
     public (bool Ok, string Message) UseOllama(string model)
     {
         model = (model ?? string.Empty).Trim();
-        if (model.Length == 0) return (false, "请填写 Ollama 里的模型名称（例如 qwen2.5:7b）。");
+        if (model.Length == 0)
+            return (false, PromptLanguage.L("请填写 Ollama 里的模型名称（例如 qwen2.5:7b）。",
+                "Enter the model name as it is in Ollama (for example qwen2.5:7b)."));
 
         var deleted = DeleteBuiltIn(out var deletedMessage);
         if (!deleted) return (false, deletedMessage);
@@ -144,15 +148,16 @@ public sealed class LocalModelService
 
         _router.ReplaceRole(ModelRole.Reasoning, _ollamaFactory(OllamaBaseUrl, model));
 
-        var note = deletedMessage.Length > 0 ? $"；{deletedMessage}" : "";
-        return (true, $"已切换到 Ollama 模型 {model}{note}");
+        var note = deletedMessage.Length > 0 ? PromptLanguage.L($"；{deletedMessage}", $"; {deletedMessage}") : "";
+        return (true, PromptLanguage.L($"已切换到 Ollama 模型 {model}{note}", $"Switched to the Ollama model {model}{note}"));
     }
 
     /// <summary>Go back to the bundled model. Refused when it is not installed (it was removed).</summary>
     public (bool Ok, string Message) UseBuiltIn()
     {
         if (!Installer.IsInstalled)
-            return (false, "内置模型尚未安装；请先在设置页下载，或继续使用 Ollama。");
+            return (false, PromptLanguage.L("内置模型尚未安装；请先在设置页下载，或继续使用 Ollama。",
+                "The bundled model is not installed; download it in Settings first, or keep using Ollama."));
 
         Settings = Settings with { LocalModelSource = "builtin", BuiltInInstalled = true };
         SettingsStore.Save(_settingsPath, Settings);
@@ -161,7 +166,7 @@ public sealed class LocalModelService
         _router.ReplaceRole(ModelRole.Reasoning,
             BuiltInFactory is null ? null : BuiltInFactory(Installer.ModelPath, UseGpu));
 
-        return (true, "已切换回内置本地模型");
+        return (true, PromptLanguage.L("已切换回内置本地模型", "Switched back to the bundled local model"));
     }
 
     /// <summary>Download the bundled model; then switch to it.</summary>
@@ -185,7 +190,7 @@ public sealed class LocalModelService
         {
             Settings = Settings with { BuiltInInstalled = false };
             SettingsStore.Save(_settingsPath, Settings);
-            message = "没有可删除的内置模型";
+            message = PromptLanguage.L("没有可删除的内置模型", "There is no bundled model to delete");
             return true;
         }
 
@@ -206,7 +211,8 @@ public sealed class LocalModelService
 
         Settings = Settings with { BuiltInInstalled = false };
         SettingsStore.Save(_settingsPath, Settings);
-        message = $"已删除内置模型（释放 {Math.Round(bytes / 1024d / 1024d, 1)} MB）";
+        message = PromptLanguage.L($"已删除内置模型（释放 {Math.Round(bytes / 1024d / 1024d, 1)} MB）",
+            $"Deleted the bundled model (freed {Math.Round(bytes / 1024d / 1024d, 1)} MB)");
 
         if (Source == LocalModelSource.BuiltIn)
         {
@@ -220,8 +226,10 @@ public sealed class LocalModelService
     public string StatusText() => Source switch
     {
         LocalModelSource.Ollama => $"Ollama · {OllamaModel}",
-        LocalModelSource.BuiltIn => BuiltInInstalled ? Path.GetFileName(BuiltInPath) : "内置模型未安装",
-        _ => BuiltInInstalled ? BuiltInModelName : "未安装本地模型",
+        LocalModelSource.BuiltIn => BuiltInInstalled
+            ? Path.GetFileName(BuiltInPath)
+            : PromptLanguage.L("内置模型未安装", "Bundled model not installed"),
+        _ => BuiltInInstalled ? BuiltInModelName : PromptLanguage.L("未安装本地模型", "No local model installed"),
     };
 
     private string ReadModelName()

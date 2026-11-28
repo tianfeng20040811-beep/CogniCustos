@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using CogniCustos.Contracts;
+using CogniCustos.Core;
 using LLama;
 using LLama.Common;
 using LLama.Native;
@@ -38,7 +39,9 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
     }
 
     /// <summary>What this instance will actually use, for logs and the settings page.</summary>
-    public string Backend => _preferVulkan && _gpuLayers > 0 ? $"vulkan · {_gpuLayers} 层" : "cpu";
+    public string Backend => _preferVulkan && _gpuLayers > 0
+        ? PromptLanguage.L($"vulkan · {_gpuLayers} 层", $"vulkan · {_gpuLayers} layers")
+        : "cpu";
 
     /// <summary>The context window this instance was built with; the advanced panel shows it.</summary>
     public int ContextSize => _contextSize;
@@ -65,7 +68,7 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
 
     public async Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
     {
-        if (!IsAvailable) return "(内置模型文件不存在)";
+        if (!IsAvailable) return PromptLanguage.L("(内置模型文件不存在)", "(the bundled model file does not exist)");
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -94,7 +97,7 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
                 chain.Append($"{current.GetType().Name}: {current.Message}");
             }
 
-            return $"(内置模型调用失败：{chain})";
+            return PromptLanguage.L($"(内置模型调用失败：{chain})", $"(the bundled model call failed: {chain})");
         }
         finally
         {

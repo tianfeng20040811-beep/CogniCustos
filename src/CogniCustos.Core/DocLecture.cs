@@ -71,7 +71,8 @@ public sealed class DocLecture
         var corpus = BuildCorpus(pageTexts);
         if (corpus.Length == 0)
         {
-            return new LectureOutline("（这份文件没有可读的文字层，可能整份都是图片。）", [], "none");
+            return new LectureOutline(PromptLanguage.L("（这份文件没有可读的文字层，可能整份都是图片。）",
+                "(This file has no readable text layer; it may be all images.)"), [], "none");
         }
 
         var provider = _models.Resolve(ModelRole.Reasoning);
@@ -221,7 +222,7 @@ public sealed class DocLecture
         }
         catch (Exception ex)
         {
-            return "模型调用失败：" + ex.Message;
+            return PromptLanguage.L("模型调用失败：", "The model call failed: ") + ex.Message;
         }
     }
 
@@ -351,7 +352,7 @@ public sealed class DocLecture
 
         var head = pageTexts.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
         var summary = head is null
-            ? "（没有文字层）"
+            ? PromptLanguage.L("（没有文字层）", "(no text layer)")
             : Clip(Collapse(head), 220);
 
         return new LectureOutline(summary, sections, "fallback");
