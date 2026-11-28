@@ -103,7 +103,21 @@ internal static class SelfCheck
                                              && r.Reasons.Contains("student_id: ******32"));
             Console.WriteLine($"privacy  : outbound records {records.Count}, ok {privacyOk}");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk;
+            // reminders (plan B5): a block starting in ten minutes is due, one in three hours is not
+            var clock = DateTime.Now;
+            var soon = clock.AddMinutes(10);
+            var later = clock.AddHours(3);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            runtime.Schedule.AddAsync(soon.ToString("yyyy-MM-dd", inv), soon.ToString("HH:mm", inv), soon.AddMinutes(50).ToString("HH:mm", inv),
+                "check: starts soon", null).GetAwaiter().GetResult();
+            runtime.Schedule.AddAsync(later.ToString("yyyy-MM-dd", inv), later.ToString("HH:mm", inv), later.AddMinutes(50).ToString("HH:mm", inv),
+                "check: starts later", null).GetAwaiter().GetResult();
+            var reminders = source.DueReminders(clock);
+            var reminderOk = reminders.Any(r => r.Kind == "block" && r.Title == "check: starts soon")
+                             && reminders.All(r => r.Title != "check: starts later");
+            Console.WriteLine($"reminder : due now {reminders.Count} ({string.Join("; ", reminders.Select(r => $"{r.Kind} {r.At:HH:mm} {r.Title}"))}), ok {reminderOk}");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

@@ -819,6 +819,7 @@ internal static class Program
                 ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
                 ("reader-ask", () => ShellScenarios.Apply(vm, "reader-ask")),
                 ("reader-review-zh", () => ShellScenarios.Apply(vm, "reader-review-zh")),
+                ("reminder-zh", () => ShellScenarios.Apply(vm, "reminder-zh")),
                 ("privacy-zh", () => ShellScenarios.Apply(vm, "privacy-zh")),
             };
 
@@ -1027,6 +1028,75 @@ internal static class Program
                     .Distinct().ToList();
                 Check(oldTokens.Count == 0, $"{file} uses the old tokens: {string.Join(", ", oldTokens)}");
             }
+        });
+
+        // ---- plan B5: a reminder at its time, shown until dismissed ----
+        Test("reminders_due_now_show_once_and_stay_until_dismissed", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            var now = DateTime.Today.AddHours(14).AddMinutes(50);
+            source.Due.Add(new ReminderNotice("block:1:x", ReminderCard.BlockKind, "Exam (Dewan Kuliah A)",
+                DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)));
+            shell.CheckReminders(now);
+            Check(shell.DueReminders.Count == 1 && shell.HasDueReminders, "a due reminder was not shown");
+            var card = shell.DueReminders[0];
+            Check(card.Heading == Localizer.Get("Reminder.Block")
+                  && card.When == string.Format(Localizer.Get("Reminder.When.Block"), Localizer.Get("Reminder.Today"), "15:00–17:00"),
+                $"the block reminder reads wrong: {card.When}");
+            shell.CheckReminders(now.AddSeconds(30));
+            Check(shell.DueReminders.Count == 1, "the same reminder was shown twice");
+            card.DismissCommand.Execute(null);
+            Check(shell.DueReminders.Count == 0 && !shell.HasDueReminders, "dismissing did not remove the card");
+            shell.CheckReminders(now.AddMinutes(1));
+            Check(shell.DueReminders.Count == 0, "a dismissed reminder came back");
+
+            source.Due.Add(new ReminderNotice("task:2:y", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null));
+            shell.CheckReminders(now.AddMinutes(2));
+            var task = shell.DueReminders.Single();
+            Check(task.When == string.Format(Localizer.Get("Reminder.When.Task"), Localizer.Get("Reminder.Tomorrow")),
+                $"a task due tomorrow reads wrong: {task.When}");
+            shell.Navigate(NavPage.Study);
+            task.OpenCommand.Execute(null);
+            Check(shell.DueReminders.Count == 0 && shell.IsTodayPage, "opening a task reminder must lead to Today");
+
+            for (var i = 0; i < 5; i++)
+                shell.ShowReminder(new ReminderNotice($"task:{10 + i}", ReminderCard.TaskKind, $"t{i}", DateTime.Today.AddDays(1), null));
+            Check(shell.DueReminders.Count == ShellViewModel.RemindersShown && shell.DueReminders[0].Notice.Title == "t4",
+                "the newest reminders must be on top, at most three on screen");
+
+            // something already due when the app starts is shown at once, not after the first tick
+            var early = new RecordingSource();
+            early.Due.Add(new ReminderNotice("block:9:z", ReminderCard.BlockKind, "Lecture", DateTime.Now.AddMinutes(10), null));
+            Check(new ShellViewModel(early).DueReminders.Count == 1, "a reminder due at start-up waits for the timer");
+
+            source.DueFails = true;
+            shell.CheckReminders(now.AddMinutes(3)); // must not throw
+            Check(shell.DueReminders.Count == ShellViewModel.RemindersShown, "a failing source changed what is on screen");
+        });
+
+        Test("reminder_cards_show_over_every_page_and_follow_the_language", (vm, w) =>
+        {
+            ShellScenarios.Apply(vm, "reminder-zh");
+            Pump();
+            var stack = w.GetVisualDescendants().OfType<ItemsControl>().First(i => i.Name == "ReminderStack");
+            var reader = w.GetVisualDescendants().OfType<ReaderPage>().First();
+            var settings = w.GetVisualDescendants().OfType<SettingsPage>().First();
+            Check(stack.IsEffectivelyVisible && stack.ZIndex > reader.ZIndex && stack.ZIndex > settings.ZIndex && stack.ZIndex < 40,
+                "reminders must be above every page, the reader and settings, and below the dialogs");
+            Check(vm.DueReminders.Count == 2 && vm.DueReminders[0].IsBlock, "the test that starts soon must be on top");
+            var texts = stack.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty).ToList();
+            Check(texts.Contains(Localizer.Get("Reminder.Block")) && texts.Contains(vm.DueReminders[0].When)
+                  && texts.Contains(Localizer.Get("Demo.Reminder.Block")), "the reminder is not on screen in words");
+
+            vm.ToggleLanguageCommand.Execute(null);
+            Pump();
+            Check(vm.DueReminders[0].Heading == Localizer.Get("Reminder.Block") && vm.DueReminders[0].When.StartsWith(Localizer.Get("Reminder.Today")),
+                $"the card stayed in the old language: {vm.DueReminders[0].Heading}");
+
+            vm.DueReminders[0].OpenCommand.Execute(null);
+            Pump();
+            Check(vm.IsCalendarPage && vm.DueReminders.Count == 1, "opening the block reminder did not lead to the calendar");
         });
 
         Test("help_panel_explains_the_app_instead_of_a_placeholder", (vm, w) =>
@@ -3196,6 +3266,13 @@ internal static class Program
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
 internal sealed class RecordingSource : IShellDataSource
 {
+    /// <summary>What DueReminders answers, whatever the time; DueFails makes it throw.</summary>
+    public List<ReminderNotice> Due { get; } = [];
+
+    public bool DueFails { get; set; }
+
+    public IReadOnlyList<ReminderNotice> DueReminders(DateTime now) =>
+        DueFails ? throw new InvalidOperationException("the store went away") : Due.ToList();
     public List<CardItem> Confirmed { get; } = [];
     public List<CardItem> Ignored { get; } = [];
     public List<(CardItem Item, string Text)> Edited { get; } = [];

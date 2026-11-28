@@ -176,6 +176,14 @@ public static class ShellScenarios
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.ToggleHelpCommand.Execute(null);
                 break;
+            case "reminder-zh":
+                // what the student sees at 14:50 with a test at 15:00 and a draft due tomorrow
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ShowReminder(new ReminderNotice("task:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Reminder.Task"),
+                    DateTime.Today.AddDays(1), null));
+                vm.ShowReminder(new ReminderNotice("block:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
+                    DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)));
+                break;
             case "sandbox":
                 vm.Navigate(NavPage.Sandbox);
                 break;

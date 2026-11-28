@@ -283,4 +283,10 @@ public interface IShellDataSource
     /// reason the switch was refused (for example "no model installed").
     /// </summary>
     string? UseModelSpeech(bool useModel);
+
+    /// <summary>
+    /// What should remind the student at <paramref name="now"/> (plan B5): asked every half
+    /// minute; the shell shows each one once per run, until it is dismissed.
+    /// </summary>
+    IReadOnlyList<ReminderNotice> DueReminders(DateTime now) => [];
 }

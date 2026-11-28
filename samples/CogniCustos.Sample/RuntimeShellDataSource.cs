@@ -37,6 +37,17 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons))
             .ToList();
 
+    /// <summary>Reminders (plan B5): calendar blocks around now and open tasks, through ReminderRules.</summary>
+    public IReadOnlyList<ReminderNotice> DueReminders(DateTime now)
+    {
+        var blocks = _rt.Schedule.ListRangeAsync(now.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            now.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
+        var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
+        return ReminderRules.Due(tasks, blocks, new DateTimeOffset(now))
+            .Select(r => new ReminderNotice(r.Key, r.Kind, r.Title, r.At.LocalDateTime, r.End?.LocalDateTime))
+            .ToList();
+    }
+
     // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
 
     private SandboxStore? Store => _rt.Sandbox as SandboxStore;

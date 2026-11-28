@@ -16,6 +16,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 {
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private readonly HashSet<string> _remindedKeys = new(StringComparer.Ordinal);
 
     private bool _menuOpen;
     private bool _futureOpen;
@@ -230,6 +232,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             _toastTimer.Stop();
             Toast = string.Empty;
         };
+
+        // plan B5 / proposal T9: what is due is asked every half minute and shown until dismissed
+        _reminderTimer.Tick += (_, _) => CheckReminders(DateTime.Now);
+        _reminderTimer.Start();
+        CheckReminders(DateTime.Now);
 
         RefreshText();
     }
@@ -912,6 +919,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Study.RefreshText();
         Outbound.RefreshText();
         Advanced.RefreshText();
+        foreach (var reminder in DueReminders) reminder.RefreshText();
         foreach (var card in Cards) card.Refresh();
         Today.ResetSeeds(BuildTodaySeeds());
         RebuildLanguageMenu();
@@ -1318,6 +1326,57 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Toast = text;
         _toastTimer.Stop();
         if (HasToast) _toastTimer.Start();
+    }
+
+    // ---------- reminders (plan B5) ----------
+
+    /// <summary>At most this many reminders are on screen; the newest is on top.</summary>
+    public const int RemindersShown = 3;
+
+    /// <summary>The reminders on screen, newest first.</summary>
+    public ObservableCollection<ReminderCard> DueReminders { get; } = [];
+
+    public bool HasDueReminders => DueReminders.Count > 0;
+
+    /// <summary>
+    /// Ask the data source what is due at <paramref name="now"/> and show what this run has not
+    /// shown yet. A reminder must never break the app, so a failing source shows nothing.
+    /// </summary>
+    public void CheckReminders(DateTime now)
+    {
+        IReadOnlyList<ReminderNotice> due;
+        try
+        {
+            due = _source.DueReminders(now);
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (var notice in due) ShowReminder(notice);
+    }
+
+    /// <summary>Show one reminder unless this run showed it already (a dismissed one does not come back).</summary>
+    public void ShowReminder(ReminderNotice notice)
+    {
+        if (!_remindedKeys.Add(notice.Key)) return;
+        DueReminders.Insert(0, new ReminderCard(notice, DismissReminder, OpenReminder));
+        while (DueReminders.Count > RemindersShown) DueReminders.RemoveAt(DueReminders.Count - 1);
+        OnPropertyChanged(nameof(HasDueReminders));
+    }
+
+    private void DismissReminder(ReminderCard card)
+    {
+        DueReminders.Remove(card);
+        OnPropertyChanged(nameof(HasDueReminders));
+    }
+
+    /// <summary>A block leads to the calendar, a task to Today.</summary>
+    private void OpenReminder(ReminderCard card)
+    {
+        DismissReminder(card);
+        Navigate(card.IsBlock ? NavPage.Calendar : NavPage.Today);
     }
 
     /// <summary>The dialog shown before flagged text goes to the cloud.</summary>

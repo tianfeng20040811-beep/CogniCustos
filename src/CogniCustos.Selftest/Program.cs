@@ -2399,6 +2399,45 @@ internal static class Program
             }
         });
 
+        await Check("reminder: a block reminds from 15 minutes before it starts until 5 minutes after", () =>
+        {
+            var local = new DateTime(2026, 11, 30, 13, 50, 0, DateTimeKind.Local);
+            var now = new DateTimeOffset(local);
+            var blocks = new[]
+            {
+                new ScheduleBlock(1, "2026-11-30", "14:00", "16:00", "starts in 10 minutes", null),
+                new ScheduleBlock(2, "2026-11-30", "14:10", "15:00", "starts in 20 minutes", null),
+                new ScheduleBlock(3, "2026-11-30", "13:44", "15:00", "started 6 minutes ago", null),
+                new ScheduleBlock(4, "2026-11-30", "13:46", "15:00", "started 4 minutes ago", null),
+                new ScheduleBlock(5, "2026-11-30", "later", "15:00", "no start time", null),
+                new ScheduleBlock(6, "2026-12-01", "14:00", "16:00", "tomorrow", null),
+            };
+            var due = ReminderRules.Due([], blocks, now);
+            Console.WriteLine($"      due: {string.Join(", ", due.Select(d => $"#{d.Id} {d.At:HH:mm}"))}");
+            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 4, 1 })
+                                   && due[1].End is { Hour: 16 }
+                                   && due.All(d => d.Kind == DueReminder.BlockKind));
+        });
+
+        await Check("reminder: a task reminds within a day of its due time and at most 12 hours late; a moved item gets a new key", () =>
+        {
+            var now = new DateTimeOffset(new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Local));
+            var tasks = new[]
+            {
+                new TaskItem(1, "due tomorrow 10:00", "2026-12-01T10:00", false),
+                new TaskItem(2, "due in two days", "2026-12-02T12:00", false),
+                new TaskItem(3, "done already", "2026-11-30T18:00", true),
+                new TaskItem(4, "13 hours overdue", "2026-11-29T23:00", false),
+                new TaskItem(5, "date only, tomorrow", "2026-12-01", false),
+                new TaskItem(6, "no date", null, false),
+            };
+            var due = ReminderRules.Due(tasks, [], now);
+            var moved = new DueReminder(DueReminder.BlockKind, 7, "t", now, null).Key
+                        != new DueReminder(DueReminder.BlockKind, 7, "t", now.AddHours(1), null).Key;
+            Console.WriteLine($"      due: {string.Join(", ", due.Select(d => $"#{d.Id}"))}");
+            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 5, 1 }) && moved);
+        });
+
         await Check("lecture: a key point is one clean line from the model; without a model there is none", async () =>
         {
             var router = new ModelRouter();

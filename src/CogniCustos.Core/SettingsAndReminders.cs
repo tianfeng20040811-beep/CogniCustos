@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using CogniCustos.Contracts;
 
@@ -76,6 +77,73 @@ public static class SettingsStore
     }
 }
 
+/// <summary>Something that should remind the student now: a calendar block about to start, or a task due soon.</summary>
+/// <param name="Kind"><see cref="BlockKind"/> or <see cref="TaskKind"/>.</param>
+/// <param name="At">When the block starts, or when the task is due (local time).</param>
+/// <param name="End">When the block ends; null for a task or a block without a usable end.</param>
+public sealed record DueReminder(string Kind, int Id, string Title, DateTimeOffset At, DateTimeOffset? End)
+{
+    public const string BlockKind = "block";
+    public const string TaskKind = "task";
+
+    /// <summary>One key per item and time: a block moved to another time reminds again.</summary>
+    public string Key => $"{Kind}:{Id}:{At.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture)}";
+}
+
+/// <summary>
+/// When something reminds the student (plan B5, proposal case T9). Pure: the caller gives the
+/// clock and remembers what it already showed, so the timer below and the demo application
+/// share one rule.
+/// </summary>
+public static class ReminderRules
+{
+    /// <summary>A calendar block reminds from this long before it starts …</summary>
+    public static readonly TimeSpan BlockLead = TimeSpan.FromMinutes(15);
+
+    /// <summary>… until this long after it started; later than that it is no reminder any more.</summary>
+    public static readonly TimeSpan BlockGrace = TimeSpan.FromMinutes(5);
+
+    /// <summary>A task reminds while it is due within this long …</summary>
+    public static readonly TimeSpan TaskLead = TimeSpan.FromHours(24);
+
+    /// <summary>… or at most this long overdue.</summary>
+    public static readonly TimeSpan TaskOverdue = TimeSpan.FromHours(12);
+
+    /// <summary>Everything that should remind at <paramref name="now"/>, soonest first.</summary>
+    public static IReadOnlyList<DueReminder> Due(IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateTimeOffset now)
+    {
+        var due = new List<DueReminder>();
+        foreach (var block in blocks)
+        {
+            if (!TryParseLocal(block.Date, block.Start, out var start)) continue;
+            if (now < start - BlockLead || now > start + BlockGrace) continue;
+            DateTimeOffset? end = TryParseLocal(block.Date, block.End, out var e) && e > start ? e : null;
+            due.Add(new DueReminder(DueReminder.BlockKind, block.Id, block.Title, start, end));
+        }
+
+        foreach (var task in tasks)
+        {
+            if (task.Done || string.IsNullOrWhiteSpace(task.Due)) continue;
+            if (!DateTimeOffset.TryParse(task.Due, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var at)) continue;
+            var delta = at - now;
+            if (delta > TaskLead || delta < -TaskOverdue) continue;
+            due.Add(new DueReminder(DueReminder.TaskKind, task.Id, task.Title, at, null));
+        }
+
+        return due.OrderBy(r => r.At).ToList();
+    }
+
+    private static bool TryParseLocal(string date, string time, out DateTimeOffset at)
+    {
+        at = default;
+        if (!DateTime.TryParseExact(date + " " + time, ["yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm"], CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeLocal, out var local))
+            return false;
+        at = new DateTimeOffset(local);
+        return true;
+    }
+}
+
 /// <summary>
 /// Local reminders. Deliberately tiny: it polls the task store and raises one event
 /// per task per run, so the UI can show it without owning a scheduler.
@@ -101,18 +169,14 @@ public sealed class ReminderService : IDisposable
         try
         {
             var items = await _tasks.ListAsync().ConfigureAwait(false);
-            foreach (var t in items)
+            // the rule the demo application uses too (ReminderRules); this shell shows tasks only
+            foreach (var reminder in ReminderRules.Due(items, [], DateTimeOffset.Now))
             {
-                if (t.Done || string.IsNullOrWhiteSpace(t.Due)) continue;
-                if (!DateTimeOffset.TryParse(t.Due, out var due)) continue;
-                var delta = due - DateTimeOffset.Now;
-                if (delta > TimeSpan.FromHours(24) || delta < TimeSpan.FromHours(-12)) continue;
-
                 lock (_sync)
                 {
-                    if (!_fired.Add(t.Id)) continue;
+                    if (!_fired.Add(reminder.Id)) continue;
                 }
-                ReminderRaised?.Invoke($"提醒：#{t.Id} {t.Title}（{due:MM-dd HH:mm}）");
+                ReminderRaised?.Invoke($"提醒：#{reminder.Id} {reminder.Title}（{reminder.At:MM-dd HH:mm}）");
             }
         }
         catch { /* a reminder must never crash the app */ }
