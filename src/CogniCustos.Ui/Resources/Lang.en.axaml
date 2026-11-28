@@ -44,6 +44,7 @@
   <x:String x:Key="Today.Notes.Empty">No notes yet. Use the plus button to write one.</x:String>
   <x:String x:Key="Assistant.Ask">Ask the assistant, or ask it to plan something</x:String>
   <x:String x:Key="Assistant.AskShort">Ask, or have it plan</x:String>
+  <x:String x:Key="Assistant.InputTip">Enter sends, Shift+Enter starts a new line</x:String>
   <x:String x:Key="Assistant.Open">Open the assistant panel</x:String>
   <x:String x:Key="Assistant.Collapse">Close the assistant panel</x:String>
   <x:String x:Key="Assistant.Suggest1">What is on this week?</x:String>
@@ -228,7 +229,7 @@
   <x:String x:Key="Help.Inbox">To confirm: everything the assistant or the mail and web reads proposed. Confirm or ignore each one.</x:String>
   <x:String x:Key="Help.Sandbox">AI notes: what the AI wrote down for itself and what it did. You can rewrite any of it.</x:String>
   <x:String x:Key="Help.Privacy">Privacy: before anything goes to a cloud model it is checked here first; see Settings → Privacy Settings for the outbound record.</x:String>
-  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+5 switch pages, Enter sends a question, Esc closes the top window.</x:String>
+  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+5 switch pages, Enter sends a question, Shift+Enter starts a new line, Esc closes the top window.</x:String>
   <x:String x:Key="Study.OpenFile">Open a document</x:String>
   <x:String x:Key="Inbox.Title">To confirm</x:String>
   <x:String x:Key="Inbox.Hint">The assistant and the automatic reads can only propose. Nothing reaches your calendar or tasks until you confirm it. Select an item to see the details and decide.</x:String>

@@ -96,6 +96,70 @@ internal static class Program
                 "the calendar card must not receive chat text");
         });
 
+        Test("shift_enter_starts_a_new_line_and_enter_still_sends", (vm, w) =>
+        {
+            var input = InputBox(w);
+            input.Focus();
+            input.Text = "第一行";
+            input.CaretIndex = input.Text.Length;
+            Pump();
+            w.KeyPress(Key.Enter, RawInputModifiers.Shift, PhysicalKey.Enter, null);
+            Pump();
+            Check(vm.Chat.Count == 0, "Shift+Enter sent the question");
+            Check(vm.InputText.StartsWith("第一行", StringComparison.Ordinal) && vm.InputText.Contains('\n'),
+                $"Shift+Enter did not start a new line: '{vm.InputText}'");
+            input.Text += "第二行";
+            input.CaretIndex = input.Text.Length;
+            Pump();
+            w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Pump();
+            Check(vm.Chat.Count == 2 && vm.Chat[0].IsUser, $"Enter did not send, chat lines: {vm.Chat.Count}");
+            var sent = vm.Chat[0].Text;
+            Check(sent.Contains("第一行") && sent.Contains("第二行") && sent.Contains('\n'),
+                $"the question lost its lines: '{sent}'");
+            Check(vm.InputText.Length == 0, "input was not cleared");
+        });
+
+        Test("the_ask_box_grows_to_show_several_lines_then_scrolls", (vm, w) =>
+        {
+            var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
+            var input = InputBox(w);
+            input.Text = "一行";
+            Pump();
+            var oneLine = input.Bounds.Height;
+            var pillOneLine = pill.Bounds.Height;
+            input.Text = string.Join(Environment.NewLine, "第一行", "第二行", "第三行");
+            Pump();
+            var threeLines = input.Bounds.Height;
+            Check(threeLines >= oneLine * 2.5, $"three lines should show as three: {oneLine:0.#} for one, {threeLines:0.#} for three");
+            Check(pill.Bounds.Height > pillOneLine + 20, $"the ask pill did not grow: {pillOneLine:0.#} -> {pill.Bounds.Height:0.#}");
+            var bottom = pill.TranslatePoint(new Point(0, pill.Bounds.Height), w)!.Value.Y;
+            Check(Math.Abs(bottom - (w.Bounds.Height - 20)) < 1, $"the pill should grow upwards from the bottom, ends at {bottom:0.#}");
+            input.Text = string.Join(Environment.NewLine, Enumerable.Range(1, 12).Select(i => $"第{i}行"));
+            Pump();
+            Check(input.Bounds.Height <= 110.5, $"the box should stop growing at 110 and scroll, got {input.Bounds.Height:0.#}");
+            input.Text = string.Empty;
+            Pump();
+            Check(Math.Abs(pill.Bounds.Height - 48) < 0.5, $"an empty box should go back to 48, got {pill.Bounds.Height:0.#} (text box {input.Bounds.Height:0.#})");
+        });
+
+        Test("the_panel_input_takes_new_lines_too", (vm, w) =>
+        {
+            vm.ToggleAssistantCommand.Execute(null);
+            Pump();
+            var panelInput = w.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "PanelInputBox");
+            panelInput.Focus();
+            panelInput.Text = "上一行";
+            panelInput.CaretIndex = panelInput.Text.Length;
+            Pump();
+            w.KeyPress(Key.Enter, RawInputModifiers.Shift, PhysicalKey.Enter, null);
+            Pump();
+            Check(vm.Chat.Count == 0 && vm.InputText.Contains('\n'), "Shift+Enter in the panel did not start a new line");
+            w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Pump();
+            Check(vm.Chat.Count == 2 && vm.Chat[0].Text == "上一行", $"Enter in the panel did not send the trimmed question: '{(vm.Chat.Count > 0 ? vm.Chat[0].Text : "")}'");
+        });
+
         Test("empty_enter_does_nothing", (vm, w) =>
         {
             var before = vm.Today.Items.Count;

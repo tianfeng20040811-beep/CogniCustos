@@ -44,6 +44,7 @@
   <x:String x:Key="Today.Notes.Empty">还没有笔记，点右上角的加号写一条。</x:String>
   <x:String x:Key="Assistant.Ask">问助手，或者让它帮你安排</x:String>
   <x:String x:Key="Assistant.AskShort">问问题，或让它安排</x:String>
+  <x:String x:Key="Assistant.InputTip">Enter 发送，Shift+Enter 换行</x:String>
   <x:String x:Key="Assistant.Open">打开助手面板</x:String>
   <x:String x:Key="Assistant.Collapse">收起助手面板</x:String>
   <x:String x:Key="Assistant.Suggest1">这周有什么安排？</x:String>
@@ -228,7 +229,7 @@
   <x:String x:Key="Help.Inbox">待确认：助手、邮件和网页读取提出的所有改动，逐条确认或无视。</x:String>
   <x:String x:Key="Help.Sandbox">AI 笔记：AI 给自己写下的内容和它做过的事，你可以直接改。</x:String>
   <x:String x:Key="Help.Privacy">隐私：任何内容发往云端模型之前都会先在本机检查；出站记录在“设置 → 隐私设置”里。</x:String>
-  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+5 切换页面，Enter 发送问题，Esc 关闭最上层的窗口。</x:String>
+  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+5 切换页面，Enter 发送问题，Shift+Enter 换行，Esc 关闭最上层的窗口。</x:String>
   <x:String x:Key="Study.OpenFile">打开讲义</x:String>
   <x:String x:Key="Inbox.Title">待确认</x:String>
   <x:String x:Key="Inbox.Hint">AI 和自动读取只能提议，你确认之后才会写进日历和任务。点一条查看详情并决定。</x:String>

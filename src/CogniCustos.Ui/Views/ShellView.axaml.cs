@@ -15,9 +15,22 @@ public sealed partial class ShellView : UserControl
     {
         AvaloniaXamlLoader.Load(this);
 
+        // Enter sends and Shift+Enter starts a new line (A3). The boxes accept returns, so on Enter the
+        // text box itself would insert a line break; this handler runs first (tunnel) and sends instead.
+        foreach (var name in new[] { "InputBox", "PanelInputBox" })
+            this.FindControl<TextBox>(name)?.AddHandler(KeyDownEvent, OnAskKeyDown, RoutingStrategies.Tunnel);
+
         // The VS Code XAML previewer instantiates the view without a host window,
         // so give the designer a view-model to bind against.
         if (Design.IsDesignMode) DataContext = new ShellViewModel();
+    }
+
+    private void OnAskKeyDown(object? sender, KeyEventArgs e)
+    {
+        // an input method still composing reports ImeProcessed, not Enter, so its Enter is left alone
+        if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+        e.Handled = true;
+        if (_vm?.SubmitInputCommand is { } submit && submit.CanExecute(null)) submit.Execute(null);
     }
 
     protected override void OnDataContextChanged(EventArgs e)

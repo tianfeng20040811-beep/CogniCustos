@@ -163,6 +163,12 @@ public static class ShellScenarios
                 }
 
                 break;
+            case "ask-multiline-zh":
+                // A3: three lines in the ask box, the second and third started with Shift+Enter
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.InputText = "帮我安排下周的复习：" + Environment.NewLine + "周三下午两点到四点复习组织行为学"
+                               + Environment.NewLine + "周五前读完第三到五章";
+                break;
             case "chat":
                 vm.InputText = "帮我把 SDLC 复习排进下周";
                 vm.SubmitInputCommand.Execute(null);
