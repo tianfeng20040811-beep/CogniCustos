@@ -148,6 +148,54 @@ public sealed class SqliteTaskStore : ITaskStore
         return Task.FromResult(Complete(conn, null, id));
     }
 
+    public Task<bool> UpdateAsync(int id, string title, string? due, string level, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE tasks SET title = $t, due = $d, level = $l WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$t", title);
+        cmd.Parameters.AddWithValue("$d", (object?)due ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$l", NormalizeLevel(level));
+        cmd.Parameters.AddWithValue("$id", id);
+        return Task.FromResult(cmd.ExecuteNonQuery() > 0);
+    }
+
+    public Task<bool> SetDoneAsync(int id, bool done, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE tasks SET done = $done WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$done", done ? 1 : 0);
+        cmd.Parameters.AddWithValue("$id", id);
+        return Task.FromResult(cmd.ExecuteNonQuery() > 0);
+    }
+
+    public Task<bool> DeleteAsync(int id, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        foreach (var sql in new[]
+                 {
+                     "UPDATE tasks SET parent_id = NULL WHERE parent_id = $id;",
+                     "UPDATE schedule_blocks SET task_id = NULL WHERE task_id = $id;",
+                 })
+        {
+            using var unlink = conn.CreateCommand();
+            unlink.Transaction = tx;
+            unlink.CommandText = sql;
+            unlink.Parameters.AddWithValue("$id", id);
+            unlink.ExecuteNonQuery();
+        }
+
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "DELETE FROM tasks WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        var removed = cmd.ExecuteNonQuery() > 0;
+        tx.Commit();
+        return Task.FromResult(removed);
+    }
+
     internal bool Complete(SqliteConnection conn, System.Data.Common.DbTransaction? tx, int id)
     {
         using var cmd = conn.CreateCommand();

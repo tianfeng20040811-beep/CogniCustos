@@ -422,6 +422,46 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public bool RemoveWebSource(string url) => true;
 
+    private List<TaskEntry>? _tasks;
+    private int _nextTask = 100;
+
+    private List<TaskEntry> DemoTasks => _tasks ??=
+    [
+        new("t1", "Demo.Task.1", DateTime.Today.AddDays(-1), false, "short"),
+        new("t2", "Demo.Task.2", DateTime.Today, false, "short"),
+        new("t3", "Demo.Task.3", DateTime.Today.AddDays(3), false, "mid"),
+        new("t4", "Demo.Task.4", DateTime.Today.AddDays(20), false, "long"),
+        new("t5", "Demo.Task.5", null, false, "short"),
+        new("t6", "Demo.Task.6", DateTime.Today.AddDays(-3), true, "short"),
+    ];
+
+    /// <summary>Sample titles are kept as resource keys so they follow the language; typed titles stay as typed.</summary>
+    public IReadOnlyList<TaskEntry> Tasks() => DemoTasks
+        .Select(t => t.Title.StartsWith("Demo.Task.", StringComparison.Ordinal) ? t with { Title = Localizer.Get(t.Title) } : t)
+        .ToList();
+
+    public string? AddTask(string title, DateTime? due)
+    {
+        DemoTasks.Add(new($"t{_nextTask++}", title, due, false, "short"));
+        return null;
+    }
+
+    public string? UpdateTask(string id, string title, DateTime? due, string level) =>
+        ChangeTask(id, t => t with { Title = title, Due = due, Level = level });
+
+    public string? SetTaskDone(string id, bool done) => ChangeTask(id, t => t with { Done = done });
+
+    public string? DeleteTask(string id) =>
+        DemoTasks.RemoveAll(t => t.Id == id) > 0 ? null : Localizer.Get("Tasks.Error.Gone");
+
+    private string? ChangeTask(string id, Func<TaskEntry, TaskEntry> change)
+    {
+        var at = DemoTasks.FindIndex(t => t.Id == id);
+        if (at < 0) return Localizer.Get("Tasks.Error.Gone");
+        DemoTasks[at] = change(DemoTasks[at]);
+        return null;
+    }
+
     private bool _cloudRemoved;
 
     public (string Model, string Url, bool Configured) CloudSettings() =>

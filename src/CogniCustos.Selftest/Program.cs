@@ -1488,6 +1488,32 @@ internal static class Program
             return page.Verdict == WebVerdict.HttpError && page.Status == 404;
         });
 
+        await Check("tasks: the student can change, finish, reopen and delete their own tasks", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "taskrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var parent = await runtime.Tasks.AddPlannedAsync("Term goal", "2026-12-27", "long", null);
+                var child = await runtime.Tasks.AddPlannedAsync("Week step", null, "short", parent);
+                var changed = await runtime.Tasks.UpdateAsync(child, "Week step, renamed", "2026-12-01", "mid");
+                var done = await runtime.Tasks.SetDoneAsync(child, true);
+                var afterDone = (await runtime.Tasks.ListAsync()).Single(t => t.Id == child);
+                await runtime.Tasks.SetDoneAsync(child, false);
+                var reopened = !(await runtime.Tasks.ListAsync()).Single(t => t.Id == child).Done;
+                var deleted = await runtime.Tasks.DeleteAsync(parent);
+                var left = await runtime.Tasks.ListAsync();
+                var gone = await runtime.Tasks.DeleteAsync(parent);
+                return changed && done && afterDone is { Done: true, Title: "Week step, renamed", Due: "2026-12-01", Level: "mid" }
+                       && reopened && deleted && !gone && left.Any(t => t.Id == child && t.ParentId is null) && left.All(t => t.Id != parent);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
         // ---------- retrieval configuration: accounts, secrets, pages ----------
 
         await Check("email: an account is saved, its secret kept out of the account list", async () =>

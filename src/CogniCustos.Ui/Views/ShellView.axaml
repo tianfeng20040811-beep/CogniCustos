@@ -15,9 +15,10 @@
   <UserControl.KeyBindings>
     <KeyBinding Gesture="Ctrl+D1" Command="{Binding NavigateCommand}" CommandParameter="Today" />
     <KeyBinding Gesture="Ctrl+D2" Command="{Binding NavigateCommand}" CommandParameter="Calendar" />
-    <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateCommand}" CommandParameter="Study" />
-    <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateCommand}" CommandParameter="Inbox" />
-    <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
+    <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateCommand}" CommandParameter="Tasks" />
+    <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateCommand}" CommandParameter="Study" />
+    <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateCommand}" CommandParameter="Inbox" />
+    <KeyBinding Gesture="Ctrl+D6" Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
   </UserControl.KeyBindings>
 
   <UserControl.Resources>
@@ -291,6 +292,9 @@
 
       <!-- page: calendar (month and selected day) -->
       <views:CalendarPage IsVisible="{Binding IsCalendarPage}" Margin="40,28,40,84" />
+
+      <!-- page: tasks and deadlines (proposal UC06) -->
+      <views:TasksPage IsVisible="{Binding IsTasksPage}" Margin="40,28,40,84" />
 
       <!-- page: study — the documents being read, where the user left off, and which pages
            raised the most questions ("weak points", counted by questions asked) -->

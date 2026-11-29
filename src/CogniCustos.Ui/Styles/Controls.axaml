@@ -753,6 +753,25 @@
     <Setter Property="BorderThickness" Value="1" />
   </Style>
 
+  <!-- date pickers look like the other fields, and show the same unambiguous date in both languages -->
+  <Style Selector="CalendarDatePicker">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="SelectedDateFormat" Value="Custom" />
+    <Setter Property="CustomDateFormatString" Value="yyyy-MM-dd" />
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ Border#Background">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox">
+    <Setter Property="Padding" Value="12,0,0,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
   <!-- the label on an inbox item ("important mail"): red, because it asks for attention -->
   <Style Selector="Border.tagChip">
     <Setter Property="Background" Value="{DynamicResource AlertSoft}" />

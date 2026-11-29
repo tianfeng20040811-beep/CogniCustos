@@ -402,6 +402,53 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    // ---------- tasks (proposal UC06): the student writes them directly ----------
+
+    private const int MaxTaskTitle = 200;
+
+    public IReadOnlyList<TaskEntry> Tasks() =>
+        _rt.Tasks.ListAsync().GetAwaiter().GetResult()
+            .Select(t => new TaskEntry(t.Id.ToString(CultureInfo.InvariantCulture), t.Title, ParseDue(t.Due), t.Done, t.Level))
+            .ToList();
+
+    public string? AddTask(string title, DateTime? due) => TaskTitleProblem(title) ?? Try(() =>
+    {
+        _rt.Tasks.AddPlannedAsync(title.Trim(), DueText(due), "short", null).GetAwaiter().GetResult();
+        return true;
+    });
+
+    public string? UpdateTask(string id, string title, DateTime? due, string level) =>
+        TaskTitleProblem(title) ?? Try(() => _rt.Tasks.UpdateAsync(TaskId(id), title.Trim(), DueText(due), level).GetAwaiter().GetResult());
+
+    public string? SetTaskDone(string id, bool done) =>
+        Try(() => _rt.Tasks.SetDoneAsync(TaskId(id), done).GetAwaiter().GetResult());
+
+    public string? DeleteTask(string id) => Try(() => _rt.Tasks.DeleteAsync(TaskId(id)).GetAwaiter().GetResult());
+
+    private static int TaskId(string id) => int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : -1;
+
+    private static string? DueText(DateTime? due) => due?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static DateTime? ParseDue(string? due) =>
+        DateTime.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date.Date : null;
+
+    private static string? TaskTitleProblem(string title) =>
+        string.IsNullOrWhiteSpace(title) ? PromptLanguage.L("请写任务内容。", "Write what the task is.")
+        : title.Trim().Length > MaxTaskTitle ? PromptLanguage.L($"任务内容最多 {MaxTaskTitle} 个字。", $"A task is at most {MaxTaskTitle} characters.")
+        : null;
+
+    private static string? Try(Func<bool> write)
+    {
+        try
+        {
+            return write() ? null : PromptLanguage.L("这条任务已经不存在了。", "This task no longer exists.");
+        }
+        catch (Exception ex)
+        {
+            return PromptLanguage.L("没能保存：", "Not saved: ") + ex.Message;
+        }
+    }
+
     public string? RemoveCloud()
     {
         var (ok, message) = _rt.CloudModels.ClearCloud();

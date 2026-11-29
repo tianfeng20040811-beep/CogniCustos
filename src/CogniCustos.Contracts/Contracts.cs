@@ -138,6 +138,15 @@ public interface ITaskStore
     Task<int> AddPlannedAsync(string title, string? due, string level, int? parentId, CancellationToken ct = default);
     Task<IReadOnlyList<TaskItem>> ListAsync(CancellationToken ct = default);
     Task<bool> CompleteAsync(int id, CancellationToken ct = default);
+
+    /// <summary>The student's own edit. False when there is no such task.</summary>
+    Task<bool> UpdateAsync(int id, string title, string? due, string level, CancellationToken ct = default);
+
+    /// <summary>Tick a task off, or untick it.</summary>
+    Task<bool> SetDoneAsync(int id, bool done, CancellationToken ct = default);
+
+    /// <summary>Remove a task; tasks and calendar blocks that pointed at it keep existing.</summary>
+    Task<bool> DeleteAsync(int id, CancellationToken ct = default);
 }
 
 /// <summary>One block on the calendar. Times are local and stored as "HH:mm".</summary>

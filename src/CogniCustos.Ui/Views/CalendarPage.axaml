@@ -132,7 +132,7 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:CalendarEntryRow">
                   <Border Classes="entryRow">
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
                       <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
                         <TextBlock Classes="caption" Text="{Binding TimeText}" />
                         <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
@@ -150,9 +150,13 @@
                         <TextBlock Classes="glyph" Text="&#xE74D;" FontSize="14"
                                    Foreground="{DynamicResource Text2}" />
                       </Button>
-                      <!-- the second press is the one that deletes, so it says so in words -->
-                      <Button Grid.Column="3" Classes="mini danger" Margin="8,0,0,0"
+                      <!-- the second press is the one that deletes, so it says so in words; Cancel takes the
+                           trash button's place, so a double click cancels instead of deleting -->
+                      <Button Grid.Column="3" Classes="mini danger" VerticalAlignment="Center"
                               Content="{Binding DeleteText}" Command="{Binding DeleteCommand}"
+                              IsVisible="{Binding DeleteArmed}" />
+                      <Button Grid.Column="4" Classes="mini" Margin="8,0,8,0" VerticalAlignment="Center"
+                              Content="{Binding CancelText}" Command="{Binding CancelDeleteCommand}"
                               IsVisible="{Binding DeleteArmed}" />
                     </Grid>
                   </Border>

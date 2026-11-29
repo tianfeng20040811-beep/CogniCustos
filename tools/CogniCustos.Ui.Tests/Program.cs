@@ -963,6 +963,12 @@ internal static class Program
                 ("language-menu", () => ShellScenarios.Apply(vm, "language-menu")),
                 ("help", () => ShellScenarios.Apply(vm, "help")),
                 ("calendar", () => ShellScenarios.Apply(vm, "calendar")),
+                ("tasks", () => ShellScenarios.Apply(vm, "tasks")),
+                ("tasks-edit", () =>
+                {
+                    ShellScenarios.Apply(vm, "tasks");
+                    vm.Tasks.Groups[0].Rows[0].EditCommand.Execute(null);
+                }),
                 ("calendar-add", () => { ShellScenarios.Apply(vm, "calendar"); vm.Calendar.OpenForAdd(DateTime.Today); }),
                 ("calendar-assistant", () => ShellScenarios.Apply(vm, "calendar-assistant")),
                 ("inbox", () => ShellScenarios.Apply(vm, "inbox")),
@@ -1222,6 +1228,280 @@ internal static class Program
             }
         });
 
+        // ---- proposal UC06: tasks and deadlines ----
+        static (ShellViewModel Shell, ShellWindow Window, RecordingSource Source) TasksShell()
+        {
+            var source = new RecordingSource();
+            source.TaskList.Add(new TaskEntry("a", "Overdue one", DateTime.Today.AddDays(-2), false, "short"));
+            source.TaskList.Add(new TaskEntry("b", "Due today", DateTime.Today, false, "mid"));
+            source.TaskList.Add(new TaskEntry("c", "This week", DateTime.Today.AddDays(3), false, "short"));
+            source.TaskList.Add(new TaskEntry("d", "Far away", DateTime.Today.AddDays(30), false, "long"));
+            source.TaskList.Add(new TaskEntry("e", "Someday", null, false, "short"));
+            source.TaskList.Add(new TaskEntry("f", "Done already", DateTime.Today.AddDays(-1), true, "short"));
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            shell.Navigate(NavPage.Tasks);
+            Pump();
+            return (shell, window, source);
+        }
+
+        Test("tasks_page_groups_open_tasks_by_deadline", (_, _) =>
+        {
+            var (shell, window, _) = TasksShell();
+            try
+            {
+                var groups = shell.Tasks.Groups.Select(g => $"{g.Rows.Count}:{string.Join("|", g.Rows.Select(r => r.Title))}").ToList();
+                Check(groups.SequenceEqual(["1:Overdue one", "1:Due today", "1:This week", "1:Far away", "1:Someday"]),
+                    "the groups are wrong: " + string.Join(", ", groups));
+                Check(shell.Tasks.Groups[0].IsOverdue && shell.Tasks.Groups.Skip(1).All(g => !g.IsOverdue), "only the first group is overdue");
+                Check(shell.Tasks.DoneRows.Count == 1 && !shell.Tasks.ShowDone, "finished tasks are folded away");
+                Check(window.GetVisualDescendants().OfType<CogniCustos.Ui.Views.TasksPage>().Single().IsEffectivelyVisible,
+                    "the tasks page is not on screen");
+                var shown = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text).ToList();
+                Check(shown.Contains("Overdue one") && !shown.Contains("Done already"), "the rows are not the ones on screen");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("tasks_add_with_enter_and_refuse_an_empty_title", (_, _) =>
+        {
+            var (shell, window, source) = TasksShell();
+            try
+            {
+                var box = window.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "NewTaskBox");
+                box.Focus();
+                window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                Pump();
+                Check(shell.Tasks.HasError && source.TaskList.Count == 6, "an empty title must be refused with a reason");
+                box.Text = "Write the test report";
+                shell.Tasks.NewDue = DateTime.Today.AddDays(1);
+                window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                Pump();
+                var added = source.TaskList.Last();
+                Check(added.Title == "Write the test report" && added.Due == DateTime.Today.AddDays(1), "the task was not added with its date");
+                Check(shell.Tasks.NewTitle.Length == 0 && shell.Tasks.NewDue is null && !shell.Tasks.HasError, "the form was not cleared");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("tasks_tick_moves_to_completed_and_back", (_, _) =>
+        {
+            var (shell, window, source) = TasksShell();
+            try
+            {
+                shell.Tasks.Groups[0].Rows[0].ToggleDoneCommand.Execute(null);
+                Pump();
+                Check(source.TaskList.Single(t => t.Id == "a").Done, "ticking did not finish the task");
+                Check(shell.Tasks.OverdueCount == 0 && shell.Tasks.DoneRows.Count == 2, "a finished task still counts as overdue");
+                shell.Tasks.DoneRows.Single(r => r.Id == "a").ToggleDoneCommand.Execute(null);
+                Pump();
+                Check(!source.TaskList.Single(t => t.Id == "a").Done && shell.Tasks.OverdueCount == 1, "unticking did not bring it back");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("tasks_edit_saves_and_delete_takes_two_presses", (_, _) =>
+        {
+            var (shell, window, source) = TasksShell();
+            try
+            {
+                shell.Tasks.Groups[1].Rows[0].EditCommand.Execute(null);
+                Pump();
+                var row = shell.Tasks.Groups.SelectMany(g => g.Rows).Single(r => r.Id == "b");
+                Check(row.IsEditing, "the row did not open its editor");
+                row.EditTitle = "Due today, renamed";
+                row.EditDue = DateTime.Today.AddDays(2);
+                row.EditLevelIndex = 2;
+                row.SaveCommand.Execute(null);
+                Pump();
+                var saved = source.TaskList.Single(t => t.Id == "b");
+                Check(saved.Title == "Due today, renamed" && saved.Due == DateTime.Today.AddDays(2) && saved.Level == "long", "the edit was not saved");
+                var target = shell.Tasks.Groups.SelectMany(g => g.Rows).Single(r => r.Id == "e");
+                target.DeleteCommand.Execute(null);
+                Pump();
+                var armed = shell.Tasks.Groups.SelectMany(g => g.Rows).Single(r => r.Id == "e");
+                Check(armed.DeleteArmed && source.TaskList.Any(t => t.Id == "e"), "one press must only ask again");
+                armed.DeleteCommand.Execute(null);
+                Pump();
+                Check(source.TaskList.All(t => t.Id != "e"), "the second press did not delete");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        // ---- tasks page after the interface review (11-29) ----
+        static TaskRow RowOf(ShellViewModel shell, string id) =>
+            shell.Tasks.Groups.SelectMany(g => g.Rows).Concat(shell.Tasks.DoneRows).Single(r => r.Id == id);
+
+        static Control? Visible(ShellWindow window, string name, string id) =>
+            window.GetVisualDescendants().OfType<Control>().FirstOrDefault(c =>
+                c.Name == name && c.DataContext is TaskRow row && row.Id == id && c.IsEffectivelyVisible);
+
+        Test("tasks_armed_delete_can_be_cancelled_and_a_double_click_cancels", (_, _) =>
+        {
+            var (shell, window, source) = TasksShell();
+            try
+            {
+                var trash = Visible(window, "TaskDeleteButton", "c")!;
+                var spot = trash.TranslatePoint(new Point(trash.Bounds.Width / 2, trash.Bounds.Height / 2), window)!.Value;
+                RowOf(shell, "c").DeleteCommand.Execute(null);
+                Pump();
+                var cancel = Visible(window, "TaskCancelDelete", "c");
+                Check(cancel is not null, "an armed delete offers no way back");
+                var topLeft = cancel!.TranslatePoint(new Point(0, 0), window)!.Value;
+                Check(new Rect(topLeft, cancel.Bounds.Size).Contains(spot), "a second click where the trash was does not land on Cancel");
+                Check(cancel.IsFocused, "the keyboard did not go to the safe choice");
+                RowOf(shell, "c").CancelDeleteCommand.Execute(null);
+                Pump();
+                Check(!RowOf(shell, "c").DeleteArmed && source.TaskList.Any(t => t.Id == "c"), "cancel did not disarm");
+
+                RowOf(shell, "c").DeleteCommand.Execute(null);
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                Pump();
+                Check(!RowOf(shell, "c").DeleteArmed && shell.IsTasksPage, "Esc did not disarm the delete");
+
+                RowOf(shell, "c").DeleteCommand.Execute(null);
+                RowOf(shell, "e").ToggleDoneCommand.Execute(null);
+                Pump();
+                Check(!RowOf(shell, "c").DeleteArmed, "ticking another task left the delete armed");
+                RowOf(shell, "c").DeleteCommand.Execute(null);
+                shell.Navigate(NavPage.Today);
+                shell.Navigate(NavPage.Tasks);
+                Pump();
+                Check(!RowOf(shell, "c").DeleteArmed, "the delete stayed armed across pages");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("tasks_editor_keeps_typing_shows_its_own_errors_and_takes_the_keyboard", (_, _) =>
+        {
+            var (shell, window, source) = TasksShell();
+            try
+            {
+                RowOf(shell, "b").EditCommand.Execute(null);
+                Pump();
+                var box = Visible(window, "TaskEditTitle", "b") as TextBox;
+                Check(box is { IsFocused: true }, "the editor did not take the keyboard");
+
+                box!.Text = "Half typed";
+                RowOf(shell, "c").ToggleDoneCommand.Execute(null);
+                Pump();
+                Check(RowOf(shell, "b").EditTitle == "Half typed", "ticking another task threw away what was typed");
+
+                RowOf(shell, "b").EditTitle = "   ";
+                RowOf(shell, "b").SaveCommand.Execute(null);
+                Pump();
+                Check(RowOf(shell, "b").HasEditError && !shell.Tasks.HasError, "the error must be on the row, not on the add box");
+                Check(source.TaskList.Single(t => t.Id == "b").Title == "Due today", "an empty title was saved");
+
+                source.RefuseUpdates = "the store said no";
+                RowOf(shell, "b").EditTitle = "Refused title";
+                RowOf(shell, "b").SaveCommand.Execute(null);
+                Pump();
+                Check(RowOf(shell, "b") is { IsEditing: true, EditTitle: "Refused title", EditError: "the store said no" },
+                    "a refused save must keep the editor open with what was typed");
+
+                (Visible(window, "TaskEditTitle", "b") as TextBox)!.Focus();
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                Pump();
+                Check(!RowOf(shell, "b").IsEditing && shell.IsTasksPage, "Esc did not close the editor");
+
+                source.RefuseUpdates = null;
+                RowOf(shell, "b").EditCommand.Execute(null);
+                Pump();
+                (Visible(window, "TaskEditTitle", "b") as TextBox)!.Text = "Saved with Enter";
+                window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                Pump();
+                Check(source.TaskList.Single(t => t.Id == "b").Title == "Saved with Enter", "Enter did not save");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("tasks_a_new_task_comes_into_view_and_an_unread_date_is_not_dropped_silently", (_, _) =>
+        {
+            var (shell, window, source) = TasksShell();
+            try
+            {
+                for (var i = 0; i < 12; i++) source.TaskList.Add(new TaskEntry($"x{i}", $"Later {i}", DateTime.Today.AddDays(40 + i), false, "short"));
+                shell.Tasks.Refresh();
+                Pump();
+                shell.Tasks.NewTitle = "Brand new, no date";
+                shell.Tasks.AddCommand.Execute(null);
+                Pump();
+                var added = source.TaskList.Last().Id;
+                var row = Visible(window, "TaskRowRoot", added)!;
+                var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "TasksScroll");
+                var top = row.TranslatePoint(new Point(0, 0), scroll)!.Value.Y;
+                Check(top >= -0.5 && top + row.Bounds.Height <= scroll.Bounds.Height + 0.5, $"the new task is off screen (y={top:0})");
+
+                var picker = window.GetVisualDescendants().OfType<CalendarDatePicker>().First(p => p.Name == "NewTaskDue");
+                var text = picker.GetVisualDescendants().OfType<TextBox>().First();
+                picker.Focus();
+                text.Focus();
+                text.Text = "not a date";
+                shell.Tasks.NewTitle = "With a typo date";
+                window.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "NewTaskBox").Focus();
+                Pump();
+                var count = source.TaskList.Count;
+                shell.Tasks.AddCommand.Execute(null);
+                Pump();
+                Check(source.TaskList.Count == count && shell.Tasks.Error.Contains("not a date"), "a date that was not read must stop the add once and say so");
+                shell.Tasks.AddCommand.Execute(null);
+                Pump();
+                Check(source.TaskList.Count == count + 1, "pressing again must add");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("tasks_overview_moves_to_the_new_day", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            Pump();
+            source.TaskList.Add(new TaskEntry("late", "Added behind the shell's back", DateTime.Today.AddDays(-1), false, "short"));
+            shell.CheckReminders(DateTime.Now);
+            Check(shell.Tasks.OverdueCount == 0, "the same day must not re-read on every tick");
+            shell.CheckReminders(DateTime.Now.AddDays(1));
+            Check(shell.Tasks.OverdueCount == 1, "a new day did not re-read the tasks");
+        });
+
+        Test("overdue_tasks_show_on_the_navigation_and_today", (_, _) =>
+        {
+            var (shell, window, _) = TasksShell();
+            try
+            {
+                var nav = shell.NavLearning.Single(i => i.Page == NavPage.Tasks);
+                Check(nav.Badge == 1, $"the badge shows {nav.Badge}, expected the one overdue task");
+                Check(shell.TodaySummary.Contains(string.Format(Localizer.Get("Today.Summary.Tasks"), 2), StringComparison.Ordinal),
+                    "today's line does not count the overdue task and the one due today: " + shell.TodaySummary);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
         // ---- plan B5: a reminder at its time, shown until dismissed ----
         Test("reminders_due_now_show_once_and_stay_until_dismissed", (_, _) =>
         {
@@ -1250,7 +1530,7 @@ internal static class Program
                 $"a task due tomorrow reads wrong: {task.When}");
             shell.Navigate(NavPage.Study);
             task.OpenCommand.Execute(null);
-            Check(shell.DueReminders.Count == 0 && shell.IsTodayPage, "opening a task reminder must lead to Today");
+            Check(shell.DueReminders.Count == 0 && shell.IsTasksPage, "opening a task reminder must lead to the tasks page");
 
             for (var i = 0; i < 5; i++)
                 shell.ShowReminder(new ReminderNotice($"task:{10 + i}", ReminderCard.TaskKind, $"t{i}", DateTime.Today.AddDays(1), null));
@@ -1304,6 +1584,12 @@ internal static class Program
                 ("language-menu", () => ShellScenarios.Apply(vm, "language-menu")),
                 ("help", () => ShellScenarios.Apply(vm, "help")),
                 ("calendar", () => ShellScenarios.Apply(vm, "calendar")),
+                ("tasks", () => ShellScenarios.Apply(vm, "tasks")),
+                ("tasks-edit", () =>
+                {
+                    ShellScenarios.Apply(vm, "tasks");
+                    vm.Tasks.Groups[0].Rows[0].EditCommand.Execute(null);
+                }),
                 ("calendar-add", () => { ShellScenarios.Apply(vm, "calendar"); vm.Calendar.OpenForAdd(DateTime.Today); }),
                 ("inbox", () => ShellScenarios.Apply(vm, "inbox")),
                 ("study", () => ShellScenarios.Apply(vm, "study")),
@@ -3559,6 +3845,34 @@ internal static class Program
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
 internal sealed class RecordingSource : IShellDataSource
 {
+    public List<TaskEntry> TaskList { get; } = [];
+
+    public IReadOnlyList<TaskEntry> Tasks() => TaskList.ToList();
+
+    public string? AddTask(string title, DateTime? due)
+    {
+        TaskList.Add(new TaskEntry($"r{TaskList.Count + 1}", title, due, false, "short"));
+        return null;
+    }
+
+    /// <summary>Set to refuse the next updates with this reason.</summary>
+    public string? RefuseUpdates { get; set; }
+
+    public string? UpdateTask(string id, string title, DateTime? due, string level) =>
+        RefuseUpdates ?? Change(id, t => t with { Title = title, Due = due, Level = level });
+
+    public string? SetTaskDone(string id, bool done) => Change(id, t => t with { Done = done });
+
+    public string? DeleteTask(string id) => TaskList.RemoveAll(t => t.Id == id) > 0 ? null : "gone";
+
+    private string? Change(string id, Func<TaskEntry, TaskEntry> change)
+    {
+        var at = TaskList.FindIndex(t => t.Id == id);
+        if (at < 0) return "gone";
+        TaskList[at] = change(TaskList[at]);
+        return null;
+    }
+
     /// <summary>What the next question gets back, notes included; null answers like a source without a model.</summary>
     public AssistantReply? NextReply { get; set; }
 

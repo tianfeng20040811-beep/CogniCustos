@@ -17,6 +17,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private DateTime _seenDay = DateTime.Today;
     private readonly HashSet<string> _remindedKeys = new(StringComparer.Ordinal);
 
     private bool _menuOpen;
@@ -155,6 +156,14 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
         // Re-layout v2 (plan A8): the calendar is a page, not a floating window.
         Calendar.SetEmbedded(true);
+
+        // proposal UC06: the tasks page writes the student's own tasks
+        Tasks = new TasksViewModel(_source);
+        Tasks.Changed += () =>
+        {
+            RefreshOverview();
+            UpdateTaskBadge();
+        };
         NavigateCommand = new RelayCommand(parameter =>
         {
             if (parameter is NavPage page) Navigate(page);
@@ -164,12 +173,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         [
             new NavItem(NavPage.Today, "\uE80F", "Nav.Today", "Ctrl+1", NavigateTo(NavPage.Today)),
             new NavItem(NavPage.Calendar, "\uE787", "Nav.Calendar", "Ctrl+2", NavigateTo(NavPage.Calendar)),
-            new NavItem(NavPage.Study, "\uE736", "Nav.Study", "Ctrl+3", NavigateTo(NavPage.Study)),
+            new NavItem(NavPage.Tasks, "\uE73A", "Nav.Tasks", "Ctrl+3", NavigateTo(NavPage.Tasks)),
+            new NavItem(NavPage.Study, "\uE736", "Nav.Study", "Ctrl+4", NavigateTo(NavPage.Study)),
         ];
         NavAi =
         [
-            new NavItem(NavPage.Inbox, "\uE9D5", "Nav.Inbox", "Ctrl+4", NavigateTo(NavPage.Inbox)),
-            new NavItem(NavPage.Sandbox, "\uE8A5", "Nav.Sandbox", "Ctrl+5", NavigateTo(NavPage.Sandbox)),
+            new NavItem(NavPage.Inbox, "\uE9D5", "Nav.Inbox", "Ctrl+5", NavigateTo(NavPage.Inbox)),
+            new NavItem(NavPage.Sandbox, "\uE8A5", "Nav.Sandbox", "Ctrl+6", NavigateTo(NavPage.Sandbox)),
         ];
         Cards[1].Items.CollectionChanged += (_, _) => UpdateInboxBadge();
         UpdateNavState();
@@ -259,6 +269,19 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     public NavPage CurrentPage => _page;
     public bool IsTodayPage => _page == NavPage.Today;
     public bool IsCalendarPage => _page == NavPage.Calendar;
+    public bool IsTasksPage => _page == NavPage.Tasks;
+
+    /// <summary>The tasks page.</summary>
+    public TasksViewModel Tasks { get; }
+
+    /// <summary>Overdue tasks show as a badge on the navigation item.</summary>
+    private void UpdateTaskBadge()
+    {
+        if (NavLearning is null) return;
+        Tasks.Refresh();
+        foreach (var item in NavLearning.Where(i => i.Page == NavPage.Tasks)) item.Badge = Tasks.OverdueCount;
+        OnPropertyChanged(nameof(TodaySummary));
+    }
     public bool IsStudyPage => _page == NavPage.Study;
     public bool IsInboxPage => _page == NavPage.Inbox;
     public bool IsSandboxPage => _page == NavPage.Sandbox;
@@ -310,6 +333,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Today.CloseList();
         if (page == NavPage.Calendar) Calendar.Open();
         if (page == NavPage.Sandbox) Sandbox.Refresh();
+        if (page == NavPage.Tasks) Tasks.Arrive();
 
         _page = page;
         UpdateNavState();
@@ -324,6 +348,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(IsTodayPage));
         OnPropertyChanged(nameof(IsCalendarPage));
+        OnPropertyChanged(nameof(IsTasksPage));
         OnPropertyChanged(nameof(IsStudyPage));
         OnPropertyChanged(nameof(IsInboxPage));
         OnPropertyChanged(nameof(IsSandboxPage));
@@ -403,8 +428,15 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     public string PendingViewAllText => string.Format(Localizer.Get("Today.ViewAll"), PendingCount);
 
     /// <summary>One line under the date: "2 entries today · 2 to confirm".</summary>
-    public string TodaySummary =>
-        string.Format(Localizer.Get("Today.Summary"), Strip.Count > 0 ? Strip[0].Count : 0, PendingCount);
+    public string TodaySummary
+    {
+        get
+        {
+            var line = string.Format(Localizer.Get("Today.Summary"), Strip.Count > 0 ? Strip[0].Count : 0, PendingCount);
+            var due = Tasks is null ? 0 : Tasks.OverdueCount + Tasks.DueTodayCount;
+            return due == 0 ? line : line + " · " + string.Format(Localizer.Get("Today.Summary.Tasks"), due);
+        }
+    }
 
     public string RemindersText => string.Format(Localizer.Get("Today.Reminders"), Today.Items.Count);
 
@@ -418,6 +450,12 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Re-read the next seven days. Called when the plan, the language or the day may have changed.</summary>
     public void RefreshOverview()
     {
+        if (Tasks is not null)
+        {
+            Tasks.Refresh();
+            if (NavLearning is not null)
+                foreach (var item in NavLearning.Where(i => i.Page == NavPage.Tasks)) item.Badge = Tasks.OverdueCount;
+        }
         if (Strip is null || Calendar is null) return;
 
         var today = DateTime.Today;
@@ -902,6 +940,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         foreach (var row in Settings.WebBrowsing.Sources)
             row.SetCookieState(_source.WebCookieSet(row.Host));
 
+        Tasks.Refresh();
         var cloud = _source.CloudSettings();
         Settings.Model.SetCloudValues(cloud.Model, cloud.Url, cloud.Configured);
         Settings.Model.SetCloudStatus(cloud.Configured
@@ -1372,6 +1411,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// </summary>
     public void CheckReminders(DateTime now)
     {
+        // a window left open past midnight: today, overdue and the badge move to the new day
+        if (now.Date != _seenDay)
+        {
+            _seenDay = now.Date;
+            RefreshOverview();
+        }
+
         IReadOnlyList<ReminderNotice> due;
         try
         {
@@ -1400,11 +1446,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         OnPropertyChanged(nameof(HasDueReminders));
     }
 
-    /// <summary>A block leads to the calendar, a task to Today.</summary>
+    /// <summary>A block leads to the calendar, a task to the tasks page.</summary>
     private void OpenReminder(ReminderCard card)
     {
         DismissReminder(card);
-        Navigate(card.IsBlock ? NavPage.Calendar : NavPage.Today);
+        Navigate(card.IsBlock ? NavPage.Calendar : NavPage.Tasks);
     }
 
     /// <summary>The dialog shown before flagged text goes to the cloud.</summary>

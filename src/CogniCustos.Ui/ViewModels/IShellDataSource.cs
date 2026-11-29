@@ -40,6 +40,21 @@ public interface IShellDataSource
     string? DeleteCalendarEntry(string id) =>
         CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
 
+    // ---------- tasks (proposal UC06): the student's own list, written directly ----------
+
+    /// <summary>Every task, finished ones included.</summary>
+    IReadOnlyList<TaskEntry> Tasks() => [];
+
+    /// <summary>Add a task. Null on success, else the reason it was refused.</summary>
+    string? AddTask(string title, DateTime? due) => CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
+
+    string? UpdateTask(string id, string title, DateTime? due, string level) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
+
+    string? SetTaskDone(string id, bool done) => CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
+
+    string? DeleteTask(string id) => CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
+
     (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard();
 
     (string Title, string Empty, IReadOnlyList<CardItem> Items) NoteCard();

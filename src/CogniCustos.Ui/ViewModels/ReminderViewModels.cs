@@ -53,7 +53,7 @@ public sealed class ReminderCard : ObservableObject
     {
         Heading = Localizer.Get(IsBlock ? "Reminder.Block" : "Reminder.Task");
         When = Describe(Notice, DateTime.Today);
-        OpenLabel = Localizer.Get(IsBlock ? "Reminder.OpenCalendar" : "Reminder.OpenToday");
+        OpenLabel = Localizer.Get(IsBlock ? "Reminder.OpenCalendar" : "Reminder.OpenTasks");
         OnPropertyChanged(nameof(Heading));
         OnPropertyChanged(nameof(When));
         OnPropertyChanged(nameof(OpenLabel));

@@ -38,6 +38,7 @@ public sealed partial class ShellWindow : LocalizedWindow
             else if (vm.Calendar.IsVisible) vm.Calendar.Close();
             else if (vm.Reader.IsOpen) vm.Reader.Close();
             else if (vm.Advanced.IsOpen) vm.Advanced.Close();
+            else if (vm.IsTasksPage && !vm.SettingsOpen && vm.Tasks.CancelPending()) { }
             else vm.CloseOverlays();
 
             e.Handled = true;

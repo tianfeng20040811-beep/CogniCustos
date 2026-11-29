@@ -8,6 +8,7 @@ public enum NavPage
 {
     Today,
     Calendar,
+    Tasks,
     Study,
     Inbox,
     Sandbox,

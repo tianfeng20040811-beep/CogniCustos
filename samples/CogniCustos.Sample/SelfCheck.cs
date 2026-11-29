@@ -136,6 +136,15 @@ internal static class SelfCheck
                              && reminders.All(r => r.Title != "check: starts later");
             Console.WriteLine($"reminder : due now {reminders.Count} ({string.Join("; ", reminders.Select(r => $"{r.Kind} {r.At:HH:mm} {r.Title}"))}), ok {reminderOk}");
 
+            // tasks (proposal UC06) through the demo data source
+            var addedTask = source.AddTask("check: write the report", DateTime.Today.AddDays(2)) is null;
+            var mine = source.Tasks().SingleOrDefault(t => t.Title == "check: write the report");
+            var finished = mine is not null && source.SetTaskDone(mine.Id, true) is null
+                           && source.Tasks().Single(t => t.Id == mine.Id).Done;
+            var removed = mine is not null && source.DeleteTask(mine.Id) is null && source.Tasks().All(t => t.Id != mine.Id);
+            var tasksOk = addedTask && mine?.Due == DateTime.Today.AddDays(2) && finished && removed;
+            Console.WriteLine($"tasks    : added {addedTask}, finished {finished}, removed {removed}, ok {tasksOk}");
+
             // the whole answer comes back through the data source, with its note apart (11-29: the
             // panel used to get only the first line, so a note in front of an answer hid the answer)
             var answerRuntime = CogniCustosRuntime.Create(Path.Combine(root, "answer"));
@@ -170,7 +179,7 @@ internal static class SelfCheck
             Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
             PromptCatalog.ConfigureLanguage("zh-CN");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && englishOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

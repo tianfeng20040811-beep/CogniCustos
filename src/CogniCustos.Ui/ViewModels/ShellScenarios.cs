@@ -169,6 +169,28 @@ public static class ShellScenarios
                 vm.InputText = "帮我安排下周的复习：" + Environment.NewLine + "周三下午两点到四点复习组织行为学"
                                + Environment.NewLine + "周五前读完第三到五章";
                 break;
+            case "tasks-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                break;
+            case "tasks-edit-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                vm.Tasks.Groups[1].Rows[0].EditCommand.Execute(null);
+                break;
+            case "tasks-delete-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                vm.Tasks.Groups[1].Rows[0].DeleteCommand.Execute(null);
+                break;
+            case "tasks-assistant-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "tasks":
+                vm.Navigate(NavPage.Tasks);
+                break;
             case "chat-note-zh":
                 // 11-29: the whole answer in the panel, the note about which model answered on its own line
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);

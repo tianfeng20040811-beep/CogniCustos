@@ -100,6 +100,7 @@ public sealed class CalendarEntryRow : ObservableObject
 
             delete(this);
         });
+        CancelDeleteCommand = new RelayCommand(() => DeleteArmed = false);
     }
 
     public CalendarEntry Entry { get; }
@@ -111,6 +112,10 @@ public sealed class CalendarEntryRow : ObservableObject
     public RelayCommand EditCommand { get; }
 
     public RelayCommand DeleteCommand { get; }
+
+    public RelayCommand CancelDeleteCommand { get; }
+
+    public string CancelText => Localizer.Get("Dialog.Cancel");
 
     public bool DeleteArmed
     {
