@@ -166,6 +166,8 @@ internal static class Program
                 var unrelatedEnglish = await runtime.Knowledge.SearchAsync("how do I cook rice");
                 var again = runtime.Knowledge.Preview(material);
                 var listed = runtime.Knowledge.Documents();
+                stored = runtime.Knowledge.Import(material); // the same name again replaces, it does not add
+                var replaced = runtime.Knowledge.Documents().Count == 1 && (await runtime.Knowledge.SearchAsync("用例图")).Count == 1;
                 var deleted = runtime.Knowledge.Delete(stored.Id);
                 var after = await runtime.Knowledge.SearchAsync("用例图");
 
@@ -175,7 +177,7 @@ internal static class Program
                          && english.Count > 0 && english[0].Page == 3
                          && unrelated.Count == 0 && unrelatedEnglish.Count == 0
                          && listed.Count == 1 && listed[0].Pages == 3 && listed[0].EmptyPages.SequenceEqual([2])
-                         && deleted && after.Count == 0 && runtime.Knowledge.Documents().Count == 0;
+                         && replaced && deleted && after.Count == 0 && runtime.Knowledge.Documents().Count == 0;
                 if (!ok)
                     Console.WriteLine($"      preview={preview} chinese={string.Join("|", chinese.Select(h => h.Page + ":" + h.Score))} english={english.Count} unrelated={unrelated.Count}/{unrelatedEnglish.Count} after={after.Count}");
                 return ok;
