@@ -11,5 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CogniCustos.Contracts\CogniCustos.Contracts.csproj" />
+    <!-- the portal downloads Course Planner PDFs and reuses the same page-by-page reader -->
+    <ProjectReference Include="..\CogniCustos.Documents\CogniCustos.Documents.csproj" />
   </ItemGroup>
 </Project>

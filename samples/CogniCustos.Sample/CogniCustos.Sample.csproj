@@ -8,7 +8,9 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <!-- windows TFM: the portal login window is WebView2 (Win32), and the sample is the host that
+         can open it. Core/Ui/Tests stay on net8.0. -->
+    <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -31,6 +33,7 @@
     <ProjectReference Include="..\..\src\CogniCustos.Adapters\CogniCustos.Adapters.csproj" />
     <ProjectReference Include="..\..\src\CogniCustos.Contracts\CogniCustos.Contracts.csproj" />
     <ProjectReference Include="..\..\src\CogniCustos.Documents\CogniCustos.Documents.csproj" />
+    <ProjectReference Include="..\..\src\CogniCustos.Portal.Windows\CogniCustos.Portal.Windows.csproj" />
   </ItemGroup>
 
 </Project>

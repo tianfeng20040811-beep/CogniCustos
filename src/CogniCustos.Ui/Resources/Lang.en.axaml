@@ -426,6 +426,15 @@
   <x:String x:Key="Settings.Email.Test">Test</x:String>
   <x:String x:Key="Settings.Email.Remove">Remove</x:String>
   <x:String x:Key="Settings.Web.Header">Website browsing</x:String>
+  <x:String x:Key="Settings.Portal.Header">Portal site</x:String>
+  <x:String x:Key="Settings.Portal.Note">Sign in to the university portal once; a scan reads the dates on the calendar and course pages and turns them into To confirm items. Nothing is written to the calendar or the task list until you confirm. The cookies stay in this process's memory only.</x:String>
+  <x:String x:Key="Settings.Portal.SeedWatermark">https://elearning.usm.my/sidang2627/my/</x:String>
+  <x:String x:Key="Settings.Portal.SaveSeed">Save</x:String>
+  <x:String x:Key="Settings.Portal.SignIn">Sign in</x:String>
+  <x:String x:Key="Settings.Portal.Scan">Scan now</x:String>
+  <x:String x:Key="Settings.Portal.Working">Working…</x:String>
+  <x:String x:Key="Settings.Portal.SeedSaved">Seed address saved</x:String>
+  <x:String x:Key="Section.Portal">Portal</x:String>
   <x:String x:Key="Settings.Web.Add">Add page</x:String>
   <x:String x:Key="Settings.Web.Remove">Remove</x:String>
   <x:String x:Key="Settings.Web.Watermark">https://…</x:String>

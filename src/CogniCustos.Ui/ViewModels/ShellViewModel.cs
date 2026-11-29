@@ -1400,6 +1400,21 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             Settings.WebBrowsing.ShowStatus(failure ?? Localizer.Get("Settings.Web.CookieCleared") + " " + row.Host);
         };
         Settings.WebBrowsing.RemoveRequested += RemoveWebSource;
+
+        // 门户: one sign-in, then a scan turns the course site into confirmation cards
+        Settings.Portal.SetSeed(_source.PortalSeedUrl());
+        Settings.Portal.SaveSeedRequested += url =>
+        {
+            var failure = _source.SetPortalSeedUrl(url);
+            Settings.Portal.ShowStatus(failure ?? Localizer.Get("Settings.Portal.SeedSaved"));
+        };
+        Settings.Portal.SignInRequestedAsync = () => _source.PortalSignInAsync();
+        Settings.Portal.ScanRequestedAsync = async () =>
+        {
+            var summary = await _source.PortalScanAsync();
+            RefreshPendingPreview();   // the scan may have staged cards
+            return summary;
+        };
     }
 
     /// <summary>

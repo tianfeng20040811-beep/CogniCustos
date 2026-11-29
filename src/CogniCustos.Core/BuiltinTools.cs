@@ -25,6 +25,9 @@ public static class BuiltinTools
     public const string TargetTasksComplete = "tasks.complete";
     public const string TargetKbIndex = "kb.index";
 
+    /// <summary>Replace a task with a corrected one; the old row is archived, never deleted.</summary>
+    public const string TargetTasksUpdate = "tasks.update";
+
     /// <summary>
     /// The same proposal (same target, same payload) already waiting in To confirm. Small models repeat
     /// a call with the arguments written another way ("09:00" and "上午九点"; F2, 2026-11-28), which the

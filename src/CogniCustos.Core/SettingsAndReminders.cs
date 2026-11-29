@@ -48,6 +48,9 @@ public sealed record AppSettings
     public string OllamaBaseUrl { get; init; } = "http://127.0.0.1:11434";
     public string OllamaModel { get; init; } = "qwen2.5:7b";
     public string? PortalSidecarUrl { get; init; }
+
+    /// <summary>The course site's dashboard, e.g. https://elearning.usm.my/sidang2627/my/ (saved when the person signs in).</summary>
+    public string? PortalSeedUrl { get; init; }
     public string AiName { get; init; } = "CogniCustos 助手";
 
     /// <summary>Any OpenAI-compatible endpoint. Ollama's /v1 shim works for testing the outbound gate.</summary>

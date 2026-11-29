@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
+using CogniCustos.Portal.Windows;
 using CogniCustos.Ui.ViewModels;
 
 namespace CogniCustos.Sample;
@@ -955,6 +956,55 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     }
 
     public bool WebCookieSet(string host) => _rt.WebCookies.Has(host);
+
+    // ---------- the portal: sign in once, then a scan stages the confirmation cards ----------
+
+    private const string DefaultPortalSeed = "https://elearning.usm.my/sidang2627/my/";
+
+    public string PortalSeedUrl() =>
+        SettingsStore.Load(_rt.SettingsPath).PortalSeedUrl ?? DefaultPortalSeed;
+
+    public string? SetPortalSeedUrl(string url)
+    {
+        if (!Uri.TryCreate((url ?? string.Empty).Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return PromptLanguage.L("请填写 http(s) 开头的网址。", "Enter an address that starts with http(s).");
+
+        var settings = SettingsStore.Load(_rt.SettingsPath);
+        SettingsStore.Save(_rt.SettingsPath, settings with { PortalSeedUrl = uri.ToString() });
+        return null;
+    }
+
+    public async Task<string> PortalSignInAsync()
+    {
+        if (!OperatingSystem.IsWindows())
+            return PromptLanguage.L("登录窗口只在 Windows 上可用。", "The sign-in window is Windows-only.");
+
+        var seed = PortalSeedUrl();
+        if (!Uri.TryCreate(seed, UriKind.Absolute, out var uri))
+            return PromptLanguage.L("种子地址不是有效的网址。", "The seed address is not a valid URL.");
+
+        var profile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CogniCustos", "portal-profile");
+
+        var result = await WebView2PortalLogin.RunAsync(new PortalLoginOptions(
+            seed, profile,
+            PromptLanguage.L("登录学校门户（登录后点「完成登录」）", "Sign in to the university portal, then press Done")));
+
+        if (!result.Ok) return result.Message;
+
+        _rt.Portal.Session.Replace(result.Cookies);
+        // signing in is this site's approval: the reader never fetches a host that is not allowed
+        _rt.WebSources.Allow(uri.Host);
+        return result.Message;
+    }
+
+    public async Task<string> PortalScanAsync()
+    {
+        var outcome = await _rt.Portal.ScanAsync(PortalSeedUrl());
+        return outcome.Summary;
+    }
 
     /// <summary>Read one page now and report the verdict in one line.</summary>
     public async Task<string> ReadWebOnceAsync(string url)
