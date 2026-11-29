@@ -373,6 +373,8 @@ public static class SearchTerms
     [
         "什么时候", "为什么", "怎么样", "是不是", "有没有", "能不能", "可不可以", "怎么", "什么", "如何", "多少",
         "哪里", "哪个", "哪些", "哪天", "几点", "几号", "请问", "帮我", "一下",
+        // pointing words say nothing about the subject either
+        "我们", "你们", "他们", "这个", "那个", "这些", "那些", "它们", "可以", "它", "这", "那",
     ];
 
     public static IReadOnlyList<string> ForQuery(string text)

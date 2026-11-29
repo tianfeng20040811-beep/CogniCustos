@@ -144,6 +144,81 @@ internal static class Program
             return hits.Count > 0 && hits[0].Source == "calendar.md";
         });
 
+        // ---------- the conversation (proposal UC01) ----------
+
+        await Check("chat: the next question carries the earlier turns, within budget; a new conversation forgets them", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "turns-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var answer = new string('长', 900);
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"周三有 SDLC 测验。"}""",
+                    "{\"action\":\"answer\",\"text\":\"" + answer + "\"}");
+                runtime.AddModel(model);
+                await runtime.ChatReplyAsync("下周有什么考试");
+                await runtime.ChatReplyAsync("几点");
+                var second = model.Users[^1];
+                for (var i = 0; i < 8; i++) await runtime.ChatReplyAsync($"第 {i} 个问题");
+                var late = model.Users[^1];
+                runtime.ResetConversation();
+                await runtime.ChatReplyAsync("重新开始");
+                var fresh = model.Users[^1];
+                var ok = second.Contains("下周有什么考试") && second.Contains("周三有 SDLC 测验") && second.EndsWith("几点")
+                         && !late.Contains("下周有什么考试") && late.Contains("第 6 个问题") && late.Length < 2600
+                         && !fresh.Contains("第 7 个问题") && fresh.StartsWith("重新开始");
+                if (!ok) Console.WriteLine($"      second={second.Replace('\n', ' ')} late={late.Length} fresh={fresh}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("protocol: a reply written out as a script gives its final answer, running nothing", () =>
+        {
+            var c = AgentProtocol.Parse("- 调用工具：{\"action\":\"tool\",\"tool\":\"time.now\",\"args：{}}\n - 最终回答：{\"action\":\"answer\",\"text\":\"下午 3 点。\"}",
+                name => name == "time.now", _ => []);
+            return Task.FromResult(c is { Kind: AgentProtocol.Kind.Answer, Text: "下午 3 点。" });
+        });
+
+        await Check("chat: a question never changes the data; a request still does", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "askonly-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var call = """{"action":"tool","tool":"schedule.add","args":{"date":"2027-03-02","start":"15:00","end":"16:00","title":"测验"}}""";
+                runtime.AddModel(new ScriptedChatProvider(call, """{"action":"answer","text":"下午三点。"}""", call, """{"action":"answer","text":"好"}"""));
+                var asked = await runtime.ChatReplyAsync("几点？");
+                var afterQuestion = runtime.Gate.Pending().Count;
+                await runtime.ChatReplyAsync("帮我安排 3 月 2 日下午三点到四点的测验");
+                var afterRequest = runtime.Gate.Pending().Count;
+                var ok = afterQuestion == 0 && asked.Answer == "下午三点。" && afterRequest == 1;
+                if (!ok) Console.WriteLine($"      question={afterQuestion} request={afterRequest} answer={asked.Answer}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("chat: tool commands written into an answer are never shown raw", () =>
+        {
+            var listed = ToolSyntax.Remove("好的，计划如下：\n\n1. task.add {\"title\":\"了解考试大纲\",\"level\":\"short\"}\n\n2. task.add {\"title\":\"回顾知识点\"}\n");
+            var broken = ToolSyntax.Remove("- 调用工具：{\"action\":\"tool\",\"tool\":\"time.now\",\"args：{}}");
+            var prose = ToolSyntax.Remove("用 task.add 可以添加任务。C# 里 list.Add(x) 是方法调用。");
+            var ok = listed.Removed && listed.Text.Contains("了解考试大纲") && listed.Text.Contains("回顾知识点") && !listed.Text.Contains("task.add")
+                     && broken.Removed && broken.Text.Length == 0
+                     && !prose.Removed && prose.Text.Contains("list.Add(x)");
+            if (!ok) Console.WriteLine($"      listed='{listed.Text}' broken='{broken.Text}' prose={prose.Removed}");
+            return Task.FromResult(ok);
+        });
+
         // ---------- knowledge base (proposal UC04 / UC05) ----------
 
         await Check("knowledge: an imported material is found with its page, and deleting it removes it", async () =>
@@ -203,14 +278,21 @@ internal static class Program
                 var asked = await runtime.ChatReplyAsync("什么是参与者？");
                 var prompt = model.Users[^1];
                 var unrelated = await runtime.ChatReplyAsync("天气怎么样？");
+                var unrelatedPrompt = model.Users[^1];
+                await runtime.ChatReplyAsync("什么是参与者？");
+                await runtime.ChatReplyAsync("那它呢？");
+                var followUp = model.Users[^1];
+                await runtime.ChatReplyAsync("几点？");
+                var vaguePrompt = model.Users[^1]; // searched with the last question that had content
                 var action = await runtime.ChatReplyAsync("帮我加一个任务：复习参与者");
                 var actionPrompt = model.Users[^1];
 
                 var ok = empty.Notes.Count == 0
                          && prompt.Contains("[1] SAD lecture 3.pdf 第 2 页") && prompt.Contains("系统外部的角色")
                          && asked.Notes.Any(n => n.Contains("SAD lecture 3.pdf") && n.Contains('2'))
-                         && unrelated.Notes.Any(n => n.Contains("没有找到")) && !model.Users[^2].Contains("SAD lecture")
-                         && action.Notes.Count == 0 && !actionPrompt.Contains("SAD lecture");
+                         && unrelated.Notes.Any(n => n.Contains("没有找到")) && !unrelatedPrompt.Contains("[1] SAD lecture")
+                         && action.Notes.Count == 0 && !actionPrompt.Contains("SAD lecture")
+                         && followUp.Contains("[1] SAD lecture 3.pdf") && vaguePrompt.Contains("[1] SAD lecture 3.pdf");
                 if (!ok)
                     Console.WriteLine($"      empty={empty.Notes.Count} asked={string.Join("|", asked.Notes)} unrelated={string.Join("|", unrelated.Notes)} action={action.Notes.Count}");
                 return ok;
@@ -503,7 +585,8 @@ internal static class Program
             var third = scripted.Users.ElementAtOrDefault(2) ?? string.Empty;
             return first.Contains("日期换算") && first.Contains(friday) && !first.Contains("时间换算")
                    && second.Contains("日期换算") && second.Contains("时间换算：下午两点到四点 → 14:00–16:00")
-                   && third == "把复习排进计划";
+                   // the earlier turns go in front; the current message ends it, with no hint of its own
+                   && third.EndsWith("把复习排进计划", StringComparison.Ordinal) && !third.Contains("日期换算");
         });
 
         await Check("protocol: a reply that repeats a key is read with its last value, not thrown on", async () =>

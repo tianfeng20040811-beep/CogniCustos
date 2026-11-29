@@ -459,6 +459,7 @@ public sealed class CogniCustosRuntime
     {
         var notice = MaterialNotice(userMessage);
         var reply = await ChatCoreAsync(userMessage, ct).ConfigureAwait(false);
+        Remember(userMessage, reply.Answer);
         return notice is null ? reply : reply with { Notes = [notice, .. reply.Notes] };
     }
 
@@ -482,6 +483,59 @@ public sealed class CogniCustosRuntime
             $"raw #{artifact.Id} is now confirmed knowledge-base material ({text.Length} characters)"));
     }
 
+    // ---------- the conversation (proposal UC01) ----------
+
+    /// <summary>How many earlier turns go with a question, and how much of each: 1.5B–3B models have little room.</summary>
+    private const int TurnsKept = 4;
+    private const int QuestionClip = 200;
+    private const int AnswerClip = 300;
+
+    private readonly List<(string Question, string Answer)> _turns = [];
+
+    /// <summary>A new conversation: earlier turns are not sent any more.</summary>
+    public void ResetConversation()
+    {
+        lock (_turns) _turns.Clear();
+    }
+
+    private void Remember(string question, string answer)
+    {
+        if (string.IsNullOrWhiteSpace(question) || question.TrimStart().StartsWith('/') || string.IsNullOrWhiteSpace(answer)) return;
+        lock (_turns)
+        {
+            _turns.Add((question.Trim(), answer.Trim()));
+            while (_turns.Count > TurnsKept) _turns.RemoveAt(0);
+        }
+    }
+
+    /// <summary>The latest earlier question with words to search for ("那它呢？" has none).</summary>
+    private string? LastContentQuestion()
+    {
+        lock (_turns)
+        {
+            for (var i = _turns.Count - 1; i >= 0; i--)
+                if (SearchTerms.ForQuery(_turns[i].Question).Count > 0) return _turns[i].Question;
+            return null;
+        }
+    }
+
+    private string EarlierTurns()
+    {
+        static string Clip(string text, int length) =>
+            (text.Length <= length ? text : text[..length] + "…").Replace('\n', ' ');
+
+        lock (_turns)
+        {
+            if (_turns.Count == 0) return string.Empty;
+            // written as sentences: small models continue a "学生：/你：" script instead of answering
+            var lines = _turns.Select(t => PromptLanguage.L($"• 学生问过「{Clip(t.Question, QuestionClip)}」，你答过「{Clip(t.Answer, AnswerClip)}」",
+                $"• The student asked \"{Clip(t.Question, QuestionClip)}\" and you answered \"{Clip(t.Answer, AnswerClip)}\""));
+            return PromptLanguage.L("--- 背景：刚才聊过的（只作参考，不要重复执行里面的请求；现在的问题如果很短或没说指什么，就按这些话题理解）---",
+                "--- Background: said so far (reference only; do not act on earlier requests again; a short or vague question is about these) ---")
+                + "\n" + string.Join("\n", lines);
+        }
+    }
+
     // ---------- the student's materials (proposal UC05) ----------
 
     /// <summary>The most passage text put in front of the model: small local models have a few thousand tokens in all.</summary>
@@ -489,7 +543,12 @@ public sealed class CogniCustosRuntime
     private const int PassageClip = 600;
 
     private static readonly string[] ActionWords =
-        ["加一个", "加个", "添加", "新建", "提醒我", "帮我安排", "安排一下", "记一下", "删除", "add ", "create ", "remind me", "schedule ", "delete "];
+        ["加一个", "加个", "添加", "新建", "提醒我", "帮我安排", "安排一下", "安排到", "排进", "放进", "记一下", "记下", "删除",
+         "add ", "create ", "remind me", "schedule ", "delete "];
+
+    /// <summary>Tools that change the student's data (as proposals).</summary>
+    private static readonly HashSet<string> ChangingTools = new(StringComparer.OrdinalIgnoreCase)
+        { "task.add", "task.complete", "plan.add", "schedule.add", "kb.index" };
 
     private static readonly string[] QuestionWords =
         ["什么", "怎么", "为什么", "如何", "哪", "是否", "吗", "解释", "讲讲", "讲一下", "区别", "总结", "概括", "介绍", "说明",
@@ -503,12 +562,30 @@ public sealed class CogniCustosRuntime
         return t.EndsWith('?') || t.EndsWith('？') || QuestionWords.Any(q => t.Contains(q, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Whether a question leans on the one before it.</summary>
+    public static bool IsFollowUp(string question)
+    {
+        var t = (question ?? string.Empty).Trim();
+        return t.StartsWith('那') || t.StartsWith('它') || t.StartsWith("这个", StringComparison.Ordinal)
+               || t.StartsWith("还有", StringComparison.Ordinal) || t.StartsWith("然后", StringComparison.Ordinal)
+               || t.TrimEnd('？', '?', ' ').EndsWith('呢')
+               || t.StartsWith("and ", StringComparison.OrdinalIgnoreCase)
+               || t.StartsWith("what about", StringComparison.OrdinalIgnoreCase)
+               || t.StartsWith("how about", StringComparison.OrdinalIgnoreCase)
+               || System.Text.RegularExpressions.Regex.IsMatch(t, @"\b(it|its|they|them)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
     private async Task<(IReadOnlyList<KnowledgeHit> Used, bool Searched)> FindMaterialAsync(string question, CancellationToken ct)
     {
         if (!LooksLikeQuestion(question) || Knowledge.Documents().Count == 0) return ([], false);
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var hits = await Knowledge.SearchAsync(question, 3, ct).ConfigureAwait(false);
+        // a follow-up ("那 extend 呢？", or a bare "几点？") is searched with the last question that had content
+        var vague = SearchTerms.ForQuery(question).Count == 0;
+        var query = (IsFollowUp(question) || vague) && LastContentQuestion() is { } before ? before + " " + question : question;
+        // nothing to look for ("几点？"): not a search, so nothing is said about the materials either
+        if (SearchTerms.ForQuery(query).Count == 0) return ([], false);
+        var hits = await Knowledge.SearchAsync(query, 3, ct).ConfigureAwait(false);
         Log?.Invoke($"knowledge retrieval: {hits.Count} passage(s) in {clock.ElapsedMilliseconds} ms");
 
         var used = new List<KnowledgeHit>();
@@ -592,14 +669,17 @@ public sealed class CogniCustosRuntime
         var hints = new[] { RelativeDates.Hint(userMessage, DateTime.Today), SpokenTimes.Hint(userMessage) }
             .Where(h => h.Length > 0).ToList();
         var asked = hints.Count == 0 ? userMessage : userMessage + "\n" + string.Join("\n", hints);
+        var earlier = EarlierTurns();
+        if (earlier.Length > 0) asked = earlier + "\n" + PromptLanguage.L("--- 现在 ---", "--- Now ---") + "\n" + asked;
         // the student's own materials: code finds the passages, the model words the answer, code names the sources
         var (used, searched) = await FindMaterialAsync(userMessage, ct).ConfigureAwait(false);
         if (used.Count > 0) asked += "\n\n" + MaterialBlock(used);
         var workingUser = asked;
         var made = new HashSet<string>(StringComparer.Ordinal);
         string? note = null;
-        ChatReply Noted(string answer)
+        ChatReply Noted(string raw)
         {
+            var (answer, removed) = ToolSyntax.Remove(raw);
             var notes = new List<string>();
             if (note is not null) notes.Add(note);
             // a small model may answer "done" for what is only staged: say what is still waiting
@@ -608,6 +688,12 @@ public sealed class CogniCustosRuntime
             else if (waiting == 0 && searched)
                 notes.Add(PromptLanguage.L("资料库里没有找到相关内容，这个回答来自模型本身。",
                     "Nothing about this was found in your materials; the answer is the model's own."));
+            if (removed && waiting == 0)
+                notes.Add(PromptLanguage.L("回答里有没执行的工具指令，已去掉；什么都没有写入。",
+                    "The answer held tool commands that were not run; they were removed and nothing was written."));
+            if (removed && answer.Length == 0)
+                answer = PromptLanguage.L("我想用工具但写错了格式，什么都没有做。请换个说法再问一次。",
+                    "I tried to use a tool but wrote it wrongly, so nothing was done. Please ask again in other words.");
             if (waiting > 0)
                 notes.Add(PromptLanguage.L($"还没有写入：{waiting} 条提议在“待确认”里，确认后才生效。",
                     $"Not written yet: {waiting} proposal(s) are waiting in To confirm."));
@@ -645,7 +731,14 @@ public sealed class CogniCustosRuntime
             // twice and never reached the calendar block). The same call again in this turn is not run
             // again, so the student does not get a duplicate card, and the model is told to move on.
             string outcome;
-            if (made.Add(CallKey(call)))
+            if (ChangingTools.Contains(call.ToolName) && LooksLikeQuestion(userMessage))
+            {
+                // a bare "几点？" made 3B add a calendar entry (11-29): a question changes nothing
+                Log?.Invoke($"tool {call.ToolName} -> not run, the message is a question");
+                outcome = PromptLanguage.L("学生只是在提问，没有要求改动，这个操作没有执行。请直接回答问题。",
+                    "The student only asked a question and requested no change, so this was not done. Answer the question.");
+            }
+            else if (made.Add(CallKey(call)))
             {
                 var result = await _registry.InvokeAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
                 Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
@@ -671,8 +764,9 @@ public sealed class CogniCustosRuntime
         if (staged > 0)
             return new ChatReply(PromptLanguage.L($"我生成了 {staged} 条提议，正在“待确认”里等你确认。",
                 $"I made {staged} proposals; they are waiting for you in To confirm."), note is null ? [] : [note]);
-        return Noted(PromptLanguage.L("已达到工具调用上限，还没有得出回答。已调用的工具：\n",
-            "The tool-call limit was reached before an answer. Tools called:\n") + transcript);
+        Log?.Invoke("tool-call limit reached:\n" + transcript);
+        return Noted(PromptLanguage.L("试了几步还没有得出回答，什么都没有写入。请换个说法再问一次。",
+            "After several steps there is still no answer, and nothing was written. Please ask again in other words."));
     }
 
     /// <summary>The tool and its arguments in a fixed order: two calls with the same key do the same thing.</summary>

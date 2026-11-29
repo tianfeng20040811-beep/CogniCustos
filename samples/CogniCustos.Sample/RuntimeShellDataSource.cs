@@ -492,6 +492,8 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         else _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
     }
 
+    public void NewConversation() => _rt.ResetConversation();
+
     public string LocalModelStatus() => _rt.LocalModels.StatusText();
 
     /// <summary>

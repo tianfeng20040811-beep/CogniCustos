@@ -26,7 +26,27 @@ public static class AgentProtocol
         if (string.IsNullOrWhiteSpace(raw)) return null;
         var json = ExtractJsonObject(raw);
         var parsed = json is null ? null : ParseJson(json, isKnownTool);
-        return parsed ?? ParseCallSyntax(raw, isKnownTool, parametersOf) ?? RecoverAnswer(raw);
+        return parsed ?? ParseCallSyntax(raw, isKnownTool, parametersOf) ?? ScriptedAnswer(raw) ?? RecoverAnswer(raw);
+    }
+
+    // ---------- the protocol written out as a script ----------
+
+    private static readonly Regex AnswerObject = new(@"\{\s*""action""\s*:\s*""answer""", RegexOptions.CultureInvariant);
+
+    private static readonly Regex ScriptMarker = new(@"最终回答|[Ff]inal answer|调用工具|""action""\s*:\s*""tool""",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// qwen2.5:3b, asked a follow-up (11-29), wrote "- 调用工具：{broken call}" and then
+    /// "- 最终回答：{answer}". The last answer object is the reply; the broken call is not run.
+    /// </summary>
+    private static Call? ScriptedAnswer(string raw)
+    {
+        var last = AnswerObject.Matches(raw).LastOrDefault();
+        if (last is null || !ScriptMarker.IsMatch(raw[..last.Index])) return null;
+        var json = ExtractJsonObject(raw[last.Index..]);
+        var call = json is null ? null : ParseJson(json, null);
+        return call?.Kind == Kind.Answer ? call : RecoverAnswer(raw[last.Index..]);
     }
 
     // ---------- an answer object that does not parse ----------
@@ -376,4 +396,43 @@ public static class AgentProtocol
 
         return null;
     }
+}
+
+/// <summary>
+/// Tool commands a model wrote inside its answer instead of calling (small models do: "task.add
+/// {...}" in a list, or a broken {"action":"tool"...}). The student never sees them raw: a titled
+/// one becomes its title, the rest are dropped.
+/// </summary>
+public static partial class ToolSyntax
+{
+    public static (string Text, bool Removed) Remove(string answer)
+    {
+        var removed = false;
+        var text = Command().Replace(answer ?? string.Empty, match =>
+        {
+            removed = true;
+            var title = Title().Match(match.Value);
+            return title.Success ? title.Groups[1].Value : string.Empty;
+        });
+        if (!removed) return (text.Trim(), false);
+
+        // lines left empty or holding only a list mark or a lead-in go too
+        var lines = text.Split('\n')
+            .Select(l => l.TrimEnd())
+            .Where(l => !LeftOver().IsMatch(l));
+        return (Blank().Replace(string.Join("\n", lines), "\n\n").Trim(), true);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"\{\s*""action""\s*:\s*""tool""[^\n]*|(?<![A-Za-z_.])(task\.add|task\.complete|task\.list|plan\.add|plan\.tree|schedule\.add|schedule\.day|kb\.index|kb\.search|sandbox\.write|sandbox\.read|time\.now|doc\.search|fs\.read)\s*[\(\{][^\n]*")]
+    private static partial System.Text.RegularExpressions.Regex Command();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"""title""\s*[:：]\s*""([^""\n]+)""")]
+    private static partial System.Text.RegularExpressions.Regex Title();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*(?:[-*•]|\d+[.、)])?\s*(?:调用工具|调用|Call|call the tool)?\s*[:：]?\s*`*\s*$")]
+    private static partial System.Text.RegularExpressions.Regex LeftOver();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\n{3,}")]
+    private static partial System.Text.RegularExpressions.Regex Blank();
 }
