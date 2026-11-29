@@ -472,6 +472,85 @@ internal static class Program
             }
         });
 
+        await Check("plan: blocks go into free time before each deadline, inside the guidance, spread over days", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "plan-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var now = new DateTime(2027, 3, 1, 10, 0, 0); // a Monday
+                await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
+                await runtime.Tasks.AddPlannedAsync("读第 3 章", "2027-03-03", "short", null);
+                await runtime.Tasks.AddPlannedAsync("交数据库大作业", "2027-03-08", "mid", null);
+                await runtime.Tasks.AddPlannedAsync("拿到一等成绩", "2027-03-06", "long", null);
+                await runtime.Schedule.AddAsync("2027-03-01", "20:00", "21:00", "社团", null);
+                await ((SandboxStore)runtime.Sandbox).SetGuidanceAsync("周五下午不排复习。复习只排在晚上 8 点以后。回答先给结论，再给要点。");
+
+                var draft = await runtime.DraftStudyPlanAsync(now);
+                var exam = draft.Blocks.Where(b => b.Title.Contains("SDLC")).ToList();
+                var ok = draft.Blocks.Count == 3 + 1 + 2 && exam.Count == 3 && exam.Select(b => b.Date).Distinct().Count() == 3
+                         && exam.All(b => b.Date < new DateOnly(2027, 3, 5))
+                         && draft.Blocks.Single(b => b.Title.Contains("第 3 章")).Date < new DateOnly(2027, 3, 3)
+                         && draft.Blocks.All(b => b.Start >= new TimeSpan(20, 0, 0) && b.End <= new TimeSpan(22, 0, 0))
+                         && !draft.Blocks.Any(b => b.Date == new DateOnly(2027, 3, 1) && b.Start < new TimeSpan(21, 0, 0))
+                         && !draft.Blocks.Any(b => b.Title.Contains("一等成绩"))
+                         && draft.Preferences.Unread.Count == 0 && draft.Unplaced.Count == 0
+                         && draft.Deadlines.Count == 2;
+                // 22:00 - 20:00 is one 90-minute block a day; seven days hold all six
+                if (!ok) Console.WriteLine($"      blocks={string.Join("; ", draft.Blocks.Select(b => $"{b.Date:MM-dd} {b.Start:hh\\:mm} {b.Title}"))} unplaced={draft.Unplaced.Count} unread={string.Join("|", draft.Preferences.Unread)} deadlines={draft.Deadlines.Count}");
+
+                var proposal = await runtime.StageStudyPlanAsync(draft);
+                var again = await runtime.DraftStudyPlanAsync(now);
+                var noDouble = again.Blocks.All(b => draft.Blocks.All(o => o.Date != b.Date || o.End <= b.Start || b.End <= o.Start));
+                var approved = proposal is not null && runtime.Gate.Approve(proposal.Id).Ok;
+                var written = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-07")).Count(b => b.TaskId is not null);
+                var output = await runtime.Sandbox.ReadAsync("output");
+                return ok && proposal!.Changes.Count == 6 && noDouble && approved && written == 6 && output.Contains("SDLC");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("plan: the exam with the fewest days goes first; what does not fit is said; overdue work comes next", () =>
+        {
+            var now = new DateTime(2027, 3, 1, 10, 0, 0);
+            var tasks = new List<TaskItem>
+            {
+                new(1, "期末考试", "2027-03-02", false, "short"),
+                new(2, "补交作业", "2027-02-27", false, "short"),
+            };
+            var draft = StudyPlanner.Draft(now, tasks, [], "晚上8点以后不排。上午不排。每天最多 2 小时");
+            var overdue = draft.Blocks.Where(b => b.TaskId == 2).ToList();
+            var ok = draft.Unplaced.Any(u => u.TaskId == 1 && u.MinutesLeft == 180)
+                     && overdue.Count == 2 && overdue[0].Date == new DateOnly(2027, 3, 2)
+                     && draft.Blocks.All(b => b.End <= new TimeSpan(20, 0, 0) && b.Start >= new TimeSpan(12, 0, 0))
+                     && draft.Blocks.GroupBy(b => b.Date).All(g => g.Sum(b => (b.End - b.Start).TotalMinutes) <= 120);
+            if (!ok) Console.WriteLine($"      blocks={string.Join("; ", draft.Blocks.Select(b => $"{b.TaskId} {b.Date:MM-dd} {b.Start:hh\\:mm}-{b.End:hh\\:mm}"))} unplaced={string.Join(";", draft.Unplaced.Select(u => $"{u.TaskId}:{u.MinutesLeft}"))}");
+            return Task.FromResult(ok);
+        });
+
+        await Check("plan: preferences are read clause by clause, and what was not read is kept", () =>
+        {
+            var weekend = StudyPlanner.ReadPreferences("周末不排复习");
+            var only = StudyPlanner.ReadPreferences("只排周末");
+            var late = StudyPlanner.ReadPreferences("晚上10点以后不排");
+            var en = StudyPlanner.ReadPreferences("Revision only after 8 pm. At most 2 hours a day. No study on Friday afternoons.");
+            var friday = StudyPlanner.ReadPreferences("周五晚上8点以后不排");
+            var unread = StudyPlanner.ReadPreferences("周三有空再说。回答要点式。");
+            var ok = weekend.Excluded.Select(x => x.Day).Distinct().OrderBy(d => d).SequenceEqual(new[] { DayOfWeek.Sunday, DayOfWeek.Saturday })
+                     && only.Excluded.Select(x => x.Day).Distinct().Count() == 5 && only.Excluded.All(x => x.Day is not DayOfWeek.Saturday and not DayOfWeek.Sunday)
+                     && late.Latest == new TimeSpan(22, 0, 0) && late.Earliest == StudyPlanner.DefaultEarliest
+                     && en.Earliest == new TimeSpan(20, 0, 0) && en.MaxMinutesPerDay == 120
+                     && en.Excluded is [{ Day: DayOfWeek.Friday } f] && f.From == new TimeSpan(12, 0, 0) && en.Unread.Count == 0
+                     && friday.Latest == StudyPlanner.DefaultLatest && friday.Excluded is [{ Day: DayOfWeek.Friday } g] && g.From == new TimeSpan(20, 0, 0)
+                     && unread.Unread.SequenceEqual(new[] { "周三有空再说" });
+            if (!ok) Console.WriteLine($"      weekend={weekend.Excluded.Count} only={only.Excluded.Count} late={late.Earliest}-{late.Latest} en={en.Earliest} {en.MaxMinutesPerDay} {en.Excluded.Count} {string.Join("|", en.Unread)} friday={friday.Latest} {friday.Excluded.Count} unread={string.Join("|", unread.Unread)}");
+            return Task.FromResult(ok);
+        });
+
         await Check("checker: a clip never cuts through a value", () =>
         {
             var mail = SensitiveContentChecker.ClipSafely(new string('学', 380) + " john.tan@gmail.com", 390);

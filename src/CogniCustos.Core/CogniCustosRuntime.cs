@@ -784,6 +784,62 @@ public sealed class CogniCustosRuntime
             $"(Unconfirmed material, not in the context) {handles} — should I use it once you confirm it?");
     }
 
+    // ---------- a study plan on request (proposal UC09) ----------
+
+    /// <summary>
+    /// The coming week's study plan from the open tasks, the calendar (blocks still waiting to be
+    /// confirmed count as booked) and the student's guidance box. Nothing is written.
+    /// </summary>
+    public async Task<StudyPlanDraft> DraftStudyPlanAsync(DateTime now, CancellationToken ct = default)
+    {
+        var today = DateOnly.FromDateTime(now);
+        string Day(DateOnly day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var tasks = await Tasks.ListAsync(ct).ConfigureAwait(false);
+        var calendar = (await Schedule.ListRangeAsync(Day(today), Day(today.AddDays(6)), ct).ConfigureAwait(false)).ToList();
+        calendar.AddRange(WaitingBlocks());
+        var guidance = (Sandbox as SandboxStore)?.Latest(SandboxStore.GuidanceSection)?.Text;
+        return StudyPlanner.Draft(now, tasks, calendar, guidance);
+    }
+
+    /// <summary>
+    /// The chosen blocks become one proposal to confirm (UC10), and the draft is written into the
+    /// sandbox as the assistant's output. Null when nothing was chosen.
+    /// </summary>
+    public async Task<Proposal?> StageStudyPlanAsync(StudyPlanDraft draft, IReadOnlyCollection<int>? chosen = null,
+        CancellationToken ct = default)
+    {
+        var proposal = StudyPlanner.Stage(Gate, draft, chosen);
+        if (proposal is null) return null;
+
+        var lines = draft.Blocks.Where((_, i) => chosen is null || chosen.Contains(i))
+            .Select(b => $"{b.Date:MM/dd} {b.Start:hh\\:mm}-{b.End:hh\\:mm} {b.Title}");
+        await Sandbox.WriteSectionAsync("output", proposal.Title + "\n" + string.Join("\n", lines), ct).ConfigureAwait(false);
+        await Sandbox.AppendThoughtAsync($"drafted a study plan -> {proposal.Id}", ct).ConfigureAwait(false);
+        return proposal;
+    }
+
+    /// <summary>Calendar blocks proposed and not yet decided (id 0: not in the calendar).</summary>
+    private IEnumerable<ScheduleBlock> WaitingBlocks()
+    {
+        foreach (var change in Gate.Pending().SelectMany(p => p.Changes).Where(c => c.Target == PlannerTools.TargetScheduleAdd))
+        {
+            ScheduleBlock? block = null;
+            try
+            {
+                using var doc = JsonDocument.Parse(change.Payload);
+                string Text(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+                    ? v.GetString() ?? "" : "";
+                block = new ScheduleBlock(0, Text("date"), Text("start"), Text("end"), Text("title"), null);
+            }
+            catch (JsonException)
+            {
+                // an unreadable proposal books nothing
+            }
+
+            if (block is not null) yield return block;
+        }
+    }
+
     // ---------- the record of each request, and the student's guidance (proposal UC11) ----------
 
     /// <summary>How much of a looked-up text or an answer is kept in the record.</summary>
