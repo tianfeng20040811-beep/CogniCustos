@@ -1378,6 +1378,55 @@ internal static class Program
             Check(field.DisplayValue == "deepseek-reasoner", "the row does not show the new value");
         });
 
+        Test("a_saved_cloud_model_is_removed_in_two_presses", (_, _) =>
+        {
+            var source = new RecordingSource();
+            source.SaveCloud("demo-cloud", "http://127.0.0.1:9/v1", "demo-key");
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                var model = shell.Settings.Model;
+                Check(model.HasSavedCloud, "a saved cloud model is not offered for removal");
+                model.RemoveCloudCommand.Execute(null);
+                Pump();
+                Check(model.RemoveArmed && source.CloudModel == "demo-cloud", "one press must only ask again");
+                model.RemoveCloudCommand.Execute(null);
+                Pump();
+                Check(source.CloudModel is null && source.CloudKey is null, "the second press did not remove it");
+                Check(!model.HasSavedCloud && !model.RemoveArmed, "the button stayed after removal");
+                Check(model.ModelName.Value.Length == 0 && model.Url.Value.Length == 0 && model.ApiKey.DisplayValue.Length == 0,
+                    "the removed values are still in the form");
+                Check(!shell.ModelIsCloud, "the assistant badge still says cloud");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("an_unconfigured_cloud_form_is_empty_and_has_nothing_to_remove", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                var model = shell.Settings.Model;
+                Check(!model.HasSavedCloud, "nothing is saved, yet removal is offered");
+                Check(model.ModelName.Value.Length == 0 && model.Url.Value.Length == 0, "made-up values are shown as if saved");
+                Check(model.ApiKey.DisplayValue.Length == 0 && model.ApiKey.IsBlank, "an empty key is shown as a saved one");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
         Test("model_field_escape_restores_the_old_value", (vm, _) =>
         {
             var field = vm.Settings.Model.ModelName;
@@ -3575,15 +3624,23 @@ internal sealed class RecordingSource : IShellDataSource
     public bool Gpu { get; private set; }
 
     public (string Model, string Url, bool Configured) CloudSettings() =>
-        (CloudModel ?? "deepseek-flash", CloudUrl ?? "https://api.deepseek.com", CloudModel is not null);
+        (CloudModel ?? string.Empty, CloudUrl ?? string.Empty, CloudModel is not null);
 
     public string? CloudModel { get; private set; }
     public string? CloudUrl { get; private set; }
+    public string? CloudKey { get; private set; }
 
     public string? SaveCloud(string model, string url, string apiKey)
     {
         CloudModel = model;
         CloudUrl = url;
+        CloudKey = apiKey;
+        return null;
+    }
+
+    public string? RemoveCloud()
+    {
+        CloudModel = CloudUrl = CloudKey = null;
         return null;
     }
 

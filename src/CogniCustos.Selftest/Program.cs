@@ -2077,6 +2077,31 @@ internal static class Program
                          && answer.Contains("stub answer");
         });
 
+        // 11-29: the settings form shows dots for a saved key; saving after changing only the model name
+        // wrote the dots as the key
+        await Check("cloud: the masked key keeps the saved one, and only for the address it was saved for", () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "cloudkey-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = runtime.CloudModels;
+                cloud.UseCloud("model-one", "https://api.example.com/v1", "made-up-key-1");
+                var sameAddress = cloud.UseCloud("model-two", "https://api.example.com/v1", "\u2022\u2022\u2022\u2022\u2022\u2022");
+                var keptKey = cloud.Settings.CloudApiKey;
+                var otherAddress = cloud.UseCloud("model-two", "https://other.example.org/v1", "\u2022\u2022\u2022\u2022\u2022\u2022");
+                Console.WriteLine($"      same address: {sameAddress.Ok}, key kept: {keptKey == "made-up-key-1"}; other address: {otherAddress.Ok}");
+                return Task.FromResult(sameAddress.Ok && keptKey == "made-up-key-1" && cloud.Model == "model-two"
+                                       && !otherAddress.Ok && cloud.BaseUrl == "https://api.example.com/v1"
+                                       && cloud.Settings.CloudApiKey == "made-up-key-1");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
         await Check("cloud: after a restart the saved configuration is registered again", async () =>
         {
             // The app's second launch: nothing but settings.json on disk. This is the path a user

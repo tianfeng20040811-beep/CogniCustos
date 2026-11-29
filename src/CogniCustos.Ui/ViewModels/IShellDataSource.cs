@@ -93,6 +93,9 @@ public interface IShellDataSource
     /// <summary>Save and apply the primary model. Null on success, else the reason.</summary>
     string? SaveCloud(string model, string url, string apiKey);
 
+    /// <summary>Forget the primary model and its key. Null on success, else the reason.</summary>
+    string? RemoveCloud() => CogniCustos.Ui.Localization.Localizer.Get("Settings.Model.RemoveUnsupported");
+
     // ---------- retrieval: email accounts and web pages ----------
 
     /// <summary>What the email section shows about Thunderbird's local mail store.</summary>

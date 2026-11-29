@@ -16,9 +16,10 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public ModelConfigurationViewModel()
     {
-        ModelName = new ModelField("Settings.Model.Name", "deepseek-flash");
-        Url = new ModelField("Settings.Model.Url", "https://api.deepseek.com");
-        ApiKey = new ModelField("Settings.Model.Api", "sk-placeholder-000000000000", secret: true);
+        // empty until the data source says what is saved: made-up values used to look like saved ones
+        ModelName = new ModelField("Settings.Model.Name", string.Empty);
+        Url = new ModelField("Settings.Model.Url", string.Empty);
+        ApiKey = new ModelField("Settings.Model.Api", string.Empty, secret: true);
         Fields = [ModelName, Url, ApiKey];
 
         _localModelName = Localizer.Get("Settings.Model.LocalModelName");
@@ -51,6 +52,19 @@ public sealed class ModelConfigurationViewModel : ObservableObject
             () => CloudTestRequested?.Invoke(ModelName.Value, Url.Value, ApiKey.Value),
             () => !IsTesting);
 
+        // removing the saved model takes two presses, like the other removals
+        RemoveCloudCommand = new RelayCommand(() =>
+        {
+            if (!RemoveArmed)
+            {
+                RemoveArmed = true;
+                return;
+            }
+
+            RemoveArmed = false;
+            CloudRemoveRequested?.Invoke();
+        });
+
         // explicit save: the three fields are written together or not at all
         SaveCommand = new RelayCommand(
             () => CloudSaveRequested?.Invoke(ModelName.Value, Url.Value, ApiKey.Value),
@@ -81,8 +95,48 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public string SaveStatusBrush => _saveFailed ? "#FF8E1B1B" : "#FF2E6B5A";
 
+    // ---------- removing the saved model ----------
+
+    private bool _hasSavedCloud;
+    private bool _removeArmed;
+
+    public RelayCommand RemoveCloudCommand { get; }
+
+    /// <summary>Raised on the second press; the shell removes it through the data source.</summary>
+    public event Action? CloudRemoveRequested;
+
+    public bool HasSavedCloud
+    {
+        get => _hasSavedCloud;
+        private set => Set(ref _hasSavedCloud, value);
+    }
+
+    public bool RemoveArmed
+    {
+        get => _removeArmed;
+        private set
+        {
+            if (Set(ref _removeArmed, value)) OnPropertyChanged(nameof(RemoveLabel));
+        }
+    }
+
+    public string RemoveLabel => Localizer.Get(RemoveArmed ? "Settings.Model.RemoveConfirm" : "Settings.Model.Remove");
+
+    /// <summary>The saved model is gone: the form is empty again.</summary>
+    public void MarkRemoved()
+    {
+        foreach (var field in Fields) field.Clear();
+        HasSavedCloud = false;
+        RemoveArmed = false;
+        _dirty = false;
+        _saveFailed = false;
+        _saveStatus = Localizer.Get("Settings.Model.Removed");
+        NotifySave();
+    }
+
     private void MarkDirty()
     {
+        RemoveArmed = false;
         _dirty = true;
         _saveStatus = string.Empty;
         NotifySave();
@@ -206,12 +260,19 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public void SetCloudStatus(string status) => CloudStatus = status;
 
-    /// <summary>Seed the fields from what is already saved.</summary>
+    /// <summary>Seed the fields from what is saved. Typed values not saved yet are left alone.</summary>
     public void SetCloudValues(string model, string url, bool configured)
     {
+        HasSavedCloud = configured;
+        RemoveArmed = false;
+        if (HasUnsavedChanges) return;
+
         if (!string.IsNullOrWhiteSpace(model)) ModelName.SetValue(model);
+        else if (!configured) ModelName.Clear();
         if (!string.IsNullOrWhiteSpace(url)) Url.SetValue(url);
-        if (configured) ApiKey.SetValue("••••••");
+        else if (!configured) Url.Clear();
+        if (configured) ApiKey.SetValue("\u2022\u2022\u2022\u2022\u2022\u2022");
+        else ApiKey.Clear();
     }
 
     public RelayCommand ToggleGpuCommand { get; }
@@ -420,6 +481,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(CheckLabel));
         OnPropertyChanged(nameof(DeleteLabel));
         OnPropertyChanged(nameof(AddLabel));
+        OnPropertyChanged(nameof(RemoveLabel));
         OnPropertyChanged(nameof(OllamaTitleLabel));
         OnPropertyChanged(nameof(OllamaAddressLabel));
         OnPropertyChanged(nameof(OllamaModelLabel));

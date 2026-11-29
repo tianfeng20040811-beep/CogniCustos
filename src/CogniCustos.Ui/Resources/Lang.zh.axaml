@@ -623,6 +623,11 @@
   <x:String x:Key="Settings.Model.TestFail">连接失败</x:String>
   <x:String x:Key="Settings.Model.Save">保存</x:String>
   <x:String x:Key="Settings.Model.SaveHint">只有按「保存」才会写入：三个字段一起保存；被拒绝的原因就显示在这里。</x:String>
+  <x:String x:Key="Settings.Model.Remove">移除云端模型</x:String>
+  <x:String x:Key="Settings.Model.RemoveConfirm">确认移除</x:String>
+  <x:String x:Key="Settings.Model.Removed">已移除云端模型，之后由本地模型回答</x:String>
+  <x:String x:Key="Settings.Model.NotSet">未填写</x:String>
+  <x:String x:Key="Settings.Model.RemoveUnsupported">这个数据源不支持移除云端模型。</x:String>
   <x:String x:Key="Settings.Model.Unsaved">未保存</x:String>
   <x:String x:Key="Settings.Model.Saved">已保存</x:String>
   <x:String x:Key="Settings.Email.Unverified">未验证</x:String>

@@ -422,10 +422,22 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public bool RemoveWebSource(string url) => true;
 
-    public (string Model, string Url, bool Configured) CloudSettings() =>
-        ("deepseek-flash", "https://api.deepseek.com", true);
+    private bool _cloudRemoved;
 
-    public string? SaveCloud(string model, string url, string apiKey) => null;
+    public (string Model, string Url, bool Configured) CloudSettings() =>
+        _cloudRemoved ? (string.Empty, string.Empty, false) : ("deepseek-flash", "https://api.deepseek.com", true);
+
+    public string? SaveCloud(string model, string url, string apiKey)
+    {
+        _cloudRemoved = false;
+        return null;
+    }
+
+    public string? RemoveCloud()
+    {
+        _cloudRemoved = true;
+        return null;
+    }
 
     public bool GpuEnabled() => false;
 

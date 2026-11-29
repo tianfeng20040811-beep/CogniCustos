@@ -402,6 +402,12 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    public string? RemoveCloud()
+    {
+        var (ok, message) = _rt.CloudModels.ClearCloud();
+        return ok ? null : message;
+    }
+
     public (string Status, bool Available, bool Enabled) ThunderbirdMail()
     {
         var folders = _rt.MailFolders;
@@ -832,7 +838,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The endpoint address must be an absolute http(s) address."), 0);
 
-        if (apiKey.Length == 0) apiKey = _rt.CloudModels.Settings.CloudApiKey ?? string.Empty;
+        var (keyOk, key, keyProblem) = _rt.CloudModels.ResolveKey(url, apiKey);
+        if (!keyOk) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, keyProblem, 0);
+        apiKey = key;
 
         var provider = new CogniCustos.Adapters.OpenAiCompatibleProvider(url, model, apiKey);
         var result = await provider.TestAsync().ConfigureAwait(false);

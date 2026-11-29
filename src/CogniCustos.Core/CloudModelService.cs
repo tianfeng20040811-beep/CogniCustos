@@ -62,11 +62,39 @@ public sealed class CloudModelService
     /// <summary>Never returns the key itself.</summary>
     public string KeyHint => string.IsNullOrWhiteSpace(Settings.CloudApiKey) ? "" : PromptLanguage.L("已填写", "filled in");
 
+    /// <summary>
+    /// The key that what the form holds stands for. The form shows dots for a saved key; the dots (or
+    /// an empty box) mean "the saved one", and the saved key only ever goes to the address it was saved
+    /// for, so changing the address cannot carry it to another server.
+    /// </summary>
+    public (bool Ok, string Key, string Message) ResolveKey(string baseUrl, string apiKey)
+    {
+        apiKey = (apiKey ?? string.Empty).Trim();
+        var masked = apiKey.Length > 0 && apiKey.All(c => c == '\u2022');
+        if (apiKey.Length > 0 && !masked) return (true, apiKey, string.Empty);
+
+        var saved = Settings.CloudApiKey ?? string.Empty;
+        if (saved.Length > 0 && SameAddress(baseUrl, Settings.CloudBaseUrl)) return (true, saved, string.Empty);
+        if (masked && saved.Length > 0)
+            return (false, string.Empty, PromptLanguage.L(
+                "接口地址换了，请重新填写 API 密钥：原来的密钥只发给原来的地址。",
+                "The address changed: enter the API key again. The saved key only goes to the address it was saved for."));
+        return (true, string.Empty, string.Empty);
+    }
+
+    private static bool SameAddress(string? one, string? other) =>
+        Uri.TryCreate(one, UriKind.Absolute, out var a) && Uri.TryCreate(other, UriKind.Absolute, out var b)
+        && a.Scheme == b.Scheme && a.Port == b.Port && a.Host.Equals(b.Host, StringComparison.OrdinalIgnoreCase);
+
     public (bool Ok, string Message) UseCloud(string model, string baseUrl, string apiKey)
     {
         model = (model ?? string.Empty).Trim();
         baseUrl = (baseUrl ?? string.Empty).Trim();
         apiKey = (apiKey ?? string.Empty).Trim();
+
+        var (keyOk, resolved, keyProblem) = ResolveKey(baseUrl, apiKey);
+        if (!keyOk) return (false, keyProblem);
+        apiKey = resolved;
 
         if (model.Length == 0) return (false, PromptLanguage.L("请填写模型名称。", "Enter the model name."));
         if (baseUrl.Length == 0) return (false, PromptLanguage.L("请填写接口地址（OpenAI 格式）。", "Enter the URL (OpenAI format)."));

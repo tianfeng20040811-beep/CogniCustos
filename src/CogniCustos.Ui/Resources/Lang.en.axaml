@@ -624,6 +624,11 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Settings.Model.TestFail">failed</x:String>
   <x:String x:Key="Settings.Model.Save">Save</x:String>
   <x:String x:Key="Settings.Model.SaveHint">Nothing is written until you press Save: all three fields are stored together, and the reason for a refusal appears here.</x:String>
+  <x:String x:Key="Settings.Model.Remove">Remove cloud model</x:String>
+  <x:String x:Key="Settings.Model.RemoveConfirm">Confirm removal</x:String>
+  <x:String x:Key="Settings.Model.Removed">Cloud model removed; the local model answers from now on</x:String>
+  <x:String x:Key="Settings.Model.NotSet">Not set</x:String>
+  <x:String x:Key="Settings.Model.RemoveUnsupported">This data source cannot remove the cloud model.</x:String>
   <x:String x:Key="Settings.Model.Unsaved">unsaved changes</x:String>
   <x:String x:Key="Settings.Model.Saved">saved</x:String>
   <x:String x:Key="Settings.Email.Unverified">unverified</x:String>

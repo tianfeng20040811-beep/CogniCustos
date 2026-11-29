@@ -1228,10 +1228,28 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
         Settings.Model.MarkSaved(model);
 
-        Settings.Model.SetCloudStatus(_source.CloudSettings().Configured
+        var saved = _source.CloudSettings();
+        Settings.Model.SetCloudValues(saved.Model, saved.Url, saved.Configured);
+        Settings.Model.SetCloudStatus(saved.Configured
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
+        UpdateModelBadge();
         SetToast(Localizer.Get("Settings.Model.CloudSavedShort"));
+    }
+
+    private void RemoveCloud()
+    {
+        if (_source.RemoveCloud() is { } failure)
+        {
+            Settings.Model.ShowSaveFailure(failure);
+            SetToast(failure);
+            return;
+        }
+
+        Settings.Model.MarkRemoved();
+        Settings.Model.SetCloudStatus(Localizer.Get("Settings.Model.CloudNotConfigured"));
+        UpdateModelBadge();
+        SetToast(Localizer.Get("Settings.Model.Removed"));
     }
 
     private void ToggleGpu(bool enabled)
@@ -1269,6 +1287,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Settings.Model.OllamaEnableRequested += EnableOllama;
         Settings.Model.GpuToggleRequested += ToggleGpu;
         Settings.Model.CloudSaveRequested += SaveCloud;
+        Settings.Model.CloudRemoveRequested += RemoveCloud;
         Settings.Model.CloudTestRequested += TestCloud;
 
         Settings.EmailRetrieval.AddRequested += AddEmailAccount;
