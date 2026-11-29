@@ -2617,6 +2617,503 @@ internal static class Program
                    && fetcher.Requested[0].StartsWith("https://", StringComparison.Ordinal);
         });
 
+        // ---------- the portal (course pages, timetable, planner files) ----------
+
+        await Check("portal: the session sends only the cookies that belong to the host, path and scheme", async () =>
+        {
+            var now = DateTimeOffset.Now;
+            var session = new PortalSession();
+            session.Replace(
+            [
+                new PortalCookie("sid", "s1", ".usm.my", "/", Secure: true, Expires: now.AddHours(1)),
+                new PortalCookie("course", "c1", "elearning.usm.my", "/course", Secure: true, Expires: now.AddHours(1)),
+                new PortalCookie("stale", "x", "elearning.usm.my", "/", Secure: true, Expires: now.AddHours(-1)),
+                new PortalCookie("other", "o", "example.org", "/", Secure: false)
+            ], now);
+
+            var course = session.HeaderFor(new Uri("https://elearning.usm.my/course/view.php?id=7"), now) ?? "";
+            var my = session.HeaderFor(new Uri("https://elearning.usm.my/my/"), now) ?? "";
+            var plain = session.HeaderFor(new Uri("http://elearning.usm.my/my/"), now) ?? "";
+            var elsewhere = session.HeaderFor(new Uri("https://example.com/"), now);
+            Console.WriteLine($"      course='{course}' my='{my}' plain='{plain}'");
+
+            return course.Contains("sid=s1") && course.Contains("course=c1")
+                   && my.Contains("sid=s1") && !my.Contains("course=c1")
+                   && plain.Length == 0
+                   && !my.Contains("stale") && !course.Contains("stale")
+                   && elsewhere is null
+                   && session.Covers("elearning.usm.my", now)
+                   && !session.Covers("example.com", now);
+        });
+
+        await Check("portal: a redirect to a host that is not allowed is not followed, and the session is not sent there", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var session = new PortalSession();
+            session.Replace([new PortalCookie("sid", "portal-session", "localhost", "/", Secure: false)]);
+            var reader = new PortalReader(new PortalFetcher(), () => ["localhost"], session);
+
+            var page = await reader.ReadAsync($"http://localhost:{server.Port}/away");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.Failed
+                   && server.Requests.All(r => r.Host != "127.0.0.1")
+                   && server.Requests.Any(r => r.Host == "localhost" && r.Cookie == "sid=portal-session");
+        });
+
+        await Check("portal: an allowed cross-host redirect carries that host's own session, not the first host's", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var session = new PortalSession();
+            session.Replace(
+            [
+                new PortalCookie("sid", "first-host", "localhost", "/", Secure: false),
+                new PortalCookie("other", "second-host", "127.0.0.1", "/", Secure: false)
+            ]);
+            var reader = new PortalReader(new PortalFetcher(), () => ["localhost", "127.0.0.1"], session);
+
+            var page = await reader.ReadAsync($"http://localhost:{server.Port}/away");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Ok && page.Html.Contains("another host")
+                   && server.Requests.Any(r => r.Host == "localhost" && r.Cookie == "sid=first-host")
+                   && server.Requests.Where(r => r.Host == "127.0.0.1").All(r => r.Cookie == "other=second-host");
+        });
+
+        await Check("portal: a body over the cap is refused instead of being read into memory", async () =>
+        {
+            var handler = new StubWebHandler("<html><body>" + new string('x', 400) + "</body></html>");
+            var session = new PortalSession();
+            var reader = new PortalReader(new PortalFetcher(handler), () => ["usm.my"], session);
+
+            var page = await reader.ReadAsync("https://elearning.usm.my/planner.pdf", maxBytes: 64);
+            Console.WriteLine($"      verdict {page.Verdict}; bytes={page.Length}");
+            return page.Verdict == WebVerdict.Failed && page.Length == 0;
+        });
+
+        await Check("portal: a sign-in form served with 200 reads as needing a login, not as material", async () =>
+        {
+            var handler = new StubWebHandler(
+                "<html><head><title>Log in</title></head><body>Please sign in with your username and password.</body></html>");
+            var reader = new PortalReader(new PortalFetcher(handler), () => ["usm.my"], new PortalSession());
+
+            var page = await reader.ReadAsync("https://elearning.usm.my/my/");
+            Console.WriteLine($"      verdict {page.Verdict}; detail='{page.Detail}'");
+            return page.Verdict == WebVerdict.NeedsLogin && page.Length == 0;
+        });
+
+        await Check("portal: an event the portal dropped becomes an archive card, and confirming archives the row", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-gone-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            var store = new PortalEventStore(Path.Combine(root, "state", "cognicustos.db"));
+            var site = store.EnsureSite("https://elearning.usm.my/sidang2627/my/");
+
+            var tutorial = new PortalEvent("CMT221W", PortalEventKind.Assignment, "Tutorial 2 Submission", Due: "2026-11-27");
+            var lab = new PortalEvent("CMT221W", PortalEventKind.Assignment, "Lab 5 Submission", Due: "2026-12-04");
+
+            store.Record(site, [tutorial, lab], DateTimeOffset.Now);
+            var missing = store.Record(site, [tutorial], DateTimeOffset.Now);
+
+            var plan = await PortalProposals.StageAsync([tutorial, lab], rt.Tasks, rt.Schedule, rt.Gate, "portal");
+            foreach (var card in plan.Cards) rt.Gate.Approve(card.Id);
+            var before = (await rt.Tasks.ListAsync()).Count;
+
+            var gone = PortalProposals.StageGone(missing, rt.Gate);
+            var archived = gone.Count == 1 ? rt.Gate.Approve(gone[0].Id) : null;
+            var approved = archived?.Ok == true;
+            var after = await rt.Tasks.ListAsync();
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      missing={missing.Count} goneCards={gone.Count} approved={approved} tasks {before}->{after.Count} " +
+                              $"said='{archived?.Content}'");
+
+            return missing.Count == 1 && missing[0].Title == "Lab 5 Submission"
+                   && gone.Count == 1 && approved
+                   && before == 2 && after.Count == 1
+                   && after.All(t => t.Title != "CMT221W · Lab 5 Submission");
+        });
+
+        await Check("portal: a course document becomes a download-into-the-knowledge-base card, once", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-file-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+
+            var documents = new List<(string Course, PortalActivity Document)>
+            {
+                ("CMT221W", new PortalActivity("resource", "Course Planner 2026/2027",
+                    new Uri("https://elearning.usm.my/sidang2627/mod/resource/view.php?id=25928"), "25928"))
+            };
+
+            var first = PortalProposals.StageDocuments(documents, rt.Knowledge, rt.Gate, "portal");
+            var again = PortalProposals.StageDocuments(documents, rt.Knowledge, rt.Gate, "portal");
+
+            // once the card is dismissed and the file is already in the knowledge base, no new card
+            foreach (var card in rt.Gate.Pending().ToList()) rt.Gate.Reject(card.Id);
+            rt.Knowledge.Import(new MaterialImport("CMT221W · Course Planner 2026/2027", "material", null, ["one page of planner text"]));
+            var afterImport = PortalProposals.StageDocuments(documents, rt.Knowledge, rt.Gate, "portal");
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      first={first.Count} again={again.Count} afterImport={afterImport.Count}");
+
+            return first.Count == 1
+                   && first[0].Target == PortalProposals.TargetFile
+                   && again.Count == 0
+                   && afterImport.Count == 0;
+        });
+
+        await Check("portal: links are absolute, de-duplicated, and a planner link is recognised", async () =>
+        {
+            const string html = """
+                <html><body>
+                <a href="/course/view.php?id=12">SEA205E</a>
+                <a href="/course/view.php?id=12">SEA205E again</a>
+                <a href="javascript:void(0)">menu</a>
+                <a href="mailto:tutor@usm.my">mail</a>
+                <a href="pluginfile.php/1/mod_resource/content/2/Course%20Planner%202026.pdf">Course Planner 2026</a>
+                <a href='https://elearning.usm.my/mod/assign/index.php'>Assignments</a>
+                </body></html>
+                """;
+
+            var links = PortalLinks.Extract(html, "https://elearning.usm.my/my/");
+            var planner = links.FirstOrDefault(l => l.Text.Contains("Planner", StringComparison.Ordinal));
+            var isDocument = planner is not null
+                             && PortalLinks.LooksLikeDocument(planner.Url.ToString(), planner.Text, out var why)
+                             && why == ".pdf";
+
+            Console.WriteLine($"      links={links.Count} planner={planner?.Url}");
+
+            return links.Count == 3
+                   && links.All(l => l.Url.Scheme is "http" or "https")
+                   && planner is not null && planner.Url.IsAbsoluteUri
+                   && isDocument
+                   && links.Any(l => l.Url.ToString() == "https://elearning.usm.my/mod/assign/index.php")
+                   && PortalLinks.LooksLikeDocument("https://elearning.usm.my/mod/resource/view.php?id=9", "Week 10 slides", out _);
+        });
+
+        await Check("portal: the month calendar yields dated assignment events, and attendance is not one", async () =>
+        {
+            const string html = """
+                <html><body>
+                <a data-action="view-day-link" data-year="2026" data-month="11" data-day="8" data-timestamp="1"></a>
+                <div data-region="day-content"><ul>
+                  <li data-region="event-item" data-event-component="mod_assign" data-event-eventtype="due"><a href="https://x/mod/assign/view.php?id=5"><span class="eventname">Lab 4 Submission is due</span></a></li>
+                  <li data-region="event-item" data-event-component="mod_attendance" data-event-eventtype="attendance"><a href="https://x/mod/attendance/view.php?id=1"><span class="eventname">Attendance</span></a></li>
+                </ul></div>
+                <a data-action="view-day-link" data-year="2026" data-month="11" data-day="9" data-timestamp="2"></a>
+                <div data-region="day-content"><ul>
+                  <li data-region="event-item" data-event-component="mod_feedback" data-event-eventtype="close"><a href="https://x/mod/feedback/view.php?id=9"><span class="eventname">Reflection closes</span></a></li>
+                  <li data-region="event-item" data-event-component="mod_feedback" data-event-eventtype="open"><a href="https://x/mod/feedback/view.php?id=9"><span class="eventname">Reflection opens</span></a></li>
+                </ul></div>
+                </body></html>
+                """;
+
+            var events = Moodle.CalendarMonth(html, "capture.html");
+            Console.WriteLine($"      events={events.Count} " + string.Join(", ", events.Select(e => e.Due + ":" + e.Title)));
+
+            return events.Count == 2
+                   && events[0].Due == "2026-11-08" && events[0].Kind == PortalEventKind.Assignment
+                   && events[0].Title == "Lab 4 Submission"
+                   && events[1].Due == "2026-11-09" && events[1].Title.StartsWith("Reflection closes", StringComparison.Ordinal);
+        });
+
+        await Check("portal: a course page names the course and its planner, and an assignment page gives the due time and status", async () =>
+        {
+            const string courseHtml = """
+                <html><head><title>Course: CMT221W ORGANISASI &amp; REKA BENTUK | elearn2627</title></head><body>
+                <a href="https://elearning.usm.my/sidang2627/mod/resource/view.php?id=25928" class=" aalink stretched-link" onclick=""><span class="instancename">Course Planner 2026/2027 <span class="accesshide " > File</span></span></a>
+                <a href="https://elearning.usm.my/sidang2627/mod/assign/view.php?id=37787" class=" aalink stretched-link" onclick=""><span class="instancename">Tutorial 1 Submission <span class="accesshide " > Assignment</span></span></a>
+                </body></html>
+                """;
+
+            var course = Moodle.Course(courseHtml, "course.html");
+            var planner = course is null ? null : Moodle.PlannerDocuments(course);
+
+            const string assignHtml = """
+                <table>
+                  <tr><td>Due date</td><td>Friday, 4 December 2026, 11:59 PM</td></tr>
+                  <tr><td>Submission status</td><td>No submissions have been made yet</td></tr>
+                </table>
+                """;
+            var (date, time, status) = Moodle.AssignmentStatus(assignHtml);
+
+            Console.WriteLine($"      course={course?.ShortName} activities={course?.Activities.Count} planner={planner?.Count} due={date} {time} status={status}");
+
+            return course is not null && course.ShortName == "CMT221W" && course.Activities.Count == 2
+                   && planner is { Count: 1 } && planner[0].Title.StartsWith("Course Planner", StringComparison.Ordinal)
+                   && date == "2026-12-04" && time == "23:59"
+                   && status == "No submissions have been made yet";
+        });
+
+        await Check("portal: a scan follows calendar and assignment pages and reports the planner without downloading it", async () =>
+        {
+            var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
+            {
+                ["/my/"] = (200, "text/html; charset=utf-8", """
+                    <html><body>
+                    <a href="/calendar/view.php?view=month">Calendar</a>
+                    <a href="/mod/assign/index.php">Assignments</a>
+                    <a href="/course/view.php?id=3">SEA205E</a>
+                    <a href="/pluginfile.php/1/mod_resource/content/2/planner%202026.pdf">Course Planner 2026</a>
+                    <a href="/mod/forum/view.php?id=9">Forum</a>
+                    </body></html>
+                    """, null),
+                ["/calendar/view.php"] = (200, "text/html; charset=utf-8",
+                    "<html><body><h1>Calendar</h1><p>Assignment due 2026-12-04.</p></body></html>", null),
+                ["/mod/assign/index.php"] = (200, "text/html; charset=utf-8",
+                    "<html><body><h1>Assignments</h1><p>Lab 5 is due on 4 December.</p></body></html>", null),
+                ["/course/view.php"] = (200, "text/html; charset=utf-8",
+                    "<html><body><h1>SEA205E</h1><p>Week 10: Composition of ethnic groups.</p></body></html>", null),
+            };
+
+            using var server = new RoutedStubServer(routes);
+            var reader = new PortalReader(new PortalFetcher(), () => ["localhost"], new PortalSession());
+            var scan = await new PortalCrawler(reader).ScanAsync(server.Base + "/my/");
+
+            Console.WriteLine($"      {scan.Summary}");
+
+            return scan.Pages.Count >= 4
+                   && scan.PageOf(PortalPageKind.Calendar) is not null
+                   && scan.PageOf(PortalPageKind.Assignments) is not null
+                   && scan.Documents.Any(d => d.Url.ToString().Contains("planner", StringComparison.OrdinalIgnoreCase))
+                   && !server.Requests.Any(r => r.Path.Contains("pluginfile", StringComparison.OrdinalIgnoreCase))
+                   && scan.Skipped.Any(s => s.Kind == PortalPageKind.Other && s.Url.AbsolutePath.Contains("forum"));
+        });
+
+        await Check("portal: a page that turns into a sign-in wall is noted, not stitched into the scan silently", async () =>
+        {
+            var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
+            {
+                ["/my/"] = (200, "text/html; charset=utf-8",
+                    "<html><body><a href=\"/mod/assign/index.php\">Assignments</a></body></html>", null),
+                ["/mod/assign/index.php"] = (302, "text/html", string.Empty, "/login/index.php"),
+                ["/login/index.php"] = (200, "text/html; charset=utf-8",
+                    "<html><head><title>Log in</title></head><body>Please sign in with your password.</body></html>", null),
+            };
+
+            using var server = new RoutedStubServer(routes);
+            var reader = new PortalReader(new PortalFetcher(), () => ["localhost"], new PortalSession());
+            var scan = await new PortalCrawler(reader).ScanAsync(server.Base + "/my/");
+
+            Console.WriteLine($"      pages={scan.Pages.Count} notes={scan.Notes.Count}");
+
+            return scan.Pages.Count == 1 && scan.Notes.Count == 1;
+        });
+
+        await Check("portal: a Moodle installed under a course-site prefix is classified and crawled", async () =>
+        {
+            // USM runs Moodle under "/sidang2627/": "/my/" at the host root answers 404, so the
+            // prefix has to survive classification and crawling untouched.
+            var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
+            {
+                ["/sidang2627/my/"] = (200, "text/html; charset=utf-8", """
+                    <html><body>
+                    <a href="/sidang2627/calendar/view.php?view=month">Calendar</a>
+                    <a href="/sidang2627/mod/assign/index.php">Assignments</a>
+                    <a href="/sidang2627/pluginfile.php/1/mod_resource/content/2/Course%20Planner.pdf">Course Planner</a>
+                    </body></html>
+                    """, null),
+                ["/sidang2627/calendar/view.php"] = (200, "text/html; charset=utf-8",
+                    "<html><body><h1>Calendar</h1><p>Week 10 events.</p></body></html>", null),
+                ["/sidang2627/mod/assign/index.php"] = (200, "text/html; charset=utf-8",
+                    "<html><body><h1>Assignments</h1><p>Lab 5 due 4 December.</p></body></html>", null),
+            };
+
+            using var server = new RoutedStubServer(routes);
+            var reader = new PortalReader(new PortalFetcher(), () => ["localhost"], new PortalSession());
+            var scan = await new PortalCrawler(reader).ScanAsync(server.Base + "/sidang2627/my/");
+
+            Console.WriteLine($"      pages={scan.Pages.Count} docs={scan.Documents.Count} " +
+                              $"kinds={string.Join(",", scan.Pages.Select(p => PortalCrawler.KindOf(p.Url)))}");
+
+            return PortalCrawler.KindOf("https://elearning.usm.my/sidang2627/calendar/view.php") == PortalPageKind.Calendar
+                   && PortalCrawler.KindOf("https://elearning.usm.my/sidang2627/mod/assign/index.php") == PortalPageKind.Assignments
+                   && PortalCrawler.KindOf("https://elearning.usm.my/sidang2627/my/") == PortalPageKind.Dashboard
+                   && scan.Pages.Count >= 3
+                   && scan.Documents.Any(d => d.Url.ToString().Contains("Planner", StringComparison.OrdinalIgnoreCase));
+        });
+
+        await Check("portal: a scan also reads the upcoming view and the assignment page, so a card carries the time and status", async () =>
+        {
+            var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
+            {
+                ["/sidang2627/my/"] = (200, "text/html; charset=utf-8", """
+                    <html><body>
+                    <a href="/sidang2627/calendar/view.php?view=month">Calendar</a>
+                    <a href="/sidang2627/course/view.php?id=3">CMT221W</a>
+                    </body></html>
+                    """, null),
+                ["/sidang2627/calendar/view.php?view=month"] = (200, "text/html; charset=utf-8", """
+                    <html><body>
+                    <a data-action="view-day-link" data-year="2026" data-month="12" data-day="4" data-timestamp="1"></a>
+                    <div data-region="day-content"><ul>
+                      <li data-region="event-item" data-event-component="mod_assign" data-event-eventtype="due"><a href="https://elearning.usm.my/sidang2627/mod/assign/view.php?id=59819"><span class="eventname">Tutorial 2 Submission is due</span></a></li>
+                    </ul></div>
+                    </body></html>
+                    """, null),
+                ["/sidang2627/calendar/view.php?view=upcoming"] = (200, "text/html; charset=utf-8", """
+                    <html><body>
+                    <li data-region="event-item" data-event-component="mod_assign" data-event-eventtype="due">
+                      <a href="https://elearning.usm.my/sidang2627/mod/assign/view.php?id=59819"><span class="eventname">Tutorial 2 Submission is due</span></a>
+                      <span class="date">Friday, 4 December 2026, 11:59 PM</span>
+                    </li>
+                    </body></html>
+                    """, null),
+                ["/sidang2627/course/view.php"] = (200, "text/html; charset=utf-8", """
+                    <html><head><title>Course: CMT221W ORGANISASI | elearn2627</title></head><body>
+                    <a href="/sidang2627/mod/assign/view.php?id=59819" class=" aalink stretched-link" onclick=""><span class="instancename">Tutorial 2 Submission <span class="accesshide " > Assignment</span></span></a>
+                    </body></html>
+                    """, null),
+                ["/sidang2627/mod/assign/view.php?id=59819"] = (200, "text/html; charset=utf-8", """
+                    <html><body><table>
+                      <tr><td>Due date</td><td>Friday, 4 December 2026, 11:59 PM</td></tr>
+                      <tr><td>Submission status</td><td>No submissions have been made yet</td></tr>
+                    </table></body></html>
+                    """, null),
+            };
+
+            using var server = new RoutedStubServer(routes);
+            var reader = new PortalReader(new PortalFetcher(), () => ["localhost"], new PortalSession());
+            var scan = await new PortalCrawler(reader).ScanAsync(server.Base + "/sidang2627/my/");
+            var events = PortalService.Extract(scan);
+            var card = events.FirstOrDefault(e => (e.Url ?? string.Empty).Contains("59819", StringComparison.Ordinal));
+
+            Console.WriteLine($"      pages={scan.Pages.Count} events={events.Count} " +
+                              $"when={card?.Due} {card?.DueTime} status='{card?.Status}' course={card?.Course}");
+
+            var coursePage = scan.Pages.FirstOrDefault(p => PortalCrawler.KindOf(p.Url) == PortalPageKind.Course);
+            var parsed = coursePage is null ? null : Moodle.Course(coursePage.Html, coursePage.Url);
+            Console.WriteLine($"      coursePage={(coursePage is null ? "none" : coursePage.Url)} " +
+                              $"parsed={parsed?.ShortName} acts={parsed?.Activities.Count}");
+
+            return scan.Pages.Count == 5
+                   && card is not null
+                   && card.Due == "2026-12-04"
+                   && card.DueTime == "23:59"
+                   && card.Course == "CMT221W"
+                   && (card.Status ?? string.Empty).Contains("No submissions", StringComparison.OrdinalIgnoreCase);
+        });
+
+        await Check("portal: a scan keeps what it read in the raw zone and stages the cards", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-scan-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            rt.WebSources.Allow("localhost");
+            rt.Portal.Session.Replace([new PortalCookie("sid", "check", "localhost", "/", Secure: false)]);
+
+            var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
+            {
+                ["/sidang2627/my/"] = (200, "text/html; charset=utf-8", """
+                    <html><body><a href="/sidang2627/calendar/view.php?view=month">Calendar</a></body></html>
+                    """, null),
+                ["/sidang2627/calendar/view.php?view=month"] = (200, "text/html; charset=utf-8", """
+                    <html><body>
+                    <a data-action="view-day-link" data-year="2026" data-month="12" data-day="4" data-timestamp="1"></a>
+                    <div data-region="day-content"><ul>
+                      <li data-region="event-item" data-event-component="mod_assign" data-event-eventtype="due"><a href="https://elearning.usm.my/mod/assign/view.php?id=42"><span class="eventname">Lab 5 Submission is due</span></a></li>
+                    </ul></div>
+                    </body></html>
+                    """, null),
+            };
+
+            using var server = new RoutedStubServer(routes);
+            var outcome = await rt.Portal.ScanAsync(server.Base + "/sidang2627/my/");
+
+            var raw = rt.Raw.List(50);
+            var pending = rt.Gate.Pending();
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      pages={outcome.PagesRead} events={outcome.EventsFound} cards={outcome.Cards} " +
+                              $"raw={raw.Count} pending={pending.Count}");
+
+            return outcome.PagesRead >= 2
+                   && outcome.EventsFound == 1
+                   && outcome.Cards >= 1
+                   && pending.Any(p => p.Target == BuiltinTools.TargetTasksAdd)
+                   && raw.Any(a => a.Source.Contains("localhost", StringComparison.OrdinalIgnoreCase));
+        });
+
+        await Check("portal: an update writes the new row and archives the old one instead of deleting it", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-update-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            var id = await rt.Tasks.AddAsync("SEA205E Assignment", "2026-11-29");
+
+            var proposal = rt.Gate.Propose("update", "time changed", BuiltinTools.TargetTasksUpdate,
+                $$"""{"id":{{id}},"title":"SEA205E Assignment","due":"2026-12-06","level":"short"}""");
+            var approved = rt.Gate.Approve(proposal.Id);
+
+            var active = await rt.Tasks.ListAsync();
+
+            var dbPath = Path.Combine(root, "state", "cognicustos.db");
+            using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT archived_at, archived_reason, superseded_by FROM tasks WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$id", id);
+                using var reader = cmd.ExecuteReader();
+                var archived = reader.Read() && !reader.IsDBNull(0);
+                var reason = archived ? reader.GetString(1) : string.Empty;
+                var successor = archived && !reader.IsDBNull(2) ? reader.GetInt32(2) : -1;
+
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(root, true); } catch { }
+
+                Console.WriteLine($"      approved={approved.Ok} active={active.Count} archived={archived} successor={successor}");
+
+                return approved.Ok
+                       && active.Count == 1 && active[0].Due == "2026-12-06" && active[0].Id != id
+                       && archived && reason.Contains("portal", StringComparison.OrdinalIgnoreCase)
+                       && successor == active[0].Id;
+            }
+        });
+
+        await Check("portal: the diff says new / time-changed / unchanged for the same event", () => Task.FromResult(DiffCase()));
+
+        await Check("portal: staging makes one card per event, and a second scan of the same pages makes none", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-stage-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+
+            // the portal already told us about this one, with an earlier date
+            var oldId = await rt.Tasks.AddAsync("CMT221W · Tutorial 2 Submission", "2026-11-20");
+
+            var events = new[]
+            {
+                new PortalEvent("CMT221W", PortalEventKind.Assignment, "Tutorial 2 Submission", Due: "2026-11-27"),
+                new PortalEvent("SEA205E", PortalEventKind.Assignment, "Lab 4 Submission", Due: "2026-11-08")
+            };
+
+            var first = await PortalProposals.StageAsync(events, rt.Tasks, rt.Schedule, rt.Gate, "portal");
+            var updateCard = rt.Gate.Pending().FirstOrDefault(p => p.Target == BuiltinTools.TargetTasksUpdate);
+            var addCard = rt.Gate.Pending().FirstOrDefault(p => p.Target == BuiltinTools.TargetTasksAdd);
+
+            var updateApproved = updateCard is not null && rt.Gate.Approve(updateCard.Id).Ok;
+            var addApproved = addCard is not null && rt.Gate.Approve(addCard.Id).Ok;
+
+            var tasks = await rt.Tasks.ListAsync();
+            var second = await PortalProposals.StageAsync(events, rt.Tasks, rt.Schedule, rt.Gate, "portal");
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      first={first.Cards.Count} cards, update={updateCard is not null}, add={addCard is not null}, " +
+                              $"tasks={tasks.Count}, second={second.Cards.Count} cards/{second.Unchanged} unchanged");
+
+            return first.Cards.Count == 2
+                   && updateCard is not null && addCard is not null
+                   && updateApproved && addApproved
+                   && tasks.Count == 2
+                   && tasks.Any(t => t.Id != oldId && t.Due == "2026-11-27")
+                   && tasks.All(t => t.Id != oldId)               // the replaced row is archived, not listed
+                   && second.Cards.Count == 0 && second.Unchanged == 2;
+        });
+
         await Check("web: reading a page with a keyword produces a pending proposal", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "webrun-" + Guid.NewGuid().ToString("N")[..6]);
@@ -3638,6 +4135,95 @@ internal static class Program
     /// A small HTTP server on 127.0.0.1, written on raw sockets so that the client's real redirect
     /// handling runs. It records every request's Host and Cookie headers.
     /// </summary>
+    /// <summary>A loopback server with one canned answer per path, so a crawl can be checked end to end.</summary>
+    private sealed class RoutedStubServer : IDisposable
+    {
+        private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Dictionary<string, (int Status, string ContentType, string Body, string? Location)> _routes;
+        private readonly List<(string Host, string Path, string? Cookie)> _requests = [];
+
+        public RoutedStubServer(Dictionary<string, (int Status, string ContentType, string Body, string? Location)> routes)
+        {
+            _routes = routes;
+            _listener.Start();
+            Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(AcceptLoopAsync);
+        }
+
+        public int Port { get; }
+
+        public string Base => $"http://localhost:{Port}";
+
+        public IReadOnlyList<(string Host, string Path, string? Cookie)> Requests
+        {
+            get { lock (_requests) return _requests.ToList(); }
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                System.Net.Sockets.TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
+                catch { return; }
+                _ = Task.Run(() => HandleAsync(client));
+            }
+        }
+
+        private async Task HandleAsync(System.Net.Sockets.TcpClient client)
+        {
+            using (client)
+            {
+                var stream = client.GetStream();
+                var buffer = new byte[8192];
+                var head = new System.Text.StringBuilder();
+                while (!head.ToString().Contains("\r\n\r\n"))
+                {
+                    var n = await stream.ReadAsync(buffer);
+                    if (n == 0) return;
+                    head.Append(System.Text.Encoding.ASCII.GetString(buffer, 0, n));
+                }
+
+                var lines = head.ToString().Split("\r\n");
+                var target = lines[0].Split(' ')[1];
+                string? Header(string name) => lines.Skip(1)
+                    .Select(l => l.Split(':', 2))
+                    .Where(parts => parts.Length == 2 && parts[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+                    .Select(parts => parts[1].Trim())
+                    .FirstOrDefault();
+
+                var host = (Header("Host") ?? string.Empty).Split(':')[0];
+                var path = Uri.TryCreate("http://stub" + target, UriKind.Absolute, out var parsed)
+                    ? parsed.AbsolutePath
+                    : target;
+                lock (_requests) _requests.Add((host, path, Header("Cookie")));
+
+                var route = _routes.TryGetValue(target, out var exact)
+                    ? exact
+                    : _routes.TryGetValue(path, out var found)
+                        ? found
+                        : (404, "text/html", "<html><body>not found</body></html>", null);
+
+                var body = System.Text.Encoding.UTF8.GetBytes(route.Body);
+                var head2 = new System.Text.StringBuilder();
+                head2.Append("HTTP/1.1 ").Append(route.Status).Append(route.Status == 302 ? " Found" : " OK").Append("\r\n");
+                if (route.Location is not null) head2.Append("Location: ").Append(route.Location).Append("\r\n");
+                head2.Append("Content-Type: ").Append(route.ContentType).Append("\r\n");
+                head2.Append("Content-Length: ").Append(body.Length).Append("\r\n");
+                head2.Append("Connection: close\r\n\r\n");
+                await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(head2.ToString()));
+                await stream.WriteAsync(body);
+            }
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+        }
+    }
+
     private sealed class RedirectStubServer : IDisposable
     {
         private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
@@ -3782,6 +4368,29 @@ internal static class Program
                && cookies.Describe("elearning.usm.my").Contains("已设置")
                && !cookies.Describe("elearning.usm.my").Contains("parent");
     }
+    /// <summary>The three diff verdicts (unchanged / time changed / new), kept in one readable place.</summary>
+    private static bool DiffCase()
+    {
+        var tasks = new List<TaskItem> { new(1, "SEA205E Assignment", "2026-11-29", false, "short", null) };
+        var blocks = new List<ScheduleBlock> { new(2, "2026-12-04", "09:00", "11:00", "CMT221W Lab 5", null) };
+        var events = new[]
+        {
+            new PortalEvent("SEA205E", PortalEventKind.Assignment, "sea205e assignment.", Due: "2026-11-29"),
+            new PortalEvent("CMT221W", PortalEventKind.Class, "CMT221W Lab 5", Date: "2026-12-05", Start: "09:00", End: "11:00"),
+            new PortalEvent("CAT201W", PortalEventKind.Test, "CAT201W Test 2", Due: "2026-12-22")
+        };
+
+        var matches = PortalDiff.Compare(events, tasks, blocks);
+        Console.WriteLine("      " + string.Join(" | ", matches.Select(m => m.Change + ":" + m.Event.Title)));
+
+        return matches.Count == 3
+               && matches[0].Change == PortalChange.Unchanged
+               && matches[1].Change == PortalChange.TimeChanged
+               && (matches[1].OldWhen ?? string.Empty).Contains("2026-12-04", StringComparison.Ordinal)
+               && matches[2].Change == PortalChange.New
+               && matches.Count(m => m.NeedsConfirmation) == 2;
+    }
+
     private static string Trim(string text) =>
         text.Length > 40 ? text[..40].Replace("\n", " ") + "…" : text.Replace("\n", " ");
 

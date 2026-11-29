@@ -124,6 +124,7 @@ public sealed class SqliteTaskStore : ITaskStore
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, title, due, done, level, parent_id FROM tasks
+            WHERE archived_at IS NULL
             ORDER BY done ASC,
                      CASE level WHEN 'long' THEN 0 WHEN 'mid' THEN 1 ELSE 2 END,
                      (due IS NULL), due ASC, id DESC;
@@ -194,6 +195,35 @@ public sealed class SqliteTaskStore : ITaskStore
         var removed = cmd.ExecuteNonQuery() > 0;
         tx.Commit();
         return Task.FromResult(removed);
+    }
+
+    /// <summary>
+    /// Take the row out of the app's view without destroying it: the portal replaced it, and the
+    /// plan is explicit that old data is archived, never deleted. <paramref name="supersededBy"/> is
+    /// the row that took its place.
+    /// </summary>
+    public Task<bool> ArchiveAsync(int id, string reason, int? supersededBy = null, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        return Task.FromResult(Archive(conn, null, id, reason, supersededBy));
+    }
+
+    /// <summary>Transactional form, for a change set that also inserts the replacement row.</summary>
+    internal static bool Archive(SqliteConnection conn, System.Data.Common.DbTransaction? tx,
+        int id, string reason, int? supersededBy)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = (SqliteTransaction?)tx;
+        cmd.CommandText = """
+            UPDATE tasks
+            SET archived_at = $at, archived_reason = $why, superseded_by = $next
+            WHERE id = $id AND archived_at IS NULL;
+            """;
+        cmd.Parameters.AddWithValue("$at", DateTimeOffset.Now.ToString("O"));
+        cmd.Parameters.AddWithValue("$why", reason);
+        cmd.Parameters.AddWithValue("$next", (object?)supersededBy ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteNonQuery() > 0;
     }
 
     internal bool Complete(SqliteConnection conn, System.Data.Common.DbTransaction? tx, int id)
@@ -267,7 +297,7 @@ public sealed class SqliteScheduleStore : IScheduleStore
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, date, start, end, title, task_id FROM schedule_blocks
-            WHERE date >= $from AND date <= $to
+            WHERE archived_at IS NULL AND date >= $from AND date <= $to
             ORDER BY date ASC, start ASC;
             """;
         cmd.Parameters.AddWithValue("$from", fromDate);
@@ -308,5 +338,29 @@ public sealed class SqliteScheduleStore : IScheduleStore
         cmd.CommandText = "DELETE FROM schedule_blocks WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", id);
         return Task.FromResult(cmd.ExecuteNonQuery() == 1);
+    }
+
+    /// <summary>Archive a block the portal replaced; the row stays for the record.</summary>
+    public Task<bool> ArchiveAsync(int id, string reason, int? supersededBy = null, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        return Task.FromResult(Archive(conn, null, id, reason, supersededBy));
+    }
+
+    internal static bool Archive(Microsoft.Data.Sqlite.SqliteConnection conn, System.Data.Common.DbTransaction? tx,
+        int id, string reason, int? supersededBy)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = (Microsoft.Data.Sqlite.SqliteTransaction?)tx;
+        cmd.CommandText = """
+            UPDATE schedule_blocks
+            SET archived_at = $at, archived_reason = $why, superseded_by = $next
+            WHERE id = $id AND archived_at IS NULL;
+            """;
+        cmd.Parameters.AddWithValue("$at", DateTimeOffset.Now.ToString("O"));
+        cmd.Parameters.AddWithValue("$why", reason);
+        cmd.Parameters.AddWithValue("$next", (object?)supersededBy ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteNonQuery() > 0;
     }
 }

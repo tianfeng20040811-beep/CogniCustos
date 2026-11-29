@@ -239,6 +239,10 @@ public sealed class HttpWebFetcher : IWebFetcher
         var mentionsLogin = LoginMarkers.Any(m => lowered.Contains(m, StringComparison.Ordinal));
         return mentionsLogin && text.Length < 600;
     }
+
+    /// <summary>The same test for callers that only have the address as text (the portal reader).</summary>
+    public static bool LooksLikeLogin(string url, string text) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && LooksLikeLogin(uri, text);
 }
 
 /// <summary>

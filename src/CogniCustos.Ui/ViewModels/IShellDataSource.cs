@@ -310,6 +310,18 @@ public interface IShellDataSource
     /// <summary>Whether a session cookie is currently held for that domain.</summary>
     bool WebCookieSet(string host);
 
+    /// <summary>The course-site dashboard the portal reads (empty until set).</summary>
+    string PortalSeedUrl() => string.Empty;
+
+    /// <summary>Remember a new seed address. Null on success, else the reason it was refused.</summary>
+    string? SetPortalSeedUrl(string url) => "portal not wired";
+
+    /// <summary>Open the sign-in window once and keep the session in memory; returns a status line.</summary>
+    Task<string> PortalSignInAsync() => Task.FromResult("portal not wired");
+
+    /// <summary>Read the portal, extract the dated events, and stage one confirmation card per event.</summary>
+    Task<string> PortalScanAsync() => Task.FromResult("portal not wired");
+
     /// <summary>Which speech recogniser the microphone button would use, and why not when not.</summary>
     VoiceInfo SpeechStatus();
 

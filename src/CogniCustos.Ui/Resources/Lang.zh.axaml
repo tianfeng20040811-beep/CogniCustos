@@ -425,6 +425,15 @@
   <x:String x:Key="Settings.Email.Test">测试</x:String>
   <x:String x:Key="Settings.Email.Remove">删除</x:String>
   <x:String x:Key="Settings.Web.Header">网页浏览配置</x:String>
+  <x:String x:Key="Settings.Portal.Header">门户站点</x:String>
+  <x:String x:Key="Settings.Portal.Note">登录一次学校门户；扫描会读出日历和课程页里的截止日期，整理成「待确认」，确认后才写进日程和任务。Cookie 只在这个进程的内存里。</x:String>
+  <x:String x:Key="Settings.Portal.SeedWatermark">https://elearning.usm.my/sidang2627/my/</x:String>
+  <x:String x:Key="Settings.Portal.SaveSeed">保存</x:String>
+  <x:String x:Key="Settings.Portal.SignIn">登录门户</x:String>
+  <x:String x:Key="Settings.Portal.Scan">立即扫描</x:String>
+  <x:String x:Key="Settings.Portal.Working">处理中…</x:String>
+  <x:String x:Key="Settings.Portal.SeedSaved">种子地址已保存</x:String>
+  <x:String x:Key="Section.Portal">门户</x:String>
   <x:String x:Key="Settings.Web.Add">添加网页</x:String>
   <x:String x:Key="Settings.Web.Remove">删除</x:String>
   <x:String x:Key="Settings.Web.Watermark">https://…</x:String>

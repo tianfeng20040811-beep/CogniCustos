@@ -204,6 +204,9 @@ public sealed class CogniCustosRuntime
     /// <summary>Session cookies for approved web domains: memory only, gone when the app closes.</summary>
     public WebSessionCookies WebCookies { get; private init; } = new();
 
+    /// <summary>The portal (course site): sign-in session, scan, and the confirmation cards it stages.</summary>
+    public PortalService Portal { get; private init; } = null!;
+
     /// <summary>
     /// How a page is fetched. Swappable so the whole web → pending chain can be tested without
     /// the network, and so a cookie-bearing or sidecar fetcher can be dropped in later.
@@ -328,6 +331,9 @@ public sealed class CogniCustosRuntime
             WebSources = webSources,
         WebCookies = webCookies,
         WebFetcher = webFetcher,
+            Portal = new PortalService(new PortalSession(),
+                () => SettingsStore.Load(settingsPath).WebAllowedDomains ?? [], tasks, schedule, gate,
+                knowledge, Path.Combine(root, "portal-files"), tasks.DbPath, raw),
             MailFolders = ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles()),
             SettingsPath = settingsPath,
             MailSource = mailSource,
@@ -390,6 +396,44 @@ public sealed class CogniCustosRuntime
 
             var id = schedule.Add(conn, tx, date, startTime, endTime, title, taskId);
             return ToolResult.Ok0($"block #{id} added: {date} {startTime}-{endTime} {title}");
+        });
+
+        // The portal may correct something it already told us. "Update" writes the new row and
+        // archives the old one with the reason and a pointer to its replacement: the plan is
+        // explicit that old data is kept, not deleted. Both rows move inside one transaction.
+        gate.RegisterTransactionalApplier(BuiltinTools.TargetTasksUpdate, (conn, tx, payload) =>
+        {
+            using var doc = JsonDocument.Parse(payload);
+            var id = doc.RootElement.GetProperty("id").GetInt32();
+            var title = doc.RootElement.GetProperty("title").GetString() ?? "";
+            var due = doc.RootElement.TryGetProperty("due", out var d) && d.ValueKind == JsonValueKind.String
+                ? d.GetString() : null;
+            var level = doc.RootElement.TryGetProperty("level", out var l) && l.ValueKind == JsonValueKind.String
+                ? l.GetString() : "short";
+            if (!SqliteTaskStore.TryNormalizeLevel(level, out var normalized))
+                return ToolResult.Fail($"unknown level '{level}' (expected long | mid | short)");
+
+            var newId = tasks.AddPlanned(conn, tx, title, string.IsNullOrWhiteSpace(due) ? null : due, normalized, null);
+            return SqliteTaskStore.Archive(conn, tx, id, "superseded by a portal scan", newId)
+                ? ToolResult.Ok0($"task #{newId} added and task #{id} archived")
+                : ToolResult.Fail($"no active task #{id}");
+        });
+
+        gate.RegisterTransactionalApplier(PlannerTools.TargetScheduleUpdate, (conn, tx, payload) =>
+        {
+            using var doc = JsonDocument.Parse(payload);
+            var id = doc.RootElement.GetProperty("id").GetInt32();
+            var date = doc.RootElement.GetProperty("date").GetString() ?? "";
+            var startTime = doc.RootElement.GetProperty("start").GetString() ?? "";
+            var endTime = doc.RootElement.GetProperty("end").GetString() ?? "";
+            var title = doc.RootElement.GetProperty("title").GetString() ?? "";
+            var place = doc.RootElement.TryGetProperty("place", out var pl) && pl.ValueKind == JsonValueKind.String
+                ? pl.GetString() : null;
+
+            var newId = schedule.Add(conn, tx, date, startTime, endTime, PlannerTools.TitleWithPlace(title, place), null);
+            return SqliteScheduleStore.Archive(conn, tx, id, "superseded by a portal scan", newId)
+                ? ToolResult.Ok0($"block #{newId} added and block #{id} archived")
+                : ToolResult.Fail($"no active block #{id}");
         });
 
         // The knowledge base is file-backed: it cannot join the SQL transaction, so it is
