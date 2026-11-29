@@ -1,3 +1,4 @@
+using System.Globalization;
 using CogniCustos.Adapters;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
@@ -78,6 +79,9 @@ internal static class Program
                 var bad = runtime.Gate.Revise(p.Id, new[] { new Change("schedule.add", """{"date":"2027-03-09","title":"No times"}""") });
                 var untouched = runtime.Gate.Get(p.Id)!;
                 var badRefused = !bad.Ok && untouched.Changes.Single().Payload.Contains("Old") && untouched.Title == "old";
+                // renders, but does not apply: only the dry run catches it
+                var dryRefused = !runtime.Gate.Revise(p.Id, new[] { new Change("tasks.add", """{"title":"x","level":"weekly"}""") }).Ok
+                                 && runtime.Gate.Get(p.Id)!.Changes.Single().Target == "schedule.add";
                 var file = runtime.Gate.Revise(p.Id, new[] { new Change("kb.index", """{"source":"x","text":"y"}""") });
                 var fileRefused = !file.Ok && file.Content.Contains("cannot be edited"); // a plain reason, not a crash
 
@@ -92,9 +96,9 @@ internal static class Program
                 var approved = runtime.Gate.Approve(p.Id).Ok;
                 var block = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-31")).SingleOrDefault();
                 var decided = !runtime.Gate.Revise(p.Id, revised.Changes).Ok;
-                var ok = badRefused && fileRefused && stillPending && notWritten && approved && decided
+                var ok = badRefused && dryRefused && fileRefused && stillPending && notWritten && approved && decided
                          && block is { Date: "2027-03-09", Title: "New" };
-                if (!ok) Console.WriteLine($"      bad={badRefused} file={fileRefused} pending={stillPending} unwritten={notWritten} approved={approved} decided={decided}");
+                if (!ok) Console.WriteLine($"      bad={badRefused} dry={dryRefused} file={fileRefused} pending={stillPending} unwritten={notWritten} approved={approved} decided={decided}");
                 return ok;
             }
             finally
@@ -3076,12 +3080,25 @@ internal static class Program
                 new TaskItem(4, "13 hours overdue", "2026-11-29T23:00", false),
                 new TaskItem(5, "date only, tomorrow", "2026-12-01", false),
                 new TaskItem(6, "no date", null, false),
+                new TaskItem(7, "date only, today", "2026-11-30", false),
             };
             var due = ReminderRules.Due(tasks, [], now);
+            // due today by date only: still reminding in the afternoon of that day
+            var afternoon = ReminderRules.Due([new TaskItem(8, "date only, today", "2026-11-30", false)], [], now.AddHours(5)).Count;
             var moved = new DueReminder(DueReminder.BlockKind, 7, "t", now, null).Key
                         != new DueReminder(DueReminder.BlockKind, 7, "t", now.AddHours(1), null).Key;
             Console.WriteLine($"      due: {string.Join(", ", due.Select(d => $"#{d.Id}"))}");
-            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 5, 1 }) && moved);
+            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 7, 5, 1 }) && moved && afternoon == 1);
+        });
+
+        await Check("speech: no recogniser for the language means saying so, not using another language", () =>
+        {
+            var french = new[] { CultureInfo.GetCultureInfo("fr-FR") };
+            var mixed = new[] { CultureInfo.GetCultureInfo("zh-CN"), CultureInfo.GetCultureInfo("en-GB") };
+            return Task.FromResult(SystemSpeechRecognizer.PickIndex(french, "en-US") == -1
+                                   && SystemSpeechRecognizer.PickIndex(french, "zh-CN") == -1
+                                   && SystemSpeechRecognizer.PickIndex(mixed, "en-US") == 1
+                                   && SystemSpeechRecognizer.PickIndex(mixed, "zh-CN") == 0);
         });
 
         await Check("lecture: a key point is one clean line from the model; without a model there is none", async () =>

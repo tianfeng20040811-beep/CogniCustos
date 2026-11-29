@@ -125,8 +125,9 @@ public static class ReminderRules
         {
             if (task.Done || string.IsNullOrWhiteSpace(task.Due)) continue;
             if (!DateTimeOffset.TryParse(task.Due, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var at)) continue;
-            var delta = at - now;
-            if (delta > TaskLead || delta < -TaskOverdue) continue;
+            // a deadline written as a date only is due through that day, not at its first minute
+            var last = task.Due.Trim().Length == 10 && at.TimeOfDay == TimeSpan.Zero ? at.AddDays(1) : at;
+            if (at - now > TaskLead || now - last > TaskOverdue) continue;
             due.Add(new DueReminder(DueReminder.TaskKind, task.Id, task.Title, at, null));
         }
 

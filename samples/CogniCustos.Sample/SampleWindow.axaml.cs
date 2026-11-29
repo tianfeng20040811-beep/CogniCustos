@@ -20,22 +20,27 @@ public sealed partial class SampleWindow : Window
         var (runtime, vision) = AppRuntime.Build(root);
         _source = new RuntimeShellDataSource(runtime, vision);
 
-        // today's fetch runs before the shell is built, so freshly proposed items are
-        // already on the incoming card when the window opens
-        if (runtime.Poller.IsDue(DateTime.Today))
-        {
-            try
-            {
-                runtime.Poller.RunAsync(DateTime.Today).GetAwaiter().GetResult();
-            }
-            catch
-            {
-                // a failing source must not stop the app from opening
-            }
-        }
-
-        DataContext = new ShellViewModel(_source);
+        var shell = new ShellViewModel(_source);
+        DataContext = shell;
         Title = $"CogniCustos — Sample · {_source.DataRoot}";
+
+        // today's fetch runs after the window is up (a slow page must not delay opening);
+        // what it proposed shows on To confirm when it ends
+        if (runtime.Poller.IsDue(DateTime.Today))
+            Opened += async (_, _) => await FetchTodayAsync(runtime, shell);
     }
 
+    private static async Task FetchTodayAsync(CogniCustosRuntime runtime, ShellViewModel shell)
+    {
+        try
+        {
+            await Task.Run(() => runtime.Poller.RunAsync(DateTime.Today));
+        }
+        catch
+        {
+            return; // a failing source must not stop the app
+        }
+
+        shell.ReloadBoards();
+    }
 }

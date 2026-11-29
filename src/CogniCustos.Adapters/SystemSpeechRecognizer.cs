@@ -101,7 +101,20 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
 
             try
             {
-                engine = new SpeechRecognitionEngine(Pick(culture));
+                var installed = SpeechRecognitionEngine.InstalledRecognizers();
+                var index = PickIndex(installed.Select(r => r.Culture).ToList(), culture);
+                if (index < 0)
+                {
+                    var english = (culture ?? string.Empty).StartsWith("en", StringComparison.OrdinalIgnoreCase);
+                    var have = string.Join(", ", installed.Select(r => r.Culture.Name).Distinct());
+                    return new SpeechResult(false, string.Empty,
+                        PromptLanguage.L(
+                            $"系统里没有{(english ? "英文" : "中文")}语音识别（已装：{have}）。请在 Windows 设置里添加对应语言的语音包。",
+                            $"Windows has no {(english ? "English" : "Chinese")} speech recognition installed (installed: {have}). Add the speech pack in Windows Settings."),
+                        clock.ElapsedMilliseconds, Id);
+                }
+
+                engine = new SpeechRecognitionEngine(installed[index]);
                 engine.SetInputToDefaultAudioDevice();
                 engine.LoadGrammar(new DictationGrammar());
 
@@ -156,17 +169,17 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
         });
     }
 
-    /// <summary>The recogniser whose culture matches the interface language, else the neutral one.</summary>
-    private static RecognizerInfo Pick(string culture)
+    /// <summary>
+    /// The installed recogniser for the interface language, else a neutral one; -1 when there is
+    /// neither. Another language is never used: it would hear Chinese or English as French.
+    /// </summary>
+    public static int PickIndex(IReadOnlyList<CultureInfo> installed, string culture)
     {
-        var installed = SpeechRecognitionEngine.InstalledRecognizers();
-        var wanted = (culture ?? string.Empty).StartsWith("en", StringComparison.OrdinalIgnoreCase)
-            ? "en"
-            : "zh";
-
-        return installed.FirstOrDefault(r =>
-                   r.Culture.Name.StartsWith(wanted, StringComparison.OrdinalIgnoreCase))
-               ?? installed.FirstOrDefault(r => r.Culture.Equals(CultureInfo.InvariantCulture))
-               ?? installed[0];
+        var wanted = (culture ?? string.Empty).StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh";
+        for (var i = 0; i < installed.Count; i++)
+            if (installed[i].Name.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)) return i;
+        for (var i = 0; i < installed.Count; i++)
+            if (installed[i].Equals(CultureInfo.InvariantCulture)) return i;
+        return -1;
     }
 }

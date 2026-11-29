@@ -192,6 +192,19 @@ internal static class SelfCheck
             runtime.Gate.Reject(taskOnly.Id);
             Console.WriteLine($"heading  : {headed}, ok {headingOk}");
 
+            // sample items are written once, marked as samples: cleared away, they stay away on restart
+            var used = CogniCustosRuntime.Create(Path.Combine(root, "restart"));
+            var firstRun = new RuntimeShellDataSource(used);
+            var marked = firstRun.Tasks().Count == 2 && firstRun.Tasks().All(t => t.Title.Contains(PromptLanguage.L("示例", "Sample")));
+            foreach (var task in firstRun.Tasks()) firstRun.DeleteTask(task.Id);
+            foreach (var waiting in used.Gate.Pending()) used.Gate.Reject(waiting.Id);
+            foreach (var block in used.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult())
+                used.Schedule.DeleteAsync(block.Id).GetAwaiter().GetResult();
+            var restarted = new RuntimeShellDataSource(used);
+            var seedOk = marked && restarted.Tasks().Count == 0 && used.Gate.Pending().Count == 0 && restarted.NoteCard().Items.Count == 0
+                         && used.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult().Count == 0;
+            Console.WriteLine($"restart  : samples marked {marked}, nothing back {seedOk}, ok {seedOk}");
+
             // the badge names the model that would answer, borrowed ones included
             var badgeRuntime = CogniCustosRuntime.Create(Path.Combine(root, "badge"));
             badgeRuntime.AddModel(new NamedModel("ollama:check-model")); // a borrowed model, without needing Ollama
@@ -233,7 +246,7 @@ internal static class SelfCheck
             Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
             PromptCatalog.ConfigureLanguage("zh-CN");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

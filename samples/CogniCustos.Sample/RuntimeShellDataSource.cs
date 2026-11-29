@@ -24,7 +24,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         _rt = runtime;
         _vision = vision;
-        SeedIfEmpty();
+        SeedOnce();
         LoadNotes();
     }
 
@@ -340,7 +340,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             .Select((text, index) => new CardItem(text) { Ref = index.ToString(CultureInfo.InvariantCulture) })
             .ToList();
 
-        return (PromptLanguage.L("笔记", "Notes"), PromptLanguage.L("笔记还是空的。", "The notes are empty."), items);
+        // the hint is the empty state, not a note: nothing is stored that the student did not write
+        return (PromptLanguage.L("笔记", "Notes"), PromptLanguage.L("笔记还是空的。在下面输入就能和助手对话。",
+            "No notes yet. Type below to talk to the assistant."), items);
     }
 
     // ---------- actions ----------
@@ -745,54 +747,50 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             if (paragraph.Length > 0) _notes.Add(paragraph);
         }
 
-        if (_notes.Count == 0)
-        {
-            _notes.Add(PromptLanguage.L("在下面输入就能和助手对话；在“待确认”里确认一条，它才进入计划。",
-                "Type below to talk to the assistant, or confirm an incoming item to turn it into a plan."));
-            _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
-        }
     }
 
-    /// <summary>First run: give the window something real to look at and to decide on.</summary>
-    private void SeedIfEmpty()
+    /// <summary>
+    /// First run of a new data folder: give the window something to look at and to decide on, marked
+    /// as examples. Once only: what the student deletes or decides does not come back next start,
+    /// and a folder that is already in use gets nothing.
+    /// </summary>
+    private void SeedOnce()
     {
-        var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
-        if (tasks.Count == 0)
-        {
-            _rt.Tasks.AddPlannedAsync("Review AKP202w chapters 3-4", DateTime.Today.AddDays(1).ToString("yyyy-MM-dd"), "short", null)
-                .GetAwaiter().GetResult();
-            _rt.Tasks.AddPlannedAsync("Draft the group project outline", DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "mid", null)
-                .GetAwaiter().GetResult();
-        }
+        var marker = Path.Combine(_rt.Root, "state", "sample-seeded");
+        if (File.Exists(marker)) return;
 
-        var blocks = _rt.Schedule
-            .ListRangeAsync(DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddDays(14).ToString("yyyy-MM-dd"))
-            .GetAwaiter().GetResult();
-        if (blocks.Count == 0)
-        {
-            var day = DateTime.Today.AddDays(5).ToString("yyyy-MM-dd");
-            _rt.Schedule.AddAsync(day, "15:00", "17:00", "AKP202w Organizational Behavior Test 1", null)
-                .GetAwaiter().GetResult();
-        }
+        var inUse = _rt.Tasks.ListAsync().GetAwaiter().GetResult().Count > 0
+                    || _rt.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult().Count > 0
+                    || _rt.Gate.All().Count > 0;
+        if (!inUse) SeedSamples();
 
-        if (_rt.Gate.Pending().Count == 0)
-        {
-            var date = DateTime.Today.AddDays(6).ToString("yyyy-MM-dd");
-            var payload = JsonSerializer.Serialize(new
-            {
-                date,
-                start = "15:00",
-                end = "17:00",
-                title = "AKP202w Organizational Behavior Test 1",
-                place = "Dewan Kuliah A",
-            });
+        Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+        File.WriteAllText(marker, DateTime.Now.ToString("O", CultureInfo.InvariantCulture));
+    }
 
-            _rt.Gate.Propose(
-                "AKP202w Organizational Behavior Test 1",
-                "From elearning.usm.my · File Teaching Plan AKP202W 2026-2027",
-                PlannerTools.TargetScheduleAdd,
-                payload);
-        }
+    private void SeedSamples()
+    {
+        var example = PromptLanguage.L("示例：", "Sample: ");
+        _rt.Tasks.AddPlannedAsync(example + PromptLanguage.L("复习 AKP202w 第 3–4 章", "Review AKP202w chapters 3-4"),
+            DateTime.Today.AddDays(1).ToString("yyyy-MM-dd"), "short", null).GetAwaiter().GetResult();
+        _rt.Tasks.AddPlannedAsync(example + PromptLanguage.L("写小组项目大纲", "Draft the group project outline"),
+            DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "mid", null).GetAwaiter().GetResult();
+
+        _rt.Schedule.AddAsync(DateTime.Today.AddDays(5).ToString("yyyy-MM-dd"), "15:00", "17:00",
+            example + "AKP202w Organizational Behavior Test 1", null).GetAwaiter().GetResult();
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            date = DateTime.Today.AddDays(6).ToString("yyyy-MM-dd"),
+            start = "15:00",
+            end = "17:00",
+            title = example + "AKP202w Organizational Behavior Test 1",
+            place = "Dewan Kuliah A",
+        });
+        // the "Sample:" in the title stays on the calendar entry if the student confirms it
+        _rt.Gate.ProposeSet(example + "AKP202w Organizational Behavior Test 1",
+            PromptLanguage.L("示例数据，不是从邮件或网页读到的。", "Sample data, not read from any mail or page."),
+            [new Change(PlannerTools.TargetScheduleAdd, payload)]);
     }
 
     // ---------- advanced settings: what the app really sends ----------
