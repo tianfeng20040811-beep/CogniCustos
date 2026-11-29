@@ -228,8 +228,19 @@ public interface IShellDataSource
     /// <summary>The current text of each sandbox section (brief, notes, output, proposals).</summary>
     IReadOnlyList<SandboxSection> SandboxSections() => [];
 
-    /// <summary>What the AI did, newest first, at most <paramref name="limit"/> lines.</summary>
-    IReadOnlyList<SandboxEvent> SandboxActivity(int limit) => [];
+    /// <summary>The latest request records, newest first, at most <paramref name="limit"/>.</summary>
+    IReadOnlyList<SandboxRequest> SandboxRequests(int limit) => [];
+
+    /// <summary>The user marks something the AI wrote as checked. Null on success, else the reason.</summary>
+    string? SandboxMarkChecked(int entryId) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+
+    /// <summary>The user's standing guidance to the assistant.</summary>
+    string SandboxGuidance() => string.Empty;
+
+    /// <summary>The user rewrote the guidance. Null on success, else the reason.</summary>
+    string? SandboxSetGuidance(string text) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
 
     /// <summary>The user rewrote a section. Null on success, else the reason.</summary>
     string? SandboxEdit(string section, string text) =>

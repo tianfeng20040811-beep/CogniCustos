@@ -71,7 +71,9 @@ internal static class AppRuntime
             var probe = new OllamaModelProvider(OllamaUrl, "probe");
             if (!probe.IsAvailable) return;
 
-            var installed = probe.ListModelsAsync().GetAwaiter().GetResult();
+            // models Ollama runs on its own servers are not local: never borrowed
+            var installed = probe.ListModelsAsync().GetAwaiter().GetResult()
+                .Where(m => !LocalModelService.IsHostedModel(m)).ToList();
             var pick = installed.FirstOrDefault(m => m.StartsWith("qwen2.5:7b", StringComparison.OrdinalIgnoreCase))
                        ?? installed.FirstOrDefault(m => !m.Contains("vl", StringComparison.OrdinalIgnoreCase)
                                                        && !m.Contains("coder", StringComparison.OrdinalIgnoreCase)

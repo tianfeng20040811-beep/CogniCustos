@@ -615,6 +615,33 @@
           <Border Grid.Column="0" Name="SandboxSectionsCard" Classes="surface" Padding="0">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel Margin="24,16,20,12">
+                <!-- the user's standing guidance: preferences the assistant takes into account -->
+                <Border Name="SandboxGuidance" Padding="0,4,0,0" Margin="0,0,0,20">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Grid.Column="0" Spacing="2">
+                        <TextBlock Classes="sectionTitle" Text="{DynamicResource Sandbox.Guidance}" />
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Sandbox.Guidance.Hint}" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="mini" VerticalAlignment="Top" Margin="8,0,0,0"
+                              Name="SandboxGuidanceEdit" IsVisible="{Binding Sandbox.IsGuidanceIdle}"
+                              Content="{DynamicResource Sandbox.Edit}" Command="{Binding Sandbox.EditGuidanceCommand}" />
+                    </Grid>
+                    <SelectableTextBlock Text="{Binding Sandbox.Guidance}" IsVisible="{Binding Sandbox.ShowGuidance}" FontSize="14"
+                                         TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Text1}" />
+                    <TextBlock Classes="caption" Text="{DynamicResource Sandbox.Empty.Section}" IsVisible="{Binding Sandbox.ShowNoGuidance}" />
+                    <StackPanel Spacing="8" IsVisible="{Binding Sandbox.IsEditingGuidance}">
+                      <TextBox Classes="field" Text="{Binding Sandbox.GuidanceDraft}" AcceptsReturn="True" TextWrapping="Wrap"
+                               MinHeight="72" VerticalContentAlignment="Top" Padding="12,8"
+                               PlaceholderText="{DynamicResource Sandbox.Guidance.Example}"
+                               AutomationProperties.Name="{DynamicResource Sandbox.Guidance}" />
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Classes="mini filled" Content="{DynamicResource Sandbox.Save}" Command="{Binding Sandbox.SaveGuidanceCommand}" />
+                        <Button Classes="mini" Content="{DynamicResource Sandbox.Cancel}" Command="{Binding Sandbox.CancelGuidanceCommand}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
                 <TextBlock Classes="sectionTitle" Text="{DynamicResource Sandbox.Written}" Margin="0,0,0,6" />
                 <ItemsControl Name="SandboxSections" ItemsSource="{Binding Sandbox.Sections}">
                   <ItemsControl.ItemTemplate>
@@ -629,6 +656,9 @@
                                 <Border Classes="fallbackTag" IsVisible="{Binding EditedByUser}" VerticalAlignment="Center">
                                   <TextBlock Text="{DynamicResource Sandbox.ByUser}" />
                                 </Border>
+                                <Border Classes="fallbackTag" IsVisible="{Binding Unchecked}" VerticalAlignment="Center">
+                                  <TextBlock Text="{DynamicResource Sandbox.Unchecked}" />
+                                </Border>
                               </StackPanel>
                               <TextBlock Classes="caption" Text="{Binding Hint}" TextWrapping="Wrap" />
                             </StackPanel>
@@ -638,9 +668,15 @@
                           <SelectableTextBlock Text="{Binding Text}" IsVisible="{Binding ShowText}" FontSize="14"
                                                TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Text1}" />
                           <TextBlock Classes="caption" Text="{DynamicResource Sandbox.Empty.Section}" IsVisible="{Binding ShowEmpty}" />
-                          <TextBlock Classes="caption" FontSize="12" Text="{Binding Stamp}" IsVisible="{Binding HasStamp}"
-                                     Foreground="{DynamicResource Text3}" />
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Classes="caption" FontSize="12" Text="{Binding Stamp}" IsVisible="{Binding HasStamp}"
+                                       Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="mini check" IsVisible="{Binding Unchecked}"
+                                    Content="{DynamicResource Sandbox.Check}" Command="{Binding CheckCommand}" />
+                          </Grid>
                           <StackPanel Spacing="8" IsVisible="{Binding IsEditing}">
+                            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding ChangedMeanwhile}"
+                                       Foreground="{DynamicResource PendingInk}" Text="{DynamicResource Sandbox.ChangedMeanwhile}" />
                             <TextBox Classes="field" Text="{Binding EditText}" AcceptsReturn="True" TextWrapping="Wrap"
                                      MinHeight="88" VerticalContentAlignment="Top" Padding="12,8" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -657,30 +693,41 @@
             </ScrollViewer>
           </Border>
 
-          <!-- what the AI did, newest first: the real record behind "reasoning record" -->
-          <Border Grid.Column="2" Name="SandboxActivityCard" Classes="surface" Padding="0">
+          <!-- one card per request: asked, looked up, proposed, answered -->
+          <Border Grid.Column="2" Name="SandboxRequestsCard" Classes="surface" Padding="0">
             <Grid RowDefinitions="Auto,*">
-              <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Sandbox.Activity}" Margin="20,16,20,8" />
+              <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Sandbox.Requests}" Margin="20,16,20,8" />
               <TextBlock Grid.Row="1" Classes="caption" TextWrapping="Wrap" Margin="20,0,20,0"
-                         Text="{DynamicResource Sandbox.Empty.Activity}" IsVisible="{Binding Sandbox.NoActivity}" />
+                         Text="{DynamicResource Sandbox.Empty.Requests}" IsVisible="{Binding Sandbox.NoRequests}" />
               <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl Name="SandboxDays" ItemsSource="{Binding Sandbox.Days}" Margin="20,0,16,12">
+                <ItemsControl Name="SandboxRequests" ItemsSource="{Binding Sandbox.Requests}" Margin="20,0,16,12">
                   <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:SandboxDay">
-                      <StackPanel Margin="0,4,0,8">
-                        <TextBlock Classes="caption" FontSize="12" FontWeight="SemiBold" Text="{Binding Header}" Margin="0,0,0,4" />
-                        <ItemsControl ItemsSource="{Binding Events}">
-                          <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:SandboxEventRow">
-                              <Grid ColumnDefinitions="48,*" Margin="0,3" ToolTip.Tip="{Binding Raw}">
-                                <TextBlock Grid.Column="0" Classes="caption" Text="{Binding Time}" Foreground="{DynamicResource Text3}" />
-                                <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="13" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource Text1}" />
-                              </Grid>
-                            </DataTemplate>
-                          </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                      </StackPanel>
+                    <DataTemplate x:DataType="vm:SandboxRequestRow">
+                      <Border Classes="reviewRow" Padding="0,10,0,10">
+                        <StackPanel Spacing="4">
+                          <TextBlock Classes="caption" FontSize="12" Text="{Binding Time}" Foreground="{DynamicResource Text3}" />
+                          <TextBlock Text="{Binding Question}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
+                                     MaxLines="3" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+                          <TextBlock Classes="caption" FontSize="12" Text="{Binding RetrievedText}" TextWrapping="Wrap"
+                                     IsVisible="{Binding HasRetrieved}" />
+                          <TextBlock Classes="caption" FontSize="12" Text="{Binding ProposalText}" TextWrapping="Wrap"
+                                     IsVisible="{Binding HasProposals}" />
+                          <SelectableTextBlock Text="{Binding Answer}" FontSize="13" TextWrapping="Wrap" MaxLines="6"
+                                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}"
+                                               ToolTip.Tip="{Binding Answer}" />
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Border Grid.Column="0" Classes="fallbackTag" IsVisible="{Binding Unchecked}" VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource Sandbox.Unchecked}" />
+                            </Border>
+                            <TextBlock Grid.Column="0" Classes="caption" FontSize="12" Text="{DynamicResource Sandbox.Checked}"
+                                       IsVisible="{Binding Checked}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Classes="caption" FontSize="12" Text="{Binding ModelLine}" Margin="8,0"
+                                       Foreground="{DynamicResource Text3}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Button Grid.Column="2" Classes="mini check" IsVisible="{Binding Unchecked}"
+                                    Content="{DynamicResource Sandbox.Check}" Command="{Binding CheckCommand}" />
+                          </Grid>
+                        </StackPanel>
+                      </Border>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>

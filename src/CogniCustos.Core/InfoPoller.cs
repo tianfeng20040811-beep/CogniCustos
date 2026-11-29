@@ -436,7 +436,7 @@ public sealed class InfoPoller
                 {
                     new(BuiltinTools.TargetTasksAdd, System.Text.Json.JsonSerializer.Serialize(new
                     {
-                        title = item.Title.Length > 60 ? item.Title[..60] : item.Title,
+                        title = SensitiveContentChecker.ClipSafely(item.Title, 60),
                         due = (due ?? today.AddDays(7)).ToString("yyyy-MM-dd"),
                         level = "mid",
                         note = PromptLanguage.L(

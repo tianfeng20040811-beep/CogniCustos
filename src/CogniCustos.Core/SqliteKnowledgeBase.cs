@@ -343,6 +343,20 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             .Min();
         var start = Math.Max(0, first - 40);
         var length = Math.Min(text.Length - start, 160);
+        var end = start + length;
+        // a value cut in half (or from its label) would slip past the checks before the cloud
+        var ranges = SensitiveContentChecker.Ranges(text);
+        for (var moved = true; moved;)
+        {
+            moved = false;
+            foreach (var (from, to) in ranges)
+            {
+                if (from < start && to > start) (start, moved) = (from, true);
+                if (from < end && to > end) (end, moved) = (to, true);
+            }
+        }
+
+        length = end - start;
         var cut = text.Substring(start, length).Replace('\n', ' ').Trim();
         return (start > 0 ? "…" : "") + cut + (start + length < text.Length ? "…" : "");
     }
@@ -387,6 +401,10 @@ public static class Passages
     public static IReadOnlyList<string> Split(string pageText)
     {
         var text = (pageText ?? string.Empty).Replace("\r\n", "\n").Trim();
+        // no break inside a labelled value: "john@gmail." | "com" would hide the address from the checks
+        var ranges = SensitiveContentChecker.Ranges(text);
+        bool Inside(int at) => ranges.Any(r => r.Start < at && r.End > at);
+        var offset = 0; // characters of the page taken into units so far
         var passages = new List<string>();
         var current = new StringBuilder();
         var unit = new StringBuilder();
@@ -403,12 +421,16 @@ public static class Passages
             var piece = unit.ToString();
             unit.Clear();
             if (current.Length + piece.Length > Max) Flush();
-            // a run with no sentence end at all is cut where it must be
+            // a run with no sentence end at all is cut where it must be, still outside any value
             while (piece.Length > Max)
             {
-                current.Append(piece.AsSpan(0, Max));
+                var cut = Max;
+                var start = offset - piece.Length;
+                foreach (var (from, to) in ranges)
+                    if (from < start + cut && to > start + cut && from > start) cut = from - start;
+                current.Append(piece.AsSpan(0, cut));
                 Flush();
-                piece = piece[Max..];
+                piece = piece[cut..];
             }
 
             current.Append(piece);
@@ -418,7 +440,8 @@ public static class Passages
         foreach (var ch in text)
         {
             unit.Append(ch);
-            if (ch is '\n' or '。' or '！' or '？' or '.' or '!' or '?' or '；') Take();
+            offset++;
+            if (ch is '\n' or '。' or '！' or '？' or '.' or '!' or '?' or '；' && !Inside(offset)) Take();
         }
 
         if (unit.Length > 0) Take();

@@ -145,6 +145,11 @@ public static class AgentProtocol
         @"\A\s*(?:`{1,3}[A-Za-z]*\s*)?(?:\[[^\]\r\n]{1,16}\]\s*)?(?<name>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_\-]+)+)\s*\(",
         RegexOptions.CultureInvariant);
 
+    /// <summary>The reply is a tool name followed by its arguments: "schedule.add : {…}" (qwen2.5:1.5b, 11-29).</summary>
+    private static readonly Regex CallObjectHead = new(
+        @"\A\s*(?:`{1,3}[A-Za-z]*\s*)?(?:\[[^\]\r\n]{1,16}\]\s*)?(?<name>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_\-]+)+)\s*[:：]?\s*(?=\{)",
+        RegexOptions.CultureInvariant);
+
     private static readonly Regex NamedArg = new(@"\A(?<key>[A-Za-z_][A-Za-z0-9_]*)\s*[=:：]\s*(?<value>.*)\z",
         RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
@@ -168,7 +173,18 @@ public static class AgentProtocol
     {
         if (isKnownTool is null) return null;
         var head = CallHead.Match(raw);
-        if (!head.Success) return null;
+        if (!head.Success)
+        {
+            // only when nothing but the object follows the name: anything more stays text
+            var named = CallObjectHead.Match(raw);
+            if (!named.Success || !isKnownTool(named.Groups["name"].Value)) return null;
+            var rest = raw[(named.Index + named.Length)..];
+            var json = ExtractJsonObject(rest);
+            var at = json is null ? -1 : rest.IndexOf(json, StringComparison.Ordinal);
+            if (at < 0 || rest[(at + json!.Length)..].Trim().Trim('`').Trim().Length > 0) return null;
+            return ObjectArgs(named.Groups["name"].Value, json);
+        }
+
         var name = head.Groups["name"].Value;
         if (!isKnownTool(name)) return null;
 
@@ -424,7 +440,7 @@ public static partial class ToolSyntax
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"\{\s*""action""\s*:\s*""tool""[^\n]*|(?<![A-Za-z_.])(task\.add|task\.complete|task\.list|plan\.add|plan\.tree|schedule\.add|schedule\.day|kb\.index|kb\.search|sandbox\.write|sandbox\.read|time\.now|doc\.search|fs\.read)\s*[\(\{][^\n]*")]
+        @"\{\s*""action""\s*:\s*""tool""[^\n]*|(?<![A-Za-z_.])(task\.add|task\.complete|task\.list|plan\.add|plan\.tree|schedule\.add|schedule\.day|kb\.index|kb\.search|sandbox\.write|sandbox\.read|time\.now|doc\.search|fs\.read)\s*[:：]?\s*[\(\{][^\n]*")]
     private static partial System.Text.RegularExpressions.Regex Command();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"""title""\s*[:：]\s*""([^""\n]+)""")]

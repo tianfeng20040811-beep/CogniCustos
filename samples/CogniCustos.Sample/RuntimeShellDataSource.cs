@@ -58,15 +58,33 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         if (Store is not { } store) return [];
         return SandboxViewModel.SectionKeys
             .Select(key => store.Latest(key) is { } entry
-                ? new SandboxSection(key, entry.Text, entry.CreatedAt.LocalDateTime, entry.Kind == "user-edit")
+                ? new SandboxSection(key, entry.Text, entry.CreatedAt.LocalDateTime, entry.Kind == "user-edit",
+                    entry.Status == "unverified" || (entry.Kind != "user-edit" && entry.Status != "verified"), entry.Id)
                 : new SandboxSection(key, string.Empty, null, false))
             .ToList();
     }
 
-    public IReadOnlyList<SandboxEvent> SandboxActivity(int limit) =>
+    public IReadOnlyList<SandboxRequest> SandboxRequests(int limit) =>
         Store is { } store
-            ? store.Entries("thoughts", Math.Max(1, limit)).Select(e => new SandboxEvent(e.CreatedAt.LocalDateTime, e.Text)).ToList()
+            ? store.Requests(limit).Select(r => new SandboxRequest(r.At.LocalDateTime, r.Question, r.Model, r.Retrieved,
+                r.Proposals, r.Answer, r.AnswerId, r.Verified)).ToList()
             : [];
+
+    public string? SandboxMarkChecked(int entryId)
+    {
+        if (Store is not { } store) return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+        store.MarkVerified(entryId); // already marked is fine
+        return null;
+    }
+
+    public string SandboxGuidance() => Store?.Latest(SandboxStore.GuidanceSection)?.Text ?? string.Empty;
+
+    public string? SandboxSetGuidance(string text)
+    {
+        if (Store is not { } store) return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+        store.SetGuidanceAsync(text ?? string.Empty).GetAwaiter().GetResult();
+        return null;
+    }
 
     public string? SandboxEdit(string section, string text)
     {
@@ -743,7 +761,10 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     private void LoadNotes()
     {
         _notes.Clear();
-        var text = _rt.Sandbox.ReadAsync("notes").GetAwaiter().GetResult();
+        // the stored text itself: a "## " line in a note would cut the exported SANDBOX.md apart
+        var text = Store is { } store
+            ? store.Latest("notes")?.Text ?? string.Empty
+            : _rt.Sandbox.ReadAsync("notes").GetAwaiter().GetResult();
         foreach (var paragraph in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (paragraph.Length > 0) _notes.Add(paragraph);

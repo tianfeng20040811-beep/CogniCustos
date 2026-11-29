@@ -98,7 +98,7 @@ public static class ChangeRenderer
         var source = Required(doc, "source");
         var text = Optional(doc, "text") ?? "";
         var start = text.Replace('\n', ' ').Trim();
-        if (start.Length > 60) start = start[..60] + "…";
+        start = SensitiveContentChecker.ClipSafely(start, 60);
         var name = SummaryName(source);
         return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
             PromptLanguage.L($"收录到知识库「{name}」（{text.Length} 字，AI 写的）：{start}",

@@ -2054,24 +2054,83 @@ internal static class Program
             var output = sandbox.Sections.Single(r => r.Key == "output");
             Check(output.IsEmpty && output.ShowEmpty && !output.HasStamp, "an empty section must say it is empty");
 
-            Check(sandbox.HasActivity && sandbox.Days.Count >= 2, "the activity record is missing");
-            var today = sandbox.Days[0];
-            Check(today.Header == Localizer.Get("Sandbox.Today"), "the newest day must come first");
-            Check(today.Events[0].Text == string.Format(Localizer.Get("Sandbox.Did.Asked"), Localizer.Get("Demo.Sandbox.Q1"))
-                  || today.Events.Any(e => e.Text.StartsWith(Localizer.Get("Sandbox.Did.Asked")[..4], StringComparison.Ordinal)),
-                "the user's question is not described in words");
-            Check(today.Events.Any(e => e.Raw.StartsWith("proposed block") && e.Text != e.Raw), "a proposed block is not described in words");
+            Check(sandbox.HasRequests && sandbox.Requests.Count == 2, "the request record is missing");
+            var latest = sandbox.Requests[0];
+            Check(latest.Question == Localizer.Get("Demo.Sandbox.Q1") && latest.Unchecked && latest.ModelLine.Contains("qwen"),
+                "the newest request must come first, marked unchecked, with the model");
+            var planned = sandbox.Requests[1];
+            Check(planned.HasRetrieved && planned.HasProposals && planned.ProposalText.Contains(Localizer.Get("Demo.Sandbox.T1")),
+                "what was looked up and proposed is not shown");
+            Check(brief.Unchecked && output.Unchecked == false, "the AI's unchecked text must be marked, an empty section not");
+            Check(sandbox.Guidance == Localizer.Get("Demo.Sandbox.Guidance") && sandbox.ShowGuidance, "the guidance is not shown");
 
             var card = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "SandboxSectionsCard");
             Check(card.IsEffectivelyVisible, "the sections card is not on screen");
             // the card scrolls, so its scroll bar has buttons too: count the section buttons only
             var buttons = card.GetVisualDescendants().OfType<Button>()
                 .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("mini")).ToList();
-            Check(buttons.Count == 4 && buttons.All(b => b.Bounds.Height >= 36),
-                $"each section needs a usable edit button (found {buttons.Count})");
+            var checks = buttons.Count(b => b.Classes.Contains("check"));
+            Check(buttons.Count - checks == 5 && checks == 2 && buttons.All(b => b.Bounds.Height >= 36),
+                $"guidance and each section need an edit button, the two AI texts a check button (found {buttons.Count}, {checks} check)");
             var pill = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AskPill");
             var bottom = card.TranslatePoint(new Point(0, card.Bounds.Height), w)!.Value.Y;
             Check(bottom < pill.TranslatePoint(new Point(0, 0), w)!.Value.Y, "the AI notes page runs under the ask pill");
+        });
+
+        Test("ai_notes_are_checked_and_guidance_saved", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Sandbox);
+            Pump();
+            var brief = vm.Sandbox.Sections[0];
+            brief.CheckCommand.Execute(null);
+            Pump();
+            Check(!vm.Sandbox.Sections[0].Unchecked, "a checked section still says unchecked");
+            vm.Sandbox.Requests[0].CheckCommand.Execute(null);
+            Pump();
+            Check(vm.Sandbox.Requests[0].Checked, "a checked answer still says unchecked");
+
+            vm.Sandbox.EditGuidanceCommand.Execute(null);
+            Check(vm.Sandbox.IsEditingGuidance && vm.Sandbox.GuidanceDraft == vm.Sandbox.Guidance, "guidance edit did not open");
+            vm.Sandbox.GuidanceDraft = "  Short answers.  ";
+            vm.Sandbox.SaveGuidanceCommand.Execute(null);
+            Pump();
+            Check(!vm.Sandbox.IsEditingGuidance && vm.Sandbox.Guidance == "Short answers.", "the guidance was not saved trimmed");
+        });
+
+        Test("ai_notes_a_newer_text_is_shown_not_silently_replaced", (_, _) =>
+        {
+            var source = new DemoShellDataSource();
+            var shell = new ShellViewModel(source);
+            shell.Navigate(NavPage.Sandbox);
+            Pump();
+            var brief = shell.Sandbox.Sections[0];
+            brief.EditCommand.Execute(null);
+            brief.EditText = "mine";
+            source.SandboxEdit("brief", "newer text");
+            shell.Sandbox.Refresh();
+            var later = shell.Sandbox.Sections[0];
+            Check(later.IsEditing && later.ChangedMeanwhile && later.ShowText && later.Text == "newer text" && later.EditText == "mine",
+                "a newer text was hidden behind the open edit");
+
+            // an editor nobody typed in closes, so the newer text shows
+            later.CancelCommand.Execute(null);
+            later.EditCommand.Execute(null);
+            source.SandboxEdit("brief", "newest text");
+            shell.Sandbox.Refresh();
+            Check(!shell.Sandbox.Sections[0].IsEditing && shell.Sandbox.Sections[0].Text == "newest text", "an untouched editor stayed open");
+        });
+
+        Test("ai_notes_marking_keeps_an_open_draft", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Sandbox);
+            Pump();
+            var brief = vm.Sandbox.Sections[0];
+            brief.EditCommand.Execute(null);
+            brief.EditText = "my long rewrite, not saved yet";
+            vm.Sandbox.Requests[0].CheckCommand.Execute(null);
+            Pump();
+            var now = vm.Sandbox.Sections[0];
+            Check(now.IsEditing && now.EditText == "my long rewrite, not saved yet", "marking a record threw the open edit away");
         });
 
         Test("ai_notes_edit_is_saved_and_marked_as_yours", (vm, _) =>
@@ -2119,29 +2178,6 @@ internal static class Program
             Check(!w.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "ReasoningScrim"), "the old demo panels are still there");
         });
 
-        Test("ai_notes_describes_each_kind_of_record", (_, _) =>
-        {
-            var cases = new (string Raw, string Expected)[]
-            {
-                ("user: 帮我排复习", string.Format(Localizer.Get("Sandbox.Did.Asked"), "帮我排复习")),
-                ("proposed task 'Write the report' -> p-1", string.Format(Localizer.Get("Sandbox.Did.ProposedTask"), "Write the report")),
-                ("proposed completing #12 -> p-2", string.Format(Localizer.Get("Sandbox.Did.ProposedComplete"), "12")),
-                ("proposed indexing 'notes.pdf' -> p-3", string.Format(Localizer.Get("Sandbox.Did.ProposedIndex"), "notes.pdf")),
-                ("proposed plan item 'Exam week' (mid) -> p-4", string.Format(Localizer.Get("Sandbox.Did.ProposedPlan"), "Exam week")),
-                ("proposed block 2026-12-21 15:00-17:00 'Test（地点：Hall B）' -> p-5",
-                    string.Format(Localizer.Get("Sandbox.Did.ProposedBlock"), "2026-12-21 15:00–17:00", "Test（地点：Hall B）")),
-                ("accepted raw #3 into the knowledge base", string.Format(Localizer.Get("Sandbox.Did.Accepted"), "3")),
-                ("something the core says in a new way", "something the core says in a new way"),
-            };
-
-            foreach (var (raw, expected) in cases)
-            {
-                var got = SandboxText.Describe(raw);
-                Check(got == expected, $"'{raw}' became '{got}', expected '{expected}'");
-            }
-        });
-
-        // ---- fixture states live outside the shell ----
         Test("scenarios_drive_the_shell_from_the_outside", (vm, _) =>
         {
             ShellScenarios.Apply(vm, "expanded");

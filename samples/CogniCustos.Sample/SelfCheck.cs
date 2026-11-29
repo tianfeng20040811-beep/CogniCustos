@@ -113,15 +113,21 @@ internal static class SelfCheck
             Console.WriteLine($"study    : documents {source.StudyDocuments().Count}, review {review.Count}, ok {studyOk}");
 
             // the AI notes page: the AI's record and a section, read and edited through the real source
-            runtime.Sandbox.AppendThoughtAsync("user: what is due this week").GetAwaiter().GetResult();
             runtime.Sandbox.WriteSectionAsync("brief", "written by the AI").GetAwaiter().GetResult();
-            var activityOk = source.SandboxActivity(10).Any(e => e.Text == "user: what is due this week");
+            var written = source.SandboxSections().Single(x => x.Key == "brief");
+            var sectionMarked = source.SandboxMarkChecked(written.EntryId) is null
+                         && !source.SandboxSections().Single(x => x.Key == "brief").Unchecked;
+            var guided = source.SandboxSetGuidance("no revision on Friday afternoons") is null
+                         && source.SandboxGuidance() == "no revision on Friday afternoons";
             var briefBefore = source.SandboxSections().Single(x => x.Key == "brief");
             var editFailure = source.SandboxEdit("brief", "edited by the user");
             var briefAfter = source.SandboxSections().Single(x => x.Key == "brief");
-            var sandboxOk = activityOk && briefBefore is { Text: "written by the AI", EditedByUser: false }
-                            && editFailure is null && briefAfter is { Text: "edited by the user", EditedByUser: true };
-            Console.WriteLine($"sandbox  : activity {activityOk}, edit {editFailure is null && briefAfter.EditedByUser}");
+            // a "## " line in the AI's notes must not cut the today page's note apart
+            runtime.Sandbox.WriteSectionAsync("notes", "first line\n## a heading\nlast line").GetAwaiter().GetResult();
+            var wholeNote = source.NoteCard().Items.Any(item => item.Title.Contains("last line"));
+            var sandboxOk = written.Unchecked && sectionMarked && guided && briefBefore is { Text: "written by the AI", EditedByUser: false }
+                            && editFailure is null && briefAfter is { Text: "edited by the user", EditedByUser: true } && wholeNote;
+            Console.WriteLine($"sandbox  : mark {sectionMarked}, guidance {guided}, edit {editFailure is null && briefAfter.EditedByUser}, whole note {wholeNote}");
 
             // the privacy section: the real outbound audit, read through the source
             runtime.Audit.Record(new OutboundRecord(DateTimeOffset.Now, "stub://check", "hash", 12, true, "refused-no-consent",
@@ -219,9 +225,11 @@ internal static class SelfCheck
             answerRuntime.Raw.Put("calendar", "portal.example", "期中考试：2027-03-02，第三讲堂。", "2027 期中考试（未确认）");
             IShellDataSource answerSource = new RuntimeShellDataSource(answerRuntime); // through the seam the panel uses
             var answered = answerSource.AskReplyAsync("期中考试在哪里").GetAwaiter().GetResult();
+            var record = answerSource.SandboxRequests(10).FirstOrDefault();
             var answerOk = answered is not null && answered.Answer == FixedAnswerModel.Answer
                            && answered.Notes.Count == 1 && answered.Notes[0].Contains('#')
-                           && !answered.Answer.Contains(answered.Notes[0]);
+                           && !answered.Answer.Contains(answered.Notes[0])
+                           && record is { Question: "期中考试在哪里", Model: "check:fixed", Checked: false } && record.Answer == FixedAnswerModel.Answer;
             Console.WriteLine($"answer   : {answered?.Answer.Length ?? 0} characters on {answered?.Answer.Split('\n').Length ?? 0} lines, notes {answered?.Notes.Count ?? 0}, ok {answerOk}");
 
             // plan A4: a student who uses the app in English from the start sees English. A second data

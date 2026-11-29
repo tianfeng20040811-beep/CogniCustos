@@ -429,6 +429,6 @@ public sealed class DocLecture
     private static string Collapse(string text) =>
         string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
 
-    private static string Clip(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
+    /// <summary>Clipped without cutting a value apart (what reaches a cloud model is checked by those rules).</summary>
+    private static string Clip(string text, int max) => SensitiveContentChecker.ClipSafely(text, max);
 }

@@ -326,7 +326,9 @@ public sealed class DemoShellDataSource : IShellDataSource
     // ---------- the AI notes page: an in-memory sandbox ----------
 
     private string? _notes;
+    private string? _guidance;
     private readonly Dictionary<string, (string Text, DateTime At, bool ByUser)> _sandboxEdits = new(StringComparer.Ordinal);
+    private readonly HashSet<int> _checked = [];
 
     /// <summary>The notes section and the today page's notes card are one text (as in the real source).</summary>
     private string NotesText() => _notes ?? Localizer.Get("Demo.Note1");
@@ -336,11 +338,11 @@ public sealed class DemoShellDataSource : IShellDataSource
         var now = DateTime.Now;
         var list = new List<SandboxSection>
         {
-            new("brief", Localizer.Get("Demo.Sandbox.Brief"), now.AddDays(-1).AddHours(-2), false),
+            new("brief", Localizer.Get("Demo.Sandbox.Brief"), now.AddDays(-1).AddHours(-2), false, !_checked.Contains(1), 1),
             // the demo note is the student's own words (it is on the today page), not the AI's
             new("notes", NotesText(), now.AddDays(-3), true),
             new("output", string.Empty, null, false),
-            new("proposals", Localizer.Get("Demo.Sandbox.Proposals"), now.AddMinutes(-9), false),
+            new("proposals", Localizer.Get("Demo.Sandbox.Proposals"), now.AddMinutes(-9), false, !_checked.Contains(2), 2),
         };
 
         foreach (var (key, edit) in _sandboxEdits)
@@ -352,19 +354,32 @@ public sealed class DemoShellDataSource : IShellDataSource
         return list;
     }
 
-    public IReadOnlyList<SandboxEvent> SandboxActivity(int limit)
+    public IReadOnlyList<SandboxRequest> SandboxRequests(int limit)
     {
         var now = DateTime.Now;
-        var plus2 = DateTime.Today.AddDays(2).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        return new List<SandboxEvent>
+        var plus2 = DateTime.Today.AddDays(2).ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture);
+        return new List<SandboxRequest>
         {
-            new(now.AddMinutes(-10), "user: " + Localizer.Get("Demo.Sandbox.Q1")),
-            new(now.AddMinutes(-9), $"proposed block {plus2} 14:00-16:00 '{Localizer.Get("Demo.Strip3")}' -> p-demo1"),
-            new(now.AddDays(-1).AddMinutes(-30), "user: " + Localizer.Get("Demo.Sandbox.Q2")),
-            new(now.AddDays(-1).AddMinutes(-29), $"proposed task '{Localizer.Get("Demo.Sandbox.T1")}' -> p-demo2"),
-            new(now.AddDays(-1).AddMinutes(-28), $"proposed plan item '{Localizer.Get("Demo.Sandbox.P1")}' (mid) -> p-demo3"),
-            new(now.AddDays(-3), "accepted raw #3 into the knowledge base"),
+            new(now.AddMinutes(-10), Localizer.Get("Demo.Sandbox.Q1"), "local:qwen2.5:3b", [],
+                [], Localizer.Get("Demo.Sandbox.A1"), 11, _checked.Contains(11)),
+            new(now.AddDays(-1).AddMinutes(-30), Localizer.Get("Demo.Sandbox.Q2"), "local:qwen2.5:3b",
+                [Localizer.Get("Demo.Sandbox.R1")], [$"{plus2} 14:00–16:00 {Localizer.Get("Demo.Strip3")}", Localizer.Get("Demo.Sandbox.T1")],
+                Localizer.Get("Demo.Sandbox.A2"), 12, true),
         }.Take(Math.Max(0, limit)).ToList();
+    }
+
+    public string? SandboxMarkChecked(int entryId)
+    {
+        _checked.Add(entryId);
+        return null;
+    }
+
+    public string SandboxGuidance() => _guidance ?? Localizer.Get("Demo.Sandbox.Guidance");
+
+    public string? SandboxSetGuidance(string text)
+    {
+        _guidance = text;
+        return null;
     }
 
     public string? SandboxEdit(string section, string text)

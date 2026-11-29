@@ -89,6 +89,44 @@ public sealed class SensitiveContentChecker : ISensitiveContentChecker
     }
 
     /// <summary>
+    /// Where each match begins and its value ends: a cut between "学号" and the number would leave a
+    /// number the rules no longer recognise.
+    /// </summary>
+    public static IReadOnlyList<(int Start, int End)> Ranges(string text)
+    {
+        var ranges = new List<(int, int)>();
+        foreach (var (_, pattern) in Rules)
+        {
+            foreach (Match match in pattern.Matches(text))
+            {
+                var value = match.Groups["v"];
+                ranges.Add((match.Index, value.Success ? value.Index + value.Length : match.Index + match.Length));
+            }
+        }
+
+        return ranges;
+    }
+
+    /// <summary>
+    /// The first <paramref name="length"/> characters, never cutting through a labelled value: half a
+    /// value would slip past the rules and leave the device without a question.
+    /// </summary>
+    public static string ClipSafely(string text, int length)
+    {
+        if (text.Length <= length) return text;
+        var cut = length;
+        var ranges = Ranges(text);
+        for (var moved = true; moved;)
+        {
+            moved = false;
+            foreach (var (start, end) in ranges)
+                if (start < cut && end > cut) (cut, moved) = (start, true);
+        }
+
+        return text[..cut] + "…";
+    }
+
+    /// <summary>
     /// Every detected value, in text order, without overlaps (when two rules hit the same
     /// characters, the earlier and then the longer match wins). Where a rule has a label (学号,
     /// 密码), only the value after the label counts, so redaction keeps the label readable.
