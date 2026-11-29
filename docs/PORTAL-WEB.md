@@ -124,3 +124,133 @@ upcoming 时间与作业状态合并。
 - 只读一条主线：主页 → 课程页 → 日历/作业；不点「下一页」，不处理 JS 渲染的日历。
 - 课件下载依赖 `DocumentOpener`：PDF 原生可靠，docx/pptx 需要 Office 转换（这台机器上转换不可靠，会如实报错）。
 - 门户里出现的姓名/学号目前不落盘；如果以后把原始 HTML 存进 `state/portal/`，要先过一次 `SensitiveContentChecker`。
+
+## 10. 设计说明（为什么这样切）
+
+### 10.1 分层与接缝
+
+这条链被切成七段，每一段都能单独测，也都能单独换：
+
+```
+登录窗口(Windows)        只做一件事：把登录态交出来
+   │  PortalCookie[]
+PortalSession            内存 Cookie 仓；只回答「这个 URL 该带哪个 Cookie」
+   │  Cookie header
+PortalFetcher            一跳 GET；只回答「这一跳拿到了什么」
+   │  PortalResponse
+PortalReader             逐跳策略：白名单、跨主机、https、登录墙
+   │  PortalScan
+PortalCrawler            读哪些页（含 upcoming 与作业页）
+   │  pages
+Moodle.*                 页面 → PortalEvent / PortalCourse / 状态
+   │  PortalEvent[]
+PortalDiff + Proposals   与主库比对 → 一张卡一个事件
+   │  Proposal
+ApprovalGate(appliers)   确认后才写；事务 + 归档规则
+```
+
+几个刻意的取舍：
+
+- **登录窗口不在 Core 里**：WebView2 是 Win32 组件，放进 `CogniCustos.Portal.Windows`（`net8.0-windows`），
+  Core 只接受 `PortalCookie[]`。所以 Core/Ui/测试仍是 `net8.0`，自检里能用假会话跑完整的抓取链路。
+- **抓取与读取分开**：`PortalFetcher` 不跟重定向，`PortalReader` 才决定跟不跟；这样「每一跳各用自己主机的
+  Cookie」是结构上成立的，而不是靠记得清空请求头。
+- **抽取器只认结构，不认语义**：认不出就返回空，由 `PortalCrawler` 的 notes 和扫描状态如实报「一个页面都没读到 /
+  没有识别到事件」，不猜。
+- **出卡与写入分开**：出卡只是 `Propose`，写库是 applier；这样「确认后才生效」不是约定，而是唯一路径。
+
+### 10.2 数据模型（schema v12）
+
+两张新表 + 两列归档信息：
+
+```sql
+portal_sites(id, seed_url UNIQUE, label, enabled, last_scan_at, partition, author, source_ref, representation)
+portal_events(id, site_id, course, kind, key, title, due, start_time, end_time, place, status, url,
+              first_seen, last_seen, active, task_id, block_id, …provenance…, UNIQUE(site_id, key))
+tasks.archived_at / archived_reason / superseded_by
+schedule_blocks.archived_at / archived_reason / superseded_by
+```
+
+- `portal_events.key = 归一化(课程) | kind | 归一化(标题)`：**时间变了 key 不变**，所以能识别「同一个事件改期」。
+- `active` 是「上次扫描还在不在」；`first_seen` 保留第一次出现的时间，扫十次也不会改变它。
+- 归档三列让「更新」和「消失」都能留下痕迹：`superseded_by` 指向替代它的新行。
+
+### 10.3 一次扫描的时序
+
+1. 界面调 `PortalService.ScanAsync(seed)`；会话为空 → 直接返回「还没有登录」；
+2. `PortalReader` 读种子页（域名不在允许列表 → `Failed` 并说明原因）；
+3. `PortalCrawler` 读课程页/日历页，再补读 `view=upcoming` 与最多 20 个作业页；
+4. 每个页面先写入**原始区**（`raw_artifacts`，R1：标题 + 可读文本）；
+5. `Moodle.*` 抽取事件与课件；用 activity id 把事件关联回课程、时间与提交状态；
+6. `PortalDiff` 与 `tasks`/`schedule_blocks` 比对 → 四种结果；
+7. `PortalProposals` 出卡：事件卡（新增/更新）、课件卡、消失卡；
+8. `PortalEventStore` 记录本次事件并返回「上次有、这次没有」的行；
+9. 返回 `PortalScanOutcome`，界面把摘要写到状态行；用户确认后 applier 才落库。
+
+### 10.4 事务边界（踩过的坑）
+
+- `tasks.update` / `schedule.update` / `portal.archive` 都是**事务内** applier：和审批门的
+  `conn`+`tx` 同一个连接，写新行与归档旧行同进同退。
+- 曾经把 `portal.archive` 写成「另开连接」的普通 applier，结果审批门持着事务时 SQLite 直接报
+  `database is locked`（自检 `portal: an event the portal dropped …` 复现并修复）。
+- `portal.file` 必须是**非事务**的：它要下载、写盘、导入知识库，无法回滚；代价是它只能单独成卡
+  （审批门自身会拒绝「事务 + 文件」混合的变更集）。
+- 知识库与主库同一个 SQLite 文件，所以导入时对 `SQLITE_BUSY` 做短暂重试（3 次 × 120ms）。
+
+### 10.5 与 PR #2 的合并（schema 编号）
+
+同事的 #2 也需要 schema 升级（重建检索索引），两边都写了 v11。合并时的处理：
+
+- **#2 的搜索词修复保持 v11**（先发布的编号不动）；
+- 门户的归档列与两张表顺延为 **v12**（`Step12Portal`），`Version = 12`；
+- 旧库启动时自动 10→11→12 连升，`tasks`/`schedule_blocks` 行保留。
+
+## 11. 怎么继续推进
+
+### 11.1 当前状态
+
+| 项 | 状态 |
+|---|---|
+| 登录一次 → 扫描 → 原始区 → 出卡 → 确认落库 | 完成，自检覆盖 |
+| 时间与提交状态（upcoming + 作业页） | 完成，自检覆盖（假站点） |
+| 课件 → 知识库 | 完成，**未对真站下载过** |
+| 设置页入口（种子/登录/扫描/状态） | 完成（简版界面） |
+| 文档 | 本页 |
+
+### 11.2 下一步（按优先级）
+
+1. **真站验收**（半天）：按 §12 的清单跑一遍，把三件未验证的事坐实：真站上的时间/状态、课件下载、消失卡。
+   验收时保存 `--portal-capture` 的样本，作为解析器回归基线。
+2. **每日扫描**（1 天）：`InfoPoller` 已有「每天一次」的调度与「启动时跑一次」的习惯，接上 `PortalService.ScanAsync`，
+   会话为空/过期时**不静默跳过**，而是在待确认里放一条「门户登录已过期，请重新登录」。
+3. **多站点/多校区**（2 天）：`portal_sites` 已经按 `seed_url` 唯一；界面要能列出站点并分别扫描，
+   `PortalService` 需要接受 site id 而不是每次现取设置。
+4. **其他门户形态**（3 天起）：`IKnowledgeBase` 式的接缝已经有了——增加一个 `IPortalExtractor` 接口，
+   把 `Moodle.*` 作为它的一个实现，其它 LMS 再写实现即可。
+5. **界面美化**（交给负责 UI 的同学）：现状是可用的最小表单，设计稿见 `docs/UI-SANDBOX.md` 的风格。
+
+### 11.3 风险与回退
+
+- **页面结构变化**：抽取器返回空 → 状态行会写「没有识别到事件」；回退方式是 `--portal-events` 对着新样本调规则，
+  不需要动抓取层。
+- **登录过期**：扫描会明确报「这一页是登录页」，不会把登录页当正文；重新登录即可。
+- **门户限流**：一次扫描是 1 + 课程数 + 1(upcoming) + ≤20(作业页) 个 GET，且都是顺序请求；
+  若要扩大范围，先在 `PortalCrawler.MaxAssignmentPages` 和 `DefaultMaxPages` 设上限。
+- **schema 冲突**（多人同时升级）：本次已按「先发布者保留编号、后来者顺延」处理；
+  继续遵守这条规则就不会再撞。
+
+## 12. 验收记录（2026-11-29）
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| 编译 | `dotnet build CogniCustos.slnx -c Debug` | 0 错误，2 警告（原有 CS8602） |
+| 后端自检 | `src/CogniCustos.Selftest` | **passed=227 failed=0**（其中门户 20 条） |
+| 界面测试 | `tools/CogniCustos.Ui.Tests` | **ALL PASS（172）** |
+| 示例端到端 | `Sample --check` | `OK: confirm wrote through the approval gate` |
+| 真实样本抽取 | `Sample --portal-events <fixtures>` | 7 条带日期事件 / 5 门课程 / 6 个计划文件 |
+
+门户自检覆盖的 20 条：Cookie 域名/路径/secure/过期匹配、跨主机重定向不带会话、非白名单不请求、
+字节上限、200 状态码的登录墙、链接绝对化与文件判定、子路径站点（`/sidang2627/`）、日历月视图解析、
+课程页与作业页解析（时间 + 状态）、upcoming 合并、diff 的 new/time-changed/unchanged、出卡与去重、
+更新写新行并归档旧行、掉线事件 → 归档卡、课件卡只出一次、扫描写原始区 + 出卡。
+

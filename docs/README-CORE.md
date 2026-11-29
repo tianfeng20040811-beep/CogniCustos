@@ -55,7 +55,8 @@ dotnet publish samples/CogniCustos.Sample -c Release -r win-x64 --self-contained
 | **出站审计**（含被拒记录） | ✅ JSONL，`/audit` 可查 |
 | **只读文件访问**（限制在应用目录内，≤512 KB） | ✅ 无任何写工具 |
 | **自文档检索**（README + 源码，AI 能解释系统怎么用） | ✅ 启动时自动索引 |
-| 大学门户只读读取（经本地 HTTP 接口复用 cookie-whitelist） | ✅ 接口就位，sidecar 未配置时如实报错 |
+| **学校门户读取**（WebView2 登录一次 → 扫描日历/作业 → 每事件一张待确认卡 → 确认后落库） | ✅ 结构、规则与排查见 `docs/PORTAL-WEB.md` |
+| 大学门户只读读取（经本地 HTTP 接口复用 cookie-whitelist） | ⚠️ 旧的 sidecar 预留接口保留，但已被上面的门户读取取代 |
 | 图像识别 | ❌ 仅预留 `ModelRole.Vision`，未接 |
 | MCP 协议的真正实现（JSON-RPC over stdio/HTTP） | ❌ 工具已是 MCP 形状，但还没有协议层 |
 
