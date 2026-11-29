@@ -1,0 +1,32 @@
+# 2026-11-29: follow-up questions with the local models (back end).
+# Temporary program (not committed): one made-up course notice imported, then three questions in one
+# conversation and one after starting a new conversation.
+
+model: qwen2.5:3b
+Q: 下周有什么考试？
+A (1s): 下周三（2026-12-02）下午 3 点到 4 点有软件工程 SDLC 测验，地点在 A 讲堂，请带学生证。
+  note: 参考资料：课程通知.txt 第 1 页
+Q: 几点？
+A (1s): 学生证记得带，测验安排在下周三（2026-12-02）下午 3 点到 4 点，地点在 A 讲堂。
+  note: 参考资料：课程通知.txt 第 1 页
+Q: 那地点呢？
+A (0s): 地点在 A 讲堂。
+  note: 参考资料：课程通知.txt 第 1 页
+after a new conversation:
+Q: 几点？
+A: 请告诉我具体需要完成的任务或安排，以便我可以帮助你制定计划。例如，你想要写一篇终稿，还是需要安排一个写草稿的时间？
+pending proposals: 0
+model: qwen2.5:1.5b
+Q: 下周有什么考试？
+A (1s): 下周有考试安排如下：软件工程 SDLC 测验定于下周五（12 月 2 日）下午 3 点到 4 点，地点在 A 讲堂。请务必准时参加。
+  note: 参考资料：课程通知.txt 第 1 页
+Q: 几点？
+A (0s): 考试时间是下周三（12 月 2 日）下午 3 点到 4 点。地点是 A 讲堂。请务必准时参加。
+  note: 参考资料：课程通知.txt 第 1 页
+Q: 那地点呢？
+A (0s): 地点是 A 讲堂。
+  note: 参考资料：课程通知.txt 第 1 页
+after a new conversation:
+Q: 几点？
+A: 几点？
+pending proposals: 0
