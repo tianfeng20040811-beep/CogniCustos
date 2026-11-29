@@ -14,7 +14,7 @@ namespace CogniCustos.Core;
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 10;
+    public const int Version = 11;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -37,6 +37,7 @@ public static class SqliteSchema
         if (version < 8) Step8ProposalTag(conn);
         if (version < 9) Step9StudyAndReview(conn);
         if (version < 10) Step10KnowledgeBase(conn);
+        if (version < 11) Step11SearchTerms(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -170,6 +171,28 @@ public static class SqliteSchema
             """);
         Exec(conn, "CREATE INDEX IF NOT EXISTS idx_kb_passages_doc ON kb_passages(doc_id);");
         Exec(conn, "CREATE VIRTUAL TABLE IF NOT EXISTS kb_search USING fts5(terms, tokenize = 'unicode61 remove_diacritics 2');");
+    }
+
+    /// <summary>The search terms changed (11-29 review): index every passage again.</summary>
+    private static void Step11SearchTerms(SqliteConnection conn)
+    {
+        var passages = new List<(long Id, string Text, string Name)>();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT p.id, p.text, d.name FROM kb_passages p JOIN kb_documents d ON d.id = p.doc_id;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read()) passages.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2)));
+        }
+
+        Exec(conn, "DELETE FROM kb_search;");
+        foreach (var (id, text, name) in passages)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO kb_search(rowid, terms) VALUES ($id, $terms);";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$terms", SqliteKnowledgeBase.IndexTerms(text, name));
+            cmd.ExecuteNonQuery();
+        }
     }
 
     public static int UserVersion(SqliteConnection conn)

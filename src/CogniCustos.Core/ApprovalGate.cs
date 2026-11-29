@@ -234,7 +234,8 @@ public sealed class ApprovalGate : IApprovalGate
             if (proposal.Status != ProposalStatus.Pending)
                 return ToolResult.Fail($"proposal '{id}' is already {proposal.Status}");
 
-            var fixedTarget = changes.FirstOrDefault(c => !_dbAppliers.ContainsKey(c.Target));
+            var fixedTarget = changes.FirstOrDefault(c => !_dbAppliers.ContainsKey(c.Target)
+                || c.Target.Equals(BuiltinTools.TargetKbIndex, StringComparison.OrdinalIgnoreCase));
             if (fixedTarget is not null)
                 return ToolResult.Fail($"change '{fixedTarget.Target}' cannot be edited");
 
