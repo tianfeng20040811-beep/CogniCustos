@@ -1,0 +1,107 @@
+F2, after the change (2026-11-28): the same live checks, three runs per model (temperature as configured, so runs differ).
+Changes: the tool list is not written as calls; the tools already called are shown back as the protocol JSON; the parser
+also reads a call written out at the start of a reply; a reply at the tool-call limit says how many proposals were made
+(runs 2 and 3 only).
+
+---- after1_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-27之前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795846721343-5f15 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  reply: 已达到工具调用上限。已知信息： 调用：{"action":"tool","tool":"plan.add","args":{}} 结果：错误：title is required 调用：{"action":"tool","tool":"plan.add","args":{"title":"这学期完成终稿","level":"long"}} 结果：staged as proposal p1795
+  pending targets: tasks.add, schedule.add, plans.add
+  approve tasks.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- after2_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为短期任务，到期时间为2026-12-27。请确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795846827278-73b2 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, schedule.add, plans.add
+  approve schedule.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,short
+  blocks: 2026-12-27 09:00-11:00,2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- after3_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-27前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795846845697-db81 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, schedule.add, tasks.add
+  approve plans.add: ok
+  approve schedule.add: ok
+  approve tasks.add: ok
+  levels: mid,short,short
+  blocks: 2026-12-27 09:00-11:00
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- after1_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 已达到工具调用上限。已知信息： 调用：{"action":"tool","tool":"task.add","args":{}} 结果：错误：title is required 调用：{"action":"tool","tool":"task.add","args":{"title":"周五前复习 SDLC","due":"2026-12-27","level":"long"}} 结果：staged as proposal p1795846731324-4ff2: "周五前复习 SDLC". Waiting for the student to confirm. 调用：{"action
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795846731988-d157 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  reply: 计划已添加，草稿写作安排中。等待学生确认。
+  pending targets: schedule.add, plans.add, tasks.add, tasks.add
+  approve schedule.add: ok
+  approve plans.add: ok
+  approve tasks.add: ok
+  approve tasks.add: ok
+  levels: long,long,long,long
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- after2_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795846837147-82fc (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add, tasks.add, tasks.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve tasks.add: ok
+  approve tasks.add: ok
+  levels: long,long,long,long,long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- after3_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795846854926-c979 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add, tasks.add, tasks.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve tasks.add: ok
+  approve tasks.add: ok
+  levels: long,long,long,long,long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block

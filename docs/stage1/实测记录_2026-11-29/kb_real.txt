@@ -1,0 +1,35 @@
+# 2026-11-29: knowledge base import and answering, end to end (back end).
+# Temporary program (not committed): a self-written 3-page Chinese/English PDF, read page by page, imported into a
+# new data folder and asked about with the local qwen2.5:3b (Ollama). Source lines are written by the program.
+
+read: ok=True problem=None pages=3
+  page 1: 系统分析与设计 第三周笔记（自己写的测试材料） / 本周内容：用例图、功能需求和非功能需求。
+  page 2: 用例图描述参与者与系统之间的交互。 / 参与者是系统外部的角色，例如学生、讲师或另一个系统。 / include 关系表示一定会执行的子流程；extend 表示只在条件满足时插入。
+  page 3: Functional requirements say what the system must do. / Non-functional requirements describe qualities such as performance, / security and usability. A use case should be testable.
+preview: ImportPreview { Name = SAD notes week 3.pdf, Pages = 3, Passages = 3, EmptyPages = System.Collections.Generic.List`1[System.Int32], Replaces = False }
+stored: SAD notes week 3.pdf, 3 pages, 3 passages
+  log: knowledge retrieval: 1 passage(s) in 6 ms
+
+Q: 什么是参与者？
+A (1s): 参与者是系统外部的角色，例如学生、讲师或另一个系统。用例图用来描述参与者与系统之间的交互关系。
+note: 参考资料：SAD notes week 3.pdf 第 2 页
+pending after: 0
+  log: knowledge retrieval: 1 passage(s) in 0 ms
+
+Q: include 和 extend 有什么区别？
+A (1s): include 和 extend 的区别在于：include 表示子流程一定会被执行，而 extend 则表示只有在特定条件下才会插入子流程。例如，在用例图中，include 关系表示子流程一定会被执行，而 extend 关系表示只有在满足条件时才会插入子流程。
+note: 参考资料：SAD notes week 3.pdf 第 2 页
+pending after: 0
+  log: knowledge retrieval: 1 passage(s) in 0 ms
+
+Q: What are non-functional requirements?
+A (1s): Non-functional requirements describe qualities such as performance, security, and usability. They do not specify what the system must do, but rather how it should behave. They are often used in conjunction with functional requirements to ensure that the system meets all necessary criteria. For example, a non-functional requirement might state that the system must be able to handle a high volume of users without crashing, or that it must be secure and protect user data. They are not testable in the same way as functional requirements, as they are more about the system's characteristics rather than its specific functions.
+note: From your materials: SAD notes week 3.pdf p.3
+pending after: 0
+  log: knowledge retrieval: 0 passage(s) in 0 ms
+
+Q: 今天天气怎么样？
+A (1s): - 调用工具：{"action":"tool","tool":"time.now","args：{}}
+- 最终回答：{"action":"answer","text":"今天是2026-11-29，星期日。天气情况需要查询实时天气预报来获取。"}
+note: 资料库里没有找到相关内容，这个回答来自模型本身。
+pending after: 0

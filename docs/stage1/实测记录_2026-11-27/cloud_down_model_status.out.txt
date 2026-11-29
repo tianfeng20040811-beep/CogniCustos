@@ -1,0 +1,9 @@
+data       : <temp>\home_cloud
+settings   : <temp>\home_cloud\state\settings.json
+cloud      : configured=True model='stub-model' base='http://127.0.0.1:18765' key=
+prompts    : <temp>\home_cloud\state\prompts.json
+
+registered providers:
+  cloud:stub-model               role=Reasoning    available=True
+
+resolve(reasoning) = cloud:stub-model   → questions will use this

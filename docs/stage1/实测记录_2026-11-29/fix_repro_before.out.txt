@@ -1,0 +1,16 @@
+# 2026-11-29: plan defects 22 and 23 reproduced before the fix (tf/stage1 b6f8a89 plus the new checks only)
+# The self-test with .NET's real HTTP handler and a loopback server; localhost and 127.0.0.1 stand for two sites.
+# The "data folder" holds a made-up secrets file written by the check itself.
+# Only the lines of the new checks are kept here.
+
+      absolute: READ; relative (src\CogniCustos.Selftest\bin\Debug\net8.0\selftest-data-e59dc481\state\secrets-check.json): READ; README.md: read
+  FAIL  fs.read: the data folder (keys, mail passwords) is out of reach
+      verdict Read; requests: localhost/away cookie=sent, 127.0.0.1/landing cookie=sent
+  FAIL  web: a redirect to a host that is not allowed is not followed, and the session is not sent there
+      verdict Read; requests: localhost/same cookie=sent, localhost/page cookie=sent
+  PASS  web: a redirect within the allowed host is followed, with its session
+      verdict NeedsLogin; requests: localhost/to-login cookie=sent, 127.0.0.1/adfs/ls/?wa=wsignin1.0 cookie=sent
+  FAIL  web: a redirect to a sign-in page on another host reads as needing a login
+      verdict Failed; 9 requests
+  FAIL  web: a redirect loop stops after a few hops
+passed=168 failed=4

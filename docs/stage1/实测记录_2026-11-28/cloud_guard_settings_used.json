@@ -1,0 +1,6 @@
+{
+  "CloudBaseUrl": "http://127.0.0.1:18731/v1",
+  "CloudModel": "stub-model",
+  "CloudApiKey": "test-key-not-real",
+  "UseThunderbird": false
+}

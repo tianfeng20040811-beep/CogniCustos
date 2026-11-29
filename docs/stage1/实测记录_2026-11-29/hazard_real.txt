@@ -1,0 +1,15 @@
+# 2026-11-29: first start and restart of the demo (commit 53081f0).
+# Temporary program (not committed): the demo's own window class, rendered headless, a new data folder with
+# Thunderbird off and one made-up exam notice in the inbox folder, Chinese interface.
+
+first start: window shown, pending 1, tasks 2
+  after the background fetch: pending 2
+  pending: 重要邮件 | 考试：CPT999 软件工程期末考试安排 | 12/08 14:00–16:00
+  pending:  | 示例：AKP202w Organizational Behavior Test 1 | 12/05 15:00–17:00
+  tasks: 示例：复习 AKP202w 第 3–4 章 / 示例：写小组项目大纲
+  note card: (empty) 笔记还是空的。在下面输入就能和助手对话。
+cleared: pending 0, tasks 0
+second start: window shown, pending 0, tasks 0
+  after the background fetch: pending 0
+  tasks: 
+  note card: (empty) 笔记还是空的。在下面输入就能和助手对话。

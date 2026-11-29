@@ -1,0 +1,11 @@
+data       : <temp>\fallbacktest\home2
+settings   : <temp>\fallbacktest\home2\state\settings.json
+cloud      : configured=True model='stub-model' base='http://127.0.0.1:18732/v1' key=已填写
+prompts    : <temp>\fallbacktest\home2\state\prompts.json
+
+registered providers:
+  cloud:stub-model               role=Reasoning    available=True
+  ollama:qwen2.5:1.5b            role=Reasoning    available=True
+
+resolve(reasoning) = cloud:stub-model   → questions will use this
+when the cloud cannot be reached: ollama:qwen2.5:1.5b answers instead
