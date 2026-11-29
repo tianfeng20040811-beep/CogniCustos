@@ -1,0 +1,33 @@
+# 2026-11-29: a redirect to a host that is not allowed is not followed (plan defect 22), demo executable
+# A loopback server: localhost and 127.0.0.1 reach the same server and stand for two sites.
+# Data folder: a new empty one (COGNICUSTOS_HOME) with Thunderbird off.
+
+$ CogniCustos.Sample.exe --web-check http://localhost:56047/away --allow
+add   : 已添加 localhost，但还没有允许读取这个域名（点「允许」之后才会抓取）。
+allow : 已允许读取 localhost
+url     : http://localhost:56047/away
+host    : localhost
+allowed : True   (approved: localhost)
+verdict : NotAllowed
+status  : -  type=
+title   : 
+text    : 0 chars
+detail  : 这一页转到了没有允许的网站 127.0.0.1：没有继续读，也没有把会话发过去。
+exit 2
+requests the server received (Host and path, whether a Cookie header came):
+  localhost/away cookie=-
+
+$ CogniCustos.Sample.exe --web-check http://localhost:56047/direct
+url     : http://localhost:56047/direct
+host    : localhost
+allowed : True   (approved: localhost)
+verdict : Read
+status  : 200  type=text/html
+title   : Course page
+text    : 69 chars
+detail  : Course page
+preview : Course page Week 12 notes are online for the students of this course.
+exit 0
+requests the server received (Host and path, whether a Cookie header came):
+  localhost/direct cookie=-
+

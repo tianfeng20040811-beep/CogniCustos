@@ -26,10 +26,11 @@ public sealed class ModelSpeechRecognizer : ISpeechRecognizer
         !string.IsNullOrWhiteSpace(ModelPath) && Directory.Exists(ModelPath);
 
     public string Detail => IsAvailable
-        ? "本地语音识别模型：" + ModelPath
+        ? PromptLanguage.L("本地语音识别模型：", "Local speech model: ") + ModelPath
         : string.IsNullOrWhiteSpace(ModelPath)
-            ? "还没有安装语音识别模型（设置 " + ModelPathVariable + " 指向模型目录即可启用）。"
-            : "语音识别模型目录不存在：" + ModelPath;
+            ? PromptLanguage.L("还没有安装语音识别模型（设置 " + ModelPathVariable + " 指向模型目录即可启用）。",
+                "No speech model is installed yet (point " + ModelPathVariable + " at a model folder to turn it on).")
+            : PromptLanguage.L("语音识别模型目录不存在：", "The speech model folder does not exist: ") + ModelPath;
 
     public Task<SpeechResult> ListenAsync(string culture, TimeSpan timeout, CancellationToken ct = default)
     {
@@ -39,6 +40,7 @@ public sealed class ModelSpeechRecognizer : ISpeechRecognizer
             return Task.FromResult(SpeechResult.Fail(Detail, Id));
 
         return Task.FromResult(SpeechResult.Fail(
-            "语音识别模型接口已预留，但还没有接上推理进程（下一步）。", Id));
+            PromptLanguage.L("语音识别模型接口已预留，但还没有接上推理进程（下一步）。",
+                "The speech model interface is reserved, but no inference process is attached yet (next step)."), Id));
     }
 }

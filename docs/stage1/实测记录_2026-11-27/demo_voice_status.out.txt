@@ -1,0 +1,9 @@
+exe     : <repo>\artifacts\demo\CogniCustos-demo\
+culture : zh
+[system] available=True
+    系统语音识别 · 2 个引擎 · 默认麦克风可用
+[model:asr] available=False
+    还没有安装语音识别模型（设置 COGNI_ASR_MODEL 指向模型目录即可启用）。
+active  : system available=True
+model switch: 还没有安装语音识别模型（设置 COGNI_ASR_MODEL 指向模型目录即可启用）。
+(add a number of seconds to really record, e.g. --voice-check 4)

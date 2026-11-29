@@ -9,20 +9,65 @@ using CogniCustos.Ui.Mvvm;
 
 namespace CogniCustos.Ui.ViewModels;
 
-/// <summary>One question and the answer the lecture gave, kept in the reader's log.</summary>
-public sealed class ReaderExchange
+/// <summary>
+/// One question and the answer the lecture gave, kept in the reader's log. The answer can be
+/// kept on the review sheet; the button under it says whether it already is.
+/// </summary>
+public sealed class ReaderExchange : ObservableObject
 {
-    public ReaderExchange(int page, string question, string answer)
+    private bool _isSaving;
+    private bool _inReview;
+
+    public ReaderExchange(int page, string question, string answer, string excerpt = "")
     {
         Page = page;
         Question = string.IsNullOrWhiteSpace(question) ? Localizer.Get("Reader.DefaultQuestion") : question;
         Answer = answer;
+        Excerpt = excerpt ?? string.Empty;
     }
 
     public int Page { get; }
     public string Question { get; }
     public string Answer { get; }
+
+    /// <summary>The text that was boxed when the question was asked (empty for a whole-page question).</summary>
+    public string Excerpt { get; }
+
     public string PageTag => "#" + Page;
+
+    /// <summary>A key point is being written and the item saved.</summary>
+    public bool IsSaving
+    {
+        get => _isSaving;
+        set
+        {
+            if (!Set(ref _isSaving, value)) return;
+            OnPropertyChanged(nameof(ReviewButtonText));
+            OnPropertyChanged(nameof(ReviewButtonEnabled));
+        }
+    }
+
+    /// <summary>This explanation is on the review sheet.</summary>
+    public bool InReview
+    {
+        get => _inReview;
+        set
+        {
+            if (!Set(ref _inReview, value)) return;
+            OnPropertyChanged(nameof(CanAddToReview));
+        }
+    }
+
+    public bool CanAddToReview => !_inReview;
+
+    public bool ReviewButtonEnabled => !_isSaving;
+
+    public string ReviewButtonText => Localizer.Get(_isSaving ? "Reader.AddingToReview" : "Reader.AddToReview");
+
+    public string InReviewText => Localizer.Get("Reader.InReview");
+
+    /// <summary>Set by the reader that created this exchange.</summary>
+    public RelayCommand? AddToReviewCommand { get; internal set; }
 }
 
 /// <summary>A page-index row: the model's title for a page, plus the jump it performs.</summary>
@@ -91,6 +136,89 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     {
         get => _isOpen;
         private set => Set(ref _isOpen, value);
+    }
+
+    // ---------- what the shell records for the study page ----------
+    // The reader never touches a data source; it says what happened and the shell records it.
+
+    /// <summary>The file that is open (empty when the reader is closed).</summary>
+    public string DocumentPath { get; private set; } = string.Empty;
+
+    /// <summary>A file opened and its first page is on screen.</summary>
+    public event EventHandler? DocumentOpened;
+
+    /// <summary>The user moved to another page of the open file.</summary>
+    public event EventHandler<int>? PageShown;
+
+    /// <summary>A question was answered (raised after it is added to <see cref="Exchanges"/>).</summary>
+    public event EventHandler<ReaderExchange>? QuestionAnswered;
+
+    /// <summary>
+    /// Set by the shell: keeps an explanation on the review sheet; returns null, or why it could
+    /// not. The reader itself never writes anywhere: pressing the button is the user's consent,
+    /// and the shell carries it to the data source.
+    /// </summary>
+    public Func<ReviewDraft, string?>? SaveToReview { get; set; }
+
+    /// <summary>
+    /// "Add to review sheet": ask the model for a one-line key point; if none comes back, cut
+    /// the first sentence from the explanation and say so (kind "fallback"); then save.
+    /// </summary>
+    public async Task AddToReviewAsync(ReaderExchange exchange)
+    {
+        if (exchange.InReview || exchange.IsSaving) return;
+        if (SaveToReview is null)
+        {
+            Status = Localizer.Get("Reader.ReviewFailed") + " " + Localizer.Get("Review.Error.Unsupported");
+            return;
+        }
+
+        // the reader may be closed while the key point is being written: keep what we need
+        var path = DocumentPath;
+        var title = Title;
+        var service = _service;
+
+        exchange.IsSaving = true;
+        var point = string.Empty;
+        try
+        {
+            if (service is not null)
+                point = (await service.KeyPointAsync(exchange.Question, exchange.Answer).ConfigureAwait(true))?.Trim() ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            // a failed condensation is not a failed save: fall back below
+            point = string.Empty;
+        }
+
+        var kind = ReviewKinds.Model;
+        if (point.Length == 0)
+        {
+            point = ReviewText.Fallback(exchange.Answer);
+            kind = ReviewKinds.Fallback;
+        }
+
+        string? failure;
+        if (point.Length == 0)
+        {
+            failure = Localizer.Get("Review.Error.EmptyPoint");
+        }
+        else
+        {
+            try
+            {
+                failure = SaveToReview(new ReviewDraft(path, title, exchange.Page, exchange.Question, point, kind,
+                    exchange.Excerpt, exchange.Answer));
+            }
+            catch (Exception ex)
+            {
+                failure = ex.Message;
+            }
+        }
+
+        exchange.IsSaving = false;
+        if (failure is null) exchange.InReview = true;
+        else Status = Localizer.Get("Reader.ReviewFailed") + " " + failure;
     }
 
     public string Title
@@ -251,9 +379,10 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     /// Open a file and show its first page. Returns null on success, or the reason the file
     /// could not be opened (the caller shows it; the window stays closed).
     /// </summary>
-    public async Task<string?> OpenAsync(string path)
+    /// <param name="startPage">The page to show first; the study page passes the page the user left off on.</param>
+    public async Task<string?> OpenAsync(string path, int startPage = 1)
     {
-        if (OpenCore(path) is { } failure) return failure;
+        if (OpenCore(path, startPage) is { } failure) return failure;
         await ReadOutlineAsync().ConfigureAwait(true);
         return null;
     }
@@ -262,7 +391,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     /// Everything that must happen before the window appears: open, first page, clear the
     /// previous document's state. Shared by the async path and the fixture path.
     /// </summary>
-    private string? OpenCore(string path)
+    private string? OpenCore(string path, int startPage = 1)
     {
         _service ??= _factory();
 
@@ -284,16 +413,19 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
 
         Title = _service.Title;
         PageCount = _service.PageCount;
-        CurrentPage = 1;
+        var first = Math.Clamp(startPage, 1, Math.Max(1, PageCount));
+        CurrentPage = first;
         Summary = string.Empty;
         Status = string.Empty;
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
         Contents.Clear();
         ClearSelection();
+        DocumentPath = path;
         IsOpen = true;
 
-        ShowPage(1);
+        ShowPage(first);
+        DocumentOpened?.Invoke(this, EventArgs.Empty);
         return null;
     }
 
@@ -367,6 +499,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         CurrentPage = target;
         ClearSelection();
         ShowPage(target);
+        PageShown?.Invoke(this, target);
     }
 
     private void ShowPage(int page)
@@ -432,13 +565,17 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         var page = _currentPage;
         var question = Question.Trim();
         var (x0, y0, x1, y1) = _selection;
+        var excerpt = SelectionText;
 
         try
         {
             var answer = await _service.AskAsync(page, x0, y0, x1, y1, question).ConfigureAwait(true);
-            Exchanges.Add(new ReaderExchange(page, question, answer));
+            var exchange = new ReaderExchange(page, question, answer, excerpt);
+            exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
+            Exchanges.Add(exchange);
             OnPropertyChanged(nameof(HasExchanges));
             Question = string.Empty;
+            QuestionAnswered?.Invoke(this, exchange);
         }
         catch (Exception ex)
         {
@@ -461,6 +598,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         _service?.Close();
         _service = null;
 
+        DocumentPath = string.Empty;
         IsOpen = false;
         Title = string.Empty;
         Summary = string.Empty;

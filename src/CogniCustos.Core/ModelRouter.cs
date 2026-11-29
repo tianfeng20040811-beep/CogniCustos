@@ -10,6 +10,34 @@ public sealed class ModelRouter : IModelRouter
 {
     private readonly List<IModelProvider> _providers = new();
     private readonly StandbyModelProvider _standby = new();
+    private readonly Dictionary<string, DateTimeOffset> _resting = new(StringComparer.Ordinal);
+    private readonly object _sync = new();
+
+    /// <summary>After a failed call the cloud model is skipped for this long, then tried again.</summary>
+    public static readonly TimeSpan CloudRetryAfter = TimeSpan.FromSeconds(60);
+
+    /// <summary>Replaceable so the retry window can be tested without waiting.</summary>
+    public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
+
+    /// <summary>A provider just failed: skip it for <see cref="CloudRetryAfter"/>.</summary>
+    public void Rest(IModelProvider provider)
+    {
+        lock (_sync) _resting[provider.Id] = Clock() + CloudRetryAfter;
+    }
+
+    public bool IsResting(IModelProvider provider, out DateTimeOffset until)
+    {
+        lock (_sync)
+        {
+            if (_resting.TryGetValue(provider.Id, out until) && until > Clock()) return true;
+            _resting.Remove(provider.Id);
+            until = default;
+            return false;
+        }
+    }
+
+    /// <summary>Remove one provider (the cloud service replaces only what it registered itself).</summary>
+    public void Remove(IModelProvider provider) => _providers.Remove(provider);
 
     public IReadOnlyList<IModelProvider> All => _providers.ToList();
 
@@ -25,10 +53,24 @@ public sealed class ModelRouter : IModelRouter
         if (provider is not null) _providers.Add(provider);
     }
 
+    /// <summary>
+    /// The first available provider for the role. When that is a cloud model and a local model
+    /// is also available, the answer is a <see cref="FallbackModelProvider"/>: the cloud first,
+    /// the local model when the cloud cannot be reached (plan F4).
+    /// </summary>
     public IModelProvider Resolve(ModelRole role)
     {
-        var available = _providers.FirstOrDefault(p => p.Role == role && p.IsAvailable);
-        return available ?? _standby;
+        var available = _providers.Where(p => p.Role == role && p.IsAvailable).ToList();
+        if (available.Count == 0) return _standby;
+
+        var first = available[0];
+        if (first is ICloudModelProvider)
+        {
+            var locals = available.Where(p => p is not ICloudModelProvider).ToList();
+            if (locals.Count > 0) return new FallbackModelProvider(first, locals, this);
+        }
+
+        return first;
     }
 }
 

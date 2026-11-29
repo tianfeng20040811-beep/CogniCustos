@@ -112,21 +112,27 @@
     <Setter Property="Padding" Value="0" />
   </Style>
 
+  <!-- the section list: marked the way the navigation marks its page -->
   <Style Selector="ListBox.settings ListBoxItem">
-    <Setter Property="Padding" Value="10,6" />
-    <Setter Property="Margin" Value="0,1" />
-    <Setter Property="CornerRadius" Value="7" />
-    <Setter Property="FontSize" Value="15" />
-    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+    <Setter Property="Padding" Value="12,9" />
+    <Setter Property="Margin" Value="0,2" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
+  <Style Selector="ListBox.settings ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+
   <Style Selector="ListBox.settings ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFEFEDF8" />
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
   </Style>
 
   <Style Selector="ListBox.settings ListBoxItem:selected TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <!-- ===== plain text button ===== -->
@@ -219,10 +225,14 @@
     <Setter Property="Background" Value="#FFF0F4F3" />
   </Style>
 
+  <!-- a text-only action (show more, import, only this one): the link colour, 32 high to hit -->
   <Style Selector="Button.chipGhost">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="0" />
+    <Setter Property="Padding" Value="4,0" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
@@ -471,6 +481,527 @@
     <Setter Property="FontSize" Value="16" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="MinHeight" Value="0" />
+  </Style>
+
+  <!-- ===== re-layout v2: left navigation (option A) ===== -->
+  <Style Selector="Button.nav">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0,8" />
+    <Setter Property="Width" Value="66" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.nav /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="12" />
+  </Style>
+  <Style Selector="Button.nav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#10000000" />
+  </Style>
+  <Style Selector="Button.nav.active /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+  </Style>
+  <Style Selector="Button.nav TextBlock.navGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+  </Style>
+  <Style Selector="Button.nav TextBlock.navLabel">
+    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+  </Style>
+  <Style Selector="Button.nav.active TextBlock.navGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Button.nav.active TextBlock.navLabel">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- ===== page actions: one filled main action, outlined secondary ones ===== -->
+  <Style Selector="Button.primaryAction">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="16,9" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.primaryAction /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.primaryAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FF3F51BF" />
+  </Style>
+  <Style Selector="Button.secondaryAction">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="#FFCFCFDA" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.secondaryAction /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.secondaryAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FFF1F1F6" />
+  </Style>
+
+  <!-- ===== assistant panel: which model answers (local green, cloud amber) ===== -->
+  <Style Selector="Border.modelBadge">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.modelBadge TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+  <Style Selector="Border.modelBadge.cloud">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.modelBadge.cloud TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+
+  <!-- ===== visual unification (A8): one card, one type scale ===== -->
+  <Style Selector="Border.surface">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Padding" Value="20" />
+  </Style>
+  <Style Selector="TextBlock.pageTitle">
+    <Setter Property="FontSize" Value="24" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="TextBlock.sectionTitle">
+    <Setter Property="FontSize" Value="16" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="TextBlock.body">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="TextBlock.caption">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="LetterSpacing" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+
+  <!-- small buttons inside cards: filled (the one main action) and outlined -->
+  <Style Selector="Button.mini">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.mini /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.mini:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <Style Selector="Button.mini.filled">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Button.mini.filled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Button.mini.filled:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FF3F51BF" />
+  </Style>
+
+  <!-- a whole day column of the 7-day strip is one button -->
+  <Style Selector="Button.dayColumn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="8" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.dayColumn /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.dayColumn.today /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+  <Style Selector="Button.dayColumn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+
+  <Style Selector="Border.stripChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="Margin" Value="0,0,0,5" />
+  </Style>
+  <Style Selector="Button.dayColumn.today Border.stripChip">
+    <Setter Property="Background" Value="{DynamicResource TodayChip}" />
+  </Style>
+  <Style Selector="Border.surface.note">
+    <Setter Property="Background" Value="{DynamicResource NoteBg}" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <!-- ===== calendar page: day cells without boxes, chips for entries ===== -->
+  <Style Selector="Button.dayCell">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="5,5,5,3" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.dayCell /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.dayCell:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <Style Selector="Button.dayCell.selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+  </Style>
+  <Style Selector="Border.dayChip">
+    <Setter Property="Background" Value="{DynamicResource TodayChip}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="6,1" />
+    <Setter Property="Margin" Value="0,0,0,2" />
+  </Style>
+  <Style Selector="TextBlock.dayMore">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="Margin" Value="0,0,2,0" />
+  </Style>
+  <!-- the count is the compact form of the chips: hidden until the month is narrow -->
+  <Style Selector="TextBlock.dayCount">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Grid.compact TextBlock.dayCount">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="Grid.compact ItemsControl.dayChips">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Grid.compact TextBlock.dayMore">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <!-- one entry of the selected day -->
+  <Style Selector="Border.entryRow">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="12,8,4,8" />
+    <Setter Property="Margin" Value="0,0,0,8" />
+  </Style>
+
+  <!-- the destructive second press -->
+  <Style Selector="Button.mini.danger">
+    <Setter Property="Background" Value="{DynamicResource PendingInk}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Button.mini.danger /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource PendingInk}" />
+  </Style>
+  <Style Selector="Button.mini.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FF9A1D31" />
+  </Style>
+
+  <!-- text inputs inside cards -->
+  <Style Selector="TextBox.field">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBox.field:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+  </Style>
+  <Style Selector="TextBox.field:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <!-- date pickers look like the other fields, and show the same unambiguous date in both languages -->
+  <Style Selector="CalendarDatePicker">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="SelectedDateFormat" Value="Custom" />
+    <Setter Property="CustomDateFormatString" Value="yyyy-MM-dd" />
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ Border#Background">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox">
+    <Setter Property="Padding" Value="12,0,0,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <!-- the label on an inbox item ("important mail"): red, because it asks for attention -->
+  <Style Selector="Border.tagChip">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.tagChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+
+  <!-- when and where: the two facts a student acts on, set apart from the rest of the row -->
+  <Style Selector="Border.factStrip">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="10,5,12,5" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Border.factStrip TextBlock.fact">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- ===== study page ===== -->
+  <!-- one recent document; the selected one is tinted like the selected calendar day -->
+  <Style Selector="Border.docRow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="12,10,8,10" />
+    <Setter Property="Margin" Value="0,0,0,4" />
+  </Style>
+  <Style Selector="Border.docRow.selected">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+
+  <!-- one page of the weak-point map: grey, light (asked once), dark (asked twice or more) -->
+  <Style Selector="Button.pageCell">
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="40" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.pageCell /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="Button.pageCell.asked">
+    <Setter Property="Background" Value="{DynamicResource TodayChip}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Button.pageCell.asked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayChip}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Button.pageCell.hot">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.pageCell.hot /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Button.pageCell:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+  </Style>
+
+  <!-- the study page's two views: a segmented switch -->
+  <Style Selector="Border.tabStrip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Padding" Value="3" />
+  </Style>
+  <Style Selector="Button.tab">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.tab /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Button.tab.active">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.tab.active /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+
+  <!-- review sheet: one line per kept explanation -->
+  <Style Selector="Border.reviewRow">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="Padding" Value="0,10,0,8" />
+  </Style>
+  <Style Selector="Border.pageChip">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="MinWidth" Value="64" />
+  </Style>
+  <Style Selector="Border.pageChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.keyPoint">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="LineHeight" Value="21" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Border.fallbackTag">
+    <Setter Property="Background" Value="{DynamicResource NoteBg}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="6,1" />
+  </Style>
+  <Style Selector="Border.fallbackTag TextBlock">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource NoteInk}" />
+  </Style>
+  <Style Selector="Border.quote">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+    <Setter Property="Padding" Value="10,6" />
+  </Style>
+
+  <!-- one finding in the dialog before sending to the cloud -->
+  <Style Selector="Border.spotRow">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="0,8" />
+  </Style>
+
+  <!-- the decision on one outbound record: neutral, checked (redacted / with consent), refused, failed -->
+  <Style Selector="Border.decisionChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.decisionChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Border.decisionChip.checked">
+    <Setter Property="Background" Value="{DynamicResource TodayChip}" />
+  </Style>
+  <Style Selector="Border.decisionChip.refused">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+  </Style>
+  <Style Selector="Border.decisionChip.refused TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+  <!-- a failed send: outlined, so it reads apart from "sent"; Text2 keeps 12 px text above 4.5:1 -->
+  <Style Selector="Border.decisionChip.failed">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Text3}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="7,1" />
+  </Style>
+  <Style Selector="Border.decisionChip.failed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+
+  <!-- the legend's colour squares -->
+  <Style Selector="Border.swatch">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="12" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- the numbered steps of an empty state -->
+  <Style Selector="Border.stepNumber">
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+  </Style>
+  <Style Selector="Border.stepNumber TextBlock">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- a row that is clickable as a whole (notes) -->
+  <Style Selector="Button.plainRow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0,4" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.plainRow /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <!-- an answer that has not arrived yet reads as faint -->
+  <Style Selector="Border.pending SelectableTextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource InkFaint}" />
+    <Setter Property="FontStyle" Value="Italic" />
   </Style>
 
 </Styles>

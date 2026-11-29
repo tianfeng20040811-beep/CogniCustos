@@ -38,6 +38,98 @@ public sealed class CalendarDay : ObservableObject
     }
 
     public DateTime Date { get; set; }
+
+    private int _entryCount;
+    private bool _isSelected;
+
+    /// <summary>How many entries fall on this day (shown as a small count under the number).</summary>
+    public int EntryCount
+    {
+        get => _entryCount;
+        set
+        {
+            if (!Set(ref _entryCount, value)) return;
+            OnPropertyChanged(nameof(HasEntries));
+            OnPropertyChanged(nameof(EntryCountText));
+        }
+    }
+
+    public bool HasEntries => _entryCount > 0;
+
+    public string EntryCountText => _entryCount > 0 ? "● " + _entryCount.ToString(CultureInfo.InvariantCulture) : string.Empty;
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => Set(ref _isSelected, value);
+    }
+
+    /// <summary>Clicking the cell selects the day (set by the owning calendar).</summary>
+    public RelayCommand? SelectCommand { get; set; }
+
+    /// <summary>How many entry titles a month cell shows before it says "+N".</summary>
+    public const int MaxChips = 2;
+
+    /// <summary>The first titles of the day, in time order (the calendar page shows them in the cell).</summary>
+    public IReadOnlyList<string> Chips { get; init; } = [];
+
+    public bool HasMore => _entryCount > Chips.Count && Chips.Count > 0;
+
+    public string MoreText => "+" + (_entryCount - Chips.Count).ToString(CultureInfo.InvariantCulture);
+
+    public bool IsOtherDay => !_isToday;
+}
+
+/// <summary>One entry in the selected day's list, with its own edit and two-step delete.</summary>
+public sealed class CalendarEntryRow : ObservableObject
+{
+    private bool _deleteArmed;
+
+    public CalendarEntryRow(CalendarEntry entry, Action<CalendarEntryRow> edit, Action<CalendarEntryRow> delete)
+    {
+        Entry = entry;
+        EditCommand = new RelayCommand(() => edit(this));
+        DeleteCommand = new RelayCommand(() =>
+        {
+            // first press arms, second press deletes: there is no undo yet
+            if (!_deleteArmed)
+            {
+                DeleteArmed = true;
+                return;
+            }
+
+            delete(this);
+        });
+        CancelDeleteCommand = new RelayCommand(() => DeleteArmed = false);
+    }
+
+    public CalendarEntry Entry { get; }
+
+    public string Title => Entry.Title;
+
+    public string TimeText => $"{Entry.Start}–{Entry.End}";
+
+    public RelayCommand EditCommand { get; }
+
+    public RelayCommand DeleteCommand { get; }
+
+    public RelayCommand CancelDeleteCommand { get; }
+
+    public string CancelText => Localizer.Get("Dialog.Cancel");
+
+    public bool DeleteArmed
+    {
+        get => _deleteArmed;
+        private set
+        {
+            if (!Set(ref _deleteArmed, value)) return;
+            OnPropertyChanged(nameof(DeleteText));
+        }
+    }
+
+    public string DeleteText => Localizer.Get(_deleteArmed ? "Calendar.Row.ConfirmDelete" : "Calendar.Row.Delete");
+
+    public string EditText => Localizer.Get("Calendar.Row.Edit");
 }
 
 /// <summary>One week row (always seven cells, so the grid never reflows).</summary>
@@ -80,8 +172,303 @@ public sealed class CalendarViewModel : ObservableObject
         NextMonthCommand = new RelayCommand(() => ShiftMonth(1));
         PreviousYearCommand = new RelayCommand(() => ShiftYear(-1));
         NextYearCommand = new RelayCommand(() => ShiftYear(1));
+        SaveCommand = new RelayCommand(Save);
+        CancelEditCommand = new RelayCommand(ResetForm);
 
         BuildGrid();
+    }
+
+    // ---------- the user's own entries ----------
+
+    private IShellDataSource? _source;
+    private Action? _changed;
+    private DateTime _selectedDate = DateTime.Today;
+    private string? _editingId;
+    private string _formTitle = string.Empty;
+    private string _formStart = "09:00";
+    private string _formEnd = "10:00";
+    private string _message = string.Empty;
+    private bool _messageIsError;
+
+    /// <summary>
+    /// Connect the window to where entries live. <paramref name="changed"/> runs after every
+    /// successful write so the home card can re-read its rows.
+    /// </summary>
+    public void Attach(IShellDataSource source, Action changed)
+    {
+        _source = source;
+        _changed = changed;
+        BuildGrid();
+        LoadSelectedDay();
+    }
+
+    public RelayCommand SaveCommand { get; }
+
+    public RelayCommand CancelEditCommand { get; }
+
+    public ObservableCollection<CalendarEntryRow> DayEntries { get; } = [];
+
+    public bool DayIsEmpty => DayEntries.Count == 0;
+
+    public DateTime SelectedDate => _selectedDate;
+
+    /// <summary>"November 2026" / "2026年11月": the heading of the calendar page.</summary>
+    public string HeaderTitle =>
+        new DateTime(_year, _month, 1).ToString(Localizer.Get("Calendar.HeaderFormat"),
+            CultureInfo.GetCultureInfo(Localizer.Current));
+
+    /// <summary>"Friday, 27 Nov" / "11月27日 星期五": the heading of the day panel.</summary>
+    public string SelectedDayLong =>
+        _selectedDate.ToString(Localizer.Get("Today.DateFormat"), CultureInfo.GetCultureInfo(Localizer.Current));
+
+    /// <summary>Back to the current month with today selected.</summary>
+    public RelayCommand GoTodayCommand => _goToday ??= new RelayCommand(() =>
+    {
+        var today = DateTime.Today;
+        _year = today.Year;
+        _month = today.Month;
+        NotifyMonth();
+        _selectedDate = today;
+        ResetForm();
+        BuildGrid();
+        LoadSelectedDay();
+    });
+
+    private RelayCommand? _goToday;
+
+    private void NotifyMonth()
+    {
+        OnPropertyChanged(nameof(Year));
+        OnPropertyChanged(nameof(Month));
+        OnPropertyChanged(nameof(YearTitle));
+        OnPropertyChanged(nameof(MonthTitle));
+        OnPropertyChanged(nameof(HeaderTitle));
+    }
+
+    public string SelectedDayTitle
+    {
+        get
+        {
+            var headers = WeekdayHeaders;
+            var weekday = headers[((int)_selectedDate.DayOfWeek + 6) % 7];
+            return $"{_selectedDate:yyyy-MM-dd} {weekday}";
+        }
+    }
+
+    public string DayEmptyText => Localizer.Get("Calendar.Day.Empty");
+
+    public bool IsEditing => _editingId is not null;
+
+    public string FormHeading => Localizer.Get(IsEditing ? "Calendar.Form.Edit" : "Calendar.Form.Add");
+
+    public string SaveText => Localizer.Get(IsEditing ? "Calendar.Form.Save.Edit" : "Calendar.Form.Save.Add");
+
+    public string FormTitleLabel => Localizer.Get("Calendar.Form.Title");
+
+    public string FormStartLabel => Localizer.Get("Calendar.Form.Start");
+
+    public string FormEndLabel => Localizer.Get("Calendar.Form.End");
+
+    public string CancelText => Localizer.Get("Calendar.Form.Cancel");
+
+    public string FormTitle
+    {
+        get => _formTitle;
+        set => Set(ref _formTitle, value ?? string.Empty);
+    }
+
+    public string FormStart
+    {
+        get => _formStart;
+        set => Set(ref _formStart, value ?? string.Empty);
+    }
+
+    public string FormEnd
+    {
+        get => _formEnd;
+        set => Set(ref _formEnd, value ?? string.Empty);
+    }
+
+    /// <summary>The line under the form: what just happened, or why it did not.</summary>
+    public string Message
+    {
+        get => _message;
+        private set
+        {
+            if (!Set(ref _message, value)) return;
+            OnPropertyChanged(nameof(HasMessage));
+            OnPropertyChanged(nameof(ShowErrorMessage));
+            OnPropertyChanged(nameof(ShowDoneMessage));
+        }
+    }
+
+    public bool HasMessage => !string.IsNullOrEmpty(_message);
+
+    public bool MessageIsError
+    {
+        get => _messageIsError;
+        private set
+        {
+            if (!Set(ref _messageIsError, value)) return;
+            OnPropertyChanged(nameof(ShowErrorMessage));
+            OnPropertyChanged(nameof(ShowDoneMessage));
+        }
+    }
+
+    public bool ShowErrorMessage => HasMessage && _messageIsError;
+
+    public bool ShowDoneMessage => HasMessage && !_messageIsError;
+
+    /// <summary>Open on a given day with an empty form (the home card's "+").</summary>
+    public void OpenForAdd(DateTime date)
+    {
+        if (date.Year != _year || date.Month != _month)
+        {
+            _year = date.Year;
+            _month = date.Month;
+            NotifyMonth();
+        }
+
+        _selectedDate = date.Date;
+        ResetForm();
+        Open();
+    }
+
+    public void SelectDay(DateTime date)
+    {
+        _selectedDate = date.Date;
+        ResetForm();
+        foreach (var week in Weeks)
+            foreach (var day in week.Days)
+                day.IsSelected = day.Date.Date == _selectedDate;
+        LoadSelectedDay();
+    }
+
+    private void LoadSelectedDay()
+    {
+        DayEntries.Clear();
+        if (_source is not null)
+        {
+            foreach (var entry in _source.CalendarEntries(_selectedDate, _selectedDate))
+                DayEntries.Add(new CalendarEntryRow(entry, BeginEdit, Delete));
+        }
+
+        OnPropertyChanged(nameof(DayIsEmpty));
+        OnPropertyChanged(nameof(SelectedDayTitle));
+        OnPropertyChanged(nameof(SelectedDayLong));
+        OnPropertyChanged(nameof(SelectedDate));
+    }
+
+    private void BeginEdit(CalendarEntryRow row)
+    {
+        _editingId = row.Entry.Id;
+        FormTitle = row.Entry.Title;
+        FormStart = row.Entry.Start;
+        FormEnd = row.Entry.End;
+        Message = string.Empty;
+        NotifyFormMode();
+    }
+
+    private void ResetForm()
+    {
+        _editingId = null;
+        FormTitle = string.Empty;
+        FormStart = "09:00";
+        FormEnd = "10:00";
+        Message = string.Empty;
+        NotifyFormMode();
+    }
+
+    private void NotifyFormMode()
+    {
+        OnPropertyChanged(nameof(IsEditing));
+        OnPropertyChanged(nameof(FormHeading));
+        OnPropertyChanged(nameof(SaveText));
+    }
+
+    private void Save()
+    {
+        if (_source is null) return;
+
+        var title = _formTitle.Trim();
+        if (title.Length == 0)
+        {
+            ShowError("Calendar.Error.Title");
+            return;
+        }
+
+        if (!TryParseTime(_formStart, out var start) || !TryParseTime(_formEnd, out var end))
+        {
+            ShowError("Calendar.Error.Time");
+            return;
+        }
+
+        if (end <= start)
+        {
+            ShowError("Calendar.Error.Order");
+            return;
+        }
+
+        var startText = start.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+        var endText = end.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+        var wasEditing = IsEditing;
+        var refused = wasEditing
+            ? _source.UpdateCalendarEntry(_editingId!, _selectedDate, startText, endText, title)
+            : _source.AddCalendarEntry(_selectedDate, startText, endText, title);
+
+        if (refused is not null)
+        {
+            Message = refused;
+            MessageIsError = true;
+            return;
+        }
+
+        ResetForm();
+        ShowDone(wasEditing ? "Calendar.Done.Edit" : "Calendar.Done.Add");
+        AfterWrite();
+    }
+
+    private void Delete(CalendarEntryRow row)
+    {
+        if (_source is null) return;
+        var refused = _source.DeleteCalendarEntry(row.Entry.Id);
+        if (refused is not null)
+        {
+            Message = refused;
+            MessageIsError = true;
+            return;
+        }
+
+        if (_editingId == row.Entry.Id) ResetForm();
+        ShowDone("Calendar.Done.Delete");
+        AfterWrite();
+    }
+
+    private void AfterWrite()
+    {
+        BuildGrid();
+        LoadSelectedDay();
+        _changed?.Invoke();
+    }
+
+    private void ShowError(string key)
+    {
+        Message = Localizer.Get(key);
+        MessageIsError = true;
+    }
+
+    private void ShowDone(string key)
+    {
+        Message = Localizer.Get(key);
+        MessageIsError = false;
+    }
+
+    /// <summary>Accepts "9:00" and "09:00"; anything else is refused rather than guessed.</summary>
+    private static bool TryParseTime(string text, out TimeSpan time)
+    {
+        var ok = TimeSpan.TryParseExact((text ?? string.Empty).Trim(), [@"h\:mm", @"hh\:mm"],
+            CultureInfo.InvariantCulture, out time);
+        return ok && time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
     }
 
     public RelayCommand CloseCommand { get; }
@@ -114,7 +501,31 @@ public sealed class CalendarViewModel : ObservableObject
         }
     }
 
-    public bool IsVisible => _open;
+    /// <summary>The floating window is shown only when the calendar is not embedded as a page.</summary>
+    public bool IsVisible => _open && !_embedded;
+
+    private bool _embedded;
+
+    /// <summary>Re-layout v2: the calendar lives in the page area instead of a floating window.</summary>
+    public bool IsEmbedded => _embedded;
+
+    public bool IsFloating => !_embedded;
+
+    public void SetEmbedded(bool embedded)
+    {
+        if (_embedded == embedded) return;
+        _embedded = embedded;
+        OnPropertyChanged(nameof(IsEmbedded));
+        OnPropertyChanged(nameof(IsFloating));
+        OnPropertyChanged(nameof(IsVisible));
+        OnPropertyChanged(nameof(FrameWidth));
+        OnPropertyChanged(nameof(FrameHeight));
+    }
+
+    /// <summary>What the view sizes itself to: fixed as a window, stretched as a page (NaN = auto).</summary>
+    public double FrameWidth => _embedded ? double.NaN : WindowWidth;
+
+    public double FrameHeight => _embedded ? double.NaN : WindowHeight;
 
     public bool IsMinimized
     {
@@ -123,6 +534,7 @@ public sealed class CalendarViewModel : ObservableObject
         {
             if (!Set(ref _minimized, value)) return;
             OnPropertyChanged(nameof(WindowHeight));
+            OnPropertyChanged(nameof(FrameHeight));
             OnPropertyChanged(nameof(BodyVisible));
             OnPropertyChanged(nameof(MinimizeGlyph));
         }
@@ -164,6 +576,8 @@ public sealed class CalendarViewModel : ObservableObject
     {
         IsMinimized = false;
         IsOpen = true;
+        BuildGrid();
+        LoadSelectedDay();
     }
 
     public void Close() => IsOpen = false;
@@ -181,8 +595,17 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(YearTitle));
         OnPropertyChanged(nameof(MonthTitle));
+        OnPropertyChanged(nameof(HeaderTitle));
         OnPropertyChanged(nameof(WeekdayHeaders));
+        OnPropertyChanged(nameof(SelectedDayTitle));
+        OnPropertyChanged(nameof(DayEmptyText));
+        OnPropertyChanged(nameof(FormTitleLabel));
+        OnPropertyChanged(nameof(FormStartLabel));
+        OnPropertyChanged(nameof(FormEndLabel));
+        OnPropertyChanged(nameof(CancelText));
+        NotifyFormMode();
         BuildGrid();
+        LoadSelectedDay();
     }
 
     private void ShiftMonth(int delta)
@@ -190,18 +613,14 @@ public sealed class CalendarViewModel : ObservableObject
         var date = new DateTime(_year, _month, 1).AddMonths(delta);
         _year = date.Year;
         _month = date.Month;
-        OnPropertyChanged(nameof(Year));
-        OnPropertyChanged(nameof(Month));
-        OnPropertyChanged(nameof(YearTitle));
-        OnPropertyChanged(nameof(MonthTitle));
+        NotifyMonth();
         BuildGrid();
     }
 
     private void ShiftYear(int delta)
     {
         _year += delta;
-        OnPropertyChanged(nameof(Year));
-        OnPropertyChanged(nameof(YearTitle));
+        NotifyMonth();
         BuildGrid();
     }
 
@@ -213,6 +632,13 @@ public sealed class CalendarViewModel : ObservableObject
         var start = first.AddDays(-offset);
         var today = DateTime.Today;
 
+        // one query for the whole visible grid, then per day: the count and the first titles
+        var byDay = _source is null
+            ? new Dictionary<DateTime, List<CalendarEntry>>()
+            : _source.CalendarEntries(start, start.AddDays(WeeksShown * 7 - 1))
+                .GroupBy(e => e.Date.Date)
+                .ToDictionary(g => g.Key, g => g.OrderBy(e => e.Start, StringComparer.Ordinal).ToList());
+
         Weeks.Clear();
         for (var week = 0; week < WeeksShown; week++)
         {
@@ -220,13 +646,19 @@ public sealed class CalendarViewModel : ObservableObject
             for (var day = 0; day < 7; day++)
             {
                 var date = start.AddDays(week * 7 + day);
-                days.Add(new CalendarDay
+                var entries = byDay.TryGetValue(date.Date, out var found) ? found : [];
+                var cell = new CalendarDay
                 {
                     Date = date,
                     Number = date.Day.ToString(CultureInfo.InvariantCulture),
                     InMonth = date.Month == _month,
                     IsToday = date.Date == today,
-                });
+                    IsSelected = date.Date == _selectedDate,
+                    Chips = entries.Take(CalendarDay.MaxChips).Select(e => e.Title).ToList(),
+                    EntryCount = entries.Count,
+                };
+                cell.SelectCommand = new RelayCommand(() => SelectDay(cell.Date));
+                days.Add(cell);
             }
 
             Weeks.Add(new CalendarWeek(days));

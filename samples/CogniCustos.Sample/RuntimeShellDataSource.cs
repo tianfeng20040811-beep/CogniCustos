@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
 using CogniCustos.Ui.ViewModels;
@@ -23,7 +24,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         _rt = runtime;
         _vision = vision;
-        SeedIfEmpty();
+        SeedOnce();
         LoadNotes();
     }
 
@@ -31,6 +32,143 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     /// <summary>The point-read window's backing store: real pages, real words, real models.</summary>
     public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, _vision);
+
+    public IReadOnlyList<OutboundLogRow> OutboundRecords(int count) =>
+        _rt.Audit.Recent(Math.Max(1, count))
+            .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons))
+            .ToList();
+
+    /// <summary>Reminders (plan B5): calendar blocks around now and open tasks, through ReminderRules.</summary>
+    public IReadOnlyList<ReminderNotice> DueReminders(DateTime now)
+    {
+        var blocks = _rt.Schedule.ListRangeAsync(now.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            now.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
+        var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
+        return ReminderRules.Due(tasks, blocks, new DateTimeOffset(now))
+            .Select(r => new ReminderNotice(r.Key, r.Kind, r.Title, r.At.LocalDateTime, r.End?.LocalDateTime))
+            .ToList();
+    }
+
+    // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
+
+    private SandboxStore? Store => _rt.Sandbox as SandboxStore;
+
+    public IReadOnlyList<SandboxSection> SandboxSections()
+    {
+        if (Store is not { } store) return [];
+        return SandboxViewModel.SectionKeys
+            .Select(key => store.Latest(key) is { } entry
+                ? new SandboxSection(key, entry.Text, entry.CreatedAt.LocalDateTime, entry.Kind == "user-edit")
+                : new SandboxSection(key, string.Empty, null, false))
+            .ToList();
+    }
+
+    public IReadOnlyList<SandboxEvent> SandboxActivity(int limit) =>
+        Store is { } store
+            ? store.Entries("thoughts", Math.Max(1, limit)).Select(e => new SandboxEvent(e.CreatedAt.LocalDateTime, e.Text)).ToList()
+            : [];
+
+    public string? SandboxEdit(string section, string text)
+    {
+        if (Store is not { } store) return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+        try
+        {
+            store.EditSectionAsync(section, text ?? string.Empty).GetAwaiter().GetResult();
+        }
+        catch (ArgumentException ex)
+        {
+            return ex.Message;
+        }
+
+        if (section == "notes") LoadNotes();
+        return null;
+    }
+
+    // ---------- before flagged text goes to the cloud (plan C2/C3/C10) ----------
+
+    public void SetOutboundConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask) =>
+        _rt.Outbound.Consent = new DialogConsent(ask);
+
+    /// <summary>The core's question, asked through the shell's dialog; only the user's answer comes back.</summary>
+    private sealed class DialogConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask) : IOutboundConsent
+    {
+        public async Task<OutboundChoice> AskAsync(OutboundQuestion question, CancellationToken ct = default)
+        {
+            var prompt = new OutboundPrompt(question.Endpoint,
+                question.Findings.Select(f => new OutboundSpot(f.Kind, f.Before, f.After)).ToList(),
+                question.Original, question.Redacted);
+
+            var answer = await ask(prompt).WaitAsync(ct).ConfigureAwait(false);
+            return answer switch
+            {
+                OutboundAnswer.SendRedacted => OutboundChoice.SendRedacted,
+                OutboundAnswer.SendOriginal => OutboundChoice.SendOriginal,
+                _ => OutboundChoice.Cancel,
+            };
+        }
+    }
+
+    // ---------- study page and review sheet (SqliteStudyLog, schema v9) ----------
+
+    public IReadOnlyList<StudyDocument> StudyDocuments() =>
+        _rt.Study.Documents()
+            .Select(d => new StudyDocument(d.Path, d.Title, d.Pages, d.LastPage, d.OpenedAt.LocalDateTime, d.QuestionCount))
+            .ToList();
+
+    public IReadOnlyList<StudyQuestion> StudyQuestions(string path) =>
+        _rt.Study.Questions(path)
+            .Select(q => new StudyQuestion(q.Page, q.Question, q.AskedAt.LocalDateTime))
+            .ToList();
+
+    public void StudyOpened(string path, string title, int pageCount) => _rt.Study.Opened(path, title, pageCount);
+
+    public void StudyPageSeen(string path, int page) => _rt.Study.PageSeen(path, page);
+
+    public void StudyAsked(string path, int page, string question) => _rt.Study.Asked(path, page, question);
+
+    public string? StudyForget(string path) =>
+        _rt.Study.Forget(path) ? null : CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Missing");
+
+    public IReadOnlyList<ReviewItem> ReviewItems() => _rt.Study.ReviewItems().Select(ToReviewItem).ToList();
+
+    public (ReviewItem? Item, string? Failure) ReviewAdd(ReviewDraft draft)
+    {
+        try
+        {
+            var stored = _rt.Study.ReviewAdd(draft.Path, draft.DocumentTitle, draft.Page, draft.Question,
+                draft.KeyPoint, draft.KeyPointKind, draft.Excerpt, draft.Answer);
+            return (ToReviewItem(stored), null);
+        }
+        catch (ArgumentException ex)
+        {
+            // refused, not defaulted (docs §6.3): say why instead of writing something else
+            return (null, ex.Message);
+        }
+    }
+
+    public string? ReviewUpdateKeyPoint(string id, string keyPoint)
+    {
+        if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var key))
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        if (string.IsNullOrWhiteSpace(keyPoint))
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.EmptyPoint");
+
+        return _rt.Study.ReviewUpdateKeyPoint(key, keyPoint)
+            ? null
+            : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+    }
+
+    public string? ReviewRemove(string id)
+    {
+        if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var key))
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+
+        return _rt.Study.ReviewRemove(key) ? null : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+    }
+
+    private static ReviewItem ToReviewItem(ReviewItemRecord r) => new(
+        r.Id.ToString(CultureInfo.InvariantCulture), r.Path, r.DocumentTitle, r.Page, r.Question, r.KeyPoint,
+        r.KeyPointKind, r.Excerpt, r.Answer, r.CreatedAt.LocalDateTime);
 
     // ---------- reminder line ----------
 
@@ -47,7 +185,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
         if (items.Count == 0)
         {
-            items.Add(new ReminderItem("No open plan items yet — confirm something from the incoming card.", false));
+            items.Add(new ReminderItem(PromptLanguage.L("还没有未完成的计划——先在“待确认”里确认一条。", "No open plan items yet — confirm one in To confirm first."), false));
         }
 
         return items;
@@ -69,7 +207,51 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             .Select(b => new CardItem(b.Title, FormatWhen(b.Date, b.Start, b.End)) { Ref = b.Id.ToString() })
             .ToList();
 
-        return (from.ToString("yy/MM/dd"), "Nothing planned in the next two weeks.", items);
+        return (from.ToString("yy/MM/dd"), PromptLanguage.L("接下来两周没有安排。", "Nothing planned in the next two weeks."), items);
+    }
+
+    // ---------- calendar window: the user's own entries (written directly, no proposal) ----------
+
+    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
+        _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd"))
+            .GetAwaiter().GetResult()
+            .Select(b => new CalendarEntry(b.Id.ToString(),
+                DateTime.ParseExact(b.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                b.Start, b.End, b.Title))
+            .ToList();
+
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title)
+    {
+        try
+        {
+            _rt.Schedule.AddAsync(date.ToString("yyyy-MM-dd"), start, end, title, null).GetAwaiter().GetResult();
+            return null;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title)
+    {
+        if (!int.TryParse(id, out var key)) return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        try
+        {
+            return _rt.Schedule.UpdateAsync(key, date.ToString("yyyy-MM-dd"), start, end, title).GetAwaiter().GetResult()
+                ? null
+                : CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    public string? DeleteCalendarEntry(string id)
+    {
+        if (!int.TryParse(id, out var key)) return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        try
+        {
+            return _rt.Schedule.DeleteAsync(key).GetAwaiter().GetResult()
+                ? null
+                : CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        }
+        catch (Exception ex) { return ex.Message; }
     }
 
     // ---------- incoming card ----------
@@ -93,21 +275,60 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                 var status = i switch
                 {
                     0 when preview.Problem is not null && !preview.Ok => "✗ " + preview.Problem,
-                    0 => preview.Problem ?? "✓ 可确认",
+                    0 => preview.Problem ?? PromptLanguage.L("✓ 可确认", "✓ ready to confirm"),
                     _ => null,
                 };
 
                 var head = i == 0
-                    ? (count > 1 ? $"{proposal.Title} · 共 {count} 处写入" : proposal.Title)
+                    ? (count > 1 ? PromptLanguage.L($"{proposal.Title} · 共 {count} 处写入", $"{proposal.Title} · {count} changes") : proposal.Title)
                     : string.Empty;
 
                 items.Add(new CardItem(change.Line, head, change.Label, status,
                     tag: proposal.Tag));
                 items[^1].Ref = proposal.Id;
+
+                if (i == 0)
+                {
+                    // the inbox shows one entry per proposal: its name, then when and where
+                    var facts = ScheduleFacts(proposal);
+                    items[^1].Heading = facts.Title ?? TaskName(proposal) ?? proposal.Title;
+                    items[^1].EventTime = facts.Time;
+                    items[^1].Place = facts.Place;
+                }
             }
         }
 
-        return ("Incoming", "Nothing waiting for a decision.", items);
+        return (PromptLanguage.L("待确认", "To confirm"), PromptLanguage.L("没有等你决定的事。", "Nothing waiting for a decision."), items);
+    }
+
+    /// <summary>
+    /// When and where, read from the calendar block a proposal would write (if it writes one).
+    /// Only what the payload states: no place in the payload means no place on the card.
+    /// </summary>
+    private static (string? Title, string? Time, string? Place) ScheduleFacts(Proposal proposal)
+    {
+        var block = proposal.Changes.FirstOrDefault(c =>
+            string.Equals(c.Target, PlannerTools.TargetScheduleAdd, StringComparison.OrdinalIgnoreCase));
+        if (block is null) return (null, null, null);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(block.Payload);
+            string? Text(string name) =>
+                doc.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString()
+                    : null;
+
+            var date = Text("date");
+            var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
+            var time = day is null ? null : $"{day} {Text("start")}–{Text("end")}";
+            var place = Text("place");
+            return (Text("title"), time, string.IsNullOrWhiteSpace(place) ? null : place);
+        }
+        catch (JsonException)
+        {
+            return (null, null, null);
+        }
     }
 
     // ---------- note card ----------
@@ -119,7 +340,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             .Select((text, index) => new CardItem(text) { Ref = index.ToString(CultureInfo.InvariantCulture) })
             .ToList();
 
-        return ("Notes", "The sandbox notes section is empty.", items);
+        // the hint is the empty state, not a note: nothing is stored that the student did not write
+        return (PromptLanguage.L("笔记", "Notes"), PromptLanguage.L("笔记还是空的。在下面输入就能和助手对话。",
+            "No notes yet. Type below to talk to the assistant."), items);
     }
 
     // ---------- actions ----------
@@ -140,15 +363,145 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return result.Ok ? null : result.Content;
     }
 
+    // ---------- correcting a pending item (proposal UC10) ----------
+
+    private static bool IsScheduleChange(Change change) =>
+        change.Target.Equals(PlannerTools.TargetScheduleAdd, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTaskChange(Change change) =>
+        change.Target.Equals(BuiltinTools.TargetTasksAdd, StringComparison.OrdinalIgnoreCase)
+        || change.Target.Equals(PlannerTools.TargetPlanAdd, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A proposal that only writes a task is headed with the task's name, not its internal title.</summary>
+    private static string? TaskName(Proposal proposal)
+    {
+        var tasks = proposal.Changes.Where(IsTaskChange).ToList();
+        if (tasks.Count != 1 || proposal.Changes.Count != 1) return null;
+        try
+        {
+            return JsonNode.Parse(tasks[0].Payload)?["title"] is JsonValue value && value.TryGetValue<string>(out var title)
+                   && !string.IsNullOrWhiteSpace(title)
+                ? title
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private Proposal? StillPending(CardItem item) =>
+        !string.IsNullOrEmpty(item.Ref) && _rt.Gate.Get(item.Ref) is { Status: ProposalStatus.Pending } proposal ? proposal : null;
+
+    public PendingDraft? PendingDraftOf(CardItem item) => StillPending(item) is { } proposal ? DraftOf(proposal) : null;
+
+    /// <summary>One calendar entry and/or one task can be edited; anything else has no form.</summary>
+    private static PendingDraft? DraftOf(Proposal proposal)
+    {
+        var events = proposal.Changes.Where(IsScheduleChange).ToList();
+        var tasks = proposal.Changes.Where(IsTaskChange).ToList();
+        if (events.Count > 1 || tasks.Count > 1 || events.Count + tasks.Count == 0) return null;
+
+        try
+        {
+            var block = events.Count == 1 ? JsonNode.Parse(events[0].Payload) as JsonObject : null;
+            var task = tasks.Count == 1 ? JsonNode.Parse(tasks[0].Payload) as JsonObject : null;
+            static string Text(JsonObject? node, string name) =>
+                node?[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : string.Empty;
+
+            var title = block is not null ? Text(block, "title") : Text(task, "title");
+            return new PendingDraft(title, ParseDue(Text(block, "date")), Text(block, "start"), Text(block, "end"),
+                Text(block, "place"), ParseDue(Text(task, "due")), block is not null, task is not null);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Write the corrections into the proposal (it stays pending; confirming writes it). Fields the
+    /// form does not show (level, parent, note, task id) are kept as they were.
+    /// </summary>
+    public string? RevisePending(CardItem item, PendingDraft draft)
+    {
+        if (StillPending(item) is not { } proposal) return PromptLanguage.L("这一条已经处理过了。", "This item has already been decided.");
+        if (DraftOf(proposal) is not { } before) return PromptLanguage.L("这一条没有可以修改的内容。", "There is nothing to edit in this item.");
+
+        var title = draft.Title.Trim();
+        if (title.Length == 0) return PromptLanguage.L("请写标题。", "Write a title.");
+        if (title.Length > MaxTaskTitle) return PromptLanguage.L($"标题最多 {MaxTaskTitle} 个字。", $"A title is at most {MaxTaskTitle} characters.");
+
+        var start = string.Empty;
+        var end = string.Empty;
+        if (before.HasEvent)
+        {
+            if (draft.Date is null) return PromptLanguage.L("请选日期。", "Pick a date.");
+            if (ClockTime(draft.Start) is not { } from || ClockTime(draft.End) is not { } to)
+                return PromptLanguage.L("时间写成 14:00 这样。", "Write the times like 14:00.");
+            if (to <= from) return PromptLanguage.L("结束时间要晚于开始时间。", "The end must be later than the start.");
+            (start, end) = (from.ToString(@"hh\:mm", CultureInfo.InvariantCulture), to.ToString(@"hh\:mm", CultureInfo.InvariantCulture));
+        }
+
+        var place = draft.Place.Trim();
+        var renamed = title != before.Title;
+        var changes = proposal.Changes.Select(change =>
+        {
+            if (!IsScheduleChange(change) && !IsTaskChange(change)) return change;
+            var node = (JsonObject)JsonNode.Parse(change.Payload)!;
+            if (renamed) node["title"] = title;
+            if (IsScheduleChange(change))
+            {
+                node["date"] = DueText(draft.Date);
+                node["start"] = start;
+                node["end"] = end;
+                node["place"] = place.Length == 0 ? null : place;
+            }
+            else
+            {
+                node["due"] = DueText(draft.Due);
+            }
+
+            return change with { Payload = node.ToJsonString() };
+        }).ToList();
+
+        // what it said before goes into the proposal's record and the AI notes' activity list
+        var was = string.Join(" / ", _rt.Gate.Preview(proposal.Id).Changes.Select(c => c.Line));
+        var note = PromptLanguage.L($"你改过（{DateTime.Now:MM/dd HH:mm}）。原来是：{was}", $"Edited by you ({DateTime.Now:MM/dd HH:mm}). Was: {was}");
+        var result = _rt.Gate.Revise(proposal.Id, changes, title, note);
+        if (!result.Ok) return PromptLanguage.L("没能保存：", "Not saved: ") + result.Content;
+
+        _rt.Sandbox.AppendThoughtAsync($"you edited proposal {proposal.Id}; it was: {was}").GetAwaiter().GetResult();
+        return null;
+    }
+
+    /// <summary>"14:00", "9:00" or the full-width "14：00" a Chinese input method types.</summary>
+    private static TimeSpan? ClockTime(string text) =>
+        TimeSpan.TryParseExact(text.Trim().Replace('\uFF1A', ':'), [@"h\:mm", @"hh\:mm"], CultureInfo.InvariantCulture, out var time)
+        && time < TimeSpan.FromDays(1)
+            ? time
+            : null;
+
     public void NoteEdited(CardItem item, string text)
     {
         if (!int.TryParse(item.Ref, out var index) || index < 0 || index >= _notes.Count) return;
 
         _notes[index] = text;
-        _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
+        // the user's own words: recorded as their edit, so the AI notes page says whose text it is
+        if (Store is { } store) store.EditSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
+        else _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
     }
 
     public string LocalModelStatus() => _rt.LocalModels.StatusText();
+
+    /// <summary>
+    /// The demo borrows an installed Ollama model when nothing is set up, and the settings status
+    /// only knows the configured one: the badge names the model that would really answer.
+    /// </summary>
+    public string AnsweringModelName() =>
+        _rt.Models.Resolve(ModelRole.Reasoning) is { } model && model.Id.StartsWith("ollama:", StringComparison.Ordinal)
+            ? "Ollama · " + model.Id["ollama:".Length..]
+            : LocalModelStatus();
 
     public string? EnableOllama(string model)
     {
@@ -180,14 +533,67 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    // ---------- tasks (proposal UC06): the student writes them directly ----------
+
+    private const int MaxTaskTitle = 200;
+
+    public IReadOnlyList<TaskEntry> Tasks() =>
+        _rt.Tasks.ListAsync().GetAwaiter().GetResult()
+            .Select(t => new TaskEntry(t.Id.ToString(CultureInfo.InvariantCulture), t.Title, ParseDue(t.Due), t.Done, t.Level))
+            .ToList();
+
+    public string? AddTask(string title, DateTime? due) => TaskTitleProblem(title) ?? Try(() =>
+    {
+        _rt.Tasks.AddPlannedAsync(title.Trim(), DueText(due), "short", null).GetAwaiter().GetResult();
+        return true;
+    });
+
+    public string? UpdateTask(string id, string title, DateTime? due, string level) =>
+        TaskTitleProblem(title) ?? Try(() => _rt.Tasks.UpdateAsync(TaskId(id), title.Trim(), DueText(due), level).GetAwaiter().GetResult());
+
+    public string? SetTaskDone(string id, bool done) =>
+        Try(() => _rt.Tasks.SetDoneAsync(TaskId(id), done).GetAwaiter().GetResult());
+
+    public string? DeleteTask(string id) => Try(() => _rt.Tasks.DeleteAsync(TaskId(id)).GetAwaiter().GetResult());
+
+    private static int TaskId(string id) => int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : -1;
+
+    private static string? DueText(DateTime? due) => due?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static DateTime? ParseDue(string? due) =>
+        DateTime.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date.Date : null;
+
+    private static string? TaskTitleProblem(string title) =>
+        string.IsNullOrWhiteSpace(title) ? PromptLanguage.L("请写任务内容。", "Write what the task is.")
+        : title.Trim().Length > MaxTaskTitle ? PromptLanguage.L($"任务内容最多 {MaxTaskTitle} 个字。", $"A task is at most {MaxTaskTitle} characters.")
+        : null;
+
+    private static string? Try(Func<bool> write)
+    {
+        try
+        {
+            return write() ? null : PromptLanguage.L("这条任务已经不存在了。", "This task no longer exists.");
+        }
+        catch (Exception ex)
+        {
+            return PromptLanguage.L("没能保存：", "Not saved: ") + ex.Message;
+        }
+    }
+
+    public string? RemoveCloud()
+    {
+        var (ok, message) = _rt.CloudModels.ClearCloud();
+        return ok ? null : message;
+    }
+
     public (string Status, bool Available, bool Enabled) ThunderbirdMail()
     {
         var folders = _rt.MailFolders;
         var enabled = SettingsStore.Load(_rt.SettingsPath).UseThunderbird;
-        if (folders.Count == 0) return ("没有找到 Thunderbird 的邮件", false, enabled);
+        if (folders.Count == 0) return (PromptLanguage.L("没有找到 Thunderbird 的邮件", "No Thunderbird mail found"), false, enabled);
 
         var biggest = Math.Round(folders[0].Bytes / 1024d / 1024d, 1);
-        return ($"{folders.Count} 个文件夹 · 最大 {biggest} MB", true, enabled);
+        return (PromptLanguage.L($"{folders.Count} 个文件夹 · 最大 {biggest} MB", $"{folders.Count} folders · largest {biggest} MB"), true, enabled);
     }
 
     public bool SetUseThunderbird(bool enabled)
@@ -220,7 +626,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var result = _rt.RunWebFetchAsync().GetAwaiter().GetResult();
         return result is null
-            ? "没有可读的网页：先在设置里添加网址并允许那个域名。"
+            ? PromptLanguage.L("没有可读的网页：先在设置里添加网址并允许那个域名。", "No page to read: add an address in Settings and allow its domain first.")
             : result.Summary;
     }
 
@@ -242,7 +648,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var account = _rt.EmailAccounts.Accounts.FirstOrDefault(a => a.Address == address);
         return account is null
-            ? (false, "没有这个账号")
+            ? (false, PromptLanguage.L("没有这个账号", "No such account"))
             : _rt.EmailAccounts.TestAsync(account).GetAwaiter().GetResult();
     }
 
@@ -273,10 +679,19 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public async Task<string?> AskAsync(string instruction)
     {
         var answer = await _rt.ChatAsync(instruction);
-        if (string.IsNullOrWhiteSpace(answer)) return null;
+        return string.IsNullOrWhiteSpace(answer) ? null : answer.Trim();
+    }
 
-        var line = answer.Trim().Split('\n')[0].Trim();
-        return line.Length > 120 ? line[..120] + "…" : line;
+    /// <summary>
+    /// The whole answer, its notes apart. Until 11-29 this source returned only the first line of
+    /// the answer, cut at 120 characters (from the first sample, where the answer went to one status
+    /// line), so a note placed in front of an answer hid the answer itself.
+    /// </summary>
+    public async Task<AssistantReply?> AskReplyAsync(string instruction)
+    {
+        var reply = await _rt.ChatReplyAsync(instruction);
+        if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes);
     }
 
     // ---------- helpers ----------
@@ -332,52 +747,50 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             if (paragraph.Length > 0) _notes.Add(paragraph);
         }
 
-        if (_notes.Count == 0)
-        {
-            _notes.Add("Type below to talk to the runtime, or confirm an incoming item to turn it into a plan.");
-            _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
-        }
     }
 
-    /// <summary>First run: give the window something real to look at and to decide on.</summary>
-    private void SeedIfEmpty()
+    /// <summary>
+    /// First run of a new data folder: give the window something to look at and to decide on, marked
+    /// as examples. Once only: what the student deletes or decides does not come back next start,
+    /// and a folder that is already in use gets nothing.
+    /// </summary>
+    private void SeedOnce()
     {
-        var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
-        if (tasks.Count == 0)
-        {
-            _rt.Tasks.AddPlannedAsync("Review AKP202w chapters 3-4", DateTime.Today.AddDays(1).ToString("yyyy-MM-dd"), "short", null)
-                .GetAwaiter().GetResult();
-            _rt.Tasks.AddPlannedAsync("Draft the group project outline", DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "mid", null)
-                .GetAwaiter().GetResult();
-        }
+        var marker = Path.Combine(_rt.Root, "state", "sample-seeded");
+        if (File.Exists(marker)) return;
 
-        var blocks = _rt.Schedule
-            .ListRangeAsync(DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddDays(14).ToString("yyyy-MM-dd"))
-            .GetAwaiter().GetResult();
-        if (blocks.Count == 0)
-        {
-            var day = DateTime.Today.AddDays(5).ToString("yyyy-MM-dd");
-            _rt.Schedule.AddAsync(day, "15:00", "17:00", "AKP202w Organizational Behavior Test 1", null)
-                .GetAwaiter().GetResult();
-        }
+        var inUse = _rt.Tasks.ListAsync().GetAwaiter().GetResult().Count > 0
+                    || _rt.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult().Count > 0
+                    || _rt.Gate.All().Count > 0;
+        if (!inUse) SeedSamples();
 
-        if (_rt.Gate.Pending().Count == 0)
-        {
-            var date = DateTime.Today.AddDays(6).ToString("yyyy-MM-dd");
-            var payload = JsonSerializer.Serialize(new
-            {
-                date,
-                start = "15:00",
-                end = "17:00",
-                title = "AKP202w Organizational Behavior Test 1",
-            });
+        Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+        File.WriteAllText(marker, DateTime.Now.ToString("O", CultureInfo.InvariantCulture));
+    }
 
-            _rt.Gate.Propose(
-                "AKP202w Organizational Behavior Test 1",
-                "From elearning.usm.my · File Teaching Plan AKP202W 2026-2027",
-                PlannerTools.TargetScheduleAdd,
-                payload);
-        }
+    private void SeedSamples()
+    {
+        var example = PromptLanguage.L("示例：", "Sample: ");
+        _rt.Tasks.AddPlannedAsync(example + PromptLanguage.L("复习 AKP202w 第 3–4 章", "Review AKP202w chapters 3-4"),
+            DateTime.Today.AddDays(1).ToString("yyyy-MM-dd"), "short", null).GetAwaiter().GetResult();
+        _rt.Tasks.AddPlannedAsync(example + PromptLanguage.L("写小组项目大纲", "Draft the group project outline"),
+            DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "mid", null).GetAwaiter().GetResult();
+
+        _rt.Schedule.AddAsync(DateTime.Today.AddDays(5).ToString("yyyy-MM-dd"), "15:00", "17:00",
+            example + "AKP202w Organizational Behavior Test 1", null).GetAwaiter().GetResult();
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            date = DateTime.Today.AddDays(6).ToString("yyyy-MM-dd"),
+            start = "15:00",
+            end = "17:00",
+            title = example + "AKP202w Organizational Behavior Test 1",
+            place = "Dewan Kuliah A",
+        });
+        // the "Sample:" in the title stays on the calendar entry if the student confirms it
+        _rt.Gate.ProposeSet(example + "AKP202w Organizational Behavior Test 1",
+            PromptLanguage.L("示例数据，不是从邮件或网页读到的。", "Sample data, not read from any mail or page."),
+            [new Change(PlannerTools.TargetScheduleAdd, payload)]);
     }
 
     // ---------- advanced settings: what the app really sends ----------
@@ -426,48 +839,48 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             "CogniCustos.Adapters.LlamaModelProvider",
             [
                 Row("contextSize", llama?.ContextSize.ToString() ?? "2048",
-                    llama is null ? "工厂默认，本会话未加载" : "当前实例"),
-                Row("maxTokens", CogniCustos.Adapters.LlamaModelProvider.MaxTokens.ToString(), "常量"),
-                Row("backend", llama?.Backend ?? "cpu", llama is null ? "未加载" : "当前实例"),
+                    llama is null ? PromptLanguage.L("工厂默认，本会话未加载", "factory default, not loaded in this run") : PromptLanguage.L("当前实例", "this instance")),
+                Row("maxTokens", CogniCustos.Adapters.LlamaModelProvider.MaxTokens.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("backend", llama?.Backend ?? "cpu", llama is null ? PromptLanguage.L("未加载", "not loaded") : PromptLanguage.L("当前实例", "this instance")),
             ]));
 
         items.Add(new AdvancedItemData("parameter", "Advanced.Ollama.Title", "Advanced.Ollama.Purpose",
             "CogniCustos.Adapters.OllamaModelProvider",
             [
                 Row("model", ollama is null ? _rt.LocalModels.OllamaModel : ollama.Id.Replace("ollama:", ""),
-                    ollama is null ? "设置页默认" : "当前实例"),
-                Row("temperature", (ollama?.Temperature ?? 0.2).ToString("0.0#"), "当前实例"),
-                Row("num_predict", (ollama?.NumPredict ?? 700).ToString(), "当前实例"),
+                    ollama is null ? PromptLanguage.L("设置页默认", "Settings default") : PromptLanguage.L("当前实例", "this instance")),
+                Row("temperature", (ollama?.Temperature ?? 0.2).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
+                Row("num_predict", (ollama?.NumPredict ?? 700).ToString(), PromptLanguage.L("当前实例", "this instance")),
             ]));
 
         items.Add(new AdvancedItemData("parameter", "Advanced.Vision.Title", "Advanced.Vision.Purpose",
             "CogniCustos.Adapters.OllamaVisionModel",
             [
-                Row("model", vision?.Model ?? "qwen3-vl:4b", vision is null ? "默认" : "当前实例"),
-                Row("temperature", (vision?.Temperature ?? 0.1).ToString("0.0#"), "当前实例"),
-                Row("num_predict", (vision?.NumPredict ?? 500).ToString(), "当前实例"),
+                Row("model", vision?.Model ?? "qwen3-vl:4b", vision is null ? PromptLanguage.L("默认", "default") : PromptLanguage.L("当前实例", "this instance")),
+                Row("temperature", (vision?.Temperature ?? 0.1).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
+                Row("num_predict", (vision?.NumPredict ?? 500).ToString(), PromptLanguage.L("当前实例", "this instance")),
             ]));
 
         items.Add(new AdvancedItemData("parameter", "Advanced.Cloud.Title", "Advanced.Cloud.Purpose",
             "CogniCustos.Adapters.OpenAiCompatibleProvider",
             [
-                Row("model", cloud is null ? "未配置" : cloud.Id.Replace("cloud:", ""),
-                    cloud is null ? "设置页未填" : "当前实例"),
-                Row("temperature", (cloud?.Temperature ?? 0.2).ToString("0.0#"), "当前实例"),
-                Row("max_tokens", "未发送", "由服务端决定"),
+                Row("model", cloud is null ? PromptLanguage.L("未配置", "not set up") : cloud.Id.Replace("cloud:", ""),
+                    cloud is null ? PromptLanguage.L("设置页未填", "not filled in Settings") : PromptLanguage.L("当前实例", "this instance")),
+                Row("temperature", (cloud?.Temperature ?? 0.2).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
+                Row("max_tokens", PromptLanguage.L("未发送", "not sent"), PromptLanguage.L("由服务端决定", "decided by the server")),
             ]));
 
         items.Add(new AdvancedItemData("constant", "Advanced.Constants.Title", "Advanced.Constants.Purpose",
             "Judge / DocLecture / RawStore / SensitiveContentChecker / CogniCustosRuntime",
             [
-                Row("Judge.MaxCandidates", ModelJudge.MaxCandidates.ToString(), "常量"),
-                Row("Judge.MaxSummaryChars", ModelJudge.MaxSummaryChars.ToString(), "常量"),
-                Row("DocLecture.OutlineCharsPerPage", DocLecture.OutlineCharsPerPage.ToString(), "常量"),
-                Row("DocLecture.OutlineTotalBudget", DocLecture.OutlineTotalBudget.ToString(), "常量"),
-                Row("DocLecture.AskCharsPerPage", DocLecture.AskCharsPerPage.ToString(), "常量"),
-                Row("RawStore.SummaryChars", SqliteRawStore.SummaryChars.ToString(), "常量"),
-                Row("SensitiveContentChecker.MaxCheckedChars", SensitiveContentChecker.MaxCheckedChars.ToString(), "常量"),
-                Row("CogniCustosRuntime.MaxToolSteps", CogniCustosRuntime.MaxToolSteps.ToString(), "常量"),
+                Row("Judge.MaxCandidates", ModelJudge.MaxCandidates.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("Judge.MaxSummaryChars", ModelJudge.MaxSummaryChars.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("DocLecture.OutlineCharsPerPage", DocLecture.OutlineCharsPerPage.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("DocLecture.OutlineTotalBudget", DocLecture.OutlineTotalBudget.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("DocLecture.AskCharsPerPage", DocLecture.AskCharsPerPage.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("RawStore.SummaryChars", SqliteRawStore.SummaryChars.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("SensitiveContentChecker.MaxCheckedChars", SensitiveContentChecker.MaxCheckedChars.ToString(), PromptLanguage.L("常量", "constant")),
+                Row("CogniCustosRuntime.MaxToolSteps", CogniCustosRuntime.MaxToolSteps.ToString(), PromptLanguage.L("常量", "constant")),
             ]));
 
         return new AdvancedSnapshot(items);
@@ -527,7 +940,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public string? SetWebCookie(string host, string cookieHeader)
     {
         if (!_rt.WebSources.IsAllowed("https://" + host + "/"))
-            return "请先允许这个域名，再设置它的 Cookie。";
+            return PromptLanguage.L("请先允许这个域名，再设置它的 Cookie。", "Allow this domain first, then set its cookie.");
 
         var (ok, message) = _rt.WebCookies.Set(host, cookieHeader);
         return ok ? null : message;
@@ -552,9 +965,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
         return page.Verdict switch
         {
-            WebVerdict.Read => $"读到 {page.Text.Length} 字 · {page.Title}",
+            WebVerdict.Read => PromptLanguage.L($"读到 {page.Text.Length} 字 · {page.Title}", $"{page.Text.Length} characters read · {page.Title}"),
             WebVerdict.NotAllowed => page.Detail,
-            WebVerdict.NeedsLogin => "需要登录：" + page.Detail,
+            WebVerdict.NeedsLogin => PromptLanguage.L("需要登录：", "Needs a login: ") + page.Detail,
             WebVerdict.NotHtml => page.Detail,
             WebVerdict.NoText => page.Detail,
             _ => page.Detail,
@@ -594,13 +1007,15 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         url = (url ?? string.Empty).Trim();
         apiKey = (apiKey ?? string.Empty).Trim();
 
-        if (model.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, "请先填写模型名称。", 0);
-        if (url.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, "请先填写接口地址。", 0);
+        if (model.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("请先填写模型名称。", "Fill in the model name first."), 0);
+        if (url.Length == 0) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("请先填写接口地址。", "Fill in the endpoint address first."), 0);
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return new CogniCustos.Ui.ViewModels.CloudTestResult(false, "接口地址必须是 http(s) 的绝对地址。", 0);
+            return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The endpoint address must be an absolute http(s) address."), 0);
 
-        if (apiKey.Length == 0) apiKey = _rt.CloudModels.Settings.CloudApiKey ?? string.Empty;
+        var (keyOk, key, keyProblem) = _rt.CloudModels.ResolveKey(url, apiKey);
+        if (!keyOk) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, keyProblem, 0);
+        apiKey = key;
 
         var provider = new CogniCustos.Adapters.OpenAiCompatibleProvider(url, model, apiKey);
         var result = await provider.TestAsync().ConfigureAwait(false);
@@ -611,6 +1026,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         var variables = new Dictionary<string, string>
         {
             ["tools"] = _rt.Tools.DescribeForPrompt(),
+            ["today"] = CogniCustosRuntime.TodayForPrompt(),
             ["system"] = "(system)",
             ["user"] = "(user)",
         };
@@ -628,13 +1044,13 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         var provider = _rt.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
         if (provider is StandbyModelProvider)
             return new PromptTryResult(false, prompt, string.Empty, 0,
-                "当前没有可用的推理模型；先在设置页配置一个模型再试跑。");
+                PromptLanguage.L("当前没有可用的推理模型；先在设置页配置一个模型再试跑。", "No reasoning model is available; set one up in Settings, then try again."));
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var reply = await provider
-                .CompleteAsync(prompt, "试跑：请只回复一句话，说明你已经理解这条提示词。")
+                .CompleteAsync(prompt, PromptLanguage.L("试跑：请只回复一句话，说明你已经理解这条提示词。", "Trial run: reply with one sentence saying that you understood this prompt."))
                 .ConfigureAwait(false);
             return new PromptTryResult(true, prompt, reply.Trim(), clock.ElapsedMilliseconds, string.Empty);
         }

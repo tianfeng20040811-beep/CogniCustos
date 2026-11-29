@@ -1,0 +1,22 @@
+CogniCustos.Sample.exe --check on a new data folder (COGNICUSTOS_HOME = an empty scratch folder), build c814320, 2026-11-28.
+It drives the demo application's real data source (RuntimeShellDataSource) over a real SQLite database:
+line/plan/incoming/notes = the Today board; approve = one proposal confirmed through the approval gate;
+card rows = one proposal that lands in two places; study/review = reading record and review sheet;
+sandbox = an AI activity and a user edit; privacy = an outbound record read back through the page's data source;
+reminder = a calendar block added to start in ten minutes is due, one added to start in three hours is not
+(the other due item is a task the check created earlier, due tomorrow, which is inside the 24-hour window);
+english = after switching to English, a second data folder is made and 29 texts the data source writes are read;
+none of them contains Chinese.
+
+line     : 2 entries
+plan     : 1 blocks
+incoming : 1 proposals
+notes    : 1 paragraphs
+approve  : blocks 1 -> 2, pending left 0
+card rows: 2 (multi landing point: True)
+study    : documents 1, review 1, ok True
+sandbox  : activity True, edit True
+privacy  : outbound records 1, ok True
+reminder : due now 2 (block 14:18 check: starts soon; task 00:00 Review AKP202w chapters 3-4), ok True
+english  : 29 texts, with Chinese 0, ok True
+OK: confirm wrote through the approval gate

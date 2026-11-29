@@ -11,6 +11,34 @@ namespace CogniCustos.Sample;
 /// </summary>
 internal static class SelfCheck
 {
+    /// <summary>A model that always gives the same four-line answer, longer than the old 120-character cut.</summary>
+    private sealed class FixedAnswerModel : IModelProvider
+    {
+        public const string Answer =
+            "可以分三步复习：\n第一步，把第三章的例题重新做一遍，只看题目，不看答案，做完再对照讲义第 12 到 15 页。\n"
+            + "第二步，把做错的地方和讲义上的原文抄在复习表里，每条只写一句要点。\n第三步，做课后练习一到五，做完再看答案，错的题第二天再做一次。";
+
+        public string Id => "check:fixed";
+
+        public ModelRole Role => ModelRole.Reasoning;
+
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) =>
+            Task.FromResult(System.Text.Json.JsonSerializer.Serialize(new { action = "answer", text = Answer }));
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
+    private sealed class NamedModel(string id) : IModelProvider
+    {
+        public string Id => id;
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) => Task.FromResult(string.Empty);
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
     public static int Run()
     {
         var root = Path.Combine(Environment.CurrentDirectory, "artifacts", "sample-check");
@@ -67,7 +95,158 @@ internal static class SelfCheck
 
             Console.WriteLine($"card rows: {setRows.Count} (multi landing point: {multiOk})");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk;
+            // study page and review sheet: written through the source, read back from SQLite
+            source.StudyOpened(Path.Combine(root, "lecture.pdf"), "lecture.pdf", 12);
+            source.StudyPageSeen(Path.Combine(root, "lecture.pdf"), 7);
+            source.StudyAsked(Path.Combine(root, "lecture.pdf"), 7, "what does this mean?");
+            var studied = source.StudyDocuments().SingleOrDefault();
+            var (kept, refused) = source.ReviewAdd(new ReviewDraft(Path.Combine(root, "lecture.pdf"), "lecture.pdf", 7,
+                "what does this mean?", "The point in one line.", ReviewKinds.Fallback, "boxed words", "the full answer"));
+            var (_, badKind) = source.ReviewAdd(new ReviewDraft(Path.Combine(root, "lecture.pdf"), "lecture.pdf", 7,
+                "q", "p", "guessed", "", "a"));
+            var edited = kept is not null && source.ReviewUpdateKeyPoint(kept.Id, "My own words.") is null;
+            var review = source.ReviewItems();
+            var studyOk = studied is { PageCount: 12, LastPage: 7, QuestionCount: 1 }
+                          && refused is null && badKind is not null
+                          && edited && review.Count == 1 && review[0].KeyPoint == "My own words."
+                          && review[0].KeyPointKind == ReviewKinds.User;
+            Console.WriteLine($"study    : documents {source.StudyDocuments().Count}, review {review.Count}, ok {studyOk}");
+
+            // the AI notes page: the AI's record and a section, read and edited through the real source
+            runtime.Sandbox.AppendThoughtAsync("user: what is due this week").GetAwaiter().GetResult();
+            runtime.Sandbox.WriteSectionAsync("brief", "written by the AI").GetAwaiter().GetResult();
+            var activityOk = source.SandboxActivity(10).Any(e => e.Text == "user: what is due this week");
+            var briefBefore = source.SandboxSections().Single(x => x.Key == "brief");
+            var editFailure = source.SandboxEdit("brief", "edited by the user");
+            var briefAfter = source.SandboxSections().Single(x => x.Key == "brief");
+            var sandboxOk = activityOk && briefBefore is { Text: "written by the AI", EditedByUser: false }
+                            && editFailure is null && briefAfter is { Text: "edited by the user", EditedByUser: true };
+            Console.WriteLine($"sandbox  : activity {activityOk}, edit {editFailure is null && briefAfter.EditedByUser}");
+
+            // the privacy section: the real outbound audit, read through the source
+            runtime.Audit.Record(new OutboundRecord(DateTimeOffset.Now, "stub://check", "hash", 12, true, "refused-no-consent",
+                ["student_id: ******32"]));
+            var records = source.OutboundRecords(10);
+            var privacyOk = records.Any(r => r.Decision == "refused-no-consent" && r.Provider == "stub://check"
+                                             && r.Reasons.Contains("student_id: ******32"));
+            Console.WriteLine($"privacy  : outbound records {records.Count}, ok {privacyOk}");
+
+            // reminders (plan B5): a block starting in ten minutes is due, one in three hours is not
+            var clock = DateTime.Now;
+            var soon = clock.AddMinutes(10);
+            var later = clock.AddHours(3);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            runtime.Schedule.AddAsync(soon.ToString("yyyy-MM-dd", inv), soon.ToString("HH:mm", inv), soon.AddMinutes(50).ToString("HH:mm", inv),
+                "check: starts soon", null).GetAwaiter().GetResult();
+            runtime.Schedule.AddAsync(later.ToString("yyyy-MM-dd", inv), later.ToString("HH:mm", inv), later.AddMinutes(50).ToString("HH:mm", inv),
+                "check: starts later", null).GetAwaiter().GetResult();
+            var reminders = source.DueReminders(clock);
+            var reminderOk = reminders.Any(r => r.Kind == "block" && r.Title == "check: starts soon")
+                             && reminders.All(r => r.Title != "check: starts later");
+            Console.WriteLine($"reminder : due now {reminders.Count} ({string.Join("; ", reminders.Select(r => $"{r.Kind} {r.At:HH:mm} {r.Title}"))}), ok {reminderOk}");
+
+            // tasks (proposal UC06) through the demo data source
+            var addedTask = source.AddTask("check: write the report", DateTime.Today.AddDays(2)) is null;
+            var mine = source.Tasks().SingleOrDefault(t => t.Title == "check: write the report");
+            var finished = mine is not null && source.SetTaskDone(mine.Id, true) is null
+                           && source.Tasks().Single(t => t.Id == mine.Id).Done;
+            var removed = mine is not null && source.DeleteTask(mine.Id) is null && source.Tasks().All(t => t.Id != mine.Id);
+            var tasksOk = addedTask && mine?.Due == DateTime.Today.AddDays(2) && finished && removed;
+            Console.WriteLine($"tasks    : added {addedTask}, finished {finished}, removed {removed}, ok {tasksOk}");
+
+            // correcting a pending item before confirming it (proposal UC10): a refused correction
+            // changes nothing; a good one is what confirming writes, with the hidden fields kept
+            var mailLike = runtime.Gate.ProposeSet("2027-03-02 Report", "Source: example", new[]
+            {
+                new Change("tasks.add", """{"title":"Submit report","due":"2027-03-02","level":"mid"}"""),
+                new Change("schedule.add", """{"date":"2027-03-02","start":"09:00","end":"10:00","title":"Report due","place":null}"""),
+            });
+            var toCorrect = source.PendingCard().Items.First(i => i.Ref == mailLike.Id);
+            var draft = source.PendingDraftOf(toCorrect);
+            var moved = new DateTime(2027, 3, 9);
+            var refusedRevision = draft is null ? null : source.RevisePending(toCorrect, draft with { Start = "11:00", End = "10:00" });
+            var revision = draft is null ? "no draft" : source.RevisePending(toCorrect, draft with
+            {
+                Title = "Report due (moved)", Date = moved, Due = moved, Start = "14：00", End = "15:30", Place = "Room 2",
+            });
+            var shownAfter = source.PendingCard().Items.Where(i => i.Ref == mailLike.Id).Select(i => i.Title).ToList();
+            source.IncomingConfirmed(toCorrect);
+            var movedBlocks = runtime.Schedule.ListRangeAsync("2027-03-09", "2027-03-09").GetAwaiter().GetResult();
+            var movedTask = runtime.Tasks.ListAsync().GetAwaiter().GetResult().SingleOrDefault(t => t.Title == "Report due (moved)");
+            var oldDay = runtime.Schedule.ListRangeAsync("2027-03-02", "2027-03-02").GetAwaiter().GetResult();
+            var reviseOk = draft is { HasEvent: true, HasTask: true, Title: "Report due" } && draft.Due == new DateTime(2027, 3, 2)
+                           && refusedRevision is not null && revision is null
+                           && shownAfter.Any(line => line.Contains("14:00") && line.Contains("Report due (moved)"))
+                           && movedBlocks.Count == 1 && movedBlocks[0] is { Start: "14:00", End: "15:30" } && movedBlocks[0].Title.Contains("Room 2")
+                           && movedTask is { Due: "2027-03-09", Level: "mid" } && oldDay.Count == 0
+                           && (runtime.Gate.Get(mailLike.Id)?.Summary.Contains("Report due") ?? false);
+            Console.WriteLine($"revise   : refused bad time {refusedRevision is not null}, saved {revision is null}, ok {reviseOk}{(revision is null ? "" : ": " + revision)}");
+
+            // a proposal that only writes a task is headed with the task's name
+            var taskOnly = runtime.Gate.ProposeSet("internal title", "", new[]
+            {
+                new Change("tasks.add", """{"title":"Read chapter 3","due":"2027-03-02","level":"short"}"""),
+            });
+            var headed = source.PendingCard().Items.Single(i => i.Ref == taskOnly.Id).Heading;
+            var headingOk = headed == "Read chapter 3";
+            runtime.Gate.Reject(taskOnly.Id);
+            Console.WriteLine($"heading  : {headed}, ok {headingOk}");
+
+            // sample items are written once, marked as samples: cleared away, they stay away on restart
+            var used = CogniCustosRuntime.Create(Path.Combine(root, "restart"));
+            var firstRun = new RuntimeShellDataSource(used);
+            var marked = firstRun.Tasks().Count == 2 && firstRun.Tasks().All(t => t.Title.Contains(PromptLanguage.L("示例", "Sample")));
+            foreach (var task in firstRun.Tasks()) firstRun.DeleteTask(task.Id);
+            foreach (var waiting in used.Gate.Pending()) used.Gate.Reject(waiting.Id);
+            foreach (var block in used.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult())
+                used.Schedule.DeleteAsync(block.Id).GetAwaiter().GetResult();
+            var restarted = new RuntimeShellDataSource(used);
+            var seedOk = marked && restarted.Tasks().Count == 0 && used.Gate.Pending().Count == 0 && restarted.NoteCard().Items.Count == 0
+                         && used.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult().Count == 0;
+            Console.WriteLine($"restart  : samples marked {marked}, nothing back {seedOk}, ok {seedOk}");
+
+            // the badge names the model that would answer, borrowed ones included
+            var badgeRuntime = CogniCustosRuntime.Create(Path.Combine(root, "badge"));
+            badgeRuntime.AddModel(new NamedModel("ollama:check-model")); // a borrowed model, without needing Ollama
+            var badge = new RuntimeShellDataSource(badgeRuntime).AnsweringModelName();
+            var badgeOk = badge == "Ollama · check-model";
+            Console.WriteLine($"badge    : {badge}, ok {badgeOk}");
+
+            // the whole answer comes back through the data source, with its note apart (11-29: the
+            // panel used to get only the first line, so a note in front of an answer hid the answer)
+            var answerRuntime = CogniCustosRuntime.Create(Path.Combine(root, "answer"));
+            answerRuntime.AddModel(new FixedAnswerModel());
+            answerRuntime.Raw.Put("calendar", "portal.example", "期中考试：2027-03-02，第三讲堂。", "2027 期中考试（未确认）");
+            IShellDataSource answerSource = new RuntimeShellDataSource(answerRuntime); // through the seam the panel uses
+            var answered = answerSource.AskReplyAsync("期中考试在哪里").GetAwaiter().GetResult();
+            var answerOk = answered is not null && answered.Answer == FixedAnswerModel.Answer
+                           && answered.Notes.Count == 1 && answered.Notes[0].Contains('#')
+                           && !answered.Answer.Contains(answered.Notes[0]);
+            Console.WriteLine($"answer   : {answered?.Answer.Length ?? 0} characters on {answered?.Answer.Split('\n').Length ?? 0} lines, notes {answered?.Notes.Count ?? 0}, ok {answerOk}");
+
+            // plan A4: a student who uses the app in English from the start sees English. A second data
+            // folder is made after the switch, so its first-run items and every text the program writes
+            // are made in English; text stored earlier keeps the language it was written in. (Thunderbird
+            // is not asked: the check does not touch the mailbox of the computer it runs on.)
+            PromptCatalog.ConfigureLanguage("en-US");
+            var englishSource = new RuntimeShellDataSource(CogniCustosRuntime.Create(Path.Combine(root, "english")));
+            var english = new List<string>();
+            english.AddRange(englishSource.Today().Select(r => r.Text));
+            foreach (var card in new[] { englishSource.CalendarCard(), englishSource.PendingCard(), englishSource.NoteCard() })
+            {
+                english.Add(card.Title);
+                english.Add(card.Empty);
+                english.AddRange(card.Items.SelectMany(i => new[] { i.Title, i.When, i.Tag ?? "", i.Source ?? "", i.Heading ?? "", i.EventTime ?? "" }));
+            }
+            english.Add(englishSource.TestEmailAccount("nobody@example.com").Message);
+            english.Add(englishSource.SetWebCookie("not-allowed.example", "a=b") ?? "");
+            english.Add(englishSource.LocalModelStatus());
+            var chinese = english.Where(t => t.Any(c => c >= '\u4e00' && c <= '\u9fff')).Distinct().ToList();
+            var englishOk = chinese.Count == 0;
+            Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
+            PromptCatalog.ConfigureLanguage("zh-CN");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

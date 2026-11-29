@@ -1,0 +1,14 @@
+# 2026-11-29 (after the fix): one web page read twice, each time by a new process of the demo exe.
+# Loopback server, new data folder with Thunderbird off.
+
+$ CogniCustos.Sample.exe --web-check --fetch
+抓到 1 条，其中 1 条像重要变化，已生成 1 个待确认提议
+pending: SDLC assignment notice
+exit 0
+
+$ CogniCustos.Sample.exe --web-check --fetch
+没有新内容：1 条都读过了
+exit 0
+
+pending proposals in the database afterwards (tag | first line of the description):
+  重要通知 | 重要通知 · 通知

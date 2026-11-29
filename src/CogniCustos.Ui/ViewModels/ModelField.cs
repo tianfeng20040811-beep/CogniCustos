@@ -30,8 +30,13 @@ public sealed class ModelField : ObservableObject
 
     public string Value => _value;
 
-    /// <summary>What the read-only row shows; a secret is always the same run of dots.</summary>
-    public string DisplayValue => _secret ? new string('•', 22) : _value;
+    /// <summary>What the read-only row shows; a secret is always the same run of dots, none when empty.</summary>
+    public string DisplayValue => _secret ? (IsBlank ? string.Empty : new string('\u2022', 22)) : _value;
+
+    /// <summary>Nothing saved or typed: the row says so instead of looking filled in.</summary>
+    public bool IsBlank => _value.Length == 0;
+
+    public string BlankText => Localizer.Get("Settings.Model.NotSet");
 
     public bool IsEditing
     {
@@ -72,8 +77,7 @@ public sealed class ModelField : ObservableObject
 
         IsEditing = false;
         Committed?.Invoke();
-        OnPropertyChanged(nameof(Value));
-        OnPropertyChanged(nameof(DisplayValue));
+        NotifyValue();
     }
 
     /// <summary>Set the value without touching the editing state (used when seeding).</summary>
@@ -82,8 +86,23 @@ public sealed class ModelField : ObservableObject
         if (string.IsNullOrWhiteSpace(value)) return;
         _value = value.Trim();
         _editText = _value;
+        NotifyValue();
+    }
+
+    /// <summary>Empty the row: nothing is saved for it.</summary>
+    public void Clear()
+    {
+        _value = string.Empty;
+        _editText = string.Empty;
+        IsEditing = false;
+        NotifyValue();
+    }
+
+    private void NotifyValue()
+    {
         OnPropertyChanged(nameof(Value));
         OnPropertyChanged(nameof(DisplayValue));
+        OnPropertyChanged(nameof(IsBlank));
     }
 
     public void Cancel()
@@ -93,5 +112,9 @@ public sealed class ModelField : ObservableObject
         IsEditing = false;
     }
 
-    public void RefreshLabel() => OnPropertyChanged(nameof(Label));
+    public void RefreshLabel()
+    {
+        OnPropertyChanged(nameof(Label));
+        OnPropertyChanged(nameof(BlankText));
+    }
 }

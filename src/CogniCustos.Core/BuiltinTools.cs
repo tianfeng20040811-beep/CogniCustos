@@ -25,6 +25,21 @@ public static class BuiltinTools
     public const string TargetTasksComplete = "tasks.complete";
     public const string TargetKbIndex = "kb.index";
 
+    /// <summary>
+    /// The same proposal (same target, same payload) already waiting in To confirm. Small models repeat
+    /// a call with the arguments written another way ("09:00" and "上午九点"; F2, 2026-11-28), which the
+    /// chat loop's own repeat check cannot see; the payload is the same once the tool has read them.
+    /// </summary>
+    internal static Proposal? WaitingAlready(IApprovalGate gate, string target, string payload) =>
+        gate.Pending().FirstOrDefault(p => p.Changes.Count == 1
+                                           && string.Equals(p.Changes[0].Target, target, StringComparison.OrdinalIgnoreCase)
+                                           && p.Changes[0].Payload == payload);
+
+    internal static ToolResult NotStagedAgain(Proposal existing) =>
+        ToolResult.Ok0(PromptLanguage.L(
+            $"和待确认里的提议 {existing.Id} 完全一样，没有再生成一条。",
+            $"Identical to proposal {existing.Id}, which is already waiting in To confirm; not staged again."));
+
     public static IEnumerable<ITool> Create(
         ISandbox sandbox,
         IApprovalGate gate,
@@ -60,13 +75,17 @@ public static class BuiltinTools
             {
                 args.TryGetValue("title", out var title);
                 args.TryGetValue("due", out var due);
+                due = RelativeDates.Normalize(due, DateTime.Today); // "Friday" / "周五前" becomes the date
                 args.TryGetValue("level", out var rawLevel);
                 if (string.IsNullOrWhiteSpace(title)) return ToolResult.Fail("title is required");
 
                 if (!SqliteTaskStore.TryNormalizeLevel(rawLevel, out var level))
                 return ToolResult.Fail($"unknown level '{rawLevel}' (expected long | mid | short)");
                 var payload = JsonSerializer.Serialize(new { title, due, level });
-                var p = gate.Propose($"[{level}] Add task: {title}", $"Due: {(string.IsNullOrWhiteSpace(due) ? "(none)" : due)}", TargetTasksAdd, payload);
+                if (WaitingAlready(gate, TargetTasksAdd, payload) is { } same) return NotStagedAgain(same);
+                var p = gate.Propose(PromptLanguage.L($"新增任务：{title}", $"Add task: {title}"),
+                    PromptLanguage.L($"截止：{(string.IsNullOrWhiteSpace(due) ? "（无）" : due)}", $"Due: {(string.IsNullOrWhiteSpace(due) ? "(none)" : due)}"),
+                    TargetTasksAdd, payload);
                 await sandbox.WriteSectionAsync("proposals", $"- [{p.CreatedAt:HH:mm:ss}] {p.Title}  ({p.Id})\n", CancellationToken.None).ConfigureAwait(false);
                 await sandbox.AppendThoughtAsync($"proposed task '{title}' -> {p.Id}", CancellationToken.None).ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {p.Id}: \"{title}\". Waiting for the student to confirm.", p);
@@ -83,7 +102,8 @@ public static class BuiltinTools
                 var target = items.FirstOrDefault(t => t.Id == id);
                 if (target is null) return ToolResult.Fail($"no task #{id}");
                 var payload = JsonSerializer.Serialize(new { id });
-                var p = gate.Propose($"Complete task #{id}: {target.Title}", "Mark as done", TargetTasksComplete, payload);
+                var p = gate.Propose(PromptLanguage.L($"完成任务 #{id}：{target.Title}", $"Complete task #{id}: {target.Title}"),
+                    PromptLanguage.L("标记为完成", "Mark as done"), TargetTasksComplete, payload);
                 await sandbox.AppendThoughtAsync($"proposed completing #{id} -> {p.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.");
             });
@@ -128,7 +148,7 @@ public static class BuiltinTools
                 var topK = args.TryGetValue("topk", out var k) && int.TryParse(k, out var n) ? n : 5;
                 var hits = await kb.SearchAsync(query!, topK, ct).ConfigureAwait(false);
                 if (hits.Count == 0) return ToolResult.Ok0("(no matches)");
-                var text = string.Join("\n\n", hits.Select(h => $"[{h.Source}] score={h.Score:0.00}\n{h.Snippet}"));
+                var text = string.Join("\n\n", hits.Select(h => $"[{h.Source}{(h.Page is { } page ? PromptLanguage.L($" 第 {page} 页", $" p.{page}") : "")}] score={h.Score:0.00}\n{h.Snippet}"));
                 return ToolResult.Ok0(text, hits);
             });
 
@@ -146,7 +166,8 @@ public static class BuiltinTools
                 if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(text))
                     return ToolResult.Fail("source and text are required");
                 var payload = JsonSerializer.Serialize(new { source, text });
-                var p = gate.Propose($"Index into knowledge base: {source}", $"{text!.Length} chars", TargetKbIndex, payload);
+                var p = gate.Propose(PromptLanguage.L($"收录到知识库：{source}", $"Index into knowledge base: {source}"),
+                    PromptLanguage.L($"{text!.Length} 字", $"{text!.Length} chars"), TargetKbIndex, payload);
                 await sandbox.AppendThoughtAsync($"proposed indexing '{source}' -> {p.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.");
             });

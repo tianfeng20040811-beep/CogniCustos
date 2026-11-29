@@ -34,6 +34,12 @@ internal static class AppRuntime
         runtime.CloudModels.SetFactory((url, model, key) => new OpenAiCompatibleProvider(url, model, key));
         runtime.LocalModels.BuiltInFactory = (path, gpu) =>
             new LlamaModelProvider(path, gpuLayers: gpu ? 99 : 0, preferVulkan: gpu);
+        runtime.LocalModels.OllamaFactory = (url, model) => new OllamaModelProvider(url, model);
+
+        // the local model named in the settings is registered behind any cloud model, so it can
+        // answer when the cloud cannot be reached (plan F4)
+        var saved = runtime.LocalModels.RegisterSaved();
+        if (saved is not null) log?.Invoke($"local model registered: {saved.Id}");
 
         // prompts answer in whatever language the UI is in (the localiser restores the last one);
         // COGNI_LANG lets the CLI checks exercise the other language without a window
@@ -56,8 +62,10 @@ internal static class AppRuntime
     {
         try
         {
+            // borrow when no LOCAL model is available: a configured cloud model needs a local one
+            // behind it to fall back to (it used to count the cloud model and borrow nothing)
             var already = runtime.Models.All.Any(p =>
-                p.Role == ModelRole.Reasoning && p.IsAvailable);
+                p.Role == ModelRole.Reasoning && p.IsAvailable && p is not ICloudModelProvider);
             if (already) return;
 
             var probe = new OllamaModelProvider(OllamaUrl, "probe");

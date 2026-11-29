@@ -1,0 +1,7 @@
+line     : 2 entries
+plan     : 1 blocks
+incoming : 1 proposals
+notes    : 1 paragraphs
+approve  : blocks 1 -> 2, pending left 0
+card rows: 2 (multi landing point: True)
+OK: confirm wrote through the approval gate

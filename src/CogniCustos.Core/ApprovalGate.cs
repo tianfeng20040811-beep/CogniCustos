@@ -95,20 +95,7 @@ public sealed class ApprovalGate : IApprovalGate
                 cmd.ExecuteNonQuery();
             }
 
-            for (var i = 0; i < changes.Count; i++)
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.Transaction = tx;
-                cmd.CommandText = """
-                    INSERT INTO proposal_changes(proposal_id, ord, target, payload)
-                    VALUES ($p, $o, $t, $l);
-                    """;
-                cmd.Parameters.AddWithValue("$p", proposal.Id);
-                cmd.Parameters.AddWithValue("$o", i);
-                cmd.Parameters.AddWithValue("$t", changes[i].Target);
-                cmd.Parameters.AddWithValue("$l", changes[i].Payload);
-                cmd.ExecuteNonQuery();
-            }
+            InsertChanges(conn, tx, proposal.Id, changes);
 
             tx.Commit();
             Export();
@@ -230,6 +217,103 @@ public sealed class ApprovalGate : IApprovalGate
         }
     }
 
+    // ---------- correcting ----------
+
+    /// <summary>
+    /// Only the student calls this, from the edit form: it is their correction, not a model write.
+    /// Only database targets can be revised (they can be dry-run and rolled back).
+    /// </summary>
+    public ToolResult Revise(string id, IReadOnlyList<Change> changes, string? title = null, string? note = null)
+    {
+        if (changes.Count == 0) return ToolResult.Fail("a proposal needs at least one change");
+
+        lock (_sync)
+        {
+            var proposal = Get(id);
+            if (proposal is null) return ToolResult.Fail($"no proposal '{id}'");
+            if (proposal.Status != ProposalStatus.Pending)
+                return ToolResult.Fail($"proposal '{id}' is already {proposal.Status}");
+
+            var fixedTarget = changes.FirstOrDefault(c => !_dbAppliers.ContainsKey(c.Target));
+            if (fixedTarget is not null)
+                return ToolResult.Fail($"change '{fixedTarget.Target}' cannot be edited");
+
+            var unreadable = changes.Select(ChangeRenderer.Describe).FirstOrDefault(n => !n.Ok);
+            if (unreadable is not null) return ToolResult.Fail(unreadable.Problem!);
+
+            using var conn = Open();
+            try
+            {
+                using (var dry = conn.BeginTransaction())
+                {
+                    var problem = Apply(conn, dry, changes);
+                    dry.Rollback();
+                    if (problem is not null) return ToolResult.Fail(problem);
+                }
+
+                using var tx = conn.BeginTransaction();
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "DELETE FROM proposal_changes WHERE proposal_id = $id;";
+                    cmd.Parameters.AddWithValue("$id", id);
+                    cmd.ExecuteNonQuery();
+                }
+
+                InsertChanges(conn, tx, id, changes);
+
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "UPDATE proposals SET title = $t, summary = $s WHERE id = $id;";
+                    cmd.Parameters.AddWithValue("$t", string.IsNullOrWhiteSpace(title) ? proposal.Title : title.Trim());
+                    cmd.Parameters.AddWithValue("$s", string.IsNullOrWhiteSpace(note) ? proposal.Summary : proposal.Summary + "\n" + note);
+                    cmd.Parameters.AddWithValue("$id", id);
+                    cmd.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+            }
+            catch (Exception ex)
+            {
+                return ToolResult.Fail($"edit failed: {ex.Message}; nothing was changed");
+            }
+
+            Export();
+            return ToolResult.Ok0($"revised {id}");
+        }
+    }
+
+    /// <summary>Run every change inside <paramref name="tx"/>; the first refusal is returned.</summary>
+    private string? Apply(SqliteConnection conn, SqliteTransaction tx, IReadOnlyList<Change> changes)
+    {
+        foreach (var change in changes)
+        {
+            var result = _dbAppliers[change.Target](conn, tx, change.Payload);
+            if (!result.Ok) return result.Content;
+        }
+
+        return null;
+    }
+
+    private static void InsertChanges(SqliteConnection conn, SqliteTransaction tx, string id, IReadOnlyList<Change> changes)
+    {
+        for (var i = 0; i < changes.Count; i++)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO proposal_changes(proposal_id, ord, target, payload)
+                VALUES ($p, $o, $t, $l);
+                """;
+            cmd.Parameters.AddWithValue("$p", id);
+            cmd.Parameters.AddWithValue("$o", i);
+            cmd.Parameters.AddWithValue("$t", changes[i].Target);
+            cmd.Parameters.AddWithValue("$l", changes[i].Payload);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     // ---------- preview ----------
 
     /// <summary>
@@ -251,7 +335,9 @@ public sealed class ApprovalGate : IApprovalGate
                 return new ProposalPreview(false, narratives, renderedProblem);
 
             if (proposal.Changes.Any(c => !_dbAppliers.ContainsKey(c.Target)))
-                return new ProposalPreview(true, narratives, "文件型目标：无法预演（确认时会直接执行）");
+                return new ProposalPreview(true, narratives, PromptLanguage.L(
+                    "文件型目标：无法预演（确认时会直接执行）",
+                    "File target: no dry run possible (it is carried out directly when you confirm)"));
 
             using var conn = Open();
             using var tx = conn.BeginTransaction();
@@ -261,14 +347,16 @@ public sealed class ApprovalGate : IApprovalGate
                 {
                     var result = _dbAppliers[change.Target](conn, tx, change.Payload);
                     if (!result.Ok)
-                        return new ProposalPreview(false, narratives, $"预演失败：{result.Content}");
+                        return new ProposalPreview(false, narratives,
+                            PromptLanguage.L($"预演失败：{result.Content}", $"Dry run failed: {result.Content}"));
                 }
 
                 return new ProposalPreview(true, narratives, null);
             }
             catch (Exception ex)
             {
-                return new ProposalPreview(false, narratives, $"预演异常：{ex.Message}");
+                return new ProposalPreview(false, narratives,
+                    PromptLanguage.L($"预演异常：{ex.Message}", $"Dry run error: {ex.Message}"));
             }
             finally
             {

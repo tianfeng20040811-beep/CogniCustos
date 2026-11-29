@@ -26,6 +26,7 @@ public sealed class CardViewModel : ObservableObject
     private readonly Func<string> _newRowText;
     private readonly Action? _onDateClick;
     private readonly Action<CardItem>? _onItemClick;
+    private readonly Action? _onAdd;
     private int _seedCount;
     private string _title = string.Empty;
     private string _emptyText = string.Empty;
@@ -34,10 +35,12 @@ public sealed class CardViewModel : ObservableObject
         Func<(string Title, string Empty, IReadOnlyList<CardItem> Items)> source,
         Func<string> newRowText,
         Action? onDateClick = null,
-        Action<CardItem>? onItemClick = null)
+        Action<CardItem>? onItemClick = null,
+        Action? onAdd = null)
     {
         _onDateClick = onDateClick;
         _onItemClick = onItemClick;
+        _onAdd = onAdd;
         Kind = kind;
         Glyph = glyph;
         _source = source;
@@ -57,8 +60,9 @@ public sealed class CardViewModel : ObservableObject
     public bool IsPink => Kind == CardKind.Pending;
     public bool IsOlive => Kind == CardKind.Note;
 
-    /// <summary>The calendar card has no rows and no "+" (the sketch has none either... it has one, but no action yet).</summary>
-    public bool CanAdd => Kind != CardKind.Calendar;
+    /// <summary>The calendar card's "+" works when it has an add handler: it opens the
+    /// calendar window on today with an empty form, instead of adding a placeholder row.</summary>
+    public bool CanAdd => Kind != CardKind.Calendar || _onAdd is not null;
 
     /// <summary>Every card carries rows now: the calendar card holds the plan.</summary>
     public bool HasRows => true;
@@ -138,6 +142,12 @@ public sealed class CardViewModel : ObservableObject
     private void AddRow()
     {
         if (!CanAdd) return;
+        if (_onAdd is not null)
+        {
+            _onAdd();
+            return;
+        }
+
         var row = new CardItem(_newRowText(), DateTime.Now.ToString("HH:mm"));
         row.Command = _onItemClick is null ? null : ItemCommand;
         Items.Add(row);

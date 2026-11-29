@@ -1,0 +1,12 @@
+model: ollama qwen2.5:7b
+vision: ollama-vision:qwen3-vl:4b available=False
+open:   1. Intro to SAD_2026_27.pdf · 17 pages in 1269 ms
+render: 1400x787 in 102 ms (4303 KB)
+text:   p1 has 0 chars: 
+outline (119 ms):
+  [lecture slide headings removed]
+region: 0 chars under the box: 
+answer (17 ms):
+  模型调用失败：Ollama HTTP 404: {"error":"model 'qwen2.5:7b' not found"}
+page image: <temp>\home1\reader-check\page1.png
+OK

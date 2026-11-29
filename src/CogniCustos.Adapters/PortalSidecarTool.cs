@@ -46,7 +46,10 @@ public sealed class PortalSidecarTool : ITool
     public async Task<ToolResult> InvokeAsync(IReadOnlyDictionary<string, string> args, CancellationToken ct = default)
     {
         if (_baseUrl is null)
-            return ToolResult.Fail("portal sidecar 未配置（可在设置里填入 dsh-plugin-cookie-whitelist 的本地接收端地址）。这条链路已按接口预留，但本轮不启用。");
+            return ToolResult.Fail(PromptLanguage.L(
+                "portal sidecar 未配置（可在设置里填入 dsh-plugin-cookie-whitelist 的本地接收端地址）。这条链路已按接口预留，但本轮不启用。",
+                "The portal sidecar is not configured (enter the local receiver address of dsh-plugin-cookie-whitelist in Settings). "
+                + "This path is reserved in the interface but not enabled in this round."));
 
         if (!args.TryGetValue("url", out var url) || string.IsNullOrWhiteSpace(url))
             return ToolResult.Fail("url is required");
@@ -61,7 +64,7 @@ public sealed class PortalSidecarTool : ITool
         }
         catch (Exception ex)
         {
-            return ToolResult.Fail($"sidecar 不可达：{ex.Message}");
+            return ToolResult.Fail(PromptLanguage.L($"sidecar 不可达：{ex.Message}", $"The sidecar cannot be reached: {ex.Message}"));
         }
 
         if (!ok) return ToolResult.Fail($"read failed: {body}");

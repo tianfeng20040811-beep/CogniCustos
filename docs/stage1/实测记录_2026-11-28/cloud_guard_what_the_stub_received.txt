@@ -1,0 +1,8 @@
+What the local stub cloud received (one line per request). Fake student number 98765432; nothing else personal.
+Four runs in this order: no consent, --consent redact, --consent original, --consent cancel (final build, 2026-11-28).
+No consent and cancel sent nothing at all, so the four requests below are: 1-2 from 'redact' (the question and the
+review key point), 3-4 from 'original'. The settings used are in cloud_guard_settings_used.json (test key, local stub only).
+1  2026-11-28T06:20:52.425600  /v1/chat/completions  contains 98765432: False  contains [STUDENT_ID]: True  user chars: 411
+2  2026-11-28T06:20:52.433958  /v1/chat/completions  contains 98765432: False  contains [STUDENT_ID]: True  user chars: 125
+3  2026-11-28T06:20:53.844952  /v1/chat/completions  contains 98765432: True  contains [STUDENT_ID]: False  user chars: 407
+4  2026-11-28T06:20:53.851201  /v1/chat/completions  contains 98765432: True  contains [STUDENT_ID]: False  user chars: 121

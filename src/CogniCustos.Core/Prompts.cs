@@ -43,7 +43,8 @@ public sealed record PromptSpec(
         or PromptKeys.JudgeSystem
         or PromptKeys.LecturePersona
         or PromptKeys.LectureOutline
-        or PromptKeys.LectureVision;
+        or PromptKeys.LectureVision
+        or PromptKeys.LectureKeyPoint;
 }
 
 /// <summary>Stable keys. Code refers to these; the UI never contains the prompt text.</summary>
@@ -57,6 +58,7 @@ public static class PromptKeys
     public const string LecturePersona = "lecture.persona";
     public const string LectureOutline = "lecture.outline";
     public const string LectureVision = "lecture.vision-describe";
+    public const string LectureKeyPoint = "lecture.key-point";
     public const string ProviderChatTemplate = "provider.chat-template";
 
     public const string GroupPrompt = "prompt";
@@ -99,6 +101,10 @@ public static class PromptCatalog
                     可用工具：
                     {{tools}}
                     """, PromptSegmentKind.Locked),
+                // without a date the models copied the example date below as the due date (F2, 2026-11-28)
+                new("today", "Prompt.Chat.Today", """
+                    今天：{{today}}。学生消息后面如果附了"日期换算"或"时间换算"，填 due、date、start、end 时直接照用那里的结果；没有附的，按今天换算成 yyyy-MM-dd 和 HH:mm。下面示例里的日期只是格式示范，不要照抄。
+                    """, PromptSegmentKind.Locked),
                 new("protocol", "Prompt.Chat.Protocol", """
                     输出格式：只输出一个 JSON 对象，不要代码块、不要解释。
                     - 调用工具：{"action":"tool","tool":"<名字>","args":{"<参数>":"<值>"} }
@@ -109,10 +115,11 @@ public static class PromptCatalog
                       level 只能是 long / mid / short 这三个英文词。
                     - schedule.add : {"date":"2026-12-27","start":"09:00","end":"11:00","title":"写草稿"}
                       date 是 yyyy-MM-dd，start/end 是 HH:mm，不要写成完整日期时间。
-                    - 一次只调用一个工具；拿到结果后再决定下一步或回答。
+                    - 有具体时间段（几点到几点）的安排用 schedule.add；没有时间段的目标和任务用 plan.add 或 task.add。
+                    - 一次只调用一个工具；拿到结果后再决定下一步或回答。学生一句话要做几件事时，每件事调用一次，不要重复同一个调用。
                     """, PromptSegmentKind.Locked),
             ],
-            ["tools"]),
+            ["tools", "today"]),
 
         new(
             PromptKeys.SummaryOneLine,
@@ -197,6 +204,21 @@ public static class PromptCatalog
                      "sections":[{"page":1,"title":"这一页/这一章的一句话小标题"}]}
                     sections 只给有实际内容的页，最多 40 条。
                     """, PromptSegmentKind.Locked),
+            ],
+            []),
+
+        new(
+            PromptKeys.LectureKeyPoint,
+            PromptKeys.GroupPrompt,
+            "Prompt.LectureKeyPoint.Title",
+            "Prompt.LectureKeyPoint.Purpose",
+            "DocLecture.KeyPointAsync（点读讲解加入复习表时）",
+            [
+                new("instruction", "Prompt.LectureKeyPoint.Instruction",
+                    "把下面这段讲解提炼成一条复习要点，让学生扫一眼就能想起这一处讲的是什么。" +
+                    "只写一句，不超过 40 个字；直接写结论或关键概念，不要写“这段讲的是”之类的开场白，" +
+                    "不要列表，不要加引号，不要编造讲解里没有的内容。",
+                    PromptSegmentKind.Editable),
             ],
             []),
 

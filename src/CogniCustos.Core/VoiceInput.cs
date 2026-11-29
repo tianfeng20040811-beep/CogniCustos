@@ -73,7 +73,7 @@ public sealed class VoiceInput
             return null;
         }
 
-        if (_model is null) return "这个构建没有接入语音识别模型。";
+        if (_model is null) return PromptLanguage.L("这个构建没有接入语音识别模型。", "This build has no speech recognition model attached.");
         if (!_model.IsAvailable) return _model.Detail;
 
         PreferModel = true;

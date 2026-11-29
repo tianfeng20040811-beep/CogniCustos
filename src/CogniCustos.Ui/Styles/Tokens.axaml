@@ -50,6 +50,42 @@
   <SolidColorBrush x:Key="InkFaint" Color="{StaticResource InkFaintColor}" />
   <SolidColorBrush x:Key="Line" Color="{StaticResource LineColor}" />
 
+  <!-- re-layout v2: one accent for the active page and the main action, one badge red -->
+  <Color x:Key="AccentColor">#FF4C5FD5</Color>
+  <Color x:Key="AccentSoftColor">#FFE7EAFB</Color>
+  <Color x:Key="BadgeRedColor">#FFE5484D</Color>
+  <Color x:Key="LocalBadgeColor">#FFE3F4EA</Color>
+  <Color x:Key="LocalBadgeInkColor">#FF1F6B45</Color>
+  <Color x:Key="CloudBadgeColor">#FFFDF0DC</Color>
+  <Color x:Key="CloudBadgeInkColor">#FF8A5310</Color>
+  <SolidColorBrush x:Key="Accent" Color="{StaticResource AccentColor}" />
+  <SolidColorBrush x:Key="AccentSoft" Color="{StaticResource AccentSoftColor}" />
+  <SolidColorBrush x:Key="BadgeRed" Color="{StaticResource BadgeRedColor}" />
+  <SolidColorBrush x:Key="LocalBadge" Color="{StaticResource LocalBadgeColor}" />
+  <SolidColorBrush x:Key="LocalBadgeInk" Color="{StaticResource LocalBadgeInkColor}" />
+  <SolidColorBrush x:Key="CloudBadge" Color="{StaticResource CloudBadgeColor}" />
+  <SolidColorBrush x:Key="CloudBadgeInk" Color="{StaticResource CloudBadgeInkColor}" />
+
+  <!-- visual unification (plan A8): semantic colours. Views use these through DynamicResource,
+       so a theme (dark, eye-care; plan A7) only has to swap this block. -->
+  <SolidColorBrush x:Key="Bg" Color="#FFF5F6FA" />
+  <SolidColorBrush x:Key="Card" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="CardAlt" Color="#FFEEF0F7" />
+  <SolidColorBrush x:Key="Hairline" Color="#FFE1E4EE" />
+  <SolidColorBrush x:Key="HairlineStrong" Color="#FFC9CDDB" />
+  <SolidColorBrush x:Key="Text1" Color="#FF1F2130" />
+  <SolidColorBrush x:Key="Text2" Color="#FF5B6075" />
+  <SolidColorBrush x:Key="Text3" Color="#FF8D92A6" />
+  <SolidColorBrush x:Key="NavBg" Color="#FFECEEF7" />
+  <SolidColorBrush x:Key="TodayTint" Color="#FFF1F3FD" />
+  <SolidColorBrush x:Key="TodayChip" Color="#FFDCE1FA" />
+  <SolidColorBrush x:Key="PendingInk" Color="#FFB4233A" />
+  <SolidColorBrush x:Key="NoteBg" Color="#FFF6F2E3" />
+  <SolidColorBrush x:Key="NoteInk" Color="#FF6B5A1E" />
+  <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
+  <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
+
   <!-- ============ Typography ============ -->
   <!-- the raw thought trace: monospace first, CJK fallback after it -->
   <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Microsoft YaHei UI, Segoe UI</FontFamily>

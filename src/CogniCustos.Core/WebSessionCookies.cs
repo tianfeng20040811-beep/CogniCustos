@@ -19,15 +19,17 @@ public sealed class WebSessionCookies
     public (bool Ok, string Message) Set(string hostOrUrl, string cookieHeader)
     {
         var host = Normalise(hostOrUrl);
-        if (host.Length == 0) return (false, "请先指定域名。");
+        if (host.Length == 0) return (false, PromptLanguage.L("请先指定域名。", "Name the domain first."));
 
         var header = (cookieHeader ?? string.Empty).Trim();
-        if (header.Length == 0) return (false, "Cookie 内容为空。");
-        if (header.Contains('\n') || header.Contains('\r')) return (false, "Cookie 里不能有换行。");
-        if (!header.Contains('=', StringComparison.Ordinal)) return (false, "Cookie 应该像 name=value; name2=value2。");
+        if (header.Length == 0) return (false, PromptLanguage.L("Cookie 内容为空。", "The cookie is empty."));
+        if (header.Contains('\n') || header.Contains('\r')) return (false, PromptLanguage.L("Cookie 里不能有换行。",
+            "A cookie cannot contain line breaks."));
+        if (!header.Contains('=', StringComparison.Ordinal)) return (false, PromptLanguage.L("Cookie 应该像 name=value; name2=value2。",
+            "A cookie looks like name=value; name2=value2."));
 
         _byHost[host] = header;
-        return (true, "已设置（只在本次运行有效）");
+        return (true, PromptLanguage.L("已设置（只在本次运行有效）", "Set (for this run only)"));
     }
 
     /// <summary>The header to send to this host: exact match first, then the closest parent.</summary>
@@ -58,7 +60,7 @@ public sealed class WebSessionCookies
 
     /// <summary>Never returns the cookie itself.</summary>
     public string Describe(string hostOrUrl) =>
-        Has(hostOrUrl) ? "已设置（仅本次运行）" : "未设置";
+        Has(hostOrUrl) ? PromptLanguage.L("已设置（仅本次运行）", "Set (this run only)") : PromptLanguage.L("未设置", "Not set");
 
     public IReadOnlyList<string> Hosts => _byHost.Keys.ToList();
 

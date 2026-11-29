@@ -12,11 +12,48 @@ public sealed record EmailAccountInfo(string Address, string Host, int Port, int
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
     double Megabytes, bool Enabled);
 
+/// <summary>An assistant answer and the notes that go with it but are not part of it.</summary>
+public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes);
+
 public interface IShellDataSource
 {
     IReadOnlyList<ReminderItem> Today();
 
     (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard();
+
+    // ---------- calendar: the user's own entries ----------
+    // The user writes the main database directly (docs/PARTITION-MODEL.md, partition table);
+    // only AI changes go through the approval gate. Defaults keep older sources compiling.
+
+    /// <summary>Every entry whose date lies in [from, to], both inclusive.</summary>
+    IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) => [];
+
+    /// <summary>Add an entry. Null on success, else the reason it was refused.</summary>
+    string? AddCalendarEntry(DateTime date, string start, string end, string title) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
+    /// <summary>Change an entry. Null on success, else the reason it was refused.</summary>
+    string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
+    /// <summary>Delete an entry. Null on success, else the reason it was refused.</summary>
+    string? DeleteCalendarEntry(string id) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
+    // ---------- tasks (proposal UC06): the student's own list, written directly ----------
+
+    /// <summary>Every task, finished ones included.</summary>
+    IReadOnlyList<TaskEntry> Tasks() => [];
+
+    /// <summary>Add a task. Null on success, else the reason it was refused.</summary>
+    string? AddTask(string title, DateTime? due) => CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
+
+    string? UpdateTask(string id, string title, DateTime? due, string level) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
+
+    string? SetTaskDone(string id, bool done) => CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
+
+    string? DeleteTask(string id) => CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
 
     (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard();
 
@@ -31,13 +68,33 @@ public interface IShellDataSource
     /// <summary>Returns null on success, or a message to show when the decision was refused.</summary>
     string? IncomingIgnored(CardItem item);
 
+    /// <summary>The fields of a pending item the student may correct before confirming, or null when there are none.</summary>
+    PendingDraft? PendingDraftOf(CardItem item) => null;
+
+    /// <summary>Write the student's corrections into the proposal; it stays pending. Null on success.</summary>
+    string? RevisePending(CardItem item, PendingDraft draft) => CogniCustos.Ui.Localization.Localizer.Get("Revise.Unsupported");
+
     void NoteEdited(CardItem item, string text);
 
-    /// <summary>Free-text instruction from the input box; the answer goes back to the line.</summary>
+    /// <summary>Free-text question from the input box; the whole answer, notes first, as one text.</summary>
     Task<string?> AskAsync(string instruction);
+
+    /// <summary>
+    /// The same answer with its notes kept apart: which model answered when the first choice could
+    /// not, unconfirmed material that looks relevant. The assistant panel shows the whole answer and
+    /// the notes as a label beside it. A source that only answers <see cref="AskAsync"/> has no notes.
+    /// </summary>
+    async Task<AssistantReply?> AskReplyAsync(string instruction)
+    {
+        var text = await AskAsync(instruction).ConfigureAwait(false);
+        return text is null ? null : new AssistantReply(text, []);
+    }
 
     /// <summary>What the settings page shows on the "Small local model" row.</summary>
     string LocalModelStatus();
+
+    /// <summary>The local model that would answer now, for the badge in the assistant panel.</summary>
+    string AnsweringModelName() => LocalModelStatus();
 
     /// <summary>
     /// Switch to the user's Ollama model. Returns null on success, or the reason it was
@@ -59,6 +116,9 @@ public interface IShellDataSource
 
     /// <summary>Save and apply the primary model. Null on success, else the reason.</summary>
     string? SaveCloud(string model, string url, string apiKey);
+
+    /// <summary>Forget the primary model and its key. Null on success, else the reason.</summary>
+    string? RemoveCloud() => CogniCustos.Ui.Localization.Localizer.Get("Settings.Model.RemoveUnsupported");
 
     // ---------- retrieval: email accounts and web pages ----------
 
@@ -121,6 +181,85 @@ public interface IShellDataSource
     /// returns PDFium plus the models. The UI itself never sees either.
     /// </summary>
     IReaderService CreateReader();
+
+    // ---------- study page: what was read and asked (plan, "学习页方案") ----------
+    // The user's own reading record. The program writes it directly, like a calendar entry
+    // the user adds by hand: it is not AI output, so it does not go through the approval
+    // gate. The defaults keep sources without a store working: the page shows its empty state.
+
+    /// <summary>Documents opened in the reader, any order (the page sorts by last opened).</summary>
+    IReadOnlyList<StudyDocument> StudyDocuments() => [];
+
+    /// <summary>The questions asked in one document, any order.</summary>
+    IReadOnlyList<StudyQuestion> StudyQuestions(string path) => [];
+
+    /// <summary>The reader opened this file. A file seen before keeps its last page.</summary>
+    void StudyOpened(string path, string title, int pageCount)
+    {
+    }
+
+    /// <summary>The user is now on this page of the file.</summary>
+    void StudyPageSeen(string path, int page)
+    {
+    }
+
+    /// <summary>A question was asked about this page and answered. The answer is not passed.</summary>
+    void StudyAsked(string path, int page, string question)
+    {
+    }
+
+    /// <summary>Remove the file from the list, together with its questions. Null on success.</summary>
+    string? StudyForget(string path) => CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Unsupported");
+
+    /// <summary>
+    /// True for the built-in demo data. Developer-only screens (the interface gallery, which
+    /// puts made-up states on screen) are shown only then.
+    /// </summary>
+    bool IsSample => false;
+
+    /// <summary>The most recent outbound records (every request meant for a cloud model), any order.</summary>
+    IReadOnlyList<OutboundLogRow> OutboundRecords(int count) => [];
+
+    // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
+
+    /// <summary>The current text of each sandbox section (brief, notes, output, proposals).</summary>
+    IReadOnlyList<SandboxSection> SandboxSections() => [];
+
+    /// <summary>What the AI did, newest first, at most <paramref name="limit"/> lines.</summary>
+    IReadOnlyList<SandboxEvent> SandboxActivity(int limit) => [];
+
+    /// <summary>The user rewrote a section. Null on success, else the reason.</summary>
+    string? SandboxEdit(string section, string text) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+
+    // ---------- before flagged text goes to the cloud ----------
+
+    /// <summary>
+    /// The shell hands over how to ask the user before flagged text leaves the device. A source
+    /// with a cloud model must route every flagged request through it; without it nothing
+    /// flagged is sent. Sources without a cloud ignore it.
+    /// </summary>
+    void SetOutboundConsent(Func<OutboundPrompt, Task<OutboundAnswer>> ask)
+    {
+    }
+
+    // ---------- review sheet: explanations the user chose to keep ----------
+    // An item holds AI output, so it is written only when the user presses "add to review
+    // sheet" in the reader: that press is the confirmation (docs/PARTITION-MODEL.md §1.3).
+
+    /// <summary>Every review item, any order (the sheet groups and sorts them).</summary>
+    IReadOnlyList<ReviewItem> ReviewItems() => [];
+
+    /// <summary>Keep an explanation. The same explanation twice is one item. Failure is the reason.</summary>
+    (ReviewItem? Item, string? Failure) ReviewAdd(ReviewDraft draft) =>
+        (null, CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Unsupported"));
+
+    /// <summary>The user rewrote a key point. Null on success.</summary>
+    string? ReviewUpdateKeyPoint(string id, string keyPoint) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Unsupported");
+
+    /// <summary>Remove an item from the review sheet. Null on success.</summary>
+    string? ReviewRemove(string id) => CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Unsupported");
 
     /// <summary>
     /// What the advanced panel shows: every prompt the app sends plus the inference parameters.
@@ -185,4 +324,10 @@ public interface IShellDataSource
     /// reason the switch was refused (for example "no model installed").
     /// </summary>
     string? UseModelSpeech(bool useModel);
+
+    /// <summary>
+    /// What should remind the student at <paramref name="now"/> (plan B5): asked every half
+    /// minute; the shell shows each one once per run, until it is dismissed.
+    /// </summary>
+    IReadOnlyList<ReminderNotice> DueReminders(DateTime now) => [];
 }

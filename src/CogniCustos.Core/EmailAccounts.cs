@@ -36,10 +36,11 @@ public sealed class EmailAccountsService
         address = (address ?? "").Trim();
         host = (host ?? "").Trim();
 
-        if (address.Length == 0 || !address.Contains('@')) return (false, "请填写邮箱地址。");
-        if (host.Length == 0) return (false, "请填写 IMAP 服务器。");
-        if (port is <= 0 or > 65535) return (false, "端口应该在 1-65535 之间。");
-        if (string.IsNullOrWhiteSpace(secret)) return (false, "请填写应用专用密码（不是登录密码）。");
+        if (address.Length == 0 || !address.Contains('@')) return (false, PromptLanguage.L("请填写邮箱地址。", "Enter the email address."));
+        if (host.Length == 0) return (false, PromptLanguage.L("请填写 IMAP 服务器。", "Enter the IMAP server."));
+        if (port is <= 0 or > 65535) return (false, PromptLanguage.L("端口应该在 1-65535 之间。", "The port must be in the range 1-65535."));
+        if (string.IsNullOrWhiteSpace(secret)) return (false, PromptLanguage.L("请填写应用专用密码（不是登录密码）。",
+            "Enter the app password (not the sign-in password)."));
 
         SaveSecret(address, secret);
 
@@ -48,7 +49,7 @@ public sealed class EmailAccountsService
         accounts.Add(new EmailAccount(address, host, port, Math.Clamp(lookbackDays, 1, 90), unreadOnly));
 
         SettingsStore.Save(_settingsPath, settings with { EmailAccounts = accounts });
-        return (true, $"已添加 {address}（{host}:{port}）");
+        return (true, PromptLanguage.L($"已添加 {address}（{host}:{port}）", $"Added {address} ({host}:{port})"));
     }
 
     /// <summary>
@@ -97,7 +98,8 @@ public sealed class EmailAccountsService
         profilesRoot ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "Thunderbird", "Profiles");
 
-        if (!Directory.Exists(profilesRoot)) return (0, "没有找到 Thunderbird 的配置目录");
+        if (!Directory.Exists(profilesRoot)) return (0, PromptLanguage.L("没有找到 Thunderbird 的配置目录",
+            "Thunderbird's profile folder was not found"));
 
         var hosts = new List<string>();
         var addresses = new List<string>();
@@ -127,8 +129,9 @@ public sealed class EmailAccountsService
         }
 
         return added == 0
-            ? (0, "Thunderbird 里没有找到邮箱账号")
-            : (added, $"从 Thunderbird 导入 {added} 个账号；密码无法读取，请逐个填写应用密码");
+            ? (0, PromptLanguage.L("Thunderbird 里没有找到邮箱账号", "No mail account found in Thunderbird"))
+            : (added, PromptLanguage.L($"从 Thunderbird 导入 {added} 个账号；密码无法读取，请逐个填写应用密码",
+                $"Imported {added} account(s) from Thunderbird; passwords cannot be read, so enter each app password"));
     }
 
     public bool Remove(string address)
@@ -151,7 +154,8 @@ public sealed class EmailAccountsService
             using var client = new TcpClient();
             var connect = client.ConnectAsync(account.ImapHost, account.ImapPort, ct).AsTask();
             var finished = await Task.WhenAny(connect, Task.Delay(TimeSpan.FromSeconds(8), ct));
-            if (finished != connect) return (false, $"{account.ImapHost}:{account.ImapPort} 8 秒内没有响应");
+            if (finished != connect) return (false, PromptLanguage.L($"{account.ImapHost}:{account.ImapPort} 8 秒内没有响应",
+                $"{account.ImapHost}:{account.ImapPort} did not answer within 8 seconds"));
 
             await connect;
             using var stream = client.GetStream();
@@ -160,12 +164,12 @@ public sealed class EmailAccountsService
             var greeting = System.Text.Encoding.ASCII.GetString(buffer, 0, Math.Max(0, read)).Trim();
 
             return greeting.StartsWith("* OK", StringComparison.OrdinalIgnoreCase)
-                ? (true, $"已连接 {account.ImapHost}（{greeting}）")
-                : (false, $"端口有响应但不像 IMAP：{greeting}");
+                ? (true, PromptLanguage.L($"已连接 {account.ImapHost}（{greeting}）", $"Connected to {account.ImapHost} ({greeting})"))
+                : (false, PromptLanguage.L($"端口有响应但不像 IMAP：{greeting}", $"The port answers but does not look like IMAP: {greeting}"));
         }
         catch (Exception ex)
         {
-            return (false, $"连接失败：{ex.Message}");
+            return (false, PromptLanguage.L($"连接失败：{ex.Message}", $"Connection failed: {ex.Message}"));
         }
     }
 }

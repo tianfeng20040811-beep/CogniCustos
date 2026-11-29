@@ -1,0 +1,6 @@
+password rule | 我的密码是 Abcd1234             | match=False
+password rule | 我的密码是Abcd1234              | match=False
+password rule | 密码: Abcd1234               | match=True
+password rule | password: Abcd1234         | match=True
+password rule | my password is Abcd1234    | match=False
+student_id rule | 我的学号是 98765432 | match=True

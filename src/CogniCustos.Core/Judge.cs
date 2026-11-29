@@ -60,7 +60,7 @@ public sealed class KeywordJudge : IJudge
             if (words.Any(haystack.Contains)) return category;
         }
 
-        return "其他";
+        return PromptLanguage.L("其他", "other");
     }
 
     /// <summary>Latin words as words, CJK characters as single tokens (same as the KB).</summary>
@@ -145,14 +145,14 @@ public sealed class ModelJudge : IJudge
             }
 
             merged.Add(deterministic.FirstOrDefault(v => v.ArtifactId == artifact.Id)
-                       ?? new JudgeVerdict(artifact.Id, artifact.Title, false, "其他", 0));
+                       ?? new JudgeVerdict(artifact.Id, artifact.Title, false, PromptLanguage.L("其他", "other"), 0));
         }
 
         return merged;
     }
 
     private static string DeterministicCategory(IReadOnlyList<JudgeVerdict> deterministic, string id) =>
-        deterministic.FirstOrDefault(v => v.ArtifactId == id)?.Category ?? "其他";
+        deterministic.FirstOrDefault(v => v.ArtifactId == id)?.Category ?? PromptLanguage.L("其他", "other");
 
     private IModelProvider? Provider()
     {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using CogniCustos.Adapters;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
@@ -65,6 +66,71 @@ internal static class Program
             return r.Ok && tasks.Count == 1;
         });
 
+        await Check("gate: a pending proposal can be revised; a refused revision changes nothing", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "reviserun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var p = runtime.Gate.ProposeSet("old", "summary", new[]
+                {
+                    new Change("schedule.add", """{"date":"2027-03-02","start":"09:00","end":"10:00","title":"Old"}"""),
+                });
+                var bad = runtime.Gate.Revise(p.Id, new[] { new Change("schedule.add", """{"date":"2027-03-09","title":"No times"}""") });
+                var untouched = runtime.Gate.Get(p.Id)!;
+                var badRefused = !bad.Ok && untouched.Changes.Single().Payload.Contains("Old") && untouched.Title == "old";
+                // renders, but does not apply: only the dry run catches it
+                var dryRefused = !runtime.Gate.Revise(p.Id, new[] { new Change("tasks.add", """{"title":"x","level":"weekly"}""") }).Ok
+                                 && runtime.Gate.Get(p.Id)!.Changes.Single().Target == "schedule.add";
+                var file = runtime.Gate.Revise(p.Id, new[] { new Change("kb.index", """{"source":"x","text":"y"}""") });
+                var fileRefused = !file.Ok && file.Content.Contains("cannot be edited"); // a plain reason, not a crash
+
+                var good = runtime.Gate.Revise(p.Id, new[]
+                {
+                    new Change("schedule.add", """{"date":"2027-03-09","start":"14:00","end":"15:00","title":"New"}"""),
+                }, "new title", "edited");
+                var revised = runtime.Gate.Get(p.Id)!;
+                var stillPending = good.Ok && revised.Status == ProposalStatus.Pending && revised.Title == "new title"
+                                   && revised.Summary == "summary" + (char)10 + "edited";
+                var notWritten = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-31")).Count == 0;
+                var approved = runtime.Gate.Approve(p.Id).Ok;
+                var block = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-31")).SingleOrDefault();
+                var decided = !runtime.Gate.Revise(p.Id, revised.Changes).Ok;
+                var ok = badRefused && dryRefused && fileRefused && stillPending && notWritten && approved && decided
+                         && block is { Date: "2027-03-09", Title: "New" };
+                if (!ok) Console.WriteLine($"      bad={badRefused} dry={dryRefused} file={fileRefused} pending={stillPending} unwritten={notWritten} approved={approved} decided={decided}");
+                return ok;
+            }
+            finally
+            {
+                try { Directory.Delete(own, recursive: true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("chat: an answer that only staged something says it is not written yet", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "stagerun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.AddModel(new ScriptedChatProvider(
+                    """{"action":"tool","tool":"task.add","args":{"title":"Read chapter 3","due":"2027-03-02"}}""",
+                    """{"action":"answer","text":"Done, it is in your tasks."}""",
+                    """{"action":"answer","text":"hello"}"""));
+                var reply = await runtime.ChatReplyAsync("add a task to read chapter 3");
+                var staged = runtime.Gate.Pending().Count == 1;
+                var said = reply.Notes.Any(n => n.Contains("1"));
+                var title = runtime.Gate.Pending().FirstOrDefault()?.Title ?? "";
+                var quiet = (await runtime.ChatReplyAsync("hello")).Notes.Count == 0;
+                if (!(staged && said && quiet)) Console.WriteLine($"      staged={staged} said={said} quiet={quiet} notes={string.Join("|", reply.Notes)}");
+                return staged && said && quiet && !title.StartsWith('[') && title.Contains("Read chapter 3");
+            }
+            finally
+            {
+                try { Directory.Delete(own, recursive: true); } catch { /* left for the next clean */ }
+            }
+        });
+
         await Check("gate: approving an unknown id fails cleanly", () =>
         {
             var r = rt.Gate.Approve("does-not-exist");
@@ -76,6 +142,145 @@ internal static class Program
             await rt.Knowledge.IndexAsync("calendar.md", "CAT304 终稿提交时间是 2026 年 12 月 27 日，草稿 23 日。");
             var hits = await rt.Knowledge.SearchAsync("终稿什么时候交");
             return hits.Count > 0 && hits[0].Source == "calendar.md";
+        });
+
+        // ---------- knowledge base (proposal UC04 / UC05) ----------
+
+        await Check("knowledge: an imported material is found with its page, and deleting it removes it", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var material = new MaterialImport("SAD lecture 3.pdf", "material", "C:/notes/sad3.pdf",
+                [
+                    "用例图描述参与者和系统之间的交互。参与者是系统外部的角色。",
+                    "",
+                    "Functional requirements say what the system must do. Non-functional requirements describe qualities such as performance.",
+                ]);
+                var preview = runtime.Knowledge.Preview(material);
+                var stored = runtime.Knowledge.Import(material);
+                var chinese = await runtime.Knowledge.SearchAsync("什么是用例图？");
+                var english = await runtime.Knowledge.SearchAsync("what are non-functional requirements");
+                var unrelated = await runtime.Knowledge.SearchAsync("今天天气怎么样");
+                var unrelatedEnglish = await runtime.Knowledge.SearchAsync("how do I cook rice");
+                var again = runtime.Knowledge.Preview(material);
+                var listed = runtime.Knowledge.Documents();
+                var deleted = runtime.Knowledge.Delete(stored.Id);
+                var after = await runtime.Knowledge.SearchAsync("用例图");
+
+                var ok = preview is { Pages: 3, Replaces: false } && preview.EmptyPages.SequenceEqual([2])
+                         && stored.Passages == preview.Passages && again.Replaces
+                         && chinese.Count > 0 && chinese[0] is { Source: "SAD lecture 3.pdf", Page: 1 }
+                         && english.Count > 0 && english[0].Page == 3
+                         && unrelated.Count == 0 && unrelatedEnglish.Count == 0
+                         && listed.Count == 1 && listed[0].Pages == 3 && listed[0].EmptyPages.SequenceEqual([2])
+                         && deleted && after.Count == 0 && runtime.Knowledge.Documents().Count == 0;
+                if (!ok)
+                    Console.WriteLine($"      preview={preview} chinese={string.Join("|", chinese.Select(h => h.Page + ":" + h.Score))} english={english.Count} unrelated={unrelated.Count}/{unrelatedEnglish.Count} after={after.Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: a question is answered from the materials, and the program names the source", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbchat-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"参与者是系统外部的角色 [1]。"}""");
+                runtime.AddModel(model);
+                var empty = await runtime.ChatReplyAsync("什么是参与者？");
+                runtime.Knowledge.Import(new MaterialImport("SAD lecture 3.pdf", "material", null,
+                    ["课程介绍。", "用例图描述参与者和系统之间的交互。参与者是系统外部的角色。"]));
+                var asked = await runtime.ChatReplyAsync("什么是参与者？");
+                var prompt = model.Users[^1];
+                var unrelated = await runtime.ChatReplyAsync("天气怎么样？");
+                var action = await runtime.ChatReplyAsync("帮我加一个任务：复习参与者");
+                var actionPrompt = model.Users[^1];
+
+                var ok = empty.Notes.Count == 0
+                         && prompt.Contains("[1] SAD lecture 3.pdf 第 2 页") && prompt.Contains("系统外部的角色")
+                         && asked.Notes.Any(n => n.Contains("SAD lecture 3.pdf") && n.Contains('2'))
+                         && unrelated.Notes.Any(n => n.Contains("没有找到")) && !model.Users[^2].Contains("SAD lecture")
+                         && action.Notes.Count == 0 && !actionPrompt.Contains("SAD lecture");
+                if (!ok)
+                    Console.WriteLine($"      empty={empty.Notes.Count} asked={string.Join("|", asked.Notes)} unrelated={string.Join("|", unrelated.Notes)} action={action.Notes.Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: the old knowledge.json moves into the database once and is kept aside", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbmig-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var state = Path.Combine(own, "state");
+                Directory.CreateDirectory(state);
+                var old = Path.Combine(state, "knowledge.json");
+                await File.WriteAllTextAsync(old, """[{"Source":"timetable.md","Text":"考试周是 2027-04-06 到 2027-04-10。","Visibility":"K"},{"Source":"draft","Text":"秘密草稿内容","Visibility":"R1"}]""");
+                var runtime = CogniCustosRuntime.Create(own);
+                var found = await runtime.Knowledge.SearchAsync("考试周");
+                var hidden = await runtime.Knowledge.SearchAsync("秘密草稿");
+                var reopened = CogniCustosRuntime.Create(own);
+                var ok = found.Count == 1 && found[0].Source == "timetable.md" && hidden.Count == 0
+                         && !File.Exists(old) && File.Exists(old + ".migrated") && reopened.Knowledge.Documents().Count == 2;
+                if (!ok) Console.WriteLine($"      found={found.Count} hidden={hidden.Count} docs={reopened.Knowledge.Documents().Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: Chinese words stay whole; one shared word is not a match", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbterm-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.Knowledge.Import(new MaterialImport("notes.txt", "material", null,
+                    ["参与者发出请求。系统的行为由用例描述，用例图和类图都是常见的图。例如学生是一个参与者。"]));
+                var whole = SearchTerms.ForQuery("参与者的请求和行为是什么");
+                var split = SearchTerms.ForQuery("用例图和类图有什么区别");
+                var actor = await runtime.Knowledge.SearchAsync("什么是参与者");
+                var both = await runtime.Knowledge.SearchAsync("用例图和类图有什么区别");
+                var oneWord = await runtime.Knowledge.SearchAsync("学生宿舍费用什么时候缴纳");
+                var ok = whole.Contains("参与") && whole.Contains("与者") && whole.Contains("请求") && whole.Contains("行为")
+                         && split.Contains("例图") && split.Contains("类图") && !split.Contains("和类")
+                         && actor.Count == 1 && both.Count == 1 && oneWord.Count == 0;
+                if (!ok) Console.WriteLine($"      whole={string.Join(" ", whole)} split={string.Join(" ", split)} actor={actor.Count} both={both.Count} one={oneWord.Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: passages end at sentences and stay within the limit", () =>
+        {
+            var sentences = string.Concat(Enumerable.Repeat("这是一句话，用来测试分段。", 120));
+            var unbroken = new string('x', 2500);
+            var cut = Passages.Split(sentences);
+            var hard = Passages.Split(unbroken);
+            return Task.FromResult(cut.Count > 1 && cut.All(c => c.Length <= Passages.Max && c.EndsWith('。'))
+                                   && string.Concat(cut) == sentences
+                                   && hard.All(c => c.Length <= Passages.Max) && string.Concat(hard) == unbroken
+                                   && Passages.Split("   ").Count == 0);
         });
 
         await Check("protocol: parses a tool call", () =>
@@ -96,8 +301,263 @@ internal static class Program
             return Task.FromResult(c is { Kind: AgentProtocol.Kind.ToolCall } && c.ToolName == "task.add" && c.Args["title"] == "x");
         });
 
+        // measured 11-29 through the demo window with qwen2.5:3b: quotes inside "text" are not escaped,
+        // so the object does not parse, and the panel showed the raw object with literal "\n"
+        const string brokenAnswer = """{"action":"answer","text":"好的，按顺序执行：\n1. task.add: {"title":"制定复习计划","level":"mid","due":"2026-12-01"}\n2. task.add: {"title":"回顾课程大纲","level":"mid","due":"2026-11-30"}"}""";
+
+        await Check("protocol: an answer object with unescaped quotes is still read as the answer", () =>
+        {
+            var c = AgentProtocol.Parse(brokenAnswer, PlannerKnown, PlannerParams);
+            var lines = c?.Text.Split('\n') ?? [];
+            Console.WriteLine($"      kind {c?.Kind.ToString() ?? "-"}; {lines.Length} lines");
+            return Task.FromResult(c is { Kind: AgentProtocol.Kind.Answer } && lines.Length == 3
+                                   && lines[0] == "好的，按顺序执行："
+                                   && lines[1] == "1. task.add: {\"title\":\"制定复习计划\",\"level\":\"mid\",\"due\":\"2026-12-01\"}"
+                                   && !c.Text.Contains("\"action\""));
+        });
+
+        await Check("protocol: a cut-off answer object keeps the text that arrived", () =>
+        {
+            var c = AgentProtocol.Parse("""{"action":"answer","text":"第一步：看例题。\n第二步：做""", PlannerKnown, PlannerParams);
+            return Task.FromResult(c is { Kind: AgentProtocol.Kind.Answer } && c.Text == "第一步：看例题。\n第二步：做");
+        });
+
+        await Check("protocol: a broken tool call is not recovered, so nothing runs from it", () =>
+            Task.FromResult(AgentProtocol.Parse("""{"action":"tool","tool":"task.add","args":{"title":"复习 "SDLC""}}""", PlannerKnown, PlannerParams) is null));
+
         await Check("protocol: refuses non-JSON", () =>
             Task.FromResult(AgentProtocol.Parse("就是随便说一句话") is null));
+
+        // F2: what qwen2.5:3b actually wrote instead of the JSON object (live run of 2026-11-28)
+        IReadOnlyList<ToolParameter>? PlannerParams(string n) => n switch
+        {
+            "task.add" => [new("title", "string", "", true), new("due", "string", ""), new("level", "string", "")],
+            "plan.add" => [new("title", "string", "", true), new("level", "string", "", true), new("due", "string", ""), new("parentId", "string", "")],
+            "schedule.add" => [new("date", "string", "", true), new("start", "string", "", true), new("end", "string", "", true),
+                new("title", "string", "", true), new("place", "string", "")],
+            "time.now" => [],
+            _ => null,
+        };
+        bool PlannerKnown(string n) => PlannerParams(n) is not null;
+
+        await Check("protocol: a call written out the way small models copy it is read as a tool call", () =>
+        {
+            var a = AgentProtocol.Parse("[tool] task.add(\"复习 SDLC\",\"short\")", PlannerKnown, PlannerParams);
+            var b = AgentProtocol.Parse("[tool] plan.add({\"title\":\"这学期完成终稿\",\"level\":\"long\",\"due\":\"2026-12-27\"})", PlannerKnown, PlannerParams);
+            var c = AgentProtocol.Parse("task.add() {\"title\":\"x\",\"level\":\"long\"}", PlannerKnown, PlannerParams);
+            var d = AgentProtocol.Parse("plan.add(title=写终稿, level=long, due=2026-12-27)", PlannerKnown, PlannerParams);
+            var e = AgentProtocol.Parse("schedule.add(\"2026-12-27\", \"09:00\", \"11:00\", \"写草稿\")", PlannerKnown, PlannerParams);
+            var f = AgentProtocol.Parse("task.add(\"复习 SDLC\",\"mid\",\"2026-12-27\")", PlannerKnown, PlannerParams);
+            var g = AgentProtocol.Parse("```\ntime.now()\n```", PlannerKnown, PlannerParams);
+            return Task.FromResult(
+                a is { Kind: AgentProtocol.Kind.ToolCall, ToolName: "task.add" } && a.Args["title"] == "复习 SDLC" && a.Args["level"] == "short"
+                && b?.ToolName == "plan.add" && b.Args["title"] == "这学期完成终稿" && b.Args["level"] == "long" && b.Args["due"] == "2026-12-27"
+                && c?.ToolName == "task.add" && c.Args["title"] == "x" && c.Args["level"] == "long"
+                && d?.ToolName == "plan.add" && d.Args["title"] == "写终稿" && d.Args["level"] == "long" && d.Args["due"] == "2026-12-27"
+                && e?.ToolName == "schedule.add" && e.Args["date"] == "2026-12-27" && e.Args["start"] == "09:00" && e.Args["end"] == "11:00" && e.Args["title"] == "写草稿"
+                && f?.Args["title"] == "复习 SDLC" && f.Args["level"] == "mid" && f.Args["due"] == "2026-12-27"
+                && g is { ToolName: "time.now" } && g.Args.Count == 0);
+        });
+
+        await Check("protocol: prose, an unknown tool, an undeclared name or a value with no place stays text", () =>
+            Task.FromResult(
+                AgentProtocol.Parse("我会调用 task.add(\"x\") 来添加", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("unknown.tool(\"x\")", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("task.add(owner=me)", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("task.add(\"a\", \"b\")", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("task.add(\"unclosed)", PlannerKnown, PlannerParams) is null
+                && AgentProtocol.Parse("schedule.add()", PlannerKnown, PlannerParams) is null));
+
+        await Check("chat: the tools already called are shown back as the protocol's JSON, not as a call", async () =>
+        {
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "transcript-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            var scripted = new ScriptedChatProvider("""{"action":"tool","tool":"time.now","args":{}}""", """{"action":"answer","text":"done"}""");
+            chatRuntime.AddModel(scripted);
+            var answer = await chatRuntime.ChatAsync("几点了？");
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            var second = scripted.Users.Count > 1 ? scripted.Users[1] : string.Empty;
+            Console.WriteLine($"      model calls {scripted.Users.Count}; second prompt shows the call as JSON: {second.Contains("{\"action\":\"tool\",\"tool\":\"time.now\"")}");
+            return answer.Contains("done") && second.Contains("{\"action\":\"tool\",\"tool\":\"time.now\"") && !second.Contains("[tool]");
+        });
+
+        await Check("prompts: the chat prompt says which day today is", () =>
+        {
+            var text = PromptCatalog.Render(PromptKeys.ChatSystem,
+                new Dictionary<string, string> { ["tools"] = "(tools)", ["today"] = CogniCustosRuntime.TodayForPrompt(new DateTime(2026, 11, 28)) });
+            return Task.FromResult(text.Contains("2026-11-28（周六）") && text.Contains("不要照抄"));
+        });
+
+        await Check("dates: the student's words become dates in code (today Saturday 2026-11-28)", () =>
+        {
+            var today = new DateTime(2026, 11, 28);
+            string D(string words) => RelativeDates.TryResolve(words, today, out var d) ? d.ToString("yyyy-MM-dd") : "-";
+            var cases = new (string Words, string Date)[]
+            {
+                ("周五前", "2026-12-04"), ("周五", "2026-12-04"), ("星期五之前", "2026-12-04"), ("下周三", "2026-12-02"),
+                ("下个礼拜一", "2026-11-30"), ("本周五", "2026-11-27"), ("这周日", "2026-11-29"), ("上周三", "2026-11-18"),
+                ("明天", "2026-11-29"), ("大后天", "2026-12-01"), ("昨天", "2026-11-27"),
+                ("12月27日", "2026-12-27"), ("12 月 27 日", "2026-12-27"), ("11/27", "2026-11-27"), ("1月5日", "2027-01-05"),
+                ("next Friday", "2026-12-04"), ("Friday", "2026-12-04"), ("this Friday", "2026-12-04"), ("last Friday", "2026-11-20"),
+                ("by tomorrow", "2026-11-29"), ("2026-12-27", "2026-12-27"),
+                ("每周三", "-"), ("周三次", "-"), ("Fridays", "-"), ("复习 SDLC", "-"), ("", "-"),
+            };
+            var wrong = cases.Where(c => D(c.Words) != c.Date).Select(c => $"{c.Words}→{D(c.Words)} (want {c.Date})").ToList();
+            var found = RelativeDates.FindAll("我每周三次复习，下周三前交报告", today);
+            var recurring = RelativeDates.FindAll("每周三交作业，一周五天都有课", today); // counts, not dates
+            var hint = RelativeDates.Hint("帮我加一个任务：周五前复习 SDLC。", today);
+            if (wrong.Count > 0) Console.WriteLine("      wrong: " + string.Join("; ", wrong));
+            Console.WriteLine($"      hint: {hint}; in a sentence with a count: {string.Join(", ", found.Select(f => $"{f.Text}={f.Date:MM-dd}"))}; recurring: {recurring.Count}");
+            return Task.FromResult(wrong.Count == 0
+                                   && found.Count == 1 && found[0].Date == new DateTime(2026, 12, 2)
+                                   && recurring.Count == 0
+                                   && hint.Contains("周五 → 2026-12-04（周五）")
+                                   && RelativeDates.Hint("把复习排进计划", today).Length == 0
+                                   && RelativeDates.Hint("截止 2026-12-27", today).Length == 0
+                                   && RelativeDates.Normalize("周五前", today) == "2026-12-04"
+                                   && RelativeDates.Normalize("2026-12-27", today) == "2026-12-27"
+                                   && RelativeDates.Normalize("下学期", today) == "下学期"
+                                   && RelativeDates.Normalize(null, today) is null);
+        });
+
+        await Check("times: the student's words become HH:mm in code, and only when the half of the day is clear", () =>
+        {
+            string T(string words) => SpokenTimes.Normalize(words) is { } v && v != words ? v : "-";
+            var cases = new (string Words, string Clock)[]
+            {
+                ("下午两点", "14:00"), ("下午两点半", "14:30"), ("上午九点", "09:00"), ("上午9点15分", "09:15"),
+                ("晚上八点", "20:00"), ("傍晚六点一刻", "18:15"), ("中午十二点", "12:00"), ("中午一点", "13:00"),
+                ("14点", "14:00"), ("下午3点05", "15:05"),
+                ("2pm", "14:00"), ("2:30 pm", "14:30"), ("9am", "09:00"), ("12pm", "12:00"), ("12am", "00:00"),
+                ("两点", "-"), ("三点建议", "-"), ("晚上十二点", "-"), ("13pm", "-"), ("14:00", "-"), ("复习 2 章", "-"),
+            };
+            var wrong = cases.Where(c => T(c.Words) != c.Clock).Select(c => $"{c.Words}→{T(c.Words)} (want {c.Clock})").ToList();
+            var spans = SpokenTimes.FindAll("下午两点到四点复习，上午十一点到一点开会，2-4pm 讨论，14点至16点自习，两点到四点午睡")
+                .Select(f => $"{f.Start}–{f.End}").ToArray();
+            var hint = SpokenTimes.Hint("再安排下周三下午两点到四点复习组织行为学。");
+            if (wrong.Count > 0) Console.WriteLine("      wrong: " + string.Join("; ", wrong));
+            Console.WriteLine($"      spans: {string.Join(", ", spans)}; hint: {hint}");
+            return Task.FromResult(wrong.Count == 0
+                                   && spans.SequenceEqual(["14:00–16:00", "11:00–13:00", "14:00–16:00", "14:00–16:00"])
+                                   && hint == "（时间换算：下午两点到四点 → 14:00–16:00）"
+                                   && SpokenTimes.Hint("两点到四点午睡").Length == 0);
+        });
+
+        await Check("dates: the planner tools turn the student's words into the date", async () =>
+        {
+            var today = DateTime.Today;
+            var todayIso = ((int)today.DayOfWeek + 6) % 7 + 1;
+            var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7).ToString("yyyy-MM-dd");
+            var tomorrow = today.AddDays(1).ToString("yyyy-MM-dd");
+            var nextWednesday = today.AddDays(1 - todayIso + 7 + 2).ToString("yyyy-MM-dd");
+            var task = await rt.Tools.InvokeAsync("task.add", new Dictionary<string, string> { ["title"] = "date words task", ["due"] = "周五前" });
+            var plan = await rt.Tools.InvokeAsync("plan.add", new Dictionary<string, string> { ["title"] = "date words plan", ["level"] = "mid", ["due"] = "明天" });
+            var block = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "下周三", ["start"] = "下午两点", ["end"] = "下午四点", ["title"] = "date words block" });
+            var staged = rt.Gate.Pending().Where(p => p.Title.Contains("date words")).ToList();
+            string PayloadOf(string title) => staged.FirstOrDefault(p => p.Title.Contains(title))?.Payload ?? "";
+            Console.WriteLine($"      task {PayloadOf("date words task")}; plan {PayloadOf("date words plan")}; block {PayloadOf("date words block")}");
+            var ok = task.Ok && plan.Ok && block.Ok && staged.Count == 3
+                     && PayloadOf("date words task").Contains($"\"due\":\"{friday}\"")
+                     && PayloadOf("date words plan").Contains($"\"due\":\"{tomorrow}\"")
+                     && PayloadOf("date words block").Contains($"\"date\":\"{nextWednesday}\"")
+                     && PayloadOf("date words block").Contains("\"start\":\"14:00\",\"end\":\"16:00\"");
+            foreach (var p in staged) rt.Gate.Reject(p.Id);
+            return ok;
+        });
+
+        await Check("tools: a proposal identical to one already waiting is not staged again", async () =>
+        {
+            var first = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "2026-12-30", ["start"] = "09:00", ["end"] = "11:00", ["title"] = "same block" });
+            var again = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "2026-12-30", ["start"] = "上午九点", ["end"] = "上午十一点", ["title"] = "same block", ["place"] = "" });
+            var other = await rt.Tools.InvokeAsync("schedule.add", new Dictionary<string, string>
+                { ["date"] = "2026-12-30", ["start"] = "14:00", ["end"] = "16:00", ["title"] = "same block" });
+            var staged = rt.Gate.Pending().Where(p => p.Title.Contains("same block")).ToList();
+            Console.WriteLine($"      staged {staged.Count}; second call: {again.Content}");
+            var ok = first.Ok && again.Ok && other.Ok && staged.Count == 2
+                     && staged.Any(p => again.Content.Contains(p.Id) && p.Payload.Contains("\"start\":\"09:00\""));
+            foreach (var p in staged) rt.Gate.Reject(p.Id);
+            return ok;
+        });
+
+        await Check("chat: the student's date and time words reach the model already worked out", async () =>
+        {
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "dates-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            var scripted = new ScriptedChatProvider("""{"action":"answer","text":"ok"}""");
+            chatRuntime.AddModel(scripted);
+            await chatRuntime.ChatAsync("帮我加一个任务：周五前复习 SDLC。");
+            await chatRuntime.ChatAsync("再安排下周三下午两点到四点复习组织行为学。");
+            await chatRuntime.ChatAsync("把复习排进计划");
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            var today = DateTime.Today;
+            var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7).ToString("yyyy-MM-dd");
+            var first = scripted.Users.ElementAtOrDefault(0) ?? string.Empty;
+            var second = scripted.Users.ElementAtOrDefault(1) ?? string.Empty;
+            var third = scripted.Users.ElementAtOrDefault(2) ?? string.Empty;
+            return first.Contains("日期换算") && first.Contains(friday) && !first.Contains("时间换算")
+                   && second.Contains("日期换算") && second.Contains("时间换算：下午两点到四点 → 14:00–16:00")
+                   && third == "把复习排进计划";
+        });
+
+        await Check("protocol: a reply that repeats a key is read with its last value, not thrown on", async () =>
+        {
+            var parsed = AgentProtocol.Parse(
+                """{"action":"tool","tool":"schedule.add","args":{"date":"2026-12-27","title":"草稿","start":"09:00","end":"11:00","title":"写草稿"}}""",
+                PlannerKnown, PlannerParams);
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "dupkey-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            var scripted = new ScriptedChatProvider("""{"action":"tool","tool":"task.add","args":{"title":"a","title":"review SDLC"}}""",
+                """{"action":"answer","text":"done"}""");
+            chatRuntime.AddModel(scripted);
+            string answer;
+            try { answer = await chatRuntime.ChatAsync("加个任务"); }
+            catch (Exception ex) { answer = "threw " + ex.GetType().Name; }
+            var staged = chatRuntime.Gate.Pending().Select(p => p.Payload).ToList();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            Console.WriteLine($"      title read: {parsed?.Args.GetValueOrDefault("title")}; chat: {answer}; staged {staged.Count}");
+            return parsed is { Kind: AgentProtocol.Kind.ToolCall } && parsed.Args["title"] == "写草稿"
+                   && answer.Contains("done") && staged.Count == 1 && staged[0].Contains("review SDLC");
+        });
+
+        await Check("chat: the same call made again in one turn is not run again", async () =>
+        {
+            var chatRoot = Path.Combine(AppContext.BaseDirectory, "repeat-" + Guid.NewGuid().ToString("N")[..6]);
+            var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            const string call = """{"action":"tool","tool":"plan.add","args":{"title":"写终稿","level":"long"}}""";
+            const string reordered = """{"action":"tool","tool":"plan.add","args":{"level":"long","title":"写终稿"}}""";
+            var scripted = new ScriptedChatProvider(call, reordered, """{"action":"answer","text":"done"}""");
+            chatRuntime.AddModel(scripted);
+            var answer = await chatRuntime.ChatAsync("把写终稿放进长期计划");
+            var staged = chatRuntime.Gate.Pending().Count;
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(chatRoot, true); } catch { }
+            var third = scripted.Users.ElementAtOrDefault(2) ?? string.Empty;
+            Console.WriteLine($"      staged {staged}; the model was told: {third.Contains("没有再执行")}");
+            return staged == 1 && third.Contains("没有再执行") && answer.Contains("done");
+        });
+
+        await Check("renderer: a date on the card carries its weekday", () =>
+        {
+            var task = ChangeRenderer.Describe(new Change(BuiltinTools.TargetTasksAdd, """{"title":"复习 SDLC","due":"2026-12-04","level":"short"}"""));
+            var block = ChangeRenderer.Describe(new Change(PlannerTools.TargetScheduleAdd, """{"date":"2026-12-02","start":"09:00","end":"11:00","title":"复习"}"""));
+            var words = ChangeRenderer.Describe(new Change(BuiltinTools.TargetTasksAdd, """{"title":"x","due":"下学期"}"""));
+            Console.WriteLine($"      {task.Line} | {block.Line} | {words.Line}");
+            return Task.FromResult(task.Ok && task.Line.Contains("截止 2026-12-04（周五）")
+                                   && block.Ok && block.Line.Contains("12/02（周三）")
+                                   && words.Ok && words.Line.Contains("截止 下学期"));
+        });
+
+        await Check("tools: the prompt's tool list is not written as calls", () =>
+        {
+            var list = rt.Tools.DescribeForPrompt();
+            return Task.FromResult(list.Contains("task.add") && !list.Contains("task.add(") && !list.Contains("[Write]"));
+        });
 
         await Check("runtime: /add goes through the gate, not around it", async () =>
         {
@@ -181,6 +641,38 @@ internal static class Program
         await Check("fs.read: is read-only (no write tool exists)", () =>
             Task.FromResult(rt.Tools.All.All(t => !t.Describe().Name.StartsWith("fs.w"))));
 
+        await Check("fs.read: a folder whose name only starts like the root's is outside it", () =>
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "app");
+            return Task.FromResult(ObjectiveTools.IsInside(Path.Combine(folder, "README.md"), folder)
+                                   && ObjectiveTools.IsInside(folder, folder)
+                                   && !ObjectiveTools.IsInside(folder + "-old" + Path.DirectorySeparatorChar + "notes.txt", folder)
+                                   && !ObjectiveTools.IsInside(Path.Combine(folder, "..", "app-old", "x.txt"), folder));
+        });
+
+        await Check("fs.read: the data folder (keys, mail passwords) is out of reach", async () =>
+        {
+            // a made-up secret where the real ones live: <data folder>/state
+            var stateDir = Path.Combine(root, "state");
+            Directory.CreateDirectory(stateDir);
+            var secret = Path.Combine(stateDir, "secrets-check.json");
+            File.WriteAllText(secret, "{\"app_password\":\"made-up-password-for-the-check\"}");
+            var appRoot = new DirectoryInfo(AppContext.BaseDirectory);
+            while (appRoot is not null && !(File.Exists(Path.Combine(appRoot.FullName, "README.md"))
+                                            && Directory.Exists(Path.Combine(appRoot.FullName, "src"))))
+                appRoot = appRoot.Parent;
+            var relative = appRoot is null ? secret : Path.GetRelativePath(appRoot.FullName, secret);
+            var byPath = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = secret });
+            var byRelative = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = relative });
+            // spellings Windows would still open: a trailing dot on the folder name, other letter case
+            var byDot = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = Path.Combine(root + ".", "state", "secrets-check.json") });
+            var byCase = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = secret.ToUpperInvariant() });
+            var readme = await rt.Tools.InvokeAsync("fs.read", new Dictionary<string, string> { ["path"] = "README.md" });
+            File.Delete(secret);
+            Console.WriteLine($"      absolute: {(byPath.Ok ? "READ" : "refused")}; relative ({relative}): {(byRelative.Ok ? "READ" : "refused")}; trailing dot: {(byDot.Ok ? "READ" : "refused")}; upper case: {(byCase.Ok ? "READ" : "refused")}; README.md: {(readme.Ok ? "read" : "refused")}");
+            return !byPath.Ok && !byRelative.Ok && !byDot.Ok && !byCase.Ok && !byPath.Content.Contains("made-up-password") && readme.Ok;
+        });
+
         await Check("doc.search: answers from the app's own README", () =>
         {
             var t = rt.Tools.Find("doc.search")!;
@@ -205,24 +697,26 @@ internal static class Program
             return r.Ok && r.Content == "STUB_REPLY" && audit.Any(a => a.Decision == "sent");
         });
 
-        await Check("gate-outbound: flagged text is refused and audited as 'refused'", async () =>
+        await Check("gate-outbound: flagged text with nobody to ask is refused and audited", async () =>
         {
             var t = rt.Tools.Find("cloud.ask")!;
-            var r = await t.InvokeAsync(new Dictionary<string, string> { ["text"] = "我的学号是 23300348，帮我填表" });
+            var r = await t.InvokeAsync(new Dictionary<string, string> { ["text"] = "我的学号是 98765432，帮我填表" });
             var audit = rt.Audit.Recent(5);
-            return !r.Ok && r.Content.Contains("拦截") && audit.Any(a => a.Decision == "refused");
+            return !r.Ok && r.Content.Contains("脱敏预览") && audit.Any(a => a.Decision == "refused-no-consent");
         });
 
-        await Check("gate-outbound: the human can explicitly override, and it is audited", async () =>
+        await Check("gate-outbound: the model's allowFlagged no longer releases flagged text", async () =>
         {
             var t = rt.Tools.Find("cloud.ask")!;
+            var before = rt.Audit.Recent(50).Count(a => a.Decision.StartsWith("sent", StringComparison.Ordinal));
             var r = await t.InvokeAsync(new Dictionary<string, string>
             {
-                ["text"] = "我的学号是 23300348，帮我填表",
-                ["allowFlagged"] = "true"
+                ["text"] = "我的学号是 98765432，帮我填表",
+                ["allowFlagged"] = "true",
             });
-            var audit = rt.Audit.Recent(5);
-            return r.Ok && audit.Any(a => a.Decision == "sent-overridden");
+            var after = rt.Audit.Recent(50).Count(a => a.Decision.StartsWith("sent", StringComparison.Ordinal));
+            var described = t.Describe().Parameters.All(p => p.Name != "allowFlagged");
+            return !r.Ok && after == before && described;
         });
 
         await Check("audit.recent: lists the attempts newest-first", () =>
@@ -316,13 +810,16 @@ internal static class Program
             return Task.FromResult(items.Count == 1 && items[0].Level == "short");
         });
 
-        if (Environment.GetEnvironmentVariable("COGNICUSTOS_LIVE_MODEL") == "1")
+        // COGNICUSTOS_LIVE_MODEL=1 runs the live checks with qwen2.5:7b; a model name runs them with that model
+        var liveModel = Environment.GetEnvironmentVariable("COGNICUSTOS_LIVE_MODEL");
+        if (liveModel == "1") liveModel = "qwen2.5:7b";
+        if (!string.IsNullOrWhiteSpace(liveModel))
         {
             Console.WriteLine();
-            Console.WriteLine("== live model round-trip (Ollama) ==");
+            Console.WriteLine($"== live model round-trip (Ollama, {liveModel}) ==");
             var liveRoot = Path.Combine(AppContext.BaseDirectory, "selftest-live-" + Guid.NewGuid().ToString("N")[..8]);
             var live = CogniCustosRuntime.Create(liveRoot);
-            var ollama = new OllamaModelProvider("http://127.0.0.1:11434", "qwen2.5:7b");
+            var ollama = new OllamaModelProvider("http://127.0.0.1:11434", liveModel);
             live.AddModel(ollama);
             Console.WriteLine($"  provider available: {ollama.IsAvailable}");
 
@@ -343,12 +840,22 @@ internal static class Program
                 return r.Ok && tasks.Count == 1;
             });
 
+            await Check("live: '周五前' becomes the coming Friday, not a date copied from the prompt", async () =>
+            {
+                var task = (await live.Tasks.ListAsync()).FirstOrDefault();
+                var today = DateTime.Today;
+                var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7);
+                Console.WriteLine($"  task: '{task?.Title}' due '{task?.Due}' level '{task?.Level}' (the coming Friday is {friday:yyyy-MM-dd})");
+                return task?.Due is { } due && due.StartsWith(friday.ToString("yyyy-MM-dd"));
+            });
+
             await Check("live: a planning request yields a long-horizon item AND a calendar block", async () =>
             {
                 var reply = await live.ChatAsync("把「这学期完成终稿」放进长期计划，再安排 12 月 27 日上午九点到十一点写草稿。");
                 Console.WriteLine("  reply: " + reply.Replace("\n", " ")[..Math.Min(200, reply.Length)]);
                 var pending = live.Gate.Pending();
                 Console.WriteLine("  pending targets: " + string.Join(", ", pending.Select(p => p.Target)));
+                foreach (var p in pending) Console.WriteLine("    card: " + string.Join(" + ", p.Changes.Select(c => ChangeRenderer.Describe(c).Line)));
 
                 foreach (var p in pending.ToList())
                 {
@@ -363,6 +870,39 @@ internal static class Program
                 return items.Any(t => t.Level == "long") && blocks.Count > 0;
             });
 
+            // the request above uses the titles and the date of the prompt's own format examples, so a model
+            // can pass it by copying them; this one is worded differently and needs the date worked out (F2)
+            await Check("live: a planning request worded unlike the prompt's examples yields both parts", async () =>
+            {
+                var today = DateTime.Today;
+                var todayIso = ((int)today.DayOfWeek + 6) % 7 + 1;
+                var nextWednesday = today.AddDays(1 - todayIso + 7 + 2).ToString("yyyy-MM-dd");
+                foreach (var old in live.Gate.Pending().ToList()) live.Gate.Reject(old.Id);
+                var reply = await live.ChatAsync("把「期末前读完第三到五章」放进中期计划，再安排下周三下午两点到四点复习组织行为学。");
+                Console.WriteLine("  reply: " + reply.Replace("\n", " ")[..Math.Min(200, reply.Length)]);
+                var pending = live.Gate.Pending();
+                foreach (var p in pending) Console.WriteLine("    card: " + string.Join(" + ", p.Changes.Select(c => ChangeRenderer.Describe(c).Line)));
+                // each part has to be the part the student asked for: the reading goal as the mid-term item,
+                // the review as the block (a looser first version passed a run that put the reading goal in
+                // the calendar at a made-up time and called the review the mid-term item)
+                static string Field(Proposal p, string name)
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(p.Payload);
+                    return doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? v.GetString() ?? "" : "";
+                }
+
+                var mid = pending.Any(p => p.Target is PlannerTools.TargetPlanAdd or BuiltinTools.TargetTasksAdd
+                                           && Field(p, "level") == "mid" && Field(p, "title").Contains("三到五章"));
+                var block = pending.Any(p => p.Target == PlannerTools.TargetScheduleAdd && Field(p, "date") == nextWednesday
+                                             && Field(p, "start") == "14:00" && Field(p, "end") == "16:00"
+                                             && Field(p, "title").Contains("组织行为学"));
+                Console.WriteLine($"  the reading goal as a mid-term item: {mid}; the review on {nextWednesday} 14:00-16:00: {block}; cards: {pending.Count}");
+                foreach (var p in pending.ToList()) live.Gate.Reject(p.Id);
+                return mid && block;
+            });
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(liveRoot, true); } catch { }
         }
 
@@ -498,6 +1038,26 @@ internal static class Program
                    && after.Count == before + 1
                    && after.Any(t => t.Title == "复习组织行为学" && t.Level == "mid")
                    && blocks.Any(b => b.Title == "组织行为学复习");
+        });
+
+        await Check("schedule: the user can change and delete their own block directly", async () =>
+        {
+            var id = await rt.Schedule.AddAsync("2027-02-03", "09:00", "10:00", "小组讨论", null);
+            var changed = await rt.Schedule.UpdateAsync(id, "2027-02-04", "14:00", "15:30", "小组讨论（改到周四）");
+            var moved = await rt.Schedule.ListRangeAsync("2027-02-04", "2027-02-04");
+            var oldDay = await rt.Schedule.ListRangeAsync("2027-02-03", "2027-02-03");
+            var deleted = await rt.Schedule.DeleteAsync(id);
+            var afterDelete = await rt.Schedule.ListRangeAsync("2027-02-04", "2027-02-04");
+            var missingUpdate = await rt.Schedule.UpdateAsync(id, "2027-02-04", "14:00", "15:30", "x");
+            var missingDelete = await rt.Schedule.DeleteAsync(id);
+
+            return changed
+                   && moved.Any(b => b.Id == id && b.Start == "14:00" && b.End == "15:30" && b.Title == "小组讨论（改到周四）")
+                   && oldDay.All(b => b.Id != id)
+                   && deleted
+                   && afterDelete.All(b => b.Id != id)
+                   && !missingUpdate
+                   && !missingDelete;
         });
 
         await Check("change set: one failing change rolls the whole set back", async () =>
@@ -690,13 +1250,20 @@ internal static class Program
 
         await Check("visibility: what reaches the knowledge base is confirmed and citable", async () =>
         {
-            var indexFile = Path.Combine(root, "state", "knowledge.json");
             await rt.Knowledge.IndexAsync("confirmed.md", "已确认的资料：考试周是 2027-04-06 到 2027-04-10。");
 
-            var raw = await File.ReadAllTextAsync(indexFile);
+            string? stored;
+            using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "state", "cognicustos.db")}"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT visibility FROM kb_documents WHERE name = 'confirmed.md';";
+                stored = cmd.ExecuteScalar() as string;
+            }
+
             var hits = await rt.Knowledge.SearchAsync("考试周");
 
-            return raw.Contains("\"K\"")
+            return stored == "K"
                    && hits.Count > 0
                    && hits[0].Source == "confirmed.md";
         });
@@ -747,6 +1314,48 @@ internal static class Program
             var noBody = !reply.Contains("具体安排见附件");
 
             return mentioned && noBody;
+        });
+
+        await Check("chat: a broken answer object reaches the student as text, and proposes nothing", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "broken-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.AddModel(new LocalStub(brokenAnswer));
+                var before = runtime.Gate.Pending().Count;
+                var reply = await runtime.ChatReplyAsync("期中考试怎么准备");
+                return reply.Answer.Split('\n').Length == 3 && !reply.Answer.StartsWith('{')
+                       && runtime.Gate.Pending().Count == before;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("chat: the answer and its notes come back apart", async () =>
+        {
+            // a runtime of its own: the extra unconfirmed material must not reach the later checks
+            var own = Path.Combine(AppContext.BaseDirectory, "notes-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var artifact = runtime.Raw.Put("calendar", "portal.usm.my",
+                    "期中考试：2027-03-02，第三讲堂，带学生证。", "2027 期中考试（未确认）");
+                var reply = await runtime.ChatReplyAsync("期中考试是什么时候");
+                var combined = await runtime.ChatAsync("期中考试是什么时候");
+                Console.WriteLine($"      notes {reply.Notes.Count}; the notice inside the answer: {reply.Answer.Contains("#" + artifact.Id)}");
+                return reply.Notes.Count == 1 && reply.Notes[0].Contains("#" + artifact.Id)
+                       && !reply.Answer.Contains("#" + artifact.Id)
+                       && combined == reply.Combined && combined.StartsWith(reply.Notes[0], StringComparison.Ordinal);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
         });
 
         await Check("chat: an unrelated question gets no notice", async () =>
@@ -1022,6 +1631,101 @@ internal static class Program
             return dueAfterYesterday && !dueAgain;
         });
 
+        // ---------- plan defects 24, 25 and 27 (11-29) ----------
+        const string noticePage = "<html><head><title>SDLC assignment notice</title></head><body><p>Assignment "
+            + "deadline: 2026-12-10 23:59. Submit the SDLC report on the course page before the deadline.</p></body></html>";
+        WebReader StubReader(string body, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK) =>
+            new(new HttpWebFetcher(new StubWebHandler(body, status: status)), () => ["usm.my"]);
+
+        await Check("fetch: a page's dedupe key is the same in every run (a hash of the text, not GetHashCode)", async () =>
+        {
+            var source = new WebInfoSource(["https://ex.usm.my/notice"], StubReader(noticePage));
+            var item = (await source.FetchAsync(CancellationToken.None)).Single();
+            var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(item.Text)))[..16];
+            Console.WriteLine($"      key {item.Key}");
+            return item.Key == $"web:https://ex.usm.my/notice|{item.Text.Length}|{expected}";
+        });
+
+        await Check("fetch: a page is offered as a notice, a message as mail", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "tagrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var inbox = Path.Combine(own, "inbox-files");
+                Directory.CreateDirectory(inbox);
+                File.WriteAllText(Path.Combine(inbox, "exam.txt"), "考试通知\n2026 年 12 月 12 日考试，请带学生证。");
+                var poller = new InfoPoller(runtime.Raw, runtime.Gate, [], Path.Combine(own, "state", "settings.json"));
+                var result = await poller.RunSourcesAsync(
+                    [new WebInfoSource(["https://ex.usm.my/notice"], StubReader(noticePage)), new InboxInfoSource(inbox)],
+                    DateTime.Today);
+                var pendingNow = runtime.Gate.Pending();
+                var page = pendingNow.Single(x => x.Summary.Contains("ex.usm.my", StringComparison.Ordinal));
+                var mail = pendingNow.Single(x => x.Summary.Contains("inbox-files", StringComparison.Ordinal));
+                Console.WriteLine($"      page tag {page.Tag}; mail tag {mail.Tag}; proposals {result.ProposalIds.Count}");
+                return page.Tag == "重要通知" && page.Summary.StartsWith("重要通知", StringComparison.Ordinal)
+                       && mail.Tag == "重要邮件" && mail.Summary.StartsWith("重要邮件", StringComparison.Ordinal);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("web: 401 and 403 read as needing a login, not as an HTTP error", async () =>
+        {
+            var unauthorized = await StubReader("<html><body>Access denied for this area of the site, sorry.</body></html>",
+                System.Net.HttpStatusCode.Unauthorized).ReadAsync("https://portal.usm.my/marks");
+            var forbidden = await StubReader("<html><body>Access denied for this area of the site, sorry.</body></html>",
+                System.Net.HttpStatusCode.Forbidden).ReadAsync("https://portal.usm.my/marks");
+            Console.WriteLine($"      401 -> {unauthorized.Verdict}; 403 -> {forbidden.Verdict}");
+            return unauthorized.Verdict == WebVerdict.NeedsLogin && forbidden.Verdict == WebVerdict.NeedsLogin
+                   && unauthorized.Text.Length == 0 && forbidden.Text.Length == 0;
+        });
+
+        await Check("web: an error page that is a sign-in page reads as needing a login", async () =>
+        {
+            var page = await StubReader("<html><body><h1>Please sign in</h1><p>Username and password are required.</p></body></html>",
+                System.Net.HttpStatusCode.NotFound).ReadAsync("https://elearning.usm.my/course/view.php?id=7");
+            Console.WriteLine($"      404 sign-in page -> {page.Verdict}");
+            return page.Verdict == WebVerdict.NeedsLogin && page.Status == 404 && page.Text.Length == 0;
+        });
+
+        await Check("web: a plain missing page stays an HTTP error", async () =>
+        {
+            var page = await StubReader("<html><body><h1>Not found</h1><p>The page you asked for does not exist on this server.</p></body></html>",
+                System.Net.HttpStatusCode.NotFound).ReadAsync("https://ex.usm.my/gone");
+            return page.Verdict == WebVerdict.HttpError && page.Status == 404;
+        });
+
+        await Check("tasks: the student can change, finish, reopen and delete their own tasks", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "taskrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var parent = await runtime.Tasks.AddPlannedAsync("Term goal", "2026-12-27", "long", null);
+                var child = await runtime.Tasks.AddPlannedAsync("Week step", null, "short", parent);
+                var changed = await runtime.Tasks.UpdateAsync(child, "Week step, renamed", "2026-12-01", "mid");
+                var done = await runtime.Tasks.SetDoneAsync(child, true);
+                var afterDone = (await runtime.Tasks.ListAsync()).Single(t => t.Id == child);
+                await runtime.Tasks.SetDoneAsync(child, false);
+                var reopened = !(await runtime.Tasks.ListAsync()).Single(t => t.Id == child).Done;
+                var deleted = await runtime.Tasks.DeleteAsync(parent);
+                var left = await runtime.Tasks.ListAsync();
+                var gone = await runtime.Tasks.DeleteAsync(parent);
+                return changed && done && afterDone is { Done: true, Title: "Week step, renamed", Due: "2026-12-01", Level: "mid" }
+                       && reopened && deleted && !gone && left.Any(t => t.Id == child && t.ParentId is null) && left.All(t => t.Id != parent);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
         // ---------- retrieval configuration: accounts, secrets, pages ----------
 
         await Check("email: an account is saved, its secret kept out of the account list", async () =>
@@ -1269,6 +1973,25 @@ internal static class Program
             return Task.FromResult(book.PageCount == 2 && book.HasTextLayer);
         });
 
+        await Check("docs: learning material is read page by page; text files in UTF-8 or GB18030", () =>
+        {
+            var cache = Path.Combine(docs, "cache");
+            var pdf = CogniCustos.Documents.MaterialReader.Read(samplePdf, cache);
+            var chinese = Path.Combine(docs, "gbk.txt");
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            File.WriteAllBytes(chinese, System.Text.Encoding.GetEncoding("GB18030").GetBytes("考试周是四月。" + (char)12 + "第二页。"));
+            var gbk = CogniCustos.Documents.MaterialReader.Read(chinese, cache);
+            var other = Path.Combine(docs, "picture.png");
+            File.WriteAllBytes(other, [1, 2, 3]);
+            var empty = Path.Combine(docs, "empty.md");
+            File.WriteAllText(empty, "   ");
+            return Task.FromResult(pdf is { Ok: true, Pages.Count: 2 } && pdf.Pages[0].Contains("HELLO")
+                                   && gbk is { Ok: true, Pages.Count: 2 } && gbk.Pages[0].Contains("考试周")
+                                   && CogniCustos.Documents.MaterialReader.Read(other, cache).Problem == CogniCustos.Documents.MaterialProblem.Unsupported
+                                   && CogniCustos.Documents.MaterialReader.Read(empty, cache).Problem == CogniCustos.Documents.MaterialProblem.NoText
+                                   && CogniCustos.Documents.MaterialReader.Read(Path.Combine(docs, "gone.pdf"), cache).Problem == CogniCustos.Documents.MaterialProblem.NotFound);
+        });
+
         await Check("docs: a page rasterises to BGRA pixels", () =>
         {
             using var book = CogniCustos.Documents.DocumentBook.OpenPdf(samplePdf);
@@ -1386,7 +2109,7 @@ internal static class Program
 
         await Check("prompts: every catalogue entry renders with its declared variables", () =>
         {
-            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["system"] = "S", ["user"] = "U" };
+            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["today"] = "TODAY", ["system"] = "S", ["user"] = "U" };
             foreach (var spec in PromptCatalog.All)
             {
                 foreach (var segment in spec.Segments)
@@ -1418,7 +2141,7 @@ internal static class Program
         await Check("prompts: the chat protocol still carries the parser's action contract", () =>
         {
             var text = PromptCatalog.Render(PromptKeys.ChatSystem,
-                new Dictionary<string, string> { ["tools"] = "(tools)" });
+                new Dictionary<string, string> { ["tools"] = "(tools)", ["today"] = "(today)" });
 
             // AgentProtocol parses exactly these two shapes.
             return Task.FromResult(text.Contains("\"action\":\"tool\"")
@@ -1600,6 +2323,8 @@ internal static class Program
             var answer = await lecture.AskAsync(
                 new DocQuestion("f.pdf", 1, "page text", "选中的这一句", "这是什么？"), null);
 
+            // pooled connections keep the database file open; without this the folder stays behind
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(cloudRoot, true); } catch { }
 
             Console.WriteLine($"      saved={saved} resolved={resolved.Id} answer='{Trim(answer)}'");
@@ -1607,6 +2332,31 @@ internal static class Program
                          && resolved.Id == "cloud:stub-model"
                          && stub.Paths.Count >= 1
                          && answer.Contains("stub answer");
+        });
+
+        // 11-29: the settings form shows dots for a saved key; saving after changing only the model name
+        // wrote the dots as the key
+        await Check("cloud: the masked key keeps the saved one, and only for the address it was saved for", () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "cloudkey-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = runtime.CloudModels;
+                cloud.UseCloud("model-one", "https://api.example.com/v1", "made-up-key-1");
+                var sameAddress = cloud.UseCloud("model-two", "https://api.example.com/v1", "\u2022\u2022\u2022\u2022\u2022\u2022");
+                var keptKey = cloud.Settings.CloudApiKey;
+                var otherAddress = cloud.UseCloud("model-two", "https://other.example.org/v1", "\u2022\u2022\u2022\u2022\u2022\u2022");
+                Console.WriteLine($"      same address: {sameAddress.Ok}, key kept: {keptKey == "made-up-key-1"}; other address: {otherAddress.Ok}");
+                return Task.FromResult(sameAddress.Ok && keptKey == "made-up-key-1" && cloud.Model == "model-two"
+                                       && !otherAddress.Ok && cloud.BaseUrl == "https://api.example.com/v1"
+                                       && cloud.Settings.CloudApiKey == "made-up-key-1");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
         });
 
         await Check("cloud: after a restart the saved configuration is registered again", async () =>
@@ -1627,6 +2377,8 @@ internal static class Program
             var lecture = new DocLecture(second.Models);
             var answer = await lecture.AskAsync(new DocQuestion("f.pdf", 2, "text", "选中的句子", "讲讲"), null);
 
+            // pooled connections keep the database file open; without this the folder stays behind
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, true); } catch { }
 
             Console.WriteLine($"      resolved={resolved.Id} answer='{Trim(answer)}'");
@@ -1797,6 +2549,74 @@ internal static class Program
 
         await Check("web: a parent-domain cookie reaches its subdomains, and nothing else", () => Task.FromResult(ParentCookieCase()));
 
+        // A real HTTP server on the loopback address, so .NET's own redirect handling runs (the stub
+        // handler above never follows a redirect). localhost and 127.0.0.1 reach the same server; the
+        // Host header tells them apart, which is enough to stand for "two different sites".
+        string Seen(RedirectStubServer server) =>
+            string.Join(", ", server.Requests.Select(r => $"{r.Host}{r.Path} cookie={(r.Cookie is null ? "-" : "sent")}"));
+        WebReader LoopbackReader() =>
+            new(new HttpWebFetcher(), () => ["localhost"], host => host == "localhost" ? "sid=check-session" : null);
+
+        await Check("web: a redirect to a host that is not allowed is not followed, and the session is not sent there", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/away");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.NotAllowed && page.Text.Length == 0
+                   && server.Requests.All(r => r.Host != "127.0.0.1")
+                   && server.Requests.Any(r => r.Host == "localhost" && r.Cookie == "sid=check-session");
+        });
+
+        await Check("web: a redirect within the allowed host is followed, with its session", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/same");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.Read && page.Title == "Course page"
+                   && server.Requests.Count(r => r.Host == "localhost" && r.Cookie == "sid=check-session") == 2;
+        });
+
+        await Check("web: a redirect to a sign-in page on another host reads as needing a login", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/to-login");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.NeedsLogin && server.Requests.All(r => r.Host != "127.0.0.1");
+        });
+
+        await Check("web: a redirect loop stops after a few hops", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var page = await LoopbackReader().ReadAsync($"http://localhost:{server.Port}/loop");
+            Console.WriteLine($"      verdict {page.Verdict}; {server.Requests.Count} requests");
+            return page.Verdict == WebVerdict.Failed && server.Requests.Count <= 6;
+        });
+
+        await Check("web: a redirect to another allowed site carries that site's own session, not this one's", async () =>
+        {
+            using var server = new RedirectStubServer();
+            var reader = new WebReader(new HttpWebFetcher(), () => ["localhost", "127.0.0.1"],
+                host => host == "localhost" ? "sid=check-session" : null);
+            var page = await reader.ReadAsync($"http://localhost:{server.Port}/away");
+            Console.WriteLine($"      verdict {page.Verdict}; requests: {Seen(server)}");
+            return page.Verdict == WebVerdict.Read && page.Title == "Landing"
+                   && server.Requests.Any(r => r.Host == "localhost" && r.Cookie == "sid=check-session")
+                   && server.Requests.Any(r => r.Host == "127.0.0.1")
+                   && server.Requests.Where(r => r.Host == "127.0.0.1").All(r => r.Cookie is null);
+        });
+
+        await Check("web: a redirect from https never steps down to plain http", async () =>
+        {
+            var fetcher = new ScriptedFetcher(url => url.Scheme == Uri.UriSchemeHttps
+                ? new WebPage(url.ToString(), url.Host, 302, "", "", "", WebVerdict.Redirect, "", "http://localhost/plain")
+                : new WebPage(url.ToString(), url.Host, 200, "text/html", "Plain", new string('x', 60), WebVerdict.Read, "Plain"));
+            var reader = new WebReader(fetcher, () => ["localhost"], host => "sid=check-session");
+            var page = await reader.ReadAsync("https://localhost/secure");
+            Console.WriteLine($"      verdict {page.Verdict}; requested: {string.Join(", ", fetcher.Requested)}");
+            return page.Verdict == WebVerdict.Failed && fetcher.Requested.Count == 1
+                   && fetcher.Requested[0].StartsWith("https://", StringComparison.Ordinal);
+        });
+
         await Check("web: reading a page with a keyword produces a pending proposal", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "webrun-" + Guid.NewGuid().ToString("N")[..6]);
@@ -1809,6 +2629,7 @@ internal static class Program
 
             var dueStillPending = runtime.Poller.IsDue(DateTime.Today);
 
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, true); } catch { }
 
             Console.WriteLine($"      summary='{result?.Summary}'");
@@ -1818,12 +2639,763 @@ internal static class Program
                    && result.Titles.Count >= 1
                    && dueStillPending;         // a manual press must not eat today's scheduled run
         });
+        // ---------- place: stated places are carried, nothing is guessed ----------
+
+        await Check("place: a labelled place is found, a merely mentioned one is not guessed", () =>
+        {
+            var k = new InfoKeywords();
+            var cases = new (string Text, string? Expected)[]
+            {
+                ("考试地点：教学楼 A201，请提前 15 分钟到场", "教学楼 A201"),
+                ("期末考试安排：deadline 2026-12-10，地点 A301。", "A301"),
+                ("地点：图书馆 时间：15:00", "图书馆"),
+                ("Venue: Dewan Kuliah A. Time: 3pm", "Dewan Kuliah A"),
+                ("Location: Room 2.01, Level 2", "Room 2.01"),
+                ("Tempat: DK A", "DK A"),
+                ("考试在图书馆举行", null),
+                ("we will replace: the old timetable", null),
+                ("the place was full last year", null),
+                ("", null),
+            };
+
+            var ok = true;
+            foreach (var (text, expected) in cases)
+            {
+                var got = k.FindPlace(text);
+                if (got == expected) continue;
+                ok = false;
+                Console.WriteLine($"      place: '{text}' -> '{got ?? "null"}', expected '{expected ?? "null"}'");
+            }
+
+            return Task.FromResult(ok && k.FindPlace(null) is null);
+        });
+
+        await Check("place: the confirmation line says the place that would be written", () =>
+        {
+            var with = ChangeRenderer.Describe(new Change(PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"15:00","end":"17:00","title":"考试：组织行为学","place":"Dewan Kuliah A"}"""));
+            var without = ChangeRenderer.Describe(new Change(PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"15:00","end":"17:00","title":"考试：组织行为学","place":null}"""));
+
+            return Task.FromResult(with.Ok && with.Line.Contains("地点：Dewan Kuliah A")
+                                   && without.Ok && !without.Line.Contains("地点"));
+        });
+
+        await Check("place: confirming a block with a place stores the place with it", async () =>
+        {
+            var proposal = rt.Gate.Propose("place block", "place test", PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"15:00","end":"17:00","title":"考试：组织行为学","place":"Dewan Kuliah A"}""");
+            var plain = rt.Gate.Propose("plain block", "place test", PlannerTools.TargetScheduleAdd,
+                """{"date":"2026-12-21","start":"18:00","end":"19:00","title":"晚饭"}""");
+            var first = rt.Gate.Approve(proposal.Id);
+            var second = rt.Gate.Approve(plain.Id);
+            var blocks = await rt.Schedule.ListDayAsync("2026-12-21");
+
+            return first.Ok && second.Ok
+                   && blocks.Any(b => b.Title == "考试：组织行为学（地点：Dewan Kuliah A）")
+                   && blocks.Any(b => b.Title == "晚饭");
+        });
+
+        await Check("place: the assistant's schedule tool carries a stated place into the proposal", async () =>
+        {
+            var tool = rt.Tools.Find("schedule.add")!;
+            var result = await tool.InvokeAsync(new Dictionary<string, string>
+            {
+                ["date"] = "2026-12-22", ["start"] = "14:00", ["end"] = "15:00",
+                ["title"] = "小组讨论", ["place"] = " 图书馆二楼 ",
+            });
+            var proposal = rt.Gate.Pending().FirstOrDefault(p => p.Title.Contains("小组讨论"));
+            var payloadHasPlace = proposal is not null && proposal.Payload.Contains("\"place\":\"图书馆二楼\"")
+                                  || proposal is not null && proposal.Payload.Contains("place") && proposal.Payload.Contains("\\u56FE");
+            var titled = proposal is not null && proposal.Title.Contains("地点：图书馆二楼");
+            var approved = proposal is not null && rt.Gate.Approve(proposal.Id).Ok;
+            var blocks = await rt.Schedule.ListDayAsync("2026-12-22");
+
+            return result.Ok && payloadHasPlace && titled && approved
+                   && blocks.Any(b => b.Title == "小组讨论（地点：图书馆二楼）");
+        });
+
+        await Check("place: a fetched notice that labels a place proposes the block with that place", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "placerun-" + Guid.NewGuid().ToString("N")[..6]);
+            var runtime = CogniCustosRuntime.Create(own);
+            var inbox = Path.Combine(own, "inbox");
+            Directory.CreateDirectory(inbox);
+            File.WriteAllText(Path.Combine(inbox, "exam.txt"),
+                "期中考试通知\n考试时间 2026-12-15 15:00-17:00，考试地点：Dewan Kuliah A，请带学生证。");
+            File.WriteAllText(Path.Combine(inbox, "noplace.txt"),
+                "作业截止通知\n作业截止 2026-12-16 23:00，请在系统里提交。");
+
+            var settingsPath = Path.Combine(own, "state", "settings.json");
+            var poller = new InfoPoller(runtime.Raw, runtime.Gate,
+                new IInfoSource[] { new InboxInfoSource(inbox) }, settingsPath);
+            await poller.RunAsync(DateTime.Today);
+
+            var blocks = runtime.Gate.Pending()
+                .SelectMany(p => p.Changes)
+                .Where(c => c.Target == PlannerTools.TargetScheduleAdd)
+                .Select(ChangeRenderer.Describe)
+                .ToList();
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(own, true); } catch { }
+
+            return blocks.Count == 2
+                   && blocks.Count(b => b.Line.Contains("地点：Dewan Kuliah A")) == 1
+                   && blocks.Count(b => !b.Line.Contains("地点")) == 1;
+        });
+
+        await Check("sandbox: a user's edit is recorded as theirs and becomes the section's text", async () =>
+        {
+            var store = (SandboxStore)rt.Sandbox;
+            await store.WriteSectionAsync("brief", "AI 写的简报");
+            var before = store.Latest("brief");
+            await store.EditSectionAsync("brief", "周五下午不排复习");
+            var after = store.Latest("brief");
+            var exported = await store.ReadAsync("brief");
+            var history = store.Entries("brief", 10);
+            bool refused;
+            try { await store.EditSectionAsync("not-a-section", "x"); refused = false; }
+            catch (ArgumentException) { refused = true; }
+
+            return before is { Kind: "section", Text: "AI 写的简报" }
+                   && after is { Kind: "user-edit", Text: "周五下午不排复习", SourceRef: "user" }
+                   && exported.Contains("周五下午不排复习")
+                   && history.Count >= 2 && history.Any(h => h.Text == "AI 写的简报")
+                   && refused;
+        });
+
+        // ---------- outbound guard: nothing flagged leaves without the user (plan C2/C3/C10) ----------
+
+        await Check("outbound: clean text goes out at once; flagged text with nobody to ask does not", async () =>
+        {
+            var audit = new MemoryAudit();
+            var guard = new OutboundGuard(audit);
+            var sent = new List<string>();
+            Task<string> Send(string s, string u, CancellationToken _) { sent.Add(u); return Task.FromResult("ok"); }
+
+            var clean = await guard.SendAsync("stub://x", "sys", "解释一下 RAG", Send);
+            string? refusal = null;
+            try { await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，这一段讲什么？", Send); }
+            catch (OutboundRefusedException ex) { refusal = ex.Decision; }
+
+            return clean == "ok" && sent.Count == 1 && sent[0] == "解释一下 RAG"
+                   && refusal == "refused-no-consent"
+                   && audit.Records.Select(r => r.Decision).SequenceEqual(new[] { "sent", "refused-no-consent" })
+                   && audit.Records[1].Flagged && audit.Records[1].Reasons.Any(r => r.StartsWith("student_id"))
+                   && audit.Records.All(r => !r.Reasons.Any(x => x.Contains("98765432")));
+        });
+
+        await Check("outbound: 'send redacted' sends placeholders only; 'as it is' needs the user; 'cancel' sends nothing", async () =>
+        {
+            var audit = new MemoryAudit();
+            var consent = new ScriptedConsent(OutboundChoice.SendRedacted, OutboundChoice.SendOriginal, OutboundChoice.Cancel);
+            var guard = new OutboundGuard(audit) { Consent = consent };
+            var sent = new List<string>();
+            Task<string> Send(string s, string u, CancellationToken _) { sent.Add(u); return Task.FromResult("ok"); }
+
+            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.example.edu", Send);
+            guard.Forget();
+            await guard.SendAsync("stub://x", "sys", "我的学号是 98765432，邮箱 ali@student.example.edu", Send);
+            guard.Forget();
+            var cancelled = false;
+            try { await guard.SendAsync("stub://x", "sys", "我的学号是 98765432", Send); }
+            catch (OutboundRefusedException ex) { cancelled = ex.Decision == "refused-by-user"; }
+
+            var question = consent.Asked[0];
+            Console.WriteLine($"      redacted='{sent[0]}' findings={question.Findings.Count}");
+            return sent.Count == 2
+                   && sent[0] == "我的学号是 [STUDENT_ID]，邮箱 [EMAIL]"
+                   && sent[1].Contains("98765432")
+                   && cancelled && consent.Asked.Count == 3
+                   && question.Findings.Count == 2 && question.Redacted.Contains("[STUDENT_ID]") && question.Original.Contains("98765432")
+                   && question.Findings[0].After.Contains("[STUDENT_ID]") && question.Findings[0].Before.Contains("98765432")
+                   && audit.Records.Select(r => r.Decision).SequenceEqual(new[] { "sent-redacted", "sent-after-consent", "refused-by-user" });
+        });
+
+        await Check("outbound: one answer covers the same findings for ten minutes, then it asks again", async () =>
+        {
+            var clock = new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.FromHours(8));
+            var consent = new ScriptedConsent(OutboundChoice.SendRedacted, OutboundChoice.SendRedacted, OutboundChoice.SendRedacted);
+            var guard = new OutboundGuard(new MemoryAudit(), () => clock) { Consent = consent };
+            Task<string> Send(string s, string u, CancellationToken _) => Task.FromResult(u);
+
+            // the tool loop resends the same question with each tool result: one question, not three
+            await guard.SendAsync("stub://x", "sys", "学号 98765432", Send);
+            await guard.SendAsync("stub://x", "sys", "学号 98765432\n--- 你已经调用的工具与结果 ---\n[tool] task.list()", Send);
+            var askedOnce = consent.Asked.Count == 1;
+
+            await guard.SendAsync("stub://x", "sys", "学号 12345678", Send);          // a different value is a new question
+            var askedForNew = consent.Asked.Count == 2;
+
+            clock = clock.AddMinutes(11);
+            var third = await guard.SendAsync("stub://x", "sys", "学号 98765432", Send);
+            return askedOnce && askedForNew && consent.Asked.Count == 3 && third == "学号 [STUDENT_ID]";
+        });
+
+        await Check("outbound: the primary cloud model cannot be reached around the check (chat and reader)", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "guardrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = new CapturingCloud();
+                runtime.CloudModels.SetFactory((url, model, key) => cloud);
+                var (saved, _) = runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+
+                // no one to ask: the 11-27 leak (a student id reaching the cloud) is closed
+                var refused = await runtime.ChatAsync("我的学号是 98765432，帮我总结这一段");
+                var nothingSent = cloud.Users.Count == 0;
+
+                // with the user's "send redacted": only placeholders leave
+                runtime.Outbound.Consent = new ScriptedConsent(OutboundChoice.SendRedacted, OutboundChoice.SendRedacted);
+                var answered = await runtime.ChatAsync("我的学号是 98765432，帮我总结这一段");
+                var lecture = new DocLecture(runtime.Models);
+                await lecture.AskAsync(new DocQuestion("名单.pdf", 1, "联系人：ali@student.example.edu", "联系人：ali@student.example.edu", "这是谁？", true), null);
+
+                var leaked = cloud.Users.Any(u => u.Contains("98765432") || u.Contains("ali@student.example.edu"));
+                var audit = runtime.Audit.Recent(20).Select(r => r.Decision).ToList();
+                Console.WriteLine($"      saved={saved} sent={cloud.Users.Count} leaked={leaked} audit=[{string.Join(",", audit)}]");
+
+                return saved && nothingSent && !refused.Contains("98765432")
+                       && cloud.Users.Count >= 2 && !leaked
+                       && cloud.Users.Any(u => u.Contains("[STUDENT_ID]")) && cloud.Users.Any(u => u.Contains("[EMAIL]"))
+                       && answered == "STUB_REPLY"
+                       && audit.Contains("refused-no-consent") && audit.Count(d => d == "sent-redacted") >= 2
+                       && runtime.Models.Resolve(ModelRole.Reasoning) is GuardedModelProvider;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("checker: passwords in Chinese sentences are found; 密码学 and 'password policy' are not", async () =>
+        {
+            var checker = new SensitiveContentChecker(new ModelRouter());
+            async Task<bool> Hit(string text, string kind) =>
+                (await checker.CheckAsync(text)).Reasons.Any(r => r.StartsWith(kind + ":", StringComparison.Ordinal));
+
+            var cases = new (string Text, string Kind, bool Expected)[]
+            {
+                ("顺便说一下我的密码是 abcd1234，帮我记着", "password", true),
+                ("密码：Abc!2345", "password", true),
+                ("my password is hunter22", "password", true),
+                ("password: hunter22", "password", true),
+                ("密码学是一门研究加密的学科", "password", false),
+                ("The password policy requires twelve characters", "password", false),
+                ("验证码是 482913，五分钟内有效", "otp", true),
+                ("OTP: 123456", "otp", true),
+                ("我的学号是 98765432", "student_id", true),
+            };
+
+            var ok = true;
+            foreach (var (text, kind, expected) in cases)
+            {
+                if (await Hit(text, kind) == expected) continue;
+                ok = false;
+                Console.WriteLine($"      {kind} on '{text}': expected {expected}");
+            }
+
+            var key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nAAAA\n-----END RSA PRIVATE KEY-----\nafter";
+            var redactedKey = SensitiveContentChecker.RedactForSending(key);
+            var label = SensitiveContentChecker.RedactForSending("我的学号是 98765432。密码是 abcd1234");
+            Console.WriteLine($"      key='{redactedKey.Replace("\n", "\\n")}' label='{label}'");
+            return ok
+                   && redactedKey == "[PRIVATE_KEY]\nafter"
+                   && label == "我的学号是 [STUDENT_ID]。密码是 [PASSWORD]"
+                   && SensitiveContentChecker.Find("").Count == 0;
+        });
+
+        await Check("checker: the second opinion never asks a cloud model", async () =>
+        {
+            var router = new ModelRouter();
+            var cloud = new CapturingCloud();
+            router.Add(cloud);
+            var checker = new SensitiveContentChecker(router, useModel: true);
+            var result = await checker.CheckAsync("我的学号是 98765432");
+            return cloud.Users.Count == 0 && result.Flagged;
+        });
+
+        // ---------- cloud down: the local model answers, and says so (plan F4, defect 11) ----------
+
+        await Check("fallback: the cloud fails, the local model answers with a note; the cloud rests 60 s", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = new FailingCloud();
+                var local = new LocalStub("LOCAL_ANSWER");
+                runtime.CloudModels.SetFactory((url, model, key) => cloud);
+                runtime.AddModel(local);
+                runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+
+                var clock = new DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.FromHours(8));
+                ((ModelRouter)runtime.Models).Clock = () => clock;
+
+                var first = await runtime.ChatAsync("解释一下 SDLC");
+                var attemptsAfterFirst = cloud.Attempts;
+                var second = await runtime.ChatAsync("再解释一下需求分析");
+                var attemptsAfterSecond = cloud.Attempts;
+                clock = clock.AddSeconds(61);
+                await runtime.ChatAsync("第三个问题");
+
+                Console.WriteLine($"      first='{Trim(first)}' attempts={attemptsAfterFirst}/{attemptsAfterSecond}/{cloud.Attempts}");
+                return first.EndsWith("LOCAL_ANSWER") && first.Contains("cloud:failing")
+                       && first.Contains(local.Id) && second.EndsWith("LOCAL_ANSWER")
+                       && attemptsAfterFirst == 1 && attemptsAfterSecond == 1 && cloud.Attempts == 2
+                       && local.Calls == 3
+                       && runtime.Models.Resolve(ModelRole.Reasoning) is FallbackModelProvider chain
+                       && chain.Primary is GuardedModelProvider && chain.Fallbacks.Single() == local
+                       && runtime.Audit.Recent(10).Count(r => r.Decision == "send-failed") == 2
+                       && runtime.Audit.Recent(10).All(r => r.Decision != "sent")
+                       && runtime.Audit.Recent(10).First().Reasons.Any(x => x == "attempted: sent");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("fallback: the note about the local model comes apart from its answer", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallnote-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var local = new LocalStub("LOCAL_ANSWER");
+                runtime.CloudModels.SetFactory((url, model, key) => new FailingCloud());
+                runtime.AddModel(local);
+                runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+                var reply = await runtime.ChatReplyAsync("解释一下 SDLC");
+                Console.WriteLine($"      answer '{reply.Answer}'; notes {reply.Notes.Count}");
+                return reply.Answer == "LOCAL_ANSWER" && reply.Notes.Count == 1 && reply.Notes[0].Contains(local.Id);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("fallback: the user's 'don't send' is not overruled by the local model", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = new CapturingCloud();
+                var local = new LocalStub("LOCAL_ANSWER");
+                runtime.CloudModels.SetFactory((url, model, key) => cloud);
+                runtime.AddModel(local);
+                runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
+                runtime.Outbound.Consent = new ScriptedConsent(OutboundChoice.Cancel);
+
+                var answer = await runtime.ChatAsync("我的学号是 98765432，帮我总结");
+                return cloud.Users.Count == 0 && local.Calls == 0 && !answer.Contains("LOCAL_ANSWER")
+                       && runtime.Audit.Recent(5).Any(r => r.Decision == "refused-by-user");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("fallback: the cloud model is registered in front of local ones, and removed alone", () =>
+        {
+            var router = new ModelRouter();
+            var local = new LocalStub("L");
+            router.Add(local);
+            var settings = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6] + ".json");
+            try
+            {
+                var service = new CloudModelService(router, settings, (url, model, key) => new CapturingCloud());
+                service.UseCloud("m", "http://127.0.0.1:9/v1", "k");
+                var withCloud = router.All.Select(p => p.Id).ToList();
+                service.UseCloud("m2", "http://127.0.0.1:9/v1", "k");   // registering again replaces only the cloud
+                var again = router.All.Count;
+                service.Unregister();
+                var after = router.All.ToList();
+
+                return Task.FromResult(withCloud.Count == 2 && withCloud[0] == "cloud:capturing" && withCloud[1] == local.Id
+                                       && again == 2 && after.Count == 1 && after[0] == local
+                                       && router.Resolve(ModelRole.Reasoning) == local);
+            }
+            finally
+            {
+                try { File.Delete(settings); } catch { }
+            }
+        });
+
+        await Check("fallback: when nothing answers, one message says what was tried", async () =>
+        {
+            var router = new ModelRouter();
+            router.Add(new FailingCloud());
+            router.Add(new LocalStub(null));
+            var chain = router.Resolve(ModelRole.Reasoning);
+            try
+            {
+                await chain.CompleteAsync("s", "u");
+                return false;
+            }
+            catch (InvalidOperationException ex)
+            {
+                Console.WriteLine($"      message='{Trim(ex.Message)}'");
+                return chain is FallbackModelProvider && ex.Message.Contains("actively refused") && ex.Message.Contains("local is down");
+            }
+        });
+
+        await Check("fallback: the reader's answer says the local model answered", async () =>
+        {
+            var router = new ModelRouter();
+            router.Add(new FailingCloud());
+            router.Add(new LocalStub("LOCAL_ANSWER"));
+            var answer = await new DocLecture(router).AskAsync(
+                new DocQuestion("f.pdf", 1, "page text", "选中的句子", "这是什么？", true), null);
+            return answer.EndsWith("LOCAL_ANSWER") && answer.Contains("cloud:failing") && answer.Contains("local:stub");
+        });
+
+        await Check("local model: the saved choice is registered at startup, the bundled one only when installed", () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "fallrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(own, "state"));
+                var settingsPath = Path.Combine(own, "state", "settings.json");
+                SettingsStore.Save(settingsPath, new AppSettings() with { LocalModelSource = "ollama", OllamaModel = "qwen2.5:3b" });
+                var router = new ModelRouter();
+                var service = new LocalModelService(router, settingsPath, Path.Combine(own, "models"))
+                {
+                    OllamaFactory = (url, model) => new LocalStub("x", "ollama:" + model),
+                };
+                var registered = service.RegisterSaved();
+                var twice = service.RegisterSaved();
+
+                SettingsStore.Save(settingsPath, new AppSettings() with { LocalModelSource = "builtin" });
+                var builtinRouter = new ModelRouter();
+                var builtin = new LocalModelService(builtinRouter, settingsPath, Path.Combine(own, "models"))
+                {
+                    BuiltInFactory = (path, gpu) => new LocalStub("x", "builtin:test"),
+                };
+                var notInstalled = builtin.RegisterSaved();
+
+                return Task.FromResult(registered?.Id == "ollama:qwen2.5:3b" && twice is null && router.All.Count == 1
+                                       && notInstalled is null && builtinRouter.All.Count == 0);
+            }
+            finally
+            {
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        // ---------- study record and review sheet (schema v9) ----------
+
+        await Check("study log: opening twice is one document; last page and questions read back", () =>
+        {
+            var log = rt.Study;
+            log.Opened("C:/notes/sad-05.pdf", "SAD 5.pdf", 24);
+            log.PageSeen("C:/notes/sad-05.pdf", 12);
+            log.Opened("C:/notes/sad-05.pdf", "SAD 5.pdf", 0);           // 0 = unknown: keeps 24
+            log.Asked("C:/notes/sad-05.pdf", 12, "include 和 extend 有什么区别？");
+            log.Asked("C:/notes/sad-05.pdf", 12, "参与者是谁？");
+            log.Asked("C:/notes/sad-05.pdf", 3, "功能需求怎么分？");
+            log.PageSeen("C:/notes/never-opened.pdf", 5);                 // unknown file: ignored
+
+            var docs = log.Documents().Where(d => d.Path == "C:/notes/sad-05.pdf").ToList();
+            var questions = log.Questions("C:/notes/sad-05.pdf");
+            var ok = docs.Count == 1
+                     && docs[0].Pages == 24 && docs[0].LastPage == 12 && docs[0].QuestionCount == 3
+                     && questions.Count == 3 && questions.Count(q => q.Page == 12) == 2
+                     && log.Documents().All(d => d.Path != "C:/notes/never-opened.pdf");
+            Console.WriteLine($"      docs={docs.Count} pages={docs.FirstOrDefault()?.Pages} last={docs.FirstOrDefault()?.LastPage} q={questions.Count}");
+            return Task.FromResult(ok);
+        });
+
+        await Check("study log: forgetting drops the document and its questions, review items stay", () =>
+        {
+            var log = rt.Study;
+            log.Opened("C:/notes/forget-me.pdf", "Forget me", 5);
+            log.Asked("C:/notes/forget-me.pdf", 2, "q");
+            var kept = log.ReviewAdd("C:/notes/forget-me.pdf", "Forget me", 2, "q", "要点", KeyPointKinds.Model, "", "answer");
+
+            var removed = log.Forget("C:/notes/forget-me.pdf");
+            var again = log.Forget("C:/notes/forget-me.pdf");
+
+            return Task.FromResult(removed && !again
+                                   && log.Documents().All(d => d.Path != "C:/notes/forget-me.pdf")
+                                   && log.Questions("C:/notes/forget-me.pdf").Count == 0
+                                   && log.ReviewItem(kept.Id) is not null);
+        });
+
+        await Check("review: the same explanation twice is one item; an edit makes the point the user's", () =>
+        {
+            var log = rt.Study;
+            var first = log.ReviewAdd("C:/notes/sad-05.pdf", "SAD 5.pdf", 12, "include 和 extend？",
+                "include 必经，extend 有条件才插入。", KeyPointKinds.Model, "<<include>> <<extend>>", "完整讲解……");
+            var second = log.ReviewAdd("C:/notes/sad-05.pdf", "SAD 5.pdf", 12, "include 和 extend？",
+                "另一种说法", KeyPointKinds.Fallback, "<<include>> <<extend>>", "完整讲解……");
+            var count = log.ReviewItems().Count(i => i.Path == "C:/notes/sad-05.pdf" && i.Page == 12);
+
+            var edited = log.ReviewUpdateKeyPoint(first.Id, "  include = 一定执行；extend = 条件满足才执行  ");
+            var after = log.ReviewItem(first.Id)!;
+            var removed = log.ReviewRemove(first.Id) && log.ReviewItem(first.Id) is null && !log.ReviewRemove(first.Id);
+
+            Console.WriteLine($"      same={first.Id == second.Id} count={count} kind={after.KeyPointKind} point='{after.KeyPoint}'");
+            return Task.FromResult(first.Id == second.Id && count == 1
+                                   && first.KeyPointKind == KeyPointKinds.Model && first.Excerpt.Contains("include")
+                                   && edited && after.KeyPointKind == KeyPointKinds.User
+                                   && after.KeyPoint == "include = 一定执行；extend = 条件满足才执行"
+                                   && removed);
+        });
+
+        await Check("review: an empty key point or an unknown kind is refused, not defaulted", () =>
+        {
+            var log = rt.Study;
+            var before = log.ReviewItems().Count;
+            bool Refused(Action add)
+            {
+                try { add(); return false; }
+                catch (ArgumentException) { return true; }
+            }
+
+            var emptyPoint = Refused(() => log.ReviewAdd("C:/x.pdf", "x", 1, "q", "   ", KeyPointKinds.Model, "", "a"));
+            var unknownKind = Refused(() => log.ReviewAdd("C:/x.pdf", "x", 1, "q", "p", "guess", "", "a"));
+            var noPage = Refused(() => log.ReviewAdd("C:/x.pdf", "x", 0, "q", "p", KeyPointKinds.Model, "", "a"));
+            var emptyEdit = Refused(() => log.ReviewUpdateKeyPoint(1, ""));
+            return Task.FromResult(emptyPoint && unknownKind && noPage && emptyEdit && log.ReviewItems().Count == before);
+        });
+
+        await Check("schema: a v8 file upgrades to v9 and keeps its rows", async () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "schemarun-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var db = Path.Combine(dir, "old.db");
+            try
+            {
+                var tasks = new SqliteTaskStore(db);
+                await tasks.AddAsync("survives the upgrade", "2026-12-01");
+
+                // turn the file back into what a v8 build left behind
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+                {
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = """
+                        DROP TABLE study_documents; DROP TABLE study_questions; DROP TABLE review_items;
+                        PRAGMA user_version = 8;
+                        """;
+                    cmd.ExecuteNonQuery();
+                }
+
+                var log = new SqliteStudyLog(db);
+                log.Opened("a.pdf", "A", 3);
+                var item = log.ReviewAdd("a.pdf", "A", 1, "q", "p", KeyPointKinds.Fallback, "", "a");
+
+                int version;
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+                {
+                    conn.Open();
+                    version = SqliteSchema.UserVersion(conn);
+                }
+
+                var survived = (await tasks.ListAsync()).Any(t => t.Title == "survives the upgrade");
+                Console.WriteLine($"      version={version} survived={survived}");
+                return version == SqliteSchema.Version && survived
+                       && log.Documents().Count == 1 && item.Id > 0;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
+        await Check("reminder: a block reminds from 15 minutes before it starts until 5 minutes after", () =>
+        {
+            var local = new DateTime(2026, 11, 30, 13, 50, 0, DateTimeKind.Local);
+            var now = new DateTimeOffset(local);
+            var blocks = new[]
+            {
+                new ScheduleBlock(1, "2026-11-30", "14:00", "16:00", "starts in 10 minutes", null),
+                new ScheduleBlock(2, "2026-11-30", "14:10", "15:00", "starts in 20 minutes", null),
+                new ScheduleBlock(3, "2026-11-30", "13:44", "15:00", "started 6 minutes ago", null),
+                new ScheduleBlock(4, "2026-11-30", "13:46", "15:00", "started 4 minutes ago", null),
+                new ScheduleBlock(5, "2026-11-30", "later", "15:00", "no start time", null),
+                new ScheduleBlock(6, "2026-12-01", "14:00", "16:00", "tomorrow", null),
+            };
+            var due = ReminderRules.Due([], blocks, now);
+            Console.WriteLine($"      due: {string.Join(", ", due.Select(d => $"#{d.Id} {d.At:HH:mm}"))}");
+            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 4, 1 })
+                                   && due[1].End is { Hour: 16 }
+                                   && due.All(d => d.Kind == DueReminder.BlockKind));
+        });
+
+        await Check("reminder: a task reminds within a day of its due time and at most 12 hours late; a moved item gets a new key", () =>
+        {
+            var now = new DateTimeOffset(new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Local));
+            var tasks = new[]
+            {
+                new TaskItem(1, "due tomorrow 10:00", "2026-12-01T10:00", false),
+                new TaskItem(2, "due in two days", "2026-12-02T12:00", false),
+                new TaskItem(3, "done already", "2026-11-30T18:00", true),
+                new TaskItem(4, "13 hours overdue", "2026-11-29T23:00", false),
+                new TaskItem(5, "date only, tomorrow", "2026-12-01", false),
+                new TaskItem(6, "no date", null, false),
+                new TaskItem(7, "date only, today", "2026-11-30", false),
+            };
+            var due = ReminderRules.Due(tasks, [], now);
+            // due today by date only: still reminding in the afternoon of that day
+            var afternoon = ReminderRules.Due([new TaskItem(8, "date only, today", "2026-11-30", false)], [], now.AddHours(5)).Count;
+            var moved = new DueReminder(DueReminder.BlockKind, 7, "t", now, null).Key
+                        != new DueReminder(DueReminder.BlockKind, 7, "t", now.AddHours(1), null).Key;
+            Console.WriteLine($"      due: {string.Join(", ", due.Select(d => $"#{d.Id}"))}");
+            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 7, 5, 1 }) && moved && afternoon == 1);
+        });
+
+        await Check("speech: no recogniser for the language means saying so, not using another language", () =>
+        {
+            var french = new[] { CultureInfo.GetCultureInfo("fr-FR") };
+            var mixed = new[] { CultureInfo.GetCultureInfo("zh-CN"), CultureInfo.GetCultureInfo("en-GB") };
+            return Task.FromResult(SystemSpeechRecognizer.PickIndex(french, "en-US") == -1
+                                   && SystemSpeechRecognizer.PickIndex(french, "zh-CN") == -1
+                                   && SystemSpeechRecognizer.PickIndex(mixed, "en-US") == 1
+                                   && SystemSpeechRecognizer.PickIndex(mixed, "zh-CN") == 0);
+        });
+
+        await Check("lecture: a key point is one clean line from the model; without a model there is none", async () =>
+        {
+            var router = new ModelRouter();
+            var systems = new List<string>();
+            var users = new List<string>();
+            router.Add(new KeyPointProvider("要点：include 是一定会执行的子流程，extend 只在条件满足时插入。\n下面再展开说……", systems, users));
+            var lecture = new DocLecture(router);
+
+            var point = await lecture.KeyPointAsync("include 和 extend 有什么区别？",
+                "先看定义：include 是一定会执行的子流程……extend 只在条件满足时插入……");
+            var none = await new DocLecture(new ModelRouter()).KeyPointAsync("q", "an explanation");
+            var empty = await lecture.KeyPointAsync("q", "   ");
+
+            var cleaned = new[]
+            {
+                DocLecture.CleanKeyPoint("- 1. 要点：先写结论") == "先写结论",
+                DocLecture.CleanKeyPoint("2.5 倍于原来的值") == "2.5 倍于原来的值",
+                DocLecture.CleanKeyPoint("好的：\n“结论在这一行”") == "结论在这一行",
+                DocLecture.CleanKeyPoint("Key point: write the conclusion first") == "write the conclusion first",
+                DocLecture.CleanKeyPoint(new string('长', 200))!.Length == DocLecture.KeyPointMaxChars + 1,
+                DocLecture.CleanKeyPoint("要点：\n\n") is null,
+                DocLecture.CleanKeyPoint(null) is null,
+            };
+
+            Console.WriteLine($"      point='{point}' cleaned=[{string.Join(",", cleaned)}]");
+            return point == "include 是一定会执行的子流程，extend 只在条件满足时插入。"
+                   && none is null && empty is null && users.Count == 1
+                   && systems[0].Contains("复习要点") && users[0].Contains("extend 只在条件满足时插入")
+                   && users[0].Contains("请用简体中文")
+                   && cleaned.All(c => c);
+        });
+
         Console.WriteLine($"passed={_passed} failed={_failed}");
         try { Directory.Delete(root, true); } catch { }
         return _failed == 0 ? 0 : 1;
     }
 
     /// <summary>A cloud that never leaves the machine: lets the outbound gate be tested offline.</summary>
+    /// <summary>A cloud model that cannot be reached: every call fails the way a refused connection does.</summary>
+    private sealed class FailingCloud : ICloudModelProvider
+    {
+        public int Attempts { get; private set; }
+        public string Endpoint => "stub://failing";
+        public string Id => "cloud:failing";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Attempts++;
+            throw new HttpRequestException("No connection could be made because the target machine actively refused it.");
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => throw new HttpRequestException("actively refused");
+    }
+
+    /// <summary>A local model: answers with a fixed text, or fails when the text is null.</summary>
+    private sealed class LocalStub : IModelProvider
+    {
+        private readonly string? _reply;
+
+        public LocalStub(string? reply, string id = "local:stub")
+        {
+            _reply = reply;
+            Id = id;
+        }
+
+        public int Calls { get; private set; }
+        public string Id { get; }
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Calls++;
+            return _reply is null
+                ? throw new InvalidOperationException("local is down")
+                : Task.FromResult(_reply);
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => Task.FromResult(Array.Empty<float>());
+    }
+
+    /// <summary>An outbound audit in memory, so a guard can be tested without a file.</summary>
+    private sealed class MemoryAudit : IOutboundAudit
+    {
+        public List<OutboundRecord> Records { get; } = [];
+
+        public void Record(OutboundRecord record) => Records.Add(record);
+
+        public IReadOnlyList<OutboundRecord> Recent(int count = 20) => Records.TakeLast(count).ToList();
+    }
+
+    /// <summary>Answers the outbound question with the next scripted choice and keeps the questions.</summary>
+    private sealed class ScriptedConsent : IOutboundConsent
+    {
+        private readonly Queue<OutboundChoice> _choices;
+
+        public ScriptedConsent(params OutboundChoice[] choices) => _choices = new Queue<OutboundChoice>(choices);
+
+        public List<OutboundQuestion> Asked { get; } = [];
+
+        public Task<OutboundChoice> AskAsync(OutboundQuestion question, CancellationToken ct = default)
+        {
+            Asked.Add(question);
+            return Task.FromResult(_choices.Count > 0 ? _choices.Dequeue() : OutboundChoice.Cancel);
+        }
+    }
+
+    /// <summary>A cloud model that records exactly what reached it.</summary>
+    private sealed class CapturingCloud : ICloudModelProvider
+    {
+        public List<string> Users { get; } = [];
+        public string Endpoint => "stub://capturing";
+        public string Id => "cloud:capturing";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Users.Add(user);
+            return Task.FromResult("STUB_REPLY");
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => Task.FromResult(Array.Empty<float>());
+    }
+
     private sealed class StubCloud : ICloudModelProvider
     {
         public string Endpoint => "stub://cloud";
@@ -1933,6 +3505,28 @@ internal static class Program
         }
     }
 
+    /// <summary>Answers with the given replies in turn (the last one repeats) and records each user message.</summary>
+    private sealed class ScriptedChatProvider(params string[] replies) : IModelProvider
+    {
+        private int _next;
+
+        public List<string> Users { get; } = [];
+
+        public string Id => "stub:scripted";
+
+        public ModelRole Role => ModelRole.Reasoning;
+
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Users.Add(user);
+            return Task.FromResult(replies[Math.Min(_next++, replies.Length - 1)]);
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
     /// <summary>A stand-in for "some other model already answers": the save must still win.</summary>
     private sealed class StubReasoningProvider : IModelProvider
     {
@@ -1942,6 +3536,35 @@ internal static class Program
 
         public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
             => Task.FromResult("local stand-in");
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => Task.FromResult(Array.Empty<float>());
+    }
+
+    /// <summary>Answers with a fixed reply and records what was sent.</summary>
+    private sealed class KeyPointProvider : IModelProvider
+    {
+        private readonly string _reply;
+        private readonly List<string> _systems;
+        private readonly List<string> _users;
+
+        public KeyPointProvider(string reply, List<string> systems, List<string> users)
+        {
+            _reply = reply;
+            _systems = systems;
+            _users = users;
+        }
+
+        public string Id => "test:scripted";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            _systems.Add(system);
+            _users.Add(user);
+            return Task.FromResult(_reply);
+        }
 
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
             => Task.FromResult(Array.Empty<float>());
@@ -2011,15 +3634,123 @@ internal static class Program
                 WebVerdict.Read, string.Empty));
     }
     /// <summary>A handler that answers with one canned body, and records what it was asked for.</summary>
+    /// <summary>
+    /// A small HTTP server on 127.0.0.1, written on raw sockets so that the client's real redirect
+    /// handling runs. It records every request's Host and Cookie headers.
+    /// </summary>
+    private sealed class RedirectStubServer : IDisposable
+    {
+        private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        private readonly List<(string Host, string Path, string? Cookie)> _requests = [];
+
+        public RedirectStubServer()
+        {
+            _listener.Start();
+            Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(AcceptLoopAsync);
+        }
+
+        public int Port { get; }
+
+        public IReadOnlyList<(string Host, string Path, string? Cookie)> Requests
+        {
+            get { lock (_requests) return _requests.ToList(); }
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                System.Net.Sockets.TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
+                catch { return; }
+                _ = Task.Run(() => HandleAsync(client));
+            }
+        }
+
+        private async Task HandleAsync(System.Net.Sockets.TcpClient client)
+        {
+            using (client)
+            {
+                var stream = client.GetStream();
+                var buffer = new byte[8192];
+                var head = new System.Text.StringBuilder();
+                while (!head.ToString().Contains("\r\n\r\n"))
+                {
+                    var n = await stream.ReadAsync(buffer);
+                    if (n == 0) return;
+                    head.Append(System.Text.Encoding.ASCII.GetString(buffer, 0, n));
+                }
+
+                var lines = head.ToString().Split("\r\n");
+                var path = lines[0].Split(' ')[1];
+                string? Header(string name) => lines.Skip(1)
+                    .Select(l => l.Split(':', 2))
+                    .Where(parts => parts.Length == 2 && parts[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+                    .Select(parts => parts[1].Trim())
+                    .FirstOrDefault();
+                var host = (Header("Host") ?? string.Empty).Split(':')[0];
+                lock (_requests) _requests.Add((host, path, Header("Cookie")));
+                await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Route(path)));
+            }
+        }
+
+        private string Route(string path)
+        {
+            static string Redirect(string to) =>
+                $"HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            static string Page(string title, string body)
+            {
+                var html = $"<html><head><title>{title}</title></head><body><p>{body}</p></body></html>";
+                return "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                       + $"Content-Length: {System.Text.Encoding.UTF8.GetByteCount(html)}\r\nConnection: close\r\n\r\n{html}";
+            }
+
+            return path switch
+            {
+                "/away" => Redirect($"http://127.0.0.1:{Port}/landing"),
+                "/landing" => Page("Landing", "This page is on another host and must not receive the session."),
+                "/same" => Redirect("/page"),
+                "/page" => Page("Course page", "Week 12 notes are online for the students of this course."),
+                "/to-login" => Redirect($"http://127.0.0.1:{Port}/adfs/ls/?wa=wsignin1.0"),
+                "/loop" => Redirect("/loop"),
+                _ => Page("Other", "Nothing special lives at this address, but the text is long enough."),
+            };
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+        }
+    }
+
+    /// <summary>A fetcher that answers from a function and records what it was asked for: redirect rules without a server.</summary>
+    private sealed class ScriptedFetcher(Func<Uri, WebPage> answer) : IWebFetcher
+    {
+        public List<string> Requested { get; } = [];
+
+        public Task<WebPage> GetAsync(Uri url, string? cookieHeader, CancellationToken ct = default)
+        {
+            Requested.Add(url.ToString());
+            return Task.FromResult(answer(url));
+        }
+    }
+
     private sealed class StubWebHandler : HttpMessageHandler
     {
         private readonly string _body;
         private readonly string _contentType;
 
-        public StubWebHandler(string body, string contentType = "text/html")
+        private readonly System.Net.HttpStatusCode _status;
+
+        public StubWebHandler(string body, string contentType = "text/html",
+            System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK)
         {
             _body = body;
             _contentType = contentType;
+            _status = status;
         }
 
         public List<HttpRequestMessage> Requests { get; } = [];
@@ -2027,7 +3758,7 @@ internal static class Program
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
-            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            var response = new HttpResponseMessage(_status)
             {
                 Content = new StringContent(_body, System.Text.Encoding.UTF8, _contentType),
                 RequestMessage = request

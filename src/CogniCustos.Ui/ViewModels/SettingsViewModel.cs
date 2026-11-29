@@ -20,22 +20,43 @@ public sealed class SettingsViewModel : ObservableObject
         "Section.Storage", "Section.Software", "Section.Notifications", "Section.Offline",
     ];
 
+    /// <summary>
+    /// The sections that have content. The others stay in <see cref="Keys"/> (the sketch) but are
+    /// not listed until they do something: a section that only says "not implemented" is an
+    /// entry that does nothing when pressed (plan A1). They are listed in the deviations.
+    /// </summary>
+    private static readonly HashSet<string> Implemented =
+    [
+        "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Privacy",
+    ];
+
     private SettingsSectionViewModel? _selected;
 
-    public SettingsViewModel()
+    /// <param name="includeDeveloperPreview">
+    /// The appearance section is the interface gallery used while building the screens; its
+    /// buttons put fixture states (made-up reminders) on screen, so it is listed only with the
+    /// demo data, never in the real app.
+    /// </param>
+    public SettingsViewModel(bool includeDeveloperPreview = true)
     {
         Sections = [];
-        for (var i = 0; i < SectionKeys.Length; i++)
+        foreach (var key in SectionKeys)
         {
-            var key = SectionKeys[i];
-            Sections.Add(new SettingsSectionViewModel(key, () => Localizer.Get(key)));
+            if (!Implemented.Contains(key)) continue;
+            if (key == "Section.Appearance" && !includeDeveloperPreview) continue;
+            var title = key;
+            Sections.Add(new SettingsSectionViewModel(key, () => Localizer.Get(title)));
         }
 
-        _selected = Sections[0];
+        _selected = Sections.FirstOrDefault(s => s.Key == "Section.Model") ?? Sections[0];
+        Privacy = new PrivacyViewModel();
         Model = new ModelConfigurationViewModel();
         EmailRetrieval = new EmailRetrievalViewModel();
         WebBrowsing = new WebBrowsingViewModel();
     }
+
+    /// <summary>The content of 隐私设置: how the cloud check works, and the outbound record.</summary>
+    public PrivacyViewModel Privacy { get; }
 
     /// <summary>The content of 邮件抓取配置.</summary>
     public EmailRetrievalViewModel EmailRetrieval { get; }
@@ -63,7 +84,10 @@ public sealed class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowModelConfiguration));
             OnPropertyChanged(nameof(ShowEmailRetrieval));
             OnPropertyChanged(nameof(ShowWebBrowsing));
+            OnPropertyChanged(nameof(ShowPrivacy));
             OnPropertyChanged(nameof(ShowPlaceholder));
+            // the outbound record is read when its section is opened, so it is current
+            if (ShowPrivacy) Privacy.Refresh();
         }
     }
 
@@ -81,9 +105,12 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>网页浏览配置 owns the page list.</summary>
     public bool ShowWebBrowsing => _selected?.Key == "Section.WebsiteBrowsing";
 
+    /// <summary>隐私设置 owns the outbound record.</summary>
+    public bool ShowPrivacy => _selected?.Key == "Section.Privacy";
+
     /// <summary>The generic placeholder only shows for sections with no form at all.</summary>
     public bool ShowPlaceholder =>
-        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing;
+        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPrivacy;
 
     public void RefreshTitles()
     {
@@ -93,9 +120,11 @@ public sealed class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowModelConfiguration));
         OnPropertyChanged(nameof(ShowEmailRetrieval));
         OnPropertyChanged(nameof(ShowWebBrowsing));
+        OnPropertyChanged(nameof(ShowPrivacy));
         OnPropertyChanged(nameof(ShowPlaceholder));
         Model.RefreshText();
         EmailRetrieval.RefreshText();
         WebBrowsing.RefreshText();
+        Privacy.RefreshText();
     }
 }

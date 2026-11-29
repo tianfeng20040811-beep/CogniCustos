@@ -16,29 +16,364 @@ public sealed class DemoShellDataSource : IShellDataSource
         new(Localizer.Get("Demo.TodayUrgent3"), true),
     ];
 
-    public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard() => (
-        DateTime.Today.ToString("yy/MM/dd"),
-        string.Empty,
-        [
-            new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When")),
-        ]);
+    // In-memory calendar entries, so the calendar window can be exercised without a database.
+    private readonly List<CalendarEntry> _entries = [];
+    private int _nextEntryId = 1;
 
-    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard() => (
-        Localizer.Get("Card.Pending"),
-        Localizer.Get("Card.Empty.Pending"),
-        [
-            new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When"),
-                Localizer.Get("Demo.Incoming.Source"), Localizer.Get("Demo.Incoming.File"),
-                tag: Localizer.Get("Card.Tag.Mail")),
-            new CardItem(Localizer.Get("Demo.Plan2.Title"), Localizer.Get("Demo.Plan2.When")),
-        ]);
+    public DemoShellDataSource()
+    {
+        // A few entries so the 7-day strip is not empty in the screenshots. Day +2 stays
+        // free: the calendar round-trip test adds its own entry there.
+        var today = DateTime.Today;
+        Seed(today, "15:00", "17:00", "Demo.Plan1.Title");
+        Seed(today.AddDays(1), "10:00", "12:00", "Demo.Strip1");
+        Seed(today.AddDays(1), "19:30", "20:30", "Demo.Strip2");
+        Seed(today.AddDays(4), "14:00", "16:00", "Demo.Strip3");
+        Seed(today.AddDays(5), "09:00", "10:00", "Demo.Strip2");
+        Seed(today.AddDays(5), "13:00", "14:00", "Demo.Strip1");
+        Seed(today.AddDays(5), "23:00", "23:59", "Demo.Strip4");
+        SeedStudy();
+        SeedReview();
+    }
+
+    // ---------- study page: an in-memory reading record ----------
+
+    private sealed class DemoStudyDoc
+    {
+        public required string Path { get; init; }
+
+        /// <summary>Demo documents are named through the resources so they follow the language.</summary>
+        public string? TitleKey { get; init; }
+
+        public string Title { get; set; } = string.Empty;
+
+        public int Pages { get; set; }
+
+        public int LastPage { get; set; } = 1;
+
+        public DateTime OpenedAt { get; set; }
+
+        public string DisplayTitle => TitleKey is null ? Title : Localizer.Get(TitleKey);
+    }
+
+    private sealed record DemoStudyQuestion(string Path, int Page, string? Key, string Text, DateTime AskedAt)
+    {
+        public string Question => Key is null ? Text : Localizer.Get(Key);
+    }
+
+    private readonly List<DemoStudyDoc> _studyDocs = [];
+    private readonly List<DemoStudyQuestion> _studyQuestions = [];
+
+    /// <summary>Paths of the demo's own study documents (none of them exists on disk).</summary>
+    public const string DemoSadPath = "demo-sad-05.pdf";
+    public const string DemoPlanPath = "demo-lecture.pdf";
+    public const string DemoObPath = "demo-ob-02.pptx";
+
+    private void SeedStudy()
+    {
+        var now = DateTime.Now;
+        _studyDocs.Add(new DemoStudyDoc
+        {
+            Path = DemoSadPath, TitleKey = "Demo.Study.Doc1", Pages = 24, LastPage = 12, OpenedAt = now.AddMinutes(-40),
+        });
+        _studyDocs.Add(new DemoStudyDoc
+        {
+            Path = DemoPlanPath, TitleKey = "Demo.Reader.Title", Pages = DemoReaderService.DefaultPages, LastPage = 3,
+            OpenedAt = now.AddDays(-1),
+        });
+        _studyDocs.Add(new DemoStudyDoc
+        {
+            Path = DemoObPath, TitleKey = "Demo.Study.Doc3", Pages = 18, LastPage = 7, OpenedAt = now.AddDays(-3),
+        });
+
+        // page 12 is the one the user keeps coming back to; page 18 twice; pages 3 and 13 once
+        AskSeed(DemoSadPath, 12, "Demo.Study.Q2", now.AddDays(-3));
+        AskSeed(DemoSadPath, 12, "Demo.Study.Q2", now.AddDays(-1));
+        AskSeed(DemoSadPath, 12, "Demo.Study.Q1", now.AddMinutes(-45));
+        AskSeed(DemoSadPath, 18, "Demo.Study.Q5", now.AddDays(-2));
+        AskSeed(DemoSadPath, 18, "Demo.Study.Q5", now.AddDays(-1).AddHours(-2));
+        AskSeed(DemoSadPath, 3, "Demo.Study.Q3", now.AddDays(-3).AddHours(1));
+        AskSeed(DemoSadPath, 13, "Demo.Study.Q4", now.AddMinutes(-50));
+        AskSeed(DemoPlanPath, 6, "Demo.Study.Q6", now.AddDays(-2));
+        AskSeed(DemoPlanPath, 6, "Demo.Study.Q6", now.AddDays(-1));
+    }
+
+    private void AskSeed(string path, int page, string key, DateTime at) =>
+        _studyQuestions.Add(new DemoStudyQuestion(path, page, key, string.Empty, at));
+
+    public IReadOnlyList<StudyDocument> StudyDocuments() =>
+        _studyDocs.Select(d => new StudyDocument(d.Path, d.DisplayTitle, d.Pages, d.LastPage, d.OpenedAt,
+                _studyQuestions.Count(q => q.Path == d.Path)))
+            .ToList();
+
+    public IReadOnlyList<StudyQuestion> StudyQuestions(string path) =>
+        _studyQuestions.Where(q => q.Path == path)
+            .OrderBy(q => q.AskedAt)
+            .Select(q => new StudyQuestion(q.Page, q.Question, q.AskedAt))
+            .ToList();
+
+    public void StudyOpened(string path, string title, int pageCount)
+    {
+        var doc = _studyDocs.FirstOrDefault(d => d.Path == path);
+        if (doc is null)
+        {
+            _studyDocs.Add(new DemoStudyDoc { Path = path, Title = title, Pages = pageCount, OpenedAt = DateTime.Now });
+            return;
+        }
+
+        if (doc.TitleKey is null) doc.Title = title;
+        if (pageCount > 0) doc.Pages = pageCount;
+        doc.OpenedAt = DateTime.Now;
+    }
+
+    public void StudyPageSeen(string path, int page)
+    {
+        if (_studyDocs.FirstOrDefault(d => d.Path == path) is { } doc && page >= 1) doc.LastPage = page;
+    }
+
+    public void StudyAsked(string path, int page, string question) =>
+        _studyQuestions.Add(new DemoStudyQuestion(path, page, null, question, DateTime.Now));
+
+    public string? StudyForget(string path)
+    {
+        if (_studyDocs.RemoveAll(d => d.Path == path) == 0) return Localizer.Get("Study.Error.Missing");
+        _studyQuestions.RemoveAll(q => q.Path == path);
+        return null;
+    }
+
+    // ---------- review sheet: in memory ----------
+
+    private sealed class DemoReviewItem
+    {
+        public required string Id { get; init; }
+        public required string Path { get; init; }
+        public string? TitleKey { get; init; }
+        public string Title { get; init; } = string.Empty;
+        public int Page { get; init; }
+        public string? QuestionKey { get; init; }
+        public string Question { get; init; } = string.Empty;
+        public string? PointKey { get; set; }
+        public string Point { get; set; } = string.Empty;
+        public string Kind { get; set; } = ReviewKinds.Model;
+        public string? ExcerptKey { get; init; }
+        public string Excerpt { get; init; } = string.Empty;
+        public string? AnswerKey { get; init; }
+        public string Answer { get; init; } = string.Empty;
+        public DateTime CreatedAt { get; init; }
+
+        private static string Text(string? key, string text) => key is null ? text : Localizer.Get(key);
+
+        public ReviewItem ToItem() => new(Id, Path, Text(TitleKey, Title), Page, Text(QuestionKey, Question),
+            Text(PointKey, Point), Kind, Text(ExcerptKey, Excerpt), Text(AnswerKey, Answer), CreatedAt);
+    }
+
+    private readonly List<DemoReviewItem> _review = [];
+    private int _nextReviewId = 1;
+
+    private void SeedReview()
+    {
+        var now = DateTime.Now;
+        void Add(string path, string titleKey, int page, string questionKey, string pointKey, string kind, DateTime at) =>
+            _review.Add(new DemoReviewItem
+            {
+                Id = (_nextReviewId++).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Path = path, TitleKey = titleKey, Page = page, QuestionKey = questionKey,
+                PointKey = pointKey, Kind = kind, ExcerptKey = "Demo.Review.Excerpt", AnswerKey = "Demo.Review.Answer",
+                CreatedAt = at,
+            });
+
+        Add(DemoSadPath, "Demo.Study.Doc1", 12, "Demo.Study.Q1", "Demo.Review.P1", ReviewKinds.Model, now.AddMinutes(-44));
+        Add(DemoSadPath, "Demo.Study.Doc1", 12, "Demo.Study.Q2", "Demo.Review.P2", ReviewKinds.Model, now.AddDays(-1));
+        Add(DemoSadPath, "Demo.Study.Doc1", 3, "Demo.Study.Q3", "Demo.Review.P3", ReviewKinds.Model, now.AddDays(-3));
+        Add(DemoSadPath, "Demo.Study.Doc1", 18, "Demo.Study.Q5", "Demo.Review.P4", ReviewKinds.Fallback, now.AddDays(-2));
+        Add(DemoPlanPath, "Demo.Reader.Title", 6, "Demo.Study.Q6", "Demo.Review.P5", ReviewKinds.User, now.AddDays(-1).AddHours(-3));
+    }
+
+    public IReadOnlyList<ReviewItem> ReviewItems() => _review.Select(i => i.ToItem()).ToList();
+
+    public (ReviewItem? Item, string? Failure) ReviewAdd(ReviewDraft draft)
+    {
+        if (string.IsNullOrWhiteSpace(draft.KeyPoint)) return (null, Localizer.Get("Review.Error.EmptyPoint"));
+
+        var same = _review.FirstOrDefault(i => i.Path == draft.Path && i.Page == draft.Page
+                                                && i.ToItem().Question == draft.Question && i.ToItem().Answer == draft.Answer);
+        if (same is not null) return (same.ToItem(), null);
+
+        var item = new DemoReviewItem
+        {
+            Id = (_nextReviewId++).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Path = draft.Path, Title = draft.DocumentTitle, Page = draft.Page, Question = draft.Question,
+            Point = draft.KeyPoint.Trim(), Kind = draft.KeyPointKind, Excerpt = draft.Excerpt, Answer = draft.Answer,
+            CreatedAt = DateTime.Now,
+        };
+        _review.Add(item);
+        return (item.ToItem(), null);
+    }
+
+    public string? ReviewUpdateKeyPoint(string id, string keyPoint)
+    {
+        if (string.IsNullOrWhiteSpace(keyPoint)) return Localizer.Get("Review.Error.EmptyPoint");
+        if (_review.FirstOrDefault(i => i.Id == id) is not { } item) return Localizer.Get("Review.Error.Missing");
+        item.PointKey = null;
+        item.Point = keyPoint.Trim();
+        item.Kind = ReviewKinds.User;
+        return null;
+    }
+
+    public string? ReviewRemove(string id) =>
+        _review.RemoveAll(i => i.Id == id) == 1 ? null : Localizer.Get("Review.Error.Missing");
+
+    /// <summary>The demo reader opens the demo's own documents under their names and page counts.</summary>
+    private (string TitleKey, int Pages)? KnownDocument(string path) =>
+        _studyDocs.FirstOrDefault(d => d.Path == path && d.TitleKey is not null) is { } doc
+            ? (doc.TitleKey!, doc.Pages)
+            : null;
+
+    private void Seed(DateTime date, string start, string end, string titleKey) =>
+        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, Localizer.Get(titleKey)));
+
+    public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
+    {
+        var rows = CalendarEntries(DateTime.Today, DateTime.Today.AddDays(14))
+            .Select(e => new CardItem(e.Title, $"{e.Date:MM/dd} {e.Start}–{e.End}") { Ref = e.Id })
+            .ToList();
+        return (DateTime.Today.ToString("yy/MM/dd"), string.Empty, rows);
+    }
+
+    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
+        _entries.Where(e => e.Date.Date >= from.Date && e.Date.Date <= to.Date)
+            .OrderBy(e => e.Date).ThenBy(e => e.Start, StringComparer.Ordinal)
+            .ToList();
+
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title)
+    {
+        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, title));
+        return null;
+    }
+
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title)
+    {
+        var index = _entries.FindIndex(e => e.Id == id);
+        if (index < 0) return Localizer.Get("Calendar.Error.Missing");
+        _entries[index] = new CalendarEntry(id, date.Date, start, end, title);
+        return null;
+    }
+
+    public string? DeleteCalendarEntry(string id) =>
+        _entries.RemoveAll(e => e.Id == id) == 1 ? null : Localizer.Get("Calendar.Error.Missing");
+
+    // corrections typed into the edit form, kept so the cards show them (memory only)
+    private readonly Dictionary<string, PendingDraft> _demoEdits = new(StringComparer.Ordinal);
+
+    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard()
+    {
+        var first = new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When"),
+            Localizer.Get("Demo.Incoming.Source"), Localizer.Get("Demo.Incoming.File"),
+            tag: Localizer.Get("Card.Tag.Mail")) { Place = Localizer.Get("Demo.Incoming.Place"), Ref = "demo-1" };
+        var second = new CardItem(Localizer.Get("Demo.Plan2.Title"), Localizer.Get("Demo.Plan2.When")) { Ref = "demo-2" };
+        foreach (var item in new[] { first, second })
+        {
+            if (!_demoEdits.TryGetValue(item.Ref!, out var edit)) continue;
+            item.Title = edit.Title;
+            item.When = $"{edit.Date:MM/dd} {edit.Start}–{edit.End}";
+            item.Place = edit.Place.Length == 0 ? null : edit.Place;
+        }
+
+        return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), [first, second]);
+    }
+
+    public PendingDraft? PendingDraftOf(CardItem item)
+    {
+        if (item.Ref is not ("demo-1" or "demo-2")) return null; // only the sample items can be edited
+        if (_demoEdits.TryGetValue(item.Ref, out var edit)) return edit;
+        var day = new DateTime(DateTime.Today.Year, 11, item.Ref == "demo-1" ? 27 : 28); // the dates the demo cards show
+        var (start, end) = item.Ref == "demo-1" ? ("15:00", "17:00") : ("09:00", "11:00");
+        return new PendingDraft(item.Title, day, start, end, item.Place ?? string.Empty, day, HasEvent: true, HasTask: true);
+    }
+
+    public string? RevisePending(CardItem item, PendingDraft draft)
+    {
+        if (item.Ref is null) return Localizer.Get("Revise.Nothing");
+        if (draft.Title.Trim().Length == 0) return Localizer.Get("Calendar.Error.Title");
+        _demoEdits[item.Ref] = draft;
+        return null;
+    }
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) NoteCard() => (
         Localizer.Get("Card.Note"),
         Localizer.Get("Card.Empty.Note"),
-        [
-            new CardItem(Localizer.Get("Demo.Note1")),
-        ]);
+        NotesText().Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select((text, i) => new CardItem(text) { Ref = i.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+            .ToList());
+
+    public bool IsSample => true;
+
+    /// <summary>Made-up records, one of each kind, so the privacy section can be looked at.</summary>
+    public IReadOnlyList<OutboundLogRow> OutboundRecords(int count)
+    {
+        var now = DateTime.Now;
+        const string cloud = "https://api.example-cloud.com/v1";
+        return new List<OutboundLogRow>
+        {
+            new(now.AddMinutes(-3), "sent-redacted", cloud, 412, ["student_id: ******32"]),
+            new(now.AddMinutes(-20), "sent", cloud, 538, []),
+            new(now.AddHours(-2), "refused-by-user", cloud, 377, ["email: **********du"]),
+            new(now.AddHours(-5), "send-failed", cloud, 291, ["attempted: sent", "error: connection refused"]),
+            new(now.AddDays(-1), "refused-no-consent", cloud, 650, ["student_id: ******32"]),
+        }.Take(Math.Max(0, count)).ToList();
+    }
+
+    // ---------- the AI notes page: an in-memory sandbox ----------
+
+    private string? _notes;
+    private readonly Dictionary<string, (string Text, DateTime At, bool ByUser)> _sandboxEdits = new(StringComparer.Ordinal);
+
+    /// <summary>The notes section and the today page's notes card are one text (as in the real source).</summary>
+    private string NotesText() => _notes ?? Localizer.Get("Demo.Note1");
+
+    public IReadOnlyList<SandboxSection> SandboxSections()
+    {
+        var now = DateTime.Now;
+        var list = new List<SandboxSection>
+        {
+            new("brief", Localizer.Get("Demo.Sandbox.Brief"), now.AddDays(-1).AddHours(-2), false),
+            // the demo note is the student's own words (it is on the today page), not the AI's
+            new("notes", NotesText(), now.AddDays(-3), true),
+            new("output", string.Empty, null, false),
+            new("proposals", Localizer.Get("Demo.Sandbox.Proposals"), now.AddMinutes(-9), false),
+        };
+
+        foreach (var (key, edit) in _sandboxEdits)
+        {
+            var i = list.FindIndex(s => s.Key == key);
+            if (i >= 0) list[i] = new SandboxSection(key, edit.Text, edit.At, edit.ByUser);
+        }
+
+        return list;
+    }
+
+    public IReadOnlyList<SandboxEvent> SandboxActivity(int limit)
+    {
+        var now = DateTime.Now;
+        var plus2 = DateTime.Today.AddDays(2).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        return new List<SandboxEvent>
+        {
+            new(now.AddMinutes(-10), "user: " + Localizer.Get("Demo.Sandbox.Q1")),
+            new(now.AddMinutes(-9), $"proposed block {plus2} 14:00-16:00 '{Localizer.Get("Demo.Strip3")}' -> p-demo1"),
+            new(now.AddDays(-1).AddMinutes(-30), "user: " + Localizer.Get("Demo.Sandbox.Q2")),
+            new(now.AddDays(-1).AddMinutes(-29), $"proposed task '{Localizer.Get("Demo.Sandbox.T1")}' -> p-demo2"),
+            new(now.AddDays(-1).AddMinutes(-28), $"proposed plan item '{Localizer.Get("Demo.Sandbox.P1")}' (mid) -> p-demo3"),
+            new(now.AddDays(-3), "accepted raw #3 into the knowledge base"),
+        }.Take(Math.Max(0, limit)).ToList();
+    }
+
+    public string? SandboxEdit(string section, string text)
+    {
+        if (!SandboxViewModel.SectionKeys.Contains(section)) return Localizer.Get("Sandbox.Error.Unknown");
+        if (section == "notes") _notes = text;
+        else _sandboxEdits[section] = (text, DateTime.Now, true);
+        return null;
+    }
 
     public string? IncomingConfirmed(CardItem item) => null;
 
@@ -46,11 +381,15 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public void NoteEdited(CardItem item, string text)
     {
+        // the edited paragraph replaces its place in the one notes text
+        var paragraphs = NotesText().Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        if (int.TryParse(item.Ref, out var index) && index >= 0 && index < paragraphs.Count) paragraphs[index] = text;
+        _notes = string.Join("\n\n", paragraphs);
     }
 
     public Task<string?> AskAsync(string instruction) => Task.FromResult<string?>(null);
 
-    public string LocalModelStatus() => "qwen2.5:7b（内置）";
+    public string LocalModelStatus() => Localizer.Get("Demo.LocalModel");
 
     public string? EnableOllama(string model) => null;
 
@@ -62,30 +401,30 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public string? DeleteBuiltIn(out string message)
     {
-        message = "已删除内置模型（演示）";
+        message = Localizer.Get("Demo.LocalModelDeleted");
         return null;
     }
 
     public string? SwitchToBuiltIn() => null;
 
     public (string Status, bool Available, bool Enabled) ThunderbirdMail() =>
-        ("3 个文件夹 · 最大 943 MB", true, true);
+        (Localizer.Get("Demo.Thunderbird.Status"), true, true);
 
     public bool SetUseThunderbird(bool enabled) => true;
 
     public IReadOnlyList<MailFolderInfo> MailFolders() =>
     [
-        new("outlook.office365.com", "INBOX", "wutianhao@student.usm.my", "outlook.office365.com", 282.3, true),
-        new("imap.gmail-1.com", "INBOX", "wutianhao373737@gmail.com", "imap.gmail.com", 107.6, true),
-        new("imap.gmail-2.com", "INBOX", "wth373737@gmail.com", "imap.gmail.com", 76.6, false),
-        new("imap.163-1.com", "INBOX", "18916954605@163.com", "imap.163.com", 0.4, true),
+        new("outlook.office365.com", "INBOX", "student@student.example.edu", "outlook.office365.com", 282.3, true),
+        new("imap.gmail-1.com", "INBOX", "study.one@example.com", "imap.gmail.com", 107.6, true),
+        new("imap.gmail-2.com", "INBOX", "study.two@example.com", "imap.gmail.com", 76.6, false),
+        new("imap.163-1.com", "INBOX", "study@example.cn", "imap.163.com", 0.4, true),
     ];
 
     public bool SetMailFolderEnabled(string account, string folder, bool enabled) => true;
 
     public bool SetOnlyMailbox(string mailbox) => true;
 
-    public string FetchNow() => "演示：抓到 1 条，生成 1 个待确认提议";
+    public string FetchNow() => Localizer.Get("Demo.FetchMail");
 
     public void RescanMail()
     {
@@ -99,10 +438,10 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public bool RemoveEmailAccount(string address) => true;
 
-    public string ImportEmailAccounts() => "演示：没有找到 Thunderbird 配置";
+    public string ImportEmailAccounts() => Localizer.Get("Demo.Thunderbird.Import");
 
     public (bool Ok, string Message) TestEmailAccount(string address) =>
-        (true, "已连接 outlook.office365.com（演示）");
+        (true, Localizer.Get("Demo.EmailTest"));
 
     public IReadOnlyList<string> WebSources() => ["https://elearning.usm.my/notices"];
 
@@ -110,16 +449,68 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public bool RemoveWebSource(string url) => true;
 
-    public (string Model, string Url, bool Configured) CloudSettings() =>
-        ("deepseek-flash", "https://api.deepseek.com", true);
+    private List<TaskEntry>? _tasks;
+    private int _nextTask = 100;
 
-    public string? SaveCloud(string model, string url, string apiKey) => null;
+    private List<TaskEntry> DemoTasks => _tasks ??=
+    [
+        new("t1", "Demo.Task.1", DateTime.Today.AddDays(-1), false, "short"),
+        new("t2", "Demo.Task.2", DateTime.Today, false, "short"),
+        new("t3", "Demo.Task.3", DateTime.Today.AddDays(3), false, "mid"),
+        new("t4", "Demo.Task.4", DateTime.Today.AddDays(20), false, "long"),
+        new("t5", "Demo.Task.5", null, false, "short"),
+        new("t6", "Demo.Task.6", DateTime.Today.AddDays(-3), true, "short"),
+    ];
+
+    /// <summary>Sample titles are kept as resource keys so they follow the language; typed titles stay as typed.</summary>
+    public IReadOnlyList<TaskEntry> Tasks() => DemoTasks
+        .Select(t => t.Title.StartsWith("Demo.Task.", StringComparison.Ordinal) ? t with { Title = Localizer.Get(t.Title) } : t)
+        .ToList();
+
+    public string? AddTask(string title, DateTime? due)
+    {
+        DemoTasks.Add(new($"t{_nextTask++}", title, due, false, "short"));
+        return null;
+    }
+
+    public string? UpdateTask(string id, string title, DateTime? due, string level) =>
+        ChangeTask(id, t => t with { Title = title, Due = due, Level = level });
+
+    public string? SetTaskDone(string id, bool done) => ChangeTask(id, t => t with { Done = done });
+
+    public string? DeleteTask(string id) =>
+        DemoTasks.RemoveAll(t => t.Id == id) > 0 ? null : Localizer.Get("Tasks.Error.Gone");
+
+    private string? ChangeTask(string id, Func<TaskEntry, TaskEntry> change)
+    {
+        var at = DemoTasks.FindIndex(t => t.Id == id);
+        if (at < 0) return Localizer.Get("Tasks.Error.Gone");
+        DemoTasks[at] = change(DemoTasks[at]);
+        return null;
+    }
+
+    private bool _cloudRemoved;
+
+    public (string Model, string Url, bool Configured) CloudSettings() =>
+        _cloudRemoved ? (string.Empty, string.Empty, false) : ("deepseek-flash", "https://api.deepseek.com", true);
+
+    public string? SaveCloud(string model, string url, string apiKey)
+    {
+        _cloudRemoved = false;
+        return null;
+    }
+
+    public string? RemoveCloud()
+    {
+        _cloudRemoved = true;
+        return null;
+    }
 
     public bool GpuEnabled() => false;
 
     public string? SetGpu(bool enabled) => null;
 
-    public IReaderService CreateReader() => new DemoReaderService();
+    public IReaderService CreateReader() => new DemoReaderService(KnownDocument);
 
     // ---------- advanced panel (demo store) ----------
     //
@@ -140,7 +531,7 @@ public sealed class DemoShellDataSource : IShellDataSource
     public AdvancedSnapshot AdvancedSnapshot() => new(
     [
         new AdvancedItemData("prompt", "Prompt.Chat.Title", "Prompt.Chat.Purpose",
-            "CogniCustosRuntime.ChatAsync（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "CogniCustosRuntime.ChatAsync"),
             [
                 new AdvancedRowData("Prompt.Chat.Persona", "", "你是 CogniCustos 的助手，运行在学生的本地电脑上。…",
                     false, "chat.system", "persona"),
@@ -148,21 +539,21 @@ public sealed class DemoShellDataSource : IShellDataSource
                     "chat.system", "protocol"),
             ]),
         new AdvancedItemData("prompt", "Prompt.LecturePersona.Title", "Prompt.LecturePersona.Purpose",
-            "DocLecture.OutlineAsync / AskAsync（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "DocLecture.OutlineAsync / AskAsync"),
             [
                 new AdvancedRowData("Prompt.LecturePersona.Persona", "", Prompt("lecture.persona/persona"),
                     false, "lecture.persona", "persona", IsOverridden("lecture.persona/persona")),
             ],
             CanTry: true),
         new AdvancedItemData("prompt", "Prompt.Summary.Title", "Prompt.Summary.Purpose",
-            "RawStore.Summarizer（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "RawStore.Summarizer"),
             [
                 new AdvancedRowData("Prompt.Summary.Instruction", "", Prompt("summary.one-line/instruction"),
                     false, "summary.one-line", "instruction", IsOverridden("summary.one-line/instruction")),
             ],
             CanTry: true),
         new AdvancedItemData("parameter", "Advanced.Llama.Title", "Advanced.Llama.Purpose",
-            "LlamaModelProvider（演示数据）",
+            string.Format(Localizer.Get("Demo.CallSite"), "LlamaModelProvider"),
             [
                 new AdvancedRowData(null, "contextSize", "2048", false),
                 new AdvancedRowData(null, "maxTokens", "512", false),
@@ -173,11 +564,11 @@ public sealed class DemoShellDataSource : IShellDataSource
     {
         var id = promptKey + "/" + segmentId;
         if (!PromptDefaults.ContainsKey(id))
-            return new PromptEditResult("演示数据里没有这一段。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Missing"), string.Empty, false);
         if (id == "chat.system/protocol")
-            return new PromptEditResult("这一段的格式由代码固定，不能编辑。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Locked"), string.Empty, false);
         if (string.IsNullOrWhiteSpace(text))
-            return new PromptEditResult("内容不能为空；想恢复原文请点「恢复默认」。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Empty"), string.Empty, false);
 
         _promptStore[id] = text.Trim();
         return new PromptEditResult(null, _promptStore[id], IsOverridden(id));
@@ -187,9 +578,9 @@ public sealed class DemoShellDataSource : IShellDataSource
     {
         var id = promptKey + "/" + segmentId;
         if (!PromptDefaults.TryGetValue(id, out var text))
-            return new PromptEditResult("演示数据里没有这一段。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Missing"), string.Empty, false);
         if (id == "chat.system/protocol")
-            return new PromptEditResult("这一段的格式由代码固定，不能编辑。", string.Empty, false);
+            return new PromptEditResult(Localizer.Get("Demo.Prompt.Locked"), string.Empty, false);
 
         _promptStore[id] = text;
         return new PromptEditResult(null, text, false);
@@ -197,7 +588,7 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public IReadOnlyList<string> WebAllowedDomains() => _demoAllowed;
 
-    public string FetchWebNow() => "演示：读到 2 个网页，生成 1 条待确认";
+    public string FetchWebNow() => Localizer.Get("Demo.FetchWeb");
 
     private static readonly List<string> _demoAllowed = ["www.usm.my"];
 
@@ -213,7 +604,7 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public string? SetWebCookie(string host, string cookieHeader)
     {
-        if (string.IsNullOrWhiteSpace(cookieHeader)) return "Cookie 内容为空。";
+        if (string.IsNullOrWhiteSpace(cookieHeader)) return Localizer.Get("Demo.CookieEmpty");
         _demoCookies.Add(host);
         return null;
     }
@@ -223,15 +614,15 @@ public sealed class DemoShellDataSource : IShellDataSource
     public bool WebCookieSet(string host) => _demoCookies.Contains(host);
 
     public Task<string> ReadWebOnceAsync(string url) =>
-        Task.FromResult("演示：读到 6631 字 · Universiti Sains Malaysia");
+        Task.FromResult(Localizer.Get("Demo.WebRead"));
 
-    public VoiceInfo SpeechStatus() => new(true, "system", "演示：系统语音识别");
+    public VoiceInfo SpeechStatus() => new(true, "system", Localizer.Get("Demo.Speech"));
 
     public Task<VoiceResult> ListenAsync(CancellationToken ct = default) =>
-        Task.FromResult(new VoiceResult(true, "演示的语音输入", "", 12, "system"));
+        Task.FromResult(new VoiceResult(true, Localizer.Get("Demo.VoiceText"), "", 12, "system"));
 
     public string? UseModelSpeech(bool useModel) =>
-        useModel ? "演示没有接语音识别模型。" : null;
+        useModel ? Localizer.Get("Demo.NoAsrModel") : null;
 
     public void LanguageChanged(string culture)
     {
@@ -240,12 +631,12 @@ public sealed class DemoShellDataSource : IShellDataSource
 
     public Task<CloudTestResult> TestCloudAsync(string model, string url, string apiKey) =>
         Task.FromResult(string.IsNullOrWhiteSpace(url)
-            ? new CloudTestResult(false, "演示：接口地址为空。", 1)
-            : new CloudTestResult(true, "演示：已连通 " + model, 42));
+            ? new CloudTestResult(false, Localizer.Get("Demo.CloudUrlEmpty"), 1)
+            : new CloudTestResult(true, string.Format(Localizer.Get("Demo.CloudOk"), model), 42));
     public Task<PromptTryResult> TryPromptAsync(string promptKey) =>
         Task.FromResult(new PromptTryResult(true,
-            "演示：这段提示词会作为 system 消息发送。",
-            "（演示回答）这条提示词看起来没问题。",
+            Localizer.Get("Demo.TryPrompt"),
+            Localizer.Get("Demo.TryAnswer"),
             12, string.Empty));
 
     private string Prompt(string id) => _promptStore.TryGetValue(id, out var text) ? text : string.Empty;

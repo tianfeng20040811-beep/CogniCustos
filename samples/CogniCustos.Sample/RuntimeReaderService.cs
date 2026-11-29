@@ -104,6 +104,10 @@ public sealed class RuntimeReaderService : IReaderService
         return await _lecture.AskAsync(ask, regionPng, ct).ConfigureAwait(false);
     }
 
+    /// <summary>One review key point from the explanation, or null when no model can write one.</summary>
+    public Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default) =>
+        _lecture.KeyPointAsync(question, answer, ct);
+
     /// <summary>What the last question looked like, for the diagnostics and the test-run sheet.</summary>
     public AskTrace LastAskTrace { get; private set; } = new(0, 0, false, 0);
 

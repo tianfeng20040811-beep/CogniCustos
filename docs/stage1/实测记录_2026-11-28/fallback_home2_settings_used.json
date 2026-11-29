@@ -1,0 +1,8 @@
+{
+  "CloudBaseUrl": "http://127.0.0.1:18732/v1",
+  "CloudModel": "stub-model",
+  "CloudApiKey": "test-key-not-real",
+  "LocalModelSource": "ollama",
+  "OllamaModel": "qwen2.5:1.5b",
+  "UseThunderbird": false
+}

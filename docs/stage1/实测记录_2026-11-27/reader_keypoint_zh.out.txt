@@ -1,0 +1,42 @@
+borrowed local model: qwen2.5:3b
+open: 1. Intro to SAD_2026_27.pdf · 17 pages · page 4
+rect: 0,0 → 0,0   question: 这一页讲的系统是什么意思？
+---- system ----
+你是一位博学、热心的学长/学姐，正在陪学弟/学妹看一份课程材料。你讲得具体、口语、不端架子；先给结论再给理由，用材料里的原话作证据，指出在哪一页。看不清或材料里没有写的，就直接说不确定，不要编造。回答用提问者使用的语言。
+
+Answer language: English, the interface language. Use it whenever the user has not chosen otherwise.
+The user's own language beats the interface language: if their question in this turn is written in another language, or names one explicitly, that language wins — answer entirely in it and do not translate the question back into English.
+Never mix languages in one answer; keep proper names, code, file names and quoted passages exactly as they are.
+---- user ----
+材料：1. Intro to SAD_2026_27.pdf，当前第 4 页。
+这一页的文字（可能不完整）：
+[lecture slide text removed]
+
+学弟/学妹这一问没有框选，是想让你按整页内容回答。
+能定位到具体段落就说明在第几句/哪个位置；需要聚焦某处时可以请对方先框一下。
+
+（用户这一问用的是中文：请整段用简体中文回答，不要翻成别的语言。）
+问题：这一页讲的系统是什么意思？
+（请用简体中文回答。）
+
+---- end prompt ----
+trace: regionChars=0 hadBox=False regionPngBytes=0
+answer (8388 ms, 234 chars):
+[lecture slide text removed]
+---- system ----
+把下面这段讲解提炼成一条复习要点，让学生扫一眼就能想起这一处讲的是什么。只写一句，不超过 40 个字；直接写结论或关键概念，不要写“这段讲的是”之类的开场白，不要列表，不要加引号，不要编造讲解里没有的内容。
+
+Answer language: English, the interface language. Use it whenever the user has not chosen otherwise.
+The user's own language beats the interface language: if their question in this turn is written in another language, or names one explicitly, that language wins — answer entirely in it and do not translate the question back into English.
+Never mix languages in one answer; keep proper names, code, file names and quoted passages exactly as they are.
+---- user ----
+学生的问题：
+这一页讲的系统是什么意思？
+
+讲解：
+[lecture slide text removed]
+
+（请用简体中文写这条要点。）
+
+---- end prompt ----
+key point (255 ms, 21 chars): 系统设计中的分析部分包括理解问题和识别需求

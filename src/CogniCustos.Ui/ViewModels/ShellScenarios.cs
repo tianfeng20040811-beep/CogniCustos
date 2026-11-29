@@ -18,6 +18,28 @@ public static class ShellScenarios
         {
             case "home":
                 break;
+            case "home-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                break;
+            case "assistant":
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "calendar-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Calendar);
+                break;
+            case "calendar-assistant":
+                vm.Navigate(NavPage.Calendar);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "inbox-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Inbox);
+                break;
+            case "assistant-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
             case "appearance":
                 vm.ToggleSettingsCommand.Execute(null);
                 Select(vm, "Section.Appearance");
@@ -38,7 +60,7 @@ public static class ShellScenarios
                 break;
             case "settings-deep":
                 vm.ToggleSettingsCommand.Execute(null);
-                vm.Settings.Selected = vm.Settings.Sections[5];
+                vm.Settings.Selected = vm.Settings.Sections[^1]; // the deepest listed section
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 break;
             case "settings-model":
@@ -79,13 +101,141 @@ public static class ShellScenarios
                 vm.IsLanguageMenuOpen = true;
                 break;
             case "calendar":
-                vm.Calendar.Open();
+                // v2: the calendar is a page
+                vm.Navigate(NavPage.Calendar);
                 break;
-            case "reasoning":
-                vm.Reasoning.OpenList();
+            case "inbox":
+                vm.Navigate(NavPage.Inbox);
                 break;
-            case "trajectory":
-                vm.Reasoning.ToggleTrajectory();
+            case "study":
+                vm.Navigate(NavPage.Study);
+                break;
+            case "study-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                break;
+            case "study-assistant":
+                vm.Navigate(NavPage.Study);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "review-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowReview = true;
+                break;
+            case "review-cover-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowReview = true;
+                vm.Study.Review.Cover = true;
+                vm.Study.Review.AllRows().First().IsRevealed = true;
+                break;
+            case "review-open":
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowReview = true;
+                vm.Study.Review.AllRows().First().IsExpanded = true;
+                break;
+            case "reader-review-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                vm.Reader.Question = Localizer.Get("Reader.DefaultQuestion");
+                vm.Reader.AskAsync().GetAwaiter().GetResult();
+                vm.Reader.AddToReviewAsync(vm.Reader.Exchanges[0]).GetAwaiter().GetResult();
+                break;
+            case "privacy-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                _ = vm.Outbound.AskAsync(new OutboundPrompt("https://api.example-cloud.com/v1",
+                [
+                    new OutboundSpot("student_id", "…这一页是我的作业，我的学号是 98765432，帮我看看这一段…",
+                        "…这一页是我的作业，我的学号是 [STUDENT_ID]，帮我看看这一段…"),
+                    new OutboundSpot("email", "…有问题请联系 ali@student.example.edu 或者…",
+                        "…有问题请联系 [EMAIL] 或者…"),
+                ], "这一页是我的作业，我的学号是 98765432，帮我看看这一段。有问题请联系 ali@student.example.edu 或者组长。",
+                "这一页是我的作业，我的学号是 [STUDENT_ID]，帮我看看这一段。有问题请联系 [EMAIL] 或者组长。"));
+                break;
+            case "study-empty":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                foreach (var row in vm.Study.Documents.ToList())
+                {
+                    row.ForgetCommand.Execute(null); // arms
+                    row.ForgetCommand.Execute(null); // removes
+                }
+
+                break;
+            case "ask-multiline-zh":
+                // A3: three lines in the ask box, the second and third started with Shift+Enter
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.InputText = "帮我安排下周的复习：" + Environment.NewLine + "周三下午两点到四点复习组织行为学"
+                               + Environment.NewLine + "周五前读完第三到五章";
+                break;
+            case "tasks-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                break;
+            case "tasks-edit-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                vm.Tasks.Groups[1].Rows[0].EditCommand.Execute(null);
+                break;
+            case "tasks-delete-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                vm.Tasks.Groups[1].Rows[0].DeleteCommand.Execute(null);
+                break;
+            case "tasks-assistant-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Tasks);
+                vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "tasks":
+                vm.Navigate(NavPage.Tasks);
+                break;
+            case "chat-note-zh":
+                // 11-29: the whole answer in the panel, the note about which model answered on its own line
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.InputText = "第三章怎么复习比较好？";
+                vm.SubmitInputCommand.Execute(null); // asking opens the panel and clears its suggestions
+                var noted = vm.Chat[^1];
+                noted.Text = "可以分三步：" + Environment.NewLine
+                             + "1. 先把第三章的例题重新做一遍，只看题目，不看答案。" + Environment.NewLine
+                             + "2. 对照讲义第 12 到 15 页，把做错的地方标出来。" + Environment.NewLine
+                             + "3. 最后做课后练习一到五，做完再看答案。";
+                noted.Note = "（云端连不上，这次由本地模型 qwen2.5:3b 回答。）";
+                noted.IsPending = false;
+                break;
+            case "chat":
+                vm.InputText = "帮我把 SDLC 复习排进下周";
+                vm.SubmitInputCommand.Execute(null);
+                break;
+            case "settings-privacy-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleSettingsCommand.Execute(null);
+                Select(vm, "Section.Privacy");
+                break;
+            case "help-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleHelpCommand.Execute(null);
+                break;
+            case "reminder-zh":
+                // what the student sees at 14:50 with a test at 15:00 and a draft due tomorrow
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ShowReminder(new ReminderNotice("task:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Reminder.Task"),
+                    DateTime.Today.AddDays(1), null));
+                vm.ShowReminder(new ReminderNotice("block:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
+                    DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)));
+                break;
+            case "sandbox":
+                vm.Navigate(NavPage.Sandbox);
+                break;
+            case "sandbox-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Sandbox);
+                break;
+            case "sandbox-edit-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Sandbox);
+                vm.Sandbox.Sections[0].EditCommand.Execute(null);
                 break;
             case "dialog-incoming":
                 OpenFirstRow(vm.Cards[1]);
@@ -94,8 +244,13 @@ public static class ShellScenarios
                 OpenFirstRow(vm.Cards[2]);
                 break;
             case "dialog-compose":
+                OpenFirstRow(vm.Cards[2]);
+                Click(vm, primary: false, Localizer.Get("Dialog.AiHandle"));
+                break;
+            case "dialog-revise-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 OpenFirstRow(vm.Cards[1]);
-                Click(vm, primary: false, Localizer.Get("Dialog.More"));
+                Click(vm, primary: false, Localizer.Get("Dialog.Revise"));
                 break;
             case "reader":
                 OpenReader(vm);

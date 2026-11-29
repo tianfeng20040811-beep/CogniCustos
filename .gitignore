@@ -7,3 +7,6 @@ state/
 *.suo
 __pycache__/
 artifacts/
+
+# Git Bash crash dumps (msys)
+*.stackdump

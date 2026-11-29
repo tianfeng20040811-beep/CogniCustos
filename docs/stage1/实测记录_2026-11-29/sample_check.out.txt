@@ -1,0 +1,15 @@
+# 2026-11-29: sample self-check (--check) at the commit of the fixes. It makes new data folders under artifacts/sample-check and fetches no mail.
+
+line     : 2 entries
+plan     : 1 blocks
+incoming : 1 proposals
+notes    : 1 paragraphs
+approve  : blocks 1 -> 2, pending left 0
+card rows: 2 (multi landing point: True)
+study    : documents 1, review 1, ok True
+sandbox  : activity True, edit True
+privacy  : outbound records 1, ok True
+reminder : due now 2 (block 03:40 check: starts soon; task 00:00 Review AKP202w chapters 3-4), ok True
+answer   : 121 characters on 4 lines, notes 1, ok True
+english  : 29 texts, with Chinese 0, ok True
+OK: confirm wrote through the approval gate

@@ -71,7 +71,8 @@ public sealed class DocLecture
         var corpus = BuildCorpus(pageTexts);
         if (corpus.Length == 0)
         {
-            return new LectureOutline("（这份文件没有可读的文字层，可能整份都是图片。）", [], "none");
+            return new LectureOutline(PromptLanguage.L("（这份文件没有可读的文字层，可能整份都是图片。）",
+                "(This file has no readable text layer; it may be all images.)"), [], "none");
         }
 
         var provider = _models.Resolve(ModelRole.Reasoning);
@@ -212,13 +213,98 @@ public sealed class DocLecture
         try
         {
             PromptTrace?.Invoke(Persona, user.ToString());
-            return (await provider.CompleteAsync(Persona, user.ToString(), ct).ConfigureAwait(false)).Trim();
+            var reply = await ModelCalls.CompleteAsync(provider, Persona, user.ToString(), ct).ConfigureAwait(false);
+            return reply.FellBack ? ModelCalls.FallbackNote(reply) + "\n\n" + reply.Text.Trim() : reply.Text.Trim();
+        }
+        catch (OutboundRefusedException refused)
+        {
+            return refused.Message;
         }
         catch (Exception ex)
         {
-            return "模型调用失败：" + ex.Message;
+            return PromptLanguage.L("模型调用失败：", "The model call failed: ") + ex.Message;
         }
     }
+
+    /// <summary>Longest key point kept from a model reply; the review sheet shows one or two lines.</summary>
+    public const int KeyPointMaxChars = 80;
+
+    /// <summary>
+    /// Condense an explanation into one review key point, for the review sheet. Returns null
+    /// when no model is available or the call fails: the caller then cuts a fallback point from
+    /// the explanation itself and marks it as such (docs/PARTITION-MODEL.md §6.9).
+    /// </summary>
+    public async Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(answer)) return null;
+
+        var provider = _models.Resolve(ModelRole.Reasoning);
+        if (provider is null || provider is StandbyModelProvider) return null;
+
+        // the point follows the explanation's language, not the interface's
+        var chinese = PromptLanguage.LooksChinese(answer);
+        string T(string zh, string en) => chinese ? zh : en;
+
+        var user = new StringBuilder()
+            .AppendLine(T("学生的问题：", "The student's question:"))
+            .AppendLine(string.IsNullOrWhiteSpace(question) ? T("（没有写问题，只是请你讲解）", "(no question, just asked for an explanation)") : Clip(question, 300))
+            .AppendLine()
+            .AppendLine(T("讲解：", "The explanation:"))
+            .AppendLine(Clip(answer, 2500))
+            .AppendLine()
+            .AppendLine(T("（请用简体中文写这条要点。）", "(Write the key point in English.)"));
+
+        var system = PromptCatalog.Render(PromptKeys.LectureKeyPoint);
+        try
+        {
+            PromptTrace?.Invoke(system, user.ToString());
+            var raw = await provider.CompleteAsync(system, user.ToString(), ct).ConfigureAwait(false);
+            return CleanKeyPoint(raw);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke("key point failed: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// One clean line from a model reply: the first non-empty line, without a "要点：" label,
+    /// list markers or quotes, at most <see cref="KeyPointMaxChars"/> characters. Null when
+    /// nothing usable is left.
+    /// </summary>
+    public static string? CleanKeyPoint(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+
+        foreach (var candidate in raw.Replace("\r", string.Empty).Split('\n'))
+        {
+            var line = candidate.Trim();
+
+            // list markers: "- ", "* ", "• ", "1. ", "1、", "1)" — but not "2.5 倍"
+            line = ListMarker.Replace(line, string.Empty);
+            line = Label.Replace(line, string.Empty);
+            line = line.Trim().Trim('"', '\'', '“', '”', '「', '」').Trim();
+
+            // an opener on a line of its own ("好的：", "Key point:") is not the point
+            if (line.Length == 0 || line.EndsWith(':') || line.EndsWith('：')) continue;
+
+            return line.Length <= KeyPointMaxChars ? line : line[..KeyPointMaxChars].TrimEnd() + "…";
+        }
+
+        return null;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ListMarker =
+        new(@"^(?:[-*•·>#]+\s*|\d+(?:[、)]|\.\s)\s*)+");
+
+    private static readonly System.Text.RegularExpressions.Regex Label =
+        new(@"^(?:复习要点|要点|关键点|key\s*point|summary)\s*[:：]\s*",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>
     /// Why nothing can answer, in the reader's own words: what is registered, what is usable, and
@@ -266,7 +352,7 @@ public sealed class DocLecture
 
         var head = pageTexts.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
         var summary = head is null
-            ? "（没有文字层）"
+            ? PromptLanguage.L("（没有文字层）", "(no text layer)")
             : Clip(Collapse(head), 220);
 
         return new LectureOutline(summary, sections, "fallback");

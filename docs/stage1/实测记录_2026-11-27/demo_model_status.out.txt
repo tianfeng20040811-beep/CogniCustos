@@ -1,0 +1,10 @@
+borrowed local model: qwen2.5:3b
+data       : <temp>\home1
+settings   : <temp>\home1\state\settings.json
+cloud      : configured=False model='qwen2.5:7b' base='' key=
+prompts    : <temp>\home1\state\prompts.json
+
+registered providers:
+  ollama:qwen2.5:3b              role=Reasoning    available=True
+
+resolve(reasoning) = ollama:qwen2.5:3b   → questions will use this

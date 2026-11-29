@@ -8,8 +8,8 @@
 
   <!-- A floating child window: title bar drags it, minimize collapses it to the bar,
        close hides it. Opened by clicking the date on the first card. -->
-  <Border Width="{Binding Calendar.WindowWidth}"
-          Height="{Binding Calendar.WindowHeight}"
+  <Border Width="{Binding Calendar.FrameWidth}"
+          Height="{Binding Calendar.FrameHeight}"
           Background="{StaticResource CalendarBg}"
           BorderBrush="{StaticResource CalendarLine}" BorderThickness="1"
           CornerRadius="4"
@@ -61,11 +61,13 @@
           </StackPanel>
 
           <Button Classes="winBtn" Command="{Binding Calendar.ToggleMinimizeCommand}"
+                  IsVisible="{Binding Calendar.IsFloating}"
                   ToolTip.Tip="{DynamicResource Calendar.Minimize}">
             <TextBlock Classes="glyph" Text="{Binding Calendar.MinimizeGlyph}" FontSize="14" />
           </Button>
 
           <Button Classes="winBtn" Command="{Binding Calendar.CloseCommand}"
+                  IsVisible="{Binding Calendar.IsFloating}"
                   ToolTip.Tip="{DynamicResource Calendar.Close}">
             <TextBlock Classes="glyph" Text="&#xE711;" FontSize="14" />
           </Button>
@@ -107,16 +109,29 @@
                   <DataTemplate x:DataType="vm:CalendarDay">
                     <Border Background="{StaticResource CalendarCell}"
                             BorderBrush="{StaticResource CalendarLine}" BorderThickness="1,0,1,1"
-                            MinHeight="52">
-                      <Grid>
-                        <Border Width="28" Height="28" CornerRadius="14"
-                                Background="{StaticResource CalendarToday}"
-                                IsVisible="{Binding IsToday}" />
-                        <TextBlock Text="{Binding Number}" FontSize="14"
-                                   Foreground="{StaticResource CalendarInk}"
-                                   Opacity="{Binding TextOpacity}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                      </Grid>
+                            MinHeight="46">
+                      <!-- the whole cell is a button: click selects the day below -->
+                      <Button Command="{Binding SelectCommand}" Padding="0" Margin="0"
+                              Background="Transparent" BorderThickness="0" CornerRadius="0"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                        <Grid>
+                          <Border BorderBrush="{StaticResource CalendarToday}" BorderThickness="2"
+                                  IsVisible="{Binding IsSelected}" />
+                          <Border Width="28" Height="28" CornerRadius="14"
+                                  Background="{StaticResource CalendarToday}"
+                                  IsVisible="{Binding IsToday}" />
+                          <TextBlock Text="{Binding Number}" FontSize="14"
+                                     Foreground="{StaticResource CalendarInk}"
+                                     Opacity="{Binding TextOpacity}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding EntryCountText}" FontSize="10"
+                                     Foreground="{StaticResource CalendarInk}"
+                                     IsVisible="{Binding HasEntries}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                     Margin="0,0,0,3" />
+                        </Grid>
+                      </Button>
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -125,12 +140,67 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- reserved area: the sample text comes later -->
-        <Border Grid.Row="2" Height="150" Margin="0,14,0,0"
+        <!-- the selected day: its entries on the left, the add/edit form on the right -->
+        <Border Grid.Row="2" Height="196" Margin="0,12,0,0" Padding="14,10"
                 Background="{StaticResource CalendarAgenda}" CornerRadius="2">
-          <TextBlock Text="{DynamicResource Calendar.Reserved}" FontSize="14"
-                     Foreground="{StaticResource CalendarInkFaint}"
-                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+          <Grid ColumnDefinitions="*,18,380">
+
+            <Grid Grid.Column="0" RowDefinitions="Auto,*">
+              <TextBlock Grid.Row="0" Text="{Binding Calendar.SelectedDayTitle}" FontSize="15"
+                         Foreground="{StaticResource CalendarInk}" Margin="0,0,0,6" />
+              <TextBlock Grid.Row="1" Text="{Binding Calendar.DayEmptyText}" FontSize="13"
+                         Foreground="{StaticResource CalendarInkFaint}"
+                         IsVisible="{Binding Calendar.DayIsEmpty}" />
+              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding Calendar.DayEntries}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CalendarEntryRow">
+                      <Grid ColumnDefinitions="96,*,Auto,Auto" Margin="0,2">
+                        <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="13"
+                                   Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13"
+                                   Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="2" Content="{Binding EditText}" Command="{Binding EditCommand}"
+                                FontSize="12" Padding="8,2" Margin="6,0,0,0" />
+                        <Button Grid.Column="3" Content="{Binding DeleteText}" Command="{Binding DeleteCommand}"
+                                FontSize="12" Padding="8,2" Margin="6,0,0,0" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Grid>
+
+            <StackPanel Grid.Column="2" Spacing="6">
+              <TextBlock Text="{Binding Calendar.FormHeading}" FontSize="15"
+                         Foreground="{StaticResource CalendarInk}" />
+              <Grid ColumnDefinitions="Auto,*" >
+                <TextBlock Grid.Column="0" Text="{Binding Calendar.FormTitleLabel}" FontSize="13" Width="44"
+                           Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center" />
+                <TextBox Grid.Column="1" Text="{Binding Calendar.FormTitle}" FontSize="13" MaxLength="120" />
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding Calendar.FormStartLabel}" FontSize="13" Width="44"
+                           Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center" />
+                <TextBox Text="{Binding Calendar.FormStart}" FontSize="13" Width="80" MaxLength="5" />
+                <TextBlock Text="{Binding Calendar.FormEndLabel}" FontSize="13"
+                           Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                <TextBox Text="{Binding Calendar.FormEnd}" FontSize="13" Width="80" MaxLength="5" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="{Binding Calendar.SaveText}" Command="{Binding Calendar.SaveCommand}"
+                        FontSize="13" Padding="14,4" />
+                <Button Content="{Binding Calendar.CancelText}" Command="{Binding Calendar.CancelEditCommand}"
+                        IsVisible="{Binding Calendar.IsEditing}" FontSize="13" Padding="14,4" />
+                <TextBlock Text="{Binding Calendar.Message}" FontSize="12" Foreground="#FFB3261E"
+                           IsVisible="{Binding Calendar.ShowErrorMessage}" VerticalAlignment="Center"
+                           TextWrapping="Wrap" MaxWidth="220" />
+                <TextBlock Text="{Binding Calendar.Message}" FontSize="12" Foreground="#FF2E7D32"
+                           IsVisible="{Binding Calendar.ShowDoneMessage}" VerticalAlignment="Center" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
         </Border>
       </Grid>
     </Grid>
