@@ -188,6 +188,12 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         // Today page (visual unification): the 7-day strip, the summary line, inline decisions,
         // and an assistant panel that stays closed until it is asked something.
         ToggleAssistantCommand = new RelayCommand(() => AssistantOpen = !AssistantOpen);
+        NewConversationCommand = new RelayCommand(() =>
+        {
+            Chat.Clear();
+            OnPropertyChanged(nameof(ChatIsEmpty));
+            _source.NewConversation();
+        });
         ConfirmIncomingCommand = new RelayCommand(parameter =>
         {
             if (HeadOf(parameter) is not { } item) return;
@@ -378,6 +384,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     private bool _assistantOpen;
 
     public RelayCommand ToggleAssistantCommand { get; }
+
+    /// <summary>Clear the panel and forget the earlier turns.</summary>
+    public RelayCommand NewConversationCommand { get; }
 
     /// <summary>Confirm a pending item straight from its row; parameter is the <see cref="CardItem"/>.</summary>
     public RelayCommand ConfirmIncomingCommand { get; }

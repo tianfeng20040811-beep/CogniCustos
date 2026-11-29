@@ -91,6 +91,7 @@
   <x:String x:Key="Assistant.InputTip">Enter 发送，Shift+Enter 换行</x:String>
   <x:String x:Key="Assistant.Open">打开助手面板</x:String>
   <x:String x:Key="Assistant.Collapse">收起助手面板</x:String>
+  <x:String x:Key="Assistant.NewChat">新对话</x:String>
   <x:String x:Key="Assistant.Suggest1">这周有什么安排？</x:String>
   <x:String x:Key="Assistant.Suggest2">帮我安排这周的复习</x:String>
   <x:String x:Key="Assistant.Suggest3">待确认里有哪些事项？</x:String>

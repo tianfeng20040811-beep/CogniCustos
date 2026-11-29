@@ -91,6 +91,7 @@
   <x:String x:Key="Assistant.InputTip">Enter sends, Shift+Enter starts a new line</x:String>
   <x:String x:Key="Assistant.Open">Open the assistant panel</x:String>
   <x:String x:Key="Assistant.Collapse">Close the assistant panel</x:String>
+  <x:String x:Key="Assistant.NewChat">New conversation</x:String>
   <x:String x:Key="Assistant.Suggest1">What is on this week?</x:String>
   <x:String x:Key="Assistant.Suggest2">Plan my revision for this week</x:String>
   <x:String x:Key="Assistant.Suggest3">What is waiting for my OK?</x:String>

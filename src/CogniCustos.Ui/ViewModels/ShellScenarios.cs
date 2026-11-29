@@ -191,6 +191,16 @@ public static class ShellScenarios
             case "tasks":
                 vm.Navigate(NavPage.Tasks);
                 break;
+            case "chat-markdown-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.InputText = "include 和 extend 有什么区别？";
+                vm.SubmitInputCommand.Execute(null);
+                vm.Chat[^1].Text = string.Join(Environment.NewLine,
+                    "## 两者的区别", "- **include**：子流程一定执行", "- **extend**：满足条件才插入",
+                    "1. 画图时箭头方向相反", "例如 `登录` 是常见的 include。");
+                vm.Chat[^1].Note = "参考资料：SAD notes week 3.pdf 第 2 页";
+                vm.Chat[^1].IsPending = false;
+                break;
             case "chat-note-zh":
                 // 11-29: the whole answer in the panel, the note about which model answered on its own line
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);

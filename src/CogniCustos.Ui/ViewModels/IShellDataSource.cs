@@ -68,6 +68,9 @@ public interface IShellDataSource
     /// <summary>Returns null on success, or a message to show when the decision was refused.</summary>
     string? IncomingIgnored(CardItem item);
 
+    /// <summary>The student started a new conversation: earlier turns are not context any more.</summary>
+    void NewConversation() { }
+
     /// <summary>The fields of a pending item the student may correct before confirming, or null when there are none.</summary>
     PendingDraft? PendingDraftOf(CardItem item) => null;
 
