@@ -14,7 +14,7 @@ namespace CogniCustos.Core;
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 9;
+    public const int Version = 10;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -36,6 +36,7 @@ public static class SqliteSchema
         if (version < 7) Step7Label(conn);
         if (version < 8) Step8ProposalTag(conn);
         if (version < 9) Step9StudyAndReview(conn);
+        if (version < 10) Step10KnowledgeBase(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -134,6 +135,41 @@ public static class SqliteSchema
             """);
 
         Exec(conn, "CREATE INDEX IF NOT EXISTS idx_review_items_path ON review_items(path, page);");
+    }
+
+    /// <summary>
+    /// The knowledge base: materials the student imported or confirmed, cut into passages that keep
+    /// their page, plus a full-text index over the passages' search terms (rowid = passage id).
+    /// </summary>
+    private static void Step10KnowledgeBase(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS kb_documents (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                name           TEXT NOT NULL UNIQUE,
+                kind           TEXT NOT NULL DEFAULT 'material',
+                path           TEXT NULL,
+                pages          INTEGER NOT NULL DEFAULT 0,
+                empty_pages    TEXT NOT NULL DEFAULT '',
+                imported_at    TEXT NOT NULL,
+                partition      TEXT NOT NULL DEFAULT 'kb',
+                author         TEXT NOT NULL DEFAULT 'user',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'original',
+                visibility     TEXT NOT NULL DEFAULT 'K'
+            );
+            """);
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS kb_passages (
+                id     INTEGER PRIMARY KEY AUTOINCREMENT,
+                doc_id INTEGER NOT NULL REFERENCES kb_documents(id),
+                page   INTEGER NOT NULL,
+                ord    INTEGER NOT NULL,
+                text   TEXT NOT NULL
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_kb_passages_doc ON kb_passages(doc_id);");
+        Exec(conn, "CREATE VIRTUAL TABLE IF NOT EXISTS kb_search USING fts5(terms, tokenize = 'unicode61 remove_diacritics 2');");
     }
 
     public static int UserVersion(SqliteConnection conn)

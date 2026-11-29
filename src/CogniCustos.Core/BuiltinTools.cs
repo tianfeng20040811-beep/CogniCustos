@@ -148,7 +148,7 @@ public static class BuiltinTools
                 var topK = args.TryGetValue("topk", out var k) && int.TryParse(k, out var n) ? n : 5;
                 var hits = await kb.SearchAsync(query!, topK, ct).ConfigureAwait(false);
                 if (hits.Count == 0) return ToolResult.Ok0("(no matches)");
-                var text = string.Join("\n\n", hits.Select(h => $"[{h.Source}] score={h.Score:0.00}\n{h.Snippet}"));
+                var text = string.Join("\n\n", hits.Select(h => $"[{h.Source}{(h.Page is { } page ? PromptLanguage.L($" 第 {page} 页", $" p.{page}") : "")}] score={h.Score:0.00}\n{h.Snippet}"));
                 return ToolResult.Ok0(text, hits);
             });
 

@@ -144,6 +144,145 @@ internal static class Program
             return hits.Count > 0 && hits[0].Source == "calendar.md";
         });
 
+        // ---------- knowledge base (proposal UC04 / UC05) ----------
+
+        await Check("knowledge: an imported material is found with its page, and deleting it removes it", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbrun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var material = new MaterialImport("SAD lecture 3.pdf", "material", "C:/notes/sad3.pdf",
+                [
+                    "用例图描述参与者和系统之间的交互。参与者是系统外部的角色。",
+                    "",
+                    "Functional requirements say what the system must do. Non-functional requirements describe qualities such as performance.",
+                ]);
+                var preview = runtime.Knowledge.Preview(material);
+                var stored = runtime.Knowledge.Import(material);
+                var chinese = await runtime.Knowledge.SearchAsync("什么是用例图？");
+                var english = await runtime.Knowledge.SearchAsync("what are non-functional requirements");
+                var unrelated = await runtime.Knowledge.SearchAsync("今天天气怎么样");
+                var unrelatedEnglish = await runtime.Knowledge.SearchAsync("how do I cook rice");
+                var again = runtime.Knowledge.Preview(material);
+                var listed = runtime.Knowledge.Documents();
+                var deleted = runtime.Knowledge.Delete(stored.Id);
+                var after = await runtime.Knowledge.SearchAsync("用例图");
+
+                var ok = preview is { Pages: 3, Replaces: false } && preview.EmptyPages.SequenceEqual([2])
+                         && stored.Passages == preview.Passages && again.Replaces
+                         && chinese.Count > 0 && chinese[0] is { Source: "SAD lecture 3.pdf", Page: 1 }
+                         && english.Count > 0 && english[0].Page == 3
+                         && unrelated.Count == 0 && unrelatedEnglish.Count == 0
+                         && listed.Count == 1 && listed[0].Pages == 3 && listed[0].EmptyPages.SequenceEqual([2])
+                         && deleted && after.Count == 0 && runtime.Knowledge.Documents().Count == 0;
+                if (!ok)
+                    Console.WriteLine($"      preview={preview} chinese={string.Join("|", chinese.Select(h => h.Page + ":" + h.Score))} english={english.Count} unrelated={unrelated.Count}/{unrelatedEnglish.Count} after={after.Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: a question is answered from the materials, and the program names the source", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbchat-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"参与者是系统外部的角色 [1]。"}""");
+                runtime.AddModel(model);
+                var empty = await runtime.ChatReplyAsync("什么是参与者？");
+                runtime.Knowledge.Import(new MaterialImport("SAD lecture 3.pdf", "material", null,
+                    ["课程介绍。", "用例图描述参与者和系统之间的交互。参与者是系统外部的角色。"]));
+                var asked = await runtime.ChatReplyAsync("什么是参与者？");
+                var prompt = model.Users[^1];
+                var unrelated = await runtime.ChatReplyAsync("天气怎么样？");
+                var action = await runtime.ChatReplyAsync("帮我加一个任务：复习参与者");
+                var actionPrompt = model.Users[^1];
+
+                var ok = empty.Notes.Count == 0
+                         && prompt.Contains("[1] SAD lecture 3.pdf 第 2 页") && prompt.Contains("系统外部的角色")
+                         && asked.Notes.Any(n => n.Contains("SAD lecture 3.pdf") && n.Contains('2'))
+                         && unrelated.Notes.Any(n => n.Contains("没有找到")) && !model.Users[^2].Contains("SAD lecture")
+                         && action.Notes.Count == 0 && !actionPrompt.Contains("SAD lecture");
+                if (!ok)
+                    Console.WriteLine($"      empty={empty.Notes.Count} asked={string.Join("|", asked.Notes)} unrelated={string.Join("|", unrelated.Notes)} action={action.Notes.Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: the old knowledge.json moves into the database once and is kept aside", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbmig-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var state = Path.Combine(own, "state");
+                Directory.CreateDirectory(state);
+                var old = Path.Combine(state, "knowledge.json");
+                await File.WriteAllTextAsync(old, """[{"Source":"timetable.md","Text":"考试周是 2027-04-06 到 2027-04-10。","Visibility":"K"},{"Source":"draft","Text":"秘密草稿内容","Visibility":"R1"}]""");
+                var runtime = CogniCustosRuntime.Create(own);
+                var found = await runtime.Knowledge.SearchAsync("考试周");
+                var hidden = await runtime.Knowledge.SearchAsync("秘密草稿");
+                var reopened = CogniCustosRuntime.Create(own);
+                var ok = found.Count == 1 && found[0].Source == "timetable.md" && hidden.Count == 0
+                         && !File.Exists(old) && File.Exists(old + ".migrated") && reopened.Knowledge.Documents().Count == 2;
+                if (!ok) Console.WriteLine($"      found={found.Count} hidden={hidden.Count} docs={reopened.Knowledge.Documents().Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: Chinese words stay whole; one shared word is not a match", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbterm-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.Knowledge.Import(new MaterialImport("notes.txt", "material", null,
+                    ["参与者发出请求。系统的行为由用例描述，用例图和类图都是常见的图。例如学生是一个参与者。"]));
+                var whole = SearchTerms.ForQuery("参与者的请求和行为是什么");
+                var split = SearchTerms.ForQuery("用例图和类图有什么区别");
+                var actor = await runtime.Knowledge.SearchAsync("什么是参与者");
+                var both = await runtime.Knowledge.SearchAsync("用例图和类图有什么区别");
+                var oneWord = await runtime.Knowledge.SearchAsync("学生宿舍费用什么时候缴纳");
+                var ok = whole.Contains("参与") && whole.Contains("与者") && whole.Contains("请求") && whole.Contains("行为")
+                         && split.Contains("例图") && split.Contains("类图") && !split.Contains("和类")
+                         && actor.Count == 1 && both.Count == 1 && oneWord.Count == 0;
+                if (!ok) Console.WriteLine($"      whole={string.Join(" ", whole)} split={string.Join(" ", split)} actor={actor.Count} both={both.Count} one={oneWord.Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("knowledge: passages end at sentences and stay within the limit", () =>
+        {
+            var sentences = string.Concat(Enumerable.Repeat("这是一句话，用来测试分段。", 120));
+            var unbroken = new string('x', 2500);
+            var cut = Passages.Split(sentences);
+            var hard = Passages.Split(unbroken);
+            return Task.FromResult(cut.Count > 1 && cut.All(c => c.Length <= Passages.Max && c.EndsWith('。'))
+                                   && string.Concat(cut) == sentences
+                                   && hard.All(c => c.Length <= Passages.Max) && string.Concat(hard) == unbroken
+                                   && Passages.Split("   ").Count == 0);
+        });
+
         await Check("protocol: parses a tool call", () =>
         {
             var c = AgentProtocol.Parse("""{"action":"tool","tool":"task.list","args":{"topk":"3"}}""");
@@ -1111,13 +1250,20 @@ internal static class Program
 
         await Check("visibility: what reaches the knowledge base is confirmed and citable", async () =>
         {
-            var indexFile = Path.Combine(root, "state", "knowledge.json");
             await rt.Knowledge.IndexAsync("confirmed.md", "已确认的资料：考试周是 2027-04-06 到 2027-04-10。");
 
-            var raw = await File.ReadAllTextAsync(indexFile);
+            string? stored;
+            using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "state", "cognicustos.db")}"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT visibility FROM kb_documents WHERE name = 'confirmed.md';";
+                stored = cmd.ExecuteScalar() as string;
+            }
+
             var hits = await rt.Knowledge.SearchAsync("考试周");
 
-            return raw.Contains("\"K\"")
+            return stored == "K"
                    && hits.Count > 0
                    && hits[0].Source == "confirmed.md";
         });
@@ -1825,6 +1971,25 @@ internal static class Program
         {
             using var book = CogniCustos.Documents.DocumentBook.OpenPdf(samplePdf);
             return Task.FromResult(book.PageCount == 2 && book.HasTextLayer);
+        });
+
+        await Check("docs: learning material is read page by page; text files in UTF-8 or GB18030", () =>
+        {
+            var cache = Path.Combine(docs, "cache");
+            var pdf = CogniCustos.Documents.MaterialReader.Read(samplePdf, cache);
+            var chinese = Path.Combine(docs, "gbk.txt");
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            File.WriteAllBytes(chinese, System.Text.Encoding.GetEncoding("GB18030").GetBytes("考试周是四月。" + (char)12 + "第二页。"));
+            var gbk = CogniCustos.Documents.MaterialReader.Read(chinese, cache);
+            var other = Path.Combine(docs, "picture.png");
+            File.WriteAllBytes(other, [1, 2, 3]);
+            var empty = Path.Combine(docs, "empty.md");
+            File.WriteAllText(empty, "   ");
+            return Task.FromResult(pdf is { Ok: true, Pages.Count: 2 } && pdf.Pages[0].Contains("HELLO")
+                                   && gbk is { Ok: true, Pages.Count: 2 } && gbk.Pages[0].Contains("考试周")
+                                   && CogniCustos.Documents.MaterialReader.Read(other, cache).Problem == CogniCustos.Documents.MaterialProblem.Unsupported
+                                   && CogniCustos.Documents.MaterialReader.Read(empty, cache).Problem == CogniCustos.Documents.MaterialProblem.NoText
+                                   && CogniCustos.Documents.MaterialReader.Read(Path.Combine(docs, "gone.pdf"), cache).Problem == CogniCustos.Documents.MaterialProblem.NotFound);
         });
 
         await Check("docs: a page rasterises to BGRA pixels", () =>
@@ -3039,7 +3204,7 @@ internal static class Program
 
                 var survived = (await tasks.ListAsync()).Any(t => t.Title == "survives the upgrade");
                 Console.WriteLine($"      version={version} survived={survived}");
-                return version == SqliteSchema.Version && version == 9 && survived
+                return version == SqliteSchema.Version && survived
                        && log.Documents().Count == 1 && item.Id > 0;
             }
             finally

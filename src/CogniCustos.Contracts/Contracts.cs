@@ -244,12 +244,36 @@ public interface IRawStore
     string? GetLabel(string id);
 }
 
-public sealed record KnowledgeHit(string Source, string Snippet, double Score);
+/// <summary>
+/// One match. <paramref name="Page"/> and <paramref name="DocumentId"/> say where it came from, for
+/// the source line under an answer; <paramref name="Text"/> is the whole passage, for the model.
+/// </summary>
+public sealed record KnowledgeHit(string Source, string Snippet, double Score, int? Page = null, long? DocumentId = null, string? Text = null);
+
+/// <summary>One stored material. <paramref name="Kind"/>: material, textbook, summary or web.</summary>
+public sealed record KnowledgeDocument(
+    long Id, string Name, string Kind, string? Path, int Pages, IReadOnlyList<int> EmptyPages, int Passages, DateTimeOffset ImportedAt);
+
+/// <summary>Material to store: its pages' text, and the provenance every stored row carries.</summary>
+public sealed record MaterialImport(
+    string Name, string Kind, string? Path, IReadOnlyList<string> Pages,
+    string Author = "user", string? SourceRef = null, string Representation = "original")
+{
+    /// <summary>Knowledge (citable) unless an older store said otherwise.</summary>
+    public string Visibility { get; init; } = "K";
+}
+
+/// <summary>What storing would do, before anything is written.</summary>
+public sealed record ImportPreview(string Name, int Pages, int Passages, IReadOnlyList<int> EmptyPages, bool Replaces);
 
 public interface IKnowledgeBase
 {
     Task IndexAsync(string source, string text, CancellationToken ct = default);
     Task<IReadOnlyList<KnowledgeHit>> SearchAsync(string query, int topK = 5, CancellationToken ct = default);
+    ImportPreview Preview(MaterialImport material);
+    KnowledgeDocument Import(MaterialImport material);
+    IReadOnlyList<KnowledgeDocument> Documents();
+    bool Delete(long documentId);
 }
 
 public sealed record Reminder(string Id, string Text, DateTimeOffset DueAt, bool Fired);
