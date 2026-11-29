@@ -15,6 +15,7 @@ public enum DialogKind
     Composer,
     NoteChoice,
     NoteEdit,
+    PendingEdit,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>
@@ -24,7 +25,7 @@ public sealed record DialogButton(string Text, RelayCommand Command, bool Primar
 }
 
 /// <summary>
-/// The single dialog surface used by all four flows (incoming decision, ignore
+/// The single dialog surface used by every flow (incoming decision and its edit form, ignore
 /// confirmation, the AI composer and the note choice/editor). Keeping one surface
 /// means one layout, one backdrop and one Esc rule.
 /// </summary>
@@ -38,6 +39,7 @@ public sealed class DialogViewModel : ObservableObject
     private string _editorText = string.Empty;
     private string _composerText = string.Empty;
     private InboxEntry? _entry;
+    private PendingEditViewModel? _form;
 
     public DialogViewModel()
     {
@@ -69,6 +71,11 @@ public sealed class DialogViewModel : ObservableObject
 
     public bool HasEntry => _entry is not null;
 
+    /// <summary>The edit form of a pending item, while it is open.</summary>
+    public PendingEditViewModel? Form => _form;
+
+    public bool HasForm => _form is not null;
+
     public bool ShowBody => _entry is null && !string.IsNullOrWhiteSpace(_body);
 
     public bool ShowComposer
@@ -97,9 +104,10 @@ public sealed class DialogViewModel : ObservableObject
 
     public void Open(DialogKind kind, string title, string body,
         IEnumerable<DialogButton> buttons, bool composer = false, bool editor = false,
-        string editorText = "", string composerText = "", InboxEntry? entry = null)
+        string editorText = "", string composerText = "", InboxEntry? entry = null, PendingEditViewModel? form = null)
     {
         _kind = kind;
+        _form = form;
         _title = title;
         _body = body;
         _entry = entry;
@@ -118,12 +126,15 @@ public sealed class DialogViewModel : ObservableObject
         OnPropertyChanged(nameof(Entry));
         OnPropertyChanged(nameof(HasEntry));
         OnPropertyChanged(nameof(ShowBody));
+        OnPropertyChanged(nameof(Form));
+        OnPropertyChanged(nameof(HasForm));
     }
 
     public void Close()
     {
         _kind = DialogKind.None;
         _entry = null;
+        _form = null;
         Buttons.Clear();
         ShowComposer = false;
         ShowEditor = false;
@@ -134,6 +145,8 @@ public sealed class DialogViewModel : ObservableObject
         OnPropertyChanged(nameof(Entry));
         OnPropertyChanged(nameof(HasEntry));
         OnPropertyChanged(nameof(ShowBody));
+        OnPropertyChanged(nameof(Form));
+        OnPropertyChanged(nameof(HasForm));
     }
 
     /// <summary>Language switch: re-read the button labels the dialog was opened with.</summary>

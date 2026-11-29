@@ -229,7 +229,7 @@
               <ItemsControl Name="PendingPreviewList" ItemsSource="{Binding PendingPreview}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:InboxEntry">
-                    <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,4,0,8">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,4,0,8">
                       <StackPanel Grid.Column="0" Spacing="6" VerticalAlignment="Center">
                         <Grid ColumnDefinitions="Auto,*">
                           <Border Grid.Column="0" Classes="tagChip" IsVisible="{Binding HasTag}"
@@ -249,6 +249,10 @@
                       <Button Grid.Column="2" Classes="mini" Margin="8,0,0,0"
                               Content="{DynamicResource Dialog.Ignore}"
                               Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).IgnoreIncomingCommand}"
+                              CommandParameter="{Binding}" />
+                      <Button Grid.Column="3" Name="RowRevise" Classes="mini" Margin="8,0,0,0"
+                              Content="{DynamicResource Dialog.Revise}" IsVisible="{Binding CanRevise}"
+                              Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).ReviseIncomingCommand}"
                               CommandParameter="{Binding}" />
                     </Grid>
                   </DataTemplate>
@@ -714,9 +718,9 @@
             <ItemsControl Name="InboxList" ItemsSource="{Binding Inbox}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:InboxEntry">
-                  <!-- the row opens the details; the two buttons decide without opening them -->
+                  <!-- the row opens the details; the buttons decide (or correct) without opening them -->
                   <Border Classes="surface" Padding="20,14" Margin="0,0,0,12">
-                    <Grid ColumnDefinitions="*,Auto,Auto">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                       <Button Grid.Column="0" Classes="plainRow" Padding="0"
                               Command="{Binding Command}" CommandParameter="{Binding Head}">
                         <StackPanel Spacing="8">
@@ -749,6 +753,10 @@
                       <Button Grid.Column="2" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"
                               Content="{DynamicResource Dialog.Ignore}"
                               Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).IgnoreIncomingCommand}"
+                              CommandParameter="{Binding}" />
+                      <Button Grid.Column="3" Name="RowRevise" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"
+                              Content="{DynamicResource Dialog.Revise}" IsVisible="{Binding CanRevise}"
+                              Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).ReviseIncomingCommand}"
                               CommandParameter="{Binding}" />
                     </Grid>
                   </Border>
@@ -1056,6 +1064,52 @@
                     </ItemsControl>
                   </StackPanel>
                 </Border>
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
+
+          <!-- the student's corrections to a pending item, before confirming it -->
+          <ContentControl Name="DialogForm" Content="{Binding Dialog.Form}" IsVisible="{Binding Dialog.HasForm}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="vm:PendingEditViewModel">
+                <StackPanel Spacing="10">
+                  <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                    <TextBlock Grid.Row="0" Classes="caption" Text="{DynamicResource Revise.ItemTitle}" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="0" Grid.Column="1" Classes="field" Name="ReviseTitle" Text="{Binding Title}"
+                             MaxLength="200" AutomationProperties.Name="{DynamicResource Revise.ItemTitle}" />
+
+                    <TextBlock Grid.Row="1" Classes="caption" Text="{Binding DateLabel}" VerticalAlignment="Center"
+                               TextWrapping="Wrap" IsVisible="{Binding ShowEvent}" />
+                    <CalendarDatePicker Grid.Row="1" Grid.Column="1" Name="ReviseDate" SelectedDate="{Binding Date}"
+                                        Width="180" HorizontalAlignment="Left" IsVisible="{Binding ShowEvent}"
+                                        AutomationProperties.Name="{Binding DateLabel}" />
+
+                    <TextBlock Grid.Row="2" Classes="caption" Text="{DynamicResource Revise.Time}" VerticalAlignment="Center"
+                               IsVisible="{Binding ShowEvent}" />
+                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowEvent}">
+                      <TextBox Classes="field" Name="ReviseStart" Text="{Binding Start}" Width="86" MaxLength="5"
+                               PlaceholderText="14:00" AutomationProperties.Name="{DynamicResource Revise.Start}" />
+                      <TextBlock Classes="caption" Text="–" VerticalAlignment="Center" />
+                      <TextBox Classes="field" Name="ReviseEnd" Text="{Binding End}" Width="86" MaxLength="5"
+                               PlaceholderText="16:00" AutomationProperties.Name="{DynamicResource Revise.End}" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="3" Classes="caption" Text="{DynamicResource Revise.Place}" VerticalAlignment="Center"
+                               IsVisible="{Binding ShowEvent}" />
+                    <TextBox Grid.Row="3" Grid.Column="1" Classes="field" Name="RevisePlace" Text="{Binding Place}"
+                             MaxLength="100" IsVisible="{Binding ShowEvent}"
+                             PlaceholderText="{DynamicResource Revise.PlaceHint}"
+                             AutomationProperties.Name="{DynamicResource Revise.Place}" />
+
+                    <TextBlock Grid.Row="4" Classes="caption" Text="{DynamicResource Revise.Due}" VerticalAlignment="Center"
+                               IsVisible="{Binding ShowDue}" />
+                    <CalendarDatePicker Grid.Row="4" Grid.Column="1" Name="ReviseDue" SelectedDate="{Binding Due}"
+                                        Width="180" HorizontalAlignment="Left" IsVisible="{Binding ShowDue}"
+                                        AutomationProperties.Name="{DynamicResource Revise.Due}" />
+                  </Grid>
+                  <TextBlock Name="ReviseError" Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="13"
+                             Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+                </StackPanel>
               </DataTemplate>
             </ContentControl.ContentTemplate>
           </ContentControl>

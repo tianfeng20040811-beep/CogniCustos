@@ -510,8 +510,8 @@ internal static class Program
             Check(!vm.PendingIsEmpty, "the demo starts with pending items");
 
             var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "PendingPreviewList");
-            var buttons = list.GetVisualDescendants().OfType<Button>().ToList();
-            Check(buttons.Count == vm.PendingPreview.Count * 2, "every pending row needs a confirm and an ignore button");
+            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsVisible).ToList();
+            Check(buttons.Count == vm.PendingPreview.Sum(e => e.CanRevise ? 3 : 2), "every pending row needs confirm and ignore, and edit when it can be edited");
             Check(buttons.All(b => b.Bounds.Height >= 36), "an inline decision button is under 36 high");
 
             // confirm, pressed on the row itself: the item leaves pending and lands in the calendar card
@@ -987,6 +987,7 @@ internal static class Program
                 ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
                 ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
                 ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
+                ("dialog-revise-zh", () => ShellScenarios.Apply(vm, "dialog-revise-zh")),
                 ("reader-ask", () => ShellScenarios.Apply(vm, "reader-ask")),
                 ("reader-review-zh", () => ShellScenarios.Apply(vm, "reader-review-zh")),
                 ("reminder-zh", () => ShellScenarios.Apply(vm, "reminder-zh")),
@@ -1605,6 +1606,11 @@ internal static class Program
                 ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
                 ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
                 ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
+                ("dialog-revise", () =>
+                {
+                    ShellScenarios.Apply(vm, "dialog-incoming");
+                    vm.Dialog.Buttons.First(b => b.Text == Localizer.Get("Dialog.Revise")).Command.Execute(null);
+                }),
                 ("reader-ask", () => ShellScenarios.Apply(vm, "reader-ask")),
                 ("reminder", () => vm.ShowReminder(new ReminderNotice("block:en", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
                     DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)))),
@@ -2113,7 +2119,7 @@ internal static class Program
             var shell = new ShellViewModel(source);
             Pump();
 
-            // from a note: "let AI handle it" must report an edit, not a confirmation
+            // from a note: "let AI handle it" asks the assistant; it neither confirms nor rewrites the note
             var note = shell.Cards[2].Items[0];
             note.Command!.Execute(note);
             Pump();
@@ -2125,8 +2131,11 @@ internal static class Program
             Pump();
 
             Check(source.Confirmed.Count == 0, "a note flow was reported as an incoming confirmation");
-            Check(source.Edited.Count == 1, "the note flow did not report an edit");
+            Check(source.Edited.Count == 0 && shell.Cards[2].Items[0].Title == "A note", "asking the AI must leave the note as it is");
             Check(!shell.Dialog.IsOpen, "the dialog stayed open");
+            Check(shell.AssistantOpen && shell.Chat.Any(m => m.Role == ChatRole.User
+                && m.Text.Contains("turn this into a plan", StringComparison.Ordinal) && m.Text.Contains("A note", StringComparison.Ordinal)),
+                "the instruction and the note did not reach the assistant");
 
             // and cancelling leaves the source untouched
             var incoming = shell.Cards[1].Items[0];
@@ -2245,29 +2254,137 @@ internal static class Program
             Check(!pending.Items.Contains(item), "the ignored item is still in the pending card");
         });
 
-        Test("incoming_item_more_options_shows_the_composer_and_uses_the_typed_text", (vm, _) =>
+        // ---- proposal UC10: confirm, edit or reject a pending item ----
+        static (ShellViewModel Shell, ShellWindow Window) PendingShell(RecordingSource source)
         {
-            var pending = vm.Cards[1];
-            var item = pending.Items[0];
-
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            var item = shell.Cards[1].Items[0];
             item.Command!.Execute(item);
             Pump();
-            var more = vm.Dialog.Buttons.First(button => !button.Primary
-                && button.Text == Localizer.Get("Dialog.More"));
-            more.Command.Execute(null);
-            Pump();
-            Check(vm.Dialog.Kind == DialogKind.Composer, "more options did not open the composer");
-            Check(vm.Dialog.ShowComposer, "the composer box is not visible");
+            return (shell, window);
+        }
 
-            vm.Dialog.ComposerText = "move it to next Tuesday";
-            var send = vm.Dialog.Buttons.First(button => button.Primary);
-            send.Command.Execute(null);
+        static void Press(ShellViewModel shell, string key)
+        {
+            shell.Dialog.Buttons.First(b => b.Text == Localizer.Get(key)).Command.Execute(null);
             Pump();
+        }
 
-            Check(!vm.Dialog.IsOpen, "the composer stayed open after sending");
-            Check(vm.Cards[0].Items[^1].Title == "move it to next Tuesday",
-                "the typed instruction did not become the plan entry");
-            Check(!pending.Items.Contains(item), "the source item was not consumed");
+        Test("pending_item_edit_changes_what_will_be_written", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var (shell, window) = PendingShell(source);
+            try
+            {
+                Press(shell, "Dialog.Revise");
+                Check(shell.Dialog.Kind == DialogKind.PendingEdit && shell.Dialog.Form is { SharesDate: true, ShowEvent: true, ShowDue: false },
+                    "the edit form did not open with one date for the event and its deadline");
+                var title = window.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "ReviseTitle");
+                Check(title.IsEffectivelyVisible && title.Text == "Incoming item", "the form does not start from the item");
+                title.Text = "Moved test";
+                var date = window.GetVisualDescendants().OfType<CalendarDatePicker>().First(d => d.Name == "ReviseDate");
+                date.SelectedDate = DateTime.Today.AddDays(5);
+                window.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "ReviseStart").Text = "14:00";
+                Press(shell, "Revise.Save");
+
+                var saved = source.Revisions.Single();
+                Check(saved is { Title: "Moved test", Start: "14:00", End: "17:00" } && saved.Date == DateTime.Today.AddDays(5)
+                    && saved.Due == DateTime.Today.AddDays(5), "the typed values did not reach the source");
+                Check(source.Confirmed.Count == 0, "saving the edit must not confirm");
+                Check(shell.Dialog.Kind == DialogKind.IncomingDecision && shell.Cards[1].Items[0].Title == "Moved test",
+                    "the decision is not shown again with the corrected values");
+                Press(shell, "Dialog.Confirm");
+                Check(source.Confirmed.Count == 1 && !shell.Dialog.IsOpen, "confirm after the edit did not go through");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("pending_row_edit_button_opens_the_form_for_that_row", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                var button = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "RowRevise" && b.IsEffectivelyVisible);
+                Check(button is not null, "the pending row has no edit button");
+                button!.Command!.Execute(button.CommandParameter);
+                Pump();
+                Check(shell.Dialog.Kind == DialogKind.PendingEdit && shell.Dialog.Form?.Title == "Incoming item",
+                    "the row's edit button did not open its form");
+                Press(shell, "Revise.Back");
+                Check(shell.Dialog.Kind == DialogKind.IncomingDecision, "back must show the decision");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("a_row_with_nothing_to_edit_shows_no_edit_button", (_, _) =>
+        {
+            var shell = new ShellViewModel(new RecordingSource { Draft = null });
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                Check(!window.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "RowRevise" && b.IsEffectivelyVisible),
+                    "a row that cannot be edited offers editing");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("pending_item_edit_refused_or_cancelled_writes_nothing", (_, _) =>
+        {
+            var source = new RecordingSource { RefuseRevision = "the end must be later" };
+            var (shell, window) = PendingShell(source);
+            try
+            {
+                Press(shell, "Dialog.Revise");
+                Press(shell, "Revise.Save");
+                Check(shell.Dialog.Kind == DialogKind.PendingEdit && shell.Dialog.Form!.Error == "the end must be later",
+                    "a refused edit must stay open with the reason");
+                var shown = window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "ReviseError");
+                Check(shown.IsEffectivelyVisible, "the reason is not on screen");
+                Press(shell, "Revise.Back");
+                Check(shell.Dialog.Kind == DialogKind.IncomingDecision && source.Revisions.Count == 0 && source.Confirmed.Count == 0,
+                    "back must return to the decision without writing");
+                Press(shell, "Dialog.Revise");
+                shell.Dialog.CancelCommand.Execute(null);
+                Pump();
+                Check(!shell.Dialog.IsOpen && source.Revisions.Count == 0 && source.Confirmed.Count == 0, "Esc must close without writing");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("an_item_with_nothing_to_edit_has_no_edit_button", (_, _) =>
+        {
+            var source = new RecordingSource { Draft = null };
+            var (shell, window) = PendingShell(source);
+            try
+            {
+                Check(shell.Dialog.Buttons.Select(b => b.Text).SequenceEqual([Localizer.Get("Dialog.Confirm"), Localizer.Get("Dialog.Ignore")]),
+                    "an item without editable fields must only be confirmed or ignored");
+            }
+            finally
+            {
+                window.Close();
+            }
         });
 
         // ---- note flow: edit or let AI handle it ----
@@ -3216,8 +3333,8 @@ internal static class Program
             vm.Navigate(NavPage.Inbox);
             Pump();
             var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "InboxList");
-            var decide = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini")).ToList();
-            Check(decide.Count == vm.Inbox.Count * 2, "one proposal must get exactly one confirm and one ignore");
+            var decide = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini") && b.IsVisible).ToList();
+            Check(decide.Count == vm.Inbox.Sum(e => e.CanRevise ? 3 : 2), "one proposal must get exactly one set of buttons");
 
             // deciding it removes all of its rows
             vm.ConfirmIncomingCommand.Execute(entry);
@@ -3254,8 +3371,8 @@ internal static class Program
             Pump();
             var pending = vm.Cards[1];
             var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "InboxList");
-            var decide = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini")).ToList();
-            Check(decide.Count == pending.Items.Count * 2, "every inbox row needs a confirm and an ignore button");
+            var decide = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini") && b.IsVisible).ToList();
+            Check(decide.Count == vm.Inbox.Sum(e => e.CanRevise ? 3 : 2) && vm.Inbox.Count == pending.Items.Count, "every inbox row needs confirm and ignore, and edit when it can be edited");
             Check(decide.All(b => b.Bounds.Height >= 36), "an inbox decision button is under 36 high");
 
             // the row itself still opens the details
@@ -3895,7 +4012,25 @@ internal sealed class RecordingSource : IShellDataSource
         ("plan", "", [new CardItem("Planned item", "11/27 3pm – 5pm")]);
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard() =>
-        ("Incoming", "", [new CardItem("Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" }]);
+        ("Incoming", "", [new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" }]);
+
+    /// <summary>What the edit form starts from; null: nothing in the item can be edited.</summary>
+    public PendingDraft? Draft { get; set; } = new("Incoming item", DateTime.Today.AddDays(2), "15:00", "17:00", "Hall A",
+        DateTime.Today.AddDays(2), HasEvent: true, HasTask: true);
+
+    public List<PendingDraft> Revisions { get; } = [];
+
+    public string? RefuseRevision { get; set; }
+
+    public PendingDraft? PendingDraftOf(CardItem item) => Draft;
+
+    public string? RevisePending(CardItem item, PendingDraft draft)
+    {
+        if (RefuseRevision is not null) return RefuseRevision;
+        Revisions.Add(draft);
+        Draft = draft;
+        return null;
+    }
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) NoteCard() =>
         ("Notes", "", [new CardItem("A note")]);

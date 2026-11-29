@@ -185,6 +185,9 @@ public sealed class InboxEntry
 
     public RelayCommand? Command => Head.Command;
 
+    /// <summary>Whether the source can correct this item before it is confirmed.</summary>
+    public bool CanRevise { get; set; }
+
     /// <summary>Consecutive rows with the same non-empty reference are one entry.</summary>
     public static IReadOnlyList<InboxEntry> Group(IEnumerable<CardItem> rows)
     {

@@ -145,6 +145,44 @@ internal static class SelfCheck
             var tasksOk = addedTask && mine?.Due == DateTime.Today.AddDays(2) && finished && removed;
             Console.WriteLine($"tasks    : added {addedTask}, finished {finished}, removed {removed}, ok {tasksOk}");
 
+            // correcting a pending item before confirming it (proposal UC10): a refused correction
+            // changes nothing; a good one is what confirming writes, with the hidden fields kept
+            var mailLike = runtime.Gate.ProposeSet("2027-03-02 Report", "Source: example", new[]
+            {
+                new Change("tasks.add", """{"title":"Submit report","due":"2027-03-02","level":"mid"}"""),
+                new Change("schedule.add", """{"date":"2027-03-02","start":"09:00","end":"10:00","title":"Report due","place":null}"""),
+            });
+            var toCorrect = source.PendingCard().Items.First(i => i.Ref == mailLike.Id);
+            var draft = source.PendingDraftOf(toCorrect);
+            var moved = new DateTime(2027, 3, 9);
+            var refusedRevision = draft is null ? null : source.RevisePending(toCorrect, draft with { Start = "11:00", End = "10:00" });
+            var revision = draft is null ? "no draft" : source.RevisePending(toCorrect, draft with
+            {
+                Title = "Report due (moved)", Date = moved, Due = moved, Start = "14：00", End = "15:30", Place = "Room 2",
+            });
+            var shownAfter = source.PendingCard().Items.Where(i => i.Ref == mailLike.Id).Select(i => i.Title).ToList();
+            source.IncomingConfirmed(toCorrect);
+            var movedBlocks = runtime.Schedule.ListRangeAsync("2027-03-09", "2027-03-09").GetAwaiter().GetResult();
+            var movedTask = runtime.Tasks.ListAsync().GetAwaiter().GetResult().SingleOrDefault(t => t.Title == "Report due (moved)");
+            var oldDay = runtime.Schedule.ListRangeAsync("2027-03-02", "2027-03-02").GetAwaiter().GetResult();
+            var reviseOk = draft is { HasEvent: true, HasTask: true, Title: "Report due" } && draft.Due == new DateTime(2027, 3, 2)
+                           && refusedRevision is not null && revision is null
+                           && shownAfter.Any(line => line.Contains("14:00") && line.Contains("Report due (moved)"))
+                           && movedBlocks.Count == 1 && movedBlocks[0] is { Start: "14:00", End: "15:30" } && movedBlocks[0].Title.Contains("Room 2")
+                           && movedTask is { Due: "2027-03-09", Level: "mid" } && oldDay.Count == 0
+                           && (runtime.Gate.Get(mailLike.Id)?.Summary.Contains("Report due") ?? false);
+            Console.WriteLine($"revise   : refused bad time {refusedRevision is not null}, saved {revision is null}, ok {reviseOk}{(revision is null ? "" : ": " + revision)}");
+
+            // a proposal that only writes a task is headed with the task's name
+            var taskOnly = runtime.Gate.ProposeSet("internal title", "", new[]
+            {
+                new Change("tasks.add", """{"title":"Read chapter 3","due":"2027-03-02","level":"short"}"""),
+            });
+            var headed = source.PendingCard().Items.Single(i => i.Ref == taskOnly.Id).Heading;
+            var headingOk = headed == "Read chapter 3";
+            runtime.Gate.Reject(taskOnly.Id);
+            Console.WriteLine($"heading  : {headed}, ok {headingOk}");
+
             // the whole answer comes back through the data source, with its note apart (11-29: the
             // panel used to get only the first line, so a note in front of an answer hid the answer)
             var answerRuntime = CogniCustosRuntime.Create(Path.Combine(root, "answer"));
@@ -179,7 +217,7 @@ internal static class SelfCheck
             Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
             PromptCatalog.ConfigureLanguage("zh-CN");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

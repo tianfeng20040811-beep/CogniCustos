@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
 using CogniCustos.Ui.ViewModels;
@@ -290,7 +291,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                 {
                     // the inbox shows one entry per proposal: its name, then when and where
                     var facts = ScheduleFacts(proposal);
-                    items[^1].Heading = facts.Title ?? proposal.Title;
+                    items[^1].Heading = facts.Title ?? TaskName(proposal) ?? proposal.Title;
                     items[^1].EventTime = facts.Time;
                     items[^1].Place = facts.Place;
                 }
@@ -359,6 +360,125 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         var result = _rt.Gate.Reject(item.Ref);
         return result.Ok ? null : result.Content;
     }
+
+    // ---------- correcting a pending item (proposal UC10) ----------
+
+    private static bool IsScheduleChange(Change change) =>
+        change.Target.Equals(PlannerTools.TargetScheduleAdd, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTaskChange(Change change) =>
+        change.Target.Equals(BuiltinTools.TargetTasksAdd, StringComparison.OrdinalIgnoreCase)
+        || change.Target.Equals(PlannerTools.TargetPlanAdd, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A proposal that only writes a task is headed with the task's name, not its internal title.</summary>
+    private static string? TaskName(Proposal proposal)
+    {
+        var tasks = proposal.Changes.Where(IsTaskChange).ToList();
+        if (tasks.Count != 1 || proposal.Changes.Count != 1) return null;
+        try
+        {
+            return JsonNode.Parse(tasks[0].Payload)?["title"] is JsonValue value && value.TryGetValue<string>(out var title)
+                   && !string.IsNullOrWhiteSpace(title)
+                ? title
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private Proposal? StillPending(CardItem item) =>
+        !string.IsNullOrEmpty(item.Ref) && _rt.Gate.Get(item.Ref) is { Status: ProposalStatus.Pending } proposal ? proposal : null;
+
+    public PendingDraft? PendingDraftOf(CardItem item) => StillPending(item) is { } proposal ? DraftOf(proposal) : null;
+
+    /// <summary>One calendar entry and/or one task can be edited; anything else has no form.</summary>
+    private static PendingDraft? DraftOf(Proposal proposal)
+    {
+        var events = proposal.Changes.Where(IsScheduleChange).ToList();
+        var tasks = proposal.Changes.Where(IsTaskChange).ToList();
+        if (events.Count > 1 || tasks.Count > 1 || events.Count + tasks.Count == 0) return null;
+
+        try
+        {
+            var block = events.Count == 1 ? JsonNode.Parse(events[0].Payload) as JsonObject : null;
+            var task = tasks.Count == 1 ? JsonNode.Parse(tasks[0].Payload) as JsonObject : null;
+            static string Text(JsonObject? node, string name) =>
+                node?[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : string.Empty;
+
+            var title = block is not null ? Text(block, "title") : Text(task, "title");
+            return new PendingDraft(title, ParseDue(Text(block, "date")), Text(block, "start"), Text(block, "end"),
+                Text(block, "place"), ParseDue(Text(task, "due")), block is not null, task is not null);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Write the corrections into the proposal (it stays pending; confirming writes it). Fields the
+    /// form does not show (level, parent, note, task id) are kept as they were.
+    /// </summary>
+    public string? RevisePending(CardItem item, PendingDraft draft)
+    {
+        if (StillPending(item) is not { } proposal) return PromptLanguage.L("这一条已经处理过了。", "This item has already been decided.");
+        if (DraftOf(proposal) is not { } before) return PromptLanguage.L("这一条没有可以修改的内容。", "There is nothing to edit in this item.");
+
+        var title = draft.Title.Trim();
+        if (title.Length == 0) return PromptLanguage.L("请写标题。", "Write a title.");
+        if (title.Length > MaxTaskTitle) return PromptLanguage.L($"标题最多 {MaxTaskTitle} 个字。", $"A title is at most {MaxTaskTitle} characters.");
+
+        var start = string.Empty;
+        var end = string.Empty;
+        if (before.HasEvent)
+        {
+            if (draft.Date is null) return PromptLanguage.L("请选日期。", "Pick a date.");
+            if (ClockTime(draft.Start) is not { } from || ClockTime(draft.End) is not { } to)
+                return PromptLanguage.L("时间写成 14:00 这样。", "Write the times like 14:00.");
+            if (to <= from) return PromptLanguage.L("结束时间要晚于开始时间。", "The end must be later than the start.");
+            (start, end) = (from.ToString(@"hh\:mm", CultureInfo.InvariantCulture), to.ToString(@"hh\:mm", CultureInfo.InvariantCulture));
+        }
+
+        var place = draft.Place.Trim();
+        var renamed = title != before.Title;
+        var changes = proposal.Changes.Select(change =>
+        {
+            if (!IsScheduleChange(change) && !IsTaskChange(change)) return change;
+            var node = (JsonObject)JsonNode.Parse(change.Payload)!;
+            if (renamed) node["title"] = title;
+            if (IsScheduleChange(change))
+            {
+                node["date"] = DueText(draft.Date);
+                node["start"] = start;
+                node["end"] = end;
+                node["place"] = place.Length == 0 ? null : place;
+            }
+            else
+            {
+                node["due"] = DueText(draft.Due);
+            }
+
+            return change with { Payload = node.ToJsonString() };
+        }).ToList();
+
+        // what it said before goes into the proposal's record and the AI notes' activity list
+        var was = string.Join(" / ", _rt.Gate.Preview(proposal.Id).Changes.Select(c => c.Line));
+        var note = PromptLanguage.L($"你改过（{DateTime.Now:MM/dd HH:mm}）。原来是：{was}", $"Edited by you ({DateTime.Now:MM/dd HH:mm}). Was: {was}");
+        var result = _rt.Gate.Revise(proposal.Id, changes, title, note);
+        if (!result.Ok) return PromptLanguage.L("没能保存：", "Not saved: ") + result.Content;
+
+        _rt.Sandbox.AppendThoughtAsync($"you edited proposal {proposal.Id}; it was: {was}").GetAwaiter().GetResult();
+        return null;
+    }
+
+    /// <summary>"14:00", "9:00" or the full-width "14：00" a Chinese input method types.</summary>
+    private static TimeSpan? ClockTime(string text) =>
+        TimeSpan.TryParseExact(text.Trim().Replace('\uFF1A', ':'), [@"h\:mm", @"hh\:mm"], CultureInfo.InvariantCulture, out var time)
+        && time < TimeSpan.FromDays(1)
+            ? time
+            : null;
 
     public void NoteEdited(CardItem item, string text)
     {

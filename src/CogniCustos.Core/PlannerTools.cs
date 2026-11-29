@@ -48,7 +48,8 @@ public static class PlannerTools
 
                 var payload = JsonSerializer.Serialize(new { title, due, level, parentId = parent });
                 if (BuiltinTools.WaitingAlready(gate, TargetPlanAdd, payload) is { } same) return BuiltinTools.NotStagedAgain(same);
-                var proposal = gate.Propose($"[{level}] {title}", $"horizon={level}" + (due is null ? "" : $", due {due}"), TargetPlanAdd, payload);
+                var proposal = gate.Propose(PromptLanguage.L($"新增计划：{title}", $"Plan: {title}"),
+                    $"horizon={level}" + (due is null ? "" : $", due {due}"), TargetPlanAdd, payload);
                 await sandbox.AppendThoughtAsync($"proposed plan item '{title}' ({level}) -> {proposal.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {proposal.Id}. Waiting for confirmation.");
             });

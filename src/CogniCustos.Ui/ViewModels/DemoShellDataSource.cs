@@ -262,15 +262,42 @@ public sealed class DemoShellDataSource : IShellDataSource
     public string? DeleteCalendarEntry(string id) =>
         _entries.RemoveAll(e => e.Id == id) == 1 ? null : Localizer.Get("Calendar.Error.Missing");
 
-    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard() => (
-        Localizer.Get("Card.Pending"),
-        Localizer.Get("Card.Empty.Pending"),
-        [
-            new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When"),
-                Localizer.Get("Demo.Incoming.Source"), Localizer.Get("Demo.Incoming.File"),
-                tag: Localizer.Get("Card.Tag.Mail")) { Place = Localizer.Get("Demo.Incoming.Place") },
-            new CardItem(Localizer.Get("Demo.Plan2.Title"), Localizer.Get("Demo.Plan2.When")),
-        ]);
+    // corrections typed into the edit form, kept so the cards show them (memory only)
+    private readonly Dictionary<string, PendingDraft> _demoEdits = new(StringComparer.Ordinal);
+
+    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard()
+    {
+        var first = new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When"),
+            Localizer.Get("Demo.Incoming.Source"), Localizer.Get("Demo.Incoming.File"),
+            tag: Localizer.Get("Card.Tag.Mail")) { Place = Localizer.Get("Demo.Incoming.Place"), Ref = "demo-1" };
+        var second = new CardItem(Localizer.Get("Demo.Plan2.Title"), Localizer.Get("Demo.Plan2.When")) { Ref = "demo-2" };
+        foreach (var item in new[] { first, second })
+        {
+            if (!_demoEdits.TryGetValue(item.Ref!, out var edit)) continue;
+            item.Title = edit.Title;
+            item.When = $"{edit.Date:MM/dd} {edit.Start}–{edit.End}";
+            item.Place = edit.Place.Length == 0 ? null : edit.Place;
+        }
+
+        return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), [first, second]);
+    }
+
+    public PendingDraft? PendingDraftOf(CardItem item)
+    {
+        if (item.Ref is not ("demo-1" or "demo-2")) return null; // only the sample items can be edited
+        if (_demoEdits.TryGetValue(item.Ref, out var edit)) return edit;
+        var day = new DateTime(DateTime.Today.Year, 11, item.Ref == "demo-1" ? 27 : 28); // the dates the demo cards show
+        var (start, end) = item.Ref == "demo-1" ? ("15:00", "17:00") : ("09:00", "11:00");
+        return new PendingDraft(item.Title, day, start, end, item.Place ?? string.Empty, day, HasEvent: true, HasTask: true);
+    }
+
+    public string? RevisePending(CardItem item, PendingDraft draft)
+    {
+        if (item.Ref is null) return Localizer.Get("Revise.Nothing");
+        if (draft.Title.Trim().Length == 0) return Localizer.Get("Calendar.Error.Title");
+        _demoEdits[item.Ref] = draft;
+        return null;
+    }
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) NoteCard() => (
         Localizer.Get("Card.Note"),

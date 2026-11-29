@@ -523,7 +523,17 @@ public sealed class CogniCustosRuntime
         var workingUser = asked;
         var made = new HashSet<string>(StringComparer.Ordinal);
         string? note = null;
-        ChatReply Noted(string answer) => new(answer, note is null ? [] : [note]);
+        ChatReply Noted(string answer)
+        {
+            var notes = new List<string>();
+            if (note is not null) notes.Add(note);
+            // a small model may answer "done" for what is only staged: say what is still waiting
+            var waiting = Gate.Pending().Count - pendingBefore;
+            if (waiting > 0)
+                notes.Add(PromptLanguage.L($"还没有写入：{waiting} 条提议在“待确认”里，确认后才生效。",
+                    $"Not written yet: {waiting} proposal(s) are waiting in To confirm."));
+            return new ChatReply(answer, notes);
+        }
 
         for (var step = 0; step < maxSteps; step++)
         {
@@ -580,8 +590,8 @@ public sealed class CogniCustosRuntime
         // showing the student the raw calls (small local models often stop only at the limit).
         var staged = Gate.Pending().Count - pendingBefore;
         if (staged > 0)
-            return Noted(PromptLanguage.L($"我生成了 {staged} 条提议，正在“待确认”里等你确认。",
-                $"I made {staged} proposals; they are waiting for you in To confirm."));
+            return new ChatReply(PromptLanguage.L($"我生成了 {staged} 条提议，正在“待确认”里等你确认。",
+                $"I made {staged} proposals; they are waiting for you in To confirm."), note is null ? [] : [note]);
         return Noted(PromptLanguage.L("已达到工具调用上限，还没有得出回答。已调用的工具：\n",
             "The tool-call limit was reached before an answer. Tools called:\n") + transcript);
     }

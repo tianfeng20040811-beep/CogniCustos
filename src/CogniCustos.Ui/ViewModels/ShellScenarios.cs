@@ -244,8 +244,13 @@ public static class ShellScenarios
                 OpenFirstRow(vm.Cards[2]);
                 break;
             case "dialog-compose":
+                OpenFirstRow(vm.Cards[2]);
+                Click(vm, primary: false, Localizer.Get("Dialog.AiHandle"));
+                break;
+            case "dialog-revise-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 OpenFirstRow(vm.Cards[1]);
-                Click(vm, primary: false, Localizer.Get("Dialog.More"));
+                Click(vm, primary: false, Localizer.Get("Dialog.Revise"));
                 break;
             case "reader":
                 OpenReader(vm);

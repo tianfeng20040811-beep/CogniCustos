@@ -68,6 +68,12 @@ public interface IShellDataSource
     /// <summary>Returns null on success, or a message to show when the decision was refused.</summary>
     string? IncomingIgnored(CardItem item);
 
+    /// <summary>The fields of a pending item the student may correct before confirming, or null when there are none.</summary>
+    PendingDraft? PendingDraftOf(CardItem item) => null;
+
+    /// <summary>Write the student's corrections into the proposal; it stays pending. Null on success.</summary>
+    string? RevisePending(CardItem item, PendingDraft draft) => CogniCustos.Ui.Localization.Localizer.Get("Revise.Unsupported");
+
     void NoteEdited(CardItem item, string text);
 
     /// <summary>Free-text question from the input box; the whole answer, notes first, as one text.</summary>

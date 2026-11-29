@@ -116,6 +116,12 @@ public interface IApprovalGate
     Proposal? Get(string id);
     ToolResult Approve(string id);
     ToolResult Reject(string id);
+
+    /// <summary>
+    /// The student's corrections to a proposal that is still waiting (proposal UC10: confirm, edit
+    /// or reject). It stays pending; the new changes are dry-run before anything is stored.
+    /// </summary>
+    ToolResult Revise(string id, IReadOnlyList<Change> changes, string? title = null, string? note = null);
     void RegisterApplier(string target, Func<string, ToolResult> apply);
 }
 

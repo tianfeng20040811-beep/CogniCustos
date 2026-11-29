@@ -65,6 +65,67 @@ internal static class Program
             return r.Ok && tasks.Count == 1;
         });
 
+        await Check("gate: a pending proposal can be revised; a refused revision changes nothing", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "reviserun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var p = runtime.Gate.ProposeSet("old", "summary", new[]
+                {
+                    new Change("schedule.add", """{"date":"2027-03-02","start":"09:00","end":"10:00","title":"Old"}"""),
+                });
+                var bad = runtime.Gate.Revise(p.Id, new[] { new Change("schedule.add", """{"date":"2027-03-09","title":"No times"}""") });
+                var untouched = runtime.Gate.Get(p.Id)!;
+                var badRefused = !bad.Ok && untouched.Changes.Single().Payload.Contains("Old") && untouched.Title == "old";
+                var fileRefused = !runtime.Gate.Revise(p.Id, new[] { new Change("kb.index", """{"source":"x","text":"y"}""") }).Ok;
+
+                var good = runtime.Gate.Revise(p.Id, new[]
+                {
+                    new Change("schedule.add", """{"date":"2027-03-09","start":"14:00","end":"15:00","title":"New"}"""),
+                }, "new title", "edited");
+                var revised = runtime.Gate.Get(p.Id)!;
+                var stillPending = good.Ok && revised.Status == ProposalStatus.Pending && revised.Title == "new title"
+                                   && revised.Summary == "summary" + (char)10 + "edited";
+                var notWritten = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-31")).Count == 0;
+                var approved = runtime.Gate.Approve(p.Id).Ok;
+                var block = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-31")).SingleOrDefault();
+                var decided = !runtime.Gate.Revise(p.Id, revised.Changes).Ok;
+                var ok = badRefused && fileRefused && stillPending && notWritten && approved && decided
+                         && block is { Date: "2027-03-09", Title: "New" };
+                if (!ok) Console.WriteLine($"      bad={badRefused} file={fileRefused} pending={stillPending} unwritten={notWritten} approved={approved} decided={decided}");
+                return ok;
+            }
+            finally
+            {
+                try { Directory.Delete(own, recursive: true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("chat: an answer that only staged something says it is not written yet", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "stagerun-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.AddModel(new ScriptedChatProvider(
+                    """{"action":"tool","tool":"task.add","args":{"title":"Read chapter 3","due":"2027-03-02"}}""",
+                    """{"action":"answer","text":"Done, it is in your tasks."}""",
+                    """{"action":"answer","text":"hello"}"""));
+                var reply = await runtime.ChatReplyAsync("add a task to read chapter 3");
+                var staged = runtime.Gate.Pending().Count == 1;
+                var said = reply.Notes.Any(n => n.Contains("1"));
+                var title = runtime.Gate.Pending().FirstOrDefault()?.Title ?? "";
+                var quiet = (await runtime.ChatReplyAsync("hello")).Notes.Count == 0;
+                if (!(staged && said && quiet)) Console.WriteLine($"      staged={staged} said={said} quiet={quiet} notes={string.Join("|", reply.Notes)}");
+                return staged && said && quiet && !title.StartsWith('[') && title.Contains("Read chapter 3");
+            }
+            finally
+            {
+                try { Directory.Delete(own, recursive: true); } catch { /* left for the next clean */ }
+            }
+        });
+
         await Check("gate: approving an unknown id fails cleanly", () =>
         {
             var r = rt.Gate.Approve("does-not-exist");

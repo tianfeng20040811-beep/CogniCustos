@@ -204,6 +204,14 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             _dialogOrigin = DialogOrigin.Pending;
             AskIgnore(); // ignoring still asks once: it cannot be undone
         });
+        ReviseIncomingCommand = new RelayCommand(parameter =>
+        {
+            if (HeadOf(parameter) is not { } item) return;
+            _dialogItem = item;
+            _dialogCard = Cards[1];
+            _dialogOrigin = DialogOrigin.Pending;
+            ReviseIncoming();
+        });
         AskSuggestionCommand = new RelayCommand(parameter =>
         {
             if (parameter is not string text || text.Length == 0) return;
@@ -377,6 +385,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Ignore a pending item from its row; still asks once before it is dropped.</summary>
     public RelayCommand IgnoreIncomingCommand { get; }
 
+    /// <summary>Correct a pending item from its row (opens the edit form).</summary>
+    public RelayCommand ReviseIncomingCommand { get; }
+
     /// <summary>A suggestion row in the empty assistant panel: parameter is the text to ask.</summary>
     public RelayCommand AskSuggestionCommand { get; }
 
@@ -497,7 +508,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         if (PendingPreview is null || Cards is null || Cards.Count < 2) return;
 
         Inbox.Clear();
-        foreach (var entry in InboxEntry.Group(Cards[1].Items)) Inbox.Add(entry);
+        foreach (var entry in InboxEntry.Group(Cards[1].Items))
+        {
+            entry.CanRevise = _source.PendingDraftOf(entry.Head) is not null;
+            Inbox.Add(entry);
+        }
 
         PendingPreview.Clear();
         foreach (var entry in Inbox.Take(PendingPreviewCount)) PendingPreview.Add(entry);
@@ -953,6 +968,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         RefreshOverview();
         RefreshPendingPreview();
         Dialog.RefreshText(BuildDialogButtons);
+        Dialog.Form?.RefreshText();
         Sandbox.RefreshText();
         Reader.RefreshText();
         Study.RefreshText();
@@ -995,12 +1011,18 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         var text = InputText.Trim();
         if (text.Length == 0) return;
 
+        InputText = string.Empty;
+        Ask(text);
+    }
+
+    /// <summary>One question to the assistant, from the input box or from a note.</summary>
+    private void Ask(string text)
+    {
         AssistantOpen = true; // asking is what opens the panel
         Chat.Add(new ChatMessage(ChatRole.User, text));
         var pending = new ChatMessage(ChatRole.Assistant, Localizer.Get("Assistant.Thinking"), isPending: true);
         Chat.Add(pending);
         OnPropertyChanged(nameof(ChatIsEmpty));
-        InputText = string.Empty;
 
         _ = AskAndShowAsync(text, pending);
     }
@@ -1570,11 +1592,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Buttons for a kind; also used to re-label them after a language switch.</summary>
     private IEnumerable<DialogButton> BuildDialogButtons(DialogKind kind) => kind switch
     {
-        DialogKind.IncomingDecision =>
+        DialogKind.IncomingDecision => IncomingButtons(),
+        DialogKind.PendingEdit =>
         [
-            new(Localizer.Get("Dialog.Confirm"), new RelayCommand(ConfirmIncoming), true),
-            new(Localizer.Get("Dialog.Ignore"), new RelayCommand(AskIgnore)),
-            new(Localizer.Get("Dialog.More"), new RelayCommand(ComposeFromIncoming)),
+            new(Localizer.Get("Revise.Save"), new RelayCommand(SaveRevision), true),
+            new(Localizer.Get("Revise.Back"), new RelayCommand(BackToDecision)),
         ],
         DialogKind.IgnoreConfirm =>
         [
@@ -1608,6 +1630,19 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ],
         _ => [],
     };
+
+    /// <summary>Confirm, ignore, and edit when the source can correct this item (proposal UC10).</summary>
+    private IEnumerable<DialogButton> IncomingButtons()
+    {
+        var buttons = new List<DialogButton>
+        {
+            new(Localizer.Get("Dialog.Confirm"), new RelayCommand(ConfirmIncoming), true),
+            new(Localizer.Get("Dialog.Ignore"), new RelayCommand(AskIgnore)),
+        };
+        if (_dialogItem is { } item && _source.PendingDraftOf(item) is not null)
+            buttons.Add(new DialogButton(Localizer.Get("Dialog.Revise"), new RelayCommand(ReviseIncoming)));
+        return buttons;
+    }
 
     private void ShowInfoDialog(string titleKey, string bodyKey) =>
         Dialog.Open(DialogKind.Info, Localizer.Get(titleKey), Localizer.Get(bodyKey),
@@ -1676,7 +1711,68 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         SetToast(_source.LocalModelStatus());
     }
 
-    private void ConfirmIncoming() => AcceptPlan(_dialogItem?.When ?? string.Empty, _dialogItem?.Title ?? string.Empty);
+    /// <summary>Confirmation path: the source writes the proposal, then the item leaves the list.</summary>
+    private void ConfirmIncoming()
+    {
+        if (_dialogItem is not { } confirmed || string.IsNullOrWhiteSpace(confirmed.Title))
+        {
+            FinishDialog();
+            return;
+        }
+
+        // The write can be refused by the backing store (a change set that does
+        // not apply). In that case nothing is added and the item stays in place.
+        if (_source.IncomingConfirmed(confirmed) is { } failure)
+        {
+            SetToast(failure);
+            FinishDialog();
+            return;
+        }
+
+        var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
+        Cards[0].Items.Add(new CardItem(name, confirmed.When));
+        Today.Add(name, urgent: false);
+        FinishDialog(removeSource: true);
+    }
+
+    // ---------- correcting a pending item ----------
+
+    private void ReviseIncoming()
+    {
+        if (_dialogItem is not { } item || _source.PendingDraftOf(item) is not { } draft)
+        {
+            SetToast(Localizer.Get("Revise.Nothing"));
+            return;
+        }
+
+        Dialog.Open(DialogKind.PendingEdit, Localizer.Get("Revise.Title"), string.Empty,
+            BuildDialogButtons(DialogKind.PendingEdit), form: new PendingEditViewModel(draft));
+    }
+
+    private void BackToDecision()
+    {
+        if (_dialogItem is { } item && _dialogCard is { } card) BeginIncoming(item, card);
+        else FinishDialog();
+    }
+
+    /// <summary>Save the corrections and show the decision again with what will now be written.</summary>
+    private void SaveRevision()
+    {
+        if (_dialogItem is not { } item || Dialog.Form is not { } form) return;
+
+        if (_source.RevisePending(item, form.ToDraft()) is { } failure)
+        {
+            form.Error = failure;
+            return;
+        }
+
+        // read the proposal again: its rows are rendered from what would now be written
+        var reference = item.Ref;
+        Cards[1].Refresh();
+        var again = Cards[1].Items.FirstOrDefault(i => !string.IsNullOrEmpty(reference) && i.Ref == reference) ?? item;
+        BeginIncoming(again, Cards[1]);
+        SetToast(Localizer.Get("Revise.Saved"));
+    }
 
     private void AskIgnore() =>
         OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"), _dialogItem?.Summary ?? string.Empty);
@@ -1695,10 +1791,6 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
         FinishDialog(removeSource: true);
     }
-
-    private void ComposeFromIncoming() =>
-        OpenDialog(DialogKind.Composer, Localizer.Get("Dialog.Composer.Title"),
-            _dialogItem?.Summary ?? string.Empty, composer: true);
 
     private void ComposeFromNote() =>
         OpenDialog(DialogKind.Composer, Localizer.Get("Dialog.Composer.Title"),
@@ -1720,47 +1812,20 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         FinishDialog();
     }
 
-    /// <summary>The composer's Send: whatever was typed (or the item itself) becomes the plan.</summary>
+    /// <summary>"Let AI handle it": the note and the instruction go to the assistant; the note stays as it is.</summary>
     private void SendComposer()
     {
         var typed = Dialog.ComposerText.Trim();
-        AcceptPlan(_dialogItem?.When ?? string.Empty,
-            typed.Length > 0 ? typed : _dialogItem?.Title ?? string.Empty);
-    }
+        var note = _dialogItem?.Title?.Trim() ?? string.Empty;
+        FinishDialog();
+        if (typed.Length == 0 && note.Length == 0) return;
 
-    /// <summary>Confirmation path: the item becomes a plan entry and a reminder.</summary>
-    private void AcceptPlan(string when, string title)
-    {
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            FinishDialog();
-            return;
-        }
-
-        if (_dialogItem is { } confirmed)
-        {
-            switch (_dialogOrigin)
-            {
-                case DialogOrigin.Pending:
-                    // The write can be refused by the backing store (a change set that does
-                    // not apply). In that case nothing is added and the item stays in place.
-                    if (_source.IncomingConfirmed(confirmed) is { } failure)
-                    {
-                        SetToast(failure);
-                        FinishDialog();
-                        return;
-                    }
-
-                    break;
-                case DialogOrigin.Note:
-                    _source.NoteEdited(confirmed, title);
-                    break;
-            }
-        }
-
-        Cards[0].Items.Add(new CardItem(title, when));
-        Today.Add(title, urgent: false);
-        FinishDialog(removeSource: true);
+        var question = typed.Length == 0 || typed == note
+            ? string.Format(Localizer.Get("Note.AskAi"), note)
+            : note.Length == 0 || typed.Contains(note, StringComparison.Ordinal)
+                ? typed
+                : string.Format(Localizer.Get("Note.AskAiWith"), typed, note);
+        Ask(question);
     }
 
     /// <summary>The one way a dialog ends: forget the item, forget the origin, close the surface.</summary>
