@@ -3,6 +3,7 @@
              xmlns:sys="using:System"
              xmlns:vm="using:CogniCustos.Ui.ViewModels"
              xmlns:views="using:CogniCustos.Ui.Views"
+             xmlns:mvvm="using:CogniCustos.Ui.Mvvm"
              x:Class="CogniCustos.Ui.Views.ShellView"
              x:DataType="vm:ShellViewModel"
              Background="{DynamicResource Bg}"
@@ -854,13 +855,20 @@
       <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="20,18,20,16">
 
         <StackPanel Grid.Row="0" Spacing="8">
-          <Grid ColumnDefinitions="*,Auto,Auto">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto">
             <TextBlock Grid.Column="0" Classes="sectionTitle" FontSize="18"
                        Text="{DynamicResource Assistant.Title}" VerticalAlignment="Center" />
             <Button Grid.Column="1" Name="AssistantNotesLink" Classes="link" FontSize="13" Padding="6,3"
                     Content="{DynamicResource Assistant.Reasoning}"
                     Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
-            <Button Grid.Column="2" Classes="icon" Width="36" Height="36" Margin="4,-6,-8,-6"
+            <!-- start over: earlier turns are no longer sent to the model -->
+            <Button Grid.Column="2" Name="NewChatButton" Classes="icon" Width="36" Height="36" Margin="4,-6,0,-6"
+                    Command="{Binding NewConversationCommand}" IsVisible="{Binding !ChatIsEmpty}"
+                    ToolTip.Tip="{DynamicResource Assistant.NewChat}"
+                    AutomationProperties.Name="{DynamicResource Assistant.NewChat}">
+              <TextBlock Classes="glyph" Text="&#xE710;" FontSize="15" />
+            </Button>
+            <Button Grid.Column="3" Classes="icon" Width="36" Height="36" Margin="4,-6,-8,-6"
                     Command="{Binding ToggleAssistantCommand}" ToolTip.Tip="{DynamicResource Assistant.Collapse}"
                     AutomationProperties.Name="{DynamicResource Assistant.Collapse}">
               <TextBlock Classes="glyph" Text="&#xE89F;" FontSize="15" />
@@ -907,8 +915,8 @@
                         <!-- what goes with the answer but is not part of it: which model answered, material waiting to be confirmed -->
                         <TextBlock Name="AnswerNote" Text="{Binding Note}" IsVisible="{Binding HasNote}"
                                    TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Text2}" />
-                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="15"
-                                             Foreground="{DynamicResource Text1}" />
+                        <SelectableTextBlock Name="AnswerText" mvvm:MarkdownText.Source="{Binding Text}" TextWrapping="Wrap"
+                                             FontSize="15" Foreground="{DynamicResource Text1}" />
                       </StackPanel>
                     </Border>
                   </Panel>

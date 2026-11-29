@@ -97,9 +97,21 @@ public static class ChangeRenderer
         using var doc = JsonDocument.Parse(change.Payload);
         var source = Required(doc, "source");
         var text = Optional(doc, "text") ?? "";
+        var start = text.Replace('\n', ' ').Trim();
+        if (start.Length > 60) start = start[..60] + "…";
+        var name = SummaryName(source);
         return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
-            PromptLanguage.L($"收录到知识库「{source}」（{text.Length} 字）",
-                $"Add \"{source}\" to the knowledge base ({text.Length} characters)"), null);
+            PromptLanguage.L($"收录到知识库「{name}」（{text.Length} 字，AI 写的）：{start}",
+                $"Add \"{name}\" to the knowledge base ({text.Length} characters, written by the AI): {start}"), null);
+    }
+
+    /// <summary>An AI summary is named as one, so it can never pass for the student's own file.</summary>
+    public static string SummaryName(string source)
+    {
+        var name = source.Trim();
+        return name.Contains("AI 摘要", StringComparison.Ordinal) || name.Contains("AI summary", StringComparison.OrdinalIgnoreCase)
+            ? name
+            : PromptLanguage.L($"{name}（AI 摘要）", $"{name} (AI summary)");
     }
 
     /// <summary>

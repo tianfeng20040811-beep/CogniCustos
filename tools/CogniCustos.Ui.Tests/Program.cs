@@ -180,9 +180,60 @@ internal static class Program
                 Check(reply.HasNote && reply.Note!.Contains("qwen2.5:3b"), "the note did not reach the message");
                 var note = window.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Name == "AnswerNote" && t.IsEffectivelyVisible);
                 Check(note is not null && (note.Text ?? "").Contains("qwen2.5:3b"), "the note is not shown as its own label");
-                var shown = window.GetVisualDescendants().OfType<SelectableTextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? "").ToList();
+                var shown = window.GetVisualDescendants().OfType<SelectableTextBlock>().Where(t => t.IsEffectivelyVisible).Select(Shown).ToList();
                 Check(shown.Any(t => t == answer), "the whole answer is not on screen");
                 Check(shown.All(t => !t.Contains("qwen2.5:3b")), "the note is mixed into the answer text");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("an_answer_in_markdown_is_shown_formatted_not_as_symbols", (_, _) =>
+        {
+            const string answer = "## 区别\n- **include**：一定执行\n- `extend`：按条件插入\n2*3=6\n```\nfor x in y:\n```";
+            var shell = new ShellViewModel(new RecordingSource { NextReply = new AssistantReply(answer, []) });
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                shell.InputText = "区别";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                var block = window.GetVisualDescendants().OfType<SelectableTextBlock>().First(t => t.Name == "AnswerText" && t.IsEffectivelyVisible);
+                Check(Shown(block) == "区别\n• include：一定执行\n• extend：按条件插入\n2*3=6\nfor x in y:", "shown as: " + Shown(block));
+                var bold = block.Inlines!.OfType<Avalonia.Controls.Documents.Run>().First(r => r.Text == "include");
+                Check(bold.FontWeight == FontWeight.SemiBold, "bold text is not bold");
+                Check(shell.Chat.Last().Text == answer, "the stored answer must stay as the model wrote it");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Test("new_conversation_clears_the_panel_and_tells_the_source", (_, _) =>
+        {
+            var source = new RecordingSource { NextReply = new AssistantReply("好的。", []) };
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                if (!shell.AssistantOpen) shell.ToggleAssistantCommand.Execute(null);
+                Pump();
+                var button = window.GetVisualDescendants().OfType<Button>().First(b => b.Name == "NewChatButton");
+                Check(!button.IsVisible, "an empty conversation offers to start over");
+                shell.InputText = "你好";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Check(button.IsEffectivelyVisible, "no new-conversation button");
+                button.Command!.Execute(null);
+                Pump();
+                Check(shell.Chat.Count == 0 && shell.ChatIsEmpty && source.NewConversations == 1, "the conversation was not cleared");
             }
             finally
             {
@@ -238,7 +289,7 @@ internal static class Program
                 var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().First(v => v.Name == "ChatScroll");
                 var note = window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "AnswerNote" && t.IsEffectivelyVisible);
                 var block = window.GetVisualDescendants().OfType<SelectableTextBlock>()
-                    .First(t => t.IsEffectivelyVisible && (t.Text ?? "").StartsWith("第 1 步", StringComparison.Ordinal));
+                    .First(t => t.IsEffectivelyVisible && Shown(t).StartsWith("第 1 步", StringComparison.Ordinal));
                 Check(block.Bounds.Height > scroll.Viewport.Height,
                     $"the fixture is not taller than the panel ({block.Bounds.Height:0} <= {scroll.Viewport.Height:0})");
                 var noteTop = note.TranslatePoint(new Point(0, 0), scroll)!.Value.Y;
@@ -3944,6 +3995,11 @@ internal static class Program
         throw new FileNotFoundException($"could not locate {relativePath} above {AppContext.BaseDirectory}");
     }
 
+    private static string Shown(SelectableTextBlock block) =>
+        block.Inlines is { Count: > 0 } inlines
+            ? string.Concat(inlines.Select(i => i is Avalonia.Controls.Documents.Run run ? run.Text : i is Avalonia.Controls.Documents.LineBreak ? "\n" : ""))
+            : block.Text ?? "";
+
     private static void Pump() => Dispatcher.UIThread.RunJobs();
 
     /// <summary>The hint is localised; assert on the meaning, not one language.</summary>
@@ -3962,6 +4018,10 @@ internal static class Program
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
 internal sealed class RecordingSource : IShellDataSource
 {
+    public int NewConversations { get; private set; }
+
+    public void NewConversation() => NewConversations++;
+
     public List<TaskEntry> TaskList { get; } = [];
 
     public IReadOnlyList<TaskEntry> Tasks() => TaskList.ToList();
