@@ -528,7 +528,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ModelIsCloud = cloud.Configured;
         ModelBadge = cloud.Configured
             ? string.Format(Localizer.Get("Assistant.Cloud"), cloud.Model)
-            : string.Format(Localizer.Get("Assistant.Local"), _source.LocalModelStatus());
+            : string.Format(Localizer.Get("Assistant.Local"), _source.AnsweringModelName());
     }
 
     /// <summary>Today's reminders: the line at the top of the window.</summary>

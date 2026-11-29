@@ -78,7 +78,8 @@ internal static class Program
                 var bad = runtime.Gate.Revise(p.Id, new[] { new Change("schedule.add", """{"date":"2027-03-09","title":"No times"}""") });
                 var untouched = runtime.Gate.Get(p.Id)!;
                 var badRefused = !bad.Ok && untouched.Changes.Single().Payload.Contains("Old") && untouched.Title == "old";
-                var fileRefused = !runtime.Gate.Revise(p.Id, new[] { new Change("kb.index", """{"source":"x","text":"y"}""") }).Ok;
+                var file = runtime.Gate.Revise(p.Id, new[] { new Change("kb.index", """{"source":"x","text":"y"}""") });
+                var fileRefused = !file.Ok && file.Content.Contains("cannot be edited"); // a plain reason, not a crash
 
                 var good = runtime.Gate.Revise(p.Id, new[]
                 {

@@ -30,6 +30,15 @@ internal static class SelfCheck
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
     }
 
+    private sealed class NamedModel(string id) : IModelProvider
+    {
+        public string Id => id;
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) => Task.FromResult(string.Empty);
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
     public static int Run()
     {
         var root = Path.Combine(Environment.CurrentDirectory, "artifacts", "sample-check");
@@ -183,6 +192,13 @@ internal static class SelfCheck
             runtime.Gate.Reject(taskOnly.Id);
             Console.WriteLine($"heading  : {headed}, ok {headingOk}");
 
+            // the badge names the model that would answer, borrowed ones included
+            var badgeRuntime = CogniCustosRuntime.Create(Path.Combine(root, "badge"));
+            badgeRuntime.AddModel(new NamedModel("ollama:check-model")); // a borrowed model, without needing Ollama
+            var badge = new RuntimeShellDataSource(badgeRuntime).AnsweringModelName();
+            var badgeOk = badge == "Ollama · check-model";
+            Console.WriteLine($"badge    : {badge}, ok {badgeOk}");
+
             // the whole answer comes back through the data source, with its note apart (11-29: the
             // panel used to get only the first line, so a note in front of an answer hid the answer)
             var answerRuntime = CogniCustosRuntime.Create(Path.Combine(root, "answer"));
@@ -217,7 +233,7 @@ internal static class SelfCheck
             Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
             PromptCatalog.ConfigureLanguage("zh-CN");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

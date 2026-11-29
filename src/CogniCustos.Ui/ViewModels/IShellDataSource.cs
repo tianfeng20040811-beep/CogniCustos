@@ -93,6 +93,9 @@ public interface IShellDataSource
     /// <summary>What the settings page shows on the "Small local model" row.</summary>
     string LocalModelStatus();
 
+    /// <summary>The local model that would answer now, for the badge in the assistant panel.</summary>
+    string AnsweringModelName() => LocalModelStatus();
+
     /// <summary>
     /// Switch to the user's Ollama model. Returns null on success, or the reason it was
     /// refused. Choosing this path is expected to free the bundled model.

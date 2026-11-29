@@ -492,6 +492,15 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     public string LocalModelStatus() => _rt.LocalModels.StatusText();
 
+    /// <summary>
+    /// The demo borrows an installed Ollama model when nothing is set up, and the settings status
+    /// only knows the configured one: the badge names the model that would really answer.
+    /// </summary>
+    public string AnsweringModelName() =>
+        _rt.Models.Resolve(ModelRole.Reasoning) is { } model && model.Id.StartsWith("ollama:", StringComparison.Ordinal)
+            ? "Ollama · " + model.Id["ollama:".Length..]
+            : LocalModelStatus();
+
     public string? EnableOllama(string model)
     {
         var (ok, message) = _rt.LocalModels.UseOllama(model);
@@ -738,7 +747,8 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
         if (_notes.Count == 0)
         {
-            _notes.Add("Type below to talk to the runtime, or confirm an incoming item to turn it into a plan.");
+            _notes.Add(PromptLanguage.L("在下面输入就能和助手对话；在“待确认”里确认一条，它才进入计划。",
+                "Type below to talk to the assistant, or confirm an incoming item to turn it into a plan."));
             _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
         }
     }
