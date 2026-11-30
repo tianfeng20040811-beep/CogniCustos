@@ -15,13 +15,14 @@ AI 只能提出变更，用户确认后才落库；本地小模型（Qwen2.5-0.5
 | 示例应用 | `dotnet run --project samples/CogniCustos.Sample` | 同一个外壳 + 真后端；可交互点击 |
 | **模型自检** | `CogniCustos.Sample.exe --model-check [--gpu]` | 下载内置模型（带 %）→ 切换 → 提问 → 模型摘要 → 判定器验证，打印全部耗时 |
 | **无界面自检** | `…/CogniCustos.Sample.exe --check` | 端到端：写入提议 → 卡片两落点 → 确认 → 审批门落库 |
-| **单元自检** | `dotnet run --project src/CogniCustos.Selftest` | **127** 条断言（含 PDF 页数/像素/文字层/框选/PNG、提示词不变量与编辑规则） |
-| 界面自检 | `dotnet run --project tools/CogniCustos.Ui.Tests` | **88** 条断言（视图模型 + 交互路径，Headless） |
+| **单元自检** | `dotnet run --project src/CogniCustos.Selftest` | **227** 条断言（含 PDF 页数/像素/文字层/框选/PNG、提示词不变量与编辑规则、门户 20 条） |
+| 界面自检 | `dotnet run --project tools/CogniCustos.Ui.Tests` | **172** 条断言（视图模型 + 交互路径，Headless） |
 | 界面截图 | `dotnet run --project tools/CogniCustos.Ui.Shots -- <out> 1280 720` | 所有页面状态渲染成 PNG（`ALL OK`） |
 | **点读** | 抽屉最下面一行「点读文件」 | 打开 PDF → 通读概要 + 页码目录 → 页面上拖框选中 → 「询问 AI 教导」（旁边可写更具体的问题） |
 | **点读自检** | `…CogniCustos.Sample.exe --reader-check <文件>` | 打开/渲染/文字层/目录/框选提问全链路，打印每步耗时 |
 | **高级设置** | 设置页 → Model Configuration → 高级设置 | 9 条提示词（分段、锁定标记、调用点）+ 4 组推理参数 + 8 个调参常量；**Editable 段可直接编辑、保存到 state/prompts.json、一键恢复默认、带「试跑」** |
 | **抓取自检** | `…CogniCustos.Sample.exe --fetch-now` | 按 `state/settings.json` 的来源抓一次，打印待确认提议 |
+| **门户读取** | 设置页 → 门户（或 `Sample --portal-capture/--portal-events`） | WebView2 登录一次 → 扫日历/作业 → 每个事件一张待确认卡 → 确认后进任务/日程；见 `docs/PORTAL-WEB.md` |
 
 ## 3. 四区模型：已实现的部分
 

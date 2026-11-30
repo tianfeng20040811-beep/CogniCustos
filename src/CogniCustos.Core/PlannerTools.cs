@@ -14,6 +14,9 @@ public static class PlannerTools
     public const string TargetPlanAdd = "plans.add";
     public const string TargetScheduleAdd = "schedule.add";
 
+    /// <summary>Replace a calendar block with a corrected one; the old row is archived, never deleted.</summary>
+    public const string TargetScheduleUpdate = "schedule.update";
+
     /// <summary>
     /// The title a block is stored with. Blocks have no place column, so a stated place
     /// travels at the end of the title; the payload keeps it as its own field ("place")

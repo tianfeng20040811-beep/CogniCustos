@@ -153,6 +153,12 @@ public interface ITaskStore
 
     /// <summary>Remove a task; tasks and calendar blocks that pointed at it keep existing.</summary>
     Task<bool> DeleteAsync(int id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Take the row out of the app's view without destroying it (a portal correction archives the
+    /// row it replaced). <paramref name="supersededBy"/> is the row that took its place.
+    /// </summary>
+    Task<bool> ArchiveAsync(int id, string reason, int? supersededBy = null, CancellationToken ct = default);
 }
 
 /// <summary>One block on the calendar. Times are local and stored as "HH:mm".</summary>
@@ -170,6 +176,9 @@ public interface IScheduleStore
 
     /// <summary>The user's own delete. Returns false when no block has this id.</summary>
     Task<bool> DeleteAsync(int id, CancellationToken ct = default);
+
+    /// <summary>Archive a block the portal replaced or dropped; the row stays for the record.</summary>
+    Task<bool> ArchiveAsync(int id, string reason, int? supersededBy = null, CancellationToken ct = default);
 }
 
 /// <summary>One itemised sandbox write: never overwritten, always timestamped.</summary>

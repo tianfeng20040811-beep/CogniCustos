@@ -23,5 +23,7 @@
          PdfPig is pure managed and gives word boxes for region hits. -->
     <PackageVersion Include="Docnet.Core" Version="2.6.0" />
     <PackageVersion Include="PdfPig" Version="0.1.16" />
+    <!-- WebView2 hosts the one-time portal login (Windows only). Core never references it. -->
+    <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
   </ItemGroup>
 </Project>

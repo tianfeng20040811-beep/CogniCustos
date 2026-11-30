@@ -14,7 +14,7 @@ namespace CogniCustos.Core;
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 11;
+    public const int Version = 12;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -38,6 +38,7 @@ public static class SqliteSchema
         if (version < 9) Step9StudyAndReview(conn);
         if (version < 10) Step10KnowledgeBase(conn);
         if (version < 11) Step11SearchTerms(conn);
+        if (version < 12) Step12Portal(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -330,6 +331,72 @@ public static class SqliteSchema
         var sandbox = Columns(conn, "sandbox_entries");
         if (!sandbox.Contains("visibility"))
             Exec(conn, "ALTER TABLE sandbox_entries ADD COLUMN visibility TEXT NOT NULL DEFAULT 'S';");
+    }
+
+    // ---------- v12: the portal, and archiving instead of deleting ----------
+
+    /// <summary>
+    /// Two things the portal needs and the rest of the app now shares:
+    /// - a task or a calendar block is never removed because the portal changed its mind: it is
+    ///   archived, with the reason and the row that replaced it ("old data is kept");
+    /// - what the portal said, and which main-database row it became, is remembered, so the next
+    ///   scan can tell "new" from "the time changed" from "nothing changed".
+    /// </summary>
+    private static void Step12Portal(SqliteConnection conn)
+    {
+        foreach (var table in new[] { "tasks", "schedule_blocks" })
+        {
+            var columns = Columns(conn, table);
+            if (!columns.Contains("archived_at"))
+                Exec(conn, $"ALTER TABLE {table} ADD COLUMN archived_at TEXT NULL;");
+            if (!columns.Contains("archived_reason"))
+                Exec(conn, $"ALTER TABLE {table} ADD COLUMN archived_reason TEXT NULL;");
+            if (!columns.Contains("superseded_by"))
+                Exec(conn, $"ALTER TABLE {table} ADD COLUMN superseded_by INTEGER NULL;");
+        }
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS portal_sites (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                seed_url     TEXT NOT NULL UNIQUE,
+                label        TEXT NOT NULL,
+                enabled      INTEGER NOT NULL DEFAULT 1,
+                last_scan_at TEXT NULL,
+                partition    TEXT NOT NULL DEFAULT 'main',
+                author       TEXT NOT NULL DEFAULT 'user',
+                source_ref   TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'value'
+            );
+            """);
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS portal_events (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                site_id      INTEGER NOT NULL,
+                course       TEXT NOT NULL DEFAULT '',
+                kind         TEXT NOT NULL,
+                key          TEXT NOT NULL,
+                title        TEXT NOT NULL,
+                due          TEXT NULL,
+                start_time   TEXT NULL,
+                end_time     TEXT NULL,
+                place        TEXT NULL,
+                status       TEXT NULL,
+                url          TEXT NULL,
+                first_seen   TEXT NOT NULL,
+                last_seen    TEXT NOT NULL,
+                active       INTEGER NOT NULL DEFAULT 1,
+                task_id      INTEGER NULL,
+                block_id     INTEGER NULL,
+                partition    TEXT NOT NULL DEFAULT 'main',
+                author       TEXT NOT NULL DEFAULT 'portal',
+                source_ref   TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'value',
+                UNIQUE(site_id, key)
+            );
+            """);
+
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_events_site ON portal_events(site_id, active, kind);");
     }
 
     // ---------- helpers ----------

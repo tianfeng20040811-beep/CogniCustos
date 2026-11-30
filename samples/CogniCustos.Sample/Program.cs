@@ -27,6 +27,21 @@ internal static class Program
             return SelfCheck.Run();
         }
 
+        if (args.Contains("--portal-capture"))
+        {
+            return PortalCapture.Run(args);
+        }
+
+        if (args.Contains("--portal-events"))
+        {
+            return PortalEvents.Run(args);
+        }
+
+        if (args.Contains("--portal-login"))
+        {
+            return PortalCapture.Run(["--portal-capture", Path.Combine(AppContext.BaseDirectory, "portal-fixtures")]);
+        }
+
         var readerIndex = Array.IndexOf(args, "--reader-check");
         if (readerIndex >= 0)
         {

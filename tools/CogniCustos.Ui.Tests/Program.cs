@@ -58,7 +58,8 @@ internal static class Program
                 Check(en.ContainsKey(key), $"missing settings resource '{key}'");
             }
 
-            Check(SettingsViewModel.Keys.Count == 17, $"expected 17 sections, got {SettingsViewModel.Keys.Count}");
+            // 17 from the sketch + "门户" (the portal section added with the WebView2 sign-in work)
+            Check(SettingsViewModel.Keys.Count == 18, $"expected 18 sections, got {SettingsViewModel.Keys.Count}");
         });
 
         Test("every_key_resolves_in_both_languages", (_, _) =>
@@ -904,7 +905,7 @@ internal static class Program
         Test("settings_lists_only_sections_that_do_something", (vm, _) =>
         {
             var listed = vm.Settings.Sections.Select(section => section.Key).ToList();
-            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Privacy" }),
+            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
                 $"unexpected sections: {string.Join(", ", listed)}");
             Check(vm.Settings.Selected?.Key == "Section.Model", "settings must open on a section with content");
             foreach (var section in vm.Settings.Sections)
