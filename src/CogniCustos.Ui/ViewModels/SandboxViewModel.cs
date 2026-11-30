@@ -122,7 +122,10 @@ public sealed class SandboxRequestRow
 
     public string Question => Request.Question;
 
-    public string ModelLine => string.Format(Localizer.Get("Sandbox.Model"), Request.Model);
+    // a request the program answered itself (a study plan) names no model
+    public string ModelLine => Request.Model.StartsWith("program", StringComparison.Ordinal)
+        ? Localizer.Get("Sandbox.Program")
+        : string.Format(Localizer.Get("Sandbox.Model"), Request.Model);
 
     public bool HasRetrieved => Request.Retrieved.Count > 0;
 

@@ -102,7 +102,7 @@ public sealed class CloudModelService
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return (false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The URL must be a full http(s) address."));
 
-        Settings = Settings with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey };
+        Settings = SettingsStore.Load(_settingsPath) with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey };
         SettingsStore.Save(_settingsPath, Settings);
         Register(model, baseUrl, apiKey);
 
@@ -121,7 +121,7 @@ public sealed class CloudModelService
 
     public (bool Ok, string Message) ClearCloud()
     {
-        Settings = Settings with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null };
+        Settings = SettingsStore.Load(_settingsPath) with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null };
         SettingsStore.Save(_settingsPath, Settings);
         Unregister();
 

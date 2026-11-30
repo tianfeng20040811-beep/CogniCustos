@@ -240,6 +240,7 @@
   <x:String x:Key="Sandbox.Proposed">提议（在“待确认”里决定）：</x:String>
   <x:String x:Key="Sandbox.More">另有 {0} 条</x:String>
   <x:String x:Key="Sandbox.Model">模型 {0}</x:String>
+  <x:String x:Key="Sandbox.Program">程序直接排的，没有用模型</x:String>
   <x:String x:Key="Demo.Sandbox.Guidance">周五下午不排复习。回答先给结论，再给要点。</x:String>
   <x:String x:Key="Demo.Sandbox.A1">本周有 SAD 讲座和小组讨论，周五下午是组织行为学测试。</x:String>
   <x:String x:Key="Demo.Sandbox.A2">建议两天后下午复习 SDLC，并补一下 SAD 第 5 讲的用例图。两项都放进了“待确认”。</x:String>

@@ -240,6 +240,7 @@
   <x:String x:Key="Sandbox.Proposed">Proposed (decide under To confirm):</x:String>
   <x:String x:Key="Sandbox.More">{0} more</x:String>
   <x:String x:Key="Sandbox.Model">model {0}</x:String>
+  <x:String x:Key="Sandbox.Program">drafted by the program, no model</x:String>
   <x:String x:Key="Demo.Sandbox.Guidance">No revision on Friday afternoons. Give the answer first, then the points.</x:String>
   <x:String x:Key="Demo.Sandbox.A1">This week: the SAD lecture and a group discussion; Organizational Behavior test on Friday afternoon.</x:String>
   <x:String x:Key="Demo.Sandbox.A2">Revise SDLC in two days and go over the use case diagrams of SAD lecture 5. Both are waiting under To confirm.</x:String>

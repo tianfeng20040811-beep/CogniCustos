@@ -254,7 +254,40 @@ internal static class SelfCheck
             Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
             PromptCatalog.ConfigureLanguage("zh-CN");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk;
+            // UC09: the study plan through the data source the window uses (real runtime, real SQLite)
+            var planRt = CogniCustosRuntime.Create(Path.Combine(root, "plan"));
+            var planSource = new RuntimeShellDataSource(planRt);
+            string PlanDay(int offset) => DateTime.Today.AddDays(offset).ToString("yyyy-MM-dd");
+            planRt.Tasks.AddPlannedAsync("SDLC 测验", PlanDay(3), "short", null).GetAwaiter().GetResult();
+            planRt.Tasks.AddPlannedAsync("读第 3 章", PlanDay(2), "short", null).GetAwaiter().GetResult();
+            var (draft1, planFailure) = planSource.PlanStudy();
+            var staged = planFailure is null && draft1 is { IsStaged: true } && draft1.Blocks.Count > 0;
+            var planRows = planSource.PendingCard().Items.Where(i => i.Ref == draft1?.Reference).ToList();
+            var rowOk = staged && planRows is [{ Plan: not null }] && planSource.PendingCard().Items[0].Plan is not null;
+            var leftKey = staged ? draft1!.Blocks[0].Key : "";
+            var leftTask = staged ? draft1!.Blocks[0].TaskKey : "";
+            var leftOk = staged && planSource.SetStudyPlanChoice(draft1!.Reference!, leftKey, false) is null
+                         && planSource.StudyPlanDraft()?.Blocks.Single(b => b.Key == leftKey).Chosen == false;
+            // the choices stay in the settings, and a model setting saved later does not undo them
+            var colourOk = planSource.SetSubjectColor("SDLC", 5) is null && planSource.SetStudyPlanBusyLook("navy") is null;
+            planRt.LocalModels.UseGpu = !planRt.LocalModels.UseGpu;
+            planRt.LocalModels.UseGpu = !planRt.LocalModels.UseGpu;
+            colourOk = colourOk && planSource.SubjectColors().Any(c => c is { Subject: "SDLC", Hue: 5 }) && planSource.StudyPlanBusyLook() == "navy";
+            var chosenCount = staged ? draft1!.Blocks.Count - 1 : -1;
+            var confirmOk = staged && planSource.ConfirmStudyPlan(draft1!.Blocks.Select(b => b.Key).ToList()) is null
+                            && planSource.StudyPlanDraft() is null;
+            var studyBlocks = planRt.Schedule.ListRangeAsync(PlanDay(0), PlanDay(7)).GetAwaiter().GetResult().Count(b => b.TaskId is not null);
+            // asking the assistant again: the program plans only what is missing (the block left out, and what did not fit before)
+            var planAnswer = planSource.AskReplyAsync("帮我安排这周的复习").GetAwaiter().GetResult();
+            var againOk = planAnswer?.Plan is { IsStaged: true } replanned
+                          && replanned.Blocks.Count(b => b.TaskKey == leftTask) == 1
+                          && replanned.Blocks.All(b => b.TaskKey == leftTask || draft1!.Unplaced.Any(u => u.TaskKey == b.TaskKey))
+                          && planSource.SandboxRequests(1).FirstOrDefault()?.Model.StartsWith("program", StringComparison.Ordinal) == true;
+            var planOk = staged && rowOk && leftOk && colourOk && confirmOk && studyBlocks == chosenCount && againOk
+                         && planSource.DiscardStudyPlan() is null && planSource.StudyPlanDraft() is null;
+            Console.WriteLine($"plan     : staged {staged}, inbox row {rowOk}, left out {leftOk}, colours kept {colourOk}, wrote {studyBlocks}/{chosenCount}, asked again {againOk}, ok {planOk}");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

@@ -42,6 +42,8 @@ internal static class Program
 
         if (Array.IndexOf(args, "--voice-check") >= 0) return VoiceCheck.Run(args.Skip(Array.IndexOf(args, "--voice-check")).ToArray());
 
+        if (Array.IndexOf(args, "--ask") >= 0) return ChatAsk.Run(args.Skip(Array.IndexOf(args, "--ask")).ToArray());
+
         var askIndex = Array.IndexOf(args, "--reader-ask");
         if (askIndex >= 0)
         {

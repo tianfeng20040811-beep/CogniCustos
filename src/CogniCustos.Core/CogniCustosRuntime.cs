@@ -4,10 +4,19 @@ using CogniCustos.Contracts;
 
 namespace CogniCustos.Core;
 
+/// <summary>
+/// What a request for a study plan produced: the staged proposal (null when nothing was staged),
+/// whether it was the draft already waiting, and the draft itself when it was just made.
+/// </summary>
+public sealed record StudyPlanAnswer(string? ProposalId, bool Reopened, StudyPlanDraft? Draft);
+
 /// <summary>An assistant answer and the notes that go with it but are not part of it.</summary>
 public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
 {
     public static ChatReply Of(string answer) => new(answer, []);
+
+    /// <summary>Set when the request was for a study plan: the program answered it, no model.</summary>
+    public StudyPlanAnswer? StudyPlan { get; init; }
 
     /// <summary>The answer as one text, notes first: what <see cref="CogniCustosRuntime.ChatAsync"/> has always returned.</summary>
     public string Combined => Notes.Count == 0 ? Answer : string.Join("\n\n", Notes) + "\n\n" + Answer;
@@ -460,6 +469,9 @@ public sealed class CogniCustosRuntime
     /// </summary>
     public async Task<ChatReply> ChatReplyAsync(string userMessage, CancellationToken ct = default)
     {
+        // a request for a study plan is drafted by the program, not answered by a model (UC09)
+        if (StudyPlanner.IsPlanRequest(userMessage)) return await StudyPlanReplyAsync(userMessage, ct).ConfigureAwait(false);
+
         var notice = MaterialNotice(userMessage);
         var trace = new Trace();
         var pendingBefore = Gate.Pending().Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
@@ -790,15 +802,154 @@ public sealed class CogniCustosRuntime
     /// The coming week's study plan from the open tasks, the calendar (blocks still waiting to be
     /// confirmed count as booked) and the student's guidance box. Nothing is written.
     /// </summary>
-    public async Task<StudyPlanDraft> DraftStudyPlanAsync(DateTime now, CancellationToken ct = default)
+    public async Task<StudyPlanDraft> DraftStudyPlanAsync(DateTime now, CancellationToken ct = default,
+        IReadOnlyList<PlannedBlock>? keep = null, IReadOnlyList<(DateOnly Day, TimeSpan From, TimeSpan To)>? avoid = null)
     {
         var today = DateOnly.FromDateTime(now);
         string Day(DateOnly day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         var tasks = await Tasks.ListAsync(ct).ConfigureAwait(false);
-        var calendar = (await Schedule.ListRangeAsync(Day(today), Day(today.AddDays(6)), ct).ConfigureAwait(false)).ToList();
+        // from a few weeks back: study blocks a plan wrote earlier count for their task
+        var calendar = (await Schedule.ListRangeAsync(Day(today.AddDays(-StudyPlanner.HistoryDays)), Day(today.AddDays(6)), ct)
+            .ConfigureAwait(false)).ToList();
         calendar.AddRange(WaitingBlocks());
-        var guidance = (Sandbox as SandboxStore)?.Latest(SandboxStore.GuidanceSection)?.Text;
-        return StudyPlanner.Draft(now, tasks, calendar, guidance);
+        return StudyPlanner.Draft(now, tasks, calendar, StudyGuidance(), keep: keep, avoid: avoid);
+    }
+
+    /// <summary>The student's guidance box (what the planner reads its preferences from).</summary>
+    public string? StudyGuidance() => (Sandbox as SandboxStore)?.Latest(SandboxStore.GuidanceSection)?.Text;
+
+    private readonly SemaphoreSlim _planLock = new(1, 1);
+
+    /// <summary>The study plan draft that waits for the student, if any (the newest).</summary>
+    public Proposal? PendingStudyPlan() =>
+        Gate.Pending().LastOrDefault(p => string.Equals(p.Tag, StudyPlanner.Tag, StringComparison.Ordinal));
+
+    /// <summary>
+    /// A plan on request: the one already waiting, else a new draft, staged when at least one block
+    /// fits. One at a time: two requests at once do not stage two drafts.
+    /// </summary>
+    public async Task<StudyPlanAnswer> PlanStudyAsync(DateTime now, CancellationToken ct = default)
+    {
+        await _planLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (PendingStudyPlan() is { } waiting) return new StudyPlanAnswer(waiting.Id, true, null);
+            var draft = await DraftStudyPlanAsync(now, ct).ConfigureAwait(false);
+            var proposal = draft.Blocks.Count > 0 ? await StageStudyPlanAsync(draft, null, ct).ConfigureAwait(false) : null;
+            return new StudyPlanAnswer(proposal?.Id, false, draft);
+        }
+        finally
+        {
+            _planLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Plan again, replacing the waiting draft. <paramref name="keep"/>: change numbers that stay where
+    /// they are (the others move, and their old time is not used again); null replans everything.
+    /// </summary>
+    public async Task<StudyPlanAnswer> ReplanStudyAsync(string proposalId, DateTime now, IReadOnlyCollection<int>? keep,
+        CancellationToken ct = default)
+    {
+        await _planLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (Gate.Get(proposalId) is not { Status: ProposalStatus.Pending } old)
+                return new StudyPlanAnswer(null, false, null);
+
+            var blocks = StudyPlanner.BlocksOf(old);
+            var kept = new List<PlannedBlock>();
+            var avoid = new List<(DateOnly, TimeSpan, TimeSpan)>();
+            if (keep is not null)
+            {
+                for (var i = 0; i < blocks.Count; i++)
+                {
+                    if (blocks[i] is not { } block) continue;
+                    if (keep.Contains(i)) kept.Add(block);
+                    else avoid.Add((block.Date, block.Start, block.End));
+                }
+            }
+
+            var rejected = Gate.Reject(old.Id);
+            if (!rejected.Ok) return new StudyPlanAnswer(old.Id, true, null);
+            var draft = await DraftStudyPlanAsync(now, ct, kept, avoid).ConfigureAwait(false);
+            var proposal = draft.Blocks.Count > 0 ? await StageStudyPlanAsync(draft, null, ct).ConfigureAwait(false) : null;
+            return new StudyPlanAnswer(proposal?.Id, false, draft);
+        }
+        finally
+        {
+            _planLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Write the chosen blocks (change numbers) of a waiting draft: the others are taken out of the
+    /// proposal first, then it is confirmed through the gate like any other (UC10).
+    /// </summary>
+    public ToolResult ConfirmStudyPlan(string proposalId, IReadOnlyCollection<int> chosen)
+    {
+        _planLock.Wait();
+        try
+        {
+            if (Gate.Get(proposalId) is not { Status: ProposalStatus.Pending } proposal)
+                return ToolResult.Fail(PromptLanguage.L("这份学习计划已经不在待确认里了。", "This study plan is no longer waiting."));
+            var keep = proposal.Changes.Where((_, i) => chosen.Contains(i)).ToList();
+            if (keep.Count == 0) return ToolResult.Fail(PromptLanguage.L("没有选中的时段。", "No block is chosen."));
+            if (keep.Count < proposal.Changes.Count)
+            {
+                var revised = Gate.Revise(proposal.Id, keep, StudyPlanner.TitleFor(keep.Count));
+                if (!revised.Ok) return revised;
+            }
+
+            return Gate.Approve(proposal.Id);
+        }
+        finally
+        {
+            _planLock.Release();
+        }
+    }
+
+    /// <summary>Drop the waiting draft (rejected, like ignoring any other proposal).</summary>
+    public ToolResult DiscardStudyPlan(string proposalId)
+    {
+        _planLock.Wait();
+        try
+        {
+            return Gate.Get(proposalId) is { Status: ProposalStatus.Pending }
+                ? Gate.Reject(proposalId)
+                : ToolResult.Fail(PromptLanguage.L("这份学习计划已经不在待确认里了。", "This study plan is no longer waiting."));
+        }
+        finally
+        {
+            _planLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// The assistant's turn for a plan request: drafted (or reopened) by the program, recorded in the
+    /// AI notes like any request, and remembered as a turn so a follow-up question has its context.
+    /// </summary>
+    private async Task<ChatReply> StudyPlanReplyAsync(string userMessage, CancellationToken ct)
+    {
+        var pendingBefore = Gate.Pending().Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var plan = await PlanStudyAsync(DateTime.Now, ct).ConfigureAwait(false);
+        var proposal = plan.ProposalId is { } id ? Gate.Get(id) : null;
+        var count = proposal?.Changes.Count ?? 0;
+        var answer = plan switch
+        {
+            { Reopened: true } => PromptLanguage.L($"已经有一份学习计划草稿在“待确认”里：{count} 个时间段。",
+                $"A study plan draft is already waiting under To confirm: {count} block(s)."),
+            { ProposalId: not null } => PromptLanguage.L($"排了一份学习计划草稿：{count} 个时间段，在“待确认”里，确认后才写进日历。",
+                $"Drafted a study plan: {count} block(s), waiting under To confirm; nothing is written until you confirm."),
+            { Draft: { Blocks.Count: 0, Unplaced.Count: > 0 } } => PromptLanguage.L("这一周排不下：截止日期之前没有空出来的时间。",
+                "Nothing fits this week: there is no free time before the deadlines."),
+            _ => PromptLanguage.L("接下来两周没有带截止日期的任务，所以没有排。", "No task has a deadline in the next two weeks, so nothing was planned."),
+        };
+
+        var trace = new Trace { Model = "program:study-plan" };
+        Remember(userMessage, answer, false);
+        RecordRequest(userMessage, trace, pendingBefore, answer);
+        return ChatReply.Of(answer) with { StudyPlan = plan };
     }
 
     /// <summary>

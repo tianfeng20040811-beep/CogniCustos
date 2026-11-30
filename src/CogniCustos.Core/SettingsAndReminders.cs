@@ -50,11 +50,26 @@ public sealed record AppSettings
     public string? PortalSidecarUrl { get; init; }
     public string AiName { get; init; } = "CogniCustos 助手";
 
+    /// <summary>Study plan (UC09): the student's subject colours (a word in the task names and a colour number).</summary>
+    public System.Collections.Generic.List<PlanSubjectColor>? StudyPlanColors { get; init; }
+
+    /// <summary>Study plan: how calendar entries are drawn on the plan page ("grey" or "navy").</summary>
+    public string? StudyPlanLook { get; init; }
+
+    /// <summary>Study plan: the blocks the student left out of the waiting draft.</summary>
+    public PlanLeftOut? StudyPlanLeftOut { get; init; }
+
     /// <summary>Any OpenAI-compatible endpoint. Ollama's /v1 shim works for testing the outbound gate.</summary>
     public string? CloudBaseUrl { get; init; }
     public string? CloudModel { get; init; } = "qwen2.5:7b";
     public string? CloudApiKey { get; init; }
 }
+
+/// <summary>A study plan subject colour: every task whose name contains the subject takes colour number Hue.</summary>
+public sealed record PlanSubjectColor(string Subject, int Hue);
+
+/// <summary>Which blocks (by key) of the waiting study plan the student left out.</summary>
+public sealed record PlanLeftOut(string ProposalId, System.Collections.Generic.List<string> Blocks);
 
 public static class SettingsStore
 {

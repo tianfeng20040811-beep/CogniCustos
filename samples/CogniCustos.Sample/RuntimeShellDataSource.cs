@@ -13,7 +13,7 @@ namespace CogniCustos.Sample;
 /// sandbox notes become the note card. Confirming goes through the approval gate, so
 /// the write is the same one the runtime's own rules allow.
 /// </summary>
-public sealed class RuntimeShellDataSource : IShellDataSource
+public sealed partial class RuntimeShellDataSource : IShellDataSource
 {
     private readonly CogniCustosRuntime _rt;
     private readonly List<string> _notes = [];
@@ -282,8 +282,13 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var items = new List<CardItem>();
 
+        // the study plan first: one row for the whole week, not one per block (UC09)
+        var planRow = PlanRow();
+        if (planRow is not null) items.Add(planRow);
+
         foreach (var proposal in _rt.Gate.Pending())
         {
+            if (proposal.Id == planRow?.Ref) continue;
             var preview = _rt.Gate.Preview(proposal.Id);
 
             var count = preview.Changes.Count;
@@ -368,6 +373,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public string? IncomingConfirmed(CardItem item)
     {
         if (string.IsNullOrEmpty(item.Ref)) return "this row has no proposal behind it";
+        // the study plan writes what the page would: the chosen blocks that are not over
+        if (IsStudyPlan(item))
+            return StudyPlanDraft() is { } plan ? ConfirmStudyPlan(plan.ChosenBlocks.Select(b => b.Key).ToList()) : CogniCustos.Ui.Localization.Localizer.Get("Plan.Gone");
 
         var result = _rt.Gate.Approve(item.Ref);
         return result.Ok ? null : result.Content;
@@ -376,6 +384,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public string? IncomingIgnored(CardItem item)
     {
         if (string.IsNullOrEmpty(item.Ref)) return "this row has no proposal behind it";
+        if (IsStudyPlan(item)) return DiscardStudyPlan();
 
         var result = _rt.Gate.Reject(item.Ref);
         return result.Ok ? null : result.Content;
@@ -710,6 +719,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
         var reply = await _rt.ChatReplyAsync(instruction);
+        // a study plan: the program drafted (or reopened) it; the shell words the answer from the plan itself
+        if (reply.StudyPlan is { } answer && PlanOf(answer) is { } plan)
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan);
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
         return new AssistantReply(reply.Answer.Trim(), reply.Notes);
     }

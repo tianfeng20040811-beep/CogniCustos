@@ -276,7 +276,7 @@ internal static class Program
                 await runtime.Sandbox.WriteSectionAsync("notes", "AI 又写了一次");
                 var model = new ScriptedChatProvider("""{"action":"answer","text":"好"}""");
                 runtime.AddModel(model);
-                await runtime.ChatReplyAsync("帮我安排复习");
+                await runtime.ChatReplyAsync("这周我该先复习哪一章？");
                 var sent = model.Users[0];
                 // a line added inside the AI's list adopts nothing else and checks nothing
                 await runtime.Sandbox.WriteSectionAsync("brief", "- 周四考试范围是第1到5章\n- 老师说可以带计算器");
@@ -549,6 +549,88 @@ internal static class Program
                      && unread.Unread.SequenceEqual(new[] { "周三有空再说" });
             if (!ok) Console.WriteLine($"      weekend={weekend.Excluded.Count} only={only.Excluded.Count} late={late.Earliest}-{late.Latest} en={en.Earliest} {en.MaxMinutesPerDay} {en.Excluded.Count} {string.Join("|", en.Unread)} friday={friday.Latest} {friday.Excluded.Count} unread={string.Join("|", unread.Unread)}");
             return Task.FromResult(ok);
+        });
+
+        await Check("plan: a plan request is told apart; kept, avoided and earlier study time are respected", () =>
+        {
+            string[] asks = ["帮我安排这周的复习", "排一下复习计划", "plan my revision", "学习计划"];
+            string[] others = ["把复习排进计划", "周三晚上安排两小时复习", "明天下午安排复习", "学习计划是什么", "取消学习计划", "plan my study tomorrow", "Plan my revision on Friday"];
+            var told = asks.All(StudyPlanner.IsPlanRequest) && !others.Any(StudyPlanner.IsPlanRequest);
+
+            var now = new DateTime(2027, 3, 1, 10, 0, 0); // a Monday
+            var tasks = new List<TaskItem>
+            {
+                new(1, "SDLC 测验", "2027-03-05", false, "short"),
+                new(2, "读第 3 章", "2027-03-04", false, "short"),
+            };
+            // a block a plan wrote for the reading last week: the reading is covered, only the quiz is planned
+            var calendar = new List<ScheduleBlock> { new(1, "2027-02-26", "20:00", "21:00", "做：读第 3 章", 2) };
+            var first = StudyPlanner.Draft(now, tasks, calendar, null);
+            var covered = first.Blocks.Count == 3 && first.Blocks.All(b => b.TaskId == 1) && first.Unplaced.Count == 0;
+
+            // keep the first block, move the others: the kept one stays and the old time of the others is not used again
+            var keep = first.Blocks.Take(1).ToList();
+            var avoid = first.Blocks.Skip(1).Select(b => (b.Date, b.Start, b.End)).ToList();
+            var second = StudyPlanner.Draft(now, tasks, calendar, null, keep: keep, avoid: avoid);
+            var kept = second.Blocks.Count == 3 && second.Blocks.Contains(keep[0])
+                       && second.Blocks.All(b => avoid.All(a => a.Date != b.Date || a.End <= b.Start || b.End <= a.Start));
+
+            // a draft read back later says the same about what did not fit
+            var tight = new List<TaskItem> { new(3, "期末考试", "2027-03-02", false, "short") };
+            var drafted = StudyPlanner.Draft(now, tight, [], "每天最多 2 小时");
+            var same = drafted.Unplaced.Count == 1 && StudyPlanner.Shortfall(now, tight, [], drafted.Blocks)
+                .Select(u => (u.TaskId, u.MinutesLeft)).SequenceEqual(drafted.Unplaced.Select(u => (u.TaskId, u.MinutesLeft)));
+
+            var ok = told && covered && kept && same;
+            if (!ok) Console.WriteLine($"      told={told} covered={covered} ({string.Join("; ", first.Blocks.Select(b => $"{b.TaskId} {b.Date:MM-dd} {b.Start:hh\\:mm}"))}) kept={kept} same={same}");
+            return Task.FromResult(ok);
+        });
+
+        await Check("plan: one draft waits at a time; confirming writes only the chosen blocks; asking again does not repeat them", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "plan2-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var now = new DateTime(2027, 3, 1, 10, 0, 0);
+                await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
+                await runtime.Tasks.AddPlannedAsync("读第 3 章", "2027-03-04", "short", null);
+
+                var made = await runtime.PlanStudyAsync(now);
+                var again = await runtime.PlanStudyAsync(now);
+                var chat = await runtime.ChatReplyAsync("帮我安排这周的复习");
+                var oneAtATime = made.ProposalId is { } id && !made.Reopened && again.Reopened && again.ProposalId == id
+                                 && chat.StudyPlan is { Reopened: true } c && c.ProposalId == id
+                                 && runtime.Gate.Pending().Count(p => p.Tag == StudyPlanner.Tag) == 1
+                                 && ((SandboxStore)runtime.Sandbox).Requests(1) is [{ } request]
+                                 && request.Model.StartsWith("program", StringComparison.Ordinal);
+
+                // keep block 0 and move the rest: the new draft replaces the old one
+                var moved = await runtime.ReplanStudyAsync(made.ProposalId!, now, [0]);
+                var replaced = moved.ProposalId is { } newId && newId != made.ProposalId
+                               && runtime.Gate.Get(made.ProposalId!)!.Status == ProposalStatus.Rejected
+                               && moved.Draft!.Blocks.Contains(made.Draft!.Blocks[0]);
+
+                // confirm two of the four blocks: only those two are written
+                var confirmed = runtime.ConfirmStudyPlan(moved.ProposalId!, [0, 1]);
+                var written = (await runtime.Schedule.ListRangeAsync("2027-02-01", "2027-03-31")).Count(b => b.TaskId is not null);
+                var proposal = runtime.Gate.Get(moved.ProposalId!)!;
+                var wroteTwo = confirmed.Ok && written == 2 && proposal.Status == ProposalStatus.Approved && proposal.Changes.Count == 2;
+
+                // asking again plans only what is still missing, and dropping it leaves nothing waiting
+                var next = await runtime.PlanStudyAsync(now);
+                var noRepeat = next.ProposalId is not null && next.Draft!.Blocks.Count == 2;
+                var dropped = runtime.DiscardStudyPlan(next.ProposalId!).Ok && runtime.PendingStudyPlan() is null;
+
+                var ok = oneAtATime && replaced && wroteTwo && noRepeat && dropped;
+                if (!ok) Console.WriteLine($"      once={oneAtATime} replaced={replaced} wroteTwo={wroteTwo} ({confirmed.Content}, written {written}) noRepeat={noRepeat} ({next.Draft?.Blocks.Count}) dropped={dropped}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
         });
 
         await Check("checker: a clip never cuts through a value", () =>

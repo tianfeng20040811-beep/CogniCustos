@@ -92,7 +92,7 @@ public sealed class LocalModelService
         set
         {
             if (Settings.UseGpu == value) return;
-            Settings = Settings with { UseGpu = value };
+            Settings = SettingsStore.Load(_settingsPath) with { UseGpu = value };
             SettingsStore.Save(_settingsPath, Settings);
         }
     }
@@ -147,7 +147,7 @@ public sealed class LocalModelService
         var deleted = DeleteBuiltIn(out var deletedMessage);
         if (!deleted) return (false, deletedMessage);
 
-        Settings = Settings with
+        Settings = SettingsStore.Load(_settingsPath) with
         {
             LocalModelSource = "ollama",
             OllamaModel = model,
@@ -170,7 +170,7 @@ public sealed class LocalModelService
             return (false, PromptLanguage.L("内置模型尚未安装；请先在设置页下载，或继续使用 Ollama。",
                 "The bundled model is not installed; download it in Settings first, or keep using Ollama."));
 
-        Settings = Settings with { LocalModelSource = "builtin", BuiltInInstalled = true };
+        Settings = SettingsStore.Load(_settingsPath) with { LocalModelSource = "builtin", BuiltInInstalled = true };
         SettingsStore.Save(_settingsPath, Settings);
         Source = LocalModelSource.BuiltIn;
 
@@ -187,7 +187,7 @@ public sealed class LocalModelService
         var (ok, message) = await Installer.InstallAsync(progress, ct).ConfigureAwait(false);
         if (!ok) return (false, message);
 
-        Settings = Settings with { BuiltInInstalled = true };
+        Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = true };
         SettingsStore.Save(_settingsPath, Settings);
         return (true, message);
     }
@@ -199,7 +199,7 @@ public sealed class LocalModelService
 
         if (!Directory.Exists(BuiltInPath))
         {
-            Settings = Settings with { BuiltInInstalled = false };
+            Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = false };
             SettingsStore.Save(_settingsPath, Settings);
             message = PromptLanguage.L("没有可删除的内置模型", "There is no bundled model to delete");
             return true;
@@ -220,7 +220,7 @@ public sealed class LocalModelService
             return false;
         }
 
-        Settings = Settings with { BuiltInInstalled = false };
+        Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = false };
         SettingsStore.Save(_settingsPath, Settings);
         message = PromptLanguage.L($"已删除内置模型（释放 {Math.Round(bytes / 1024d / 1024d, 1)} MB）",
             $"Deleted the bundled model (freed {Math.Round(bytes / 1024d / 1024d, 1)} MB)");
