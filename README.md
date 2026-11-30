@@ -1,4 +1,5 @@
 > 开发、构建、自检与打包说明见 **[docs/README-CORE.md](docs/README-CORE.md)**（可运行骨架 + UI 沙箱 + 小样）。
+> 最新可运行版本：**[ver1.0.0_261201](../../releases/tag/ver1.0.0_261201)** — Windows x64，免安装，解压即可运行。
 
 <div align="center">
 
@@ -11,7 +12,7 @@
 <p><sub>Local-first · Private · Offline-ready · Multimodal</sub></p>
 
 <p>
-  <img alt="status" src="https://img.shields.io/badge/status-pre--alpha-F59E0B?style=flat-square" />
+  <img alt="status" src="https://img.shields.io/badge/status-v1.0.0__261201-16A34A?style=flat-square" />
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2563EB?style=flat-square" />
   <img alt="dotnet" src="https://img.shields.io/badge/.NET-8%2B-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white" />
   <img alt="avalonia" src="https://img.shields.io/badge/UI-Avalonia%2011.x-8B5CF6?style=flat-square" />
@@ -40,6 +41,9 @@
 - 🗂 **数据库 × 知识库 × AI 三位一体** — 结构化数据与语义检索各司其职，AI 在同一上下文中完成查询、整理、写入与调用。
 - 📥 **AI 主动落库** — 不必先问“要不要产出”：日程规划、学习方案、课程准备、学术工具、项目指导等产出会直接写进数据库 / 知识库——用户要用时调用，不用时就是 AI 自己的上下文。
 - 📬 **主动式信息管家** — 读取邮件与社交消息，联网检索学校官网（课表、校历、教授信息），主动生成通知、提醒与日程草稿；邮件只做总结、标注、筛选和分类，删除与否始终由用户决定。
+- 🎓 **学校门户读取** — 内嵌浏览器登录学校门户**一次**，之后扫描日历与作业页，把每个事件变成一张**待确认卡**（新增 / 时间变化 / 门户上消失 / 课件是否收进知识库）。确认后才写进任务与日程；更新时旧行**归档而不删除**，课件确认后才下载并解析进知识库。（详见 [docs/PORTAL-WEB.md](docs/PORTAL-WEB.md)）
+- 📝 **AI 笔记** — 每次提问留一条记录：问题、查到的资料、提议、回答、用的模型；AI 写的内容标「待核实」，学生确认后去掉。可以写「给助手的指导」，它只是偏好而不是命令；学生亲手写在本机的话不会发到云端。
+- 🗓️ **学习计划** — 按截止日期把学习时间排进空档（后端自动排块 + 周视图时间网格），计划落库前同样走确认。
 - 🧩 **MCP 工具层** — 数据库、知识库、文件系统、沙箱、邮箱都以 MCP Server 形式接入，能力可插拔、权限可审计。
 - 📖 **自带说明书的 AI** — AI 可以只读地查看项目全部代码与内置文档，清楚自己能做什么、怎么用，因此也能反过来教会用户使用。
 - ⚡ **小模型兜底，省 token** — 内置 2B（移动端）/ 4B（PC）量化模型：断网时可应急对话，日常处理大量简单文本；复杂任务再交给云端或更大的本地模型。
@@ -105,10 +109,10 @@ flowchart TB
 ## 🗺️ 路线图
 
 - [x] **需求与架构设计** — 场景调研、功能架构、MCP 权限模型
-- [ ] **Phase 1 · 核心骨架** — Avalonia UI + Semantic Kernel + LLamaSharp + SQLite，跑通「对话 + 本地知识库检索」
-- [ ] **Phase 2 · MCP 工具层** — 封装数据库、知识库、文件系统等本地能力，让 Agent 通过 MCP 调用
-- [ ] **Phase 3 · 多模态** — 集成 FasterWhisper.NET / qwen3-ASR 语音识别与图片识别
-- [ ] **Phase 4 · 主动能力** — Ultimate IMAP MCP 邮件管理，联网检索学校信息
+- [x] **Phase 1 · 核心骨架** — Avalonia UI + SQLite + 本地知识库；对话、任务、日历、待确认、点读均已跑通
+- [x] **Phase 2 · MCP 工具层** — 数据库、知识库、文件、沙箱、邮箱以工具形式接入，写入统一走审批门（协议层仍在补）
+- [ ] **Phase 3 · 多模态** — 语音输入已接入；图像识别与扒谱待做
+- [x] **Phase 4 · 主动能力** — 邮件读取与学校门户读取（登录一次 → 待确认卡）已落地；更多来源待接
 - [ ] **Phase 5 · 移动端** — 编译 Android 原生库，适配移动端性能与交互
 
 <details>
@@ -176,15 +180,38 @@ flowchart TB
 
 ## 🚀 快速开始
 
-> 🚧 **项目处于早期设计 / MVP 开发阶段，暂无可运行版本。**
->
-> 首个可运行 MVP 会优先发布在 [Releases](../../releases)；届时本 README 会补上完整的环境要求与构建步骤。
+### 下载运行（推荐）
 
-规划中的运行环境：
+1. 到 [Releases](../../releases/tag/ver1.0.0_261201) 下载 **CogniCustos-ver1.0.0_261201-win-x64.zip**；
+2. 解压到任意目录（免安装，不需要另外装 .NET 运行时）；
+3. 双击 `CogniCustos.Sample.exe`。
 
-- Windows / macOS / Linux（.NET + Avalonia 11.x）
-- 4 GB 以上内存即可运行本地小模型，可选 GPU 加速
-- Android 端将在 Phase 5 适配
+环境要求：
+
+- Windows 10 1809+ / Windows 11（x64）
+- **WebView2 Runtime**：Win11 和较新的 Win10 已自带；若「登录门户」打不开窗口，装一次 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 即可
+- 学校门户按 Moodle 形状适配（默认是 USM 的 `elearning.usm.my/sidang2627`，可在「设置 → 门户」改种子地址）
+- 云端模型可选：在「设置 → 模型配置」填 OpenAI 兼容端点；不填也能用，本地与演示功能照常
+
+第一次使用的建议顺序：**设置 → 门户 → 登录门户 → 立即扫描 → 回主界面看待确认**（每张卡可以校对后再确认）。
+
+### 从源码运行
+
+```bash
+dotnet run --project samples/CogniCustos.Sample          # 可运行界面
+dotnet run --project tools/CogniCustos.Ui.Tests          # 界面测试
+dotnet run --project src/CogniCustos.Selftest            # 后端自检
+```
+
+自包含发布、单文件、体积开销等细节见 [docs/README-CORE.md](docs/README-CORE.md)。
+
+### 这个版本里有什么（ver1.0.0_261201）
+
+- 后端自检 **242 条**、界面测试 **202 条**全过；`Sample --check`（确认 → 落库全链路）通过
+- 任务 / 日历 / 待确认（可校对再确认）/ 知识库（按页导入、回答带来源）/ 点读（PDF 框选提问）
+- 学校门户读取：登录一次 → 待确认卡 → 确认落库，更新归档不删除（[docs/PORTAL-WEB.md](docs/PORTAL-WEB.md)）
+- AI 笔记（请求记录、待核实标记、给助手的指导）与学习计划（step 1：后端排块 + 周视图）
+- 中英双语、浅深色主题、四区模型（原始区 / 沙箱 / 主库 / 知识库）
 
 **参与与交流**
 
@@ -214,6 +241,6 @@ flowchart TB
 
 <sub><b>CogniCustos</b> · Cognition × Custos · 认知的守护者</sub><br/>
 <sub>对齐 <b>SDG 4 优质教育</b> · MySTIE（AI · 数字技术 · 教育）· Madani（创新 · 可持续 · 信任 · 关怀）</sub><br/>
-<sub>项目处于早期阶段，欢迎 Issue / Discussion / PR · License 待定</sub>
+<sub>项目处于早期阶段 · <b>ver1.0.0_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
 
 </div>
