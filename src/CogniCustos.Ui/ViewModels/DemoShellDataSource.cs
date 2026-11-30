@@ -6,7 +6,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// The demo content the sandbox has always shown. Behaviour is identical to the
 /// hard-coded seeds it replaced, so the tests and the screenshot states do not change.
 /// </summary>
-public sealed class DemoShellDataSource : IShellDataSource
+public sealed partial class DemoShellDataSource : IShellDataSource
 {
     public IReadOnlyList<ReminderItem> Today() =>
     [
@@ -229,8 +229,9 @@ public sealed class DemoShellDataSource : IShellDataSource
             ? (doc.TitleKey!, doc.Pages)
             : null;
 
+    // sample titles are kept as resource keys, so they follow the language like the sample tasks do
     private void Seed(DateTime date, string start, string end, string titleKey) =>
-        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, Localizer.Get(titleKey)));
+        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, titleKey));
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
     {
@@ -243,6 +244,7 @@ public sealed class DemoShellDataSource : IShellDataSource
     public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
         _entries.Where(e => e.Date.Date >= from.Date && e.Date.Date <= to.Date)
             .OrderBy(e => e.Date).ThenBy(e => e.Start, StringComparer.Ordinal)
+            .Select(e => e.Title.StartsWith("Demo.", StringComparison.Ordinal) ? e with { Title = Localizer.Get(e.Title) } : e)
             .ToList();
 
     public string? AddCalendarEntry(DateTime date, string start, string end, string title)
@@ -279,7 +281,9 @@ public sealed class DemoShellDataSource : IShellDataSource
             item.Place = edit.Place.Length == 0 ? null : edit.Place;
         }
 
-        return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), [first, second]);
+        // a waiting study plan draft is the newest proposal, so it comes first
+        IReadOnlyList<CardItem> rows = PlanRow() is { } plan ? [plan, first, second] : [first, second];
+        return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), rows);
     }
 
     public PendingDraft? PendingDraftOf(CardItem item)
@@ -326,7 +330,9 @@ public sealed class DemoShellDataSource : IShellDataSource
     // ---------- the AI notes page: an in-memory sandbox ----------
 
     private string? _notes;
+    private string? _guidance;
     private readonly Dictionary<string, (string Text, DateTime At, bool ByUser)> _sandboxEdits = new(StringComparer.Ordinal);
+    private readonly HashSet<int> _checked = [];
 
     /// <summary>The notes section and the today page's notes card are one text (as in the real source).</summary>
     private string NotesText() => _notes ?? Localizer.Get("Demo.Note1");
@@ -336,11 +342,11 @@ public sealed class DemoShellDataSource : IShellDataSource
         var now = DateTime.Now;
         var list = new List<SandboxSection>
         {
-            new("brief", Localizer.Get("Demo.Sandbox.Brief"), now.AddDays(-1).AddHours(-2), false),
+            new("brief", Localizer.Get("Demo.Sandbox.Brief"), now.AddDays(-1).AddHours(-2), false, !_checked.Contains(1), 1),
             // the demo note is the student's own words (it is on the today page), not the AI's
             new("notes", NotesText(), now.AddDays(-3), true),
             new("output", string.Empty, null, false),
-            new("proposals", Localizer.Get("Demo.Sandbox.Proposals"), now.AddMinutes(-9), false),
+            new("proposals", Localizer.Get("Demo.Sandbox.Proposals"), now.AddMinutes(-9), false, !_checked.Contains(2), 2),
         };
 
         foreach (var (key, edit) in _sandboxEdits)
@@ -352,19 +358,32 @@ public sealed class DemoShellDataSource : IShellDataSource
         return list;
     }
 
-    public IReadOnlyList<SandboxEvent> SandboxActivity(int limit)
+    public IReadOnlyList<SandboxRequest> SandboxRequests(int limit)
     {
         var now = DateTime.Now;
-        var plus2 = DateTime.Today.AddDays(2).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        return new List<SandboxEvent>
+        var plus2 = DateTime.Today.AddDays(2).ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture);
+        return new List<SandboxRequest>
         {
-            new(now.AddMinutes(-10), "user: " + Localizer.Get("Demo.Sandbox.Q1")),
-            new(now.AddMinutes(-9), $"proposed block {plus2} 14:00-16:00 '{Localizer.Get("Demo.Strip3")}' -> p-demo1"),
-            new(now.AddDays(-1).AddMinutes(-30), "user: " + Localizer.Get("Demo.Sandbox.Q2")),
-            new(now.AddDays(-1).AddMinutes(-29), $"proposed task '{Localizer.Get("Demo.Sandbox.T1")}' -> p-demo2"),
-            new(now.AddDays(-1).AddMinutes(-28), $"proposed plan item '{Localizer.Get("Demo.Sandbox.P1")}' (mid) -> p-demo3"),
-            new(now.AddDays(-3), "accepted raw #3 into the knowledge base"),
+            new(now.AddMinutes(-10), Localizer.Get("Demo.Sandbox.Q1"), "local:qwen2.5:3b", [],
+                [], Localizer.Get("Demo.Sandbox.A1"), 11, _checked.Contains(11)),
+            new(now.AddDays(-1).AddMinutes(-30), Localizer.Get("Demo.Sandbox.Q2"), "local:qwen2.5:3b",
+                [Localizer.Get("Demo.Sandbox.R1")], [$"{plus2} 14:00–16:00 {Localizer.Get("Demo.Strip3")}", Localizer.Get("Demo.Sandbox.T1")],
+                Localizer.Get("Demo.Sandbox.A2"), 12, true),
         }.Take(Math.Max(0, limit)).ToList();
+    }
+
+    public string? SandboxMarkChecked(int entryId)
+    {
+        _checked.Add(entryId);
+        return null;
+    }
+
+    public string SandboxGuidance() => _guidance ?? Localizer.Get("Demo.Sandbox.Guidance");
+
+    public string? SandboxSetGuidance(string text)
+    {
+        _guidance = text;
+        return null;
     }
 
     public string? SandboxEdit(string section, string text)
@@ -375,9 +394,13 @@ public sealed class DemoShellDataSource : IShellDataSource
         return null;
     }
 
-    public string? IncomingConfirmed(CardItem item) => null;
+    // a plan confirmed through the generic path writes what is still chosen, like the plan page does
+    public string? IncomingConfirmed(CardItem item) =>
+        item.Ref == PlanReference
+            ? ConfirmStudyPlan(_planBlocks?.Where(b => !_planLeftOut.Contains(b.Key)).Select(b => b.Key).ToList() ?? [])
+            : null;
 
-    public string? IncomingIgnored(CardItem item) => null;
+    public string? IncomingIgnored(CardItem item) => item.Ref == PlanReference ? DiscardStudyPlan() : null;
 
     public void NoteEdited(CardItem item, string text)
     {

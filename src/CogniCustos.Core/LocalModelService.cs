@@ -73,7 +73,7 @@ public sealed class LocalModelService
     public IModelProvider? RegisterSaved()
     {
         IModelProvider? provider = null;
-        if (Source == LocalModelSource.Ollama && !string.IsNullOrWhiteSpace(OllamaModel))
+        if (Source == LocalModelSource.Ollama && !string.IsNullOrWhiteSpace(OllamaModel) && !IsHostedModel(OllamaModel))
             provider = _ollamaFactory(OllamaBaseUrl, OllamaModel);
         else if (Source == LocalModelSource.BuiltIn && Installer.IsInstalled && BuiltInFactory is not null)
             provider = BuiltInFactory(Installer.ModelPath, UseGpu);
@@ -123,6 +123,14 @@ public sealed class LocalModelService
     // ---------- switching ----------
 
     /// <summary>
+    /// Ollama runs some names on its own servers through the local daemon ("…:120b-cloud", "…:cloud"):
+    /// they are not on this computer, and what they get must not be treated as staying here.
+    /// </summary>
+    public static bool IsHostedModel(string? name) =>
+        name is not null && (name.Trim().EndsWith("-cloud", StringComparison.OrdinalIgnoreCase)
+                             || name.Trim().EndsWith(":cloud", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Switch to Ollama. Per the design this also deletes the bundled model, because the
     /// user is choosing this option to free the disk.
     /// </summary>
@@ -132,6 +140,9 @@ public sealed class LocalModelService
         if (model.Length == 0)
             return (false, PromptLanguage.L("请填写 Ollama 里的模型名称（例如 qwen2.5:7b）。",
                 "Enter the model name as it is in Ollama (for example qwen2.5:7b)."));
+        if (IsHostedModel(model))
+            return (false, PromptLanguage.L($"{model} 在 Ollama 的服务器上运行，内容会离开本机；请在云端模型里配置。",
+                $"{model} runs on Ollama's servers, so what it gets leaves this computer; set it up as a cloud model instead."));
 
         var deleted = DeleteBuiltIn(out var deletedMessage);
         if (!deleted) return (false, deletedMessage);

@@ -60,6 +60,7 @@
   <Color x:Key="CloudBadgeInkColor">#FF8A5310</Color>
   <SolidColorBrush x:Key="Accent" Color="{StaticResource AccentColor}" />
   <SolidColorBrush x:Key="AccentSoft" Color="{StaticResource AccentSoftColor}" />
+  <SolidColorBrush x:Key="AccentDisabled" Color="#FFB9C0EC" />
   <SolidColorBrush x:Key="BadgeRed" Color="{StaticResource BadgeRedColor}" />
   <SolidColorBrush x:Key="LocalBadge" Color="{StaticResource LocalBadgeColor}" />
   <SolidColorBrush x:Key="LocalBadgeInk" Color="{StaticResource LocalBadgeInkColor}" />
@@ -85,6 +86,64 @@
   <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
   <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
   <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
+
+  <!-- study plan (plan section 十.1): one colour per task, by deadline; a sixth task reuses the first.
+       Colour is never the only clue: every block also says its task's name. -->
+  <SolidColorBrush x:Key="PlanHue1" Color="#FF4C5FD5" />
+  <SolidColorBrush x:Key="PlanHue2" Color="#FF0F8B8D" />
+  <SolidColorBrush x:Key="PlanHue3" Color="#FFB7791F" />
+  <SolidColorBrush x:Key="PlanHue4" Color="#FF8E4EC6" />
+  <SolidColorBrush x:Key="PlanHue5" Color="#FF2F7D4F" />
+  <!-- three more for the student to choose from (after the five, which go first when automatic) -->
+  <SolidColorBrush x:Key="PlanHue6" Color="#FF2A86C4" />
+  <SolidColorBrush x:Key="PlanHue7" Color="#FF8A6045" />
+  <SolidColorBrush x:Key="PlanHue8" Color="#FF6E7A22" />
+  <SolidColorBrush x:Key="PlanHue9" Color="#FFC2611F" />
+  <SolidColorBrush x:Key="PlanHue10" Color="#FFB03B78" />
+  <SolidColorBrush x:Key="PlanHue11" Color="#FF4F8A1E" />
+  <SolidColorBrush x:Key="PlanHue12" Color="#FFA23BA5" />
+  <SolidColorBrush x:Key="PlanTint1" Color="#FFE7EAFB" />
+  <SolidColorBrush x:Key="PlanTint2" Color="#FFDDF3F2" />
+  <SolidColorBrush x:Key="PlanTint3" Color="#FFFBF0D9" />
+  <SolidColorBrush x:Key="PlanTint4" Color="#FFF0E6FA" />
+  <SolidColorBrush x:Key="PlanTint5" Color="#FFE1F3E7" />
+  <SolidColorBrush x:Key="PlanTint6" Color="#FFDDEEF9" />
+  <SolidColorBrush x:Key="PlanTint7" Color="#FFF2E9E2" />
+  <SolidColorBrush x:Key="PlanTint8" Color="#FFEEF0D8" />
+  <SolidColorBrush x:Key="PlanTint9" Color="#FFFCEADC" />
+  <SolidColorBrush x:Key="PlanTint10" Color="#FFF8E3EE" />
+  <SolidColorBrush x:Key="PlanTint11" Color="#FFE6F2DA" />
+  <SolidColorBrush x:Key="PlanTint12" Color="#FFF6E4F6" />
+  <!-- what is already in the calendar: solid grey with a grey side bar, readable on white and on a projector -->
+  <SolidColorBrush x:Key="PlanBusyGreyFill" Color="#FFE9EBF1" />
+  <SolidColorBrush x:Key="PlanBusyGreyLine" Color="#FFC9CDDB" />
+  <SolidColorBrush x:Key="PlanBusyGreyBar" Color="#FF8D92A6" />
+  <SolidColorBrush x:Key="PlanBusyGreyInk" Color="#FF3F4457" />
+  <SolidColorBrush x:Key="PlanBusyGreyTime" Color="#FF5B6075" />
+  <!-- a study block the student left out: a dashed outline -->
+  <SolidColorBrush x:Key="PlanRemovedLine" Color="#FF9AA0B2" />
+  <!-- behind the "no study" label, so the stripes do not cross its letters -->
+  <SolidColorBrush x:Key="PlanWashLabelBg" Color="#FFFFFFFF" />
+  <!-- calendar entries drawn as navy blocks with white text (a look the student can pick instead of grey) -->
+  <SolidColorBrush x:Key="PlanBusyNavyFill" Color="#FF4A5680" />
+  <SolidColorBrush x:Key="PlanBusyNavyInk" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="PlanBusyNavyTime" Color="#FFC8CFE6" />
+  <!-- time the plan does not use (past, outside the hours, kept free by the guidance): light diagonal
+       stripes, so it is never taken for an entry. One tile holds a whole stripe and the corner pieces
+       of its neighbours, filled inside the tile (bounds exactly 0,0,6,6): the stripes run on without gaps. -->
+  <SolidColorBrush x:Key="PlanWashLine" Color="#FFCDD1DC" />
+  <DrawingBrush x:Key="PlanWash" TileMode="Tile" Stretch="None" SourceRect="0,0,6,6" DestinationRect="0,0,6,6">
+    <DrawingBrush.Drawing>
+      <GeometryDrawing Brush="{StaticResource PlanWashLine}"
+                       Geometry="M0,5.2929 L5.2929,0 L6,0 L6,0.7071 L0.7071,6 L0,6 Z M0,0 L0.7071,0 L0,0.7071 Z M6,6 L5.2929,6 L6,5.2929 Z" />
+    </DrawingBrush.Drawing>
+  </DrawingBrush>
+  <!-- a chosen block that now overlaps the calendar -->
+  <SolidColorBrush x:Key="PlanClash" Color="#FFFDF1F3" />
+  <SolidColorBrush x:Key="PlanLine" Color="#FFF0F1F6" />
+  <SolidColorBrush x:Key="PlanLineMajor" Color="#FFE6E8F0" />
+  <!-- text on the light red problem strip -->
+  <SolidColorBrush x:Key="AlertInk" Color="#FF7A1626" />
 
   <!-- ============ Typography ============ -->
   <!-- the raw thought trace: monospace first, CJK fallback after it -->

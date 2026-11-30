@@ -57,6 +57,12 @@ public sealed class CardItem
     /// <summary>Incoming items: where the event takes place, when the source stated it.</summary>
     public string? Place { get; set; }
 
+    /// <summary>
+    /// Incoming items: set when the item is a study plan draft. The inbox then draws the plan card
+    /// (the small week instead of a list of rows) and "view plan" opens the plan page.
+    /// </summary>
+    public StudyPlanSnapshot? Plan { get; set; }
+
     /// <summary>The one-line form used in dialogs and tooltips.</summary>
     public string Summary => HasWhen ? $"{When} · {Title}" : Title;
 }

@@ -75,7 +75,11 @@ public sealed class NavItem : ObservableObject
 }
 
 /// <summary>One entry shown in a day column of the 7-day strip.</summary>
-public sealed record StripEntry(string Time, string Title);
+public sealed record StripEntry(string Time, string Title)
+{
+    /// <summary>The whole entry when the pointer rests on it (the title may be cut on screen).</summary>
+    public string Tip => $"{Time}  {Title}";
+}
 
 /// <summary>
 /// One day of the rolling 7-day strip on the today page: the weekday, the date, up to
@@ -138,6 +142,12 @@ public sealed class InboxEntry
                // a plain row (no heading) keeps its time in the "when" line
                ?? (string.IsNullOrWhiteSpace(Head.Heading) ? Head.When : string.Empty);
         Place = rows.Select(r => r.Place).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)) ?? string.Empty;
+        // a study plan has days, not a time and a place: its card says them in its own line
+        if (Head.Plan is not null)
+        {
+            Time = string.Empty;
+            Place = string.Empty;
+        }
 
         var details = new List<string>();
         if (string.IsNullOrWhiteSpace(Head.Heading))
@@ -188,6 +198,27 @@ public sealed class InboxEntry
     /// <summary>Whether the source can correct this item before it is confirmed.</summary>
     public bool CanRevise { get; set; }
 
+    // ---------- a study plan draft: the plan card ----------
+
+    public bool IsPlan => Head.Plan is not null;
+
+    /// <summary>The heading on the card: a plan counts only the blocks still chosen.</summary>
+    public string DisplayTitle => IsPlan ? PlanTitle : Title;
+
+    public bool IsNotPlan => Head.Plan is null;
+
+    /// <summary>"8 个时间段 · 共 11.5 小时" (the blocks still chosen: the source keeps that choice).</summary>
+    public string PlanTitle => Head.Plan is { } plan ? StudyPlanText.InboxTitle(plan) : string.Empty;
+
+    /// <summary>"11/30 – 12/5 · 都排在截止日期之前", or how many tasks did not fit.</summary>
+    public string PlanFacts => Head.Plan is { } plan ? StudyPlanText.InboxFacts(plan) : string.Empty;
+
+    public bool PlanIsShort => Head.Plan is { Unplaced.Count: > 0 };
+
+    public bool PlanIsClear => Head.Plan is { Unplaced.Count: 0 };
+
+    public PlanThumb? PlanThumb => Head.Plan is { } plan ? PlanThumb.From(plan, onGrey: false) : null;
+
     /// <summary>Consecutive rows with the same non-empty reference are one entry.</summary>
     public static IReadOnlyList<InboxEntry> Group(IEnumerable<CardItem> rows)
     {
@@ -209,6 +240,14 @@ public sealed class InboxEntry
         if (current is not null) entries.Add(new InboxEntry(current));
         return entries;
     }
+}
+
+/// <summary>Where an answer about a study plan leads: the waiting draft, a fresh try, or nowhere.</summary>
+public enum ChatPlanLink
+{
+    None,
+    Open,
+    Start,
 }
 
 public enum ChatRole
@@ -273,4 +312,44 @@ public sealed class ChatMessage : ObservableObject
     }
 
     public bool HasNote => !string.IsNullOrWhiteSpace(_note);
+
+    private PlanThumb? _plan;
+
+    /// <summary>The small week under an answer that drafted a study plan, with "view plan" beside it.</summary>
+    public PlanThumb? Plan
+    {
+        get => _plan;
+        set
+        {
+            if (Set(ref _plan, value)) OnPropertyChanged(nameof(HasPlan));
+        }
+    }
+
+    public bool HasPlan => _plan is not null;
+
+    private ChatPlanLink _planLink;
+
+    /// <summary>The draft this answer is about (its small week follows that draft), or null.</summary>
+    public string? PlanReference { get; set; }
+
+    /// <summary>What "view plan" under the answer does.</summary>
+    public ChatPlanLink PlanLink
+    {
+        get => _planLink;
+        set
+        {
+            if (!Set(ref _planLink, value)) return;
+            OnPropertyChanged(nameof(HasPlanOpen));
+            OnPropertyChanged(nameof(HasPlanStart));
+            OnPropertyChanged(nameof(HasPlanPart));
+        }
+    }
+
+    /// <summary>"View plan" opens the waiting draft.</summary>
+    public bool HasPlanOpen => _planLink == ChatPlanLink.Open;
+
+    /// <summary>Nothing was staged (nothing fitted): "view plan" tries again and shows why.</summary>
+    public bool HasPlanStart => _planLink == ChatPlanLink.Start;
+
+    public bool HasPlanPart => HasPlan || _planLink != ChatPlanLink.None;
 }

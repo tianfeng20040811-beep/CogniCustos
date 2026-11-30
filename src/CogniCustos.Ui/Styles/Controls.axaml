@@ -621,6 +621,11 @@
   <Style Selector="Button.mini.filled:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="#FF3F51BF" />
   </Style>
+  <!-- the main action when it cannot be used yet: clearly off, not a broken blue button -->
+  <Style Selector="Button.mini.filled:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentDisabled}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
 
   <!-- a whole day column of the 7-day strip is one button -->
   <Style Selector="Button.dayColumn">
@@ -1002,6 +1007,50 @@
   <Style Selector="Border.pending SelectableTextBlock">
     <Setter Property="Foreground" Value="{DynamicResource InkFaint}" />
     <Setter Property="FontStyle" Value="Italic" />
+  </Style>
+
+  <!-- study plan (plan section 十.1) -->
+  <!-- its labels are blue ("学习计划", "待确认"): they ask for a look, not an alarm -->
+  <Style Selector="Border.tagChip.plan">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+  </Style>
+  <Style Selector="Border.tagChip.plan TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- a quiet text button beside the main ones ("放弃"); its armed second press is mini.danger -->
+  <Style Selector="Button.mini.ghost">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="Padding" Value="8,0" />
+  </Style>
+  <Style Selector="Button.mini.ghost /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.mini.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+
+  <!-- the small week: a cell per day, grey on white cards and white in grey bubbles -->
+  <Style Selector="Border.thumbCell">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="4,5,4,0" />
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <Style Selector="Border.thumbCell.onGrey">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+  </Style>
+  <Style Selector="Border.factStrip TextBlock.fact.short">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+  <Style Selector="Border.thumbCell.today">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+    <!-- the outline is drawn inside the cell: less padding keeps today's bars 20 wide like the others -->
+    <Setter Property="Padding" Value="2.5,3.5,2.5,0" />
   </Style>
 
 </Styles>

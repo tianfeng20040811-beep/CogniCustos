@@ -157,6 +157,44 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         // Re-layout v2 (plan A8): the calendar is a page, not a floating window.
         Calendar.SetEmbedded(true);
 
+        // proposal UC09: the study plan is the calendar page in "plan mode"; its draft is a
+        // pending proposal, so every change to it re-reads the inbox
+        StudyPlan = new StudyPlanViewModel(_source);
+        StudyPlan.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(StudyPlanViewModel.IsOpen))
+            {
+                OnPropertyChanged(nameof(ShowCalendarMonth));
+                OnPropertyChanged(nameof(ShowStudyPlan));
+            }
+        };
+        // a block left out or a colour changed: the inbox card and the assistant's small week follow
+        StudyPlan.ChoiceChanged += () =>
+        {
+            Cards[1].Refresh();
+            RefreshPlanPictures();
+        };
+        StudyPlan.Changed += () =>
+        {
+            Cards[1].Refresh();
+            Cards[0].Refresh();
+            RefreshOverview();
+        };
+        StudyPlan.Written += (day, count) =>
+        {
+            var done = string.Format(Localizer.Get("Plan.Done"), count);
+            Calendar.ShowDay(day, done);
+            SetToast(done);
+        };
+        StudyPlan.GuidanceRequested += () =>
+        {
+            Navigate(NavPage.Sandbox);
+            if (!Sandbox.IsEditingGuidance) Sandbox.EditGuidanceCommand.Execute(null);
+        };
+        StudyPlan.TasksRequested += () => Navigate(NavPage.Tasks);
+        PlanStudyCommand = new RelayCommand(StartStudyPlan);
+        OpenStudyPlanCommand = new RelayCommand(OpenStudyPlan);
+
         // proposal UC06: the tasks page writes the student's own tasks
         Tasks = new TasksViewModel(_source);
         Tasks.Changed += () =>
@@ -197,6 +235,12 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ConfirmIncomingCommand = new RelayCommand(parameter =>
         {
             if (HeadOf(parameter) is not { } item) return;
+            if (item.Plan is not null)
+            {
+                ConfirmPlanFromInbox();
+                return;
+            }
+
             _dialogItem = item;
             _dialogCard = Cards[1];
             _dialogOrigin = DialogOrigin.Pending;
@@ -345,6 +389,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         HelpOpen = false;
         MenuOpen = false;
         Today.CloseList();
+        StudyPlan.Close(); // plan mode ends with any move; the draft stays in the inbox
         if (page == NavPage.Calendar) Calendar.Open();
         if (page == NavPage.Sandbox) Sandbox.Refresh();
         if (page == NavPage.Tasks) Tasks.Arrive();
@@ -362,6 +407,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(IsTodayPage));
         OnPropertyChanged(nameof(IsCalendarPage));
+        OnPropertyChanged(nameof(ShowCalendarMonth));
+        OnPropertyChanged(nameof(ShowStudyPlan));
         OnPropertyChanged(nameof(IsTasksPage));
         OnPropertyChanged(nameof(IsStudyPage));
         OnPropertyChanged(nameof(IsInboxPage));
@@ -374,6 +421,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         RefreshPendingPreview();
         foreach (var item in NavAi.Where(i => i.Page == NavPage.Inbox)) item.Badge = PendingCount;
         OnPropertyChanged(nameof(PendingCount));
+        OnPropertyChanged(nameof(StudyPlanWaiting));
     }
 
     // ---------- today page: strip, summary, inline decisions, assistant open/closed ----------
@@ -519,7 +567,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Inbox.Clear();
         foreach (var entry in InboxEntry.Group(Cards[1].Items))
         {
-            entry.CanRevise = _source.PendingDraftOf(entry.Head) is not null;
+            // a study plan is corrected on its own page, never in the one-event edit form
+            entry.CanRevise = !entry.IsPlan && _source.PendingDraftOf(entry.Head) is not null;
             Inbox.Add(entry);
         }
 
@@ -545,6 +594,62 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
     /// <summary>The floating calendar window (opened from the first card's date).</summary>
     public CalendarViewModel Calendar { get; }
+
+    // ---------- study plan (proposal UC09): the calendar page in plan mode ----------
+
+    public StudyPlanViewModel StudyPlan { get; }
+
+    /// <summary>"Plan my study" (tasks page, today page): draft or reopen, then show the plan page.</summary>
+    public RelayCommand PlanStudyCommand { get; }
+
+    /// <summary>"View plan" (calendar banner, inbox card, assistant answer): the waiting draft.</summary>
+    public RelayCommand OpenStudyPlanCommand { get; }
+
+    /// <summary>The calendar page shows its month (plan mode is off).</summary>
+    public bool ShowCalendarMonth => IsCalendarPage && !StudyPlan.IsOpen;
+
+    /// <summary>The calendar page shows the study plan instead of the month.</summary>
+    public bool ShowStudyPlan => IsCalendarPage && StudyPlan.IsOpen;
+
+    /// <summary>A plan draft waits in the inbox: the calendar says so above the month.</summary>
+    public bool StudyPlanWaiting => Cards is { Count: > 1 } && Cards[1].Items.Any(i => i.Plan is not null);
+
+    /// <summary>The data source, for the screenshot states only (they reach the demo's fixtures).</summary>
+    internal IShellDataSource Source => _source;
+
+    private void StartStudyPlan()
+    {
+        Navigate(NavPage.Calendar);
+        if (StudyPlan.Start() is { } failure) Calendar.Notify(failure, error: true);
+    }
+
+    private void OpenStudyPlan()
+    {
+        Navigate(NavPage.Calendar);
+        if (!StudyPlan.Open())
+        {
+            Calendar.Notify(Localizer.Get("Plan.Gone"), error: true);
+            Cards[1].Refresh(); // the card was stale
+        }
+    }
+
+    /// <summary>
+    /// "Confirm" on the plan card: written at once, unless a chosen block now overlaps the
+    /// calendar; then nothing is written and the plan page opens on the conflict.
+    /// </summary>
+    private void ConfirmPlanFromInbox()
+    {
+        var (written, failure) = StudyPlan.ConfirmFromInbox();
+        if (failure is not null)
+        {
+            SetToast(failure);
+            return;
+        }
+
+        if (written) return; // the plan's events re-read the boards and say what was written
+        Navigate(NavPage.Calendar);
+        StudyPlan.Open();
+    }
 
     /// <summary>
     /// The "AI notes" page: what the AI wrote in its sandbox and what it did (plan C1). It
@@ -971,6 +1076,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + cloud.Model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
         Calendar.RefreshText();
+        StudyPlan.RefreshText();
         if (NavLearning is not null)
             foreach (var item in NavLearning.Concat(NavAi)) item.RefreshText();
         UpdateModelBadge();
@@ -1041,7 +1147,19 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     {
         try
         {
+            var waiting = StudyPlanWaiting ? Cards[1].Items.FirstOrDefault(i => i.Plan is not null)?.Ref : null;
             var reply = await _source.AskReplyAsync(text).ConfigureAwait(true);
+            if (reply?.Plan is { } plan)
+            {
+                // a study plan: the program says what it did (no model wrote this); a draft that was
+                // already waiting is that one, not a new one
+                var reopened = plan.Reference is not null && plan.Reference == waiting;
+                void ShowPlan() => ShowPlanAnswer(pending, plan, reopened);
+                if (Dispatcher.UIThread.CheckAccess()) ShowPlan();
+                else Dispatcher.UIThread.Post(ShowPlan);
+                return;
+            }
+
             var line = reply is null || string.IsNullOrWhiteSpace(reply.Answer) ? Localizer.Get("Assistant.NoAnswer") : reply.Answer.Trim();
             var note = NoteOf(reply);
             if (Dispatcher.UIThread.CheckAccess()) ShowAnswer(pending, line, note);
@@ -1060,10 +1178,36 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         return notes.Count == 0 ? null : string.Join("\n", notes);
     }
 
-    private void ShowAnswer(ChatMessage pending, string line, string? note)
+    /// <summary>
+    /// The answer to a plan request: what was drafted (or reopened), the small week, and the way to
+    /// the page. A plan that staged nothing still leads to the page, where it says what did not fit.
+    /// </summary>
+    private void ShowPlanAnswer(ChatMessage pending, StudyPlanSnapshot plan, bool reopened)
+    {
+        pending.PlanReference = plan.Reference;
+        pending.PlanLink = plan.IsStaged ? ChatPlanLink.Open : plan.HasTasks ? ChatPlanLink.Start : ChatPlanLink.None;
+        ShowAnswer(pending, StudyPlanText.Reply(plan, reopened), StudyPlanText.ReplyNote(plan),
+            plan.ChosenBlocks.Count > 0 ? PlanThumb.From(plan, onGrey: true) : null);
+        // the page is open: it shows the draft the assistant just made or reopened
+        if (ShowStudyPlan && plan.IsStaged) StudyPlan.Open();
+    }
+
+    /// <summary>The assistant's small weeks follow the waiting draft (what is left out, the colours).</summary>
+    private void RefreshPlanPictures()
+    {
+        var plan = StudyPlan.Plan;
+        foreach (var message in Chat.Where(m => m.HasPlan && m.PlanReference is not null))
+        {
+            if (plan is not null && plan.Reference == message.PlanReference)
+                message.Plan = PlanThumb.From(plan, onGrey: true);
+        }
+    }
+
+    private void ShowAnswer(ChatMessage pending, string line, string? note, PlanThumb? plan = null)
     {
         pending.Text = line;
         pending.Note = note;
+        pending.Plan = plan;
         pending.IsPending = false;
         // an answer may have proposed changes: the inbox and the cards re-read
         ReloadBoards();
@@ -1581,6 +1725,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
     private void BeginIncoming(CardItem item, CardViewModel card)
     {
+        // a study plan's details are the plan page itself
+        if (item.Plan is not null)
+        {
+            OpenStudyPlan();
+            return;
+        }
+
         _dialogItem = item;
         _dialogCard = card;
         _dialogOrigin = DialogOrigin.Pending;
@@ -1798,8 +1949,10 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         SetToast(Localizer.Get("Revise.Saved"));
     }
 
+    // a plan's card in the dialog already says what it is; its one-line summary would only repeat it
     private void AskIgnore() =>
-        OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"), _dialogItem?.Summary ?? string.Empty);
+        OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"),
+            _dialogItem is { Plan: not null } ? string.Empty : _dialogItem?.Summary ?? string.Empty);
 
     private void ConfirmIgnore()
     {
@@ -1811,6 +1964,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
                 FinishDialog();
                 return;
             }
+
+            // an ignored plan is gone: the plan page keeps nothing of it
+            if (ignored.Plan is not null && StudyPlan.Plan?.Reference == ignored.Ref) StudyPlan.Forget();
         }
 
         FinishDialog(removeSource: true);
