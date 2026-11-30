@@ -10,7 +10,7 @@
        The floating CalendarWindow is a separate view and is not used by this layout.
        When the month card gets narrow (assistant panel open) the root gets the class
        "compact": day cells then show a count instead of titles. -->
-  <Grid Name="CalendarRoot" ColumnDefinitions="*,28,340" RowDefinitions="Auto,*">
+  <Grid Name="CalendarRoot" ColumnDefinitions="*,28,340" RowDefinitions="Auto,Auto,*">
 
     <!-- month heading and the three ways to move: back, today, forward -->
     <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,20">
@@ -35,8 +35,27 @@
       </Button>
     </Grid>
 
+    <!-- a study plan draft waits in the inbox (proposal UC09): say so above the month -->
+    <Border Grid.Row="1" Grid.Column="0" Name="PlanWaitingBanner" IsVisible="{Binding StudyPlanWaiting}"
+            Background="{DynamicResource TodayTint}" CornerRadius="10" Padding="12,0,6,0" MinHeight="36"
+            Margin="0,-8,0,12">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE8C0;" FontSize="14" Foreground="{DynamicResource Accent}" />
+        <TextBlock Grid.Column="1" Text="{DynamicResource Plan.Banner}" FontSize="13" Margin="8,0,8,0"
+                   Foreground="{DynamicResource Text1}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <Button Grid.Column="2" Name="PlanWaitingView" Classes="link" FontSize="13" FontWeight="SemiBold" Padding="8,4"
+                Foreground="{DynamicResource Accent}" Command="{Binding OpenStudyPlanCommand}"
+                AutomationProperties.Name="{DynamicResource Plan.Banner.ViewName}">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <TextBlock Text="{DynamicResource Plan.Banner.View}" Foreground="{DynamicResource Accent}" />
+            <TextBlock Text="›" Foreground="{DynamicResource Accent}" />
+          </StackPanel>
+        </Button>
+      </Grid>
+    </Border>
+
     <!-- the month -->
-    <Border Grid.Row="1" Grid.Column="0" Name="MonthCard" Classes="surface" Padding="10,8,10,10">
+    <Border Grid.Row="2" Grid.Column="0" Name="MonthCard" Classes="surface" Padding="10,8,10,10">
       <Grid RowDefinitions="Auto,*">
 
         <ItemsControl Grid.Row="0" ItemsSource="{Binding Calendar.WeekdayHeaders}">
@@ -97,7 +116,8 @@
                                         Opacity="{Binding TextOpacity}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate x:DataType="sys:String">
-                                <Border Classes="dayChip">
+                                <!-- a cut title is shown whole when the pointer rests on it -->
+                                <Border Classes="dayChip" ToolTip.Tip="{Binding}">
                                   <TextBlock Text="{Binding}" FontSize="12"
                                              Foreground="{DynamicResource Text1}"
                                              TextTrimming="CharacterEllipsis" />
@@ -118,7 +138,7 @@
     </Border>
 
     <!-- the selected day: what is on it, then the form that adds to it -->
-    <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="2" Name="DayPanel" Classes="surface">
+    <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="2" Name="DayPanel" Classes="surface">
       <Grid RowDefinitions="Auto,*,Auto">
 
         <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{Binding Calendar.SelectedDayLong}" />
@@ -136,7 +156,7 @@
                       <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
                         <TextBlock Classes="caption" Text="{Binding TimeText}" />
                         <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
-                                   MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                   MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
                       </StackPanel>
                       <Button Grid.Column="1" Classes="icon" Width="36" Height="36"
                               Command="{Binding EditCommand}" IsVisible="{Binding !DeleteArmed}"

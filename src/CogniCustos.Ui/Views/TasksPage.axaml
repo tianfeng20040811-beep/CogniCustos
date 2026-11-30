@@ -108,10 +108,20 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,Auto,*">
-    <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,28">
-      <TextBlock Classes="pageTitle" Text="{DynamicResource Tasks.Title}" />
-      <TextBlock Classes="caption" FontSize="14" Text="{Binding Tasks.Summary}" />
-    </StackPanel>
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,28">
+      <StackPanel Grid.Column="0" Spacing="4">
+        <TextBlock Classes="pageTitle" Text="{DynamicResource Tasks.Title}" />
+        <TextBlock Classes="caption" FontSize="14" Text="{Binding Tasks.Summary}" />
+      </StackPanel>
+      <!-- proposal UC09: study time before these deadlines, around what is in the calendar -->
+      <Button Grid.Column="1" Name="TasksPlan" Classes="mini" VerticalAlignment="Top"
+              Command="{Binding PlanStudyCommand}" AutomationProperties.Name="{DynamicResource Plan.Entry}">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Classes="glyph" Text="&#xE8C0;" FontSize="14" />
+          <TextBlock Text="{DynamicResource Plan.Entry}" FontSize="13" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+    </Grid>
 
     <Border Grid.Row="1" Classes="surface" Padding="20,12">
       <StackPanel Spacing="6">

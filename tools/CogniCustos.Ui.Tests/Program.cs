@@ -3945,6 +3945,745 @@ internal static class Program
             Check(shell.Toast.Contains("read 2 pages"), $"the result was not reported: {shell.Toast}");
             Check(!shell.SettingsOpen, "the tile opened the settings page instead of fetching");
         });
+        // ---- study plan (proposal UC09; plan section 十.1): the calendar in plan mode ----
+        Test("plan_entry_buttons_open_the_plan_page_and_stage_one_draft", (vm, w) =>
+        {
+            var entriesBefore = CountEntries(vm);
+            var waitingBefore = vm.PendingCount;
+            Check(!vm.StudyPlanWaiting, "a draft waits before anything asked for one");
+
+            // today page: the button left of "new entry"
+            var strip = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "StripPlan");
+            Check(strip.IsEffectivelyVisible, "the today page has no plan button");
+            strip.Command!.Execute(null);
+            Pump();
+            Check(vm.ShowStudyPlan && !vm.ShowCalendarMonth, "the plan button did not open the plan page");
+            Check(vm.NavLearning.First(n => n.Page == NavPage.Calendar).IsActive, "plan mode must keep the calendar highlighted");
+            var page = w.GetVisualDescendants().OfType<StudyPlanPage>().First();
+            Check(page.IsEffectivelyVisible, "the plan page is not on screen");
+            Check(!w.GetVisualDescendants().OfType<CalendarPage>().First().IsEffectivelyVisible, "the month still shows under the plan");
+            Check(vm.StudyPlanWaiting && vm.PendingCount == waitingBefore + 1, "drafting did not put one proposal in the inbox");
+            Check(CountEntries(vm) == entriesBefore, "drafting wrote into the calendar");
+
+            // the tasks page button opens the same draft instead of a second one
+            vm.Navigate(NavPage.Tasks);
+            Pump();
+            var tasksButton = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "TasksPlan");
+            Check(tasksButton.IsEffectivelyVisible, "the tasks page has no plan button");
+            var firstBlocks = vm.StudyPlan.Plan!.Blocks.Select(b => b.Key).ToList();
+            tasksButton.Command!.Execute(null);
+            Pump();
+            Check(vm.ShowStudyPlan, "the tasks page button did not open the plan page");
+            Check(vm.PendingCount == waitingBefore + 1, "asking again staged a second draft");
+            Check(vm.StudyPlan.Plan!.Blocks.Select(b => b.Key).SequenceEqual(firstBlocks), "asking again did not reopen the waiting draft");
+        });
+
+        Test("plan_grid_shows_seven_days_free_time_only_and_fills_the_card", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            Pump();
+            var plan = vm.StudyPlan.Plan!;
+            Check(vm.StudyPlan.Days.Count == 7 && vm.StudyPlan.Days[0].Date == DateTime.Today && vm.StudyPlan.Days[0].IsToday,
+                "the grid does not start today with seven days");
+            Check(vm.StudyPlan.Days.Skip(1).All(d => !d.IsToday), "more than one column is today");
+            Check(plan.Blocks.Count > 0, "the demo plan has no blocks");
+
+            // every block: in free time, before its deadline, inside the planned hours, not in a kept-free gap
+            foreach (var block in plan.Blocks)
+            {
+                var task = plan.TaskOf(block.TaskKey)!;
+                Check(block.Date < task.Due.Date, $"a block of {task.Title} is not before its deadline");
+                Check(block.Start >= plan.Earliest && block.End <= plan.Latest, $"a block lies outside the planned hours: {block.Start}");
+                Check(!plan.Busy.Any(b => b.Date == block.Date && b.Start < block.End && block.Start < b.End),
+                    $"a block lies on top of the calendar on {block.Date:MM-dd} {block.Start}");
+                Check(!plan.Excluded.Any(x => x.Date == block.Date && x.From < block.End && block.Start < x.To),
+                    "a block lies in time the guidance keeps free");
+                if (block.Date == DateTime.Today) Check(block.Start >= plan.Now.TimeOfDay, "a block was put in the past");
+            }
+
+            // today: the time already gone is grey from the first hour to now, and the now line is drawn
+            var today = vm.StudyPlan.Days[0];
+            Check(today.HasNow && today.NowAt == plan.Now.TimeOfDay, "today has no now line");
+            Check(today.Washes.Any(x => x.Start == TimeSpan.FromHours(vm.StudyPlan.FirstHour) && x.End == plan.Now.TimeOfDay),
+                "the time already past today is not greyed");
+            Check(vm.StudyPlan.Days.Skip(1).All(d => !d.HasNow), "a later day has a now line");
+
+            // what is in the calendar shows grey, one box per entry
+            var busyBoxes = w.GetVisualDescendants().OfType<Border>().Count(b => b.Name == "PlanBusy" && b.IsEffectivelyVisible);
+            Check(busyBoxes == plan.Busy.Count, $"{plan.Busy.Count} calendar entries but {busyBoxes} grey boxes");
+
+            // on screen: each block sits in its own day's column, at its time
+            var columns = w.GetVisualDescendants().OfType<Panel>().Where(p => p.Name == "PlanDay").ToList();
+            Check(columns.Count == 7, $"expected 7 day columns, got {columns.Count}");
+            foreach (var button in PlanBlocks(w))
+            {
+                var item = (PlanBlockItem)button.DataContext!;
+                var column = columns[(item.Date - DateTime.Today).Days];
+                var b = Rect(button, w);
+                var c = Rect(column, w);
+                Check(b.X >= c.X - 0.5 && b.Right <= c.Right + 0.5, $"{item.Title} spills out of its day column");
+                var expectedTop = (item.Start.TotalHours - vm.StudyPlan.FirstHour) * vm.StudyPlan.HourHeight;
+                Check(Math.Abs(b.Y - c.Y - expectedTop) < 2.5, $"{item.Title} is not drawn at {item.TimeText}");
+                Check(b.Height >= 20, $"{item.Title} is too small to click ({b.Height:F0})");
+            }
+
+            // the hours fill the card and the card stays clear of the ask pill
+            Check(vm.StudyPlan.HourHeight >= StudyPlanViewModel.MinHourHeight, "an hour is drawn smaller than 26");
+            var card = Find<Border>(w, "PlanGridCard");
+            var pill = Find<Border>(w, "AskPill");
+            Check(Rect(card, w).Bottom <= Rect(pill, w).Y, "the grid runs under the ask pill");
+            Check(vm.StudyPlan.FirstHour <= 9 && vm.StudyPlan.LastHour >= 21, "the grid shows less than 09-21");
+        });
+
+        Test("plan_click_leaves_a_block_out_and_everything_counts_again", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var total = vm.StudyPlan.Plan!.Blocks.Count;
+            var allText = vm.StudyPlan.TotalText;
+            var button = PlanBlocks(w).Last();
+            var item = (PlanBlockItem)button.DataContext!;
+            button.Command!.Execute(null);
+            Pump();
+            Check(item.IsRemoved && button.Classes.Contains("removed"), "the clicked block did not turn into a removed one");
+            Check(!item.ShowCheck && !item.ShowBar, "a removed block still shows its tick or colour bar");
+            Check(vm.StudyPlan.TotalText != allText && vm.StudyPlan.TotalText.Contains($"{total - 1} of {total}"),
+                $"the total did not follow: {vm.StudyPlan.TotalText}");
+            Check(vm.StudyPlan.ReplanText == Localizer.Get("Plan.MoveRemoved"), "the replan button does not offer to move the removed one");
+            var card = vm.Inbox.First(e => e.IsPlan);
+            Check(card.DisplayTitle.StartsWith($"{total - 1} ", StringComparison.Ordinal), $"the inbox card still counts the removed block: {card.DisplayTitle}");
+
+            button.Command!.Execute(null);
+            Pump();
+            Check(!item.IsRemoved && vm.StudyPlan.TotalText == allText, "a second click did not take the block back");
+            Check(vm.StudyPlan.ReplanText == Localizer.Get("Plan.Replan"), "the replan button kept the move wording");
+        });
+
+        Test("plan_keyboard_reaches_a_block_and_space_toggles_it", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var button = PlanBlocks(w).First();
+            var item = (PlanBlockItem)button.DataContext!;
+            Check(button.Focusable && button.IsTabStop, "a block cannot take the keyboard");
+            Check(!string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(button)), "a block has no screen-reader name");
+            button.Focus();
+            Pump();
+            w.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            w.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            Pump();
+            Check(item.IsRemoved, "Space on a focused block did not leave it out");
+        });
+
+        Test("plan_confirm_writes_only_the_chosen_blocks_and_shows_the_month", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var plan = vm.StudyPlan.Plan!;
+            var before = CountEntries(vm);
+            var removed = PlanBlocks(w).Last();
+            var removedItem = (PlanBlockItem)removed.DataContext!;
+            removed.Command!.Execute(null);
+            Pump();
+            var confirm = Find<Button>(w, "PlanConfirm");
+            Check(confirm.IsEffectivelyEnabled, "confirm is not available with chosen blocks and no conflict");
+            confirm.Command!.Execute(null);
+            Pump();
+
+            var chosen = plan.Blocks.Count - 1;
+            Check(CountEntries(vm) == before + chosen, $"expected {chosen} new calendar entries, got {CountEntries(vm) - before}");
+            var removedWhen = $"{removedItem.Date:MM/dd} {StudyPlanText.Clock(removedItem.Start)}–{StudyPlanText.Clock(removedItem.End)}";
+            Check(!vm.Cards[0].Items.Any(e => e.When == removedWhen && e.Title.Contains(removedItem.Title)), "the removed block was written anyway");
+            Check(vm.ShowCalendarMonth && !vm.ShowStudyPlan, "confirming did not go back to the month");
+            Check(vm.Calendar.SelectedDate == plan.Blocks.Min(b => b.Date), "the month does not show the first written day");
+            Check(vm.Calendar.ShowDoneMessage && vm.Calendar.Message.Contains(chosen.ToString()), $"no note of what was written: {vm.Calendar.Message}");
+            Check(!vm.StudyPlanWaiting && vm.Inbox.All(e => !e.IsPlan), "the written draft is still waiting in the inbox");
+        });
+
+        Test("plan_discard_asks_twice_and_drops_the_draft", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var discard = Find<Button>(w, "PlanDiscard");
+            Check(discard.Classes.Contains("ghost"), "discard is not the quiet button");
+            discard.Command!.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.DiscardArmed && discard.Classes.Contains("danger") && vm.StudyPlanWaiting,
+                "the first press must only arm discarding");
+            Check(Equals(discard.Content, Localizer.Get("Plan.DiscardArmed")), "the armed button does not say what the next press does");
+            discard.Command!.Execute(null);
+            Pump();
+            Check(!vm.StudyPlanWaiting && !vm.ShowStudyPlan && vm.Inbox.All(e => !e.IsPlan), "the second press did not drop the draft");
+        });
+
+        Test("plan_back_and_escape_keep_the_draft_and_the_banner_reopens_it", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            PlanBlocks(w).Last().Command!.Execute(null); // one left out
+            Pump();
+            var keys = vm.StudyPlan.Plan!.Blocks.Select(b => b.Key).ToList();
+            Find<Button>(w, "PlanBack").Command!.Execute(null);
+            Pump();
+            Check(vm.ShowCalendarMonth && vm.StudyPlanWaiting, "back did not keep the draft");
+            var banner = Find<Border>(w, "PlanWaitingBanner");
+            Check(banner.IsEffectivelyVisible, "the month does not say a draft is waiting");
+
+            Find<Button>(w, "PlanWaitingView").Command!.Execute(null);
+            Pump();
+            Check(vm.ShowStudyPlan && vm.StudyPlan.Plan!.Blocks.Select(b => b.Key).SequenceEqual(keys), "the banner did not reopen the same draft");
+            Check(vm.StudyPlan.HasRemoved, "the block left out was forgotten on the way back");
+
+            w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Pump();
+            Check(vm.ShowCalendarMonth && vm.StudyPlanWaiting, "Escape did not go back to the month with the draft kept");
+
+            // another page in between: the calendar comes back on its month, the draft still waiting
+            vm.OpenStudyPlanCommand.Execute(null);
+            vm.Navigate(NavPage.Today);
+            vm.Navigate(NavPage.Calendar);
+            Pump();
+            Check(vm.ShowCalendarMonth && !vm.ShowStudyPlan && vm.StudyPlanWaiting, "leaving the calendar did not end plan mode");
+        });
+
+        Test("plan_entry_added_later_is_a_conflict_that_blocks_confirming", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var target = vm.StudyPlan.Plan!.Blocks.First(b => b.Date > DateTime.Today);
+            var before = CountEntries(vm);
+
+            // the student adds something at that time in the calendar, the ordinary way
+            vm.StudyPlan.BackCommand.Execute(null);
+            vm.Calendar.OpenForAdd(target.Date);
+            vm.Calendar.FormTitle = "Club";
+            vm.Calendar.FormStart = StudyPlanText.Clock(target.Start);
+            vm.Calendar.FormEnd = StudyPlanText.Clock(target.Start + TimeSpan.FromHours(1));
+            vm.Calendar.SaveCommand.Execute(null);
+            Pump();
+
+            vm.OpenStudyPlanCommand.Execute(null);
+            Pump();
+            var item = vm.StudyPlan.Days.SelectMany(d => d.Blocks).First(b => b.Key == target.Key);
+            Check(item.IsConflict && item.SecondLine.Contains("Club"), "the overlapping block is not marked with what it overlaps");
+            Check(Find<Border>(w, "PlanConflicts").IsEffectivelyVisible, "no strip says that blocks overlap");
+            Check(!vm.StudyPlan.ConfirmCommand.CanExecute(null) && !Find<Button>(w, "PlanConfirm").IsEffectivelyEnabled,
+                "confirm stays available over a conflict");
+
+            // from the inbox: nothing written, the page opens on the problem
+            vm.Navigate(NavPage.Inbox);
+            Pump();
+            vm.ConfirmIncomingCommand.Execute(vm.Inbox.First(e => e.IsPlan));
+            Pump();
+            Check(CountEntries(vm) == before + 1, "confirming from the inbox wrote over the conflict");
+            Check(vm.ShowStudyPlan, "confirming from the inbox did not open the plan on the conflict");
+
+            // leaving the block out settles it
+            vm.StudyPlan.Days.SelectMany(d => d.Blocks).First(b => b.Key == target.Key).ToggleCommand.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.ConfirmCommand.CanExecute(null) && !vm.StudyPlan.HasConflicts, "leaving the block out did not clear the conflict");
+        });
+
+        Test("plan_move_the_removed_keeps_the_chosen_and_finds_other_time", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var plan = vm.StudyPlan.Plan!;
+            var removed = plan.Blocks.Last();
+            vm.StudyPlan.Days.SelectMany(d => d.Blocks).First(b => b.Key == removed.Key).ToggleCommand.Execute(null);
+            Pump();
+            var kept = plan.Blocks.Where(b => b.Key != removed.Key).Select(b => (b.Date, b.Start, b.TaskKey)).ToHashSet();
+            Find<Button>(w, "PlanReplan").Command!.Execute(null);
+            Pump();
+            var again = vm.StudyPlan.Plan!;
+            Check(kept.All(k => again.Blocks.Any(b => (b.Date, b.Start, b.TaskKey) == k)), "a chosen block moved");
+            Check(!again.Blocks.Any(b => b.Date == removed.Date && b.Start < removed.End && removed.Start < b.End),
+                "the removed block's time was used again");
+            Check(again.Blocks.Count(b => b.TaskKey == removed.TaskKey) == plan.Blocks.Count(b => b.TaskKey == removed.TaskKey),
+                "the removed block did not get another time");
+            Check(!vm.StudyPlan.HasRemoved && vm.StudyPlanWaiting, "the new draft is not the one waiting");
+        });
+
+        Test("plan_inbox_card_shows_the_week_and_confirms_in_one_press", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            vm.Navigate(NavPage.Inbox);
+            Pump();
+            var entry = vm.Inbox.First();
+            Check(entry.IsPlan && entry.Tag == Localizer.Get("Plan.Inbox.Tag"), "the plan is not the first, tagged card");
+            Check(entry.PlanThumb is { Days.Count: 7 } thumb && thumb.Days[0].IsToday, "the card's small week is not seven days from today");
+            Check(entry.PlanThumb!.Days.All(d => d.Bars.Count <= PlanThumb.MaxBars), "a day shows more bars than fit");
+            var plan = entry.Head.Plan!;
+            for (var i = 0; i < 7; i++)
+                Check(entry.PlanThumb.Days[i].HasDeadline == plan.Tasks.Any(t => t.Due.Date == DateTime.Today.AddDays(i)),
+                    $"the deadline dot of day {i} is wrong");
+            Check(!entry.CanRevise, "a plan offers the edit form");
+            var thumbs = w.GetVisualDescendants().OfType<ContentControl>().Where(c => c.Name == "InboxPlanThumb" && c.IsEffectivelyVisible).ToList();
+            Check(thumbs.Count == 1, $"expected one small week in the inbox, got {thumbs.Count}");
+            Check(w.GetVisualDescendants().OfType<Button>().Count(b => b.Name == "RowPlanView" && b.IsEffectivelyVisible) == 1,
+                "the plan card has no 'view plan'");
+
+            var before = CountEntries(vm);
+            vm.ConfirmIncomingCommand.Execute(entry);
+            Pump();
+            Check(CountEntries(vm) == before + plan.Blocks.Count, "confirming the card did not write the plan");
+            Check(vm.IsInboxPage && vm.Toast.Contains(plan.Blocks.Count.ToString()), $"no note of what was written: {vm.Toast}");
+            Check(vm.Inbox.All(e => !e.IsPlan), "the card stayed after confirming");
+        });
+
+        Test("plan_assistant_request_is_answered_by_the_program_with_the_week", (vm, w) =>
+        {
+            vm.SetLanguageCommand.Execute(Localizer.Chinese);
+            var before = CountEntries(vm);
+            vm.InputText = "帮我安排这周的复习";
+            vm.SubmitInputCommand.Execute(null);
+            Pump();
+            var answer = vm.Chat[^1];
+            Check(!answer.IsPending && answer.Text.StartsWith("排了一份草稿", StringComparison.Ordinal), $"unexpected answer: {answer.Text}");
+            Check(answer.HasNote && answer.Note!.Contains("还没有写入"), "the answer does not say that nothing is written yet");
+            Check(answer.HasPlan && answer.Plan!.OnGrey, "the answer has no small week (on the grey bubble)");
+            Check(CountEntries(vm) == before && vm.StudyPlanWaiting, "the request wrote into the calendar or staged nothing");
+            var view = w.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "AnswerPlanView" && b.IsEffectivelyVisible);
+            Check(view is not null, "the answer has no 'view plan'");
+            view!.Command!.Execute(null);
+            Pump();
+            Check(vm.ShowStudyPlan, "'view plan' in the answer did not open the page");
+
+            // a request with a stated day and time is not a plan request: it goes to the model as before
+            vm.InputText = "12 月 3 日安排两小时复习";
+            vm.SubmitInputCommand.Execute(null);
+            Pump();
+            Check(!vm.Chat[^1].HasPlan, "a request with a stated time was taken for a plan request");
+        });
+
+        Test("plan_with_the_assistant_open_is_compact_and_fits", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            vm.ToggleAssistantCommand.Execute(null);
+            for (var i = 0; i < 4; i++) Pump();
+            Check(vm.StudyPlan.IsCompact, "the narrow page did not switch the blocks to compact");
+            Check(PlanBlocks(w).All(b => !((PlanBlockItem)b.DataContext!).ShowCheck), "a narrow block still shows its tick");
+            var legend = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "PlanLegend");
+            var panel = (StackPanel)legend.ItemsPanelRoot!;
+            var shownChips = panel.Children.Where(c => c.DesiredSize.Width > 0).ToList();
+            var needed = shownChips.Sum(c => c.DesiredSize.Width) + (shownChips.Count - 1) * panel.Spacing;
+            Check(needed <= legend.Bounds.Width + 0.5, $"the legend does not fit: {needed:F0} > {legend.Bounds.Width:F0}");
+            Check(vm.StudyPlan.Legend.Count(c => c.IsShown) >= 2, "the legend fits only by folding almost every task away");
+            var panelLeft = Rect(Find<Border>(w, "AssistantPanel"), w).X;
+            Check(Rect(Find<Button>(w, "PlanConfirm"), w).Right <= panelLeft, "the confirm button runs under the assistant panel");
+            Check(Rect(Find<Border>(w, "PlanGridCard"), w).Right <= panelLeft, "the grid runs under the assistant panel");
+
+            vm.ToggleAssistantCommand.Execute(null);
+            for (var i = 0; i < 4; i++) Pump();
+            Check(!vm.StudyPlan.IsCompact && vm.StudyPlan.LegendLevel < StudyPlanViewModel.TightestLegend,
+                "closing the assistant did not give the page its room back");
+        });
+
+        Test("plan_in_english_has_no_chinese_left", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            for (var i = 0; i < 3; i++) Pump();
+            var page = w.GetVisualDescendants().OfType<StudyPlanPage>().First();
+            var texts = page.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible)
+                .Select(t => t.Text ?? string.Empty).Where(t => t.Length > 0).ToList();
+            Check(texts.Count > 20, "the page shows hardly any text");
+            var chinese = texts.Where(t => t.Any(c => c >= 0x4E00 && c <= 0x9FFF)).ToList();
+            Check(chinese.Count == 0, $"Chinese left in the English plan: {string.Join(" | ", chinese.Take(5))}");
+
+            vm.SetLanguageCommand.Execute(Localizer.Chinese);
+            Pump();
+            Check(vm.ShowStudyPlan && vm.StudyPlan.TotalText.Contains("小时"), "the plan did not follow the language switch");
+        });
+
+        Test("plan_pointer_rest_shows_whole_names", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            vm.ToggleAssistantCommand.Execute(null); // narrow columns: names are cut on screen
+            for (var i = 0; i < 4; i++) Pump();
+            foreach (var button in PlanBlocks(w))
+            {
+                var item = (PlanBlockItem)button.DataContext!;
+                Check(ToolTip.GetTip(button) is Control, $"{item.Title} has no pointer-rest note");
+                Check(item.TipTitle.Contains(item.Title) && item.TipTitle.Contains(item.TimeText), $"the note does not name the whole block: {item.TipTitle}");
+            }
+
+            foreach (var busy in w.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "PlanBusy"))
+                Check(ToolTip.GetTip(busy) is string tip && tip.Contains(((PlanBusyBox)busy.DataContext!).Title), "a grey entry has no whole-name note");
+
+            // the month and the 7-day strip cut long titles too (the month shows titles with the assistant closed)
+            vm.ToggleAssistantCommand.Execute(null);
+            vm.StudyPlan.BackCommand.Execute(null);
+            Pump();
+            Pump();
+            var chips = w.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("dayChip") && b.IsEffectivelyVisible).ToList();
+            Check(chips.Count > 0 && chips.All(c => ToolTip.GetTip(c) is string { Length: > 0 }), "a month chip has no whole-name note");
+            vm.Navigate(NavPage.Today);
+            Pump();
+            var stripChips = w.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("stripChip") && b.IsEffectivelyVisible).ToList();
+            Check(stripChips.Count > 0 && stripChips.All(c => ToolTip.GetTip(c) is string { Length: > 0 }), "a strip entry has no whole-name note");
+        });
+
+        Test("plan_guidance_chip_and_friday_afternoon", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var plan = vm.StudyPlan.Plan!;
+            Check(plan.Guidance.Count == 1 && vm.StudyPlan.GuidanceTip.Contains(plan.Guidance[0]) && vm.StudyPlan.GuidanceText.Length > 0,
+                $"the chip does not carry the guidance: {vm.StudyPlan.GuidanceText} / {vm.StudyPlan.GuidanceTip}");
+            var friday = vm.StudyPlan.Days.First(d => d.Date.DayOfWeek == DayOfWeek.Friday);
+            Check(friday.Washes.Any(x => x.HasLabel && x.Start == TimeSpan.FromHours(12) && x.End == TimeSpan.FromHours(18)),
+                "Friday afternoon is not greyed with 'no study'");
+            Check(!friday.Blocks.Any(b => b.Start < TimeSpan.FromHours(18) && b.End > TimeSpan.FromHours(12)), "a block lies in Friday afternoon");
+
+            Find<Button>(w, "PlanGuidance").Command!.Execute(null);
+            Pump();
+            Check(vm.IsSandboxPage && vm.Sandbox.IsEditingGuidance, "the chip did not open the guidance on the AI notes page");
+        });
+
+        Test("plan_states_with_nothing_to_plan_and_too_little_room", (vm, w) =>
+        {
+            ShellScenarios.Apply(vm, "plan-empty-zh");
+            Pump();
+            Check(vm.ShowStudyPlan && vm.StudyPlan.IsEmpty && Find<Border>(w, "PlanEmpty").IsEffectivelyVisible, "no empty state without tasks");
+            Check(!vm.StudyPlanWaiting && !Find<Border>(w, "PlanGridCard").IsEffectivelyVisible, "an empty plan was staged or drawn");
+            Find<Button>(w, "PlanGoTasks").Command!.Execute(null);
+            Pump();
+            Check(vm.IsTasksPage, "'go to tasks' did not go to the tasks page");
+        });
+
+        Test("plan_short_of_time_says_what_did_not_fit", (vm, w) =>
+        {
+            ShellScenarios.Apply(vm, "plan-unplaced-zh");
+            Pump();
+            Check(vm.StudyPlan.HasUnplaced && Find<Border>(w, "PlanUnplaced").IsEffectivelyVisible, "no strip says what did not fit");
+            Check(vm.StudyPlan.UnplacedText.Contains("期末考试") && vm.StudyPlan.UnplacedText.Contains("1.5"),
+                $"the strip does not name the task and the hours: {vm.StudyPlan.UnplacedText}");
+            Check(vm.StudyPlan.Legend.Any(c => c.IsShort), "the legend does not mark the task that did not fit");
+            Check(vm.Inbox.First(e => e.IsPlan).PlanIsShort, "the inbox card does not say something did not fit");
+
+            // the strip takes room from the grid: an hour stays 26 high and the hours scroll
+            Pump();
+            var scroll = Find<ScrollViewer>(w, "PlanScroll");
+            Check(vm.StudyPlan.HourHeight >= StudyPlanViewModel.MinHourHeight, $"an hour is drawn {vm.StudyPlan.HourHeight:F1} high");
+            Check(vm.StudyPlan.GridHeight > scroll.Bounds.Height, "the hours were squeezed instead of scrolling");
+        });
+
+        Test("plan_left_out_blocks_are_kept_with_the_draft_and_the_inbox_confirm_respects_them", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var plan = vm.StudyPlan.Plan!;
+            var left = plan.Blocks.Last();
+            vm.StudyPlan.Days.SelectMany(d => d.Blocks).First(b => b.Key == left.Key).ToggleCommand.Execute(null);
+            Pump();
+
+            // the choice lives with the draft: reading the draft again (as after a restart) still has it
+            vm.StudyPlan.BackCommand.Execute(null);
+            vm.Navigate(NavPage.Inbox);
+            Pump();
+            var card = vm.Inbox.First(e => e.IsPlan);
+            Check(card.Head.Plan!.Blocks.Single(b => b.Key == left.Key).Chosen == false, "the source forgot the block left out");
+            Check(card.DisplayTitle.StartsWith($"{plan.Blocks.Count - 1} ", StringComparison.Ordinal), $"the card counts the block left out: {card.DisplayTitle}");
+            Check(card.PlanThumb!.Days.Sum(d => d.Bars.Count) <= plan.Blocks.Count - 1, "the card's small week still draws the block left out");
+
+            // confirming from the inbox writes the chosen ones only
+            var before = CountEntries(vm);
+            vm.ConfirmIncomingCommand.Execute(card);
+            Pump();
+            Check(CountEntries(vm) == before + plan.Blocks.Count - 1, $"the inbox confirm wrote {CountEntries(vm) - before} of {plan.Blocks.Count - 1}");
+            var leftWhen = $"{left.Date:MM/dd} {StudyPlanText.Clock(left.Start)}–{StudyPlanText.Clock(left.End)}";
+            Check(vm.Cards[0].Items.All(e => e.When != leftWhen || !e.Title.Contains(plan.TaskOf(left.TaskKey)!.Title)),
+                "the block left out was written from the inbox");
+        });
+
+        Test("plan_ignored_from_the_inbox_shows_the_plan_and_leaves_nothing_behind", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            vm.Navigate(NavPage.Inbox);
+            Pump();
+            var card = vm.Inbox.First(e => e.IsPlan);
+            Check(!card.HasTimeOrPlace && !card.PlaceMissing, "a plan card says it has no place");
+            vm.IgnoreIncomingCommand.Execute(card);
+            Pump();
+            Check(vm.Dialog.IsOpen && vm.Dialog.Entry is { IsPlan: true } shown && shown.DisplayTitle == card.DisplayTitle,
+                "the ignore dialog does not show the plan as its card does");
+            Check(!vm.Dialog.ShowBody, "the ignore dialog repeats the plan as a line of text");
+            var yes = vm.Dialog.Buttons.First(b => b.Primary);
+            yes.Command.Execute(null);
+            Pump();
+            Check(!vm.StudyPlanWaiting && vm.StudyPlan.Plan is null, "the ignored plan is still kept somewhere");
+            vm.OpenStudyPlanCommand.Execute(null);
+            Pump();
+            Check(!vm.ShowStudyPlan && vm.Calendar.ShowErrorMessage, "the ignored plan could still be opened");
+        });
+
+        Test("plan_third_overlapping_entry_is_folded_into_the_box_that_covers_it", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var freeDay = vm.StudyPlan.Days.FirstOrDefault(d => d.Blocks.Count == 0 && d.Busy.Count == 0);
+            Check(freeDay is not null, "the demo week has no free day to test on");
+            var free = freeDay!.Date;
+            vm.StudyPlan.BackCommand.Execute(null);
+            foreach (var (title, start, end) in new[] { ("A", "10:00", "12:00"), ("B", "10:00", "11:00"), ("C", "10:30", "14:00") })
+            {
+                vm.Calendar.OpenForAdd(free);
+                vm.Calendar.FormTitle = title;
+                vm.Calendar.FormStart = start;
+                vm.Calendar.FormEnd = end;
+                vm.Calendar.SaveCommand.Execute(null);
+            }
+
+            vm.OpenStudyPlanCommand.Execute(null);
+            Pump();
+            var day = vm.StudyPlan.Days.First(d => d.Date == free);
+            Check(day.Busy.Count == 2, $"expected two boxes side by side, got {day.Busy.Count}");
+            var folded = day.Busy.Single(b => b.Text.EndsWith("+1", StringComparison.Ordinal));
+            Check(folded.End == TimeSpan.FromHours(14), $"the folded entry's time is not covered: the box ends {folded.End}");
+            Check(folded.Tip.Contains('C') && folded.Tip.Contains("14:00"), $"the folded entry is not named on the box: {folded.Tip}");
+        });
+
+        Test("plan_an_early_entry_stretches_the_hours_but_the_page_opens_on_the_day", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var freeDay = vm.StudyPlan.Days.FirstOrDefault(d => d.Blocks.Count == 0 && d.Busy.Count == 0);
+            Check(freeDay is not null, "the demo week has no free day to test on");
+            var free = freeDay!.Date;
+            vm.StudyPlan.BackCommand.Execute(null);
+            vm.Calendar.OpenForAdd(free);
+            vm.Calendar.FormTitle = "Early flight";
+            vm.Calendar.FormStart = "0:00";
+            vm.Calendar.FormEnd = "1:00";
+            vm.Calendar.SaveCommand.Execute(null);
+            vm.OpenStudyPlanCommand.Execute(null);
+            for (var i = 0; i < 4; i++) Pump();
+            Check(vm.StudyPlan.FirstHour == 0, $"the hours do not reach the early entry: from {vm.StudyPlan.FirstHour}");
+            var scroll = Find<ScrollViewer>(w, "PlanScroll");
+            Check(vm.StudyPlan.ScrollTargetY > 0 && Math.Abs(scroll.Offset.Y - Math.Min(vm.StudyPlan.ScrollTargetY,
+                    scroll.Extent.Height - scroll.Viewport.Height)) < 2,
+                $"the page did not open on the planned hours: offset {scroll.Offset.Y:F0}, target {vm.StudyPlan.ScrollTargetY:F0}");
+        });
+
+        Test("plan_a_subject_keeps_the_colour_the_student_chose", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            var chip = vm.StudyPlan.Legend[0];
+            var task = chip.TaskKey;
+            chip.PickColorCommand.Execute(null);
+            Pump();
+            var panel = vm.StudyPlan.Colors;
+            Check(panel.IsOpen && Find<Border>(w, "PlanColorPanel").IsEffectivelyVisible, "the chip did not open the colour panel");
+            Check(panel.Subject == "SAD", $"the subject was not guessed from the name: '{panel.Subject}'");
+            Check(panel.IsAuto && panel.Swatches.Count == PlanColors.Count, "the panel does not start on automatic with every colour");
+
+            panel.Swatches.First(s => s.Hue == 6).PickCommand.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.Legend.First(c => c.TaskKey == task).Hue == "PlanHue6", "the chip did not take the chosen colour");
+            var blocks = vm.StudyPlan.Days.SelectMany(d => d.Blocks).Where(b => b.Title == chip.FullTitle).ToList();
+            Check(blocks.Count > 0 && blocks.All(b => b.Hue == "PlanHue6" && b.Tint == "PlanTint6"), "the task's blocks did not take the colour");
+            Check(panel.Swatches.Single(s => s.IsSelected).Hue == 6 && !panel.IsAuto, "the panel does not mark the chosen colour");
+            var card = vm.Inbox.First(e => e.IsPlan);
+            Check(card.PlanThumb!.Days.SelectMany(d => d.Bars).Contains("PlanHue6"), "the inbox card's small week kept the old colour");
+            Check(vm.StudyPlan.Legend.Where(c => c.TaskKey != task).All(c => c.Hue != "PlanHue6"), "another task got the same colour automatically");
+
+            // a word that is not in the name cannot be the subject
+            panel.Subject = "Software";
+            panel.Swatches.First(s => s.Hue == 7).PickCommand.Execute(null);
+            Check(panel.HasMessage && vm.StudyPlan.Legend.First(c => c.TaskKey == task).Hue == "PlanHue6", "a subject that is not in the name was accepted");
+            panel.Subject = "SAD";
+
+            // kept for later plans: a new draft still draws the subject in that colour
+            Find<Button>(w, "PlanReplan").Command!.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.Legend.First(c => c.FullTitle == chip.FullTitle).Hue == "PlanHue6", "a new plan forgot the subject's colour");
+
+            // Escape closes the panel first, then the page
+            w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Pump();
+            Check(!panel.IsOpen && vm.ShowStudyPlan, "Escape did not close the colour panel first");
+
+            // automatic again
+            vm.StudyPlan.Legend.First(c => c.FullTitle == chip.FullTitle).PickColorCommand.Execute(null);
+            panel.AutoCommand.Execute(null);
+            Pump();
+            Check(panel.IsAuto && vm.StudyPlan.Legend.First(c => c.FullTitle == chip.FullTitle).Hue != "PlanHue6",
+                "automatic did not take the colour back");
+        });
+
+        Test("plan_subject_guesses", (_, _) =>
+        {
+            var cases = new (string Title, string Subject)[]
+            {
+                ("读 SAD 第 5 讲", "SAD"), ("交 SDLC 小组报告", "SDLC"), ("交SDLC小组报告", "SDLC"), ("组织行为学测验", "组织行为学"),
+                ("数据库大作业", "数据库"), ("AKP202w 组织行为学 测试一", "AKP202w"), ("期末考试", "期末考试"),
+                ("Read SAD lecture 5", "SAD"), ("Org behaviour quiz", "Org behaviour"), ("Database project", "Database"),
+            };
+            foreach (var (title, subject) in cases)
+                Check(PlanColors.GuessSubject(title) == subject, $"'{title}' guessed as '{PlanColors.GuessSubject(title)}', expected '{subject}'");
+
+            // the longest matching subject wins, and automatic colours avoid the chosen ones
+            var tasks = new List<PlanTask> { new("a", "SAD quiz", DateTime.Today), new("b", "SAD lab report", DateTime.Today), new("c", "Maths", DateTime.Today) };
+            var hues = PlanColors.Assign(tasks, [new SubjectColor("SAD", 3), new SubjectColor("SAD lab", 5)]);
+            Check(hues["a"] == 3 && hues["b"] == 5, "the longest subject did not win");
+            Check(hues["c"] != 3 && hues["c"] != 5, "an automatic colour took a chosen one");
+
+            // more subjects than colours: every colour is used before any repeats, then they repeat evenly
+            var many = Enumerable.Range(1, PlanColors.Count + 3).Select(i => new PlanTask($"k{i}", $"Subject {i}", DateTime.Today)).ToList();
+            var spread = PlanColors.Assign(many, []);
+            Check(spread.Values.All(h => h >= 1 && h <= PlanColors.Count), "a colour outside the palette was handed out");
+            Check(many.Take(PlanColors.Count).Select(t => spread[t.Key]).Distinct().Count() == PlanColors.Count,
+                "a colour repeated before every colour was used");
+            Check(spread.Values.GroupBy(h => h).Max(g => g.Count()) == 2, "the colours do not repeat evenly");
+        });
+
+        Test("plan_follows_a_language_switch_with_the_draft_read_again", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            Check(!vm.StudyPlan.Legend[0].Name.Any(c => c >= 0x4E00 && c <= 0x9FFF), "the English plan starts with a Chinese name");
+            vm.SetLanguageCommand.Execute(Localizer.Chinese);
+            Pump();
+            Check(vm.StudyPlan.Legend[0].Name.Any(c => c >= 0x4E00 && c <= 0x9FFF), $"the legend stayed English: {vm.StudyPlan.Legend[0].Name}");
+            Check(vm.StudyPlan.Days.SelectMany(d => d.Blocks).All(b => b.Title.Any(c => c >= 0x4E00 && c <= 0x9FFF)), "a block title stayed English");
+        });
+
+        Test("plan_answers_when_nothing_fits_and_when_a_draft_is_waiting", (vm, w) =>
+        {
+            vm.SetLanguageCommand.Execute(Localizer.Chinese);
+            vm.Navigate(NavPage.Sandbox);
+            vm.Sandbox.EditGuidanceCommand.Execute(null);
+            vm.Sandbox.GuidanceDraft = "每天最多 0.5 小时";
+            vm.Sandbox.SaveGuidanceCommand.Execute(null);
+            Pump();
+
+            vm.InputText = "帮我安排这周的复习";
+            vm.SubmitInputCommand.Execute(null);
+            Pump();
+            var none = vm.Chat[^1];
+            Check(none.HasPlanStart && !none.HasPlanOpen && !vm.StudyPlanWaiting, "a plan where nothing fits still staged or has no way to the page");
+            var start = w.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "AnswerPlanStart" && b.IsEffectivelyVisible);
+            Check(start is not null, "the answer has no 'view plan' when nothing fitted");
+            start!.Command!.Execute(null);
+            Pump();
+            Check(vm.ShowStudyPlan && vm.StudyPlan.ShowRetry && vm.StudyPlan.HasUnplaced, "the page does not show what did not fit");
+
+            // with room again, the first request drafts; the second reopens and says so
+            vm.Navigate(NavPage.Sandbox);
+            vm.Sandbox.EditGuidanceCommand.Execute(null);
+            vm.Sandbox.GuidanceDraft = "周五下午不排复习。";
+            vm.Sandbox.SaveGuidanceCommand.Execute(null);
+            vm.InputText = "帮我安排这周的复习";
+            vm.SubmitInputCommand.Execute(null);
+            Pump();
+            Check(vm.Chat[^1].Text.StartsWith("排了一份草稿", StringComparison.Ordinal), $"unexpected first answer: {vm.Chat[^1].Text}");
+            vm.InputText = "帮我安排这周的复习";
+            vm.SubmitInputCommand.Execute(null);
+            Pump();
+            Check(vm.Chat[^1].Text.StartsWith("已经有一份草稿", StringComparison.Ordinal), $"asking again did not say the draft was waiting: {vm.Chat[^1].Text}");
+            Check(!vm.Chat[^1].Text.Contains("。 "), "the Chinese answer puts a space between sentences");
+        });
+
+        Test("plan_disabled_confirm_looks_disabled_and_one_line_names_are_cut_at_the_end", (vm, w) =>
+        {
+            ShellScenarios.Apply(vm, "plan-conflict-zh");
+            for (var i = 0; i < 3; i++) Pump();
+            var confirm = Find<Button>(w, "PlanConfirm");
+            Check(!confirm.IsEffectivelyEnabled, "confirm is available over a conflict");
+            var presenter = confirm.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
+            Check(presenter.Background is ISolidColorBrush { Color: var c } && c == Color.Parse("#FFB9C0EC"),
+                $"the unavailable confirm is drawn like an available one: {presenter.Background}");
+
+            // a one-line block name is cut where the line is full, not at the last space
+            foreach (var title in w.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("blockTitle")))
+            {
+                var item = (PlanBlockItem)title.DataContext!;
+                if (item.TitleLines == 1) Check(title.TextWrapping == TextWrapping.NoWrap, $"'{item.Title}' wraps on one line");
+            }
+        });
+
+        Test("plan_calendar_entries_can_be_drawn_another_way", (vm, w) =>
+        {
+            vm.PlanStudyCommand.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.Days.SelectMany(d => d.Busy).All(b => b.Fill == "PlanBusyGreyFill" && b.HasBar),
+                "calendar entries do not start grey with a side bar");
+            Find<Button>(w, "PlanBusyChip").Command!.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.Looks.IsOpen && Find<Border>(w, "PlanLookPanel").IsEffectivelyVisible && !vm.StudyPlan.Colors.IsOpen,
+                "the calendar chip did not open the look panel");
+            vm.StudyPlan.Looks.Options.Single(o => o.Key == "navy").PickCommand.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.Days.SelectMany(d => d.Busy).All(b => b.Fill == "PlanBusyNavyFill" && !b.HasBar && b.Ink == "PlanBusyNavyInk"),
+                "the entries did not turn navy");
+            Check(vm.StudyPlan.Looks.Options.Single(o => o.IsSelected).Key == "navy", "the panel does not mark navy");
+
+            // kept: the page opened again still draws navy, and opens without the panel
+            vm.StudyPlan.BackCommand.Execute(null);
+            vm.OpenStudyPlanCommand.Execute(null);
+            Pump();
+            Check(vm.StudyPlan.BusyLook.Key == "navy" && !vm.StudyPlan.Looks.IsOpen, "the look was not kept, or the panel stayed open");
+
+            // Escape closes the panel before the page; the two panels never show together
+            vm.StudyPlan.OpenLooksCommand.Execute(null);
+            w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Pump();
+            Check(!vm.StudyPlan.Looks.IsOpen && vm.ShowStudyPlan, "Escape did not close the look panel first");
+            vm.StudyPlan.OpenLooksCommand.Execute(null);
+            vm.StudyPlan.Legend[0].PickColorCommand.Execute(null);
+            Check(vm.StudyPlan.Colors.IsOpen && !vm.StudyPlan.Looks.IsOpen, "both panels are open at once");
+        });
+        Test("plan_guards_a_snapshot_that_breaks_the_rules", (_, _) =>
+        {
+            var today = DateTime.Today;
+            var tasks = new List<PlanTask> { new("t", "Essay", today.AddDays(3)) };
+            var blocks = new List<PlanBlock>
+            {
+                new("old", "t", today.AddDays(-1), TimeSpan.FromHours(10), TimeSpan.FromHours(11)),
+                new("gone", "t", today, TimeSpan.FromHours(9), TimeSpan.FromHours(10)),
+                // marked as overlapping its own copy among the calendar entries
+                new("ok", "t", today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), ConflictWith: "Essay"),
+            };
+            var busy = new List<PlanBusy> { new(today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), "Essay") };
+            var source = new RecordingSource
+            {
+                // starts yesterday, the clock at 11:00
+                PlanDraft = new StudyPlanSnapshot(today.AddDays(-1), 7, today.AddHours(11), TimeSpan.FromHours(9), TimeSpan.FromHours(22),
+                    tasks, blocks, busy, [], [], [], [], "r1"),
+            };
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var plan = shell.StudyPlan;
+                Check(shell.ShowStudyPlan, "the crafted draft did not open");
+                Check(plan.Days[0].Washes.Any(x => x.Start == TimeSpan.FromHours(plan.FirstHour) && x.End == TimeSpan.FromHours(plan.LastHour)),
+                    "a day already gone is not greyed out");
+                var items = plan.Days.SelectMany(d => d.Blocks).ToList();
+                Check(items.Single(b => b.Key == "old").IsOver && items.Single(b => b.Key == "gone").IsOver && !items.Single(b => b.Key == "ok").IsOver,
+                    "blocks already over are not marked");
+                Check(!items.Single(b => b.Key == "old").ToggleCommand.CanExecute(null), "a block already over can be chosen");
+                Check(plan.Days.SelectMany(d => d.Busy).All(b => b.Title != "Essay"), "the draft's own block is drawn as a calendar entry");
+                Check(!items.Single(b => b.Key == "ok").IsConflict && !plan.HasConflicts, "the draft's own block counts as a conflict");
+                Check(plan.CanConfirm && plan.TotalText.StartsWith("1 ", StringComparison.Ordinal), $"only one block can be written: {plan.TotalText}");
+                plan.ConfirmCommand.Execute(null);
+                Pump();
+                Check(source.PlanConfirmed.Count == 1 && source.PlanConfirmed[0].SequenceEqual(["ok"]),
+                    $"confirm asked for {string.Join(",", source.PlanConfirmed.SelectMany(c => c))}");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -3967,9 +4706,14 @@ internal static class Program
 
     // ---------- plumbing ----------
 
+    /// <summary>Run only the tests whose names start with this (for the deliberate-breakage runs).</summary>
+    private static readonly string? Only = Environment.GetEnvironmentVariable("CC_UI_TESTS_ONLY");
+
     private static void Test(string name, Action<ShellViewModel, ShellWindow> body,
         int width = 1280, int height = 720)
     {
+        if (!string.IsNullOrEmpty(Only) && !name.StartsWith(Only, StringComparison.Ordinal)) return;
+
         // Every test starts from English so the order of tests cannot matter.
         Localizer.SetLanguage(Localizer.English);
 
@@ -4038,6 +4782,24 @@ internal static class Program
 
     private static void Pump() => Dispatcher.UIThread.RunJobs();
 
+    // ---------- study plan helpers ----------
+
+    /// <summary>Calendar entries from today to two weeks on: the today card re-reads them after every write.</summary>
+    private static int CountEntries(ShellViewModel vm) => vm.Cards[0].Items.Count;
+
+    private static List<Button> PlanBlocks(ShellWindow window) =>
+        window.GetVisualDescendants().OfType<Button>().Where(b => b.Name == "PlanBlock" && b.IsEffectivelyVisible).ToList();
+
+    private static T Find<T>(ShellWindow window, string name) where T : Control =>
+        window.GetVisualDescendants().OfType<T>().First(c => c.Name == name);
+
+    /// <summary>Where a control is on the window, and how big.</summary>
+    private static Rect Rect(Visual visual, ShellWindow window)
+    {
+        var at = visual.TranslatePoint(new Point(0, 0), window) ?? new Point(double.NaN, double.NaN);
+        return new Rect(at, visual.Bounds.Size);
+    }
+
     /// <summary>The hint is localised; assert on the meaning, not one language.</summary>
     private static bool SaysStop(string text) =>
         text.Contains("停止", StringComparison.Ordinal) ||
@@ -4054,6 +4816,30 @@ internal static class Program
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
 internal sealed class RecordingSource : IShellDataSource
 {
+    // ---- a study plan draft handed in by the test, to check how the page treats it ----
+
+    public StudyPlanSnapshot? PlanDraft { get; set; }
+
+    public List<IReadOnlyCollection<string>> PlanConfirmed { get; } = [];
+
+    public StudyPlanSnapshot? StudyPlanDraft() => PlanDraft;
+
+    public (StudyPlanSnapshot? Plan, string? Failure) PlanStudy() => (PlanDraft, PlanDraft is null ? "no draft" : null);
+
+    public string? SetStudyPlanChoice(string reference, string blockKey, bool chosen)
+    {
+        if (PlanDraft is null) return "no draft";
+        PlanDraft = PlanDraft with { Blocks = PlanDraft.Blocks.Select(b => b.Key == blockKey ? b with { Chosen = chosen } : b).ToList() };
+        return null;
+    }
+
+    public string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen)
+    {
+        PlanConfirmed.Add(chosen.ToList());
+        PlanDraft = null;
+        return null;
+    }
+
     public int NewConversations { get; private set; }
 
     public void NewConversation() => NewConversations++;

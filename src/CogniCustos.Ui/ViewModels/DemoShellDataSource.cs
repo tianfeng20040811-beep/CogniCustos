@@ -6,7 +6,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// The demo content the sandbox has always shown. Behaviour is identical to the
 /// hard-coded seeds it replaced, so the tests and the screenshot states do not change.
 /// </summary>
-public sealed class DemoShellDataSource : IShellDataSource
+public sealed partial class DemoShellDataSource : IShellDataSource
 {
     public IReadOnlyList<ReminderItem> Today() =>
     [
@@ -229,8 +229,9 @@ public sealed class DemoShellDataSource : IShellDataSource
             ? (doc.TitleKey!, doc.Pages)
             : null;
 
+    // sample titles are kept as resource keys, so they follow the language like the sample tasks do
     private void Seed(DateTime date, string start, string end, string titleKey) =>
-        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, Localizer.Get(titleKey)));
+        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, titleKey));
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
     {
@@ -243,6 +244,7 @@ public sealed class DemoShellDataSource : IShellDataSource
     public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
         _entries.Where(e => e.Date.Date >= from.Date && e.Date.Date <= to.Date)
             .OrderBy(e => e.Date).ThenBy(e => e.Start, StringComparer.Ordinal)
+            .Select(e => e.Title.StartsWith("Demo.", StringComparison.Ordinal) ? e with { Title = Localizer.Get(e.Title) } : e)
             .ToList();
 
     public string? AddCalendarEntry(DateTime date, string start, string end, string title)
@@ -279,7 +281,9 @@ public sealed class DemoShellDataSource : IShellDataSource
             item.Place = edit.Place.Length == 0 ? null : edit.Place;
         }
 
-        return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), [first, second]);
+        // a waiting study plan draft is the newest proposal, so it comes first
+        IReadOnlyList<CardItem> rows = PlanRow() is { } plan ? [plan, first, second] : [first, second];
+        return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), rows);
     }
 
     public PendingDraft? PendingDraftOf(CardItem item)
@@ -390,9 +394,13 @@ public sealed class DemoShellDataSource : IShellDataSource
         return null;
     }
 
-    public string? IncomingConfirmed(CardItem item) => null;
+    // a plan confirmed through the generic path writes what is still chosen, like the plan page does
+    public string? IncomingConfirmed(CardItem item) =>
+        item.Ref == PlanReference
+            ? ConfirmStudyPlan(_planBlocks?.Where(b => !_planLeftOut.Contains(b.Key)).Select(b => b.Key).ToList() ?? [])
+            : null;
 
-    public string? IncomingIgnored(CardItem item) => null;
+    public string? IncomingIgnored(CardItem item) => item.Ref == PlanReference ? DiscardStudyPlan() : null;
 
     public void NoteEdited(CardItem item, string text)
     {

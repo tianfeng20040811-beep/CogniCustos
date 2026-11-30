@@ -12,8 +12,12 @@ public sealed record EmailAccountInfo(string Address, string Host, int Port, int
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
     double Megabytes, bool Enabled);
 
-/// <summary>An assistant answer and the notes that go with it but are not part of it.</summary>
-public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes);
+/// <summary>
+/// An assistant answer and the notes that go with it but are not part of it. A request for a
+/// study plan is answered with the drafted <paramref name="Plan"/>: the panel then writes the
+/// answer itself and shows the small week with "view plan".
+/// </summary>
+public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, StudyPlanSnapshot? Plan = null);
 
 public interface IShellDataSource
 {
@@ -245,6 +249,65 @@ public interface IShellDataSource
     /// <summary>The user rewrote a section. Null on success, else the reason.</summary>
     string? SandboxEdit(string section, string text) =>
         CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+
+    // ---------- study plan (proposal UC09): a week of study time, staged until confirmed ----------
+    // The draft is one pending proposal (one schedule.add per block): nothing reaches the calendar
+    // before ConfirmStudyPlan. The defaults keep sources without a planner compiling; the entry
+    // buttons then say the plan is not available. What the snapshot must hold is written on
+    // StudyPlanSnapshot. One draft at a time: a source that can be asked from two threads (the
+    // assistant answers off the UI thread) must not stage two drafts at once.
+
+    /// <summary>The waiting draft, checked against the calendar as it is now; null when there is none.</summary>
+    StudyPlanSnapshot? StudyPlanDraft() => null;
+
+    /// <summary>
+    /// Draft a plan and stage it, or hand back the draft already waiting (one at a time). With no
+    /// task to plan, or not one block that fits, the snapshot says so and nothing is staged.
+    /// </summary>
+    (StudyPlanSnapshot? Plan, string? Failure) PlanStudy() =>
+        (null, CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported"));
+
+    /// <summary>
+    /// Draft again and replace the waiting draft. With <paramref name="keep"/>, those blocks stay
+    /// where they are and the others move to other free time (their old time is not reused).
+    /// </summary>
+    (StudyPlanSnapshot? Plan, string? Failure) ReplanStudy(IReadOnlyCollection<string>? keep) =>
+        (null, CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported"));
+
+    /// <summary>
+    /// The student left a block out (or took it back). The choice is kept with the draft, so the
+    /// inbox card, a restart and a confirmation from the inbox all respect it. Null on success.
+    /// </summary>
+    string? SetStudyPlanChoice(string reference, string blockKey, bool chosen) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
+
+    /// <summary>
+    /// Write the chosen blocks into the calendar and close the draft. Null on success. A source
+    /// writes only blocks that are in <paramref name="chosen"/>, still chosen and not over yet.
+    /// </summary>
+    string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
+
+    /// <summary>Drop the waiting draft (the proposal is rejected). Null on success.</summary>
+    string? DiscardStudyPlan() => CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
+
+    /// <summary>How calendar entries are drawn on the plan: "grey" or "navy" (the student's pick).</summary>
+    string StudyPlanBusyLook() => "grey";
+
+    /// <summary>Keep the student's pick of how calendar entries are drawn on the plan. Null on success.</summary>
+    string? SetStudyPlanBusyLook(string look) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
+
+    /// <summary>The student's subject colours (kept on this computer, not in the database).</summary>
+    IReadOnlyList<SubjectColor> SubjectColors() => [];
+
+    /// <summary>
+    /// Give a subject a colour (1 to <see cref="PlanColors.Count"/>), or null to go back to an
+    /// automatic one. <paramref name="previous"/> is the subject the panel was opened with, when the
+    /// student renamed it: that choice is replaced, not kept beside the new one. Null on success.
+    /// </summary>
+    string? SetSubjectColor(string subject, int? hue, string? previous = null) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
 
     // ---------- before flagged text goes to the cloud ----------
 

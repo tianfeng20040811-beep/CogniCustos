@@ -276,7 +276,94 @@ public static class ShellScenarios
                 vm.InputText = Localizer.Get("Demo.Note1");
                 vm.SubmitInputCommand.Execute(null);
                 break;
+
+            // ---- study plan (proposal UC09; plan section 十.1) ----
+            case "plan":
+                vm.PlanStudyCommand.Execute(null);
+                break;
+            case "plan-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                break;
+            case "plan-assistant-zh":
+                // asked in the assistant, then "view plan"; one block left out (the mockup's second frame)
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.InputText = Localizer.Get("Demo.Plan.Ask");
+                vm.SubmitInputCommand.Execute(null);
+                vm.OpenStudyPlanCommand.Execute(null);
+                LeaveOutLast(vm);
+                break;
+            case "plan-deselected-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                LeaveOutLast(vm);
+                break;
+            case "plan-unplaced-zh":
+                // an exam tomorrow needs more time than today has left
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                (vm.Source as DemoShellDataSource)?.AddPlanTask("p0", "Demo.PlanTask.Exam", 1, 3, 90);
+                vm.PlanStudyCommand.Execute(null);
+                break;
+            case "plan-conflict-zh":
+                // something was added to the calendar after the draft was made
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                if (vm.StudyPlan.Plan?.Blocks.FirstOrDefault(b => b.Date.Date > DateTime.Today) is { } clash)
+                {
+                    vm.Source.AddCalendarEntry(clash.Date, StudyPlanText.Clock(clash.Start),
+                        StudyPlanText.Clock(clash.Start + TimeSpan.FromHours(1)), Localizer.Get("Demo.Plan.Club"));
+                    vm.StudyPlan.Open();
+                }
+
+                break;
+            case "plan-empty-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                (vm.Source as DemoShellDataSource)?.ClearPlanTasks();
+                vm.PlanStudyCommand.Execute(null);
+                break;
+            case "inbox-plan-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                vm.Navigate(NavPage.Inbox);
+                break;
+            case "home-plan-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                vm.Navigate(NavPage.Today);
+                break;
+            case "plan-color-zh":
+                // the colour panel of the first task, as a click on its chip opens it
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                vm.StudyPlan.Legend.FirstOrDefault()?.PickColorCommand.Execute(null);
+                break;
+            case "plan-look-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                vm.StudyPlan.OpenLooksCommand.Execute(null);
+                break;
+            case "plan-navy-zh":
+                // calendar entries drawn navy (picked in the look panel)
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                vm.StudyPlan.OpenLooksCommand.Execute(null);
+                vm.StudyPlan.Looks.Options.FirstOrDefault(o => o.Key == "navy")?.PickCommand.Execute(null);
+                vm.StudyPlan.Looks.Close();
+                break;
+            case "calendar-plan-zh":
+                // back to the month with the draft still waiting: the banner above the month
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                vm.StudyPlan.BackCommand.Execute(null);
+                break;
         }
+    }
+
+    /// <summary>Click the last suggested block, as the student would, to leave it out.</summary>
+    private static void LeaveOutLast(ShellViewModel vm)
+    {
+        var last = vm.StudyPlan.Days.SelectMany(d => d.Blocks).LastOrDefault();
+        last?.ToggleCommand.Execute(null);
     }
 
     private static void OpenSettingsAt(ShellViewModel vm, string key)

@@ -319,6 +319,34 @@ public sealed class CalendarViewModel : ObservableObject
 
     public bool ShowDoneMessage => HasMessage && !_messageIsError;
 
+    /// <summary>
+    /// The month on <paramref name="date"/>, that day selected, and a line about what just happened
+    /// (the study plan was written: its first day and how many blocks).
+    /// </summary>
+    public void ShowDay(DateTime date, string notice)
+    {
+        if (date.Year != _year || date.Month != _month)
+        {
+            _year = date.Year;
+            _month = date.Month;
+            NotifyMonth();
+        }
+
+        _selectedDate = date.Date;
+        ResetForm();
+        BuildGrid();
+        LoadSelectedDay();
+        Message = notice;
+        MessageIsError = false;
+    }
+
+    /// <summary>A line in the day panel from outside the form (the study plan could not open).</summary>
+    public void Notify(string text, bool error)
+    {
+        Message = text;
+        MessageIsError = error;
+    }
+
     /// <summary>Open on a given day with an empty form (the home card's "+").</summary>
     public void OpenForAdd(DateTime date)
     {
