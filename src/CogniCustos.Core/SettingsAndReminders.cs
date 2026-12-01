@@ -21,6 +21,9 @@ public sealed record AppSettings
     [System.Text.Json.Serialization.JsonExtensionData]
     public System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement>? Unknown { get; init; }
 
+    /// <summary>The interface language last chosen ("zh" / "en"); null means "use the default".</summary>
+    public string? UiLanguage { get; init; }
+
     /// <summary>Which local inference the app should use: the bundled one or the user's Ollama.</summary>
     public string LocalModelSource { get; init; } = "builtin";
 

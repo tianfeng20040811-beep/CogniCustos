@@ -941,7 +941,15 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     /// so a saved key does not have to be retyped to test a changed URL or model.
     /// </summary>
     /// <summary>The UI language decides the language the model answers in.</summary>
-    public void LanguageChanged(string culture) => PromptCatalog.ConfigureLanguage(culture);
+    public void LanguageChanged(string culture)
+    {
+        PromptCatalog.ConfigureLanguage(culture);
+
+        // remembering it is what makes the choice survive a restart
+        var settings = SettingsStore.Load(_rt.SettingsPath);
+        if (!string.Equals(settings.UiLanguage, culture, StringComparison.OrdinalIgnoreCase))
+            SettingsStore.Save(_rt.SettingsPath, settings with { UiLanguage = culture });
+    }
 
     // ---------- web reading ----------
 

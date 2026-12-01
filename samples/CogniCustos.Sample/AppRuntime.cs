@@ -52,9 +52,13 @@ internal static class AppRuntime
         var saved = runtime.LocalModels.RegisterSaved();
         if (saved is not null) log?.Invoke($"local model registered: {saved.Id}");
 
-        // prompts answer in whatever language the UI is in (the localiser restores the last one);
-        // COGNI_LANG lets the CLI checks exercise the other language without a window
-        var language = Environment.GetEnvironmentVariable("COGNI_LANG") ?? CogniCustos.Ui.Localization.Localizer.Current;
+        // the language is part of the settings: opening the app again keeps the one chosen last time.
+        // COGNI_LANG still wins, so the CLI checks can exercise the other language without a window
+        var savedLanguage = SettingsStore.Load(runtime.SettingsPath).UiLanguage;
+        var language = Environment.GetEnvironmentVariable("COGNI_LANG")
+                       ?? savedLanguage
+                       ?? CogniCustos.Ui.Localization.Localizer.Current;
+        CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
         PromptCatalog.ConfigureLanguage(language);
 
         var vision = new OllamaVisionModel(OllamaUrl, VisionModel);
