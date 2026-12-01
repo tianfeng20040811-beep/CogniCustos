@@ -537,6 +537,34 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    /// <summary>The sizes the picker offers, with the one this machine's memory suggests.</summary>
+    public IReadOnlyList<LocalModelOption> LocalModelOptions()
+    {
+        var recommended = LocalModelCatalog.Recommend(LocalModelCatalog.AvailableRamBytes());
+        var activeFile = SettingsStore.Load(_rt.SettingsPath).LocalModelFile;
+
+        return LocalModelCatalog.All
+            .Select(choice => new LocalModelOption(
+                choice.Id,
+                choice.Name,
+                PromptLanguage.L(
+                    $"{choice.SizeGb:0.0} GB · 需要约 {choice.MinRamGb} GB 内存",
+                    $"{choice.SizeGb:0.0} GB · needs about {choice.MinRamGb} GB RAM"),
+                string.Equals(choice.Id, recommended.Id, StringComparison.OrdinalIgnoreCase),
+                string.Equals(choice.FileName, activeFile, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    public string? RecommendedLocalModelId() =>
+        LocalModelCatalog.Recommend(LocalModelCatalog.AvailableRamBytes()).Id;
+
+    public string? InstallLocalModel(string id, IProgress<double> progress)
+    {
+        var choice = LocalModelCatalog.ById(id) ?? LocalModelCatalog.Default;
+        var (ok, message) = _rt.LocalModels.InstallModelAsync(choice, progress).GetAwaiter().GetResult();
+        return ok ? null : message;
+    }
+
     public string? DeleteBuiltIn(out string message)
     {
         var ok = _rt.LocalModels.DeleteBuiltIn(out message);

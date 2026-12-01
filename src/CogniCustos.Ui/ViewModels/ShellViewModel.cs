@@ -1501,7 +1501,14 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     private void WireModelSection()
     {
         Settings.Model.AdvancedRequested += OpenAdvanced;
-        Settings.Model.CheckRequested += () => _ = CheckLocalModelAsync();
+        // Check opens the picker (the list of sizes plus the hardware recommendation); the download
+        // only starts once a model is chosen
+        Settings.Model.CheckRequested += () =>
+        {
+            Settings.Model.RefreshModelChoices(_source.LocalModelOptions(), _source.RecommendedLocalModelId());
+            Settings.Model.OpenModelPicker();
+        };
+        Settings.Model.ModelInstallRequested += id => _ = InstallChosenModelAsync(id);
         Settings.Model.AddRequested += () =>
             ShowInfoDialog("Settings.Model.AddTitle", "Settings.Model.AddPending");
         Settings.Model.DeleteRequested += AskRemoveLocalModel;
@@ -1856,11 +1863,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     }
 
     /// <summary>
-    /// Check: install the bundled model when it is missing (with progress), then switch to
-    /// it. Downloading is I/O, so it runs off the UI thread; every completion comes back
-    /// through the dispatcher.
+    /// Installs the model the person picked in the list (with progress), then switches to it.
+    /// Downloading is I/O, so it runs off the UI thread; every completion comes back through the
+    /// dispatcher.
     /// </summary>
-    private async Task CheckLocalModelAsync()
+    private async Task InstallChosenModelAsync(string id)
     {
         Settings.Model.BeginInstall();
 
@@ -1870,7 +1877,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         string? failure;
         try
         {
-            failure = await Task.Run(() => _source.InstallBuiltIn(progress));
+            failure = await Task.Run(() => _source.InstallLocalModel(id, progress));
         }
         catch (Exception ex)
         {

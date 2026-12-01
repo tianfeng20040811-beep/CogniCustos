@@ -27,6 +27,9 @@ public sealed record AppSettings
     /// <summary>Which local inference the app should use: the bundled one or the user's Ollama.</summary>
     public string LocalModelSource { get; init; } = "builtin";
 
+    /// <summary>File name of the bundled model last installed (which size the person picked).</summary>
+    public string? LocalModelFile { get; init; }
+
     /// <summary>False after the bundled model has been removed (or before it was ever installed).</summary>
     public bool BuiltInInstalled { get; init; } = true;
 

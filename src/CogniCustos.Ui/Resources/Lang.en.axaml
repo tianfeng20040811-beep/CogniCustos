@@ -387,6 +387,8 @@
   <x:String x:Key="Settings.Model.LocalModelNone">No local model installed</x:String>
   <x:String x:Key="Settings.Model.LocalModelNote">This software includes various features and privacy controls that rely on local models. Uninstalling them frees up hardware resources, which is not recommended. If your hardware is not well suited to the installed model, run Check to get a recommendation for this machine.</x:String>
   <x:String x:Key="Settings.Model.Check">Check</x:String>
+  <x:String x:Key="Settings.Model.PickHeader">Choose a local model (pick first, then download)</x:String>
+  <x:String x:Key="Settings.Model.Recommend">Recommended for this machine: {0}</x:String>
   <x:String x:Key="Settings.Model.CheckTitle">Check</x:String>
   <x:String x:Key="Settings.Model.CheckPending">Hardware detection and model recommendation are not implemented yet.</x:String>
   <x:String x:Key="Settings.Model.Delete">Delete</x:String>

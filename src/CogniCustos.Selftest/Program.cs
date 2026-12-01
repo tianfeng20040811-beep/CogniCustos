@@ -3611,6 +3611,21 @@ internal static class Program
             return Task.FromResult(backups.Length == 1 && loaded.SchemaVersion == SettingsStore.CurrentVersion);
         });
 
+        await Check("local models: the recommendation follows the machine's memory", () =>
+        {
+            var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);
+            var mid = LocalModelCatalog.Recommend(16L * 1024 * 1024 * 1024);
+            var large = LocalModelCatalog.Recommend(64L * 1024 * 1024 * 1024);
+
+            Console.WriteLine($"      4GB->{small.Id} 16GB->{mid.Id} 64GB->{large.Id}");
+            return Task.FromResult(
+                small.Id == "qwen2.5-0.5b"
+                && mid.Id == "qwen2.5-3b"
+                && large.Id == "qwen2.5-7b"
+                && LocalModelCatalog.ByFileName(LocalModelCatalog.Default.FileName)?.Id == LocalModelCatalog.DefaultId
+                && LocalModelCatalog.ById("no-such-model") is null);
+        });
+
         await Check("changes: every target the app registers has a rendering rule", () =>
         {
             var samples = new (string Target, string Payload)[]

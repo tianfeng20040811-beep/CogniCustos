@@ -44,6 +44,22 @@ public sealed class ModelConfigurationViewModel : ObservableObject
             AdvancedRequested?.Invoke();
         });
         CheckCommand = new RelayCommand(() => CheckRequested?.Invoke());
+
+        // choosing a model comes before any download: the picker lists the sizes and a recommendation
+        PickModelCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is not LocalModelOption choice) return;
+            IsModelPickerOpen = false;
+            ModelInstallRequested?.Invoke(choice.Id);
+        });
+
+        UseRecommendedCommand = new RelayCommand(() =>
+        {
+            var id = ModelChoices.FirstOrDefault(choice => choice.Recommended)?.Id ?? RecommendedModelId;
+            if (id.Length == 0) return;
+            IsModelPickerOpen = false;
+            ModelInstallRequested?.Invoke(id);
+        });
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke());
         AddCommand = new RelayCommand(() => AddRequested?.Invoke());
 
@@ -317,6 +333,58 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public RelayCommand ToggleAdvancedCommand { get; }
     public RelayCommand CheckCommand { get; }
+
+    /// <summary>Downloads one chosen model; the parameter is a <see cref="LocalModelOption"/>.</summary>
+    public RelayCommand PickModelCommand { get; }
+
+    /// <summary>Downloads whatever this machine's memory says is the right size.</summary>
+    public RelayCommand UseRecommendedCommand { get; }
+
+    /// <summary>Raised with the chosen model id when the person picks one (or the recommendation).</summary>
+    public event Action<string>? ModelInstallRequested;
+
+    private bool _isModelPickerOpen;
+    private IReadOnlyList<LocalModelOption> _modelChoices = [];
+    private string _recommendedModelId = string.Empty;
+
+    /// <summary>The picker under "Small local model": a list to choose from, not an instant download.</summary>
+    public bool IsModelPickerOpen
+    {
+        get => _isModelPickerOpen;
+        private set => Set(ref _isModelPickerOpen, value);
+    }
+
+    public IReadOnlyList<LocalModelOption> ModelChoices
+    {
+        get => _modelChoices;
+        private set => Set(ref _modelChoices, value);
+    }
+
+    public string RecommendedModelId
+    {
+        get => _recommendedModelId;
+        private set
+        {
+            if (Set(ref _recommendedModelId, value)) OnPropertyChanged(nameof(RecommendLabel));
+        }
+    }
+
+    public string PickerHeader => Localizer.Get("Settings.Model.PickHeader");
+
+    public string RecommendLabel => string.Format(
+        Localizer.Get("Settings.Model.Recommend"),
+        ModelChoices.FirstOrDefault(choice => choice.Recommended)?.Title ?? RecommendedModelId);
+
+    /// <summary>Fills the picker from what the host offers and what its hardware suggests.</summary>
+    public void RefreshModelChoices(IReadOnlyList<LocalModelOption> options, string? recommendedId)
+    {
+        ModelChoices = options;
+        RecommendedModelId = recommendedId ?? options.FirstOrDefault(option => option.Recommended)?.Id ?? string.Empty;
+        OnPropertyChanged(nameof(RecommendLabel));
+    }
+
+    public void OpenModelPicker() => IsModelPickerOpen = true;
+    public void CloseModelPicker() => IsModelPickerOpen = false;
     public RelayCommand DeleteCommand { get; }
     public RelayCommand AddCommand { get; }
 

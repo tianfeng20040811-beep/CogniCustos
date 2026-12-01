@@ -422,6 +422,15 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         return null;
     }
 
+    /// <summary>Demo data: two sizes so the picker has something to show.</summary>
+    public IReadOnlyList<LocalModelOption> LocalModelOptions() =>
+    [
+        new("demo-small", "Demo 0.5B", "0.4 GB", false, false),
+        new("demo-large", "Demo 1.5B", "1.0 GB", true, false)
+    ];
+
+    public string? RecommendedLocalModelId() => "demo-large";
+
     public string? DeleteBuiltIn(out string message)
     {
         message = Localizer.Get("Demo.LocalModelDeleted");

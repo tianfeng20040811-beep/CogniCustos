@@ -12,6 +12,9 @@ public sealed record EmailAccountInfo(string Address, string Host, int Port, int
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
     double Megabytes, bool Enabled);
 
+/// <summary>One entry of the local model picker.</summary>
+public sealed record LocalModelOption(string Id, string Title, string Detail, bool Recommended, bool Installed);
+
 /// <summary>
 /// An assistant answer and the notes that go with it but are not part of it. A request for a
 /// study plan is answered with the drafted <paramref name="Plan"/>: the panel then writes the
@@ -111,6 +114,15 @@ public interface IShellDataSource
 
     /// <summary>Download the bundled model if missing. Null on success, else the reason.</summary>
     string? InstallBuiltIn(IProgress<double> progress);
+
+    /// <summary>The models the local-model picker offers (empty when the host cannot download any).</summary>
+    IReadOnlyList<LocalModelOption> LocalModelOptions() => [];
+
+    /// <summary>The model id the picker should mark as "recommended for this machine".</summary>
+    string? RecommendedLocalModelId() => null;
+
+    /// <summary>Download one chosen model. Null on success, else the reason.</summary>
+    string? InstallLocalModel(string id, IProgress<double> progress) => InstallBuiltIn(progress);
 
     /// <summary>Delete the bundled model's files. Null on success, else the reason.</summary>
     string? DeleteBuiltIn(out string message);
