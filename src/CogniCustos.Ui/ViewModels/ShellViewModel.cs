@@ -1555,7 +1555,9 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Settings.Portal.SignInRequestedAsync = () => _source.PortalSignInAsync();
         Settings.Portal.ScanRequestedAsync = async () =>
         {
-            var summary = await _source.PortalScanAsync();
+            // the scan does HTTP round trips and regex work over every page; keeping it off the UI
+            // thread is what stops "scan now" from freezing the window while it runs
+            var summary = await Task.Run(() => _source.PortalScanAsync());
 
             // the scan stages proposals in the store; every card has to re-read them, the same way
             // "check mail" does, or the pending list keeps showing what was there before the scan

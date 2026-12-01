@@ -27,6 +27,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         _vision = vision;
         SeedOnce();
         LoadNotes();
+        RestorePortalSession();   // a saved sign-in is reused without asking again
     }
 
     public string DataRoot => _rt.Root;
@@ -1016,6 +1017,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         if (!result.Ok) return result.Message;
 
         _rt.Portal.Session.Replace(result.Cookies);
+        // the session is kept between runs (DPAPI, this Windows user only) so signing in is
+        // needed only when the site actually rejects these cookies
+        PortalCookieStore.Save(PortalCookiePath, result.Cookies);
         // signing in is this site's approval: the reader never fetches a host that is not allowed
         _rt.WebSources.Allow(uri.Host);
         return result.Message;
@@ -1023,8 +1027,36 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     public async Task<string> PortalScanAsync()
     {
+        RestorePortalSession();
+
         var outcome = await _rt.Portal.ScanAsync(PortalSeedUrl());
+
+        // "no page was readable" plus a login verdict means the saved session is gone: drop it so
+        // the next attempt shows the sign-in state instead of silently retrying dead cookies
+        var refusedBecauseOfLogin = outcome.PagesRead == 0 && outcome.Notes.Any(note =>
+            note.Contains("登录", StringComparison.Ordinal)
+            || note.Contains("sign in", StringComparison.OrdinalIgnoreCase)
+            || note.Contains("log in", StringComparison.OrdinalIgnoreCase));
+
+        if (refusedBecauseOfLogin && !_rt.Portal.Session.IsEmpty)
+        {
+            PortalCookieStore.Clear(PortalCookiePath);
+            _rt.Portal.Session.Clear();
+        }
+
         return outcome.Summary;
+    }
+
+    /// <summary>Where the saved session lives: next to the database, sealed with DPAPI.</summary>
+    private string PortalCookiePath => PortalCookieStore.PathFor(_rt.Root);
+
+    /// <summary>Puts the saved session back into memory, if there is one and the jar is empty.</summary>
+    private void RestorePortalSession()
+    {
+        if (!_rt.Portal.Session.IsEmpty) return;
+
+        var saved = PortalCookieStore.Load(PortalCookiePath);
+        if (saved.Count > 0) _rt.Portal.Session.Replace(saved);
     }
 
     /// <summary>Read one page now and report the verdict in one line.</summary>
