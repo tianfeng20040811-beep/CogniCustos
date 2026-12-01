@@ -441,6 +441,7 @@
   <x:String x:Key="Settings.Portal.Scan">立即扫描</x:String>
   <x:String x:Key="Settings.Portal.Working">处理中…</x:String>
   <x:String x:Key="Settings.Portal.SeedSaved">种子地址已保存</x:String>
+  <x:String x:Key="Confirm.Working">正在处理…（下载课件可能需要几秒）</x:String>
   <x:String x:Key="Section.Portal">门户</x:String>
   <x:String x:Key="Settings.Web.Add">添加网页</x:String>
   <x:String x:Key="Settings.Web.Remove">删除</x:String>

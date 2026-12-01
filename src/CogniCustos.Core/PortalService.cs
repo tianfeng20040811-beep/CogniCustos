@@ -249,6 +249,21 @@ public sealed class PortalService
     /// <summary>Download one course document and import it into the knowledge base (citable).</summary>
     private ToolResult ApplyDownload(string payload)
     {
+        // the applier runs on the UI thread (a confirm click): the download and the PDF parse must
+        // not run there, or the whole window freezes until the file is in
+        try
+        {
+            return Task.Run(() => ApplyDownloadAsync(payload)).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Fail(PromptLanguage.L(
+                "下载课件时出错：" + ex.Message, "The material could not be downloaded: " + ex.Message));
+        }
+    }
+
+    private async Task<ToolResult> ApplyDownloadAsync(string payload)
+    {
         if (_knowledge is null || _filesDir is null)
             return ToolResult.Fail(PromptLanguage.L("知识库没有接上，无法下载课件。", "The knowledge base is not attached; the file cannot be imported."));
 
@@ -256,7 +271,8 @@ public sealed class PortalService
         var url = doc.RootElement.GetProperty("url").GetString() ?? string.Empty;
         var title = doc.RootElement.GetProperty("title").GetString() ?? url;
 
-        var (path, problem) = Download(url);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var (path, problem) = await DownloadAsync(url, timeout.Token).ConfigureAwait(false);
         if (path is null)
             return ToolResult.Fail(PromptLanguage.L("下载失败：" + problem, "Download failed: " + problem));
 
@@ -333,10 +349,10 @@ public sealed class PortalService
     }
 
     /// <summary>Fetch one file (following Moodle's wrapper page when needed) and put it on disk.</summary>
-    private (string? Path, string? Problem) Download(string url)
+    private async Task<(string? Path, string? Problem)> DownloadAsync(string url, CancellationToken ct)
     {
         var reader = new PortalReader(new PortalFetcher(), _allowedDomains, _session);
-        var response = reader.ReadAsync(url, DownloadCap).GetAwaiter().GetResult();
+        var response = await reader.ReadAsync(url, DownloadCap, ct).ConfigureAwait(false);
         if (!response.Ok) return (null, response.Detail);
 
         if (response.IsHtml)
@@ -347,8 +363,14 @@ public sealed class PortalService
                                      || PortalLinks.LooksLikeDocument(l.Url.ToString(), l.Text, out _));
             if (link is null) return (null, PromptLanguage.L("这是网页而不是文件。", "This is a page, not a file."));
 
-            response = reader.ReadAsync(link.Url.ToString(), DownloadCap).GetAwaiter().GetResult();
+            response = await reader.ReadAsync(link.Url.ToString(), DownloadCap, ct).ConfigureAwait(false);
             if (!response.Ok) return (null, response.Detail);
+
+            // a second page means the session was not accepted: say so instead of storing HTML as a PDF
+            if (response.IsHtml)
+                return (null, PromptLanguage.L(
+                    "下载到的仍然是网页，不是文件（门户登录可能已过期，重新登录后再试）。",
+                    "What came back is still a page, not a file (the portal session may have expired; sign in and retry)."));
         }
 
         if (response.Bytes.Length == 0) return (null, PromptLanguage.L("文件是空的。", "The file is empty."));

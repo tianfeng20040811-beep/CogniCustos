@@ -1806,6 +1806,7 @@ internal static class Program
 
             vm.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(vm);
             Check(!vm.Dialog.IsOpen, "the dialog stayed open after deleting");
             Check(vm.Settings.Model.LocalStatus.Length > 0, "the row lost its status after deleting");
             Check(vm.Toast.Length > 0, "deleting did not report anything");
@@ -2217,6 +2218,7 @@ internal static class Program
             shell.Dialog.ComposerText = "turn this into a plan";
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
 
             Check(source.Confirmed.Count == 0, "a note flow was reported as an incoming confirmation");
             Check(source.Edited.Count == 0 && shell.Cards[2].Items[0].Title == "A note", "asking the AI must leave the note as it is");
@@ -2250,6 +2252,7 @@ internal static class Program
             Pump();
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
 
             Check(!shell.Dialog.IsOpen, "the dialog stayed open after a refused write");
             Check(shell.Cards[0].Items.Count == planBefore, "a refused write still created a plan row");
@@ -2272,6 +2275,7 @@ internal static class Program
             Pump();
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
             Check(source.Confirmed.Count == 1, "confirm did not reach the data source");
             Check(source.Confirmed[0].Ref == "p1", "the wrong item was confirmed");
 
@@ -2284,6 +2288,7 @@ internal static class Program
             shell.Dialog.EditorText = "edited";
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
             Check(source.Edited.Count == 1 && source.Edited[0].Text == "edited",
                 "editing did not reach the data source");
         });
@@ -2311,6 +2316,7 @@ internal static class Program
             var confirm = vm.Dialog.Buttons.First(button => button.Primary);
             confirm.Command.Execute(null);
             Pump();
+            PumpConfirmation(vm);
 
             Check(!vm.Dialog.IsOpen, "the dialog stayed open after confirming");
             Check(!pending.Items.Contains(item), "the confirmed item stayed in the pending card");
@@ -2385,6 +2391,7 @@ internal static class Program
                 Check(shell.Dialog.Kind == DialogKind.IncomingDecision && shell.Cards[1].Items[0].Title == "Moved test",
                     "the decision is not shown again with the corrected values");
                 Press(shell, "Dialog.Confirm");
+                PumpConfirmation(shell);
                 Check(source.Confirmed.Count == 1 && !shell.Dialog.IsOpen, "confirm after the edit did not go through");
             }
             finally
@@ -2504,6 +2511,7 @@ internal static class Program
             vm.Dialog.EditorText = "rewritten note";
             vm.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(vm);
             Check(!vm.Dialog.IsOpen, "the editor stayed open after saving");
             Check(item.Title == "rewritten note", "the note text was not updated");
         });
@@ -4782,6 +4790,17 @@ internal static class Program
             : block.Text ?? "";
 
     private static void Pump() => Dispatcher.UIThread.RunJobs();
+
+    /// <summary>Waits for a confirmation that is running in the background (a portal download).</summary>
+    private static void PumpConfirmation(ShellViewModel vm)
+    {
+        for (var i = 0; i < 600; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (vm.ConfirmationInFlight is not { IsCompleted: false }) { Dispatcher.UIThread.RunJobs(); return; }
+            Thread.Sleep(5);
+        }
+    }
 
     // ---------- study plan helpers ----------
 

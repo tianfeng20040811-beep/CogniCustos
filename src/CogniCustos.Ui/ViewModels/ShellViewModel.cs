@@ -24,6 +24,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     private bool _futureOpen;
     private bool _settingsOpen;
     private bool _helpOpen;
+    private bool _confirming;
+
+    /// <summary>
+    /// The confirmation that is running right now. A portal material card downloads a file, so the
+    /// work is not instant; the UI shows "working" and tests wait on this.
+    /// </summary>
+    public Task? ConfirmationInFlight { get; private set; }
     private string _inputText = string.Empty;
     private string _toast = string.Empty;
     private bool _languageMenuOpen;
@@ -1901,19 +1908,37 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             return;
         }
 
-        // The write can be refused by the backing store (a change set that does
-        // not apply). In that case nothing is added and the item stays in place.
-        if (_source.IncomingConfirmed(confirmed) is { } failure)
-        {
-            SetToast(failure);
-            FinishDialog();
-            return;
-        }
+        // a portal material card downloads a file inside the apply: keep that off the UI thread,
+        // and say so, or the window looks frozen until the download is done
+        if (_confirming) return;
+        _confirming = true;
+        SetToast(Localizer.Get("Confirm.Working"));
+        ConfirmationInFlight = ConfirmIncomingAsync(confirmed);
+    }
 
-        var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
-        Cards[0].Items.Add(new CardItem(name, confirmed.When));
-        Today.Add(name, urgent: false);
-        FinishDialog(removeSource: true);
+    private async Task ConfirmIncomingAsync(CardItem confirmed)
+    {
+        try
+        {
+            // The write can be refused by the backing store (a change set that does not apply).
+            // In that case nothing is added and the item stays in place.
+            var failure = await Task.Run(() => _source.IncomingConfirmed(confirmed));
+            if (failure is { } reason)
+            {
+                SetToast(reason);
+                FinishDialog();
+                return;
+            }
+
+            var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
+            Cards[0].Items.Add(new CardItem(name, confirmed.When));
+            Today.Add(name, urgent: false);
+            FinishDialog(removeSource: true);
+        }
+        finally
+        {
+            _confirming = false;
+        }
     }
 
     // ---------- correcting a pending item ----------

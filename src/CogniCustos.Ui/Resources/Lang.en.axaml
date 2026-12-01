@@ -441,6 +441,7 @@
   <x:String x:Key="Settings.Portal.Scan">Scan now</x:String>
   <x:String x:Key="Settings.Portal.Working">Working…</x:String>
   <x:String x:Key="Settings.Portal.SeedSaved">Seed address saved</x:String>
+  <x:String x:Key="Confirm.Working">Working… (a material download can take a few seconds)</x:String>
   <x:String x:Key="Section.Portal">Portal</x:String>
   <x:String x:Key="Settings.Web.Add">Add page</x:String>
   <x:String x:Key="Settings.Web.Remove">Remove</x:String>
