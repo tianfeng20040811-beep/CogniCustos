@@ -17,6 +17,8 @@
     <RootNamespace>CogniCustos.Sample</RootNamespace>
     <AssemblyName>CogniCustos.Sample</AssemblyName>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- the app icon, shared with the UI project (window icon + exe icon) -->
+    <ApplicationIcon>..\..\src\CogniCustos.Ui\Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,6 +7,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>CogniCustos.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\CogniCustos.Ui\Assets\app.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
