@@ -1556,7 +1556,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Settings.Portal.ScanRequestedAsync = async () =>
         {
             var summary = await _source.PortalScanAsync();
-            RefreshPendingPreview();   // the scan may have staged cards
+
+            // the scan stages proposals in the store; every card has to re-read them, the same way
+            // "check mail" does, or the pending list keeps showing what was there before the scan
+            ReloadBoards();
+            RefreshPendingPreview();
             return summary;
         };
     }

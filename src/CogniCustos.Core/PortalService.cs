@@ -21,17 +21,23 @@ public sealed record PortalScanOutcome(
     {
         get
         {
-            var sb = new StringBuilder(PromptLanguage.L(
-                $"读了 {PagesRead} 个页面，抽出 {EventsFound} 个带日期的事件。",
-                $"Read {PagesRead} page(s) and {EventsFound} dated event(s). "));
+            var sb = new StringBuilder();
 
-            if (PagesRead > 0 && EventsFound == 0)
-                sb.Append(PromptLanguage.L("没有识别到带日期的事件：页面结构可能变了。", "No dated event was recognised: the page shape may have changed. "));
+            if (PagesRead > 0)
+            {
+                sb.Append(PromptLanguage.L(
+                    $"读了 {PagesRead} 个页面，抽出 {EventsFound} 个带日期的事件。",
+                    $"Read {PagesRead} page(s) and {EventsFound} dated event(s). "));
 
-            sb.Append(PromptLanguage.L(
-                $"生成 {Plan.Cards.Count} 张事件卡、{FileCards} 张课件卡、{GoneCards} 张「门户上消失」卡。",
-                $"{Plan.Cards.Count} event card(s), {FileCards} material card(s), {GoneCards} \"gone\" card(s). "));
-            sb.Append(Plan.Summary);
+                if (EventsFound == 0)
+                    sb.Append(PromptLanguage.L("没有识别到带日期的事件：页面结构可能变了。", "No dated event was recognised: the page shape may have changed. "));
+
+                sb.Append(PromptLanguage.L(
+                    $"生成 {Plan.Cards.Count} 张事件卡、{FileCards} 张课件卡、{GoneCards} 张「门户上消失」卡。",
+                    $"{Plan.Cards.Count} event card(s), {FileCards} material card(s), {GoneCards} \"gone\" card(s). "));
+                sb.Append(Plan.Summary);
+            }
+
             foreach (var note in Notes) sb.Append(' ').Append(note);
             return sb.ToString().Trim();
         }
@@ -95,7 +101,7 @@ public sealed class PortalService
     public async Task<PortalScanOutcome> ScanAsync(string seedUrl, CancellationToken ct = default)
     {
         PortalScanOutcome Refused(string why) => new(seedUrl ?? string.Empty, 0, 0,
-            new PortalPlanResult([], [why], 0, 0), 0, 0, [why]);
+            new PortalPlanResult([], [], 0, 0), 0, 0, [why]);
 
         if (!Uri.TryCreate(seedUrl, UriKind.Absolute, out var seed) ||
             (seed.Scheme != Uri.UriSchemeHttp && seed.Scheme != Uri.UriSchemeHttps))
