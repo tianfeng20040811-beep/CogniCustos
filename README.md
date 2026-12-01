@@ -113,7 +113,7 @@ flowchart TB
 - [x] **Phase 2 · MCP 工具层** — 数据库、知识库、文件、沙箱、邮箱以工具形式接入，写入统一走审批门（协议层仍在补）
 - [ ] **Phase 3 · 多模态** — 语音输入已接入；图像识别与扒谱待做
 - [x] **Phase 4 · 主动能力** — 邮件读取与学校门户读取（登录一次 → 待确认卡）已落地；更多来源待接
-- [ ] **Phase 5 · 移动端** — 编译 Android 原生库，适配移动端性能与交互
+- [ ] **Phase 5 · 移动端** — 编译 Android 原生库，适配移动端性能与交互 · **长期待办，未排期**，评估见 [docs/ANDROID-PORT.md](docs/ANDROID-PORT.md)
 
 <details>
 <summary><b>🔭 更远的探索</b></summary>
