@@ -26,6 +26,10 @@ public static class ChangeRenderer
                 PlannerTools.TargetScheduleAdd => ScheduleAdd(change),
                 BuiltinTools.TargetTasksComplete => TasksComplete(change),
                 BuiltinTools.TargetKbIndex => KbIndex(change),
+                BuiltinTools.TargetTasksUpdate => TasksUpdate(change),
+                PlannerTools.TargetScheduleUpdate => ScheduleUpdate(change),
+                PortalProposals.TargetFile => PortalFile(change),
+                PortalProposals.TargetArchive => PortalArchive(change),
                 _ => new ChangeNarrative(change.Target, change.Target,
                     PromptLanguage.L($"未知变更类型 {change.Target}", $"Unknown change type {change.Target}"),
                     PromptLanguage.L("目标没有对应的渲染规则", "No rendering rule for this target")),
@@ -103,6 +107,63 @@ public static class ChangeRenderer
         return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
             PromptLanguage.L($"收录到知识库「{name}」（{text.Length} 字，AI 写的）：{start}",
                 $"Add \"{name}\" to the knowledge base ({text.Length} characters, written by the AI): {start}"), null);
+    }
+
+    /// <summary>A portal event that changed its date: the new row replaces the old one, which is archived.</summary>
+    private static ChangeNarrative TasksUpdate(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var id = doc.RootElement.GetProperty("id").GetInt32();
+        var title = Required(doc, "title");
+        var due = Optional(doc, "due");
+        var line = PromptLanguage.L(
+            $"把任务 #{id} 更新为「{title}」" + (due is null ? "" : $"，截止 {WithWeekday(due, due)}") + "（旧记录归档，不删除）",
+            $"Update task #{id} to \"{title}\"" + (due is null ? "" : $", due {WithWeekday(due, due)}") + " (the old row is archived, not deleted)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("更新任务", "Update task"), line, null);
+    }
+
+    /// <summary>A portal event whose time moved: same archive rule as a task.</summary>
+    private static ChangeNarrative ScheduleUpdate(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var id = doc.RootElement.GetProperty("id").GetInt32();
+        var date = Required(doc, "date");
+        var start = Required(doc, "start");
+        var end = Required(doc, "end");
+        var title = Required(doc, "title");
+        var place = Optional(doc, "place");
+        var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
+        var line = PromptLanguage.L(
+            $"把日程 #{id} 更新为 {day} {start}–{end}「{title}」"
+            + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}") + "（旧记录归档，不删除）",
+            $"Update block #{id} to {day} {start}–{end} \"{title}\""
+            + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}") + " (the old row is archived, not deleted)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("更新日程", "Update calendar entry"), line, null);
+    }
+
+    /// <summary>A course document: confirming downloads it and stores it in the knowledge base.</summary>
+    private static ChangeNarrative PortalFile(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var url = Required(doc, "url");
+        var title = Optional(doc, "title") ?? url;
+        var course = Optional(doc, "course");
+        var shown = string.IsNullOrWhiteSpace(course) ? title : $"{course} · {title}";
+        var line = PromptLanguage.L(
+            $"从门户下载「{shown}」并收进知识库（之后回答可以引用它）",
+            $"Download \"{shown}\" from the portal into the knowledge base (answers can cite it afterwards)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("下载课件", "Download material"), line, null);
+    }
+
+    /// <summary>Something the portal no longer lists: archive the row it became.</summary>
+    private static ChangeNarrative PortalArchive(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var title = Required(doc, "title");
+        var line = PromptLanguage.L(
+            $"门户上已经找不到「{title}」：把对应记录归档（不删除；它再出现会重新提议）",
+            $"\"{title}\" is no longer on the portal: archive the matching row (not deleted; proposed again if it returns)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("门户上消失", "Gone from the portal"), line, null);
     }
 
     /// <summary>An AI summary is named as one, so it can never pass for the student's own file.</summary>

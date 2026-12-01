@@ -3508,6 +3508,39 @@ internal static class Program
             return page.Verdict == WebVerdict.NeedsLogin && page.Length == 0;
         });
 
+        await Check("changes: every target the app registers has a rendering rule", () =>
+        {
+            var samples = new (string Target, string Payload)[]
+            {
+                (BuiltinTools.TargetTasksAdd, """{"title":"T","due":"2026-12-04","level":"short"}"""),
+                (PlannerTools.TargetPlanAdd, """{"title":"P","level":"mid","due":"2026-12-04"}"""),
+                (PlannerTools.TargetScheduleAdd, """{"date":"2026-12-04","start":"15:00","end":"17:00","title":"S"}"""),
+                (BuiltinTools.TargetTasksComplete, """{"id":1}"""),
+                (BuiltinTools.TargetKbIndex, """{"source":"s","text":"t"}"""),
+                (BuiltinTools.TargetTasksUpdate, """{"id":1,"title":"T","due":"2026-12-05","level":"short"}"""),
+                (PlannerTools.TargetScheduleUpdate, """{"id":1,"date":"2026-12-04","start":"16:00","end":"18:00","title":"S"}"""),
+                (PortalProposals.TargetFile, """{"url":"https://elearning.usm.my/x/y.pdf","title":"Course Planner","course":"CMT221W"}"""),
+                (PortalProposals.TargetArchive, """{"title":"CMT221W · Lab 5"}""")
+            };
+
+            var unrendered = new List<string>();
+            foreach (var (target, payload) in samples)
+            {
+                var narrative = ChangeRenderer.Describe(new Change(target, payload));
+                var line = narrative.Line ?? string.Empty;
+                var unknown = line.Contains("没有对应的渲染规则", StringComparison.Ordinal)
+                              || line.Contains("No rendering rule", StringComparison.Ordinal)
+                              || line.StartsWith("未知变更类型", StringComparison.Ordinal)
+                              || line.StartsWith("Unknown change type", StringComparison.Ordinal);
+                if (unknown || !string.IsNullOrEmpty(narrative.Problem))
+                    unrendered.Add($"{target} line='{line}' problem='{narrative.Problem}'");
+            }
+
+            Console.WriteLine($"      targets={samples.Length} unrendered={unrendered.Count}" +
+                              (unrendered.Count == 0 ? string.Empty : " " + string.Join(",", unrendered)));
+            return Task.FromResult(unrendered.Count == 0);
+        });
+
         await Check("portal: an event the portal dropped becomes an archive card, and confirming archives the row", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "portal-gone-" + Guid.NewGuid().ToString("N")[..6]);
