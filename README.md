@@ -1,5 +1,5 @@
 > 开发、构建、自检与打包说明见 **[docs/README-CORE.md](docs/README-CORE.md)**（可运行骨架 + UI 沙箱 + 小样）。
-> 最新可运行版本：**[ver1.0.4_261201](../../releases/tag/ver1.0.4_261201)** — Windows x64，免安装，解压即可运行。
+> 最新可运行版本：**[ver1.0.5_261201](../../releases/tag/ver1.0.5_261201)** — Windows x64，免安装，解压即可运行。
 
 <div align="center">
 
@@ -182,7 +182,7 @@ flowchart TB
 
 ### 下载运行（推荐）
 
-1. 到 [Releases](../../releases/tag/ver1.0.4_261201) 下载 **CogniCustos-ver1.0.4_261201-win-x64.zip**；
+1. 到 [Releases](../../releases/tag/ver1.0.5_261201) 下载 **CogniCustos-ver1.0.5_261201-win-x64.zip**；
 2. 解压到任意目录（免安装，不需要另外装 .NET 运行时）；
 3. 双击 `CogniCustos.Sample.exe`。
 
@@ -205,15 +205,16 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 自包含发布、单文件、体积开销等细节见 [docs/README-CORE.md](docs/README-CORE.md)。
 
-### 这个版本里有什么（ver1.0.4_261201）
+### 这个版本里有什么（ver1.0.5_261201）
 
-> 相对 ver1.0.3：修复「下载课件」卡确认时报「没有对应的渲染规则」——门户新增的四类变更（更新任务/更新日程/下载课件/门户上消失）现在都有确认说明。
+> 相对 ver1.0.4：数据目录固定到 `%LOCALAPPDATA%\CogniCustos`，**升级不再丢配置与数据**；配置文件带版本号，以后加字段旧配置仍然可用（见 [docs/UPGRADE-PATH.md](docs/UPGRADE-PATH.md)）。
 
 - 后端自检 **242 条**、界面测试 **202 条**全过；`Sample --check`（确认 → 落库全链路）通过
 - 任务 / 日历 / 待确认（可校对再确认）/ 知识库（按页导入、回答带来源）/ 点读（PDF 框选提问）
 - 学校门户读取：登录一次 → 待确认卡 → 确认落库，更新归档不删除（[docs/PORTAL-WEB.md](docs/PORTAL-WEB.md)）
 - AI 笔记（请求记录、待核实标记、给助手的指导）与学习计划（step 1：后端排块 + 周视图）
 - 中英双语、浅深色主题、四区模型（原始区 / 沙箱 / 主库 / 知识库）
+- 数据只在 `%LOCALAPPDATA%\CogniCustos`：把新版本解压到别的目录，设置与数据库照样在
 
 **参与与交流**
 
@@ -243,6 +244,6 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 <sub><b>CogniCustos</b> · Cognition × Custos · 认知的守护者</sub><br/>
 <sub>对齐 <b>SDG 4 优质教育</b> · MySTIE（AI · 数字技术 · 教育）· Madani（创新 · 可持续 · 信任 · 关怀）</sub><br/>
-<sub>项目处于早期阶段 · <b>ver1.0.4_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
+<sub>项目处于早期阶段 · <b>ver1.0.5_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
 
 </div>

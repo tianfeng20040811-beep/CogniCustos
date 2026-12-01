@@ -3508,6 +3508,85 @@ internal static class Program
             return page.Verdict == WebVerdict.NeedsLogin && page.Length == 0;
         });
 
+        await Check("data home: a data folder next to the program is copied once, into the fixed home", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datahome-" + Guid.NewGuid().ToString("N")[..6]);
+            var legacy = Path.Combine(baseDir, "legacy");
+            var target = Path.Combine(baseDir, "home");
+            Directory.CreateDirectory(Path.Combine(legacy, "state"));
+            File.WriteAllText(Path.Combine(legacy, "state", "settings.json"),
+                """{"PortalSeedUrl":"https://elearning.usm.my/sidang2627/my/"}""");
+            File.WriteAllText(Path.Combine(legacy, "state", "cognicustos.db"), "db-bytes");
+
+            var first = DataHome.Prepare(target, legacy);
+            var second = DataHome.Prepare(target, legacy);
+
+            var copiedSettings = File.Exists(Path.Combine(target, "state", "settings.json"));
+            var copiedDb = File.Exists(Path.Combine(target, "state", "cognicustos.db"));
+            var marker = File.Exists(Path.Combine(target, DataHome.MarkerFileName));
+
+            try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      migrated={first.Migrated} again={second.Migrated} " +
+                              $"settings={copiedSettings} db={copiedDb} marker={marker}");
+            return Task.FromResult(first.Migrated && !second.Migrated && copiedSettings && copiedDb && marker);
+        });
+
+        await Check("settings: an old file keeps its values and gains a version", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path,
+                """{"PortalSeedUrl":"https://elearning.usm.my/sidang2627/my/","WebAllowedDomains":["elearning.usm.my"]}""");
+
+            var loaded = SettingsStore.Load(path);
+            SettingsStore.Save(path, loaded);
+            var text = File.ReadAllText(path);
+
+            try { Directory.Delete(dir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      version={loaded.SchemaVersion} seed='{loaded.PortalSeedUrl}' " +
+                              $"domains={loaded.WebAllowedDomains?.Count} written={text.Contains("\"SchemaVersion\"")}");
+            return Task.FromResult(loaded.SchemaVersion == SettingsStore.CurrentVersion
+                                   && loaded.PortalSeedUrl == "https://elearning.usm.my/sidang2627/my/"
+                                   && loaded.WebAllowedDomains is { Count: 1 }
+                                   && text.Contains("\"SchemaVersion\"", StringComparison.Ordinal));
+        });
+
+        await Check("settings: a key this build does not know survives a round trip", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-unknown-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, """{"PortalSeedUrl":"x","futureSetting":42}""");
+
+            var loaded = SettingsStore.Load(path);
+            SettingsStore.Save(path, loaded);
+            var text = File.ReadAllText(path);
+
+            try { Directory.Delete(dir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      kept={text.Contains("futureSetting")}");
+            return Task.FromResult(text.Contains("futureSetting", StringComparison.Ordinal));
+        });
+
+        await Check("settings: an unreadable file is kept beside the new one, not thrown away", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-broken-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, "{ this is not json");
+
+            var loaded = SettingsStore.Load(path);
+            var backups = Directory.GetFiles(dir, "settings.broken-*.json");
+
+            try { Directory.Delete(dir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      backups={backups.Length} defaults={loaded.SchemaVersion == SettingsStore.CurrentVersion}");
+            return Task.FromResult(backups.Length == 1 && loaded.SchemaVersion == SettingsStore.CurrentVersion);
+        });
+
         await Check("changes: every target the app registers has a rendering rule", () =>
         {
             var samples = new (string Target, string Payload)[]

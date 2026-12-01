@@ -18,10 +18,20 @@ internal static class AppRuntime
 
     public static string Home(string? overrideRoot = null)
     {
-        var root = overrideRoot ?? Environment.GetEnvironmentVariable("COGNICUSTOS_HOME");
-        root ??= Path.Combine(AppContext.BaseDirectory, "data");
-        Directory.CreateDirectory(root);
-        return root;
+        // an explicit folder (argument or COGNICUSTOS_HOME) is never migrated into: it is the home
+        var explicitHome = !string.IsNullOrWhiteSpace(overrideRoot)
+                           || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataHome.RootVariable));
+
+        var root = DataHome.Resolve(overrideRoot);
+
+        // the pre-1.0.5 layout kept the data next to the exe; copy it over on first start
+        var legacy = explicitHome ? null : Path.Combine(AppContext.BaseDirectory, "data");
+        var prepared = DataHome.Prepare(root, legacy, message => Console.WriteLine("[data] " + message));
+
+        if (prepared.Warning is not null) Console.Error.WriteLine(prepared.Warning);
+        if (prepared.Migrated) Console.WriteLine($"[data] moved from {prepared.MovedFrom} to {prepared.Root}");
+
+        return prepared.Root;
     }
 
     /// <summary>Runtime + the vision adapter the reader uses for boxes without a text layer.</summary>
