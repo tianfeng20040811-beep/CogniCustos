@@ -3532,6 +3532,30 @@ internal static class Program
             return Task.FromResult(first.Migrated && !second.Migrated && copiedSettings && copiedDb && marker);
         });
 
+        await Check("data home: an earlier version's folder beside the program is found and copied", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datahome-sibling-" + Guid.NewGuid().ToString("N")[..6]);
+            var oldProgram = Path.Combine(baseDir, "CogniCustos-ver1.0.4-win-x64");
+            var newProgram = Path.Combine(baseDir, "CogniCustos-ver1.0.6-win-x64");
+            Directory.CreateDirectory(Path.Combine(oldProgram, "data", "state"));
+            Directory.CreateDirectory(newProgram);
+            File.WriteAllText(Path.Combine(oldProgram, "data", "state", "settings.json"),
+                """{"PortalSeedUrl":"from-the-old-version"}""");
+
+            var found = DataHome.FindLegacyData(newProgram);
+            var target = Path.Combine(baseDir, "home");
+            var prepared = DataHome.Prepare(target, found);
+
+            var copiedFile = Path.Combine(target, "state", "settings.json");
+            var copied = File.Exists(copiedFile)
+                         && File.ReadAllText(copiedFile).Contains("from-the-old-version", StringComparison.Ordinal);
+
+            try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      found='{found}' migrated={prepared.Migrated} copied={copied}");
+            return Task.FromResult(found is not null && prepared.Migrated && copied);
+        });
+
         await Check("settings: an old file keeps its values and gains a version", () =>
         {
             var dir = Path.Combine(AppContext.BaseDirectory, "settings-" + Guid.NewGuid().ToString("N")[..6]);

@@ -46,7 +46,7 @@ public sealed class MainWindow : Window
         // fixed per-user data folder; an old folder next to the exe is copied over on first start
         var explicitHome = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataHome.RootVariable));
         var home = DataHome.Resolve();
-        home = DataHome.Prepare(home, explicitHome ? null : Path.Combine(AppContext.BaseDirectory, "data"))
+        home = DataHome.Prepare(home, explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory))
             .Root;
         Directory.CreateDirectory(home);
         _statePath = Path.Combine(home, "state");

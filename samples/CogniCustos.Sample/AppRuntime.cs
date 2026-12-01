@@ -24,8 +24,9 @@ internal static class AppRuntime
 
         var root = DataHome.Resolve(overrideRoot);
 
-        // the pre-1.0.5 layout kept the data next to the exe; copy it over on first start
-        var legacy = explicitHome ? null : Path.Combine(AppContext.BaseDirectory, "data");
+        // the pre-1.0.5 layout kept the data next to the exe; copy it over on first start, and also
+        // look in a sibling folder of an earlier version (a new release is unzipped elsewhere)
+        var legacy = explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory);
         var prepared = DataHome.Prepare(root, legacy, message => Console.WriteLine("[data] " + message));
 
         if (prepared.Warning is not null) Console.Error.WriteLine(prepared.Warning);

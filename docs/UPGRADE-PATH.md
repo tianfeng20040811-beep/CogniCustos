@@ -40,7 +40,9 @@ data/sandbox  data/raw        沙箱与原始区
 条件（全部满足才迁）：
 
 1. 新位置**还没有数据**（没有 `state/`、没有 `settings.json`、没有数据库）；
-2. 程序目录旁边**存在旧 `data`** 且里面有数据（`state/settings.json` 或 `state/cognicustos.db`）；
+2. 能找到旧数据：程序旁边有 `data`，**或相邻目录里有旧版本**（例如 `…\CogniCustos-ver1.0.4_261201-win-x64\data`，
+   目录名必须含 `CogniCustos`），且里面有数据（`state/settings.json` 或 `state/cognicustos.db`）；
+   多个候选时取**最近修改**的那个；
 3. 显式指定了 home（`--root` / `COGNICUSTOS_HOME`）时**不迁移**——那是用户自己的选择。
 
 行为：

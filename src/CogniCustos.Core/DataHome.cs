@@ -69,6 +69,45 @@ public static class DataHome
         }
     }
 
+    /// <summary>
+    /// Finds a data folder left by an earlier run: next to the program, or beside it in a sibling
+    /// folder of an earlier version (<c>…\CogniCustos-ver1.0.4-win-x64\data</c>). The newest one
+    /// wins, so unzipping a new release into a new folder still finds the old data.
+    /// </summary>
+    public static string? FindLegacyData(string programFolder)
+    {
+        programFolder = Path.GetFullPath(programFolder);
+        var candidates = new List<string>();
+
+        var beside = Path.Combine(programFolder, "data");
+        if (LooksLikeData(beside)) candidates.Add(beside);
+
+        var parent = Directory.GetParent(Path.TrimEndingDirectorySeparator(programFolder))?.FullName;
+        if (parent is not null)
+        {
+            try
+            {
+                foreach (var sibling in Directory.EnumerateDirectories(parent))
+                {
+                    if (!Path.GetFileName(sibling).Contains(FolderName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var data = Path.Combine(sibling, "data");
+                    if (LooksLikeData(data)) candidates.Add(data);
+                }
+            }
+            catch (Exception)
+            {
+                // an unreadable neighbour must not stop the app from starting
+            }
+        }
+
+        return candidates
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(folder => Directory.GetLastWriteTimeUtc(folder))
+            .FirstOrDefault();
+    }
+
     /// <summary>A folder that holds an app's data: settings or the database in <c>state/</c>.</summary>
     public static bool LooksLikeData(string folder)
     {
