@@ -108,6 +108,43 @@ public static class DataHome
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// Where the data goes: the folder the person configured, or <c>&lt;config&gt;\data</c>.
+    /// The settings and the login session always stay in the config folder; only the big things
+    /// (database, knowledge base, models, downloaded material) follow this.
+    /// </summary>
+    public static string ResolveDataRoot(string configRoot, string? configured) =>
+        string.IsNullOrWhiteSpace(configured)
+            ? Path.GetFullPath(configRoot)
+            : Path.GetFullPath(configured);
+
+    /// <summary>
+    /// Copies the data to another folder (a different drive, typically). The old folder is left
+    /// untouched, so switching back is only a setting change.
+    /// </summary>
+    public static DataHomeResult MoveData(string from, string to, Action<string>? log = null)
+    {
+        from = Path.GetFullPath(from);
+        to = Path.GetFullPath(to);
+
+        if (SameFolder(from, to) || !Directory.Exists(from)) return new DataHomeResult(to, false, null, null);
+
+        Directory.CreateDirectory(to);
+        try
+        {
+            CopyFolder(from, to);
+            log?.Invoke($"data copied from {from} to {to}");
+            return new DataHomeResult(to, true, from, null);
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke("data copy failed: " + ex.Message);
+            return new DataHomeResult(to, false, null, PromptLanguage.L(
+                $"数据没能复制过去（{ex.Message}）；原目录仍在 {from}。",
+                $"The data could not be copied ({ex.Message}); it is still at {from}."));
+        }
+    }
+
     /// <summary>A folder that holds an app's data: settings or the database in <c>state/</c>.</summary>
     public static bool LooksLikeData(string folder)
     {

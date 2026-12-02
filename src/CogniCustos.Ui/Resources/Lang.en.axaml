@@ -2,6 +2,14 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <x:String x:Key="Section.Appearance">Appearance</x:String>
+  <x:String x:Key="Settings.Storage.Header">Data folder and updates</x:String>
+  <x:String x:Key="Settings.Storage.Note">The database, knowledge base, local models and downloaded material live in the data folder; the settings and the saved login stay in your user folder. Moving the data to another drive frees space on the system one.</x:String>
+  <x:String x:Key="Settings.Storage.Apply">Apply and copy</x:String>
+  <x:String x:Key="Settings.Storage.Restart">Saved; the new data folder is used after a restart.</x:String>
+  <x:String x:Key="Settings.Storage.UpdateNote">Checks the latest release on GitHub; a newer build is downloaded and unpacked into the updates folder. The running program is not replaced.</x:String>
+  <x:String x:Key="Settings.Storage.CheckUpdate">Check for updates</x:String>
+  <x:String x:Key="Settings.Storage.Checking">Checking…</x:String>
+  <x:String x:Key="Settings.Storage.Version">Version: {0}</x:String>
   <x:String x:Key="Appearance.Hint">A developer preview: each button opens one interface state, for checking the layout. Shown only with the demo data.</x:String>
   <x:String x:Key="Appearance.Home">Home</x:String>
   <x:String x:Key="Appearance.Reminder">Reminder drawer</x:String>

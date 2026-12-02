@@ -59,7 +59,7 @@ public sealed class MainWindow : Window
         Height = 820;
         Background = new SolidColorBrush(Color.Parse("#F7F7F9"));
 
-        _rt = CogniCustosRuntime.Create(home, msg => AppendLine("[log] " + msg));
+        _rt = CogniCustosRuntime.Create(home, _settings.DataRoot, msg => AppendLine("[log] " + msg));
         TryWireOllama();
         TryWireCloud();
         _rt.AddTool(new PortalSidecarTool(_settings.PortalSidecarUrl, _rt.Raw));

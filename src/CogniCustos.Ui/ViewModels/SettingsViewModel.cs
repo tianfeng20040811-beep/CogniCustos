@@ -55,6 +55,7 @@ public sealed class SettingsViewModel : ObservableObject
         EmailRetrieval = new EmailRetrievalViewModel();
         WebBrowsing = new WebBrowsingViewModel();
         Portal = new PortalViewModel();
+        Storage = new StorageViewModel();
     }
 
     /// <summary>The content of 隐私设置: how the cloud check works, and the outbound record.</summary>
@@ -68,6 +69,9 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>The content of 门户: sign in once, scan, and let the cards land in To confirm.</summary>
     public PortalViewModel Portal { get; }
+
+    /// <summary>Where the big files live, and the update check.</summary>
+    public StorageViewModel Storage { get; }
 
     /// <summary>The content of the Model Configuration section.</summary>
     public ModelConfigurationViewModel Model { get; }

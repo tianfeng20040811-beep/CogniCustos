@@ -565,6 +565,48 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    public string DataRootPath() => _rt.Root;
+
+    public string AppVersion() => UpdateService.CurrentVersion();
+
+    /// <summary>Moves the big files to another folder; the setting takes effect on the next start.</summary>
+    public string? ChangeDataRoot(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return PromptLanguage.L("请填写一个目录。", "Enter a folder.");
+        if (!Path.IsPathRooted(path))
+            return PromptLanguage.L("请填写完整的路径（例如 D:\\CogniCustos-data）。",
+                "Enter a full path (for example D:\\CogniCustos-data).");
+
+        path = Path.GetFullPath(path);
+        try
+        {
+            Directory.CreateDirectory(path);
+        }
+        catch (Exception ex)
+        {
+            return PromptLanguage.L($"这个目录不能用：{ex.Message}", $"That folder cannot be used: {ex.Message}");
+        }
+
+        if (!string.Equals(Path.GetFullPath(_rt.Root), path, StringComparison.OrdinalIgnoreCase))
+        {
+            var moved = DataHome.MoveData(_rt.Root, path);
+            if (moved.Warning is not null) return moved.Warning;
+        }
+
+        var settings = SettingsStore.Load(_rt.SettingsPath);
+        SettingsStore.Save(_rt.SettingsPath, settings with { DataRoot = path });
+        return null;
+    }
+
+    /// <summary>Asks GitHub for the latest release and unpacks it under the data folder.</summary>
+    public async Task<string> CheckForUpdatesAsync()
+    {
+        var result = await UpdateService
+            .CheckAndDownloadAsync(Path.Combine(_rt.ConfigRoot, "updates"))
+            .ConfigureAwait(false);
+        return result.Message;
+    }
+
     public string? DeleteBuiltIn(out string message)
     {
         var ok = _rt.LocalModels.DeleteBuiltIn(out message);

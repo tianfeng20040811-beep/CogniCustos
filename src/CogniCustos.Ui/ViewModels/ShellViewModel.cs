@@ -1566,6 +1566,29 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             var failure = _source.SetPortalSeedUrl(url);
             Settings.Portal.ShowStatus(failure ?? Localizer.Get("Settings.Portal.SeedSaved"));
         };
+        // storage: where the big files live, and the update check
+        Settings.Storage.SetCurrent(_source.DataRootPath(), _source.AppVersion());
+        Settings.Storage.DataRootRequested += path =>
+        {
+            var failure = _source.ChangeDataRoot(path);
+            Settings.Storage.ShowStatus(failure ?? Localizer.Get("Settings.Storage.Restart"));
+        };
+        Settings.Storage.UpdateRequested += async () =>
+        {
+            Settings.Storage.BeginUpdate();
+            string message;
+            try
+            {
+                message = await Task.Run(() => _source.CheckForUpdatesAsync());
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+            }
+
+            Settings.Storage.EndUpdate(message);
+        };
+
         Settings.Portal.SignInRequestedAsync = () => _source.PortalSignInAsync();
         Settings.Portal.ScanRequestedAsync = async () =>
         {

@@ -124,6 +124,18 @@ public interface IShellDataSource
     /// <summary>Download one chosen model. Null on success, else the reason.</summary>
     string? InstallLocalModel(string id, IProgress<double> progress) => InstallBuiltIn(progress);
 
+    /// <summary>The data folder in use now (database, models, downloaded files).</summary>
+    string DataRootPath() => string.Empty;
+
+    /// <summary>Saves a new data folder and copies the existing data there. Null on success.</summary>
+    string? ChangeDataRoot(string path) => null;
+
+    /// <summary>The running build's version, as "major.minor.build".</summary>
+    string AppVersion() => string.Empty;
+
+    /// <summary>Checks the project's releases and downloads a newer build. Returns the outcome text.</summary>
+    Task<string> CheckForUpdatesAsync() => Task.FromResult(string.Empty);
+
     /// <summary>Delete the bundled model's files. Null on success, else the reason.</summary>
     string? DeleteBuiltIn(out string message);
 

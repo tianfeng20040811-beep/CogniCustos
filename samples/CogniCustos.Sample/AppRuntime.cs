@@ -39,7 +39,14 @@ internal static class AppRuntime
     public static (CogniCustosRuntime Runtime, OllamaVisionModel Vision) Build(string root,
         bool borrowLocalModel = true, Action<string>? log = null)
     {
-        var runtime = log is null ? CogniCustosRuntime.Create(root) : CogniCustosRuntime.Create(root, log);
+        // the data folder is a setting: the database, models and downloaded files may live on
+        // another drive while the settings stay in the per-user folder
+        var settingsPath = Path.Combine(root, "state", "settings.json");
+        var dataRoot = SettingsStore.Load(settingsPath).DataRoot;
+
+        var runtime = log is null
+            ? CogniCustosRuntime.Create(root, dataRoot)
+            : CogniCustosRuntime.Create(root, dataRoot, log);
 
         // the desktop app injects the real HTTP and llama.cpp adapters after construction
         runtime.CloudModels.SetFactory((url, model, key) => new OpenAiCompatibleProvider(url, model, key));

@@ -3611,6 +3611,43 @@ internal static class Program
             return Task.FromResult(backups.Length == 1 && loaded.SchemaVersion == SettingsStore.CurrentVersion);
         });
 
+        await Check("data home: the data can be moved to another folder, and the old one survives", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datamove-" + Guid.NewGuid().ToString("N")[..6]);
+            var from = Path.Combine(baseDir, "from");
+            var to = Path.Combine(baseDir, "to");
+            Directory.CreateDirectory(Path.Combine(from, "state"));
+            Directory.CreateDirectory(Path.Combine(from, "models", "builtin"));
+            File.WriteAllText(Path.Combine(from, "state", "cognicustos.db"), "db-bytes");
+            File.WriteAllText(Path.Combine(from, "models", "builtin", "m.gguf"), "gguf");
+
+            var moved = DataHome.MoveData(from, to);
+            var copiedDb = File.ReadAllText(Path.Combine(to, "state", "cognicustos.db"));
+            var copiedModel = File.Exists(Path.Combine(to, "models", "builtin", "m.gguf"));
+            var oldStillThere = File.Exists(Path.Combine(from, "state", "cognicustos.db"));
+
+            try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      moved={moved.Migrated} db={copiedDb} model={copiedModel} old={oldStillThere}");
+            return Task.FromResult(moved.Migrated && copiedDb == "db-bytes" && copiedModel && oldStillThere);
+        });
+
+        await Check("updates: release tags compare the way versions do", () =>
+        {
+            var parsed = UpdateService.ParseTag("ver1.0.9_261201");
+            var newer = UpdateService.Compare(UpdateService.ParseTag("ver1.0.10_261201"),
+                UpdateService.ParseTag("ver1.0.9_261201"));
+            var same = UpdateService.Compare(UpdateService.ParseTag("ver1.0.9_261201"),
+                UpdateService.ParseTag("ver1.0.9_261202"));
+            var junk = UpdateService.ParseTag("nonsense");
+
+            Console.WriteLine($"      1.0.9=({parsed.Major},{parsed.Minor},{parsed.Build}) newer={newer} same={same} junk=({junk.Major},{junk.Minor},{junk.Build})");
+            return Task.FromResult(
+                parsed == (1, 0, 9) && newer > 0 && same == 0
+                && junk == (0, 0, 0)
+                && UpdateService.CurrentVersion().Split('.').Length == 3);
+        });
+
         await Check("local models: the recommendation follows the machine's memory", () =>
         {
             var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);
