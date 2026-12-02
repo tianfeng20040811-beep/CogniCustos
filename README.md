@@ -12,12 +12,12 @@
 <p><sub>Local-first · Private · Offline-ready · Multimodal</sub></p>
 
 <p>
-  <img alt="status" src="https://img.shields.io/badge/status-v1.0.0__261201-16A34A?style=flat-square" />
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2563EB?style=flat-square" />
+  <img alt="status" src="https://img.shields.io/badge/status-v1.0.10__261201-16A34A?style=flat-square" />
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20x64-2563EB?style=flat-square" />
   <img alt="dotnet" src="https://img.shields.io/badge/.NET-8%2B-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white" />
-  <img alt="avalonia" src="https://img.shields.io/badge/UI-Avalonia%2011.x-8B5CF6?style=flat-square" />
+  <img alt="avalonia" src="https://img.shields.io/badge/UI-Avalonia%2012-8B5CF6?style=flat-square" />
   <img alt="local-first" src="https://img.shields.io/badge/local--first-offline%20ready-16A34A?style=flat-square" />
-  <img alt="mcp" src="https://img.shields.io/badge/MCP-tool%20layer-7C3AED?style=flat-square" />
+  <img alt="mcp" src="https://img.shields.io/badge/tools-MCP-shaped-7C3AED?style=flat-square" />
   <img alt="sdg4" src="https://img.shields.io/badge/SDG%204-Quality%20Education-C5192D?style=flat-square" />
 </p>
 
@@ -27,7 +27,7 @@
 
 ## 💡 项目简介
 
-**CogniCustos**（*Cognition* × *Custos*，认知的守护者）是一个**本地优先的个人 AI 学习助手**。它把「数据库 + 知识库 + AI Harness（模型编排与工具调用框架）」组合成一个整体：任务与日程落在 SQLite，资料与笔记沉淀为可检索的 LanceDB 知识库，AI 通过 MCP 工具层在两者之间自由流转。
+**CogniCustos**（*Cognition* × *Custos*，认知的守护者）是一个**本地优先的个人 AI 学习助手**。它把「数据库 + 知识库 + AI Harness（模型编排与工具调用框架）」组合成一个整体：任务与日程落在 SQLite，资料与笔记沉淀为可检索的 SQLite 知识库（全文检索），AI 通过工具层在两者之间流转。
 
 - **无服务器、无登录**：所有数据（数据库、知识库、邮件缓存）只留在本地设备；
 - **模型与数据源可配置**：云端 API、本地量化模型、NAS、网盘、邮件与社交消息，按需接驳；
@@ -44,7 +44,7 @@
 - 🎓 **学校门户读取** — 内嵌浏览器登录学校门户**一次**，之后扫描日历与作业页，把每个事件变成一张**待确认卡**（新增 / 时间变化 / 门户上消失 / 课件是否收进知识库）。确认后才写进任务与日程；更新时旧行**归档而不删除**，课件确认后才下载并解析进知识库。（详见 [docs/PORTAL-WEB.md](docs/PORTAL-WEB.md)）
 - 📝 **AI 笔记** — 每次提问留一条记录：问题、查到的资料、提议、回答、用的模型；AI 写的内容标「待核实」，学生确认后去掉。可以写「给助手的指导」，它只是偏好而不是命令；学生亲手写在本机的话不会发到云端。
 - 🗓️ **学习计划** — 按截止日期把学习时间排进空档（后端自动排块 + 周视图时间网格），计划落库前同样走确认。
-- 🧩 **MCP 工具层** — 数据库、知识库、文件系统、沙箱、邮箱都以 MCP Server 形式接入，能力可插拔、权限可审计。
+- 🧩 **工具层（MCP 形状）** — 数据库、知识库、文件、沙箱、邮箱都以工具形式注册，写入统一经过审批门；JSON-RPC 协议层尚未实现。
 - 📖 **自带说明书的 AI** — AI 可以只读地查看项目全部代码与内置文档，清楚自己能做什么、怎么用，因此也能反过来教会用户使用。
 - ⚡ **小模型兜底，省 token** — 内置 2B（移动端）/ 4B（PC）量化模型：断网时可应急对话，日常处理大量简单文本；复杂任务再交给云端或更大的本地模型。
 - 🎨 **多模态统一调度** — 识图与语音先转成结构化输入，再由主推理模型判断任务类型，分派给图像、声音、代码等能力。
@@ -66,32 +66,33 @@
 
 ```mermaid
 flowchart TB
-    UI["🖥️ Avalonia 桌面端"] --> AGENT["🧠 AI Harness<br/>Semantic Kernel + MCP"]
-    AGENT --> MODEL["主推理模型<br/>云端 API / 本地 GGUF"]
-    MODEL --> VISION["👁️ 识图模型"]
+    UI["🖥️ Avalonia 桌面端"] --> SHELL["🧠 界面壳<br/>ShellViewModel"]
+    SHELL --> AGENT["编排：AgentProtocol + ModelRouter<br/>工具注册表 · 审批门"]
+    AGENT --> MODEL["主推理模型<br/>云端 API（OpenAI 兼容）/ 本地 GGUF"]
+    MODEL --> VISION["👁️ 识图（Ollama 视觉模型）"]
     MODEL --> ASR["🎙️ 语音识别"]
-    MODEL --> CODE["⌨️ 代码 / 工具调用"]
-    AGENT --> DB["🗄️ SQLite MCP<br/>任务 · 日程"]
-    AGENT --> KB["📚 LanceDB MCP<br/>知识库检索"]
-    AGENT --> FS["📂 FileSystem MCP<br/>本地 / NAS / 网盘"]
-    AGENT --> SB["🧪 Sandbox MCP<br/>AI 私有文本仓库"]
-    AGENT --> MAIL["📬 IMAP MCP<br/>邮件（后期）"]
-    LOCAL["⚡ 本地小模型 2B / 4B"] -.->|离线兜底 · 隐私脱敏| AGENT
+    AGENT --> DB["🗄️ SQLite<br/>任务 · 日程 · 待确认"]
+    AGENT --> KB["📚 SQLite 全文检索<br/>知识库（同一个库文件）"]
+    AGENT --> FS["📂 只读文件工具"]
+    AGENT --> SB["🧪 沙箱<br/>AI 私有文本仓库"]
+    AGENT --> MAIL["📬 Thunderbird 本地邮件"]
+    AGENT --> WEB["🌐 网页 / 门户读取<br/>WebView2 登录一次"]
+    LOCAL["⚡ 本地小模型 0.5B–7B"] -.->|离线兜底 · 隐私脱敏| AGENT
 ```
 
-四层解耦：**交互**（Avalonia）→ **编排**（Semantic Kernel + MCP）→ **模型**（云端 / 本地）→ **数据**（SQLite + LanceDB）。所有模型均可配置，读写权限彼此独立——这也是“令 AI 全知，令用户全能”得以成立的架构基础。
+四层解耦：**交互**（Avalonia）→ **编排**（自研 AgentProtocol + ModelRouter + 审批门）→ **模型**（云端 / 本地）→ **数据**（SQLite，知识库用全文检索）。工具是 MCP 的形状，但 JSON-RPC 协议层还没实现；所有模型均可配置，读写权限彼此独立。
 
 ## 🛠️ 技术栈
 
 | 层 | 选型 | 说明 |
 | :--- | :--- | :--- |
-| UI | Avalonia 11.x | 跨平台桌面，轻量、.NET 生态 |
-| 本地模型 | LLamaSharp + GGUF | 2B–4B 量化模型（Qwen2.5 / Llama 3.2 / Phi-3 mini），CPU / GPU 可推理 |
-| 多模态 | qwen3-ASR 0.6B · 识图模型 | 语音转写与图片理解，统一交给主推理模型调度 |
-| 数据层 | SQLite 3 | 结构化任务、日程与产出，零配置本地存储 |
-| 知识库 | LanceDB | 嵌入式向量检索，无需独立服务 |
-| AI 编排 | Semantic Kernel + MCP | 工具调用、权限隔离、可插拔 MCP Server |
-| 集成 | Ultimate IMAP MCP | 邮件读取与分类（后期阶段） |
+| UI | Avalonia 12.1.6 | 跨平台桌面，轻量、.NET 生态；目前只发布 Windows x64 |
+| 本地模型 | LLamaSharp + GGUF | Qwen2.5 0.5B–7B（Q4_K_M），CPU，可选 Vulkan |
+| 多模态 | 语音输入 · 识图（Ollama） | 语音转写可用；图像识别仍在补 |
+| 数据层 | SQLite 3 | 任务、日程、待确认、门户事件，零配置本地存储 |
+| 知识库 | SQLite 全文检索 | 与主库同一个文件，回答带来源引用 |
+| AI 编排 | 自研（AgentProtocol + ApprovalGate） | 工具调用、权限隔离；MCP 形状，协议层未实现 |
+| 集成 | Thunderbird 本地库 · WebView2 门户 | 邮件读本机副本；门户登录一次后扫描日程与作业 |
 
 ## 🔐 权限与隐私边界
 
@@ -102,7 +103,7 @@ flowchart TB
 | AI 沙箱 | ✅ | ✅ | ✅ | ✅ | AI 可写，标注幻觉 |
 | 文件系统 | ✅ | ❌ | ✅ | ✅ | 本地 / NAS / 网盘只读 |
 | 程序代码 / 文档 | ✅ | ❌ | ✅ | ✅ | AI 只读，用于自我解释与教学 |
-| 邮件（后期） | ✅ | ❌ | ✅ | ✅ | 总结 · 标注 · 分类 |
+| 邮件（Thunderbird 本地库） | ✅ | ❌ | ✅ | ✅ | 总结 · 标注 · 分类 |
 
 > **只读权限近乎无限，写入权限严格受限且彼此解耦——令 AI 全知，令用户全能。**
 
@@ -148,13 +149,13 @@ flowchart TB
 
 | 模块 | MVP 包含 | 后续规划（Future Work） |
 | :--- | :--- | :--- |
-| UI | Avalonia 桌面端 | Android 适配 |
-| 本地模型 | LLamaSharp + GGUF，2B / 4B 量化 | 多模型自动切换 |
-| 数据库 / 知识库 | SQLite + LanceDB | 云同步、多模态知识库 |
-| AI 编排 | Semantic Kernel + MCP 基础 | 复杂多 Agent |
-| 工具层 | 文件系统、SQLite、LanceDB 三个 MCP Server | 邮件、社交、NAS、云盘 |
+| UI | Avalonia 桌面端（Windows x64） | Android 适配（长期待办，见 docs/ANDROID-PORT.md） |
+| 本地模型 | LLamaSharp + GGUF，0.5B–7B 量化 | 多模型自动切换 |
+| 数据库 / 知识库 | SQLite（含全文检索） | 云同步、多模态知识库 |
+| AI 编排 | 自研编排 + 审批门 | 复杂多 Agent |
+| 工具层 | 工具注册表（数据库、知识库、文件、沙箱、邮箱） | 邮件、社交、NAS、云盘 |
 | 多模态 | 可选：语音转文字 | 图像识别、音乐扒谱、艺术风格提取 |
-| 主动能力 | 本地日程提醒 | 邮件 / 社交读取、自动排程 |
+| 主动能力 | 本地提醒、邮件读取、门户扫描 | 社交读取、自动排程 |
 | 隐私 | 全本地存储，云端 API 可选 | 本地模型隐私网关完整实现 |
 
 </details>
@@ -230,8 +231,8 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 - SDG 4 优质教育报告
 - 大学生时间管理 / 学业压力研究
 - 本地 AI / 边缘推理
-- MCP 协议文档、Semantic Kernel 文档
-- LanceDB / 向量数据库
+- MCP 协议文档、Agent 编排与工具调用相关文档
+- SQLite FTS5 / 全文检索
 - 隐私计算与本地优先架构
 
 正式版将补充更多可引用的论文与规范。
