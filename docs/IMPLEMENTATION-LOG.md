@@ -1223,3 +1223,844 @@ dotnet run --project tools/CogniCustos.Ui.Shots -- artifacts/ui 1280 720   # hom
 - 读邮件时界面没有进度条（只有一句提示），长邮箱会看起来"卡一下"；
 - 待确认卡片一次只显示提议的变更行，摘要（日期/时间那行）只在标题里；
 - 抽屉 mail tile 与"每日自动抓取"共用同一个 poller，所以点一次会让当天的自动抓取也跳过（`LastFetchDate` 同日）。
+
+---
+
+## 2026-11-25 · READ 点读（打开文件 → 通读概要 → 方框选中 → 学长学姐讲评）
+
+分支 `feat/point-read`。这是第一版"能用的点读"，界面与交互按最小可用做，细节留给下一轮。
+
+### 1. 用户看到的东西
+
+| 位置 | 行为 |
+|---|---|
+| 右侧抽屉最下面新增一行 | 瓷砖「点读文件」→ 打开文件对话框（pdf / doc / docx / ppt / pptx） |
+| 点读整页（ZIndex 21，盖住画布） | 左：概要 + 页码目录（目录行可点，跳到该页）；中：页面 + 页码翻页；右：讲评记录 |
+| 页面框选 | 在页面上按住左键拖出方框，松手即取"框里那些字"；再点一次空白处取消 |
+| 询问 | 「询问 AI 教导」按钮 + 旁边的输入框（可空着直接点，也可写得更具体）；回答进右侧讲评列 |
+| 打开文件 | 头部的「换一个文件」 |
+| 关闭 | 头部 ✕ 或 Esc（优先关日历/对话框，然后才是点读） |
+
+### 2. 三个技术决定（都有实测依据）
+
+1. **渲染用 Docnet（PDFium），不用 PDFtoImage。** PDFtoImage 5.4 会拖进 SkiaSharp 4.150，
+   Avalonia 12 钉的是 3.119；同一进程里两个大版本会互相拆台。Docnet 只回 BGRA 原始像素，
+   由 UI 直接做成 `WriteableBitmap`，全程不碰 SkiaSharp 的版本。
+2. **文字与坐标用 PdfPig。** 纯托管，给出词级 bbox（PDF 坐标左下原点），换算成 0..1 的
+   "左上原点"后，方框命中就是一次矩形比较。Docnet 自己的 `GetText` 只用于整页文字。
+3. **Office 转换走子进程（PowerShell 7），不在应用里做 COM。** 见第 3 节。
+
+### 3. 实测：这台机器上的 Office 自动化（重要，别重复踩）
+
+| 做法 | 结果 |
+|---|---|
+| .NET 8 进程里 `CreateInstance(Word.Application)`（STA 线程、MTA 线程都试过） | **永远不返回**；一个 45 行的裸 .NET 8 控制台程序也能复现 |
+| 同上，但用**命名参数** `Open(path, ReadOnly: true, …)` | 同样挂住（改位置参数不能修 COM 创建这一段） |
+| Windows PowerShell 5.1 调同样的脚本 | 直接报参数绑定错误（`PSReference`），不可用 |
+| **PowerShell 7**（`C:\Program Files\PowerShell\7\pwsh.exe`）跑同一脚本 | **1.4 MB PDF，6–8 秒完成** |
+| 从本应用（WinExe）派生子进程执行同一脚本 | **仍然挂住**，Word 停在启动画面 |
+
+结论与取舍：
+- PowerPoint → PDF（`SaveAs 32`）、Word → PDF（`SaveAs2 17`）的代码都对，脚本单独跑是通的；
+- 但只要由这个 WinExe 派生，Word 就不干活 —— 这一层是环境问题，不是本功能的逻辑问题；
+- 所以实现为"尽力而为 + 快速失败"：第一次尝试最多等 **25 秒**，失败后把结论写进
+  `reader/office-bridge.txt`（形如 `FAIL 2026-11-25 …`），**同一天再点就直接返回**（0.3 秒）；
+- 提示语明确给出可行路径：用 Office「另存为 → PDF」，再用点读打开那个 PDF。
+
+`COGNI_DOC_DEBUG=1` 时，`--reader-check` 会打印转换桥每一步（`convert: word: opened` 等），
+下次排查从这里开始。
+
+### 4. 涉及文件
+
+| 文件 | 变化 |
+|---|---|
+| `src/CogniCustos.Documents/`（新工程） | `DocumentBook`（打开/渲染/文字/词框/裁切）、`DocumentOpener`（PDF 直开、Office 转 PDF 后开）、`OfficePdfConverter`（PowerShell 桥 + 当日缓存 + 25 秒上限）、`PngEncoder`（BGRA→PNG，70 行，无依赖） |
+| `Directory.Packages.props` | `Docnet.Core 2.6.0`、`PdfPig 0.1.16` |
+| `src/CogniCustos.Contracts/Vision.cs` | `IVisionModel`（图片进、文字出） |
+| `src/CogniCustos.Core/DocLecture.cs` | 学长学姐人设、通读概要 + 目录（JSON 宽松解析，失败退化为逐页首行）、框选提问、无模型时的诚实回答 |
+| `src/CogniCustos.Adapters/OllamaVisionModel.cs` | Ollama `/api/generate` + `images`，只在选区没有文字层时才用 |
+| `src/CogniCustos.Ui/ViewModels/ReaderViewModel.cs`、`IReaderService.cs`、`DemoReaderService.cs` | 阅读器状态机；接缝；演示文档（自己画 8 页，不需要 PDF 引擎） |
+| `src/CogniCustos.Ui/Views/ReaderPage.axaml(.cs)`、`DocumentPicker.cs` | 整页界面、橡皮筋选区（含 letterbox 换算）、文件选择 |
+| `src/CogniCustos.Ui/Views/ShellView.axaml(.cs)`、`ShellViewModel`、`IShellDataSource`、`Lang.*` | 抽屉第 4 行、`Reader` 属性、`CreateReader()`、两条语言各 36 个键 |
+| `CogniCustos.Selftest/Program.cs` | 新增 11 条（88 → 99）：PDF 页数/像素/文字层/框选/裁切/PNG/拒收/OOXML 判定/目录解析/无模型 |
+| `tools/CogniCustos.Ui.Tests/Program.cs` | 新增 6 条（69 → 75）+ `StubReader` |
+| `tools/CogniCustos.Ui.Shots/Program.cs` | 新增两个状态 `reader`、`reader-ask` |
+| `samples/CogniCustos.Sample/` | `RuntimeReaderService`（真文档 + 真模型）、`ReaderCheck`（`--reader-check <file>` 端到端自检） |
+
+### 5. 怎么验证
+
+```bash
+dotnet build CogniCustos.slnx -c Debug                       # 0 errors
+dotnet run --project src/CogniCustos.Selftest -c Debug       # passed=99
+dotnet run --project tools/CogniCustos.Ui.Tests -c Debug     # ALL PASS（75）
+dotnet run --project tools/CogniCustos.Ui.Shots -- artifacts/ui 1280 720   # reader / reader-ask 两张图
+
+# 真文件 + 真模型（Ollama 在则用 qwen2.5:7b，vision 用 qwen3-vl:4b）
+samples/CogniCustos.Sample/bin/Debug/net8.0/CogniCustos.Sample.exe --reader-check "…/0. Briefing CAT 304_Sem I_26.pdf"
+```
+
+实测（58 页的课程 PDF）：打开 114 ms、整页渲染 89 ms（1400×1050，5.7 MB）、
+通读概要 + 8 条目录 1.7 s、框选提问 1.3 s；答案里会点明"在第 1 页、页面顶部"。
+
+### 6. 以后要改哪里
+
+- **换渲染引擎**：只改 `DocumentBook.OpenPdf/Render`；上层只看 `RenderedPage(Width,Height,Bgra)`。
+- **框选命中规则**：`WordBox.CentreInside`（现在是"词中心落在框内"）。
+- **人设与提示词**：`DocLecture.Persona` / `OutlineAsync` / `AskAsync`。
+- **目录条数上限**：`DocLecture` 里的 40 条与 `OutlineCharsPerPage`。
+- **界面布局**：`ReaderPage.axaml` 的三列（262 / * / 344），抽屉第 4 行在 `ShellView.axaml`。
+- **Office 转换**：`OfficePdfConverter.Script`；换 `-File` 以外的调用方式时，先看 `office-bridge.txt` 的当日结论。
+
+### 7. 已知未做
+
+- **pptx/docx 自动转换在这台机器上不可用**（第 3 节的实测），只有 PDF 是可靠入口；
+- 选区只取"词中心在框内"的词，遇到多栏排版或图文混排会漏；扫描件靠 vision，质量取决于 4B 模型；
+- 没有缩放/平移、没有连续滚动、没有多页并排；
+- 通读是把每页前 320 字喂给模型（总额 7k 字符），长文档的目录可能只覆盖前 40 页；
+- 讲评记录只在本窗口内，关掉就没了（没有落库，也没有进知识库）；
+- 没有"把这段讲评存成笔记"的入口。
+
+
+### 8. 真机反馈修掉的第一处：框选坐标（2026-11-25 晚）
+
+用户实测：**框稍微拖大一点，整块往左闪一下，靠右的区域框不住。**
+
+原因不是渲染，是坐标空间混了。`ToNormalised` 把 `PageImage.Bounds` 当成"宿主尺寸"，
+但指针坐标 `e.GetPosition(PageHost)` 是相对 `PageHost` 的。Avalonia 在 `Stretch=Uniform` 下
+**把 Image 控件本身摆成绘制后的矩形**（实测：host 598×535，image 在 110,0 处、376.9×533），
+于是丢掉的是图片在宿主里的那 111 px 偏移：
+
+- 归一化被压缩 598 / 376.9 ≈ **1.59 倍**并整体左移；
+- 松手后 `DrawCommitted()` 又用这份错误坐标重画框 → 看到"整块往左闪一下"；
+- 右边缘早就越过 1、被 clamp 到 1 → 最右边永远框不住。
+
+修法：不再自己算 letterbox，直接问控件要矩形——`TryPageRect()` = `(PageImage 原点, PageImage 尺寸)`，
+`ToNormalised` / `ToViewPoint` 都用它。
+
+回归：`reader_selection_uses_the_page_rect_not_the_host`——用真指针（MouseDown/Move/Up）从页面
+25%/30% 拖到 95%/80%，断言四个归一化数值，并断言框的落点；再断言页面确实在宿主里居中留边
+（否则这条测试抓不到东西）。把 `TryPageRect` 换回旧的宿主写法时，它会报
+`left edge mapped to 0.343, expected 0.250`——正是用户看到的左移量。修复后 075 → 076 条断言。
+
+顺带确认：截图 `docs/ui-reader.png` 里那个框，修复前是探出页面左边界的，现在落在页内。
+
+---
+
+## 2026-11-25 · PROMPT-P0 提示词与推理参数的唯一事实源 + 只读高级设置
+
+第一步（P0）只做两件事：把所有写死的提示词**搬到一处**，再把这些值**显示出来**。
+编辑、校验、按用途分档的温度留到 P1/P2。
+
+### 1. 为什么要"搬"而不是"复制"
+
+提示词原来散在 8 个地方（运行时、判定器、隐私检查、点读、内置模型适配器）。
+如果设置页再维护一份副本，面板迟早会跟真正发出去的那份漂移——**一个会说谎的面板比没有面板更糟**。
+所以 P0 让调用点直接读目录：`PromptCatalog.Render(key)`，面板渲染的也是这个目录。
+
+| 键 | 位置 | 谁在发 |
+|---|---|---|
+| `chat.system` | `Core/Prompts.cs` | `CogniCustosRuntime.ChatAsync`（含 `{{tools}}`） |
+| `summary.one-line` | 同上 | 原始区摘要（`RawStore.Summarizer`） |
+| `judge.system` / `judge.format` | 同上 | `ModelJudge.Ask` |
+| `guard.privacy-check` | 同上 | `SensitiveContentChecker.CheckAsync` |
+| `lecture.persona` / `lecture.outline` / `lecture.vision-describe` | 同上 | `DocLecture` |
+| `provider.chat-template` | `Contracts/ChatTemplates.cs` | `LlamaModelProvider.Wrap`（**适配器与目录读同一常量**） |
+
+### 2. 分段模型：声音 vs 契约
+
+每条提示词按"能不能改"切成段，每段带 `PromptSegmentKind`：
+
+- **Editable**：人设、语气、规则——P1 起开放编辑；
+- **Locked**：JSON 协议、段落形状、隐私闸门——解析器依赖它们，永远不会开放。
+
+界面上 Locked 段带「代码固定」标记，用户能立刻看出"为什么这段改不了"。
+隐私检查整条锁死（四个决定里的第 2 条）。
+
+### 3. 占位符与"响亮失败"
+
+`{{tools}}` / `{{system}}` / `{{user}}` 由 `Contracts/Template.Fill` 单次扫描替换。
+**缺参数直接抛异常**，不允许把 `{{tools}}` 原样发给模型——那是一个 bug，不是"降级的回答"。
+
+### 4. 参数与常量也进面板（仍然是只读）
+
+- 四个适配器的采样参数从请求体里的字面量提成只读属性：
+  `OllamaModelProvider.Temperature/NumPredict`、`OllamaVisionModel.Temperature/NumPredict`、
+  `OpenAiCompatibleProvider.Temperature`、`LlamaModelProvider.ContextSize/MaxTokens/ChatTemplate`；
+- 影响效果不亚于提示词的常量也暴露出来：`ModelJudge.MaxCandidates/MaxSummaryChars`、
+  `DocLecture.OutlineCharsPerPage/OutlineTotalBudget/AskCharsPerPage`、`SqliteRawStore.SummaryChars`、
+  `SensitiveContentChecker.MaxCheckedChars`、`CogniCustosRuntime.MaxToolSteps`。
+
+面板里参数一律带来源（"当前实例" / "工厂默认，本会话未加载" / "常量"），
+因为"这个 2048 是现在的还是默认的"直接决定你调试时该信哪个数。
+
+### 5. 涉及文件
+
+| 文件 | 变化 |
+|---|---|
+| `src/CogniCustos.Core/Prompts.cs`（新） | 目录、键、分段、`Render`/`Segment` |
+| `src/CogniCustos.Contracts/ChatTemplates.cs`（新） | `Template.Fill` + `ChatTemplates.QwenInstruct`（适配器与目录共用） |
+| `CogniCustosRuntime` / `Judge` / `SensitiveContentChecker` / `DocLecture` | 改读目录；`DocLecture.Persona` 变成目录渲染结果 |
+| 四个适配器 | 采样参数提成属性，行为不变（默认值即原字面量） |
+| `src/CogniCustos.Ui/ViewModels/AdvancedViewModel.cs`（新） | 面板状态；`AdvancedRowViewModel`/`AdvancedItemViewModel` |
+| `SettingsPage.axaml` | 高级设置窗口（900×566，ZIndex 41）：左列表 + 右分段只读文本框 |
+| `IShellDataSource.AdvancedSnapshot()` | 新接缝；小样从目录 + 真实 provider 组装，演示源给样例 |
+| `ShellViewModel` | `Advanced` 属性、`OpenAdvanced`、Esc 关闭、箭头复位 |
+| `Lang.en/zh.axaml` | 新增 51 个键（两侧 278，仍一致） |
+
+### 6. 怎么验证
+
+```bash
+dotnet build CogniCustos.slnx -c Debug          # 0 errors
+dotnet run --project src/CogniCustos.Selftest   # passed=106（+7 条提示词不变量）
+dotnet run --project tools/CogniCustos.Ui.Tests # ALL PASS（77）
+dotnet run --project tools/CogniCustos.Ui.Shots -- artifacts/ui 1280 720   # advanced 状态
+```
+
+自检盯住的不变量（这些是"改提示词不能改坏"的底线）：
+
+- 每条提示词都能用声明的变量渲染出来，且渲染后不含 `{{…}}`；
+- 缺变量时抛异常（不会静默发出占位符）；
+- `chat.system` 仍然含 `{"action":"tool"}` / `{"action":"answer"}` 与 `task.add`；
+- `judge.format` / `lecture.outline` 仍然含解析器要的字段（id/relevant/category、summary/sections/page）；
+- 隐私检查整条 Locked、chat 协议 Locked、人设 Editable；
+- 适配器的对话模板与目录里那条**逐字节相等**（这条专门防"两份模板"）；
+- `DocLecture.Persona` 就是目录渲染结果。
+
+界面侧两条：面板能开、条目/分段/锁定标记都在、显示的是数据源给的真实文本；
+关闭后返回箭头复位。
+
+### 7. 下一步（P1，按约定顺序）
+
+可编辑 + 保存到 `settings.json`（默认值留在代码里做回退）+ 恢复默认 + 变量校验；
+先只放开 `summary` / `lecture.persona` / `lecture.vision-describe` 这类弱耦合段，
+`chat.protocol`、`judge.format`、`guard.*` 保持只读。
+
+---
+
+## 2026-11-25 · PROMPT-P1 可编辑（覆盖存储 + 校验 + 恢复默认 + 试跑）
+
+P0 是"看得见"，P1 是"改得动"，并且**改的地方就是代码真正读的那一处**。
+
+### 1. 三个决定（沿用上一轮拍板）
+
+1. 只有 **Editable 段**能改；`chat.protocol`、`judge.format`、`lecture.outline/format`、`guard.*` 仍是 Locked，界面上没有输入框；
+2. 默认文本永远留在 `Core/Prompts.cs`，用户改动只作为**覆盖**存进 `state/prompts.json`；
+3. 保存时校验：非空、占位符集合必须与默认一致。
+
+### 2. 覆盖是怎么生效的
+
+```
+PromptCatalog.Render(key)            ← 所有调用点唯一的入口
+   └─ SegmentText(key, segmentId)    ← 覆盖优先，否则默认
+        └─ PromptOverrides.TryGet()  ← state/prompts.json
+```
+
+`CogniCustosRuntime.Create` 启动时 `PromptCatalog.Configure(PromptOverrides.Load(...))`。
+所以改一句提示词 = 写一个 JSON 键，不需要重启代码路径、也不需要重新接线。
+
+**"恢复默认"就是删除那个键**——这也是为什么默认值必须留在代码里，而不是被覆盖文件接管。
+
+### 3. "试跑"：把"改了有没有用"变成可观察的
+
+每个可试跑的条目下面有一个 `试跑` 按钮：用**当前文本**真发一次请求，显示
+"实际发送的内容 / 耗时 / 回复 / 失败原因"。这同时是排查阅读器问题的工具——
+`--reader-ask` 用的就是同一条 `DocLecture.PromptTrace`。
+
+### 4. 顺手修掉的阅读器问题（用户反馈"PDF 不能有效回答"）
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 没框选就提问，回答像在胡说 | 选区是 (0,0,0,0)，代码把页面裁出 **1×1 像素**交给视觉模型 | 选区面积 < 0.25% 视为"没框"，不再调视觉模型；提示词里改成"这一问没有框选，按整页回答" |
+| 整页文字被喂成"一词一行" | `DocumentBook.Text` 用 `\n` 拼接每个词 | 按基线聚合成行（同 baseline 用空格，跨行才换行） |
+| 没有模型时像坏掉 | 只回一句"没有可用的推理模型" | 明确写成"当前没有可用的推理模型，只能把你选中的原文给你看；配置模型后才能讲评" |
+
+复验（真实 58 页课程 PDF）：有框选 → 6.4 s、回答正确；无框选 → `hadBox=False / regionPngBytes=0`，1.7 s 回答按整页展开。
+
+### 5. 涉及文件
+
+| 文件 | 变化 |
+|---|---|
+| `Core/PromptOverrides.cs`（新） | `state/prompts.json` 的读写；坏文件退化为空 |
+| `Core/Prompts.cs` | `Configure` / `SegmentText` / `IsOverridden` / `Validate` / `CheckPlaceholders` / `SaveOverride` / `ResetOverride` |
+| `Core/CogniCustosRuntime.cs` | 启动时装载覆盖 |
+| `Core/DocLecture.cs` | `PromptTrace`（试跑与 `--reader-ask` 共用）；无模型文案；无框选分支 |
+| `Documents/DocumentBook.cs` | 整页文字按行聚合 |
+| `Sample/RuntimeReaderService.cs` | 框选面积门槛、`LastAskTrace`、`TracePrompts` |
+| `Sample/ReaderAsk.cs`（新） | `--reader-ask <file> [page] [x0 y0 x1 y1] [question]`，打印真实提示词与回复 |
+| `Ui/ViewModels/AdvancedViewModel.cs` | 行内编辑、保存/恢复、覆盖徽标、试跑面板 |
+| `Ui/Views/SettingsPage.axaml` | 输入框 + 保存/恢复按钮 + 试跑区 |
+| `IShellDataSource` / `ShellViewModel` / `DemoShellDataSource` / 小样 | 三个新接缝：保存、恢复、试跑 |
+| `Lang.*` | 新增 11 个键（两侧 289） |
+
+### 6. 怎么验证
+
+```bash
+dotnet build CogniCustos.slnx -c Debug          # 0 errors
+dotnet run --project src/CogniCustos.Selftest   # passed=111
+dotnet run --project tools/CogniCustos.Ui.Tests # ALL PASS（79）
+dotnet run --project tools/CogniCustos.Ui.Shots -- artifacts/ui 1280 720
+```
+
+自检盯住：改动立即生效、恢复默认回到原文、Locked 段拒绝、占位符增删被拒、空文本被拒、
+覆盖文件能往返读写。界面测试盯住：编辑 → 保存 → 徽标出现 → 恢复 → 回到默认，以及 Locked 段没有输入框。
+
+### 7. 还没做（P2/P3）
+
+- 按用途分档的温度与能力声明（`InferenceProfile` + `Capabilities`），以及让 `num_ctx` 与点读预算联动；
+- 连接测试（对某个 profile 发 ping，显示首 token/总耗时）；
+- 结构化调用日志（现在错误要么进 Toast、要么被 catch 吞掉）。
+
+---
+
+## 2026-11-25 · 云端模型"配置完反而找不到模型" + 设置页连接测试
+
+### 1. 根因：可用性用探测代替了事实
+
+`OpenAiCompatibleProvider.IsAvailable` 以前是 `GET /models` 的结果并缓存：
+
+```csharp
+var resp = _http.GetAsync("models", 3s);   // 很多端点没有这个路径
+_available = resp.IsSuccessStatusCode;     // 于是"配好的模型"被判成不可用
+```
+
+`ModelRouter.Resolve` 只选 `IsAvailable` 的 provider，于是**填对了也被跳过**，回落到 standby，
+用户看到的就是"配置完反而说找不到模型"。没配置时反而能用，是因为那时借的是本地 Ollama。
+
+### 2. 修法
+
+1. **可用 = 已配置**：`IsAvailable => true`。对不对由真实请求回答；
+   错 key/错地址会以端点自己的 HTTP 错误出现在第一次调用里（比"找不到模型"有用得多）。
+2. **`/v1` 回退**：先 `chat/completions`，只在 **404** 时再试一次 `v1/chat/completions`。
+   有人说 base URL 带 `/v1`、有人说不带——不再让用户猜。
+3. **测试按钮**：设置页「主推理模型」三个字段下方 `测试连接`，
+   用**表单里当前的值**（未保存也可以）真发一次请求，结果显示一行：成功/失败 · 耗时 · 端点原话。
+
+### 3. 验证（新增 3 条自检，用本地 TCP 桩，不需要网络）
+
+- 一个**没有 /models** 的端点 → `IsAvailable=true` 且 `TestAsync` 成功（这正是原 bug 的复现）；
+- 只有 `/v1/chat/completions` 的端点 → 记录到的路径依次是 `/chat/completions`、`/v1/chat/completions`，拿到回答；
+- `401` 响应 → 测试返回失败且消息里带 `401`（端点的原话，不是"找不到模型"）。
+
+界面侧一条：表单值确实传到了接缝、测试中按钮不可点、结果行同时含耗时与端点原话、失败行含 401。
+
+### 4. 涉及文件
+
+| 文件 | 变化 |
+|---|---|
+| `Adapters/OpenAiCompatibleProvider.cs` | `IsAvailable` 恒真；`TestAsync`；9 行 `/v1` 回退；错误里带 Endpoint |
+| `Contracts/CloudTestResult.cs`（新） | 适配器的测试结果类型 |
+| `Ui/ViewModels/CloudTestResult.cs`（新） | 面板用的同名结构（UI 不引用 Contracts） |
+| `ModelConfigurationViewModel` | `TestCommand`/`IsTesting`/`TestStatus`/`CloudTestRequested` |
+| `SettingsPage.axaml` | 三个字段下面的「测试连接」+ 结果行 |
+| `IShellDataSource` / `ShellViewModel` / 演示源 / 小样 | `TestCloudAsync(model, url, key)`；小样用表单值建临时 provider |
+| `Lang.*` | 5 个键（`Settings.Model.Test*`），两侧 294 |
+
+### 5. 怎么验证
+
+```bash
+dotnet run --project src/CogniCustos.Selftest   # passed=114（+3 云端）
+dotnet run --project tools/CogniCustos.Ui.Tests # ALL PASS（80）
+```
+
+手工：设置页填 `https://api.deepseek.com` + `deepseek-chat` + key → 点「测试连接」→
+应显示`已连通 · 1234 ms · 可以。`；换成错 key 应显示 `连接失败 · … 401 …`。
+
+---
+
+## 2026-11-25 · 验证"配置是否真的生效"：统一装配点 + `--model-status` + 说清为什么没模型
+
+用户问题："配置了 URL/模型/API key，测试也成功，可点读仍说没有可用推理模型。"
+
+### 1. 先把链路证明一遍（不靠推理）
+
+自检里新增两条，用本地 TCP 桩跑**应用真实的顺序**：
+
+| 断言 | 覆盖的场景 |
+|---|---|
+| 保存后 `Resolve(Reasoning)` 是 `cloud:stub-model`，且 `DocLecture.AskAsync` 真的打到桩 | 会话内保存后立刻提问 |
+| 只在磁盘留 settings.json、**重启**后再装配，仍解析到云端且提问打到桩 | 配完关掉重开 |
+| 端点没有 `/models` 仍然可用 | 原 bug 的复现 |
+
+结论：代码链路上"保存 → 路由 → 点读"是通的。剩下的可能性只有两种——
+跑的不是这一版，或者装配点没跑到（于是有了下面第 2 条）。
+
+### 2. 装配点收敛到一处
+
+GUI、`--check`、`--reader-check`、`--reader-ask` 之前各写一份 runtime 装配。
+现在统一到 `Sample/AppRuntime.cs`：`SetFactory` + `BuiltInFactory` + 借用 Ollama 只此一处，
+任何入口都不会再"少配一步"。
+
+### 3. `--model-status`：把"到底在用哪个模型"变成一行事实
+
+```
+CogniCustos.Sample.exe --model-status
+  data / settings / prompts 路径
+  cloud: configured=True model='deepseek-chat' base='https://api.deepseek.com' key=已填写
+  registered providers:
+    cloud:deepseek-chat     role=Reasoning  available=True
+  resolve(reasoning) = cloud:deepseek-chat  → questions will use this
+```
+
+退出码 0 = 有模型能回答，2 = 没有任何 provider 可用（并给出下一步该查什么）。
+这是给用户的自检入口，也是我下次定位问题时要的第一条信息。
+
+### 4. 说清"为什么没有模型"
+
+阅读器的 standby 文案以前只有一句"没有可用的推理模型"。现在列出**注册了哪些 provider、
+各自可不可用**，并区分"云端还没注册（填完要点保存）"和"注册了但地址/密钥不对"。
+
+### 5. 顺带
+
+- `CloudModelService.StatusText()` / `UseCloud` 的措辞从"已生效"改成"已保存"
+  ——保存成功不等于调用成功，不能让界面替系统下这个结论。
+
+### 6. 验证
+
+```bash
+Selftest   → passed=116（+2：保存后链路、重启后链路）
+Ui.Tests   → ALL PASS（80）
+--check / --reader-check / --model-status 均 OK
+```
+
+---
+
+## 2026-11-25 · 没有"保存键"这件事：显式保存 + 未保存标记 + 原因就地显示
+
+用户反馈："你让我点保存，可我在界面上看不到保存键；反而看到一句没保存的提示。"这是对的。
+
+### 1. 原设计错在哪
+
+三个字段是"双击编辑、**失焦即提交**"：
+
+```csharp
+field.Committed += () => CloudSaveRequested?.Invoke(ModelName.Value, Url.Value, ApiKey.Value);
+```
+
+于是：改「模型名称」→ 点到别处 → 立刻用**另外两个还是空的字段**发起保存 → 失败 → 弹一句 toast；
+而字段的值已经被 `Commit()` 写进内存，行上显示的是新值。用户看到的正是"配置显示出来了，
+却提示没保存，而且找不到保存键"。
+
+### 2. 改成显式保存
+
+- 字段提交只做一件事：把表单标记为**未保存**（界面上出现「未保存」标签）；
+- 三格下方新增 **保存** 按钮：三个字段**一起**写入，缺一个就拒绝；
+- 拒绝/成功的原因就地显示在按钮下面（不只靠 toast），绿色/红色区分；
+- 按钮在无改动时变灰（`CanExecute` 依赖 `HasUnsavedChanges`）。
+
+### 3. 措辞
+
+`已保存并生效` → `已保存`。保存成功不等于调用成功，界面不该替系统下这个结论。
+
+### 4. 验证
+
+- 界面自检：改字段 → 出现「未保存」、存储里**没有**新值、保存键可用 → 点保存 → 存储变成新值、
+  「未保存」消失、就地出现"已保存 …"；
+- 另一条：保存被源拒绝时，原因出现在按钮下面且用失败色（不只剩 toast）；
+- 全部 116 条自检 + 界面自检全绿。
+
+### 5. 教训
+
+凡是"用户以为有、其实没有"的控件，都是我描述界面时的想当然。以后描述交互前先看 XAML。
+
+---
+
+## 2026-11-25 · 文本全部走资源 + 回复语言跟随界面并让位于用户
+
+### 1. 文本审计：XAML 干净，问题在 C#
+
+扫了所有 `.axaml` 的 `Text/Content/Header/Watermark` 字面量：只剩图标字形（`&#xE70F;` 之类）与品牌名 `CogniCustos`，都不该翻译。
+
+C# 里找出 5 处**真·界面文本**（其余是注释或演示数据）：
+
+| 位置 | 原文 | 现在 |
+|---|---|---|
+| `ShellViewModel` 邮件状态 | `$"已添加 {address}"`、`$"已删除 {address}"` | `Settings.Email.Added` / `.Removed`（`{0}`） |
+| `ShellViewModel` 网页状态 | `"已添加"` / `"已删除"` | `Settings.Web.Added` / `.Removed` |
+| `EmailAccountRow.Scope` | `$"最近 {n} 天 · {(unread?"只抓未读":"全部")}"` | `Settings.Email.ScopeFormat` + `.UnreadOnly`/`.All` |
+| `EmailRetrievalViewModel.EmptyNote` | 硬编码中文 | `Settings.Email.EmptyNote` |
+| `WebBrowsingViewModel.EmptyNote` | 硬编码中文 | `Settings.Web.EmptyNote` |
+
+### 2. 切语言后不刷新的两个区块
+
+邮件与网页两个设置区块**从来没有 RefreshText**，所以切了语言标签还是旧语言。现在：
+
+- `EmailRetrievalViewModel.RefreshText()`：自身 7 个标签 + 每个账号行 + 每个邮箱行；
+- `WebBrowsingViewModel.RefreshText()`：`EmptyNote` / `Status`；
+- `SettingsViewModel.RefreshTitles()` 一并调用；`Advanced` 走 `OnAllPropertiesChanged`。
+
+顺带发现并修掉一个真 bug：`Settings.Email.UnreadOnly` 在我的追加里与既有键重复，Avalonia 启动即抛
+`ResourceDictionary.Add` 重复键。资源文件现在 308 键、0 重复（并且加了去重脚本逻辑，后续追加不会再撞）。
+
+### 3. 回复语言：先是界面语言，用户一开口就让位
+
+规则写成两条，缺一不可：
+
+**（a）提示词层面**：`PromptLanguage`（Core）持有 `zh`/`en`，`PromptCatalog.Render` 给
+"会产出人话"的 6 条提示词自动追加一段语言指令——`chat.system`、`summary.one-line`、`judge.system`、
+`lecture.persona`、`lecture.outline`、`lecture.vision-describe`；隐私检查（JSON 判决）不加。
+指令原文：
+
+> 回答语言：简体中文，也就是界面语言。用户没有另行选择时，一律用它。
+> 但用户自己的语言优先：如果他这一轮的提问用的是别的语言，或者明确点名了某种语言，就整段改用那种语言回答，不要把问题翻译回中文。
+> 一段回答里不要中英混排；专有名词、代码、文件名、引用原文保持原样。
+
+**（b）用户消息层面**：`DocLecture` 的整段脚手架（"材料：… 这一页的文字… 问题：…"）现在跟随
+**回答语言**，而回答语言 = 用户这一问的语言（有 CJK 即中文），没提问时才用界面语言；
+最后一行再补一句目标语言（"（请用简体中文回答。）" / "(Answer in English.)"）。
+
+为什么两层都要：实测第一版只有 (a) 时，**英文界面 + 中文提问仍然整段英文**
+（模型把"English, no Chinese"当绝对禁令）。加上 (b) 之后同一问题立刻变成中文。
+
+### 4. 实测记录（真实 58 页 PDF，本地 qwen2.5:7b）
+
+| 界面语言 | 提问 | 结果 |
+|---|---|---|
+| 中文 | 中文 | 中文 |
+| 英文 | 英文 | 英文 |
+| 英文 | 中文 | **英语（错）→ 加上 (b) 后：中文（对）** |
+
+命令行复现：`set COGNI_LANG=en` 后跑 `--reader-ask`。
+
+### 5. 验证
+
+```bash
+Selftest   → passed=118（+2：语言指令落在哪些提示词；用户语言优先于界面语言，断言在真实提示词上）
+Ui.Tests   → ALL PASS（+1：切语言必须通知宿主，邮件区块重新渲染）
+Ui.Shots   → ALL OK
+```
+
+### 6. 还没做（如实记）
+
+- Core 里仍有**中文硬编码的诊断文案**（提示词校验、云端校验、模型注册原因等）。它们会出现在
+  英文界面里。要彻底解决需要 Core 输出**消息码**、由宿主翻译——这是下一步，不是这一轮。
+- 演示数据源（`DemoShellDataSource`）里的示例文本仍是中文：那是"数据"，不是界面文案。
+
+---
+
+## 2026-11-26 · 首页语音输入：一个接口，两个引擎
+
+### 1. 接口先行
+
+```csharp
+public interface ISpeechRecognizer        // Core/VoiceInput.cs
+{
+    string Id { get; }                    // "system" / "model:asr"
+    string Engine { get; }                // 显示名
+    bool IsAvailable { get; }
+    string Detail { get; }                // 不能用的具体原因（永远不是"出错"）
+    Task<SpeechResult> ListenAsync(string culture, TimeSpan timeout, CancellationToken ct);
+}
+```
+
+`VoiceInput` 负责**选**哪个引擎：默认系统引擎；只有"用户确实想用"且"模型确实装了"才切过去。
+切换失败返回原因（"没有安装模型"），而不是等到按下麦克风才失败。
+
+### 2. 两个实现
+
+| 引擎 | 实现 | 状态 |
+|---|---|---|
+| 系统（默认） | `Adapters/SystemSpeechRecognizer.cs`：System.Speech（SAPI）+ `DictationGrammar`，按界面语言挑 zh-CN / en-US 声学模型 | **可用**，实测能听出中文 |
+| 本地模型 | `Adapters/ModelSpeechRecognizer.cs`：`COGNI_ASR_MODEL` 指向模型目录才算"装了" | **只留接口**：可用性探测真实，识别明确回"接口已预留，还没接推理进程" |
+
+### 3. 界面
+
+首页底部那个圆按钮以前是个装饰性的 `Border`，现在是真的 `Button`：
+
+- 按下 → `IsListening`：按钮变绿、提示"正在听…请说话"；
+- 识别到的文字**追加**到输入框（不会覆盖你已经打了一半的内容）；
+- 成功提示：`听到 · system · 1541 ms`；失败提示：具体原因（静音 / 没有设备 / 路径问题）；
+- 不可用时**不假装在听**：直接说明原因。
+
+### 4. 实测：本机上 SAPI 需要纯英文安装路径
+
+同一份程序：
+
+| 路径 | `SetInputToDefaultAudioDevice` | 结果 |
+|---|---|---|
+| `I:\agent统筹规划\003\…` | 0x80070005 E_ACCESSDENIED（UI 线程上甚至是 PlatformNotSupported） | 不可用 |
+| `C:\CogniCustos\voice-test` | OK | **可用，`--voice-check 3` 听到"说"** |
+
+所以提示里直接写清楚："程序所在路径含非 ASCII 字符，Windows 语音识别会被拒绝（0x80070005），
+放到纯英文路径（如 C:\CogniCustos）再试"。这不是我们的 bug，但不说清楚就等于 bug。
+
+另外：`Recognize(timeout)` 的 timeout 是"多久没听到话就不等"，一旦开始说话会等到这句说完
+（实测 3 秒参数跑了 15 秒）——所以界面文案不再承诺"6 秒内"。
+
+### 5. 命令行
+
+```
+CogniCustos.Sample.exe --voice-check          两个引擎的可用性与原因
+CogniCustos.Sample.exe --voice-check 4        真录一次，打印听到的文字与耗时
+```
+
+### 6. 验证
+
+```bash
+Selftest   → passed=120（+2：模型引擎只在"已装且被要求"时使用；缺失时拒绝并给出原因）
+Ui.Tests   → ALL PASS（+2：语音文字落到输入框；没有设备时说明原因）
+Ui.Shots   → ALL OK
+--check / --voice-check 均 OK
+```
+
+### 7. 下一步（接口已就位）
+
+1. `ModelSpeechRecognizer.ListenAsync`：接本地 ASR 进程（Qwen3-ASR / whisper.cpp），把 6 秒音频
+   写成 wav 交给它，返回文本；其余代码不动。
+2. 设置页加一个"语音引擎"下拉（现在只有命令行/代码可切），以及"试听 3 秒"按钮。
+3. 连续识别（现在是一次一句）与标点恢复。
+
+---
+
+## 2026-11-26 · 语音按钮改成开关：再按一下停止，三个停止条件都写清楚
+
+用户反馈："按下去要改变，再按一下要恢复并停止；现在停止条件不明确。"
+
+### 1. 界面
+
+| 状态 | 按钮 | 提示 |
+|---|---|---|
+| 空闲 | 灰色话筒（`E720`） | — |
+| 录音中 | **红色 ✕（`E71A`）**，始终可点 | `正在听…再按一次停止；最多 15 秒` |
+| 停止中 | 立刻回到灰色 | `正在停止…` → `已停止，没有添加内容。` |
+
+按钮在录音中**必须保持可点**——所以 `CanExecute` 从 `!IsListening` 改成恒真，按下即走"停"分支。
+
+### 2. 三个停止条件（都是明确的）
+
+1. **再按一次**：取消 token → 适配器 `RecognizeAsyncCancel()`；
+2. **说完停**：识别器判定这句结束（`RecognizeCompleted`）；
+3. **时间盒**：15 秒硬上限（`RecognizeAsync` + `CancellationTokenSource(timeout)`）。
+
+第 3 条是这轮真正的修复：以前 `Recognize(timeout)` 的 timeout 只是"多久没听到话"，
+一旦有人说话就会一直等到说完（实测 3 秒参数跑了 15 秒）。现在用异步识别 + 硬计时：
+
+```
+--voice-check 2   → heard (1895 ms)   墙钟 3.7 秒（含进程启动）
+```
+
+并且在取消前记下最新的 `SpeechHypothesized`，所以"再按一下"不会把已经说出的半句丢掉。
+
+### 3. 验证
+
+```bash
+Selftest   → passed=120
+Ui.Tests   → ALL PASS（85，+1：按下 → 变红/变停止图标/仍可点/提示含"停止"；再按 → 真取消、图标与颜色复原、输入框不变）
+Ui.Shots   → ALL OK
+```
+
+界面测试用了一个"只在取消时结束"的假识别器（`VoiceBlocks`），断言"第二下确实取消"而不是"恰好结束了"。
+
+### 4. 遗留
+
+- 停止时保留的是"最新假设"，可能包含半句；要不要丢半句是可配置的产品选择，现在是保留。
+- 模型引擎仍只有接口。
+
+---
+
+## 2026-11-26 · 网页读取：白名单门禁 + 判定（而不是"抓到什么算什么"）
+
+### 1. 改之前是什么样
+
+`WebInfoSource` 直接 `GetStringAsync(url)`，正则去标签，抓不到就"静默跳过"。
+也就是说：**没有允许名单**（配置了网址就去读）、**没有判定**（登录页会被当成正文存下来），
+失败也不告诉任何人。
+
+### 2. 现在的结构（对齐本机 cookie 插件的做法）
+
+```
+WebReader ──(域名不在允许列表)──► NotAllowed（根本不发请求）
+    └── HttpWebFetcher ──► Read / NeedsLogin / NoText / NotHtml / HttpError / Failed
+```
+
+- **允许列表**：`settings.json` 里的 `WebAllowedDomains`；父域覆盖子域（允许 `usm.my` 覆盖
+  `elearning.usm.my`），但允许子域不覆盖父域。
+- **只用 GET**，永不提交表单——和插件的 `readOnlyMethods` 一个意思。
+- **判定**：登录路径（/login、/sso、/cas…）或"短正文 + 登录字样" → `NeedsLogin`；
+  非 HTML → `NotHtml`；正文 < 40 字 → `NoText`；非 2xx → `HttpError`。
+- **轮询也走同一道门**：`InfoPoller` 构造的 `WebInfoSource` 用的是同一个 `WebReader`，
+  所以"设置里允许"是唯一开关，不存在"绕过去读"的路径。
+
+### 3. 界面（网页浏览配置）
+
+每行显示：域名 + 「已允许 / 尚未允许」+ 网址 + 只读说明 + 三个按钮
+**允许此域名 / 读一次 / 删除**；读到什么、为什么没读到，直接显示在那一行下面。
+
+### 4. 实测
+
+```
+--web-check https://www.usm.my/            → NotAllowed（0 次请求）
+--web-check https://www.usm.my/ --allow    → Read · 6631 字 · "Universiti Sains Malaysia"
+--web-check https://elearning.usm.my/my/   → HttpError 404（该站对非浏览器/未登录访问就是这样）
+```
+
+公开页可读；课程页需要登录 —— 这就是本机 cookie 插件持有 `elearning.usm.my` 12 个 cookie 的原因。
+
+### 5. 还没做：登录后的页面
+
+我们的抓取器目前**没有任何 cookie 来源**。本机插件那边的情况（`cookie_whitelist_status`）：
+
+- 允许名单：`elearning.usm.my`；vault 里 12 个 cookie，TTL 120 分钟；
+- 只读方法：GET/HEAD/OPTIONS；扩展已连接，接收端在 `127.0.0.1:47821`；
+- 它的原则：**新域名必须先经用户明确批准**，cookie 值永不返回。
+
+两条可行路线（需要你选一条）：
+
+1. **会话 Cookie**：在设置里为某个已允许的域名粘贴一次 Cookie 头，只存在内存里（不落盘），
+   关掉程序即失效。简单、可审计，但要手抄。
+2. **侧车浏览器**：复用本机插件那套（它已经有 cookie 和只读浏览），CogniCustos 通过本地接口
+   请它读一页并把正文交回。CogniCustos 不接触 cookie，架构最干净；代价是要依赖那个插件在场。
+
+无论哪条，`WebReader` 与界面都不用改——`IWebFetcher` 已经是两个实现的位置。
+
+### 6. 验证
+
+```bash
+Selftest   → passed=124（+4：未允许不发请求、允许后取标题正文并去脚本、登录页判为 NeedsLogin、PDF 判为 NotHtml）
+Ui.Tests   → ALL PASS（86，+1：允许域名落到存储并翻转行状态；读一次把判定显示在行上）
+Ui.Shots   → ALL OK
+--web-check 真实站点：见上表
+```
+
+---
+
+## 2026-11-26 · 登录后的页面（路线一）：会话 Cookie，只在内存里
+
+### 1. 设计取舍
+
+粘贴的 Cookie 是**活凭据**。所以：
+
+- **只存内存**：`WebSessionCookies` 是一个进程内字典，不写 settings.json、不落盘、不进日志；
+  关掉程序即失效（这也让"忘记清除"这件事不再危险）。
+- **界面永不回显**：设置页的输入框用 `PasswordChar`，保存后立刻清空；状态只显示
+  「已设置（仅本次运行）」/「未设置」——`Describe()` 里没有值可漏。
+- **域名关系**：为父域设置的 Cookie 覆盖子域（等同 `Domain=.usm.my`），子域不覆盖父域；
+  精确匹配优先，其次取最长的父域。
+- **先允许再给 Cookie**：没有允许的域名不允许设置 Cookie，接口直接拒绝（顺序不会搞反）。
+
+### 2. 接进读取链路
+
+```
+设置页 ──粘贴──► WebSessionCookies ──► WebReader(cookieFor: host => …) ──► HttpWebFetcher
+                                          └─ 轮询的 WebInfoSource 用同一个 reader
+```
+
+`CogniCustosRuntime` 里只有一个 `WebSessionCookies` 实例，界面、`WebReader`、轮询器共用它——
+不存在"界面设了、轮询没用到"的分叉。
+
+### 3. 界面
+
+网页浏览配置的每一行：允许之后出现
+`[•••••••• 会话 Cookie 输入框] [使用此 Cookie] [清除] 未设置/已设置（仅本次运行）`。
+
+### 4. 验证
+
+```bash
+Selftest  → passed=126（+2：有 Cookie 时请求头真的带上它；父域覆盖子域、非法值被拒、Describe 不回显）
+Ui.Tests  → ALL PASS（87，+1：保存后宿主收到、输入框被清空、行状态变「已设置」；清除后两者都复位）
+Ui.Shots  → ALL OK
+```
+
+（自检里的断言直接看 `handler.Requests[0].Headers["Cookie"]`，不是看状态字符串。）
+
+### 5. 边界（如实）
+
+- **不做登录自动化**：不驱动浏览器、不提交表单、不模拟点击；只把已有的会话 Cookie 用在 GET 上。
+- **不做持久化**：重启就要重贴。以后若要持久化，必须用 DPAPI 之类保护，并明确告知。
+- **Cookie 过期**：服务端失效后，页面会变回 `NeedsLogin`，界面如实显示——不会假装读到了。
+
+---
+
+## 2026-11-26 · 抽屉第三行：读取网页按钮
+
+### 1. 位置
+
+抽屉是 3 列网格：
+
+```
+第 1 行  知识库        数据库        沙箱
+第 2 行  添加文件      添加地址      —
+第 3 行  检查邮箱      搜索聊天记录   ► 读取网页（新）
+第 4 行  点读文件      —             —
+```
+
+按你说的"邮箱搜索、聊天群搜索的右边"，新按钮放在 **第 3 行第 3 列**（原来的空位），
+地球图标 + 文案「读取网页 / Read a web page」。
+
+### 2. 它做什么
+
+点一下 → 关掉抽屉 → 打开设置页并**直接定位到「网页浏览配置」**，
+也就是"允许域名 / 读一次 / 会话 Cookie"三件事所在的地方。
+
+没有新造一个重复的读取面板：读取能力已经在那里，按钮只是把它变成一步可达。
+
+### 3. 验证
+
+```bash
+Ui.Tests  → ALL PASS（88，+1：点按钮后设置页打开、指到网页配置、抽屉关闭）
+Ui.Shots  → drawer 状态可见新按钮（第 3 行右）
+```
+
+### 4. 下一步（如果你想要独立面板）
+
+现在点按钮是"跳到配置页"。如果你希望它像点读那样**开一个自己的面板**
+（输入/粘贴网址 → 直接读 → 显示正文），那就需要一个 ReaderPage 式的视图与
+`IWebReaderService` 抽屉面板；`WebReader` 与判定逻辑可以直接复用，不动 Core。
+
+---
+
+## 2026-11-26 · 网页按钮改成"读一次"：抓取 → 关键词 → 待确认
+
+### 1. 语义对齐（按用户澄清）
+
+和「检查邮箱」一个意思：**按一下 → 现在就去读 → 重要信息进"待确认"**。
+不是跳到设置页（上一版那样），也不需要自动化/定时。
+
+### 2. 实现
+
+```
+抽屉按钮 ─► CheckWebCommand ─► IShellDataSource.FetchWebNow()
+                                  └─ CogniCustosRuntime.RunWebFetchAsync()
+                                       └─ Poller.RunSourcesAsync(web only, today)
+                                            └─ 关键词命中 → ApprovalGate.ProposeSet → 待确认
+```
+
+两个关键点：
+
+- **只跑网页源**，不碰邮件/收件夹；
+- **不消耗"今天已抓过"的标记**：`RunAsync`（定时）调用 `RunSourcesAsync` 后再 `MarkRan`，
+  手动点一下不会把当天的自动抓取吃掉。这条有自检盯着。
+
+顺带把抓取器变成可注入（`CogniCustosRuntime.WebFetcher`），
+所以"网页 → 待确认"整条链可以离线断言，也为以后换 cookie/侧车实现留了位置。
+
+### 3. 实测
+
+```
+端点：本地桩页（含"期末考试 / deadline 2026-12-10"）
+RunWebFetchAsync → 抓到 1 条，其中 1 条像重要变化，已生成 1 个待确认提议
+Poller.IsDue(today) 仍为 true（手动不消耗定时标记）
+```
+
+真实站点：`--web-check https://www.usm.my/ --allow` 后 `--web-check --fetch` →
+`抓取 1 个网页，发现 0 条重要变化`（该首页没有命中关键词，符合预期）。
+
+### 4. 命令行
+
+```
+--web-check <url> [--allow]   读一次并打印判定（--allow 会同时把网址加入列表并允许域名）
+--web-check --fetch           跑一次网页抓取，打印摘要与待确认标题
+```
+
+### 5. 验证
+
+```bash
+Selftest   → passed=127（+1：桩网页 → 1 条待确认；且手动抓取不消耗当日定时）
+Ui.Tests   → ALL PASS（88：点按钮 → 抓取一次、抽屉关闭、toast 显示结果、不打开设置页）
+Ui.Shots   → ALL OK
+```
+
+### 6. 遗留
+
+- 关键词是**规则**（考试/作业/截止/deadline…），不是模型判断；模型判定在“重要邮件”那条链里已经存在，
+  要不要给它也开一个开关，是产品选择。
+- 「聊天群读取」还是空的（它的按钮位置已经留好）。

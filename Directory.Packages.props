@@ -7,6 +7,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="System.Speech" Version="8.0.0" />
     <PackageVersion Include="Avalonia" Version="12.1.6" />
     <PackageVersion Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.6" />
@@ -17,5 +18,14 @@
     <PackageVersion Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
     <PackageVersion Include="LLamaSharp.Backend.Vulkan" Version="0.30.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="8.0.10" />
+    <!-- PDF raster + text layer for the point-read reader. Docnet wraps PDFium and hands
+         back raw BGRA (no SkiaSharp), so Avalonia's own SkiaSharp 3.119 stays uncontested;
+         PdfPig is pure managed and gives word boxes for region hits. -->
+    <PackageVersion Include="Docnet.Core" Version="2.6.0" />
+    <PackageVersion Include="PdfPig" Version="0.1.16" />
+    <!-- WebView2 hosts the one-time portal login (Windows only). Core never references it. -->
+    <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <!-- DPAPI: the portal session is kept between runs, but only this Windows user can read it. -->
+    <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 </Project>

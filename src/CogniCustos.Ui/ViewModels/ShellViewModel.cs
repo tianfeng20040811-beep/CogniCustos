@@ -16,11 +16,21 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 {
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private DateTime _seenDay = DateTime.Today;
+    private readonly HashSet<string> _remindedKeys = new(StringComparer.Ordinal);
 
     private bool _menuOpen;
     private bool _futureOpen;
     private bool _settingsOpen;
     private bool _helpOpen;
+    private bool _confirming;
+
+    /// <summary>
+    /// The confirmation that is running right now. A portal material card downloads a file, so the
+    /// work is not instant; the UI shows "working" and tests wait on this.
+    /// </summary>
+    public Task? ConfirmationInFlight { get; private set; }
     private string _inputText = string.Empty;
     private string _toast = string.Empty;
     private bool _languageMenuOpen;
@@ -34,12 +44,76 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     public ShellViewModel(IShellDataSource? source = null)
     {
         _source = source ?? new DemoShellDataSource();
-        Settings = new SettingsViewModel();
+        Settings = new SettingsViewModel(includeDeveloperPreview: _source.IsSample);
+        Settings.Privacy.Attach(() => _source.OutboundRecords(PrivacyViewModel.Shown));
         WireModelSection();
         Today = new TodayViewModel();
         Calendar = new CalendarViewModel();
-        Reasoning = new ReasoningViewModel();
         Dialog = new DialogViewModel();
+        Reader = new ReaderViewModel(() => _source.CreateReader());
+
+        // Before flagged text goes to the cloud the user is asked here, on the UI thread, and only
+        // their answer releases it (plan C2/C3/C10).
+        _source.SetOutboundConsent(AskOutboundAsync);
+
+        // Study page: the reader says what happened, the shell records it and refreshes the page.
+        Study = new StudyViewModel(_source, OpenStudyDocumentAsync);
+        Reader.DocumentOpened += (_, _) =>
+        {
+            Record(() =>
+            {
+                _source.StudyOpened(Reader.DocumentPath, Reader.Title, Reader.PageCount);
+                _source.StudyPageSeen(Reader.DocumentPath, Reader.CurrentPage);
+            });
+            Study.Refresh(Reader.DocumentPath);
+        };
+        Reader.PageShown += (_, page) => Record(() => _source.StudyPageSeen(Reader.DocumentPath, page));
+        Reader.QuestionAnswered += (_, exchange) =>
+        {
+            Record(() => _source.StudyAsked(Reader.DocumentPath, exchange.Page, exchange.Question));
+            Study.Refresh();
+        };
+        Reader.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(ReaderViewModel.IsOpen)) return;
+            UpdateNavState();
+            // back from the reader: the last page has moved on
+            if (!Reader.IsOpen) Study.Refresh();
+        };
+        Study.Refresh();
+
+        // "add to review sheet" in the reader: the press is the user's consent; the shell carries it
+        Reader.SaveToReview = draft =>
+        {
+            (ReviewItem? Item, string? Failure) result;
+            try
+            {
+                result = _source.ReviewAdd(draft);
+            }
+            catch (Exception ex)
+            {
+                result = (null, ex.Message);
+            }
+
+            if (result.Failure is null) Study.Review.Refresh();
+            return result.Failure;
+        };
+        Study.Review.Refresh();
+        Advanced = new AdvancedViewModel(
+            save: (row, text) =>
+            {
+                var result = _source.SavePromptOverride(row.PromptKey, row.SegmentId, text);
+                return result;
+            },
+            reset: row => _source.ResetPromptOverride(row.PromptKey, row.SegmentId),
+            tryRun: async item => item.ShowTry(await _source.TryPromptAsync(item.PromptKey).ConfigureAwait(true)));
+
+        // the chevron in the model section tracks "the panel was opened from here"
+        Advanced.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AdvancedViewModel.IsOpen) && !Advanced.IsOpen)
+                Settings.Model.ResetAdvancedChevron();
+        };
         Dialog.RequestClose += () => FinishDialog();
 
         ToggleDrawerCommand = new RelayCommand(ToggleMenu);
@@ -58,13 +132,20 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ToggleLanguageMenuCommand = new RelayCommand(() => IsLanguageMenuOpen = !IsLanguageMenuOpen);
         GoHomeCommand = new RelayCommand(GoHome);
         SubmitInputCommand = new RelayCommand(SubmitInput);
+        MicCommand = new RelayCommand(ToggleListening);   // press to start, press again to stop
         CheckMailCommand = new RelayCommand(() => _ = CheckMailAsync());
+        CheckWebCommand = new RelayCommand(() => _ = CheckWebAsync());
 
         Cards =
         [
             // 1: compressed calendar — the date title plus the confirmed plan rows.
             new CardViewModel(CardKind.Calendar, "\uE787", BuildCalendar, () => Localizer.Get("Card.Row.New"),
-                onDateClick: Calendar.Open),
+                onDateClick: () => Navigate(NavPage.Calendar),
+                onAdd: () =>
+                {
+                    Navigate(NavPage.Calendar);
+                    Calendar.OpenForAdd(DateTime.Today);
+                }),
             // 2: pending items — pink, no "+" in the sketch.
             new CardViewModel(CardKind.Pending, "\uE9D5", BuildPending, () => Localizer.Get("Card.Row.New"),
                 onItemClick: item => BeginIncoming(item, Cards[1])),
@@ -72,6 +153,145 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             new CardViewModel(CardKind.Note, "\uE70F", BuildNote, () => Localizer.Get("Card.Row.New"),
                 onItemClick: item => BeginNote(item, Cards[2])),
         ];
+
+        // The calendar window writes the user's own entries; the home card re-reads after each write.
+        Calendar.Attach(_source, () =>
+        {
+            Cards[0].Refresh();
+            RefreshOverview();
+        });
+
+        // Re-layout v2 (plan A8): the calendar is a page, not a floating window.
+        Calendar.SetEmbedded(true);
+
+        // proposal UC09: the study plan is the calendar page in "plan mode"; its draft is a
+        // pending proposal, so every change to it re-reads the inbox
+        StudyPlan = new StudyPlanViewModel(_source);
+        StudyPlan.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(StudyPlanViewModel.IsOpen))
+            {
+                OnPropertyChanged(nameof(ShowCalendarMonth));
+                OnPropertyChanged(nameof(ShowStudyPlan));
+            }
+        };
+        // a block left out or a colour changed: the inbox card and the assistant's small week follow
+        StudyPlan.ChoiceChanged += () =>
+        {
+            Cards[1].Refresh();
+            RefreshPlanPictures();
+        };
+        StudyPlan.Changed += () =>
+        {
+            Cards[1].Refresh();
+            Cards[0].Refresh();
+            RefreshOverview();
+        };
+        StudyPlan.Written += (day, count) =>
+        {
+            var done = string.Format(Localizer.Get("Plan.Done"), count);
+            Calendar.ShowDay(day, done);
+            SetToast(done);
+        };
+        StudyPlan.GuidanceRequested += () =>
+        {
+            Navigate(NavPage.Sandbox);
+            if (!Sandbox.IsEditingGuidance) Sandbox.EditGuidanceCommand.Execute(null);
+        };
+        StudyPlan.TasksRequested += () => Navigate(NavPage.Tasks);
+        PlanStudyCommand = new RelayCommand(StartStudyPlan);
+        OpenStudyPlanCommand = new RelayCommand(OpenStudyPlan);
+
+        // proposal UC06: the tasks page writes the student's own tasks
+        Tasks = new TasksViewModel(_source);
+        Tasks.Changed += () =>
+        {
+            RefreshOverview();
+            UpdateTaskBadge();
+        };
+        NavigateCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is NavPage page) Navigate(page);
+            else if (parameter is string name && Enum.TryParse<NavPage>(name, out var parsed)) Navigate(parsed);
+        });
+        NavLearning =
+        [
+            new NavItem(NavPage.Today, "\uE80F", "Nav.Today", "Ctrl+1", NavigateTo(NavPage.Today)),
+            new NavItem(NavPage.Calendar, "\uE787", "Nav.Calendar", "Ctrl+2", NavigateTo(NavPage.Calendar)),
+            new NavItem(NavPage.Tasks, "\uE73A", "Nav.Tasks", "Ctrl+3", NavigateTo(NavPage.Tasks)),
+            new NavItem(NavPage.Study, "\uE736", "Nav.Study", "Ctrl+4", NavigateTo(NavPage.Study)),
+        ];
+        NavAi =
+        [
+            new NavItem(NavPage.Inbox, "\uE9D5", "Nav.Inbox", "Ctrl+5", NavigateTo(NavPage.Inbox)),
+            new NavItem(NavPage.Sandbox, "\uE8A5", "Nav.Sandbox", "Ctrl+6", NavigateTo(NavPage.Sandbox)),
+        ];
+        Cards[1].Items.CollectionChanged += (_, _) => UpdateInboxBadge();
+        UpdateNavState();
+        UpdateInboxBadge();
+
+        // Today page (visual unification): the 7-day strip, the summary line, inline decisions,
+        // and an assistant panel that stays closed until it is asked something.
+        ToggleAssistantCommand = new RelayCommand(() => AssistantOpen = !AssistantOpen);
+        NewConversationCommand = new RelayCommand(() =>
+        {
+            Chat.Clear();
+            OnPropertyChanged(nameof(ChatIsEmpty));
+            _source.NewConversation();
+        });
+        ConfirmIncomingCommand = new RelayCommand(parameter =>
+        {
+            if (HeadOf(parameter) is not { } item) return;
+            if (item.Plan is not null)
+            {
+                ConfirmPlanFromInbox();
+                return;
+            }
+
+            _dialogItem = item;
+            _dialogCard = Cards[1];
+            _dialogOrigin = DialogOrigin.Pending;
+            ConfirmIncoming();
+        });
+        IgnoreIncomingCommand = new RelayCommand(parameter =>
+        {
+            if (HeadOf(parameter) is not { } item) return;
+            _dialogItem = item;
+            _dialogCard = Cards[1];
+            _dialogOrigin = DialogOrigin.Pending;
+            AskIgnore(); // ignoring still asks once: it cannot be undone
+        });
+        ReviseIncomingCommand = new RelayCommand(parameter =>
+        {
+            if (HeadOf(parameter) is not { } item) return;
+            _dialogItem = item;
+            _dialogCard = Cards[1];
+            _dialogOrigin = DialogOrigin.Pending;
+            ReviseIncoming();
+        });
+        AskSuggestionCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is not string text || text.Length == 0) return;
+            InputText = text;
+            SubmitInput();
+        });
+        AddEntryTodayCommand = new RelayCommand(() =>
+        {
+            Navigate(NavPage.Calendar);
+            Calendar.OpenForAdd(DateTime.Today);
+        });
+        // The calendar's "ask the assistant": start the sentence with the selected day and
+        // hand over to the assistant. What it proposes still waits in the inbox for a yes.
+        AskAssistantForEntryCommand = new RelayCommand(() =>
+        {
+            InputText = string.Format(Localizer.Get("Calendar.AskAi.Prefill"),
+                Calendar.SelectedDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            AssistantOpen = true;
+            InputFocusRequested?.Invoke(this, EventArgs.Empty);
+        });
+        Cards[0].Items.CollectionChanged += (_, _) => RefreshOverview();
+        Today.Items.CollectionChanged += (_, _) => OnPropertyChanged(nameof(RemindersText));
+        RefreshOverview();
 
         // The backdrop also covers the reminder drawer; keep its binding in sync.
         Today.PropertyChanged += (_, e) =>
@@ -88,10 +308,293 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             Toast = string.Empty;
         };
 
+        // plan B5 / proposal T9: what is due is asked every half minute and shown until dismissed
+        _reminderTimer.Tick += (_, _) => CheckReminders(DateTime.Now);
+        _reminderTimer.Start();
+        CheckReminders(DateTime.Now);
+
         RefreshText();
     }
 
     public SettingsViewModel Settings { get; }
+
+    // ---------- re-layout v2: navigation, pages and the assistant panel ----------
+
+    private NavPage _page = NavPage.Today;
+
+    /// <summary>Parameter is a <see cref="NavPage"/> or its name ("Calendar"); used by keyboard shortcuts.</summary>
+    public RelayCommand NavigateCommand { get; }
+
+    /// <summary>The learning group of the left navigation: today, calendar, study.</summary>
+    public ObservableCollection<NavItem> NavLearning { get; }
+
+    /// <summary>The AI group of the left navigation: what waits for the user's decision.</summary>
+    public ObservableCollection<NavItem> NavAi { get; }
+
+    public NavPage CurrentPage => _page;
+    public bool IsTodayPage => _page == NavPage.Today;
+    public bool IsCalendarPage => _page == NavPage.Calendar;
+    public bool IsTasksPage => _page == NavPage.Tasks;
+
+    /// <summary>The tasks page.</summary>
+    public TasksViewModel Tasks { get; }
+
+    /// <summary>Overdue tasks show as a badge on the navigation item.</summary>
+    private void UpdateTaskBadge()
+    {
+        if (NavLearning is null) return;
+        Tasks.Refresh();
+        foreach (var item in NavLearning.Where(i => i.Page == NavPage.Tasks)) item.Badge = Tasks.OverdueCount;
+        OnPropertyChanged(nameof(TodaySummary));
+    }
+    public bool IsStudyPage => _page == NavPage.Study;
+    public bool IsInboxPage => _page == NavPage.Inbox;
+    public bool IsSandboxPage => _page == NavPage.Sandbox;
+
+    /// <summary>The conversation in the assistant panel, oldest first.</summary>
+    public ObservableCollection<ChatMessage> Chat { get; } = [];
+
+    public bool ChatIsEmpty => Chat.Count == 0;
+
+    /// <summary>Header line of the page area on "today": the date in the chosen language.</summary>
+    public string TodayTitle
+    {
+        get
+        {
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(Localizer.Current);
+            return DateTime.Today.ToString(Localizer.Get("Today.DateFormat"), culture);
+        }
+    }
+
+    private string _modelBadge = string.Empty;
+    private bool _modelIsCloud;
+
+    /// <summary>Which model answers in the assistant panel: local or cloud, and its name.</summary>
+    public string ModelBadge
+    {
+        get => _modelBadge;
+        private set => Set(ref _modelBadge, value);
+    }
+
+    public bool ModelIsCloud
+    {
+        get => _modelIsCloud;
+        private set => Set(ref _modelIsCloud, value);
+    }
+
+    /// <summary>How many things wait for a decision (one proposal counts once, however many rows it has).</summary>
+    public int PendingCount => Inbox.Count;
+
+    private RelayCommand NavigateTo(NavPage page) => new(() => Navigate(page));
+
+    /// <summary>Switch the page area. Overlays close, so the page is what the user sees.</summary>
+    public void Navigate(NavPage page)
+    {
+        // the reader is a page too: another page in the navigation replaces it
+        if (Reader.IsOpen) Reader.Close();
+        if (SettingsOpen) SettingsOpen = false;
+        HelpOpen = false;
+        MenuOpen = false;
+        Today.CloseList();
+        StudyPlan.Close(); // plan mode ends with any move; the draft stays in the inbox
+        if (page == NavPage.Calendar) Calendar.Open();
+        if (page == NavPage.Sandbox) Sandbox.Refresh();
+        if (page == NavPage.Tasks) Tasks.Arrive();
+
+        _page = page;
+        UpdateNavState();
+    }
+
+    private void UpdateNavState()
+    {
+        if (NavLearning is null || NavAi is null) return;
+        // settings marks its own button; the reader belongs to Study
+        var shown = Reader is { IsOpen: true } ? NavPage.Study : _page;
+        foreach (var item in NavLearning.Concat(NavAi)) item.IsActive = !_settingsOpen && item.Page == shown;
+        OnPropertyChanged(nameof(CurrentPage));
+        OnPropertyChanged(nameof(IsTodayPage));
+        OnPropertyChanged(nameof(IsCalendarPage));
+        OnPropertyChanged(nameof(ShowCalendarMonth));
+        OnPropertyChanged(nameof(ShowStudyPlan));
+        OnPropertyChanged(nameof(IsTasksPage));
+        OnPropertyChanged(nameof(IsStudyPage));
+        OnPropertyChanged(nameof(IsInboxPage));
+        OnPropertyChanged(nameof(IsSandboxPage));
+    }
+
+    private void UpdateInboxBadge()
+    {
+        if (NavAi is null) return;
+        RefreshPendingPreview();
+        foreach (var item in NavAi.Where(i => i.Page == NavPage.Inbox)) item.Badge = PendingCount;
+        OnPropertyChanged(nameof(PendingCount));
+        OnPropertyChanged(nameof(StudyPlanWaiting));
+    }
+
+    // ---------- today page: strip, summary, inline decisions, assistant open/closed ----------
+
+    /// <summary>How many pending items the today page shows before "view all".</summary>
+    public const int PendingPreviewCount = 2;
+
+    private bool _assistantOpen;
+
+    public RelayCommand ToggleAssistantCommand { get; }
+
+    /// <summary>Clear the panel and forget the earlier turns.</summary>
+    public RelayCommand NewConversationCommand { get; }
+
+    /// <summary>Confirm a pending item straight from its row; parameter is the <see cref="CardItem"/>.</summary>
+    public RelayCommand ConfirmIncomingCommand { get; }
+
+    /// <summary>Ignore a pending item from its row; still asks once before it is dropped.</summary>
+    public RelayCommand IgnoreIncomingCommand { get; }
+
+    /// <summary>Correct a pending item from its row (opens the edit form).</summary>
+    public RelayCommand ReviseIncomingCommand { get; }
+
+    /// <summary>A suggestion row in the empty assistant panel: parameter is the text to ask.</summary>
+    public RelayCommand AskSuggestionCommand { get; }
+
+    /// <summary>The strip's "new" button: the calendar page on today with an empty form.</summary>
+    public RelayCommand AddEntryTodayCommand { get; }
+
+    /// <summary>
+    /// The assistant panel is closed until it is asked something, so the page has the room.
+    /// While it is closed, the input lives in a pill at the bottom of the page.
+    /// </summary>
+    public bool AssistantOpen
+    {
+        get => _assistantOpen;
+        set
+        {
+            if (!Set(ref _assistantOpen, value)) return;
+            OnPropertyChanged(nameof(AssistantClosed));
+        }
+    }
+
+    public bool AssistantClosed => !_assistantOpen;
+
+    /// <summary>Today and the six days after it.</summary>
+    public ObservableCollection<StripDay> Strip { get; } = [];
+
+    /// <summary>Everything that waits for a decision, one entry per proposal (the inbox page).</summary>
+    public ObservableCollection<InboxEntry> Inbox { get; } = [];
+
+    /// <summary>The first pending entries, shown on the today page with inline decisions.</summary>
+    public ObservableCollection<InboxEntry> PendingPreview { get; } = [];
+
+    /// <summary>Opens the assistant with a sentence started for the calendar's selected day.</summary>
+    public RelayCommand AskAssistantForEntryCommand { get; }
+
+    /// <summary>Raised when the assistant's input should take the keyboard (the view focuses it).</summary>
+    public event EventHandler? InputFocusRequested;
+
+    private static CardItem? HeadOf(object? parameter) => parameter switch
+    {
+        InboxEntry entry => entry.Head,
+        CardItem item => item,
+        _ => null,
+    };
+
+    public bool PendingIsEmpty => PendingCount == 0;
+
+    public bool HasMorePending => PendingCount > PendingPreviewCount;
+
+    public string PendingViewAllText => string.Format(Localizer.Get("Today.ViewAll"), PendingCount);
+
+    /// <summary>One line under the date: "2 entries today · 2 to confirm".</summary>
+    public string TodaySummary
+    {
+        get
+        {
+            var line = string.Format(Localizer.Get("Today.Summary"), Strip.Count > 0 ? Strip[0].Count : 0, PendingCount);
+            var due = Tasks is null ? 0 : Tasks.OverdueCount + Tasks.DueTodayCount;
+            return due == 0 ? line : line + " · " + string.Format(Localizer.Get("Today.Summary.Tasks"), due);
+        }
+    }
+
+    public string RemindersText => string.Format(Localizer.Get("Today.Reminders"), Today.Items.Count);
+
+    public IReadOnlyList<string> Suggestions =>
+    [
+        Localizer.Get("Assistant.Suggest1"),
+        Localizer.Get("Assistant.Suggest2"),
+        Localizer.Get("Assistant.Suggest3"),
+    ];
+
+    /// <summary>Re-read the next seven days. Called when the plan, the language or the day may have changed.</summary>
+    public void RefreshOverview()
+    {
+        if (Tasks is not null)
+        {
+            Tasks.Refresh();
+            if (NavLearning is not null)
+                foreach (var item in NavLearning.Where(i => i.Page == NavPage.Tasks)) item.Badge = Tasks.OverdueCount;
+        }
+        if (Strip is null || Calendar is null) return;
+
+        var today = DateTime.Today;
+        IReadOnlyList<CalendarEntry> week;
+        try
+        {
+            week = _source.CalendarEntries(today, today.AddDays(6));
+        }
+        catch (Exception)
+        {
+            // The strip is an overview: a store that cannot answer must not stop the shell
+            // from opening. The calendar page reports the error when it is used.
+            week = [];
+        }
+
+        var byDay = week
+            .GroupBy(e => e.Date.Date)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<CalendarEntry>)g.OrderBy(e => e.Start, StringComparer.Ordinal).ToList());
+        var weekdays = Calendar.WeekdayHeaders;
+
+        Strip.Clear();
+        for (var i = 0; i < 7; i++)
+        {
+            var date = today.AddDays(i);
+            var entries = byDay.TryGetValue(date, out var found) ? found : [];
+            Strip.Add(new StripDay(date, weekdays[((int)date.DayOfWeek + 6) % 7], entries,
+                new RelayCommand(() =>
+                {
+                    Navigate(NavPage.Calendar);
+                    Calendar.OpenForAdd(date);
+                })));
+        }
+
+        OnPropertyChanged(nameof(TodaySummary));
+    }
+
+    private void RefreshPendingPreview()
+    {
+        if (PendingPreview is null || Cards is null || Cards.Count < 2) return;
+
+        Inbox.Clear();
+        foreach (var entry in InboxEntry.Group(Cards[1].Items))
+        {
+            // a study plan is corrected on its own page, never in the one-event edit form
+            entry.CanRevise = !entry.IsPlan && _source.PendingDraftOf(entry.Head) is not null;
+            Inbox.Add(entry);
+        }
+
+        PendingPreview.Clear();
+        foreach (var entry in Inbox.Take(PendingPreviewCount)) PendingPreview.Add(entry);
+        OnPropertyChanged(nameof(PendingIsEmpty));
+        OnPropertyChanged(nameof(HasMorePending));
+        OnPropertyChanged(nameof(PendingViewAllText));
+        OnPropertyChanged(nameof(TodaySummary));
+    }
+
+    private void UpdateModelBadge()
+    {
+        var cloud = _source.CloudSettings();
+        ModelIsCloud = cloud.Configured;
+        ModelBadge = cloud.Configured
+            ? string.Format(Localizer.Get("Assistant.Cloud"), cloud.Model)
+            : string.Format(Localizer.Get("Assistant.Local"), _source.AnsweringModelName());
+    }
 
     /// <summary>Today's reminders: the line at the top of the window.</summary>
     public TodayViewModel Today { get; }
@@ -99,8 +602,79 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>The floating calendar window (opened from the first card's date).</summary>
     public CalendarViewModel Calendar { get; }
 
-    /// <summary>The record list and the thought trace; two independent panels.</summary>
-    public ReasoningViewModel Reasoning { get; }
+    // ---------- study plan (proposal UC09): the calendar page in plan mode ----------
+
+    public StudyPlanViewModel StudyPlan { get; }
+
+    /// <summary>"Plan my study" (tasks page, today page): draft or reopen, then show the plan page.</summary>
+    public RelayCommand PlanStudyCommand { get; }
+
+    /// <summary>"View plan" (calendar banner, inbox card, assistant answer): the waiting draft.</summary>
+    public RelayCommand OpenStudyPlanCommand { get; }
+
+    /// <summary>The calendar page shows its month (plan mode is off).</summary>
+    public bool ShowCalendarMonth => IsCalendarPage && !StudyPlan.IsOpen;
+
+    /// <summary>The calendar page shows the study plan instead of the month.</summary>
+    public bool ShowStudyPlan => IsCalendarPage && StudyPlan.IsOpen;
+
+    /// <summary>A plan draft waits in the inbox: the calendar says so above the month.</summary>
+    public bool StudyPlanWaiting => Cards is { Count: > 1 } && Cards[1].Items.Any(i => i.Plan is not null);
+
+    /// <summary>The data source, for the screenshot states only (they reach the demo's fixtures).</summary>
+    internal IShellDataSource Source => _source;
+
+    private void StartStudyPlan()
+    {
+        Navigate(NavPage.Calendar);
+        if (StudyPlan.Start() is { } failure) Calendar.Notify(failure, error: true);
+    }
+
+    private void OpenStudyPlan()
+    {
+        Navigate(NavPage.Calendar);
+        if (!StudyPlan.Open())
+        {
+            Calendar.Notify(Localizer.Get("Plan.Gone"), error: true);
+            Cards[1].Refresh(); // the card was stale
+        }
+    }
+
+    /// <summary>
+    /// "Confirm" on the plan card: written at once, unless a chosen block now overlaps the
+    /// calendar; then nothing is written and the plan page opens on the conflict.
+    /// </summary>
+    private void ConfirmPlanFromInbox()
+    {
+        var (written, failure) = StudyPlan.ConfirmFromInbox();
+        if (failure is not null)
+        {
+            SetToast(failure);
+            return;
+        }
+
+        if (written) return; // the plan's events re-read the boards and say what was written
+        Navigate(NavPage.Calendar);
+        StudyPlan.Open();
+    }
+
+    /// <summary>
+    /// The "AI notes" page: what the AI wrote in its sandbox and what it did (plan C1). It
+    /// replaces the record list and the thought trace, which only ever showed fixed demo text.
+    /// </summary>
+    public SandboxViewModel Sandbox => _sandbox ??= new SandboxViewModel(_source, section =>
+    {
+        // notes are also the today page's notes card
+        if (section == "notes" && Cards.Count > 2) Cards[2].Refresh();
+    });
+
+    private SandboxViewModel? _sandbox;
+
+    /// <summary>The point-read window: a document on screen, a box, and an answer.</summary>
+    public ReaderViewModel Reader { get; }
+
+    /// <summary>The advanced-settings window: prompts and inference parameters (read-only in P0).</summary>
+    public AdvancedViewModel Advanced { get; }
 
     /// <summary>One dialog surface for the incoming decision, ignore confirmation,
     /// composer and note flows.</summary>
@@ -126,6 +700,156 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     public RelayCommand ToggleLanguageMenuCommand { get; }
     public RelayCommand GoHomeCommand { get; }
     public RelayCommand SubmitInputCommand { get; }
+
+    /// <summary>The drawer's web tile: read the pages now, exactly like Check email reads mail.</summary>
+    public RelayCommand CheckWebCommand { get; }
+
+    /// <summary>
+    /// Press the web tile: fetch, extract what matters into 待确认, and say what happened. Same
+    /// shape as Check email, because it is the same kind of action.
+    /// </summary>
+    private async Task CheckWebAsync()
+    {
+        SetToast(Localizer.Get("Tile.ReadingWeb"));
+        MenuOpen = false;
+
+        string summary;
+        try
+        {
+            summary = await Task.Run(() => _source.FetchWebNow());
+        }
+        catch (Exception ex)
+        {
+            SetToast(ex.Message);
+            return;
+        }
+
+        ReloadBoards();
+        SetToast(summary);
+    }
+
+    /// <summary>The microphone in the composer: one press, one utterance, text in the box.</summary>
+    public RelayCommand MicCommand { get; }
+
+    private bool _isListening;
+    private string _voiceHint = string.Empty;
+
+    public bool IsListening
+    {
+        get => _isListening;
+        private set
+        {
+            if (!Set(ref _isListening, value)) return;
+            MicCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(MicGlyph));
+        }
+    }
+
+    /// <summary>Listening uses a filled microphone so the state is visible without a spinner.</summary>
+    public string MicGlyph => IsListening ? "\uE71A" : "\uE720";
+
+    public string MicTooltip => Localizer.Get(IsListening ? "Composer.Listening" : "Composer.Mic");
+
+    /// <summary>The button turns accent-coloured while it is capturing.</summary>
+    public string MicBackground => IsListening ? "#FFD9534F" : "#FFCFCFD8";
+
+    public string VoiceHint
+    {
+        get => _voiceHint;
+        private set
+        {
+            if (!Set(ref _voiceHint, value)) return;
+            OnPropertyChanged(nameof(HasVoiceHint));
+        }
+    }
+
+    public bool HasVoiceHint => _voiceHint.Length > 0;
+
+    /// <summary>How long one press may keep listening, shown to the person so stopping is predictable.</summary>
+    public const int ListenSeconds = 15;
+
+    private CancellationTokenSource? _listenCts;
+
+    /// <summary>
+    /// Press to start, press again to stop. The three ways capture ends are all visible: the
+    /// person stopping it, the recogniser deciding the sentence is finished, and the time box.
+    /// </summary>
+    private void ToggleListening()
+    {
+        if (IsListening)
+        {
+            StopListening();
+            return;
+        }
+
+        _ = ListenAsync();
+    }
+
+    /// <summary>Stop capturing now; whatever was heard so far is kept.</summary>
+    private void StopListening()
+    {
+        if (_listenCts is null) return;
+
+        VoiceHint = Localizer.Get("Composer.Stopping");
+        try { _listenCts.Cancel(); } catch { /* already finished */ }
+    }
+
+    /// <summary>
+    /// Capture one utterance and put it in the input box. A failure is reported where the person
+    /// is looking (the hint under the pill), not only as a toast.
+    /// </summary>
+    private async Task ListenAsync()
+    {
+        if (IsListening) return;
+
+        var status = _source.SpeechStatus();
+        if (!status.Available)
+        {
+            VoiceHint = status.Detail.Length > 0 ? status.Detail : Localizer.Get("Composer.MicUnavailable");
+            SetToast(VoiceHint);
+            return;
+        }
+
+        // pressed inside the dialog's composer: the words belong there, not in the bottom box
+        var intoComposer = Dialog.IsOpen && Dialog.ShowComposer;
+        using var cts = new CancellationTokenSource();
+        _listenCts = cts;
+        IsListening = true;
+        VoiceHint = string.Format(Localizer.Get("Composer.Listening"), ListenSeconds);
+        try
+        {
+            var result = await _source.ListenAsync(cts.Token).ConfigureAwait(true);
+            if (!result.Ok)
+            {
+                VoiceHint = result.Error;
+                return;
+            }
+
+            if (intoComposer && Dialog.IsOpen)
+                Dialog.ComposerText = Dialog.ComposerText.Trim().Length == 0
+                    ? result.Text
+                    : Dialog.ComposerText.TrimEnd() + " " + result.Text;
+            else
+                InputText = InputText.Trim().Length == 0
+                    ? result.Text
+                    : InputText.TrimEnd() + " " + result.Text;
+            VoiceHint = Localizer.Get("Composer.Heard") + " · " + result.Engine + " · " + result.ElapsedMs + " ms";
+        }
+        catch (OperationCanceledException)
+        {
+            VoiceHint = Localizer.Get("Composer.Stopped");
+        }
+        catch (Exception ex)
+        {
+            VoiceHint = ex.Message;
+            SetToast(ex.Message);
+        }
+        finally
+        {
+            _listenCts = null;
+            IsListening = false;
+        }
+    }
 
     /// <summary>The drawer's mail tile: read the permitted mailboxes now, then relist.</summary>
     public RelayCommand CheckMailCommand { get; }
@@ -205,6 +929,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         private set
         {
             if (!Set(ref _settingsOpen, value)) return;
+            UpdateNavState();
             OnPropertyChanged(nameof(IsMenuActive));
             OnPropertyChanged(nameof(IsSettingsActive));
             OnPropertyChanged(nameof(IsBackdropVisible));
@@ -301,6 +1026,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
     private void ToggleSettings()
     {
+        // settings would open under the reader
+        if (!SettingsOpen && Reader.IsOpen) Reader.Close();
         MenuOpen = false;
         HelpOpen = false;
         Today.CloseList();
@@ -322,6 +1049,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     public void ApplyLanguage(string culture)
     {
         Localizer.SetLanguage(culture);
+        _source.LanguageChanged(culture);
         IsLanguageMenuOpen = false;
         RefreshText();
         Toast = string.Empty;
@@ -345,15 +1073,30 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
         Settings.EmailRetrieval.SetAccounts(_source.EmailAccounts());
         Settings.WebBrowsing.SetSources(_source.WebSources());
+        foreach (var row in Settings.WebBrowsing.Sources)
+            row.SetCookieState(_source.WebCookieSet(row.Host));
 
+        Tasks.Refresh();
         var cloud = _source.CloudSettings();
         Settings.Model.SetCloudValues(cloud.Model, cloud.Url, cloud.Configured);
         Settings.Model.SetCloudStatus(cloud.Configured
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + cloud.Model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
         Calendar.RefreshText();
+        StudyPlan.RefreshText();
+        if (NavLearning is not null)
+            foreach (var item in NavLearning.Concat(NavAi)) item.RefreshText();
+        UpdateModelBadge();
+        RefreshOverview();
+        RefreshPendingPreview();
         Dialog.RefreshText(BuildDialogButtons);
-        Reasoning.RefreshText();
+        Dialog.Form?.RefreshText();
+        Sandbox.RefreshText();
+        Reader.RefreshText();
+        Study.RefreshText();
+        Outbound.RefreshText();
+        Advanced.RefreshText();
+        foreach (var reminder in DueReminders) reminder.RefreshText();
         foreach (var card in Cards) card.Refresh();
         Today.ResetSeeds(BuildTodaySeeds());
         RebuildLanguageMenu();
@@ -380,48 +1123,104 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Toast = string.Empty;
     }
 
-    /// <summary>The input box adds to today's reminders (the top line), not to a card.</summary>
+    /// <summary>
+    /// Re-layout v2: the input box is the assistant's. The question goes into the chat,
+    /// a "thinking…" line holds the answer's place, and the answer replaces it. Before v2
+    /// the text and the answer were both added to today's reminder line.
+    /// </summary>
     private void SubmitInput()
     {
         var text = InputText.Trim();
         if (text.Length == 0) return;
 
-        Today.Add(text);
         InputText = string.Empty;
-        SetToast(Localizer.Get("Toast.AddedToToday"));
-
-        _ = AskAndShowAsync(text);
+        Ask(text);
     }
 
-    /// <summary>Free text goes to the backing service; a non-empty answer lands on the line.</summary>
-    private async Task AskAndShowAsync(string text)
+    /// <summary>One question to the assistant, from the input box or from a note.</summary>
+    private void Ask(string text)
+    {
+        AssistantOpen = true; // asking is what opens the panel
+        Chat.Add(new ChatMessage(ChatRole.User, text));
+        var pending = new ChatMessage(ChatRole.Assistant, Localizer.Get("Assistant.Thinking"), isPending: true);
+        Chat.Add(pending);
+        OnPropertyChanged(nameof(ChatIsEmpty));
+
+        _ = AskAndShowAsync(text, pending);
+    }
+
+    /// <summary>Free text goes to the backing service; the answer replaces the pending line.</summary>
+    private async Task AskAndShowAsync(string text, ChatMessage pending)
     {
         try
         {
-            var answer = await _source.AskAsync(text).ConfigureAwait(true);
-            if (string.IsNullOrWhiteSpace(answer)) return;
+            var waiting = StudyPlanWaiting ? Cards[1].Items.FirstOrDefault(i => i.Plan is not null)?.Ref : null;
+            var reply = await _source.AskReplyAsync(text).ConfigureAwait(true);
+            if (reply?.Plan is { } plan)
+            {
+                // a study plan: the program says what it did (no model wrote this); a draft that was
+                // already waiting is that one, not a new one
+                var reopened = plan.Reference is not null && plan.Reference == waiting;
+                void ShowPlan() => ShowPlanAnswer(pending, plan, reopened);
+                if (Dispatcher.UIThread.CheckAccess()) ShowPlan();
+                else Dispatcher.UIThread.Post(ShowPlan);
+                return;
+            }
 
-            var line = answer.Trim();
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                ShowAnswer(line);
-            }
-            else
-            {
-                // A backing service may answer from a worker thread; the board is UI state.
-                Dispatcher.UIThread.Post(() => ShowAnswer(line));
-            }
+            var line = reply is null || string.IsNullOrWhiteSpace(reply.Answer) ? Localizer.Get("Assistant.NoAnswer") : reply.Answer.Trim();
+            var note = NoteOf(reply);
+            if (Dispatcher.UIThread.CheckAccess()) ShowAnswer(pending, line, note);
+            else Dispatcher.UIThread.Post(() => ShowAnswer(pending, line, note)); // a service may answer from a worker thread
         }
         catch (Exception ex)
         {
-            Dispatcher.UIThread.Post(() => SetToast(ex.Message));
+            Dispatcher.UIThread.Post(() => ShowAnswer(pending, ex.Message, null));
         }
     }
 
-    private void ShowAnswer(string line)
+    private static string? NoteOf(AssistantReply? reply)
     {
-        Today.Add(line, urgent: false);
-        SetToast(line);
+        if (reply is null) return null;
+        var notes = reply.Notes.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).ToList();
+        return notes.Count == 0 ? null : string.Join("\n", notes);
+    }
+
+    /// <summary>
+    /// The answer to a plan request: what was drafted (or reopened), the small week, and the way to
+    /// the page. A plan that staged nothing still leads to the page, where it says what did not fit.
+    /// </summary>
+    private void ShowPlanAnswer(ChatMessage pending, StudyPlanSnapshot plan, bool reopened)
+    {
+        pending.PlanReference = plan.Reference;
+        pending.PlanLink = plan.IsStaged ? ChatPlanLink.Open : plan.HasTasks ? ChatPlanLink.Start : ChatPlanLink.None;
+        ShowAnswer(pending, StudyPlanText.Reply(plan, reopened), StudyPlanText.ReplyNote(plan),
+            plan.ChosenBlocks.Count > 0 ? PlanThumb.From(plan, onGrey: true) : null);
+        // the page is open: it shows the draft the assistant just made or reopened
+        if (ShowStudyPlan && plan.IsStaged) StudyPlan.Open();
+    }
+
+    /// <summary>The assistant's small weeks follow the waiting draft (what is left out, the colours).</summary>
+    private void RefreshPlanPictures()
+    {
+        var plan = StudyPlan.Plan;
+        foreach (var message in Chat.Where(m => m.HasPlan && m.PlanReference is not null))
+        {
+            if (plan is not null && plan.Reference == message.PlanReference)
+                message.Plan = PlanThumb.From(plan, onGrey: true);
+        }
+    }
+
+    private void ShowAnswer(ChatMessage pending, string line, string? note, PlanThumb? plan = null)
+    {
+        pending.Text = line;
+        pending.Note = note;
+        pending.Plan = plan;
+        pending.IsPending = false;
+        // an answer may have proposed changes: the inbox and the cards re-read
+        ReloadBoards();
+        UpdateInboxBadge();
+        // the question and what the AI did are on the AI notes page now
+        if (IsSandboxPage) Sandbox.Refresh();
     }
 
     /// <summary>
@@ -447,14 +1246,14 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         }
 
         Settings.EmailRetrieval.ClearForm();
-        Settings.EmailRetrieval.ShowStatus($"已添加 {address}");
+        Settings.EmailRetrieval.ShowStatus(string.Format(Localizer.Get("Settings.Email.Added"), address));
         RefreshEmailAccounts();
     }
 
     private void RemoveEmailAccount(string address)
     {
         _source.RemoveEmailAccount(address);
-        Settings.EmailRetrieval.ShowStatus($"已删除 {address}");
+        Settings.EmailRetrieval.ShowStatus(string.Format(Localizer.Get("Settings.Email.Removed"), address));
         RefreshEmailAccounts();
     }
 
@@ -492,7 +1291,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         _source.SetUseThunderbird(enabled);
         var (status, available, _) = _source.ThunderbirdMail();
         Settings.EmailRetrieval.SetThunderbirdStatus(status, available, enabled);
-        SetToast(enabled ? "已开启：从 Thunderbird 读取邮件" : "已关闭 Thunderbird 读取");
+        SetToast(Localizer.Get(enabled ? "Mail.Toast.On" : "Mail.Toast.Off"));
     }
 
     /// <summary>A switch on one mailbox folder: persist it and keep the list in sync.</summary>
@@ -500,7 +1299,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     {
         _source.SetMailFolderEnabled(account, folder, enabled);
         RefreshMailFolders();
-        SetToast($"{account} / {folder}：" + (enabled ? "会读取" : "不读取"));
+        SetToast(string.Format(Localizer.Get("Mail.Toast.Folder"), account, folder, Localizer.Get(enabled ? "Mail.Toast.Reads" : "Mail.Toast.Skips")));
     }
 
     /// <summary>A mailbox switch: every folder of that mailbox follows it.</summary>
@@ -512,14 +1311,14 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         }
 
         RefreshMailFolders();
-        SetToast($"{mailbox}：" + (enabled ? "会读取" : "不读取"));
+        SetToast(string.Format(Localizer.Get("Mail.Toast.Mailbox"), mailbox, Localizer.Get(enabled ? "Mail.Toast.Reads" : "Mail.Toast.Skips")));
     }
 
     private void OnlyMailbox(string mailbox)
     {
         _source.SetOnlyMailbox(mailbox);
         RefreshMailFolders();
-        SetToast($"只读取 {mailbox}");
+        SetToast(string.Format(Localizer.Get("Mail.Toast.Only"), mailbox));
     }
 
     private void RefreshMailFolders()
@@ -533,6 +1332,29 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
     // ---------- retrieval: web pages ----------
 
+    /// <summary>Re-read the sources after an approval change, so the rows show the new state.</summary>
+    private void RefreshWebSources()
+    {
+        Settings.WebBrowsing.SetAllowedDomains(_source.WebAllowedDomains());
+        Settings.WebBrowsing.SetSources(_source.WebSources());
+        foreach (var row in Settings.WebBrowsing.Sources)
+            row.SetCookieState(_source.WebCookieSet(row.Host));
+    }
+
+    /// <summary>Read one page now and put the verdict on its row; never opens a login form.</summary>
+    private async Task ReadWebOnceAsync(WebSourceRow row)
+    {
+        row.ShowVerdict(Localizer.Get("Settings.Web.Reading"));
+        try
+        {
+            row.ShowVerdict(await _source.ReadWebOnceAsync(row.Url).ConfigureAwait(true));
+        }
+        catch (Exception ex)
+        {
+            row.ShowVerdict(ex.Message);
+        }
+    }
+
     private void AddWebSource(string url)
     {
         if (_source.AddWebSource(url) is { } failure)
@@ -542,15 +1364,19 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         }
 
         Settings.WebBrowsing.NewUrl = string.Empty;
-        Settings.WebBrowsing.ShowStatus("已添加");
+        Settings.WebBrowsing.ShowStatus(Localizer.Get("Settings.Web.Added"));
         Settings.WebBrowsing.SetSources(_source.WebSources());
+        foreach (var row in Settings.WebBrowsing.Sources)
+            row.SetCookieState(_source.WebCookieSet(row.Host));
     }
 
     private void RemoveWebSource(string url)
     {
         _source.RemoveWebSource(url);
-        Settings.WebBrowsing.ShowStatus("已删除");
+        Settings.WebBrowsing.ShowStatus(Localizer.Get("Settings.Web.Removed"));
         Settings.WebBrowsing.SetSources(_source.WebSources());
+        foreach (var row in Settings.WebBrowsing.Sources)
+            row.SetCookieState(_source.WebCookieSet(row.Host));
     }
 
     /// <summary>
@@ -586,18 +1412,65 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Today.ResetSeeds(_source.Today());
     }
 
+    /// <summary>
+    /// The connection test: one real request to what is typed in the form, off the UI thread.
+    /// The result line shows the endpoint's own error text when it fails — "找不到模型" is never
+    /// a verdict this method can produce.
+    /// </summary>
+    private void TestCloud(string model, string url, string apiKey)
+    {
+        Settings.Model.BeginTest();
+
+        _ = Task.Run(async () =>
+        {
+            CloudTestResult result;
+            try
+            {
+                result = await _source.TestCloudAsync(model, url, apiKey).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                result = new CloudTestResult(false, ex.Message, 0);
+            }
+
+            Dispatcher.UIThread.Post(() => Settings.Model.ShowTestResult(result));
+        });
+    }
+
     private void SaveCloud(string model, string url, string apiKey)
     {
         if (_source.SaveCloud(model, url, apiKey) is { } failure)
         {
+            // inline as well as a toast: the reason has to be readable next to the fields
+            Settings.Model.ShowSaveFailure(failure);
             SetToast(failure);
             return;
         }
 
-        Settings.Model.SetCloudStatus(_source.CloudSettings().Configured
+        Settings.Model.MarkSaved(model);
+
+        var saved = _source.CloudSettings();
+        Settings.Model.SetCloudValues(saved.Model, saved.Url, saved.Configured);
+        Settings.Model.SetCloudStatus(saved.Configured
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
+        UpdateModelBadge();
         SetToast(Localizer.Get("Settings.Model.CloudSavedShort"));
+    }
+
+    private void RemoveCloud()
+    {
+        if (_source.RemoveCloud() is { } failure)
+        {
+            Settings.Model.ShowSaveFailure(failure);
+            SetToast(failure);
+            return;
+        }
+
+        Settings.Model.MarkRemoved();
+        Settings.Model.SetCloudStatus(Localizer.Get("Settings.Model.CloudNotConfigured"));
+        UpdateModelBadge();
+        SetToast(Localizer.Get("Settings.Model.Removed"));
     }
 
     private void ToggleGpu(bool enabled)
@@ -627,15 +1500,23 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>The Model Configuration form reports intent through events; the shell answers.</summary>
     private void WireModelSection()
     {
-        Settings.Model.AdvancedRequested += () =>
-            ShowInfoDialog("Settings.Model.AdvancedTitle", "Settings.Model.AdvancedPending");
-        Settings.Model.CheckRequested += () => _ = CheckLocalModelAsync();
+        Settings.Model.AdvancedRequested += OpenAdvanced;
+        // Check opens the picker (the list of sizes plus the hardware recommendation); the download
+        // only starts once a model is chosen
+        Settings.Model.CheckRequested += () =>
+        {
+            Settings.Model.RefreshModelChoices(_source.LocalModelOptions(), _source.RecommendedLocalModelId());
+            Settings.Model.OpenModelPicker();
+        };
+        Settings.Model.ModelInstallRequested += id => _ = InstallChosenModelAsync(id);
         Settings.Model.AddRequested += () =>
             ShowInfoDialog("Settings.Model.AddTitle", "Settings.Model.AddPending");
         Settings.Model.DeleteRequested += AskRemoveLocalModel;
         Settings.Model.OllamaEnableRequested += EnableOllama;
         Settings.Model.GpuToggleRequested += ToggleGpu;
         Settings.Model.CloudSaveRequested += SaveCloud;
+        Settings.Model.CloudRemoveRequested += RemoveCloud;
+        Settings.Model.CloudTestRequested += TestCloud;
 
         Settings.EmailRetrieval.AddRequested += AddEmailAccount;
         Settings.EmailRetrieval.RemoveRequested += RemoveEmailAccount;
@@ -647,7 +1528,97 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Settings.EmailRetrieval.MailboxToggleRequested += ToggleMailbox;
         Settings.EmailRetrieval.OnlyMailboxRequested += OnlyMailbox;
         Settings.WebBrowsing.AddRequested += AddWebSource;
+        Settings.WebBrowsing.AllowRequested += row =>
+        {
+            var failure = _source.AllowWebDomain(row.Host);
+            Settings.WebBrowsing.ShowStatus(failure ?? Localizer.Get("Settings.Web.AllowOk") + " " + row.Host);
+            RefreshWebSources();
+        };
+        Settings.WebBrowsing.RevokeRequested += row =>
+        {
+            var failure = _source.RevokeWebDomain(row.Host);
+            Settings.WebBrowsing.ShowStatus(failure ?? Localizer.Get("Settings.Web.RevokeOk") + " " + row.Host);
+            RefreshWebSources();
+        };
+        Settings.WebBrowsing.ReadOnceRequested += row => _ = ReadWebOnceAsync(row);
+        Settings.WebBrowsing.CookieSaveRequested += row =>
+        {
+            var failure = _source.SetWebCookie(row.Host, row.CookieText.Trim());
+            if (failure is null)
+            {
+                row.CookieText = string.Empty;      // never keep the credential on screen
+                row.SetCookieState(true);
+            }
+            Settings.WebBrowsing.ShowStatus(failure ?? Localizer.Get("Settings.Web.CookieSaved") + " " + row.Host);
+        };
+        Settings.WebBrowsing.CookieClearRequested += row =>
+        {
+            var failure = _source.ClearWebCookie(row.Host);
+            if (failure is null) row.SetCookieState(false);
+            Settings.WebBrowsing.ShowStatus(failure ?? Localizer.Get("Settings.Web.CookieCleared") + " " + row.Host);
+        };
         Settings.WebBrowsing.RemoveRequested += RemoveWebSource;
+
+        // 门户: one sign-in, then a scan turns the course site into confirmation cards
+        Settings.Portal.SetSeed(_source.PortalSeedUrl());
+        Settings.Portal.SaveSeedRequested += url =>
+        {
+            var failure = _source.SetPortalSeedUrl(url);
+            Settings.Portal.ShowStatus(failure ?? Localizer.Get("Settings.Portal.SeedSaved"));
+        };
+        // storage: where the big files live, and the update check
+        Settings.Storage.SetCurrent(_source.DataRootPath(), _source.AppVersion());
+        Settings.Storage.DataRootRequested += path =>
+        {
+            var failure = _source.ChangeDataRoot(path);
+            Settings.Storage.ShowStatus(failure ?? Localizer.Get("Settings.Storage.Restart"));
+        };
+        Settings.Storage.UpdateRequested += async () =>
+        {
+            Settings.Storage.BeginUpdate();
+            string message;
+            try
+            {
+                message = await Task.Run(() => _source.CheckForUpdatesAsync());
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+            }
+
+            Settings.Storage.EndUpdate(message);
+        };
+
+        Settings.Portal.SignInRequestedAsync = () => _source.PortalSignInAsync();
+        Settings.Portal.ScanRequestedAsync = async () =>
+        {
+            // the scan does HTTP round trips and regex work over every page; keeping it off the UI
+            // thread is what stops "scan now" from freezing the window while it runs
+            var summary = await Task.Run(() => _source.PortalScanAsync());
+
+            // the scan stages proposals in the store; every card has to re-read them, the same way
+            // "check mail" does, or the pending list keeps showing what was there before the scan
+            ReloadBoards();
+            RefreshPendingPreview();
+            return summary;
+        };
+    }
+
+    /// <summary>
+    /// Open the advanced panel on whatever the backing store currently reports. P0 shows the
+    /// prompts and parameters read-only; the panel is a window over the settings page, so the
+    /// page stays where it was when it closes.
+    /// </summary>
+    private void OpenAdvanced()
+    {
+        try
+        {
+            Advanced.Open(_source.AdvancedSnapshot());
+        }
+        catch (Exception ex)
+        {
+            SetToast(ex.Message);
+        }
     }
 
     private void SetToast(string text)
@@ -657,9 +1628,125 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         if (HasToast) _toastTimer.Start();
     }
 
+    // ---------- reminders (plan B5) ----------
+
+    /// <summary>At most this many reminders are on screen; the newest is on top.</summary>
+    public const int RemindersShown = 3;
+
+    /// <summary>The reminders on screen, newest first.</summary>
+    public ObservableCollection<ReminderCard> DueReminders { get; } = [];
+
+    public bool HasDueReminders => DueReminders.Count > 0;
+
+    /// <summary>
+    /// Ask the data source what is due at <paramref name="now"/> and show what this run has not
+    /// shown yet. A reminder must never break the app, so a failing source shows nothing.
+    /// </summary>
+    public void CheckReminders(DateTime now)
+    {
+        // a window left open past midnight: today, overdue and the badge move to the new day
+        if (now.Date != _seenDay)
+        {
+            _seenDay = now.Date;
+            RefreshOverview();
+        }
+
+        IReadOnlyList<ReminderNotice> due;
+        try
+        {
+            due = _source.DueReminders(now);
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (var notice in due) ShowReminder(notice);
+    }
+
+    /// <summary>Show one reminder unless this run showed it already (a dismissed one does not come back).</summary>
+    public void ShowReminder(ReminderNotice notice)
+    {
+        if (!_remindedKeys.Add(notice.Key)) return;
+        DueReminders.Insert(0, new ReminderCard(notice, DismissReminder, OpenReminder));
+        while (DueReminders.Count > RemindersShown) DueReminders.RemoveAt(DueReminders.Count - 1);
+        OnPropertyChanged(nameof(HasDueReminders));
+    }
+
+    private void DismissReminder(ReminderCard card)
+    {
+        DueReminders.Remove(card);
+        OnPropertyChanged(nameof(HasDueReminders));
+    }
+
+    /// <summary>A block leads to the calendar, a task to the tasks page.</summary>
+    private void OpenReminder(ReminderCard card)
+    {
+        DismissReminder(card);
+        Navigate(card.IsBlock ? NavPage.Calendar : NavPage.Tasks);
+    }
+
+    /// <summary>The dialog shown before flagged text goes to the cloud.</summary>
+    public OutboundConsentViewModel Outbound { get; } = new();
+
+    /// <summary>Cloud calls run off the UI thread; the question is always shown on it.</summary>
+    private Task<OutboundAnswer> AskOutboundAsync(OutboundPrompt prompt) =>
+        Avalonia.Threading.Dispatcher.UIThread.CheckAccess()
+            ? Outbound.AskAsync(prompt)
+            : Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => Outbound.AskAsync(prompt));
+
+    /// <summary>The study page: documents read, where the user left off, and the pages asked about most.</summary>
+    public StudyViewModel Study { get; }
+
+    /// <summary>Open a document from the study page at a page; null on success, else the reason.</summary>
+    private async Task<string?> OpenStudyDocumentAsync(string path, int page)
+    {
+        // the reader is a full page: get the drawer and the settings page out of its way
+        ClosePanels();
+        return await Reader.OpenAsync(path, page).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// The reading record is a convenience: a write that fails must not get in the way of
+    /// reading, so the failure is dropped here and the page simply shows what was stored.
+    /// </summary>
+    private static void Record(Action write)
+    {
+        try
+        {
+            write();
+        }
+        catch (Exception)
+        {
+            // see above
+        }
+    }
+
+    /// <summary>Show a one-line message on the reasoning panel; used by the reader too.</summary>
+    public void Notify(string text) => SetToast(text);
+
     public void CloseOverlays()
     {
-        Reasoning.Close();
+        Reader.Close();
+        ClosePanels();
+    }
+
+    /// <summary>
+    /// What a click beside a floating panel closes: the help panel, the reminder list and the
+    /// language menu. The page under them stays open, the reader included.
+    /// </summary>
+    public void CloseFloating()
+    {
+        HelpOpen = false;
+        IsLanguageMenuOpen = false;
+        Today.CloseList();
+    }
+
+    /// <summary>Everything except the reader: used when the reader itself is what opens.</summary>
+    public void ClosePanels()
+    {
+        Advanced.Close();
+        Settings.Model.ResetAdvancedChevron();
         MenuOpen = false;
         SettingsOpen = false;
         HelpOpen = false;
@@ -681,6 +1768,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
     private void BeginIncoming(CardItem item, CardViewModel card)
     {
+        // a study plan's details are the plan page itself
+        if (item.Plan is not null)
+        {
+            OpenStudyPlan();
+            return;
+        }
+
         _dialogItem = item;
         _dialogCard = card;
         _dialogOrigin = DialogOrigin.Pending;
@@ -698,21 +1792,33 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     private void OpenDialog(DialogKind kind, string title, string body, bool composer = false,
         bool editor = false, string editorText = "", string composerText = "")
     {
-        Dialog.Open(kind, title, body, BuildDialogButtons(kind), composer, editor, editorText, composerText);
+        // a decision about a pending item shows the item the way its row does
+        var entry = _dialogOrigin == DialogOrigin.Pending
+                    && kind is DialogKind.IncomingDecision or DialogKind.IgnoreConfirm or DialogKind.Composer
+            ? EntryFor(_dialogItem)
+            : null;
+        Dialog.Open(kind, title, body, BuildDialogButtons(kind), composer, editor, editorText, composerText, entry);
+    }
+
+    /// <summary>The inbox entry a pending row belongs to (all rows of one proposal), or the row alone.</summary>
+    private InboxEntry? EntryFor(CardItem? item)
+    {
+        if (item is null) return null;
+        return InboxEntry.Group(Cards[1].Items).FirstOrDefault(entry => entry.Rows.Contains(item)) ?? new InboxEntry([item]);
     }
 
     /// <summary>Buttons for a kind; also used to re-label them after a language switch.</summary>
     private IEnumerable<DialogButton> BuildDialogButtons(DialogKind kind) => kind switch
     {
-        DialogKind.IncomingDecision =>
+        DialogKind.IncomingDecision => IncomingButtons(),
+        DialogKind.PendingEdit =>
         [
-            new(Localizer.Get("Dialog.Confirm"), new RelayCommand(ConfirmIncoming), true),
-            new(Localizer.Get("Dialog.Ignore"), new RelayCommand(AskIgnore)),
-            new(Localizer.Get("Dialog.More"), new RelayCommand(ComposeFromIncoming)),
+            new(Localizer.Get("Revise.Save"), new RelayCommand(SaveRevision), true),
+            new(Localizer.Get("Revise.Back"), new RelayCommand(BackToDecision)),
         ],
         DialogKind.IgnoreConfirm =>
         [
-            new(Localizer.Get("Dialog.IgnoreYes"), new RelayCommand(ConfirmIgnore), true),
+            new(Localizer.Get("Dialog.IgnoreYes"), new RelayCommand(ConfirmIgnore), true, Danger: true),
             new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
         ],
         DialogKind.Composer =>
@@ -732,7 +1838,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ],
         DialogKind.LocalModelDelete =>
         [
-            new(Localizer.Get("Dialog.Delete"), new RelayCommand(ConfirmRemoveLocalModel), true),
+            new(Localizer.Get("Dialog.Delete"), new RelayCommand(ConfirmRemoveLocalModel), true, Danger: true),
             new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
         ],
         DialogKind.NoteEdit =>
@@ -742,6 +1848,19 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         ],
         _ => [],
     };
+
+    /// <summary>Confirm, ignore, and edit when the source can correct this item (proposal UC10).</summary>
+    private IEnumerable<DialogButton> IncomingButtons()
+    {
+        var buttons = new List<DialogButton>
+        {
+            new(Localizer.Get("Dialog.Confirm"), new RelayCommand(ConfirmIncoming), true),
+            new(Localizer.Get("Dialog.Ignore"), new RelayCommand(AskIgnore)),
+        };
+        if (_dialogItem is { } item && _source.PendingDraftOf(item) is not null)
+            buttons.Add(new DialogButton(Localizer.Get("Dialog.Revise"), new RelayCommand(ReviseIncoming)));
+        return buttons;
+    }
 
     private void ShowInfoDialog(string titleKey, string bodyKey) =>
         Dialog.Open(DialogKind.Info, Localizer.Get(titleKey), Localizer.Get(bodyKey),
@@ -767,11 +1886,11 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     }
 
     /// <summary>
-    /// Check: install the bundled model when it is missing (with progress), then switch to
-    /// it. Downloading is I/O, so it runs off the UI thread; every completion comes back
-    /// through the dispatcher.
+    /// Installs the model the person picked in the list (with progress), then switches to it.
+    /// Downloading is I/O, so it runs off the UI thread; every completion comes back through the
+    /// dispatcher.
     /// </summary>
-    private async Task CheckLocalModelAsync()
+    private async Task InstallChosenModelAsync(string id)
     {
         Settings.Model.BeginInstall();
 
@@ -781,7 +1900,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         string? failure;
         try
         {
-            failure = await Task.Run(() => _source.InstallBuiltIn(progress));
+            failure = await Task.Run(() => _source.InstallLocalModel(id, progress));
         }
         catch (Exception ex)
         {
@@ -810,10 +1929,91 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         SetToast(_source.LocalModelStatus());
     }
 
-    private void ConfirmIncoming() => AcceptPlan(_dialogItem?.When ?? string.Empty, _dialogItem?.Title ?? string.Empty);
+    /// <summary>Confirmation path: the source writes the proposal, then the item leaves the list.</summary>
+    private void ConfirmIncoming()
+    {
+        if (_dialogItem is not { } confirmed || string.IsNullOrWhiteSpace(confirmed.Title))
+        {
+            FinishDialog();
+            return;
+        }
 
+        // a portal material card downloads a file inside the apply: keep that off the UI thread,
+        // and say so, or the window looks frozen until the download is done
+        if (_confirming) return;
+        _confirming = true;
+        SetToast(Localizer.Get("Confirm.Working"));
+        ConfirmationInFlight = ConfirmIncomingAsync(confirmed);
+    }
+
+    private async Task ConfirmIncomingAsync(CardItem confirmed)
+    {
+        try
+        {
+            // The write can be refused by the backing store (a change set that does not apply).
+            // In that case nothing is added and the item stays in place.
+            var failure = await Task.Run(() => _source.IncomingConfirmed(confirmed));
+            if (failure is { } reason)
+            {
+                SetToast(reason);
+                FinishDialog();
+                return;
+            }
+
+            var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
+            Cards[0].Items.Add(new CardItem(name, confirmed.When));
+            Today.Add(name, urgent: false);
+            FinishDialog(removeSource: true);
+        }
+        finally
+        {
+            _confirming = false;
+        }
+    }
+
+    // ---------- correcting a pending item ----------
+
+    private void ReviseIncoming()
+    {
+        if (_dialogItem is not { } item || _source.PendingDraftOf(item) is not { } draft)
+        {
+            SetToast(Localizer.Get("Revise.Nothing"));
+            return;
+        }
+
+        Dialog.Open(DialogKind.PendingEdit, Localizer.Get("Revise.Title"), string.Empty,
+            BuildDialogButtons(DialogKind.PendingEdit), form: new PendingEditViewModel(draft));
+    }
+
+    private void BackToDecision()
+    {
+        if (_dialogItem is { } item && _dialogCard is { } card) BeginIncoming(item, card);
+        else FinishDialog();
+    }
+
+    /// <summary>Save the corrections and show the decision again with what will now be written.</summary>
+    private void SaveRevision()
+    {
+        if (_dialogItem is not { } item || Dialog.Form is not { } form) return;
+
+        if (_source.RevisePending(item, form.ToDraft()) is { } failure)
+        {
+            form.Error = failure;
+            return;
+        }
+
+        // read the proposal again: its rows are rendered from what would now be written
+        var reference = item.Ref;
+        Cards[1].Refresh();
+        var again = Cards[1].Items.FirstOrDefault(i => !string.IsNullOrEmpty(reference) && i.Ref == reference) ?? item;
+        BeginIncoming(again, Cards[1]);
+        SetToast(Localizer.Get("Revise.Saved"));
+    }
+
+    // a plan's card in the dialog already says what it is; its one-line summary would only repeat it
     private void AskIgnore() =>
-        OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"), _dialogItem?.Summary ?? string.Empty);
+        OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"),
+            _dialogItem is { Plan: not null } ? string.Empty : _dialogItem?.Summary ?? string.Empty);
 
     private void ConfirmIgnore()
     {
@@ -825,14 +2025,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
                 FinishDialog();
                 return;
             }
+
+            // an ignored plan is gone: the plan page keeps nothing of it
+            if (ignored.Plan is not null && StudyPlan.Plan?.Reference == ignored.Ref) StudyPlan.Forget();
         }
 
         FinishDialog(removeSource: true);
     }
-
-    private void ComposeFromIncoming() =>
-        OpenDialog(DialogKind.Composer, Localizer.Get("Dialog.Composer.Title"),
-            _dialogItem?.Summary ?? string.Empty, composer: true);
 
     private void ComposeFromNote() =>
         OpenDialog(DialogKind.Composer, Localizer.Get("Dialog.Composer.Title"),
@@ -854,53 +2053,38 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         FinishDialog();
     }
 
-    /// <summary>The composer's Send: whatever was typed (or the item itself) becomes the plan.</summary>
+    /// <summary>"Let AI handle it": the note and the instruction go to the assistant; the note stays as it is.</summary>
     private void SendComposer()
     {
         var typed = Dialog.ComposerText.Trim();
-        AcceptPlan(_dialogItem?.When ?? string.Empty,
-            typed.Length > 0 ? typed : _dialogItem?.Title ?? string.Empty);
-    }
+        var note = _dialogItem?.Title?.Trim() ?? string.Empty;
+        FinishDialog();
+        if (typed.Length == 0 && note.Length == 0) return;
 
-    /// <summary>Confirmation path: the item becomes a plan entry and a reminder.</summary>
-    private void AcceptPlan(string when, string title)
-    {
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            FinishDialog();
-            return;
-        }
-
-        if (_dialogItem is { } confirmed)
-        {
-            switch (_dialogOrigin)
-            {
-                case DialogOrigin.Pending:
-                    // The write can be refused by the backing store (a change set that does
-                    // not apply). In that case nothing is added and the item stays in place.
-                    if (_source.IncomingConfirmed(confirmed) is { } failure)
-                    {
-                        SetToast(failure);
-                        FinishDialog();
-                        return;
-                    }
-
-                    break;
-                case DialogOrigin.Note:
-                    _source.NoteEdited(confirmed, title);
-                    break;
-            }
-        }
-
-        Cards[0].Items.Add(new CardItem(title, when));
-        Today.Add(title, urgent: false);
-        FinishDialog(removeSource: true);
+        var question = typed.Length == 0 || typed == note
+            ? string.Format(Localizer.Get("Note.AskAi"), note)
+            : note.Length == 0 || typed.Contains(note, StringComparison.Ordinal)
+                ? typed
+                : string.Format(Localizer.Get("Note.AskAiWith"), typed, note);
+        Ask(question);
     }
 
     /// <summary>The one way a dialog ends: forget the item, forget the origin, close the surface.</summary>
     private void FinishDialog(bool removeSource = false)
     {
-        if (removeSource && _dialogItem is not null) _dialogCard?.Remove(_dialogItem);
+        if (removeSource && _dialogItem is not null)
+        {
+            var reference = _dialogItem.Ref;
+            var card = _dialogCard;
+            card?.Remove(_dialogItem);
+
+            // one proposal can show as several rows (one per place it writes to): once it is
+            // decided, all of them leave. Only the pending card: notes use the reference as an index.
+            if (card is not null && Cards.Count > 1 && ReferenceEquals(card, Cards[1]) && !string.IsNullOrEmpty(reference))
+            {
+                foreach (var sibling in card.Items.Where(i => i.Ref == reference).ToList()) card.Remove(sibling);
+            }
+        }
         _dialogItem = null;
         _dialogCard = null;
         _dialogOrigin = DialogOrigin.None;

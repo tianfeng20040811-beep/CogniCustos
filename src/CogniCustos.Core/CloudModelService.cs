@@ -14,6 +14,8 @@ public sealed class CloudModelService
     private readonly ModelRouter _router;
     private readonly string _settingsPath;
     private Func<string, string, string?, IModelProvider> _factory;
+    private Func<IModelProvider, IModelProvider>? _guard;
+    private IModelProvider? _registered;
 
     public CloudModelService(ModelRouter router, string settingsPath,
         Func<string, string, string?, IModelProvider>? factory = null)
@@ -23,7 +25,18 @@ public sealed class CloudModelService
         _factory = factory ?? ((url, model, key) => new UnconfiguredCloudProvider(url, model));
 
         Settings = SettingsStore.Load(_settingsPath);
-        if (IsConfigured) Register(Settings.CloudBaseUrl!, Settings.CloudModel!, Settings.CloudApiKey);
+        // Register takes (model, baseUrl, key); this call used to pass the two the other way round
+        if (IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+    }
+
+    /// <summary>
+    /// Every provider this service registers is wrapped by <paramref name="guard"/> (the outbound
+    /// check). Setting it re-registers a saved configuration so nothing stays unwrapped.
+    /// </summary>
+    public void SetGuard(Func<IModelProvider, IModelProvider> guard)
+    {
+        _guard = guard;
+        if (IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     /// <summary>
@@ -47,7 +60,31 @@ public sealed class CloudModelService
     public string BaseUrl => Settings.CloudBaseUrl ?? string.Empty;
 
     /// <summary>Never returns the key itself.</summary>
-    public string KeyHint => string.IsNullOrWhiteSpace(Settings.CloudApiKey) ? "" : "已填写";
+    public string KeyHint => string.IsNullOrWhiteSpace(Settings.CloudApiKey) ? "" : PromptLanguage.L("已填写", "filled in");
+
+    /// <summary>
+    /// The key that what the form holds stands for. The form shows dots for a saved key; the dots (or
+    /// an empty box) mean "the saved one", and the saved key only ever goes to the address it was saved
+    /// for, so changing the address cannot carry it to another server.
+    /// </summary>
+    public (bool Ok, string Key, string Message) ResolveKey(string baseUrl, string apiKey)
+    {
+        apiKey = (apiKey ?? string.Empty).Trim();
+        var masked = apiKey.Length > 0 && apiKey.All(c => c == '\u2022');
+        if (apiKey.Length > 0 && !masked) return (true, apiKey, string.Empty);
+
+        var saved = Settings.CloudApiKey ?? string.Empty;
+        if (saved.Length > 0 && SameAddress(baseUrl, Settings.CloudBaseUrl)) return (true, saved, string.Empty);
+        if (masked && saved.Length > 0)
+            return (false, string.Empty, PromptLanguage.L(
+                "接口地址换了，请重新填写 API 密钥：原来的密钥只发给原来的地址。",
+                "The address changed: enter the API key again. The saved key only goes to the address it was saved for."));
+        return (true, string.Empty, string.Empty);
+    }
+
+    private static bool SameAddress(string? one, string? other) =>
+        Uri.TryCreate(one, UriKind.Absolute, out var a) && Uri.TryCreate(other, UriKind.Absolute, out var b)
+        && a.Scheme == b.Scheme && a.Port == b.Port && a.Host.Equals(b.Host, StringComparison.OrdinalIgnoreCase);
 
     public (bool Ok, string Message) UseCloud(string model, string baseUrl, string apiKey)
     {
@@ -55,47 +92,61 @@ public sealed class CloudModelService
         baseUrl = (baseUrl ?? string.Empty).Trim();
         apiKey = (apiKey ?? string.Empty).Trim();
 
-        if (model.Length == 0) return (false, "请填写模型名称。");
-        if (baseUrl.Length == 0) return (false, "请填写接口地址（OpenAI 格式）。");
+        var (keyOk, resolved, keyProblem) = ResolveKey(baseUrl, apiKey);
+        if (!keyOk) return (false, keyProblem);
+        apiKey = resolved;
+
+        if (model.Length == 0) return (false, PromptLanguage.L("请填写模型名称。", "Enter the model name."));
+        if (baseUrl.Length == 0) return (false, PromptLanguage.L("请填写接口地址（OpenAI 格式）。", "Enter the URL (OpenAI format)."));
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return (false, "接口地址必须是 http(s) 的绝对地址。");
+            return (false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The URL must be a full http(s) address."));
 
         Settings = Settings with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey };
         SettingsStore.Save(_settingsPath, Settings);
         Register(model, baseUrl, apiKey);
 
-        return (true, $"主推理模型：{model} @ {uri.Host}");
+        return (true, PromptLanguage.L($"主推理模型已保存：{model} @ {uri.Host}", $"Primary model saved: {model} @ {uri.Host}"));
     }
 
     /// <summary>
     /// Stop using the cloud model without forgetting the configuration (the user may be
     /// trying the local one for a while; the fields stay filled).
     /// </summary>
-    public void Unregister() => _router.ReplaceRole(ModelRole.Reasoning, null);
+    public void Unregister()
+    {
+        if (_registered is not null) _router.Remove(_registered);
+        _registered = null;
+    }
 
     public (bool Ok, string Message) ClearCloud()
     {
         Settings = Settings with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null };
         SettingsStore.Save(_settingsPath, Settings);
-        _router.ReplaceRole(ModelRole.Reasoning, null);
+        Unregister();
 
-        return (true, "已清除主推理模型");
+        return (true, PromptLanguage.L("已清除主推理模型", "Primary model cleared"));
     }
 
     /// <summary>What the settings page shows under the three fields.</summary>
     public string StatusText() => IsConfigured
-        ? $"已配置：{Model} @ {HostOf(BaseUrl)}"
-        : "未配置：当前使用本地模型";
+        ? PromptLanguage.L($"已保存：{Model} @ {HostOf(BaseUrl)}", $"Saved: {Model} @ {HostOf(BaseUrl)}")
+        : PromptLanguage.L("未配置：当前使用本地模型", "Not configured: the local model answers");
 
     private static string HostOf(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
 
+    /// <summary>
+    /// Put the cloud model first. Only the provider this service registered before is replaced:
+    /// local models stay registered behind it, so the router can fall back to them when the cloud
+    /// cannot be reached (plan F4). This used to remove every reasoning model.
+    /// </summary>
     private void Register(string model, string baseUrl, string? apiKey)
     {
-        _router.ReplaceRole(ModelRole.Reasoning, null);
+        Unregister();
         var provider = _factory(baseUrl, model, apiKey);
-        _router.AddFirst(provider);
+        _registered = _guard is null ? provider : _guard(provider);
+        _router.AddFirst(_registered);
     }
 }
 

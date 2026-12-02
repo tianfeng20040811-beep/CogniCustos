@@ -14,47 +14,33 @@ public sealed partial class SampleWindow : Window
     {
         AvaloniaXamlLoader.Load(this);
 
-        var root = Environment.GetEnvironmentVariable("COGNICUSTOS_HOME");
-        root ??= Path.Combine(AppContext.BaseDirectory, "data");
-        Directory.CreateDirectory(root);
+        var root = AppRuntime.Home();
 
-        var runtime = CogniCustosRuntime.Create(root);
-        runtime.CloudModels.SetFactory((url, model, key) =>
-            new CogniCustos.Adapters.OpenAiCompatibleProvider(url, model, key));
-        runtime.LocalModels.BuiltInFactory = (path, gpu) =>
-            new CogniCustos.Adapters.LlamaModelProvider(path, gpuLayers: gpu ? 99 : 0, preferVulkan: gpu);
-        _source = new RuntimeShellDataSource(runtime);
+        // one assembly point, shared with the CLI checks and --model-status
+        var (runtime, vision) = AppRuntime.Build(root);
+        _source = new RuntimeShellDataSource(runtime, vision);
 
-        // today's fetch runs before the shell is built, so freshly proposed items are
-        // already on the incoming card when the window opens
-        if (runtime.Poller.IsDue(DateTime.Today))
-        {
-            try
-            {
-                runtime.Poller.RunAsync(DateTime.Today).GetAwaiter().GetResult();
-            }
-            catch
-            {
-                // a failing source must not stop the app from opening
-            }
-        }
-
-        DataContext = new ShellViewModel(_source);
+        var shell = new ShellViewModel(_source);
+        DataContext = shell;
         Title = $"CogniCustos — Sample · {_source.DataRoot}";
+
+        // today's fetch runs after the window is up (a slow page must not delay opening);
+        // what it proposed shows on To confirm when it ends
+        if (runtime.Poller.IsDue(DateTime.Today))
+            Opened += async (_, _) => await FetchTodayAsync(runtime, shell);
     }
 
-    /// <summary>Escape closes the dialog / the calendar / overlays, like the sandbox.</summary>
-    protected override void OnKeyDown(KeyEventArgs e)
+    private static async Task FetchTodayAsync(CogniCustosRuntime runtime, ShellViewModel shell)
     {
-        if (e.Key == Key.Escape && DataContext is ShellViewModel vm)
+        try
         {
-            if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
-            else if (vm.Calendar.IsVisible) vm.Calendar.Close();
-            else vm.CloseOverlays();
-
-            e.Handled = true;
+            await Task.Run(() => runtime.Poller.RunAsync(DateTime.Today));
+        }
+        catch
+        {
+            return; // a failing source must not stop the app
         }
 
-        base.OnKeyDown(e);
+        shell.ReloadBoards();
     }
 }

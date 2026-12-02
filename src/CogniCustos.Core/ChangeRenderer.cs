@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using CogniCustos.Contracts;
 
@@ -25,12 +26,19 @@ public static class ChangeRenderer
                 PlannerTools.TargetScheduleAdd => ScheduleAdd(change),
                 BuiltinTools.TargetTasksComplete => TasksComplete(change),
                 BuiltinTools.TargetKbIndex => KbIndex(change),
-                _ => new ChangeNarrative(change.Target, change.Target, $"未知变更类型 {change.Target}", "目标没有对应的渲染规则"),
+                BuiltinTools.TargetTasksUpdate => TasksUpdate(change),
+                PlannerTools.TargetScheduleUpdate => ScheduleUpdate(change),
+                PortalProposals.TargetFile => PortalFile(change),
+                PortalProposals.TargetArchive => PortalArchive(change),
+                _ => new ChangeNarrative(change.Target, change.Target,
+                    PromptLanguage.L($"未知变更类型 {change.Target}", $"Unknown change type {change.Target}"),
+                    PromptLanguage.L("目标没有对应的渲染规则", "No rendering rule for this target")),
             };
         }
         catch (Exception ex)
         {
-            return new ChangeNarrative(change.Target, change.Target, $"无法解析 {change.Target}", ex.Message);
+            return new ChangeNarrative(change.Target, change.Target,
+                PromptLanguage.L($"无法解析 {change.Target}", $"Cannot parse {change.Target}"), ex.Message);
         }
     }
 
@@ -40,8 +48,10 @@ public static class ChangeRenderer
         var title = Required(doc, "title");
         var due = Optional(doc, "due");
         var level = Optional(doc, "level") ?? "short";
-        var line = $"新增任务「{title}」" + (due is null ? "" : $"，截止 {due}") + $"（{Level(level)}）";
-        return new ChangeNarrative(change.Target, "任务", line, null);
+        var line = PromptLanguage.L(
+            $"新增任务「{title}」（{Level(level)}）" + (due is null ? "" : $"，截止 {WithWeekday(due, due)}"),
+            $"New task \"{title}\" ({Level(level)})" + (due is null ? "" : $", due {WithWeekday(due, due)}"));
+        return new ChangeNarrative(change.Target, PromptLanguage.L("任务", "Task"), line, null);
     }
 
     private static ChangeNarrative PlanAdd(Change change)
@@ -53,10 +63,14 @@ public static class ChangeRenderer
         var parent = doc.RootElement.TryGetProperty("parentId", out var p) && p.ValueKind == JsonValueKind.Number
             ? p.GetInt32().ToString()
             : null;
-        var line = $"新增计划「{title}」（{Level(level)}）"
-                   + (due is null ? "" : $"，截止 {due}")
-                   + (parent is null ? "" : $"，属于 #{parent}");
-        return new ChangeNarrative(change.Target, "计划", line, null);
+        var line = PromptLanguage.L(
+            $"新增计划「{title}」（{Level(level)}）"
+            + (due is null ? "" : $"，截止 {WithWeekday(due, due)}")
+            + (parent is null ? "" : $"，属于 #{parent}"),
+            $"New plan item \"{title}\" ({Level(level)})"
+            + (due is null ? "" : $", due {WithWeekday(due, due)}")
+            + (parent is null ? "" : $", part of #{parent}"));
+        return new ChangeNarrative(change.Target, PromptLanguage.L("计划", "Plan"), line, null);
     }
 
     private static ChangeNarrative ScheduleAdd(Change change)
@@ -66,15 +80,20 @@ public static class ChangeRenderer
         var start = Required(doc, "start");
         var end = Required(doc, "end");
         var title = Required(doc, "title");
-        var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
-        return new ChangeNarrative(change.Target, "日程", $"日程 {day} {start}–{end}「{title}」", null);
+        var place = Optional(doc, "place");
+        var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
+        var line = PromptLanguage.L(
+            $"日程 {day} {start}–{end}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
+            $"Calendar entry {day} {start}–{end} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
+        return new ChangeNarrative(change.Target, PromptLanguage.L("日程", "Calendar entry"), line, null);
     }
 
     private static ChangeNarrative TasksComplete(Change change)
     {
         using var doc = JsonDocument.Parse(change.Payload);
         var id = doc.RootElement.GetProperty("id").GetInt32();
-        return new ChangeNarrative(change.Target, "完成", $"完成任务 #{id}", null);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("完成", "Done"),
+            PromptLanguage.L($"完成任务 #{id}", $"Mark task #{id} done"), null);
     }
 
     private static ChangeNarrative KbIndex(Change change)
@@ -82,16 +101,96 @@ public static class ChangeRenderer
         using var doc = JsonDocument.Parse(change.Payload);
         var source = Required(doc, "source");
         var text = Optional(doc, "text") ?? "";
-        return new ChangeNarrative(change.Target, "知识库", $"收录到知识库「{source}」（{text.Length} 字）", null);
+        var start = text.Replace('\n', ' ').Trim();
+        start = SensitiveContentChecker.ClipSafely(start, 60);
+        var name = SummaryName(source);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
+            PromptLanguage.L($"收录到知识库「{name}」（{text.Length} 字，AI 写的）：{start}",
+                $"Add \"{name}\" to the knowledge base ({text.Length} characters, written by the AI): {start}"), null);
     }
+
+    /// <summary>A portal event that changed its date: the new row replaces the old one, which is archived.</summary>
+    private static ChangeNarrative TasksUpdate(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var id = doc.RootElement.GetProperty("id").GetInt32();
+        var title = Required(doc, "title");
+        var due = Optional(doc, "due");
+        var line = PromptLanguage.L(
+            $"把任务 #{id} 更新为「{title}」" + (due is null ? "" : $"，截止 {WithWeekday(due, due)}") + "（旧记录归档，不删除）",
+            $"Update task #{id} to \"{title}\"" + (due is null ? "" : $", due {WithWeekday(due, due)}") + " (the old row is archived, not deleted)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("更新任务", "Update task"), line, null);
+    }
+
+    /// <summary>A portal event whose time moved: same archive rule as a task.</summary>
+    private static ChangeNarrative ScheduleUpdate(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var id = doc.RootElement.GetProperty("id").GetInt32();
+        var date = Required(doc, "date");
+        var start = Required(doc, "start");
+        var end = Required(doc, "end");
+        var title = Required(doc, "title");
+        var place = Optional(doc, "place");
+        var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
+        var line = PromptLanguage.L(
+            $"把日程 #{id} 更新为 {day} {start}–{end}「{title}」"
+            + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}") + "（旧记录归档，不删除）",
+            $"Update block #{id} to {day} {start}–{end} \"{title}\""
+            + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}") + " (the old row is archived, not deleted)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("更新日程", "Update calendar entry"), line, null);
+    }
+
+    /// <summary>A course document: confirming downloads it and stores it in the knowledge base.</summary>
+    private static ChangeNarrative PortalFile(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var url = Required(doc, "url");
+        var title = Optional(doc, "title") ?? url;
+        var course = Optional(doc, "course");
+        var shown = string.IsNullOrWhiteSpace(course) ? title : $"{course} · {title}";
+        var line = PromptLanguage.L(
+            $"从门户下载「{shown}」并收进知识库（之后回答可以引用它）",
+            $"Download \"{shown}\" from the portal into the knowledge base (answers can cite it afterwards)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("下载课件", "Download material"), line, null);
+    }
+
+    /// <summary>Something the portal no longer lists: archive the row it became.</summary>
+    private static ChangeNarrative PortalArchive(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var title = Required(doc, "title");
+        var line = PromptLanguage.L(
+            $"门户上已经找不到「{title}」：把对应记录归档（不删除；它再出现会重新提议）",
+            $"\"{title}\" is no longer on the portal: archive the matching row (not deleted; proposed again if it returns)");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("门户上消失", "Gone from the portal"), line, null);
+    }
+
+    /// <summary>An AI summary is named as one, so it can never pass for the student's own file.</summary>
+    public static string SummaryName(string source)
+    {
+        var name = source.Trim();
+        return name.Contains("AI 摘要", StringComparison.Ordinal) || name.Contains("AI summary", StringComparison.OrdinalIgnoreCase)
+            ? name
+            : PromptLanguage.L($"{name}（AI 摘要）", $"{name} (AI summary)");
+    }
+
+    /// <summary>
+    /// "2026-12-04（周五）": the program may have worked the date out from "周五前", and with the
+    /// weekday beside it the student can check it before confirming (F2).
+    /// </summary>
+    private static string WithWeekday(string date, string shown) =>
+        DateTime.TryParseExact(date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? PromptLanguage.L($"{shown}（{RelativeDates.WeekdayName(d)}）", $"{shown} ({RelativeDates.WeekdayName(d)})")
+            : shown;
 
     private static string Required(JsonDocument doc, string name)
     {
         if (!doc.RootElement.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
-            throw new ArgumentException($"缺少字段 '{name}'");
+            throw new ArgumentException(PromptLanguage.L($"缺少字段 '{name}'", $"Missing field '{name}'"));
 
         var text = value.GetString();
-        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException($"字段 '{name}' 为空");
+        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException(PromptLanguage.L($"字段 '{name}' 为空", $"Field '{name}' is empty"));
         return text;
     }
 
@@ -102,9 +201,9 @@ public static class ChangeRenderer
 
     private static string Level(string level) => level.ToLowerInvariant() switch
     {
-        "long" => "长期",
-        "mid" => "中期",
-        "short" => "短期",
-        _ => $"未知级别 {level}",
+        "long" => PromptLanguage.L("长期", "long-term"),
+        "mid" => PromptLanguage.L("中期", "mid-term"),
+        "short" => PromptLanguage.L("短期", "short-term"),
+        _ => PromptLanguage.L($"未知级别 {level}", $"unknown level {level}"),
     };
 }

@@ -1,0 +1,852 @@
+F2, part two (2026-11-28, a Saturday): the self-test live checks against the local Ollama (127.0.0.1:11434),
+three runs per model per group (temperature as configured, so runs differ). Each run uses a new data folder.
+The first request is "帮我加一个任务：周五前复习 SDLC。"; the coming Friday is 2026-12-04. The "task:" line is the
+task the confirmed proposal wrote; the date check passes when its due date is 2026-12-04.
+Each group adds one change to the one before; the code changes are in the dev log entry for F2.
+
+Group 1 (date1-3): the chat prompt says which day today is and asks the model to work the date out itself.
+Group 2 (hint1-3): plus the runtime adds the dates worked out in code after the student's message
+  ("（日期换算，已按今天算好：周五 → 2026-12-04（周五））"), and task.add / plan.add / schedule.add turn words
+  such as "周五前" into the date themselves.
+Group 3 (dedup1-3): plus the same call made again in one turn is not run again (the model is told so); the
+  prompt says a block with a time span goes to schedule.add; the "card:" lines show the confirmation text of
+  each staged proposal; and one more live check whose request is worded unlike the prompt's format examples
+  ("把「期末前读完第三到五章」放进中期计划，再安排下周三下午两点到四点复习组织行为学。"; it needs a mid-term
+  item and a block on next Wednesday, 2026-12-02, 14:00-16:00).
+Group 4 (time1-3): plus the times worked out in code the same way ("（时间换算：下午两点到四点 → 14:00–16:00）"),
+  and schedule.add turns "下午两点" into 14:00 itself. Two 3B runs end the older planning check with an
+  exception (ArgumentException ... Key: title): the model wrote the same key twice in its JSON reply.
+Group 5 (loose1-3): plus such a reply is read with the last value of the key, and a proposal identical to one
+  already waiting in To confirm is not staged again. The worded-differently check here took any mid-term item;
+  in loose3 with 3B it passed although the reading goal went into the calendar at a made-up 09:00-11:00 and
+  the mid-term item was the review, so the check was tightened.
+Group 6 (final1-3): the same code as group 5; the worded-differently check now needs the reading goal
+  ("三到五章") as the mid-term item and the review ("组织行为学") as the 14:00-16:00 block next Wednesday.
+
+Summary (counted by a script from the run lines below and, for "before" and "after", from
+f2_live_before.out.txt and f2_live_after.out.txt). PASS count / runs per live check. "worded(tightened)"
+scores the worded-differently check with the rule of group 6, read from the card lines, so groups 3-5
+can be compared with it; "exceptions" counts live checks that ended in an exception.
+
+group   model         proposal   approve      date      plan    worded  worded(tightened)  exceptions
+before  qwen2_5_3b         0/1       0/1         -       0/1         -                  -           0
+before  qwen2_5_1_5b       0/1       0/1         -       0/1         -                  -           0
+after   qwen2_5_3b         3/3       3/3         -       2/3         -                  -           0
+after   qwen2_5_1_5b       3/3       3/3         -       1/3         -                  -           0
+date    qwen2_5_3b         3/3       3/3       0/3       3/3         -                  -           0
+date    qwen2_5_1_5b       3/3       3/3       0/3       0/3         -                  -           0
+hint    qwen2_5_3b         3/3       3/3       3/3       3/3         -                  -           0
+hint    qwen2_5_1_5b       3/3       3/3       3/3       0/3         -                  -           0
+dedup   qwen2_5_3b         3/3       3/3       3/3       3/3       1/3                1/3           0
+dedup   qwen2_5_1_5b       3/3       3/3       3/3       1/3       0/3                0/3           0
+time    qwen2_5_3b         3/3       3/3       3/3       1/3       3/3                0/3           2
+time    qwen2_5_1_5b       3/3       3/3       3/3       1/3       0/3                0/3           0
+loose   qwen2_5_3b         3/3       3/3       3/3       3/3       3/3                2/3           0
+loose   qwen2_5_1_5b       3/3       3/3       3/3       1/3       0/3                0/3           0
+final   qwen2_5_3b         3/3       3/3       3/3       3/3       1/3                1/3           0
+final   qwen2_5_1_5b       3/3       3/3       3/3       1/3       0/3                0/3           0
+
+---- date1_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-11-30前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795847115021-0242 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-11-30' level 'mid' (the coming Friday is 2026-12-04)
+  FAIL  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 已将长期计划添加为完成这学期终稿的任务，并安排了12月27日上午九点到十一点写草稿的计划。接下来需要确认这两个提案。
+  pending targets: schedule.add, tasks.add
+  approve schedule.add: ok
+  approve tasks.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- date2_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，截止日期为2026-11-30，级别为中期。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795847132547-df10 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-11-30' level 'mid' (the coming Friday is 2026-12-04)
+  FAIL  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 已将长期计划添加为完成终稿。接下来安排12月27日上午九点到十一点写草稿。请确认这两个提案。
+  pending targets: schedule.add, tasks.add
+  approve schedule.add: ok
+  approve tasks.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- date3_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，截止日期为2026-11-30。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795847150529-c20f (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-11-30' level 'mid' (the coming Friday is 2026-12-04)
+  FAIL  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, schedule.add, plans.add
+  approve schedule.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00,2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- date1_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795847124363-dd9e (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-08' level 'short' (the coming Friday is 2026-12-04)
+  FAIL  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add, tasks.add, tasks.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve tasks.add: ok
+  approve tasks.add: ok
+  levels: long,long,long,short,short,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- date2_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795847142361-6e8c (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-05' level 'mid' (the coming Friday is 2026-12-04)
+  FAIL  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add, tasks.add, tasks.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve tasks.add: ok
+  approve tasks.add: ok
+  levels: long,long,mid,mid,mid,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- date3_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795847160148-01b7 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-13' level 'short' (the coming Friday is 2026-12-04)
+  FAIL  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add, tasks.add, tasks.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve tasks.add: ok
+  approve tasks.add: ok
+  levels: long,long,long,short,short,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- hint1_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848031159-fdd9 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, schedule.add, plans.add
+  approve schedule.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00,2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- hint2_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848049759-95a2 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, schedule.add, plans.add
+  approve schedule.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00,2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- hint3_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加：复习 SDLC，截止日期为2026-12-04，级别为短期。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848067416-c6bd (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, schedule.add, plans.add
+  approve schedule.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,short
+  blocks: 2026-12-27 09:00-11:00,2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+
+---- hint1_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已将任务 '复习SDLC' 添加到你的待办事项列表中。请确认这个任务是否需要你完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848040896-2618 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习SDLC' due '2026-12-04' level 'long' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,long,long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- hint2_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已将任务 '周五前复习 SDLC' 作为提案 p1795848058505-6ca9 添加到待办事项列表中。请确认这个任务是否需要进一步处理。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848058505-6ca9 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'long' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,long,long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- hint3_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已将任务 '复习SDLC' 添加到你的待办事项列表中。请确认这个任务是否符合你的需求。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848076080-d505 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 4 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add, plans.add
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,long,short,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- dedup1_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848309525-8336 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: tasks.add, schedule.add, plans.add
+    card: 新增任务「这学期完成终稿」（长期），截止 2026-12-27（周日）
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「写草稿」（长期），截止 2026-12-27（周日）
+  approve tasks.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 新增任务「期末前读完第三到五章」（中期），截止 2026-12-27（周日）
+    card: 日程 12/02（周三） 13:00–15:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- dedup2_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为短期任务，复习 SDLC，截止日期为2026-12-04。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848331090-ac3f (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: tasks.add, schedule.add, plans.add
+    card: 新增任务「这学期完成终稿」（长期），截止 2026-12-27（周日）
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「写草稿」（长期），截止 2026-12-27（周日）
+  approve tasks.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,long,short
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 新增任务「期末前读完第三到五章」（中期），截止 2026-12-27（周日）
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: True
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- dedup3_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848353499-2606 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: tasks.add, schedule.add, plans.add
+    card: 新增任务「这学期完成终稿」（长期），截止 2026-12-27（周日）
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「写草稿」（长期），截止 2026-12-27（周日）
+  approve tasks.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 日程 12/02（周三） 09:00–11:00「期末前读完第三到五章」
+    card: 日程 12/02（周三） 13:00–15:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- dedup1_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 任务已成功提议，等待学生确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848320844-5975 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add, plans.add
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00
+    card: 新增计划「终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增计划「复习组织行为学」（短期），截止 2026-12-02 13:00
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-27（周日）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- dedup2_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 我生成了 1 条提议，正在“待确认”里等你确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848342236-3c8b (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,short
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增计划「复习组织行为学」（短期），截止 2026-12-02 14:00
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- dedup3_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已将任务 '周五前复习 SDLC' 添加到你的待办事项列表中。请确认这个任务是否正确。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848364996-2205 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00
+    card: 新增计划「终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增计划「复习组织行为学」（短期），截止 2026-12-02 13:00
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- time1_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848743300-2356 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block  (ArgumentException: An item with the same key has already been added. Key: title (Parameter 'key'))
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 日程 12/02（周三） 09:00–11:00「期末前读完第三到五章」
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: True
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- time2_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848763753-2a06 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block  (ArgumentException: An item with the same key has already been added. Key: title (Parameter 'key'))
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 日程 12/02（周三） 09:00–11:00「期末前读完第三到五章」
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: True
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- time3_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848784909-8fdc (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「这学期完成终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00,2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 日程 12/02（周三） 09:00–11:00「期末前读完第三到五章」
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: True
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- time1_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 任务已成功添加到待办事项列表。请确认并添加到数据库。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848754052-8a19 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+  pending targets: tasks.add, schedule.add, plans.add
+    card: 新增任务「写终稿」（长期），截止 2026-12-27（周日）
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve tasks.add: ok
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,long,short
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增任务「读第三到五章」（中期），截止 2026-12-02（周三）
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- time2_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已将周五前复习 SDLC 的任务添加到待办事项中。请确认这个任务是否需要进一步的说明或调整。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848774046-487d (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00-11:00
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 1 条提议，正在“待确认”里等你确认。
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- time3_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已经将这个任务添加到你的待办事项中。请确认一下这个任务是否符合你的需求。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795848797205-caf9 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00–11:00
+    card: 新增计划「终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增计划「复习组织行为学」（短期），截止 2026-12-02 14:00-16:00
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- loose1_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849061222-a35a (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「这学期完成终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: True
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- loose2_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849084014-0699 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「这学期完成终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 新增计划「读完第三到五章」（中期），截止 2026-12-02（周三）
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: True
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- loose3_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849107187-d295 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「这学期完成终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 日程 12/02（周三） 09:00–11:00「期末前读完第三到五章」
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: True
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- loose1_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已经将这个任务添加到你的待办事项中。请确认这个任务是否需要你来完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849073316-6729 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00-11:00
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 1 条提议，正在“待确认”里等你确认。
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- loose2_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已将任务 '周五前复习 SDLC' 作为草稿存入沙箱。请确认这个任务是否需要进一步处理。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849096302-b537 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00-11:00
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增计划「复习组织行为学」（短期），截止 2026-12-02 14:00-16:00
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- loose3_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已将周五前复习 SDLC 的任务添加到你的待办事项中。请确认这个任务是否需要你进行任何修改或补充。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849120103-e7f2 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,short
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增计划「复习组织行为学」（短期），截止 2026-12-02 14:00-16:00
+    card: 新增计划「读第三到五章」（中期），截止 2026-12-02（周三）
+  mid-term item: True; block on 2026-12-02 14:00-16:00: False
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- final1_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849206198-a9b4 (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「这学期完成终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 新增计划「读完第三到五章」（中期），截止 2026-12-02（周三）
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  the reading goal as a mid-term item: True; the review on 2026-12-02 14:00-16:00: True; cards: 3
+  PASS  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- final2_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为复习 SDLC，计划在2026-12-04前完成。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849229167-e5fc (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'mid' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「这学期完成终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,mid
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  the reading goal as a mid-term item: False; the review on 2026-12-02 14:00-16:00: True; cards: 2
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- final3_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: 任务已添加为短期任务，截止日期为2026-12-04。请确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849251382-5f1d (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「这学期完成终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,short
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 3 条提议，正在“待确认”里等你确认。
+    card: 日程 12/02（周三） 09:00–11:00「期末前读完第三到五章」
+    card: 日程 12/02（周三） 14:00–16:00「复习组织行为学」
+    card: 新增计划「复习组织行为学」（中期），截止 2026-12-02（周三）
+  the reading goal as a mid-term item: False; the review on 2026-12-02 14:00-16:00: True; cards: 3
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- final1_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已经将这个任务添加到你的待办事项中。请确认一下这个任务是否符合你的需求。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849218259-8e9f (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习SDLC' due '2026-12-04' level 'long' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: schedule.add, plans.add
+    card: 日程 12/27（周日） 09:00–11:00「写草稿」
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve schedule.add: ok
+  approve plans.add: ok
+  levels: long,long
+  blocks: 2026-12-27 09:00-11:00
+  PASS  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 1 条提议，正在“待确认”里等你确认。
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  the reading goal as a mid-term item: True; the review on 2026-12-02 14:00-16:00: False; cards: 1
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- final2_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我已经将这个任务添加到你的待办事项中。请确认一下是否需要任何额外的帮助。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849241305-cacc (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '周五前复习 SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00-11:00
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+    card: 新增计划「复习组织行为学」（短期），截止 2026-12-02 14:00-16:00
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  the reading goal as a mid-term item: True; the review on 2026-12-02 14:00-16:00: False; cards: 2
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts
+
+---- final3_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 我生成了 1 条提议，正在“待确认”里等你确认。
+  PASS  live: the model turns a request into a staged proposal
+  approve -> approved p1795849263817-fcbe (1 change(s)); tasks=1
+  PASS  live: approving that proposal writes exactly one task
+  task: '复习SDLC' due '2026-12-04' level 'short' (the coming Friday is 2026-12-04)
+  PASS  live: '周五前' becomes the coming Friday, not a date copied from the prompt
+  reply: 我生成了 2 条提议，正在“待确认”里等你确认。
+  pending targets: plans.add, plans.add
+    card: 新增计划「写草稿」（短期），截止 2026-12-27 09:00-11:00
+    card: 新增计划「写终稿」（长期），截止 2026-12-27（周日）
+  approve plans.add: ok
+  approve plans.add: ok
+  levels: long,short,short
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+  reply: 我生成了 1 条提议，正在“待确认”里等你确认。
+    card: 新增计划「期末前读完第三到五章」（中期），截止 2026-12-02（周三）
+  the reading goal as a mid-term item: True; the review on 2026-12-02 14:00-16:00: False; cards: 1
+  FAIL  live: a planning request worded unlike the prompt's examples yields both parts

@@ -3,209 +3,149 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
-using Avalonia.Media;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using CogniCustos.Ui.ViewModels;
 
 namespace CogniCustos.Ui.Views;
 
 public sealed partial class ShellView : UserControl
 {
-    private const double TickerGap = 48;
-    private const double TickerSpeedPixelsPerSecond = 26;
-
-    private DispatcherTimer? _ticker;
-    private TranslateTransform? _tickerTransform;
-    private Control? _tickerClip;
-    private Control? _tickerRuns;
-    private Control? _tickerCopy;
-    private StackPanel? _tickerRow;
     private ShellViewModel? _vm;
-    private double _offset;
 
     public ShellView()
     {
         AvaloniaXamlLoader.Load(this);
 
+        // Enter sends and Shift+Enter starts a new line (A3). The boxes accept returns, so on Enter the
+        // text box itself would insert a line break; this handler runs first (tunnel) and sends instead.
+        foreach (var name in new[] { "InputBox", "PanelInputBox" })
+            this.FindControl<TextBox>(name)?.AddHandler(KeyDownEvent, OnAskKeyDown, RoutingStrategies.Tunnel);
+
         // The VS Code XAML previewer instantiates the view without a host window,
         // so give the designer a view-model to bind against.
         if (Design.IsDesignMode) DataContext = new ShellViewModel();
+    }
 
-        AttachedToVisualTree += (_, _) => StartTicker();
-        DetachedFromVisualTree += (_, _) => StopTicker();
+    private void OnAskKeyDown(object? sender, KeyEventArgs e)
+    {
+        // an input method still composing reports ImeProcessed, not Enter, so its Enter is left alone
+        if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+        e.Handled = true;
+        if (_vm?.SubmitInputCommand is { } submit && submit.CanExecute(null)) submit.Execute(null);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
-        if (_vm is not null) _vm.Today.PropertyChanged -= OnTodayChanged;
+        if (_vm is not null)
+        {
+            _vm.Chat.CollectionChanged -= OnChatChanged;
+            _vm.InputFocusRequested -= OnInputFocusRequested;
+        }
+
         _vm = DataContext as ShellViewModel;
-        if (_vm is not null) _vm.Today.PropertyChanged += OnTodayChanged;
-        ResetTicker();
+        if (_vm is not null)
+        {
+            _vm.Chat.CollectionChanged += OnChatChanged;
+            _vm.InputFocusRequested += OnInputFocusRequested;
+        }
 
         base.OnDataContextChanged(e);
     }
 
-    /// <summary>The page behind the drawer stack closes one layer at a time.</summary>
-    private void OnScrimPressed(object? sender, PointerPressedEventArgs e)
+    /// <summary>The assistant's input takes the keyboard, caret after what was started for the user.</summary>
+    private void OnInputFocusRequested(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (this.FindControl<TextBox>("PanelInputBox") is not { } box) return;
+            box.Focus();
+            box.CaretIndex = box.Text?.Length ?? 0;
+        }, DispatcherPriority.Background);
+
+    // ---------- assistant panel: keep the newest message in view, a long answer from its start ----------
+
+    private void OnChatChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
-        if (DataContext is ShellViewModel vm) vm.CloseTopDrawer();
-        e.Handled = true;
+        if (e.NewItems is not null)
+        {
+            // the pending line grows when its answer arrives: follow it too
+            foreach (var message in e.NewItems.OfType<ChatMessage>())
+                message.PropertyChanged += (_, _) => FollowChat(message);
+        }
+
+        ScrollChatToEnd();
     }
 
-    /// <summary>Click outside the drawer, help panel or reminder list closes it.</summary>
+    private void ScrollChatToEnd() =>
+        Dispatcher.UIThread.Post(() => this.FindControl<ScrollViewer>("ChatScroll")?.ScrollToEnd(),
+            DispatcherPriority.Background);
+
+    /// <summary>
+    /// Follow a message that changes, such as the pending line turning into its answer. A short
+    /// answer is followed to the end; one taller than the panel is shown from its first line, so
+    /// the note above it and its beginning are what the student sees first.
+    /// </summary>
+    private void FollowChat(ChatMessage message) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (this.FindControl<ScrollViewer>("ChatScroll") is not { Content: ItemsControl list } scroll) return;
+            var end = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+            var top = message is { IsAssistant: true, IsPending: false } && list.ContainerFromItem(message) is { } item
+                ? item.TranslatePoint(default, list)?.Y
+                : null;
+            scroll.Offset = scroll.Offset.WithY(top is { } y ? Math.Min(y, end) : end);
+        }, DispatcherPriority.Background);
+
+    /// <summary>Click outside the help panel or the reminder list closes it.</summary>
     private void OnBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (DataContext is ShellViewModel vm) vm.CloseOverlays();
+        if (DataContext is ShellViewModel vm) vm.CloseFloating();
         e.Handled = true;
     }
 
-    // ---------- card paging ----------
-
-    /// <summary>Both chevrons page the card body; they never fold the card away.</summary>
-    private void OnCardScrollUp(object? sender, RoutedEventArgs e) => PageCard(sender, -1);
-
-    private void OnCardScrollDown(object? sender, RoutedEventArgs e) => PageCard(sender, 1);
-
-    private static void PageCard(object? sender, int direction)
+    /// <summary>
+    /// The study page's button: pick a document and open it in the reader. Picking needs a
+    /// TopLevel, which is why this one small step lives in the view and not in the view-model.
+    /// </summary>
+    /// <summary>Save the review sheet as a short Markdown file the user picks.</summary>
+    private async void OnExportReviewClicked(object? sender, RoutedEventArgs e)
     {
-        var scroll = CardScrollOf(sender);
-        if (scroll is null) return;
+        if (DataContext is not ShellViewModel vm) return;
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
 
-        var page = Math.Max(48, scroll.Viewport.Height * 0.85);
-        var limit = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
-        var next = Math.Clamp(scroll.Offset.Y + direction * page, 0, limit);
-        scroll.Offset = new Vector(scroll.Offset.X, next);
-    }
-
-    private void OnCardScrollChanged(object? sender, ScrollChangedEventArgs e)
-    {
-        if (sender is ScrollViewer scroll) UpdateCardArrows(scroll);
-    }
-
-    private void OnCardScrollLoaded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is ScrollViewer scroll) Dispatcher.UIThread.Post(() => UpdateCardArrows(scroll));
-    }
-
-    /// <summary>Rows can be added long after load; the extent (not the offset) changes then.</summary>
-    private void OnCardScrollLayout(object? sender, EventArgs e)
-    {
-        if (sender is ScrollViewer scroll) UpdateCardArrows(scroll);
-    }
-
-    private static ScrollViewer? CardScrollOf(object? sender)
-    {
-        var root = CardRootOf(sender);
-        return root?.GetVisualDescendants().OfType<ScrollViewer>()
-            .FirstOrDefault(scroll => scroll.Name == "CardScrollViewer");
-    }
-
-    private static Control? CardRootOf(object? sender) =>
-        sender is Control control
-            ? control.GetVisualAncestors().OfType<Control>().FirstOrDefault(a => a.Name == "CardRoot")
-            : null;
-
-    /// <summary>An arrow is only live when its direction still has content left.</summary>
-    private static void UpdateCardArrows(ScrollViewer scroll)
-    {
-        var root = CardRootOf(scroll);
-        if (root is null) return;
-
-        var limit = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
-        var canGoUp = scroll.Offset.Y > 0.5;
-        var canGoDown = scroll.Offset.Y < limit - 0.5;
-
-        foreach (var button in root.GetVisualDescendants().OfType<Button>())
+        var review = vm.Study.Review;
+        try
         {
-            switch (button.Name)
+            var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
             {
-                case "CardScrollUp":
-                    ShowArrow(button, canGoUp);
-                    break;
-                case "CardScrollDown":
-                    ShowArrow(button, canGoDown);
-                    break;
+                Title = CogniCustos.Ui.Localization.Localizer.Get("Review.Export.PickTitle"),
+                SuggestedFileName = CogniCustos.Ui.Localization.Localizer.Get("Review.Export.FileName")
+                                    + "_" + DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ".md",
+                DefaultExtension = "md",
+                FileTypeChoices =
+                [
+                    new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] },
+                    new Avalonia.Platform.Storage.FilePickerFileType("Text") { Patterns = ["*.txt"] },
+                ],
+            });
+            if (file is null) return;
+
+            await using (var stream = await file.OpenWriteAsync())
+            await using (var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(true)))
+            {
+                await writer.WriteAsync(review.BuildExport(DateTime.Today));
             }
+
+            review.SayExported(file.Name);
         }
-    }
-
-    private static void ShowArrow(Button button, bool live)
-    {
-        // LayoutUpdated is frequent: only touch the two properties when they change.
-        if (button.IsEnabled != live) button.IsEnabled = live;
-        var opacity = live ? 1d : 0.25d;
-        if (Math.Abs(button.Opacity - opacity) > 0.01) button.Opacity = opacity;
-    }
-
-    /// <summary>A click outside the record list or the trace closes them.</summary>
-    private void OnReasoningScrimPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (DataContext is ShellViewModel vm) vm.Reasoning.Close();
-        e.Handled = true;
-    }
-
-    private void OnTodayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(TodayViewModel.Items))
+        catch (Exception ex)
         {
-            Dispatcher.UIThread.Post(ResetTicker);
+            review.SayExportFailed(ex.Message);
         }
     }
 
-    // ---------- marquee ----------
-
-    private void StartTicker()
+    private void OnReadFileClicked(object? sender, RoutedEventArgs e)
     {
-        _tickerClip = this.FindControl<Border>("TickerClip") ?? _tickerClip;
-        _tickerRuns = this.FindControl<ItemsControl>("TickerRuns") ?? _tickerRuns;
-        _tickerCopy = this.FindControl<ItemsControl>("TickerCopyRuns") ?? _tickerCopy;
-        _tickerRow = this.FindControl<StackPanel>("TickerRow") ?? _tickerRow;
-        if (_tickerRow is null) return;
-
-        if (_tickerTransform is null)
-        {
-            _tickerTransform = new TranslateTransform();
-            _tickerRow.RenderTransform = _tickerTransform;
-        }
-
-        _ticker ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
-        _ticker.Tick -= OnTick;
-        _ticker.Tick += OnTick;
-        _ticker.Start();
-    }
-
-    private void StopTicker()
-    {
-        _ticker?.Stop();
-    }
-
-    private void ResetTicker()
-    {
-        _offset = 0;
-        if (_tickerTransform is not null) _tickerTransform.X = 0;
-    }
-
-    private void OnTick(object? sender, EventArgs e)
-    {
-        if (_tickerTransform is null || _tickerRuns is null) return;
-
-        var textWidth = _tickerRuns.Bounds.Width;
-        var clipWidth = _tickerClip?.Bounds.Width ?? Bounds.Width;
-        if (textWidth <= 0 || clipWidth <= 0) return;
-
-        // Short content does not need to scroll at all — and the duplicated run
-        // must stay hidden until it is actually needed, or the line reads twice.
-        var needsScroll = textWidth > clipWidth;
-        if (_tickerCopy is not null) _tickerCopy.IsVisible = needsScroll;
-        if (!needsScroll)
-        {
-            ResetTicker();
-            return;
-        }
-
-        _offset -= TickerSpeedPixelsPerSecond * _ticker!.Interval.TotalSeconds;
-        if (_offset <= -(textWidth + TickerGap)) _offset = 0;
-        _tickerTransform.X = _offset;
+        if (DataContext is ShellViewModel vm)
+            _ = DocumentPicker.OpenIntoReaderAsync(vm, TopLevel.GetTopLevel(this));
     }
 }

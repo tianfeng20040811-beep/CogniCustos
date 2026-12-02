@@ -77,6 +77,21 @@ public sealed class InfoKeywords
         return "通知";
     }
 
+    /// <summary>The category as the interface shows it. <see cref="Bucket"/> keeps the Chinese key the rules compare.</summary>
+    public static string BucketLabel(string bucket) => bucket switch
+    {
+        "考试" => PromptLanguage.L("考试", "Exam"),
+        "行政" => PromptLanguage.L("行政", "Admin"),
+        "活动" => PromptLanguage.L("活动", "Event"),
+        "作业" => PromptLanguage.L("作业", "Assignment"),
+        "通知" => PromptLanguage.L("通知", "Notice"),
+        _ => bucket,
+    };
+
+    /// <summary>"Exam: subject" or "考试：subject", in the language current when the proposal is made.</summary>
+    public string Headline(string title, string text) =>
+        BucketLabel(Bucket(title, text)) + PromptLanguage.L("：", ": ") + title.Trim();
+
     /// <summary>The first plausible date in the text, as a date only (no time guessing).</summary>
     public DateTime? FindDate(string text, DateTime today)
     {
@@ -144,6 +159,31 @@ public sealed class InfoKeywords
         }
     }
 
+    /// <summary>
+    /// A place, only when the text labels one: "地点：教学楼 A201", "Venue: Dewan Kuliah A",
+    /// "Tempat: DK A". A place that is merely mentioned in a sentence is not picked up:
+    /// a wrong room is worse than "not stated", so nothing is guessed.
+    /// </summary>
+    public string? FindPlace(string? text)
+    {
+        // Chinese labels may be followed by a colon or just a space ("地点 A301");
+        // Latin labels need the colon, or ordinary sentences ("the place was full") would match.
+        var match = Regex.Match(text ?? string.Empty,
+            @"(?:(?:地点|地址|考场|教室|场地)\s*(?:[:：]|\s)|(?<![A-Za-z])(?:venue|location|place|room|tempat|lokasi)\s*[:：])\s*(?<p>[^\r\n。；;，,！!？?()（）]{1,60})",
+            RegexOptions.IgnoreCase);
+        if (!match.Success) return null;
+
+        var place = match.Groups["p"].Value;
+
+        // stop where the next field starts: "图书馆 时间：15:00", "Dewan Kuliah A. Time: 3pm"
+        var next = Regex.Match(place, @"(\.\s|\s+(时间|日期|time|date|masa|tarikh)\b)", RegexOptions.IgnoreCase);
+        if (next.Success) place = place[..next.Index];
+
+        place = place.Trim().TrimEnd('.', '、', ':', '：');
+        if (place.Length == 0) return null;
+        return place.Length > 40 ? place[..40] : place;
+    }
+
     /// <summary>One line that says what happened, when: what the pending card shows.</summary>
     public string Brief(string title, string text, DateTime? date, (string Start, string End)? time)
     {
@@ -159,7 +199,7 @@ public sealed class InfoKeywords
             parts.Add(time.Value.Start);
         }
 
-        parts.Add(Bucket(title, text) + "：" + title.Trim());
+        parts.Add(Headline(title, text));
         return string.Join(" · ", parts);
     }
 
@@ -179,60 +219,61 @@ public sealed class InfoKeywords
     }
 }
 
-/// <summary>Reads configured web pages and keeps their readable text.</summary>
+/// <summary>
+/// Reads configured web pages through <see cref="WebReader"/>, so the poller obeys the same
+/// allow-list as the settings page's "read once" button: a site nobody approved contributes
+/// nothing, and a sign-in wall is reported instead of being stored as if it were content.
+/// </summary>
 public sealed class WebInfoSource : IInfoSource
 {
     private readonly IReadOnlyList<string> _urls;
-    private readonly HttpMessageHandler? _handler;
+    private readonly WebReader? _reader;
+    private readonly IReadOnlyList<string> _notes;
 
-    public WebInfoSource(IReadOnlyList<string> urls, HttpMessageHandler? handler = null)
+    public WebInfoSource(IReadOnlyList<string> urls, WebReader? reader = null)
     {
         _urls = urls;
-        _handler = handler;
+        _reader = reader;
+        _notes = [];
     }
 
+    public WebInfoSource(IReadOnlyList<string> urls, IReadOnlyList<string> notes, WebReader reader)
+        : this(urls, reader) => _notes = notes;
+
     public string Kind => "web";
+
+    /// <summary>Why a source contributed nothing, in one line each (shown by --fetch-now).</summary>
+    public IReadOnlyList<string> Notes => _notes;
 
     public async Task<IReadOnlyList<FetchedItem>> FetchAsync(CancellationToken ct)
     {
         var items = new List<FetchedItem>();
-        using var http = _handler is null ? new HttpClient() : new HttpClient(_handler);
-        http.Timeout = TimeSpan.FromSeconds(20);
+        if (_reader is null) return items;
 
         foreach (var url in _urls)
         {
-            try
+            var page = await _reader.ReadAsync(url, ct).ConfigureAwait(false);
+            if (!page.Ok)
             {
-                var html = await http.GetStringAsync(url, ct).ConfigureAwait(false);
-                var title = Regex.Match(html, @"<title[^>]*>(?<t>.*?)</title>",
-                    RegexOptions.IgnoreCase | RegexOptions.Singleline).Groups["t"].Value;
-                var text = Readable(html);
-                items.Add(new FetchedItem("web", new Uri(url).Host, Clean(title), text, url,
-                    $"web:{url}|{text.Length}|{text.GetHashCode():X}"));
+                // the verdict is the point: "not allowed" and "needs a login" are different
+                // outcomes, and both must be visible rather than silently skipped
+                if (_notes is List<string> list) list.Add(url + " → " + page.Detail);
+                continue;
             }
-            catch
-            {
-                // a dead page must not stop the run; it simply contributes nothing
-            }
+
+            items.Add(new FetchedItem("web", page.Host, page.Title, page.Text, page.Url,
+                $"web:{url}|{page.Text.Length}|{StableHash(page.Text)}"));
         }
 
         return items;
     }
 
-    private static string Clean(string text) =>
-        Regex.Replace(System.Net.WebUtility.HtmlDecode(text ?? ""), @"\s+", " ").Trim();
-
-    /// <summary>Tags out, entities decoded, blank lines collapsed: enough for a summary.</summary>
-    private static string Readable(string html)
-    {
-        var withoutScripts = Regex.Replace(html, @"<(script|style)[^>]*>.*?</\1>",
-            " ", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        var text = Regex.Replace(withoutScripts, "<[^>]+>", " ");
-        text = System.Net.WebUtility.HtmlDecode(text);
-        text = Regex.Replace(text, @"[ \t]+", " ");
-        text = Regex.Replace(text, @"(\r?\n\s*){2,}", "\n");
-        return text.Trim();
-    }
+    /// <summary>
+    /// A short hash of the text that is the same in every run. string.GetHashCode() is not: it is
+    /// randomised per process, so every restart offered the same page again (plan defect 25).
+    /// </summary>
+    private static string StableHash(string text) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
 }
 
 /// <summary>
@@ -281,11 +322,14 @@ public sealed record PollResult(int Fetched, int Important, IReadOnlyList<string
 {
     public string Summary =>
         SourceCount == 0
-            ? "没有可抓取的来源"
+            ? PromptLanguage.L("没有可抓取的来源", "No sources to fetch from")
             : Fetched == 0 && Skipped > 0
-                ? $"没有新内容：{Skipped} 条都读过了"
-                : $"抓到 {Fetched} 条" + (Skipped > 0 ? $"（跳过已读 {Skipped} 条）" : "") +
-                  $"，其中 {Important} 条像重要变化，已生成 {ProposalIds.Count} 个待确认提议";
+                ? PromptLanguage.L($"没有新内容：{Skipped} 条都读过了", $"Nothing new: {Skipped} already read")
+                : PromptLanguage.L(
+                    $"抓到 {Fetched} 条" + (Skipped > 0 ? $"（跳过已读 {Skipped} 条）" : "") +
+                    $"，其中 {Important} 条像重要变化，已生成 {ProposalIds.Count} 个待确认提议",
+                    $"Fetched {Fetched}" + (Skipped > 0 ? $" (skipped {Skipped} already read)" : "") +
+                    $", likely important: {Important}, proposals to confirm: {ProposalIds.Count}");
 }
 
 /// <summary>
@@ -331,13 +375,27 @@ public sealed class InfoPoller
 
     public async Task<PollResult> RunAsync(DateTime today, CancellationToken ct = default)
     {
+        var result = await RunSourcesAsync(_sources, today, ct).ConfigureAwait(false);
+
+        // only the scheduled run consumes the day; a manual subset run must not
+        MarkRan(today);
+        return result;
+    }
+
+    /// <summary>
+    /// Run only some sources (the drawer's web tile uses this): the same pipeline, without
+    /// consuming the daily marker, so "read the web now" does not eat today's scheduled run.
+    /// </summary>
+    public async Task<PollResult> RunSourcesAsync(IReadOnlyList<IInfoSource> sources, DateTime today,
+        CancellationToken ct = default)
+    {
         var fetched = 0;
         var important = 0;
         var skipped = 0;
         var proposalIds = new List<string>();
         var titles = new List<string>();
 
-        foreach (var source in _sources)
+        foreach (var source in sources)
         {
             IReadOnlyList<FetchedItem> items;
             try
@@ -373,14 +431,17 @@ public sealed class InfoPoller
                 var haystack = item.Text + " " + item.Title;
                 var due = _keywords.FindDate(haystack, today);
                 var time = _keywords.FindTime(item.Text);
+                var place = _keywords.FindPlace(item.Text);
                 var changes = new List<Change>
                 {
                     new(BuiltinTools.TargetTasksAdd, System.Text.Json.JsonSerializer.Serialize(new
                     {
-                        title = item.Title.Length > 60 ? item.Title[..60] : item.Title,
+                        title = SensitiveContentChecker.ClipSafely(item.Title, 60),
                         due = (due ?? today.AddDays(7)).ToString("yyyy-MM-dd"),
                         level = "mid",
-                        note = $"抓取自 {item.Source}",
+                        note = PromptLanguage.L(
+                            $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
+                            $"Fetched from {item.Source}" + (place is null ? "" : $", place: {place}")),
                     })),
                 };
 
@@ -392,29 +453,37 @@ public sealed class InfoPoller
                             date = due.Value.ToString("yyyy-MM-dd"),
                             start = time?.Start ?? "09:00",
                             end = time?.End ?? "10:00",
-                            title = _keywords.Bucket(item.Title, item.Text) + "：" + item.Title,
+                            title = _keywords.Headline(item.Title, item.Text),
+                            place,
                         })));
                 }
 
                 // the pending card leads with the brief: date/time first, then the category
                 var title = _keywords.Brief(item.Title, item.Text, due, time);
-                var description = $"重要邮件 · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n\n" +
+                // a web page is a notice, not mail (plan defect 24)
+                var tag = item.Kind == "web"
+                    ? PromptLanguage.L("重要通知", "Important notice")
+                    : PromptLanguage.L("重要邮件", "Important mail");
+                var description = PromptLanguage.L(
+                                      $"{tag} · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n",
+                                      $"{tag} · {InfoKeywords.BucketLabel(_keywords.Bucket(item.Title, item.Text))}\nSource: {item.Source}\n") +
+                                  (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
                                   (item.Text.Length > 240 ? item.Text[..240] + "…" : item.Text);
 
-                var proposal = _gate.ProposeSet(title, description, changes, tag: "重要邮件");
+                var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
                 proposalIds.Add(proposal.Id);
                 titles.Add(item.Title);
             }
         }
 
-        MarkRan(today);
-        return new PollResult(fetched, important, proposalIds, titles, _sources.Count, skipped);
+        return new PollResult(fetched, important, proposalIds, titles, sources.Count, skipped);
     }
 }
 
 /// <summary>
-/// The web list as the settings page edits it: add and remove pages, each just a URL.
-/// The poller reads the same list, so a change takes effect on the next run.
+/// The web list as the settings page edits it: add and remove pages, and approve the domains that
+/// may actually be read. Adding a URL does not start reading it — that is the point, and it is the
+/// same rule the cookie plugin on this machine follows for a new site.
 /// </summary>
 public sealed class WebSourcesService
 {
@@ -424,20 +493,36 @@ public sealed class WebSourcesService
 
     public IReadOnlyList<string> Urls => SettingsStore.Load(_settingsPath).WebSources ?? [];
 
+    /// <summary>Domains the person approved; a URL outside these is never fetched.</summary>
+    public IReadOnlyList<string> AllowedDomains =>
+        SettingsStore.Load(_settingsPath).WebAllowedDomains ?? [];
+
+    public bool IsAllowed(string url) =>
+        WebReader.HostOf(url) is { Length: > 0 } host &&
+        AllowedDomains.Any(d => WebReader.DomainAllows(d, host));
+
+    /// <summary>The host a URL belongs to: what the person approves.</summary>
+    public static string HostOf(string url) => WebReader.HostOf(url);
+
     public (bool Ok, string Message) Add(string url)
     {
         url = (url ?? "").Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return (false, "请填写 http(s) 开头的网址。");
+            return (false, PromptLanguage.L("请填写 http(s) 开头的网址。", "Enter an address that starts with http(s)."));
 
         var settings = SettingsStore.Load(_settingsPath);
         var urls = (settings.WebSources ?? []).ToList();
-        if (urls.Contains(url)) return (true, "这个网址已经在列表里了");
+        if (urls.Contains(url)) return (true, PromptLanguage.L("这个网址已经在列表里了", "This address is already in the list"));
 
         urls.Add(url);
         SettingsStore.Save(_settingsPath, settings with { WebSources = urls });
-        return (true, $"已添加 {uri.Host}");
+
+        var approved = IsAllowed(url);
+        return (true, approved
+            ? PromptLanguage.L($"已添加 {uri.Host}", $"Added {uri.Host}")
+            : PromptLanguage.L($"已添加 {uri.Host}，但还没有允许读取这个域名（点「允许」之后才会抓取）。",
+                $"Added {uri.Host}, but this domain is not allowed yet (it is read only after you press \"Allow domain\")."));
     }
 
     public bool Remove(string url)
@@ -447,12 +532,40 @@ public sealed class WebSourcesService
         SettingsStore.Save(_settingsPath, settings with { WebSources = urls });
         return true;
     }
+
+    /// <summary>Approve one domain (exact host, or a parent domain to cover its subdomains).</summary>
+    public (bool Ok, string Message) Allow(string domainOrUrl)
+    {
+        var domain = (domainOrUrl ?? string.Empty).Trim().TrimStart('.');
+        if (domain.Contains("://", StringComparison.Ordinal)) domain = HostOf(domain);
+        if (domain.Length == 0) return (false, PromptLanguage.L("请填写要允许的域名。", "Enter the domain to allow."));
+
+        var settings = SettingsStore.Load(_settingsPath);
+        var domains = (settings.WebAllowedDomains ?? []).ToList();
+        if (domains.Any(d => WebReader.DomainAllows(d, domain))) return (true, PromptLanguage.L($"{domain} 已经在允许列表里",
+            $"{domain} is already on the allowed list"));
+
+        domains.Add(domain.ToLowerInvariant());
+        SettingsStore.Save(_settingsPath, settings with { WebAllowedDomains = domains });
+        return (true, PromptLanguage.L($"已允许读取 {domain}", $"Reading {domain} is now allowed"));
+    }
+
+    public (bool Ok, string Message) Revoke(string domain)
+    {
+        var settings = SettingsStore.Load(_settingsPath);
+        var domains = (settings.WebAllowedDomains ?? [])
+            .Where(d => !string.Equals(d, domain, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        SettingsStore.Save(_settingsPath, settings with { WebAllowedDomains = domains });
+        return (true, PromptLanguage.L($"已撤销 {domain}", $"Withdrew {domain}"));
+    }
 }
 
 /// <summary>Default sources built from settings: configured pages plus an inbox folder.</summary>
 public static class InfoSources
 {
-    public static IReadOnlyList<IInfoSource> From(AppSettings settings, HttpMessageHandler? handler = null)
+    public static IReadOnlyList<IInfoSource> From(AppSettings settings, HttpMessageHandler? handler = null,
+        Func<string, string?>? cookieFor = null)
     {
         var sources = new List<IInfoSource>();
 
@@ -462,7 +575,15 @@ public static class InfoSources
             sources.Add(new ThunderbirdMailSource());
 
         if (settings.WebSources is { Count: > 0 })
-            sources.Add(new WebInfoSource(settings.WebSources, handler));
+        {
+            // the same gate the settings page uses: nothing is read from an unapproved domain
+            var allowed = settings.WebAllowedDomains ?? [];
+            var reader = new WebReader(
+                handler is null ? new HttpWebFetcher() : new HttpWebFetcher(handler),
+                () => allowed,
+                cookieFor);
+            sources.Add(new WebInfoSource(settings.WebSources, reader));
+        }
 
         if (!string.IsNullOrWhiteSpace(settings.InboxPath))
             sources.Add(new InboxInfoSource(settings.InboxPath!));

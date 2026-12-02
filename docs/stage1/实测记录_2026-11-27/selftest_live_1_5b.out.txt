@@ -1,0 +1,162 @@
+root: <repo>\src\CogniCustos.Selftest\bin\Debug\net8.0\selftest-data-81da466e
+  PASS  sandbox: write and read a section
+  PASS  sandbox: rejects an unknown section
+  PASS  gate: task.add stages a proposal instead of writing
+  PASS  gate: approving applies it to SQLite
+  PASS  gate: rejecting never writes
+  PASS  gate: approving an unknown id fails cleanly
+  PASS  kb: index then search finds the passage
+  PASS  protocol: parses a tool call
+  PASS  protocol: parses an answer wrapped in prose and a code fence
+  PASS  protocol: tolerates the tool name placed in 'action'
+  PASS  protocol: refuses non-JSON
+  PASS  runtime: /add goes through the gate, not around it
+  PASS  runtime: /tools lists the registry
+  PASS  runtime: unknown slash command is answered, not thrown
+  PASS  model: no model configured falls back to standby, never invents
+  PASS  adapter: portal tool without a sidecar reports honestly
+  PASS  tool: every registered tool has a name, a description and a kind
+  PASS  persistence: proposals survive a new runtime over the same root
+  PASS  checker: flags an email and masks it in the preview
+  PASS  checker: leaves ordinary study text alone
+  PASS  fs.read: reads a file inside the application root
+  PASS  fs.read: refuses a path outside the root
+  PASS  fs.read: is read-only (no write tool exists)
+  PASS  doc.search: answers from the app's own README
+  PASS  cloud.ask: refuses honestly when no cloud model is configured
+  PASS  gate-outbound: clean text is sent and audited as 'sent'
+  PASS  gate-outbound: flagged text is refused and audited as 'refused'
+  PASS  gate-outbound: the human can explicitly override, and it is audited
+  PASS  audit.recent: lists the attempts newest-first
+  PASS  plan.add: stages a long-horizon proposal, writes nothing yet
+  PASS  plan.add: approving writes the item at the long horizon
+  PASS  plan.tree: groups items by horizon
+  PASS  schedule.add: stages a block and rejects a malformed date
+  PASS  schedule.add: approving puts the block in the calendar
+  PASS  schedule.day: shows the block for that date and nothing for another
+  PASS  schedule.week: the block's week contains that day
+  PASS  migration: an old tasks table without level is upgraded in place
+
+== live model round-trip (Ollama) ==
+  provider available: True
+  reply: 好的，我将为您添加一个任务。请稍等。
+  FAIL  live: the model turns a request into a staged proposal
+  FAIL  live: approving that proposal writes exactly one task
+  reply: [tool] plan.add(title=写草稿,level=short,due="2026-12-27 09:00",parentId=长期计划)
+  pending targets: plans.add
+  approve plans.add: ok
+  levels: long
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+  PASS  schema: the file is at the current version and reopening is a no-op
+  PASS  schema: every authoritative row carries partition / author / source_ref / representation
+  PASS  raw: the same text is one artifact (content addressed)
+  PASS  raw: the fallback summary exists offline, is deterministic and keeps its bytes
+  PASS  raw: retrieval can find a summary by keyword without opening the bytes
+  PASS  level: an unknown level is refused, not silently turned into short
+  PASS  sandbox: two writes of the same section are two entries, the file keeps the latest
+  PASS  sandbox: a thought is recorded as its own entry
+  PASS  change set: two database targets land together
+  PASS  change set: one failing change rolls the whole set back
+  PASS  change set: a file-backed target may not join a set
+  PASS  proposals: a new runtime over the same root sees the same decisions
+  PASS  renderer: every registered target has a human line
+  PASS  renderer: a malformed payload is reported before the user decides
+  PASS  preview: a valid set previews without writing and can then be applied
+  PASS  preview: a set that cannot apply is refused before confirming
+  PASS  raw: list and search expose summaries, never the bytes
+  PASS  portal: a successful read lands in the raw store and returns its handle
+  PASS  portal: the same page read twice is one artifact
+  PASS  visibility: raw material is R1, sandbox is S, only K/M may enter the main context
+  PASS  visibility: what reaches the knowledge base is confirmed and citable
+  PASS  judge: answers with a verdict and a handle, never the material
+  PASS  judge: only the summary is read - a detail past its end is invisible
+  PASS  chat: a relevant unconfirmed material is mentioned by handle, not quoted
+  PASS  chat: an unrelated question gets no notice
+  PASS  accept: the user can turn raw material into confirmed knowledge
+  PASS  accept: an unknown id fails cleanly
+  PASS  local model: choosing Ollama deletes the bundled model and persists
+  PASS  local model: the Ollama address is fixed and the model name is required
+  PASS  local model: deleting an absent bundled model is not an error
+  PASS  builtin: the installer knows its file and reports it as missing
+  PASS  raw: a summary from the model is recorded as summary_kind=model
+  PASS  raw: a broken summariser falls back instead of losing the ingest
+  PASS  judge: a model verdict is used and merged with the deterministic one
+  PASS  judge: an unparsable model answer falls back to keywords
+  PASS  judge: no model means the deterministic judge, not an empty answer
+  PASS  raw: a background summary does not block the ingest
+  PASS  raw: a failing background summariser keeps the deterministic one
+      fetch: 抓到 1 条，其中 1 条像重要变化，已生成 1 个待确认提议 raw 15->16 titles=[教务通知]
+  PASS  fetch: keyword hits become proposals, everything lands in the raw zone
+      confirm: 抓到 1 条（跳过已读 1 条），其中 1 条像重要变化，已生成 1 个待确认提议
+      approve: ok=True approved p1795762867270-0703 (2 change(s))
+      plan: task=教务通知 due=2027-04-06 blocks=1
+  PASS  fetch: confirming a fetched proposal puts it on the plan and the calendar
+  PASS  fetch: the daily gate runs at most once per day
+  PASS  email: an account is saved, its secret kept out of the account list
+  PASS  email: a bad account is refused with a reason
+  PASS  email: Thunderbird accounts are imported without their passwords
+  PASS  web: pages are validated and not duplicated
+      tb: count=2 2026-01-02 'Plain subject' '作业截止时间改到 1 月 9 日。' | 2026-01-01 '测试主题' '考试周在4月6日'
+  PASS  thunderbird: mbox messages are decoded (subject, qp body, nesting), newest first
+  PASS  thunderbird: folders are discovered from a profile layout
+  PASS  thunderbird: muted mailbox folders are not read
+  PASS  thunderbird: folders are labelled with the mailbox, not the server
+      labels: 限时优惠=promo | 考试通知=important
+  PASS  fetch: important mail is labelled, promo mail is not offered
+      brief: 2027-04-08 · 09:30-10:30 · 考试：考试通知
+  PASS  fetch: the pending title reads like a plan entry (date, time, category)
+  PASS  docs: a PDF opens with its page count
+      565x799 dark=893 light=449764
+  PASS  docs: a page rasterises to BGRA pixels
+      text: 'HELLO WORLD second line of the text layer'
+  PASS  docs: the text layer is searchable
+      first word 'HELLO' inside 'HELLO' below ''
+  PASS  docs: a selection returns the words under the box
+  PASS  docs: a cropped region keeps its pixels
+      png 4121 bytes, header width 211
+  PASS  docs: a page encodes to a real PNG
+  PASS  docs: unsupported files are refused with a reason
+  PASS  docs: the office converter claims only office files
+  PASS  lecture: the outline parses strict JSON from a chatty model
+  PASS  lecture: a model that answers prose still yields an outline
+  PASS  lecture: without a model the question still answers honestly
+  PASS  prompts: every catalogue entry renders with its declared variables
+  PASS  prompts: a missing variable fails loudly instead of shipping {{name}}
+  PASS  prompts: the chat protocol still carries the parser's action contract
+  PASS  prompts: the judge and outline formats keep their JSON shape
+  PASS  prompts: parse contracts are marked locked, voice is not
+  PASS  prompts: the local chat template and the adapter agree
+  PASS  prompts: the reader persona comes from the catalogue
+  PASS  prompts: an edit changes what the call site sends, and reset brings the default back
+  PASS  prompts: a locked segment cannot be edited
+  PASS  prompts: an edit that drops or invents a placeholder is refused
+  PASS  prompts: blank text is refused with a reason
+  PASS  prompts: overrides round-trip through the settings file
+      test: ok=True 4 ms · stub answer
+  PASS  cloud: a configured endpoint is usable even when /models is missing
+  PASS  cloud: a base URL without /v1 falls back once on 404
+  PASS  cloud: a wrong key surfaces as the endpoint's own error
+      saved=True resolved=cloud:stub-model answer='stub answer'
+  PASS  cloud: saving the configuration makes the router and the reader use it
+      resolved=cloud:stub-model answer='stub answer'
+  PASS  cloud: after a restart the saved configuration is registered again
+      zh tail='…语言，就整段改用那种语言回答，不要把问题翻译回中文。 一段回答里不要中英混排；专有名词、代码、文件名、引用原文保持原样。'
+  PASS  prompts: prose prompts carry the answer-language rule, JSON ones do not
+      enUi+zhQ len=142 enUi+enQ len=186
+  PASS  reader: the question's own language beats the interface language
+  PASS  voice: an installed model is only used when it is asked for
+  PASS  voice: a missing model is refused with its own reason
+  PASS  web: a domain that is not allowed is never fetched
+      verdict=Read status=200 type='text/html' title='Notices & dates' len=52 reqs=1
+  PASS  web: an approved page yields its title and readable text
+      verdict=NeedsLogin title='Sign in' len=0 detail='这一页是登录页（elearning.usm.my）：需要登录后才能读到正文。'
+  PASS  web: a sign-in page is reported as needing a login, not stored as content
+  PASS  web: a PDF is reported as not HTML instead of being read as text
+      verdict=Read cookieSent=True
+  PASS  web: a session cookie is sent for the host that holds one
+  PASS  web: a parent-domain cookie reaches its subdomains, and nothing else
+      summary='抓到 1 条，其中 1 条像重要变化，已生成 1 个待确认提议'
+  PASS  web: reading a page with a keyword produces a pending proposal
+passed=127 failed=3

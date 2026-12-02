@@ -32,9 +32,11 @@ public static class RawTools
             var items = raw.List(limit);
             if (items.Count == 0) return Task.FromResult(ToolResult.Ok0("raw store is empty"));
 
-            var lines = items.Select(a =>
+            var lines = items.Select(a => PromptLanguage.L(
                 $"#{a.Id} {a.FetchedAt:MM-dd HH:mm} [{a.Kind}] {a.Title} — 来源 {a.Source}" +
-                $"（{Visibility.Label(a.Visibility)}，摘要 {a.SummaryKind}，{a.Chars} 字）");
+                $"（{Visibility.Label(a.Visibility)}，摘要 {a.SummaryKind}，{a.Chars} 字）",
+                $"#{a.Id} {a.FetchedAt:MM-dd HH:mm} [{a.Kind}] {a.Title} — source {a.Source}" +
+                $" ({Visibility.Label(a.Visibility)}, summary {a.SummaryKind}, {a.Chars} characters)"));
             return Task.FromResult(ToolResult.Ok0(string.Join('\n', lines), items));
         }
     }

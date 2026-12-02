@@ -1,0 +1,23 @@
+open: 1. Intro to SAD_2026_27.pdf · 17 pages · page 1
+rect: 0.05,0.05 → 0.95,0.95   question: 我的学号是 98765432，这一段讲什么？
+---- system ----
+你是一位博学、热心的学长/学姐，正在陪学弟/学妹看一份课程材料。你讲得具体、口语、不端架子；先给结论再给理由，用材料里的原话作证据，指出在哪一页。看不清或材料里没有写的，就直接说不确定，不要编造。回答用提问者使用的语言。
+
+Answer language: English, the interface language. Use it whenever the user has not chosen otherwise.
+The user's own language beats the interface language: if their question in this turn is written in another language, or names one explicitly, that language wins — answer entirely in it and do not translate the question back into English.
+Never mix languages in one answer; keep proper names, code, file names and quoted passages exactly as they are.
+---- user ----
+材料：1. Intro to SAD_2026_27.pdf，当前第 1 页。
+这一页的文字（可能不完整）：
+（这一页没有文字层）
+
+学弟/学妹选中了一块区域，但既没有文字层也没有视觉模型，
+所以你看不到那块内容。请在回答里说明这一点，再按整页内容给出能给的帮助。
+（用户这一问用的是中文：请整段用简体中文回答，不要翻成别的语言。）
+问题：我的学号是 98765432，这一段讲什么？
+（请用简体中文回答。）
+
+---- end prompt ----
+trace: regionChars=0 hadBox=True regionPngBytes=0
+answer (201 ms, 13 chars):
+STUB-REPLY-OK

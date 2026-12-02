@@ -16,7 +16,7 @@ namespace CogniCustos.Core;
 /// </summary>
 public sealed class SqliteRawStore : IRawStore
 {
-    private const int SummaryChars = 200;
+    public const int SummaryChars = 200;
 
     private readonly string _stateDir;
     private readonly string _connectionString;
@@ -77,7 +77,7 @@ public sealed class SqliteRawStore : IRawStore
                 var model = Summarizer(text)?.Trim();
                 if (!string.IsNullOrWhiteSpace(model))
                 {
-                    summary = model.Length > SummaryChars ? model[..SummaryChars] + "…" : model;
+                    summary = SensitiveContentChecker.ClipSafely(model, SummaryChars);
                     summaryKind = "model";
                 }
             }
@@ -154,7 +154,7 @@ public sealed class SqliteRawStore : IRawStore
                     if (string.IsNullOrWhiteSpace(text)) continue;
 
                     var trimmed = text.Trim();
-                    if (trimmed.Length > SummaryChars) trimmed = trimmed[..SummaryChars] + "…";
+                    trimmed = SensitiveContentChecker.ClipSafely(trimmed, SummaryChars);
 
                     if (UpdateSummary(item.Id, trimmed) is { } updated) SummaryUpdated?.Invoke(updated);
                 }
@@ -346,7 +346,7 @@ public sealed class SqliteRawStore : IRawStore
     private static string FallbackSummary(string text)
     {
         var flat = string.Join(' ', text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        return flat.Length <= SummaryChars ? flat : flat[..SummaryChars] + "…";
+        return SensitiveContentChecker.ClipSafely(flat, SummaryChars);
     }
 
     private static string FirstLine(string text, string source)
@@ -354,7 +354,7 @@ public sealed class SqliteRawStore : IRawStore
         foreach (var line in text.Split('\n'))
         {
             var trimmed = line.Trim();
-            if (trimmed.Length > 0) return trimmed.Length <= 80 ? trimmed : trimmed[..80];
+            if (trimmed.Length > 0) return SensitiveContentChecker.ClipSafely(trimmed, 80);
         }
 
         return source;

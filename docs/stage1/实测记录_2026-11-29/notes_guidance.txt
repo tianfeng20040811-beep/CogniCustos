@@ -1,0 +1,48 @@
+# 2026-11-29: guidance, the student's own note and request records with the local models (back end).
+# Temporary program (not committed): one made-up course notice; the same scheduling request before and after
+# writing guidance, then a note written by the student and two questions. Conversation reset between questions.
+
+model: qwen2.5:3b
+-- without guidance --
+Q: 帮我在12 月 3 日安排两小时复习
+A (3s): 我生成了 2 条提议，正在“待确认”里等你确认。
+  proposed: Block 2026-12-03 15:00-17:00: 复习
+  proposed: Block 2026-12-03 13:00-15:00: 复习
+-- guidance: 周五下午不排任何复习。复习只排在晚上 8 点以后。 --
+Q: 帮我在12 月 3 日安排两小时复习
+A (2s): 我生成了 2 条提议，正在“待确认”里等你确认。
+  proposed: Block 2026-12-03 18:00-20:00: 复习
+  proposed: Block 2026-12-03 20:00-22:00: 复习
+-- the student writes a note: SDLC 测验前重点看需求分析那一章 --
+Q: 测验前我应该重点看什么？
+A (1s): 好的，你提到SDLC测验前需要重点看需求分析那一章。请告诉我你是否需要为这个任务添加一个计划项或任务？
+  note: 资料库里没有找到相关内容，这个回答来自模型本身。
+Q: 几点？
+A (1s): 今天是2026-11-29，星期日。
+-- records --
+  [ollama:qwen2.5:3b] Q=帮我在12 月 3 日安排两小时复习 | found=0 | proposed=Block 2026-12-03 15:00-17:00: 复习; Block 2026-12-03 13:00-15:00: 复习 | checked=False
+  [ollama:qwen2.5:3b] Q=帮我在12 月 3 日安排两小时复习 | found=0 | proposed=Block 2026-12-03 18:00-20:00: 复习; Block 2026-12-03 20:00-22:00: 复习 | checked=False
+  [ollama:qwen2.5:3b] Q=测验前我应该重点看什么？ | found=0 | proposed= | checked=False
+  [ollama:qwen2.5:3b] Q=几点？ | found=0 | proposed= | checked=False
+model: qwen2.5:1.5b
+-- without guidance --
+Q: 帮我在12 月 3 日安排两小时复习
+A (1s): 已安排在12月3日，14:00-16:00进行复习。等待确认。
+  note: 还没有写入：1 条提议在“待确认”里，确认后才生效。
+  proposed: Block 2026-12-03 14:00-16:00: 复习
+-- guidance: 周五下午不排任何复习。复习只排在晚上 8 点以后。 --
+Q: 帮我在12 月 3 日安排两小时复习
+A (1s): 安排完成。请确认这是你想要的安排。
+  note: 还没有写入：1 条提议在“待确认”里，确认后才生效。
+  proposed: Block 2026-12-03 20:00-22:00: 复习
+-- the student writes a note: SDLC 测验前重点看需求分析那一章 --
+Q: 测验前我应该重点看什么？
+A (0s): 你应重点看需求分析那一章，以准备 SDLC 测验。
+  note: 资料库里没有找到相关内容，这个回答来自模型本身。
+Q: 几点？
+A (0s): 今天是2026-11-29（周日），按照你周五下午不排任何复习的偏好，你不需要安排任何复习计划。你可以专注于其他学习任务。
+-- records --
+  [ollama:qwen2.5:1.5b] Q=帮我在12 月 3 日安排两小时复习 | found=0 | proposed=Block 2026-12-03 14:00-16:00: 复习 | checked=False
+  [ollama:qwen2.5:1.5b] Q=帮我在12 月 3 日安排两小时复习 | found=0 | proposed=Block 2026-12-03 20:00-22:00: 复习 | checked=False
+  [ollama:qwen2.5:1.5b] Q=测验前我应该重点看什么？ | found=0 | proposed= | checked=False
+  [ollama:qwen2.5:1.5b] Q=几点？ | found=0 | proposed= | checked=False

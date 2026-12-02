@@ -1,0 +1,30 @@
+# 2026-11-29: correcting a pending item (proposal UC10) and "Let AI handle it", end to end.
+# Temporary program (not committed): the demo's real data source and window class rendered headless, a new data
+# folder with Thunderbird off, one made-up exam notice in the inbox folder, local qwen2.5:3b (Ollama).
+
+fetch: 抓到 1 条，其中 1 条像重要变化，已生成 1 个待确认提议
+pending before:
+  [editable] 考试：CPT999 软件工程期末考试安排 | 12/08 14:00–16:00 | Dewan Kuliah A | 新增任务「CPT999 软件工程期末考试安排」（中期），截止 2026-12-08（周二） // 日程 12/08（周二） 14:00–16:00「考试：CPT999 软件工程期末考试安排」，地点：Dewan Kuliah A // ? 可确认
+  [editable] AKP202w Organizational Behavior Test 1 | 12/05 15:00–17:00 | Dewan Kuliah A | 日程 12/05（周六） 15:00–17:00「AKP202w Organizational Behavior Test 1」，地点：Dewan Kuliah A // ? 可确认
+form: title=考试：CPT999 软件工程期末考试安排 date=2026-12-08 14:00-16:00 place=Dewan Kuliah A shared=True due=2026-12-08
+dialog after save: IncomingDecision, error=, toast=已改好。核对后点“确认”才会写入。
+pending after edit:
+  [editable] 考试：CPT999 软件工程期末考试安排 | 12/10 09:00–11:00 | Dewan Kuliah B | 新增任务「CPT999 软件工程期末考试安排」（中期），截止 2026-12-10（周四） // 日程 12/10（周四） 09:00–11:00「考试：CPT999 软件工程期末考试安排」，地点：Dewan Kuliah B // ? 可确认
+  [editable] AKP202w Organizational Behavior Test 1 | 12/05 15:00–17:00 | Dewan Kuliah A | 日程 12/05（周六） 15:00–17:00「AKP202w Organizational Behavior Test 1」，地点：Dewan Kuliah A // ? 可确认
+pending after confirm:
+  [editable] AKP202w Organizational Behavior Test 1 | 12/05 15:00–17:00 | Dewan Kuliah A | 日程 12/05（周六） 15:00–17:00「AKP202w Organizational Behavior Test 1」，地点：Dewan Kuliah A // ? 可确认
+block: 2026-12-04 15:00-17:00 AKP202w Organizational Behavior Test 1
+block: 2026-12-10 09:00-11:00 考试：CPT999 软件工程期末考试安排（地点：Dewan Kuliah B）
+task: due 2026-12-02 [mid] Draft the group project outline
+task: due 2026-12-10 [mid] CPT999 软件工程期末考试安排
+task: due 2026-11-30 [short] Review AKP202w chapters 3-4
+note unchanged: True
+asked: 把这条笔记整理成一个任务（笔记：Type below to talk to the runtime, or confirm an incoming item to turn it into a plan.）
+answer after 2s, pending=False: 好的，已经将你的笔记整理成一个短期计划项。计划名称为：整理笔记，日期为：2026-11-29。
+answer note: 还没有写入：1 条提议在“待确认”里，确认后才生效。
+proposals: 1 -> 2
+  新增计划：整理笔记: plans.add {"title":"\u6574\u7406\u7B14\u8BB0","due":"2026-11-29","level":"short","parentId":null}
+  AKP202w Organizational Behavior Test 1: schedule.add {"date":"2026-12-05","start":"15:00","end":"17:00","title":"AKP202w Organizational Behavior Test 1","place":"Dewan Kuliah A"}
+pending after asking:
+  [editable] 整理笔记 |  |  | 新增计划「整理笔记」（短期），截止 2026-11-29（周日） // ? 可确认
+  [editable] AKP202w Organizational Behavior Test 1 | 12/05 15:00–17:00 | Dewan Kuliah A | 日程 12/05（周六） 15:00–17:00「AKP202w Organizational Behavior Test 1」，地点：Dewan Kuliah A // ? 可确认

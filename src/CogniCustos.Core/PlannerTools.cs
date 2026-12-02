@@ -14,6 +14,17 @@ public static class PlannerTools
     public const string TargetPlanAdd = "plans.add";
     public const string TargetScheduleAdd = "schedule.add";
 
+    /// <summary>Replace a calendar block with a corrected one; the old row is archived, never deleted.</summary>
+    public const string TargetScheduleUpdate = "schedule.update";
+
+    /// <summary>
+    /// The title a block is stored with. Blocks have no place column, so a stated place
+    /// travels at the end of the title; the payload keeps it as its own field ("place")
+    /// so the confirmation card can show it separately before anything is written.
+    /// </summary>
+    public static string TitleWithPlace(string title, string? place) =>
+        string.IsNullOrWhiteSpace(place) ? title : PromptLanguage.L($"{title}（地点：{place.Trim()}）", $"{title} (place: {place.Trim()})");
+
     public static IEnumerable<ITool> Create(ISandbox sandbox, IApprovalGate gate, ITaskStore tasks, IScheduleStore schedule)
     {
         yield return new DelegateTool(
@@ -32,12 +43,16 @@ public static class PlannerTools
                 if (string.IsNullOrWhiteSpace(title)) return ToolResult.Fail("title is required");
                 args.TryGetValue("level", out var rawLevel);
                 if (!TryParseLevel(rawLevel, out var level))
-                    return ToolResult.Fail($"level 只能是 long / mid / short（收到 '{rawLevel}'）");
+                    return ToolResult.Fail(PromptLanguage.L($"level 只能是 long / mid / short（收到 '{rawLevel}'）",
+                        $"level must be long / mid / short (got '{rawLevel}')"));
                 args.TryGetValue("due", out var due);
+                due = RelativeDates.Normalize(due, DateTime.Today); // "周五前" becomes the date
                 int? parent = args.TryGetValue("parentId", out var p) && int.TryParse(p, out var pid) ? pid : null;
 
                 var payload = JsonSerializer.Serialize(new { title, due, level, parentId = parent });
-                var proposal = gate.Propose($"[{level}] {title}", $"horizon={level}" + (due is null ? "" : $", due {due}"), TargetPlanAdd, payload);
+                if (BuiltinTools.WaitingAlready(gate, TargetPlanAdd, payload) is { } same) return BuiltinTools.NotStagedAgain(same);
+                var proposal = gate.Propose(PromptLanguage.L($"新增计划：{title}", $"Plan: {title}"),
+                    $"horizon={level}" + (due is null ? "" : $", due {due}"), TargetPlanAdd, payload);
                 await sandbox.AppendThoughtAsync($"proposed plan item '{title}' ({level}) -> {proposal.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {proposal.Id}. Waiting for confirmation.");
             });
@@ -51,14 +66,19 @@ public static class PlannerTools
                 if (items.Count == 0) return ToolResult.Ok0("(no plan items)");
 
                 var sb = new StringBuilder();
-                foreach (var (level, label) in new[] { ("long", "长期"), ("mid", "中期"), ("short", "短期") })
+                foreach (var (level, label) in new[]
+                    {
+                        ("long", PromptLanguage.L("长期", "Long-term")),
+                        ("mid", PromptLanguage.L("中期", "Mid-term")),
+                        ("short", PromptLanguage.L("短期", "Short-term")),
+                    })
                 {
                     var group = items.Where(t => t.Level == level).ToList();
                     if (group.Count == 0) continue;
-                    sb.AppendLine($"{label}（{level}，{group.Count} 项）");
+                    sb.AppendLine(PromptLanguage.L($"{label}（{level}，{group.Count} 项）", $"{label} ({level}, {group.Count} items)"));
                     foreach (var t in group)
                     {
-                        var parent = t.ParentId is null ? "" : $"  ↳ 属于 #{t.ParentId}";
+                        var parent = t.ParentId is null ? "" : PromptLanguage.L($"  ↳ 属于 #{t.ParentId}", $"  ↳ part of #{t.ParentId}");
                         var due = string.IsNullOrWhiteSpace(t.Due) ? "" : $"  due {t.Due}";
                         sb.AppendLine($"  #{t.Id} {(t.Done ? "[x]" : "[ ]")} {t.Title}{due}{parent}");
                     }
@@ -78,37 +98,49 @@ public static class PlannerTools
                     new ToolParameter("start", "string", "HH:mm, e.g. 09:00", true),
                     new ToolParameter("end", "string", "HH:mm, e.g. 11:00", true),
                     new ToolParameter("title", "string", "What happens in this block", true),
+                    new ToolParameter("place", "string", "Where it happens, only if the user or the source said so; never invent one"),
                     new ToolParameter("taskId", "int", "Optional task this block serves"),
                 }, ToolKind.Write),
             async (args, ct) =>
             {
                 args.TryGetValue("date", out var dateRaw);
+                dateRaw = RelativeDates.Normalize(dateRaw, DateTime.Today); // "下周三" becomes the date
                 args.TryGetValue("start", out var startRaw);
                 args.TryGetValue("end", out var endRaw);
+                startRaw = SpokenTimes.Normalize(startRaw); // "下午两点" becomes 14:00
+                endRaw = SpokenTimes.Normalize(endRaw);
                 args.TryGetValue("title", out var title);
 
                 if (!TryNormalizeWhen(dateRaw, startRaw, out var date, out var start, out var startNote))
-                    return ToolResult.Fail($"start 无法解析为 HH:mm：'{startRaw}'");
+                    return ToolResult.Fail(PromptLanguage.L($"start 无法解析为 HH:mm：'{startRaw}'",
+                        $"start cannot be read as HH:mm: '{startRaw}'"));
                 if (!TryNormalizeWhen(dateRaw, endRaw, out var date2, out var end, out _))
-                    return ToolResult.Fail($"end 无法解析为 HH:mm：'{endRaw}'");
+                    return ToolResult.Fail(PromptLanguage.L($"end 无法解析为 HH:mm：'{endRaw}'",
+                        $"end cannot be read as HH:mm: '{endRaw}'"));
                 if (date is null) date = date2;
-                if (date is null) return ToolResult.Fail("date 缺失，且无法从 start/end 推导");
+                if (date is null) return ToolResult.Fail(PromptLanguage.L("date 缺失，且无法从 start/end 推导",
+                    "date is missing and cannot be worked out from start/end"));
                 if (string.IsNullOrWhiteSpace(title)) return ToolResult.Fail("title is required");
 
                 // End before start means the block crosses midnight; keep it explicit rather than guessing.
                 if (TimeSpan.TryParseExact(start, @"hh\:mm", CultureInfo.InvariantCulture, out var s) &&
                     TimeSpan.TryParseExact(end, @"hh\:mm", CultureInfo.InvariantCulture, out var e) &&
                     e <= s)
-                    return ToolResult.Fail($"end ({end}) 必须晚于 start ({start})");
+                    return ToolResult.Fail(PromptLanguage.L($"end ({end}) 必须晚于 start ({start})",
+                        $"end ({end}) must be later than start ({start})"));
 
                 int? taskId = args.TryGetValue("taskId", out var t) && int.TryParse(t, out var tid) ? tid : null;
                 // Serialize as plain strings: a DateTime would round-trip as "...T00:00:00"
                 // and never match a stored "yyyy-MM-dd" key.
-                var payload = JsonSerializer.Serialize(new { date, start, end, title, taskId });
-                var note = startNote is null ? "" : $"（{startNote}）";
-                var proposal = gate.Propose($"Block {date} {start}-{end}: {title}", "calendar block" + note, TargetScheduleAdd, payload);
-                await sandbox.AppendThoughtAsync($"proposed block {date} {start}-{end} '{title}' -> {proposal.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {proposal.Id}: {date} {start}-{end} {title}. Waiting for confirmation.");
+                args.TryGetValue("place", out var placeRaw);
+                var place = string.IsNullOrWhiteSpace(placeRaw) ? null : placeRaw.Trim();
+                var payload = JsonSerializer.Serialize(new { date, start, end, title, place, taskId });
+                if (BuiltinTools.WaitingAlready(gate, TargetScheduleAdd, payload) is { } same) return BuiltinTools.NotStagedAgain(same);
+                var note = startNote is null ? "" : PromptLanguage.L($"（{startNote}）", $" ({startNote})");
+                var shown = TitleWithPlace(title!, place);
+                var proposal = gate.Propose($"Block {date} {start}-{end}: {shown}", "calendar block" + note, TargetScheduleAdd, payload);
+                await sandbox.AppendThoughtAsync($"proposed block {date} {start}-{end} '{shown}' -> {proposal.Id}").ConfigureAwait(false);
+                return ToolResult.Ok0($"staged as proposal {proposal.Id}: {date} {start}-{end} {shown}. Waiting for confirmation.");
             });
 
         yield return new DelegateTool(
@@ -125,13 +157,14 @@ public static class PlannerTools
                 var dueTasks = (await tasks.ListAsync(ct).ConfigureAwait(false))
                     .Where(t => !t.Done && SameDay(t.Due, date)).ToList();
 
-                var sb = new StringBuilder($"{key}（{WeekdayZh(date)}）\n");
-                if (blocks.Count == 0) sb.AppendLine("  日程：空");
+                var sb = new StringBuilder(PromptLanguage.L($"{key}（{WeekdayZh(date)}）\n", $"{key} ({WeekdayZh(date)})\n"));
+                if (blocks.Count == 0) sb.AppendLine(PromptLanguage.L("  日程：空", "  Calendar: empty"));
                 foreach (var b in blocks)
                     sb.AppendLine($"  {b.Start}-{b.End}  {b.Title}{(b.TaskId is null ? "" : $"  (#{b.TaskId})")}");
                 if (dueTasks.Count > 0)
                 {
-                    sb.AppendLine("  当日到期：" + string.Join("；", dueTasks.Select(t => $"#{t.Id} {t.Title}")));
+                    sb.AppendLine(PromptLanguage.L("  当日到期：", "  Due that day: ")
+                        + string.Join(PromptLanguage.L("；", "; "), dueTasks.Select(t => $"#{t.Id} {t.Title}")));
                 }
                 return ToolResult.Ok0(sb.ToString().TrimEnd(), blocks);
             });
@@ -149,7 +182,8 @@ public static class PlannerTools
                     .ConfigureAwait(false);
                 var items = await tasks.ListAsync(ct).ConfigureAwait(false);
 
-                var sb = new StringBuilder($"本周 {monday:MM-dd} ~ {sunday:MM-dd}\n");
+                var sb = new StringBuilder(PromptLanguage.L($"本周 {monday:MM-dd} ~ {sunday:MM-dd}\n",
+                    $"This week {monday:MM-dd} ~ {sunday:MM-dd}\n"));
                 for (var i = 0; i < 7; i++)
                 {
                     var day = monday.AddDays(i);
@@ -160,7 +194,7 @@ public static class PlannerTools
                     foreach (var b in dayBlocks) sb.AppendLine($"   {b.Start}-{b.End} {b.Title}");
                     foreach (var t in dayTasks) sb.AppendLine($"   due #{t.Id} {t.Title}");
                 }
-                if (sb.Length < 40) sb.AppendLine("（本周没有安排）");
+                if (sb.Length < 40) sb.AppendLine(PromptLanguage.L("（本周没有安排）", "(nothing planned this week)"));
                 return ToolResult.Ok0(sb.ToString().TrimEnd(), blocks);
             });
     }
@@ -218,7 +252,7 @@ public static class PlannerTools
             if (date is null)
             {
                 date = dt.ToString("yyyy-MM-dd");
-                note = $"从 '{s}' 推导日期与时间";
+                note = PromptLanguage.L($"从 '{s}' 推导日期与时间", $"date and time worked out from '{s}'");
             }
             return true;
         }
@@ -231,12 +265,12 @@ public static class PlannerTools
 
     private static string WeekdayZh(DateTime d) => d.DayOfWeek switch
     {
-        DayOfWeek.Monday => "周一",
-        DayOfWeek.Tuesday => "周二",
-        DayOfWeek.Wednesday => "周三",
-        DayOfWeek.Thursday => "周四",
-        DayOfWeek.Friday => "周五",
-        DayOfWeek.Saturday => "周六",
-        _ => "周日"
+        DayOfWeek.Monday => PromptLanguage.L("周一", "Mon"),
+        DayOfWeek.Tuesday => PromptLanguage.L("周二", "Tue"),
+        DayOfWeek.Wednesday => PromptLanguage.L("周三", "Wed"),
+        DayOfWeek.Thursday => PromptLanguage.L("周四", "Thu"),
+        DayOfWeek.Friday => PromptLanguage.L("周五", "Fri"),
+        DayOfWeek.Saturday => PromptLanguage.L("周六", "Sat"),
+        _ => PromptLanguage.L("周日", "Sun")
     };
 }

@@ -1,0 +1,44 @@
+C9 acceptance on the real path: "after one cloud request, the page has one more record".
+Date: 2026-11-28. Build: tf/stage1 working tree before the A1 commit.
+Settings: same as cloud_guard_settings_used.json (test key, local stub cloud only, UseThunderbird false), port 18733.
+The list is printed by "CogniCustos.Sample.exe --outbound-list", which reads the record through the same data source
+the privacy section uses (RuntimeShellDataSource.OutboundRecords). The wording on the page itself is checked by the UI tests.
+Question asked both times (fake student number): 我的学号是 98765432，这一段讲什么？ on page 4 of 1. Intro to SAD_2026_27.pdf.
+
+---- 1. before: a new data folder ----
+borrowed local model: qwen2.5:3b
+data    : <a new test data folder>
+records : 0 (the privacy section shows the newest 50)
+
+---- 2. --reader-ask ... --consent redact (the question, then the review key point) ----
+outbound: sent-redacted        flagged=True   650 chars  http://127.0.0.1:18733/v1  [student_id: ******32]
+outbound: sent-redacted        flagged=True   357 chars  http://127.0.0.1:18733/v1  [student_id: ******32]
+
+---- 3. the list after the redacted send ----
+borrowed local model: qwen2.5:3b
+data    : <a new test data folder>
+records : 2 (the privacy section shows the newest 50)
+  11-28 07:05:29  sent-redacted        http://127.0.0.1:18733/v1  357 chars  [student_id: ******32]
+  11-28 07:05:29  sent-redacted        http://127.0.0.1:18733/v1  650 chars  [student_id: ******32]
+
+---- 4. --reader-ask ... --consent cancel (reader-ask prints the latest records, so the first two lines are from step 2) ----
+outbound: sent-redacted        flagged=True   650 chars  http://127.0.0.1:18733/v1  [student_id: ******32]
+outbound: sent-redacted        flagged=True   357 chars  http://127.0.0.1:18733/v1  [student_id: ******32]
+outbound: refused-by-user      flagged=True   650 chars  http://127.0.0.1:18733/v1  [student_id: ******32]
+outbound: refused-by-user      flagged=True   315 chars  http://127.0.0.1:18733/v1  [student_id: ******32]
+
+---- 5. the list after "don’t send" ----
+borrowed local model: qwen2.5:3b
+data    : <a new test data folder>
+records : 4 (the privacy section shows the newest 50)
+  11-28 07:05:31  refused-by-user      http://127.0.0.1:18733/v1  315 chars  [student_id: ******32]
+  11-28 07:05:31  refused-by-user      http://127.0.0.1:18733/v1  650 chars  [student_id: ******32]
+  11-28 07:05:29  sent-redacted        http://127.0.0.1:18733/v1  357 chars  [student_id: ******32]
+  11-28 07:05:29  sent-redacted        http://127.0.0.1:18733/v1  650 chars  [student_id: ******32]
+
+---- 6. what the local stub cloud received ----
+requests in total: 2 (2 from the redacted run, 0 from the cancelled run)
+1  /v1/chat/completions  contains 98765432: False  contains [STUDENT_ID]: True
+2  /v1/chat/completions  contains 98765432: False  contains [STUDENT_ID]: True
+
+Result: 0 -> 2 -> 4 records; the redacted requests carried [STUDENT_ID] and never the number; the cancelled run sent nothing and was still recorded.

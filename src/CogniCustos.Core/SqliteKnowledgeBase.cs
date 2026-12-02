@@ -1,0 +1,621 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using CogniCustos.Contracts;
+using Microsoft.Data.Sqlite;
+
+namespace CogniCustos.Core;
+
+/// <summary>
+/// The knowledge base (proposal UC04/UC05): the student's confirmed materials, split into passages
+/// that remember their file and page, searchable through SQLite's full-text index. Vector search
+/// (the proposal's LanceDB) is not built yet; <see cref="IKnowledgeBase"/> is the seam it would use.
+///
+/// Only what the student imported or confirmed is written here, so every document is citable (K).
+/// </summary>
+public sealed class SqliteKnowledgeBase : IKnowledgeBase
+{
+    private readonly string _connectionString;
+    private readonly object _sync = new();
+
+    public SqliteKnowledgeBase(string dbPath)
+    {
+        var full = Path.GetFullPath(dbPath);
+        var dir = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        _connectionString = new SqliteConnectionStringBuilder { DataSource = full }.ToString();
+        using var conn = Open();
+        SqliteSchema.EnsureUpgraded(conn);
+    }
+
+    // ---------- writing ----------
+
+    public ImportPreview Preview(MaterialImport material)
+    {
+        var (passages, empty) = Cut(material.Pages);
+        lock (_sync)
+        {
+            using var conn = Open();
+            var (replaces, name) = Resolve(conn, null, material);
+            return new ImportPreview(name, material.Pages.Count, passages.Count, empty, replaces is not null);
+        }
+    }
+
+    /// <summary>Store a material: the same file again replaces it; another file of the same name is kept apart.</summary>
+    public KnowledgeDocument Import(MaterialImport material)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var tx = conn.BeginTransaction();
+            var stored = Import(conn, tx, material);
+            tx.Commit();
+            return stored;
+        }
+    }
+
+    /// <summary>
+    /// The same inside the caller's transaction (a confirmed kb.index proposal). No lock and no
+    /// commit here: a second connection to the same database would wait on the caller's write lock.
+    /// </summary>
+    internal KnowledgeDocument Import(SqliteConnection conn, SqliteTransaction tx, MaterialImport material)
+    {
+        if (material.Name.Trim().Length == 0) throw new ArgumentException("a material needs a name", nameof(material));
+        var (passages, empty) = Cut(material.Pages);
+        if (passages.Count == 0) throw new InvalidOperationException("no readable text");
+
+        var (replaces, name) = Resolve(conn, tx, material);
+        if (replaces is { } old) Remove(conn, tx, old);
+
+        var imported = DateTimeOffset.Now;
+        var path = material.Path is null ? null : Path.GetFullPath(material.Path);
+        long id;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO kb_documents(name, kind, path, pages, empty_pages, imported_at, author, source_ref, representation, visibility)
+                VALUES ($name, $kind, $path, $pages, $empty, $at, $author, $ref, $form, $vis);
+                SELECT last_insert_rowid();
+                """;
+            cmd.Parameters.AddWithValue("$name", name);
+            cmd.Parameters.AddWithValue("$kind", material.Kind);
+            cmd.Parameters.AddWithValue("$path", (object?)path ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$pages", material.Pages.Count);
+            cmd.Parameters.AddWithValue("$empty", string.Join(",", empty));
+            cmd.Parameters.AddWithValue("$at", imported.ToString("O"));
+            cmd.Parameters.AddWithValue("$author", material.Author);
+            cmd.Parameters.AddWithValue("$ref", (object?)material.SourceRef ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$form", material.Representation);
+            cmd.Parameters.AddWithValue("$vis", material.Visibility);
+            id = Convert.ToInt64(cmd.ExecuteScalar());
+        }
+
+        var ord = 0;
+        foreach (var (page, text) in passages)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO kb_passages(doc_id, page, ord, text) VALUES ($d, $p, $o, $t);
+                INSERT INTO kb_search(rowid, terms) VALUES (last_insert_rowid(), $terms);
+                """;
+            cmd.Parameters.AddWithValue("$d", id);
+            cmd.Parameters.AddWithValue("$p", page);
+            cmd.Parameters.AddWithValue("$o", ord++);
+            cmd.Parameters.AddWithValue("$t", text);
+            cmd.Parameters.AddWithValue("$terms", IndexTerms(text, name));
+            cmd.ExecuteNonQuery();
+        }
+
+        return new KnowledgeDocument(id, name, material.Kind, path, material.Pages.Count, empty, passages.Count, imported);
+    }
+
+    /// <summary>A name not used yet: "X", else "X 2", "X 3"... (an AI summary never replaces anything).</summary>
+    internal string FreeName(SqliteConnection conn, SqliteTransaction tx, string name)
+    {
+        var names = Stored(conn, tx).Select(d => d.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var candidate = name;
+        for (var i = 2; names.Contains(candidate); i++) candidate = $"{name} {i}";
+        return candidate;
+    }
+
+    /// <summary>The passage's words; the document's name is searchable too ("the SAD slides").</summary>
+    internal static string IndexTerms(string text, string name) =>
+        string.Join(" ", SearchTerms.ForIndex(text + "\n" + Path.GetFileNameWithoutExtension(name)));
+
+    /// <summary>
+    /// What the import replaces and the name it gets. The same file (same path) is replaced; a
+    /// different file with the same name keeps both, told apart by its folder.
+    /// </summary>
+    private static (long? Replaces, string Name) Resolve(SqliteConnection conn, SqliteTransaction? tx, MaterialImport material)
+    {
+        var name = material.Name.Trim();
+        var path = material.Path is null ? null : Path.GetFullPath(material.Path);
+        var stored = Stored(conn, tx);
+
+        if (path is not null && stored.FirstOrDefault(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase)) is { Id: > 0 } same)
+            return (same.Id, same.Name);
+
+        var named = stored.FirstOrDefault(d => d.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (named.Id == 0) return (null, name);
+        if (named.Path is null && path is null) return (named.Id, named.Name);
+
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var extension = Path.GetExtension(name);
+        var folder = path is null ? null : Path.GetFileName(Path.GetDirectoryName(path));
+        var candidate = string.IsNullOrEmpty(folder) ? $"{stem} (2){extension}" : $"{stem} ({folder}){extension}";
+        for (var i = 2; stored.Any(d => d.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)); i++)
+            candidate = $"{stem} ({i}){extension}";
+        return (null, candidate);
+    }
+
+    private static List<(long Id, string Name, string? Path)> Stored(SqliteConnection conn, SqliteTransaction? tx)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT id, name, path FROM kb_documents;";
+        var list = new List<(long, string, string?)>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) list.Add((reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        return list;
+    }
+
+    public Task IndexAsync(string source, string text, CancellationToken ct = default)
+    {
+        Import(new MaterialImport(source, "material", null, [text]));
+        return Task.CompletedTask;
+    }
+
+    public bool Delete(long documentId)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var tx = conn.BeginTransaction();
+            var removed = Remove(conn, tx, documentId);
+            tx.Commit();
+            return removed;
+        }
+    }
+
+    // ---------- reading ----------
+
+    public IReadOnlyList<KnowledgeDocument> Documents()
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT d.id, d.name, d.kind, d.path, d.pages, d.empty_pages, d.imported_at,
+                       (SELECT COUNT(*) FROM kb_passages p WHERE p.doc_id = d.id)
+                FROM kb_documents d ORDER BY d.imported_at DESC, d.id DESC;
+                """;
+            var list = new List<KnowledgeDocument>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new KnowledgeDocument(
+                    reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetInt32(4),
+                    reader.GetString(5).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList(),
+                    reader.GetInt32(7),
+                    DateTimeOffset.TryParse(reader.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : DateTimeOffset.MinValue));
+            }
+
+            return list;
+        }
+    }
+
+    /// <summary>
+    /// The passages closest to the question, best first: enough of the question's words must be in
+    /// a passage, so an unrelated question finds nothing rather than something.
+    /// </summary>
+    public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(string query, int topK = 5, CancellationToken ct = default)
+    {
+        var terms = SearchTerms.ForQuery(query);
+        if (terms.Count == 0 || topK <= 0) return Task.FromResult<IReadOnlyList<KnowledgeHit>>([]);
+
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank
+                FROM kb_search
+                JOIN kb_passages p ON p.id = kb_search.rowid
+                JOIN kb_documents d ON d.id = p.doc_id
+                WHERE kb_search MATCH $q
+                ORDER BY rank
+                LIMIT 60;
+                """;
+            cmd.Parameters.AddWithValue("$q", string.Join(" OR ", terms.Select(t => "\"" + t + "\"")));
+
+            var found = new List<(KnowledgeHit Hit, double Rank)>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!Visibility.CanBeCited(reader.GetString(4))) continue;
+                var text = reader.GetString(3);
+                var name = reader.GetString(1);
+                var (matched, coverage) = Match(terms, text, name);
+                if (matched.Count == 0 || coverage < SearchTerms.Enough) continue;
+                found.Add((new KnowledgeHit(name, Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text), reader.GetDouble(5)));
+            }
+
+            IReadOnlyList<KnowledgeHit> hits = found
+                .OrderByDescending(f => f.Hit.Score)
+                .ThenBy(f => f.Rank)
+                .Take(topK)
+                .Select(f => f.Hit)
+                .ToList();
+            return Task.FromResult(hits);
+        }
+    }
+
+    /// <summary>
+    /// The passage itself must hold enough of the question's words, or a page would be cited for a
+    /// topic it never mentions: asking words ("总结", "slides") do not count, and a word of the file's
+    /// name counts only where the passage has it ("进程" on the 进程 page of 进程管理.pdf). A question
+    /// about the file itself ("SAD lecture 3 讲了什么") matches its pages.
+    /// </summary>
+    private static (List<string> Matched, double Coverage) Match(IReadOnlyList<string> terms, string text, string name)
+    {
+        var body = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
+        var title = SearchTerms.ForIndex(Path.GetFileNameWithoutExtension(name)).ToHashSet(StringComparer.Ordinal);
+        var namesFile = terms.Any(title.Contains);
+        var asked = terms.Where(t => !SearchTerms.IsRequestWord(t) && !(namesFile && SearchTerms.IsOverviewWord(t))).ToList();
+        var rest = asked.Where(t => body.Contains(t) || !title.Contains(t)).ToList();
+        if (rest.Count > 0)
+        {
+            var found = rest.Where(body.Contains).ToList();
+            return (found, (double)found.Count / rest.Count);
+        }
+
+        // nothing but the file's name and asking words: the named file is what was asked for
+        if (asked.Count == 0) asked = terms.ToList();
+        var named = asked.Where(t => body.Contains(t) || title.Contains(t)).ToList();
+        return (named, (double)named.Count / asked.Count);
+    }
+
+    // ---------- the old file-backed store ----------
+
+    /// <summary>
+    /// Move <c>knowledge.json</c> (the earlier placeholder store) into the database once; the file
+    /// is kept as <c>knowledge.json.migrated</c>. Returns how many documents moved.
+    /// </summary>
+    public int MigrateFrom(string jsonPath, Action<string>? log = null)
+    {
+        if (!File.Exists(jsonPath)) return 0;
+        var moved = 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new JsonException("not a list");
+            foreach (var row in doc.RootElement.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object) continue;
+                string? Field(string field) =>
+                    row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                var source = Field("Source");
+                var text = Field("Text");
+                if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(text)) continue;
+                var visibility = Field("Visibility") is { } v ? Visibility.Normalize(v) : Visibility.Knowledge;
+                if (Documents().Any(d => d.Name.Equals(source, StringComparison.OrdinalIgnoreCase))) continue;
+                Import(new MaterialImport(source, "material", null, [text], SourceRef: "knowledge.json") { Visibility = visibility });
+                moved++;
+            }
+
+            File.Move(jsonPath, jsonPath + ".migrated", overwrite: true);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or SqliteException or InvalidOperationException)
+        {
+            // the app must still start; the file stays where it is for a person to look at
+            log?.Invoke($"knowledge.json was not moved: {ex.Message}");
+        }
+
+        return moved;
+    }
+
+    // ---------- helpers ----------
+
+    private static (List<(int Page, string Text)> Passages, List<int> Empty) Cut(IReadOnlyList<string> pages)
+    {
+        var passages = new List<(int, string)>();
+        var empty = new List<int>();
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var cut = Passages.Split(pages[i]);
+            if (cut.Count == 0) empty.Add(i + 1);
+            passages.AddRange(cut.Select(text => (i + 1, text)));
+        }
+
+        return (passages, empty);
+    }
+
+    private static string Snippet(string text, IReadOnlyList<string> matched)
+    {
+        var first = matched
+            .Select(t => text.IndexOf(t, StringComparison.OrdinalIgnoreCase))
+            .Where(i => i >= 0)
+            .DefaultIfEmpty(0)
+            .Min();
+        var start = Math.Max(0, first - 40);
+        var length = Math.Min(text.Length - start, 160);
+        var end = start + length;
+        // a value cut in half (or from its label) would slip past the checks before the cloud
+        var ranges = SensitiveContentChecker.Ranges(text);
+        for (var moved = true; moved;)
+        {
+            moved = false;
+            foreach (var (from, to) in ranges)
+            {
+                if (from < start && to > start) (start, moved) = (from, true);
+                if (from < end && to > end) (end, moved) = (to, true);
+            }
+        }
+
+        length = end - start;
+        var cut = text.Substring(start, length).Replace('\n', ' ').Trim();
+        return (start > 0 ? "…" : "") + cut + (start + length < text.Length ? "…" : "");
+    }
+
+    private static long? FindByName(SqliteConnection conn, SqliteTransaction? tx, string name)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT id FROM kb_documents WHERE name = $n;";
+        cmd.Parameters.AddWithValue("$n", name.Trim());
+        return cmd.ExecuteScalar() is { } id ? Convert.ToInt64(id) : null;
+    }
+
+    private static bool Remove(SqliteConnection conn, SqliteTransaction tx, long documentId)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            DELETE FROM kb_search WHERE rowid IN (SELECT id FROM kb_passages WHERE doc_id = $id);
+            DELETE FROM kb_passages WHERE doc_id = $id;
+            DELETE FROM kb_documents WHERE id = $id;
+            SELECT changes();
+            """;
+        cmd.Parameters.AddWithValue("$id", documentId);
+        return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+    }
+
+    private SqliteConnection Open()
+    {
+        var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        return conn;
+    }
+}
+
+/// <summary>Page text cut into passages a model can read, ending at sentence or line breaks.</summary>
+public static class Passages
+{
+    public const int Target = 500;
+    public const int Max = 900;
+
+    public static IReadOnlyList<string> Split(string pageText)
+    {
+        var text = (pageText ?? string.Empty).Replace("\r\n", "\n").Trim();
+        // no break inside a labelled value: "john@gmail." | "com" would hide the address from the checks
+        var ranges = SensitiveContentChecker.Ranges(text);
+        bool Inside(int at) => ranges.Any(r => r.Start < at && r.End > at);
+        var offset = 0; // characters of the page taken into units so far
+        var passages = new List<string>();
+        var current = new StringBuilder();
+        var unit = new StringBuilder();
+
+        void Flush()
+        {
+            var passage = current.ToString().Trim();
+            if (passage.Length > 0) passages.Add(passage);
+            current.Clear();
+        }
+
+        void Take()
+        {
+            var piece = unit.ToString();
+            unit.Clear();
+            if (current.Length + piece.Length > Max) Flush();
+            // a run with no sentence end at all is cut where it must be, still outside any value
+            while (piece.Length > Max)
+            {
+                var cut = Max;
+                var start = offset - piece.Length;
+                foreach (var (from, to) in ranges)
+                    if (from < start + cut && to > start + cut && from > start) cut = from - start;
+                current.Append(piece.AsSpan(0, cut));
+                Flush();
+                piece = piece[cut..];
+            }
+
+            current.Append(piece);
+            if (current.Length >= Target) Flush();
+        }
+
+        foreach (var ch in text)
+        {
+            unit.Append(ch);
+            offset++;
+            if (ch is '\n' or '。' or '！' or '？' or '.' or '!' or '?' or '；' && !Inside(offset)) Take();
+        }
+
+        if (unit.Length > 0) Take();
+        Flush();
+        return passages;
+    }
+}
+
+/// <summary>
+/// The words a passage and a question are matched on. Latin words are lower-cased with a plain
+/// plural "s" removed; Chinese is matched on two-character pieces (a trigram index would miss the
+/// two-character words most terms are). Only pure particles split a Chinese run: characters that
+/// also sit inside terms (参与者, 请求, 行为, 并发) must not break them.
+/// </summary>
+public static class SearchTerms
+{
+    /// <summary>The share of a question's terms a passage must contain to count as relevant.</summary>
+    public const double Enough = 0.34;
+
+    private const string Particles = "的了是什么怎吗呢啊吧呀啥哪";
+
+    /// <summary>A connector splits only when two words of two characters or more stand around it (用例和类图, not 参与者).</summary>
+    private const string Connectors = "和与及或";
+
+    /// <summary>Trailing characters that are not part of the word before them (系统中, 用例图有).</summary>
+    private const string Tails = "有里中上下个些";
+
+    private static readonly HashSet<string> EnglishStop = new(StringComparer.Ordinal)
+    {
+        "a", "an", "the", "is", "are", "was", "were", "be", "of", "to", "in", "on", "at", "and", "or", "for", "with",
+        "my", "me", "i", "you", "it", "its", "this", "that", "these", "those", "what", "which", "who", "how", "why",
+        "when", "where", "do", "does", "did", "can", "could", "please", "explain", "about", "tell", "there", "any",
+        "between", "from", "as", "by", "if", "so", "than", "then", "into", "we", "our", "your",
+    };
+
+    public static IReadOnlyList<string> ForIndex(string text) => Terms(text, query: false);
+
+    /// <summary>Asking words say nothing about what is asked; the longer phrases go first.</summary>
+    private static readonly string[] Asking =
+    [
+        // before "什么", which would break them up
+        "有什么区别", "的区别", "区别是",
+        "什么时候", "为什么", "怎么样", "是不是", "有没有", "能不能", "可不可以", "怎么", "什么", "如何", "多少",
+        "哪里", "哪个", "哪些", "哪天", "几点", "几号", "请问", "帮我", "给我", "一下",
+        // pointing words say nothing about the subject either
+        "我们", "你们", "他们", "这个", "那个", "这些", "那些", "它们", "可以", "它", "这", "那",
+    ];
+
+    /// <summary>"请解释一下…", "总结…" at the start of a question ask for something; inside it they may be a term (解释器).</summary>
+    private static readonly System.Text.RegularExpressions.Regex Request = new(
+        "^\\s*(请|帮我|请帮我|给我|麻烦你?)?\\s*(解释|讲讲|讲解|讲一下|总结|概括|介绍|说明|简述)(?![器型性执文书信])(一下|下)?",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Asking words in English and Malay; question side only, and not for capitals (ITU, ADA, INI).</summary>
+    private static readonly HashSet<string> QuestionStop = new(StringComparer.Ordinal)
+    {
+        "give", "example", "describe", "define", "definition", "summarize", "summarise", "summary", "difference", "compare",
+        "comparison", "apa", "apakah", "itu", "ini", "yang", "dan", "atau", "untuk", "dengan", "dalam", "ialah",
+        "adalah", "pada", "dari", "di", "ke", "bagaimana", "mengapa", "kenapa", "maksud", "cara", "boleh", "saya", "kita",
+        "tentang", "jelaskan", "terangkan",
+    };
+
+    private static readonly HashSet<string> RequestWords = new(StringComparer.Ordinal)
+    {
+        "总结", "概括", "介绍", "解释", "说明", "内容", "课件", "讲义",
+        "summarise", "summarize", "describe", "slide", "lecture", "note", "chapter",
+    };
+
+    public static bool IsRequestWord(string term) => RequestWords.Contains(term);
+
+    /// <summary>Asked about a named file, these ask for what it covers ("SAD lecture 3 的重点").</summary>
+    private static readonly HashSet<string> OverviewWords = new(StringComparer.Ordinal)
+        { "讲", "考", "重点", "要点", "主要", "要讲", "要内", "我总", "main", "point", "key", "cover", "covered", "isi" };
+
+    public static bool IsOverviewWord(string term) => OverviewWords.Contains(term);
+
+    /// <summary>Connectors left standing between two words say nothing: "include和extend".</summary>
+    private const string LoneConnectors = "和与及或有";
+
+    public static IReadOnlyList<string> ForQuery(string text)
+    {
+        var asked = Request.Replace(text ?? string.Empty, " ");
+        foreach (var phrase in Asking) asked = asked.Replace(phrase, " ", StringComparison.Ordinal);
+        return Terms(asked, query: true)
+            .Where(t => t.Length > 1 || !LoneConnectors.Contains(t[0]))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Singular and plural end up alike on both sides (not as dictionary words): query/queries,
+    /// cache/caches, cookie/cookies, process/processes, box/boxes, status/statuses.
+    /// </summary>
+    private static string Singular(string w)
+    {
+        if (w.Length > 3 && w.EndsWith('s') && !w.EndsWith("ss", StringComparison.Ordinal)) w = w[..^1];
+        if (w.Length > 3 && w.EndsWith("ie", StringComparison.Ordinal)) return w[..^2] + "y";
+        if (w.Length > 3 && (w.EndsWith("sse", StringComparison.Ordinal) || w.EndsWith("xe", StringComparison.Ordinal)
+                             || w.EndsWith("che", StringComparison.Ordinal) || w.EndsWith("she", StringComparison.Ordinal)
+                             || w.EndsWith("use", StringComparison.Ordinal))) return w[..^1];
+        return w;
+    }
+
+    private static List<string> Terms(string text, bool query)
+    {
+        var terms = new List<string>();
+        var word = new StringBuilder();
+        var cjk = new StringBuilder();
+
+        void FlushWord()
+        {
+            if (word.Length == 0) return;
+            var original = word.ToString();
+            var w = original.ToLowerInvariant();
+            word.Clear();
+            if (EnglishStop.Contains(w)) return;
+            if (query && !(original.Length > 1 && original.All(char.IsUpper)) && QuestionStop.Contains(w)) return;
+            w = Singular(w);
+            if (w.Length > 1 || char.IsDigit(w[0])) terms.Add(w);
+        }
+
+        void Add(string run)
+        {
+            while (query && run.Length > 2 && Tails.Contains(run[^1])) run = run[..^1];
+            if (run.Length == 1)
+            {
+                terms.Add(run);
+                return;
+            }
+
+            for (var i = 0; i + 1 < run.Length; i++) terms.Add(run.Substring(i, 2));
+            // the index also keeps single characters, for questions about one
+            if (!query) terms.AddRange(run.Select(c => c.ToString()));
+        }
+
+        void FlushCjk()
+        {
+            if (cjk.Length == 0) return;
+            var run = cjk.ToString();
+            cjk.Clear();
+            // connectors split the question only: the passage keeps every piece, or 参与者 would vanish from it
+            var start = 0;
+            for (var i = 2; query && i + 2 < run.Length; i++)
+            {
+                if (i - start < 2 || !Connectors.Contains(run[i])) continue;
+                Add(run[start..i]);
+                start = i + 1;
+            }
+
+            Add(run[start..]);
+        }
+
+        foreach (var ch in text ?? string.Empty)
+        {
+            if (ch is >= '一' and <= '鿿')
+            {
+                FlushWord();
+                if (Particles.Contains(ch)) FlushCjk();
+                else cjk.Append(ch);
+            }
+            else if (char.IsLetterOrDigit(ch))
+            {
+                FlushCjk();
+                word.Append(ch);
+            }
+            else
+            {
+                FlushWord();
+                FlushCjk();
+            }
+        }
+
+        FlushWord();
+        FlushCjk();
+        return terms;
+    }
+}

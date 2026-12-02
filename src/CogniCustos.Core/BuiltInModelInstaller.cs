@@ -3,11 +3,13 @@ using System.Security.Cryptography;
 namespace CogniCustos.Core;
 
 /// <summary>
-/// The one model the app ships with (docs/PARTITION-MODEL.md §8.7). Small enough to be
-/// downloaded on first run, checked by size and SHA-256, kept next to the database.
+/// Downloads one local model file (docs/PARTITION-MODEL.md §8.7): downloaded to a temporary
+/// name, checked by size and SHA-256, and moved into place only after that check.
 ///
 /// Nothing here runs a model: it only manages the file that
-/// <c>CogniCustos.Adapters.LlamaModelProvider</c> later loads.
+/// <c>CogniCustos.Adapters.LlamaModelProvider</c> later loads. Which model it manages comes from
+/// <see cref="LocalModelCatalog"/>; the parameterless constructor keeps the original default so
+/// existing callers and checks keep working.
 /// </summary>
 public sealed class BuiltInModelInstaller
 {
@@ -21,12 +23,20 @@ public sealed class BuiltInModelInstaller
     public const long ExpectedBytes = 0; // 0 = size unknown yet; recorded after the first verified download
 
     private readonly string _modelsRoot;
+    private readonly LocalModelChoice _choice;
 
-    public BuiltInModelInstaller(string modelsRoot) => _modelsRoot = modelsRoot;
+    public BuiltInModelInstaller(string modelsRoot, LocalModelChoice? choice = null)
+    {
+        _modelsRoot = modelsRoot;
+        _choice = choice ?? LocalModelCatalog.Default;
+    }
+
+    /// <summary>Which model this installer manages.</summary>
+    public LocalModelChoice Choice => _choice;
 
     public string Folder => Path.Combine(_modelsRoot, "builtin");
 
-    public string ModelPath => Path.Combine(Folder, ModelFileName);
+    public string ModelPath => Path.Combine(Folder, _choice.FileName);
 
     public bool IsInstalled => File.Exists(ModelPath);
 
@@ -42,10 +52,11 @@ public sealed class BuiltInModelInstaller
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-            using var response = await http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct)
+            using var response = await http.GetAsync(_choice.Url, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
-                return (false, $"下载失败：HTTP {(int)response.StatusCode}");
+                return (false, PromptLanguage.L($"下载失败：HTTP {(int)response.StatusCode}",
+                    $"Download failed: HTTP {(int)response.StatusCode}"));
 
             var total = response.Content.Headers.ContentLength ?? ExpectedBytes;
             await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
@@ -65,20 +76,22 @@ public sealed class BuiltInModelInstaller
             if (ExpectedBytes > 0 && new FileInfo(temp).Length != ExpectedBytes)
             {
                 File.Delete(temp);
-                return (false, $"校验失败：大小不符（{new FileInfo(temp).Length} B）");
+                return (false, PromptLanguage.L($"校验失败：大小不符（{new FileInfo(temp).Length} B）",
+                    $"Check failed: wrong size ({new FileInfo(temp).Length} B)"));
             }
 
             File.Move(temp, ModelPath, overwrite: true);
             await File.WriteAllTextAsync(Path.Combine(Folder, "model.json"),
-                $$"""{"name":"{{ModelFileName}}","sha256":"{{Sha256Of(ModelPath)}}"}""", ct).ConfigureAwait(false);
+                $$"""{"name":"{{_choice.FileName}}","sha256":"{{Sha256Of(ModelPath)}}"}""", ct).ConfigureAwait(false);
 
             var mb = Math.Round(new FileInfo(ModelPath).Length / 1024d / 1024d, 1);
-            return (true, $"已安装内置模型（{mb} MB）");
+            return (true, PromptLanguage.L($"已安装本地模型 {_choice.Name}（{mb} MB）",
+                $"Local model {_choice.Name} installed ({mb} MB)"));
         }
         catch (Exception ex)
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best effort */ }
-            return (false, $"下载失败：{ex.Message}");
+            return (false, PromptLanguage.L($"下载失败：{ex.Message}", $"Download failed: {ex.Message}"));
         }
     }
 

@@ -1,0 +1,242 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:sys="using:System"
+             x:Class="CogniCustos.Ui.Views.CalendarPage"
+             x:DataType="vm:ShellViewModel">
+
+  <!-- The calendar as a page: the month on the left (each day shows its first entries),
+       the selected day on the right (its entries, then the add / edit form).
+       The floating CalendarWindow is a separate view and is not used by this layout.
+       When the month card gets narrow (assistant panel open) the root gets the class
+       "compact": day cells then show a count instead of titles. -->
+  <Grid Name="CalendarRoot" ColumnDefinitions="*,28,340" RowDefinitions="Auto,Auto,*">
+
+    <!-- month heading and the three ways to move: back, today, forward -->
+    <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,20">
+      <TextBlock Grid.Column="0" Name="CalendarHeading" Classes="pageTitle"
+                 Text="{Binding Calendar.HeaderTitle}" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Name="CalendarPrev" Classes="mini" Width="36" Padding="0"
+              HorizontalContentAlignment="Center"
+              Command="{Binding Calendar.PreviousMonthCommand}"
+              ToolTip.Tip="{DynamicResource Calendar.Prev}"
+              AutomationProperties.Name="{DynamicResource Calendar.Prev}">
+        <TextBlock Classes="glyph" Text="&#xE76B;" FontSize="12" />
+      </Button>
+      <Button Grid.Column="2" Name="CalendarToday" Classes="mini" Margin="8,0"
+              Content="{DynamicResource Calendar.Today}"
+              Command="{Binding Calendar.GoTodayCommand}" />
+      <Button Grid.Column="3" Name="CalendarNext" Classes="mini" Width="36" Padding="0"
+              HorizontalContentAlignment="Center"
+              Command="{Binding Calendar.NextMonthCommand}"
+              ToolTip.Tip="{DynamicResource Calendar.Next}"
+              AutomationProperties.Name="{DynamicResource Calendar.Next}">
+        <TextBlock Classes="glyph" Text="&#xE76C;" FontSize="12" />
+      </Button>
+    </Grid>
+
+    <!-- a study plan draft waits in the inbox (proposal UC09): say so above the month -->
+    <Border Grid.Row="1" Grid.Column="0" Name="PlanWaitingBanner" IsVisible="{Binding StudyPlanWaiting}"
+            Background="{DynamicResource TodayTint}" CornerRadius="10" Padding="12,0,6,0" MinHeight="36"
+            Margin="0,-8,0,12">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE8C0;" FontSize="14" Foreground="{DynamicResource Accent}" />
+        <TextBlock Grid.Column="1" Text="{DynamicResource Plan.Banner}" FontSize="13" Margin="8,0,8,0"
+                   Foreground="{DynamicResource Text1}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <Button Grid.Column="2" Name="PlanWaitingView" Classes="link" FontSize="13" FontWeight="SemiBold" Padding="8,4"
+                Foreground="{DynamicResource Accent}" Command="{Binding OpenStudyPlanCommand}"
+                AutomationProperties.Name="{DynamicResource Plan.Banner.ViewName}">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <TextBlock Text="{DynamicResource Plan.Banner.View}" Foreground="{DynamicResource Accent}" />
+            <TextBlock Text="›" Foreground="{DynamicResource Accent}" />
+          </StackPanel>
+        </Button>
+      </Grid>
+    </Border>
+
+    <!-- the month -->
+    <Border Grid.Row="2" Grid.Column="0" Name="MonthCard" Classes="surface" Padding="10,8,10,10">
+      <Grid RowDefinitions="Auto,*">
+
+        <ItemsControl Grid.Row="0" ItemsSource="{Binding Calendar.WeekdayHeaders}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <UniformGrid Columns="7" Rows="1" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="sys:String">
+              <TextBlock Classes="caption" Text="{Binding}" Margin="12,4,0,8" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <ItemsControl Grid.Row="1" Name="MonthGrid" ItemsSource="{Binding Calendar.Weeks}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <UniformGrid Columns="1" Rows="6" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:CalendarWeek">
+              <!-- a hairline above each week is the only rule: no boxes around days -->
+              <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0">
+                <ItemsControl ItemsSource="{Binding Days}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Columns="7" Rows="1" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CalendarDay">
+                      <!-- the whole cell is a button: click selects the day on the right -->
+                      <Button Classes="dayCell" Classes.selected="{Binding IsSelected}"
+                              Command="{Binding SelectCommand}" Margin="1,2">
+                        <StackPanel Spacing="2">
+                          <Grid ColumnDefinitions="Auto,*,Auto" Height="24">
+                            <Border Grid.Column="0" IsVisible="{Binding IsToday}"
+                                    Background="{DynamicResource Accent}"
+                                    CornerRadius="12" MinWidth="24" Height="24" Padding="5,0">
+                              <TextBlock Text="{Binding Number}" FontSize="13" FontWeight="SemiBold"
+                                         Foreground="{DynamicResource OnAccent}"
+                                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Grid.Column="0" IsVisible="{Binding IsOtherDay}"
+                                       Text="{Binding Number}" FontSize="13" Margin="6,0,0,0"
+                                       Foreground="{DynamicResource Text1}" Opacity="{Binding TextOpacity}"
+                                       VerticalAlignment="Center" />
+                            <Panel Grid.Column="2" IsVisible="{Binding HasMore}" VerticalAlignment="Center">
+                              <TextBlock Classes="dayMore" Text="{Binding MoreText}" />
+                            </Panel>
+                            <Panel Grid.Column="2" IsVisible="{Binding HasEntries}" VerticalAlignment="Center">
+                              <TextBlock Classes="dayCount" Text="{Binding EntryCountText}" />
+                            </Panel>
+                          </Grid>
+                          <ItemsControl Classes="dayChips" ItemsSource="{Binding Chips}"
+                                        Opacity="{Binding TextOpacity}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="sys:String">
+                                <!-- a cut title is shown whole when the pointer rests on it -->
+                                <Border Classes="dayChip" ToolTip.Tip="{Binding}">
+                                  <TextBlock Text="{Binding}" FontSize="12"
+                                             Foreground="{DynamicResource Text1}"
+                                             TextTrimming="CharacterEllipsis" />
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Grid>
+    </Border>
+
+    <!-- the selected day: what is on it, then the form that adds to it -->
+    <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="2" Name="DayPanel" Classes="surface">
+      <Grid RowDefinitions="Auto,*,Auto">
+
+        <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{Binding Calendar.SelectedDayLong}" />
+
+        <Grid Grid.Row="1" Margin="0,12,0,12">
+          <TextBlock Classes="caption" Text="{Binding Calendar.DayEmptyText}" TextWrapping="Wrap"
+                     IsVisible="{Binding Calendar.DayIsEmpty}" />
+          <ScrollViewer Name="DayEntriesScroll" VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="DayEntriesList" ItemsSource="{Binding Calendar.DayEntries}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:CalendarEntryRow">
+                  <Border Classes="entryRow">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+                      <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                        <TextBlock Classes="caption" Text="{Binding TimeText}" />
+                        <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
+                                   MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="icon" Width="36" Height="36"
+                              Command="{Binding EditCommand}" IsVisible="{Binding !DeleteArmed}"
+                              ToolTip.Tip="{Binding EditText}" AutomationProperties.Name="{Binding EditText}">
+                        <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="14"
+                                   Foreground="{DynamicResource Text2}" />
+                      </Button>
+                      <Button Grid.Column="2" Classes="icon" Width="36" Height="36"
+                              Command="{Binding DeleteCommand}" IsVisible="{Binding !DeleteArmed}"
+                              ToolTip.Tip="{Binding DeleteText}" AutomationProperties.Name="{Binding DeleteText}">
+                        <TextBlock Classes="glyph" Text="&#xE74D;" FontSize="14"
+                                   Foreground="{DynamicResource Text2}" />
+                      </Button>
+                      <!-- the second press is the one that deletes, so it says so in words; Cancel takes the
+                           trash button's place, so a double click cancels instead of deleting -->
+                      <Button Grid.Column="3" Classes="mini danger" VerticalAlignment="Center"
+                              Content="{Binding DeleteText}" Command="{Binding DeleteCommand}"
+                              IsVisible="{Binding DeleteArmed}" />
+                      <Button Grid.Column="4" Classes="mini" Margin="8,0,8,0" VerticalAlignment="Center"
+                              Content="{Binding CancelText}" Command="{Binding CancelDeleteCommand}"
+                              IsVisible="{Binding DeleteArmed}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+
+        <Border Grid.Row="2" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0"
+                Padding="0,14,0,0">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="{Binding Calendar.FormHeading}" FontSize="15"
+                         FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                         VerticalAlignment="Center" />
+              <!-- the other way to add: say it in one sentence, the assistant proposes it -->
+              <Button Grid.Column="1" Name="AskAiEntry" Classes="mini" MinHeight="32" Padding="10,0"
+                      Command="{Binding AskAssistantForEntryCommand}"
+                      ToolTip.Tip="{DynamicResource Calendar.AskAi.Tip}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Classes="glyph" Text="{StaticResource GlyphChat}" FontSize="13"
+                             Foreground="{DynamicResource Accent}" />
+                  <TextBlock Text="{DynamicResource Calendar.AskAi}" FontSize="13"
+                             Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+            <TextBox Name="EntryTitleBox" Classes="field" Text="{Binding Calendar.FormTitle}"
+                     PlaceholderText="{Binding Calendar.FormTitleLabel}" MaxLength="120" />
+            <Grid ColumnDefinitions="*,12,*">
+              <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock Classes="caption" Text="{Binding Calendar.FormStartLabel}" />
+                <TextBox Classes="field" Text="{Binding Calendar.FormStart}" MaxLength="5" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" Spacing="4">
+                <TextBlock Classes="caption" Text="{Binding Calendar.FormEndLabel}" />
+                <TextBox Classes="field" Text="{Binding Calendar.FormEnd}" MaxLength="5" />
+              </StackPanel>
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Name="EntrySave" Classes="mini filled" Content="{Binding Calendar.SaveText}"
+                      Command="{Binding Calendar.SaveCommand}" MinWidth="72"
+                      HorizontalContentAlignment="Center" />
+              <Button Classes="mini" Content="{Binding Calendar.CancelText}"
+                      Command="{Binding Calendar.CancelEditCommand}"
+                      IsVisible="{Binding Calendar.IsEditing}" />
+            </StackPanel>
+            <!-- one line is always reserved, so a message does not push the form around -->
+            <Panel MinHeight="18">
+              <TextBlock Text="{Binding Calendar.Message}" FontSize="13" TextWrapping="Wrap"
+                         Foreground="{DynamicResource PendingInk}"
+                         IsVisible="{Binding Calendar.ShowErrorMessage}" />
+              <TextBlock Text="{Binding Calendar.Message}" FontSize="13"
+                         Foreground="{DynamicResource OkInk}"
+                         IsVisible="{Binding Calendar.ShowDoneMessage}" />
+            </Panel>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

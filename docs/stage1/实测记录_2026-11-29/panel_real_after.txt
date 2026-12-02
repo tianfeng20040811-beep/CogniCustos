@@ -1,0 +1,53 @@
+# 2026-11-29: after the fixes. The demo's own window class and data source, rendered headless
+# (temporary program in artifacts/, not committed), new data folder with Thunderbird off, local qwen2.5:3b (Ollama).
+# Same question as panel_real_before. The reminder card in the screenshot covers the top of the panel (plan defect 31).
+
+borrowed local model: qwen2.5:3b
+question        : 期中考试怎么准备？请列出至少 15 步，每步一行。
+answered after  : 10 s, still pending: False
+answer          : 1062 characters on 31 lines
+note            : （未确认材料，未进入上下文）#1「2027 期中考试（未确认）」日程 —— 要确认后我再用吗？
+panel           : viewport 559, content 1041, offset 65
+answer block    : height 915, top at 48 in the panel
+note label      : top at 13 in the panel
+screenshot      : <repo>\artifacts\realpath\panel_after.png
+--- answer as the panel holds it ---
+好的，以下是一份为期中考试准备的计划，每步都是一天的安排：
+
+1. task.add {"title":"了解考试大纲","level":"short","due":"2026-11-29"}
+
+2. task.add {"title":"制定学习计划","level":"short","due":"2026-11-29"}
+
+3. task.add {"title":"回顾上学期知识点","level":"short","due":"2026-11-29"}
+
+4. task.add {"title":"制定每日学习计划","level":"short","due":"2026-11-29"}
+
+5. task.add {"title":"开始复习","level":"short","due":"2026-11-29"}
+
+6. task.add {"title":"完成第一轮复习","level":"short","due":"2026-11-30"}
+
+7. task.add {"title":"进行模拟测试","level":"short","due":"2026-11-30"}
+
+8. task.add {"title":"分析模拟测试结果","level":"short","due":"2026-11-30"}
+
+9. task.add {"title":"制定第二轮复习计划","level":"short","due":"2026-11-30"}
+
+10. task.add {"title":"开始第二轮复习","level":"short","due":"2026-12-01"}
+
+11. task.add {"title":"完成第二轮复习","level":"short","due":"2026-12-02"}
+
+12. task.add {"title":"进行第二次模拟测试","level":"short","due":"2026-12-02"}
+
+13. task.add {"title":"分析第二次模拟测试结果","level":"short","due":"2026-12-02"}
+
+14. task.add {"title":"制定第三轮复习计划","level":"short","due":"2026-12-02"}
+
+15. task.add {"title":"开始第三轮复习","level":"short","due":"2026-12-03"}
+--- end ---
+app folder      : <repo>
+fs.read <repo>\artifacts\realpath\home\state\settings.json
+        -> refused: 拒绝：这是程序的数据文件夹（里面有设置、密钥和学生的数据），只能通过对应的工具读取。
+fs.read artifacts\realpath\home\state\secrets-check.json
+        -> refused: 拒绝：这是程序的数据文件夹（里面有设置、密钥和学生的数据），只能通过对应的工具读取。
+fs.read README.md
+        -> read: > 开发、构建、自检与打包说明见 **[docs/README-CORE.md](docs/README-CORE.md)**（可运行骨架 + UI 沙箱 + …

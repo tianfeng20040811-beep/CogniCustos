@@ -1,0 +1,28 @@
+F2, before the change (2026-11-28): the self-test live checks, one run per model.
+COGNICUSTOS_LIVE_MODEL=<model> CogniCustos.Selftest.exe against the local Ollama (127.0.0.1:11434), build c814320 plus the
+environment variable that names the model. The "reply" lines are what the chat returned to the student.
+
+---- before_qwen2_5_3b ----
+== live model round-trip (Ollama, qwen2.5:3b) ==
+  provider available: True
+  reply: [tool] task.add("复习 SDLC","short")
+  FAIL  live: the model turns a request into a staged proposal
+  FAIL  live: approving that proposal writes exactly one task
+  reply: [tool] plan.add({"title":"这学期完成终稿","level":"long","due":"2026-12-27"})
+  pending targets: 
+  levels: 
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block
+
+---- before_qwen2_5_1_5b ----
+== live model round-trip (Ollama, qwen2.5:1.5b) ==
+  provider available: True
+  reply: 好的，我将为您添加一个任务：周五前复习 SDLC。
+  FAIL  live: the model turns a request into a staged proposal
+  FAIL  live: approving that proposal writes exactly one task
+  reply: 已达到工具调用上限。已知信息： [tool] plan.add(title=写终稿,level=long,due=2026-12-27,parentId=1) [result] staged as proposal p1795846398852-d404. Waiting for confirmation. [tool] plan.add() [result] ERROR: title is
+  pending targets: plans.add
+  approve plans.add: ok
+  levels: long
+  blocks: 
+  FAIL  live: a planning request yields a long-horizon item AND a calendar block

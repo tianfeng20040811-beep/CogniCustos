@@ -1,0 +1,184 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace CogniCustos.Core;
+
+/// <summary>
+/// Dates the way a student says them ("周五前", "下周三", "明天", "12月27日", "11/27", "next Friday"),
+/// worked out in code against today. Small local models copy dates well but get the weekday
+/// arithmetic wrong (F2, 2026-11-28, today Saturday 11-28: "周五前" became 11-30, 12-05, 12-08 and
+/// 12-13), so the runtime hands the model the dates already worked out and the planner tools
+/// resolve the student's words themselves.
+/// </summary>
+public static class RelativeDates
+{
+    // A weekday right after a count is not a date: "每周三次" (three times a week), "一周五天".
+    // "周三次" is a count too. English words stand alone: "Fridays" is not one Friday.
+    private static readonly Regex Expression = new(
+        @"(?<iso>\d{4}-\d{1,2}-\d{1,2})"
+        + @"|(?:(?<y>\d{4})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*[日号]"
+        + @"|(?<![\d/])(?<sm>\d{1,2})/(?<sd>\d{1,2})(?![\d/])"
+        + @"|(?<rel>大后天|后天|明天|明日|今天|今日|昨天|昨日|前天)"
+        + @"|(?<zp>上上个?|上个?|下下个?|下个?|本|这个?)?\s*(?<![每一二两三四五六七八九十几数半0-9])(?:周|星期|礼拜)(?<zw>[一二三四五六日天1-7])(?![次遍回趟])"
+        + @"|(?<![A-Za-z])(?<erel>day after tomorrow|tomorrow|today|yesterday)(?![A-Za-z])"
+        + @"|(?<![A-Za-z])(?:(?<ep>next|this|last)\s+)?(?<ew>monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Lead = new(@"\A(?:by|before|due|until|在|到)\s*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Tail = new(@"\s*(?:之前|以前|前|截止|为止)\z", RegexOptions.CultureInvariant);
+    private static readonly Regex IsoDay = new(@"\A\d{4}-\d{1,2}-\d{1,2}\z", RegexOptions.CultureInvariant);
+    private static readonly string[] ZhWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+    /// <summary>"周五" or "Friday", in the UI language.</summary>
+    public static string WeekdayName(DateTime day) =>
+        PromptLanguage.L(ZhWeekdays[(int)day.DayOfWeek], day.DayOfWeek.ToString());
+
+    /// <summary>Every date expression in the text, in order, with the date it means.</summary>
+    public static IReadOnlyList<(string Text, DateTime Date)> FindAll(string? text, DateTime today)
+    {
+        var found = new List<(string, DateTime)>();
+        if (string.IsNullOrWhiteSpace(text)) return found;
+        foreach (Match m in Expression.Matches(text))
+        {
+            if (TryRead(m, today.Date, out var date)) found.Add((m.Value.Trim(), date));
+        }
+
+        return found;
+    }
+
+    /// <summary>A value that is one date expression as a whole, give or take "前 / 之前 / by / before".</summary>
+    public static bool TryResolve(string? value, DateTime today, out DateTime date)
+    {
+        date = default;
+        var v = Tail.Replace(Lead.Replace((value ?? string.Empty).Trim(), string.Empty), string.Empty).Trim();
+        if (v.Length == 0) return false;
+        var m = Expression.Match(v);
+        return m.Success && m.Index == 0 && m.Length == v.Length && TryRead(m, today.Date, out date);
+    }
+
+    /// <summary>A yyyy-MM-dd date stays; words the student used become one; anything else stays as it was.</summary>
+    public static string? Normalize(string? value, DateTime today)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return value;
+        var v = value.Trim();
+        if (DateTime.TryParseExact(v, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) return v;
+        return TryResolve(v, today, out var date) ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : v;
+    }
+
+    /// <summary>
+    /// The line the runtime adds after the student's message: each date expression that is not
+    /// already a yyyy-MM-dd date, with the date it means. Empty when there is none. The model reads
+    /// it, the student does not, so it is worded like the chat prompt that refers to it ("日期换算")
+    /// whatever the UI language.
+    /// </summary>
+    public static string Hint(string? message, DateTime today)
+    {
+        var spoken = FindAll(message, today)
+            .Where(f => !IsoDay.IsMatch(f.Text))
+            .Distinct()
+            .ToList();
+        if (spoken.Count == 0) return string.Empty;
+
+        var parts = spoken.Select(f =>
+            $"{f.Text} → {f.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}（{ZhWeekdays[(int)f.Date.DayOfWeek]}）");
+        return "（日期换算，已按今天算好：" + string.Join("；", parts) + "）";
+    }
+
+    private static bool TryRead(Match m, DateTime today, out DateTime date)
+    {
+        date = default;
+        if (m.Groups["iso"].Success)
+        {
+            return DateTime.TryParseExact(m.Groups["iso"].Value, ["yyyy-M-d", "yyyy-MM-dd"], CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out date);
+        }
+
+        if (m.Groups["m"].Success)
+        {
+            int? year = m.Groups["y"].Success ? int.Parse(m.Groups["y"].Value, CultureInfo.InvariantCulture) : null;
+            return MonthDay(year, int.Parse(m.Groups["m"].Value, CultureInfo.InvariantCulture),
+                int.Parse(m.Groups["d"].Value, CultureInfo.InvariantCulture), today, out date);
+        }
+
+        if (m.Groups["sm"].Success)
+        {
+            return MonthDay(null, int.Parse(m.Groups["sm"].Value, CultureInfo.InvariantCulture),
+                int.Parse(m.Groups["sd"].Value, CultureInfo.InvariantCulture), today, out date);
+        }
+
+        var relative = m.Groups["rel"].Success ? m.Groups["rel"].Value
+            : m.Groups["erel"].Success ? m.Groups["erel"].Value.ToLowerInvariant()
+            : null;
+        if (relative is not null)
+        {
+            date = today.AddDays(relative switch
+            {
+                "明天" or "明日" or "tomorrow" => 1,
+                "后天" or "day after tomorrow" => 2,
+                "大后天" => 3,
+                "昨天" or "昨日" or "yesterday" => -1,
+                "前天" => -2,
+                _ => 0,
+            });
+            return true;
+        }
+
+        if (m.Groups["zw"].Success)
+        {
+            date = Weekday(ZhWeekday(m.Groups["zw"].Value[0]), m.Groups["zp"].Value.Replace("个", string.Empty), today);
+            return true;
+        }
+
+        if (m.Groups["ew"].Success)
+        {
+            // "this Friday" said on a Saturday means the coming one; "next" and "last" follow 下 and 上
+            var prefix = m.Groups["ep"].Value.ToLowerInvariant() switch { "next" => "下", "last" => "上", _ => string.Empty };
+            date = Weekday(EnWeekday(m.Groups["ew"].Value), prefix, today);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Weeks start on Monday. A bare weekday is the next one on or after today; 本 / 这 is this
+    /// week's (it may have passed); 下 / next is next week's, 下下 the week after; 上 / last is last
+    /// week's, 上上 the week before.
+    /// </summary>
+    private static DateTime Weekday(int isoDay, string prefix, DateTime today)
+    {
+        var todayIso = ((int)today.DayOfWeek + 6) % 7 + 1; // Monday 1 … Sunday 7
+        var monday = today.AddDays(1 - todayIso);
+        return prefix switch
+        {
+            "上上" => monday.AddDays(-14 + isoDay - 1),
+            "上" => monday.AddDays(-7 + isoDay - 1),
+            "下下" => monday.AddDays(14 + isoDay - 1),
+            "下" => monday.AddDays(7 + isoDay - 1),
+            "本" or "这" => monday.AddDays(isoDay - 1),
+            _ => today.AddDays((isoDay - todayIso + 7) % 7),
+        };
+    }
+
+    private static int ZhWeekday(char c) => c switch
+    {
+        '一' or '1' => 1, '二' or '2' => 2, '三' or '3' => 3, '四' or '4' => 4, '五' or '5' => 5, '六' or '6' => 6, _ => 7,
+    };
+
+    private static int EnWeekday(string word) => word.ToLowerInvariant() switch
+    {
+        "monday" => 1, "tuesday" => 2, "wednesday" => 3, "thursday" => 4, "friday" => 5, "saturday" => 6, _ => 7,
+    };
+
+    /// <summary>A month and day without a year is this year's, or next year's when it is more than a week past.</summary>
+    private static bool MonthDay(int? year, int month, int day, DateTime today, out DateTime date)
+    {
+        date = default;
+        if (month is < 1 or > 12 || day < 1) return false;
+        var y = year ?? today.Year;
+        if (day > DateTime.DaysInMonth(y, month)) return false;
+        date = new DateTime(y, month, day);
+        if (year is null && date < today.AddDays(-7)) date = date.AddYears(1);
+        return true;
+    }
+}

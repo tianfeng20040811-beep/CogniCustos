@@ -27,6 +27,47 @@ internal static class Program
             return SelfCheck.Run();
         }
 
+        if (args.Contains("--portal-capture"))
+        {
+            return PortalCapture.Run(args);
+        }
+
+        if (args.Contains("--portal-events"))
+        {
+            return PortalEvents.Run(args);
+        }
+
+        if (args.Contains("--portal-cookies-check"))
+        {
+            return PortalCookiesCheck.Run();
+        }
+
+        if (args.Contains("--portal-login"))
+        {
+            return PortalCapture.Run(["--portal-capture", Path.Combine(AppContext.BaseDirectory, "portal-fixtures")]);
+        }
+
+        var readerIndex = Array.IndexOf(args, "--reader-check");
+        if (readerIndex >= 0)
+        {
+            var target = readerIndex + 1 < args.Length ? args[readerIndex + 1] : string.Empty;
+            return ReaderCheck.Run(target);
+        }
+
+        if (Array.IndexOf(args, "--model-status") >= 0) return ModelStatus.Run(args);
+
+        if (Array.IndexOf(args, "--outbound-list") >= 0) return OutboundList.Run(args);
+
+        if (Array.IndexOf(args, "--web-check") >= 0) return WebCheck.Run(args.Skip(Array.IndexOf(args, "--web-check")).ToArray());
+
+        if (Array.IndexOf(args, "--voice-check") >= 0) return VoiceCheck.Run(args.Skip(Array.IndexOf(args, "--voice-check")).ToArray());
+
+        var askIndex = Array.IndexOf(args, "--reader-ask");
+        if (askIndex >= 0)
+        {
+            return ReaderAsk.Run(args.Skip(askIndex).ToArray());
+        }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
     }

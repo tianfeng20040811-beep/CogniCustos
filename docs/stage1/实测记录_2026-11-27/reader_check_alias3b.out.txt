@@ -1,0 +1,12 @@
+model: ollama qwen2.5:7b
+vision: ollama-vision:qwen3-vl:4b available=False
+open:   1. Intro to SAD_2026_27.pdf · 17 pages in 118 ms
+render: 1400x787 in 43 ms (4303 KB)
+text:   p1 has 0 chars: 
+outline (3743 ms):
+  [lecture slide headings removed]
+region: 0 chars under the box: 
+answer (612 ms):
+  这块内容没有文字层也没有视觉模型，所以你看不到那块内容。这部分内容的具体信息在材料中没有提供。你可能需要查看其他部分来了解这块内容在讲什么以及如何使用它。材料的第1页没有提供这块内容的具体信息。
+page image: <temp>\home1\reader-check\page1.png
+OK

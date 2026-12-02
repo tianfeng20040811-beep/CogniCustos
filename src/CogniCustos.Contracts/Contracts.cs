@@ -116,6 +116,12 @@ public interface IApprovalGate
     Proposal? Get(string id);
     ToolResult Approve(string id);
     ToolResult Reject(string id);
+
+    /// <summary>
+    /// The student's corrections to a proposal that is still waiting (proposal UC10: confirm, edit
+    /// or reject). It stays pending; the new changes are dry-run before anything is stored.
+    /// </summary>
+    ToolResult Revise(string id, IReadOnlyList<Change> changes, string? title = null, string? note = null);
     void RegisterApplier(string target, Func<string, ToolResult> apply);
 }
 
@@ -138,6 +144,21 @@ public interface ITaskStore
     Task<int> AddPlannedAsync(string title, string? due, string level, int? parentId, CancellationToken ct = default);
     Task<IReadOnlyList<TaskItem>> ListAsync(CancellationToken ct = default);
     Task<bool> CompleteAsync(int id, CancellationToken ct = default);
+
+    /// <summary>The student's own edit. False when there is no such task.</summary>
+    Task<bool> UpdateAsync(int id, string title, string? due, string level, CancellationToken ct = default);
+
+    /// <summary>Tick a task off, or untick it.</summary>
+    Task<bool> SetDoneAsync(int id, bool done, CancellationToken ct = default);
+
+    /// <summary>Remove a task; tasks and calendar blocks that pointed at it keep existing.</summary>
+    Task<bool> DeleteAsync(int id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Take the row out of the app's view without destroying it (a portal correction archives the
+    /// row it replaced). <paramref name="supersededBy"/> is the row that took its place.
+    /// </summary>
+    Task<bool> ArchiveAsync(int id, string reason, int? supersededBy = null, CancellationToken ct = default);
 }
 
 /// <summary>One block on the calendar. Times are local and stored as "HH:mm".</summary>
@@ -148,6 +169,16 @@ public interface IScheduleStore
     Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default);
     Task<IReadOnlyList<ScheduleBlock>> ListDayAsync(string date, CancellationToken ct = default);
     Task<IReadOnlyList<ScheduleBlock>> ListRangeAsync(string fromDate, string toDate, CancellationToken ct = default);
+
+    /// <summary>The user's own edit (docs/PARTITION-MODEL.md, partition table: the user writes the
+    /// main database directly; only the AI has to propose). Returns false when no block has this id.</summary>
+    Task<bool> UpdateAsync(int id, string date, string start, string end, string title, CancellationToken ct = default);
+
+    /// <summary>The user's own delete. Returns false when no block has this id.</summary>
+    Task<bool> DeleteAsync(int id, CancellationToken ct = default);
+
+    /// <summary>Archive a block the portal replaced or dropped; the row stays for the record.</summary>
+    Task<bool> ArchiveAsync(int id, string reason, int? supersededBy = null, CancellationToken ct = default);
 }
 
 /// <summary>One itemised sandbox write: never overwritten, always timestamped.</summary>
@@ -222,12 +253,36 @@ public interface IRawStore
     string? GetLabel(string id);
 }
 
-public sealed record KnowledgeHit(string Source, string Snippet, double Score);
+/// <summary>
+/// One match. <paramref name="Page"/> and <paramref name="DocumentId"/> say where it came from, for
+/// the source line under an answer; <paramref name="Text"/> is the whole passage, for the model.
+/// </summary>
+public sealed record KnowledgeHit(string Source, string Snippet, double Score, int? Page = null, long? DocumentId = null, string? Text = null);
+
+/// <summary>One stored material. <paramref name="Kind"/>: material, textbook, summary or web.</summary>
+public sealed record KnowledgeDocument(
+    long Id, string Name, string Kind, string? Path, int Pages, IReadOnlyList<int> EmptyPages, int Passages, DateTimeOffset ImportedAt);
+
+/// <summary>Material to store: its pages' text, and the provenance every stored row carries.</summary>
+public sealed record MaterialImport(
+    string Name, string Kind, string? Path, IReadOnlyList<string> Pages,
+    string Author = "user", string? SourceRef = null, string Representation = "original")
+{
+    /// <summary>Knowledge (citable) unless an older store said otherwise.</summary>
+    public string Visibility { get; init; } = "K";
+}
+
+/// <summary>What storing would do, before anything is written.</summary>
+public sealed record ImportPreview(string Name, int Pages, int Passages, IReadOnlyList<int> EmptyPages, bool Replaces);
 
 public interface IKnowledgeBase
 {
     Task IndexAsync(string source, string text, CancellationToken ct = default);
     Task<IReadOnlyList<KnowledgeHit>> SearchAsync(string query, int topK = 5, CancellationToken ct = default);
+    ImportPreview Preview(MaterialImport material);
+    KnowledgeDocument Import(MaterialImport material);
+    IReadOnlyList<KnowledgeDocument> Documents();
+    bool Delete(long documentId);
 }
 
 public sealed record Reminder(string Id, string Text, DateTimeOffset DueAt, bool Fired);

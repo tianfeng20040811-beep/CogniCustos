@@ -16,9 +16,10 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public ModelConfigurationViewModel()
     {
-        ModelName = new ModelField("Settings.Model.Name", "deepseek-flash");
-        Url = new ModelField("Settings.Model.Url", "https://api.deepseek.com");
-        ApiKey = new ModelField("Settings.Model.Api", "sk-placeholder-000000000000", secret: true);
+        // empty until the data source says what is saved: made-up values used to look like saved ones
+        ModelName = new ModelField("Settings.Model.Name", string.Empty);
+        Url = new ModelField("Settings.Model.Url", string.Empty);
+        ApiKey = new ModelField("Settings.Model.Api", string.Empty, secret: true);
         Fields = [ModelName, Url, ApiKey];
 
         _localModelName = Localizer.Get("Settings.Model.LocalModelName");
@@ -31,11 +32,11 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         EnableOllamaCommand = new RelayCommand(() => OllamaEnableRequested?.Invoke(OllamaModelText.Trim()));
         ToggleGpuCommand = new RelayCommand(() => GpuToggleRequested?.Invoke(!GpuOn));
 
-        // the three primary-model fields save when a value is committed
+        // Editing a field only changes the value on screen. Saving is the explicit button below
+        // the three fields: committing one field used to fire a save with the other two still
+        // empty, so the row showed the new value while nothing had been written.
         foreach (var field in new[] { ModelName, Url, ApiKey })
-        {
-            field.Committed += () => CloudSaveRequested?.Invoke(ModelName.Value, Url.Value, ApiKey.Value);
-        }
+            field.Committed += MarkDirty;
 
         ToggleAdvancedCommand = new RelayCommand(() =>
         {
@@ -43,9 +44,204 @@ public sealed class ModelConfigurationViewModel : ObservableObject
             AdvancedRequested?.Invoke();
         });
         CheckCommand = new RelayCommand(() => CheckRequested?.Invoke());
+
+        // choosing a model comes before any download: the picker lists the sizes and a recommendation
+        PickModelCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is not LocalModelOption choice) return;
+            IsModelPickerOpen = false;
+            ModelInstallRequested?.Invoke(choice.Id);
+        });
+
+        UseRecommendedCommand = new RelayCommand(() =>
+        {
+            var id = ModelChoices.FirstOrDefault(choice => choice.Recommended)?.Id ?? RecommendedModelId;
+            if (id.Length == 0) return;
+            IsModelPickerOpen = false;
+            ModelInstallRequested?.Invoke(id);
+        });
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke());
         AddCommand = new RelayCommand(() => AddRequested?.Invoke());
+
+        // connection test: what is in the fields right now, not what was last saved
+        TestCommand = new RelayCommand(
+            () => CloudTestRequested?.Invoke(ModelName.Value, Url.Value, ApiKey.Value),
+            () => !IsTesting);
+
+        // removing the saved model takes two presses, like the other removals
+        RemoveCloudCommand = new RelayCommand(() =>
+        {
+            if (!RemoveArmed)
+            {
+                RemoveArmed = true;
+                return;
+            }
+
+            RemoveArmed = false;
+            CloudRemoveRequested?.Invoke();
+        });
+
+        // explicit save: the three fields are written together or not at all
+        SaveCommand = new RelayCommand(
+            () => CloudSaveRequested?.Invoke(ModelName.Value, Url.Value, ApiKey.Value),
+            () => HasUnsavedChanges);
     }
+
+    // ---------- explicit save ----------
+
+    private bool _dirty;
+    private string _saveStatus = string.Empty;
+    private bool _saveFailed;
+
+    public RelayCommand SaveCommand { get; }
+
+    public string SaveLabel => Localizer.Get("Settings.Model.Save");
+
+    public string SaveHint => Localizer.Get("Settings.Model.SaveHint");
+
+    /// <summary>True when the form holds something that has not been written to settings yet.</summary>
+    public bool HasUnsavedChanges => _dirty;
+
+    public string UnsavedLabel => Localizer.Get("Settings.Model.Unsaved");
+
+    /// <summary>Inline result of the last save attempt (never only a toast).</summary>
+    public string SaveStatus => _saveStatus;
+
+    public bool HasSaveStatus => _saveStatus.Length > 0;
+
+    public string SaveStatusBrush => _saveFailed ? "#FF8E1B1B" : "#FF2E6B5A";
+
+    // ---------- removing the saved model ----------
+
+    private bool _hasSavedCloud;
+    private bool _removeArmed;
+
+    public RelayCommand RemoveCloudCommand { get; }
+
+    /// <summary>Raised on the second press; the shell removes it through the data source.</summary>
+    public event Action? CloudRemoveRequested;
+
+    public bool HasSavedCloud
+    {
+        get => _hasSavedCloud;
+        private set => Set(ref _hasSavedCloud, value);
+    }
+
+    public bool RemoveArmed
+    {
+        get => _removeArmed;
+        private set
+        {
+            if (Set(ref _removeArmed, value)) OnPropertyChanged(nameof(RemoveLabel));
+        }
+    }
+
+    public string RemoveLabel => Localizer.Get(RemoveArmed ? "Settings.Model.RemoveConfirm" : "Settings.Model.Remove");
+
+    /// <summary>The saved model is gone: the form is empty again.</summary>
+    public void MarkRemoved()
+    {
+        foreach (var field in Fields) field.Clear();
+        HasSavedCloud = false;
+        RemoveArmed = false;
+        _dirty = false;
+        _saveFailed = false;
+        _saveStatus = Localizer.Get("Settings.Model.Removed");
+        NotifySave();
+    }
+
+    private void MarkDirty()
+    {
+        RemoveArmed = false;
+        _dirty = true;
+        _saveStatus = string.Empty;
+        NotifySave();
+    }
+
+    public void MarkSaved(string model)
+    {
+        _dirty = false;
+        _saveFailed = false;
+        _saveStatus = Localizer.Get("Settings.Model.Saved") + " " + model;
+        NotifySave();
+    }
+
+    public void ShowSaveFailure(string reason)
+    {
+        _saveFailed = true;
+        _saveStatus = reason;
+        NotifySave();
+    }
+
+    private void NotifySave()
+    {
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(SaveStatus));
+        OnPropertyChanged(nameof(HasSaveStatus));
+        OnPropertyChanged(nameof(SaveStatusBrush));
+        SaveCommand.RaiseCanExecuteChanged();
+    }
+
+    /// <summary>Seed the form from settings without marking it dirty.</summary>
+    public void ClearDirty()
+    {
+        _dirty = false;
+        _saveFailed = false;
+        NotifySave();
+    }
+
+    // ---------- connection test ----------
+
+    private bool _isTesting;
+    private CloudTestResult? _testResult;
+
+    /// <summary>Raised with the three field values; the shell answers with a real round trip.</summary>
+    public event Action<string, string, string>? CloudTestRequested;
+
+    public RelayCommand TestCommand { get; }
+
+    public bool IsTesting
+    {
+        get => _isTesting;
+        private set
+        {
+            if (!Set(ref _isTesting, value)) return;
+            TestCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(TestLabel));
+        }
+    }
+
+    public string TestLabel => Localizer.Get(IsTesting ? "Settings.Model.Testing" : "Settings.Model.Test");
+
+    public string TestHint => Localizer.Get("Settings.Model.TestHint");
+
+    public void BeginTest()
+    {
+        IsTesting = true;
+        _testResult = null;
+        OnPropertyChanged(nameof(TestStatus));
+        OnPropertyChanged(nameof(HasTestStatus));
+    }
+
+    public void ShowTestResult(CloudTestResult result)
+    {
+        _testResult = result;
+        IsTesting = false;
+        OnPropertyChanged(nameof(TestStatus));
+        OnPropertyChanged(nameof(HasTestStatus));
+        OnPropertyChanged(nameof(TestStatusBrush));
+    }
+
+    /// <summary>One line: what happened, how long it took, and the endpoint's own words on failure.</summary>
+    public string TestStatus => _testResult is null
+        ? string.Empty
+        : (_testResult.Ok ? Localizer.Get("Settings.Model.TestOk") + " · " : Localizer.Get("Settings.Model.TestFail") + " · ")
+          + _testResult.ElapsedMs + " ms · " + _testResult.Message;
+
+    public bool HasTestStatus => _testResult is not null || IsTesting;
+
+    /// <summary>Green when the round trip worked, red when it did not.</summary>
+    public string TestStatusBrush => _testResult is { Ok: true } ? "#FF2E6B5A" : "#FF8E1B1B";
 
     public ModelField ModelName { get; }
     public ModelField Url { get; }
@@ -80,12 +276,19 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public void SetCloudStatus(string status) => CloudStatus = status;
 
-    /// <summary>Seed the fields from what is already saved.</summary>
+    /// <summary>Seed the fields from what is saved. Typed values not saved yet are left alone.</summary>
     public void SetCloudValues(string model, string url, bool configured)
     {
+        HasSavedCloud = configured;
+        RemoveArmed = false;
+        if (HasUnsavedChanges) return;
+
         if (!string.IsNullOrWhiteSpace(model)) ModelName.SetValue(model);
+        else if (!configured) ModelName.Clear();
         if (!string.IsNullOrWhiteSpace(url)) Url.SetValue(url);
-        if (configured) ApiKey.SetValue("••••••");
+        else if (!configured) Url.Clear();
+        if (configured) ApiKey.SetValue("\u2022\u2022\u2022\u2022\u2022\u2022");
+        else ApiKey.Clear();
     }
 
     public RelayCommand ToggleGpuCommand { get; }
@@ -130,6 +333,58 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public RelayCommand ToggleAdvancedCommand { get; }
     public RelayCommand CheckCommand { get; }
+
+    /// <summary>Downloads one chosen model; the parameter is a <see cref="LocalModelOption"/>.</summary>
+    public RelayCommand PickModelCommand { get; }
+
+    /// <summary>Downloads whatever this machine's memory says is the right size.</summary>
+    public RelayCommand UseRecommendedCommand { get; }
+
+    /// <summary>Raised with the chosen model id when the person picks one (or the recommendation).</summary>
+    public event Action<string>? ModelInstallRequested;
+
+    private bool _isModelPickerOpen;
+    private IReadOnlyList<LocalModelOption> _modelChoices = [];
+    private string _recommendedModelId = string.Empty;
+
+    /// <summary>The picker under "Small local model": a list to choose from, not an instant download.</summary>
+    public bool IsModelPickerOpen
+    {
+        get => _isModelPickerOpen;
+        private set => Set(ref _isModelPickerOpen, value);
+    }
+
+    public IReadOnlyList<LocalModelOption> ModelChoices
+    {
+        get => _modelChoices;
+        private set => Set(ref _modelChoices, value);
+    }
+
+    public string RecommendedModelId
+    {
+        get => _recommendedModelId;
+        private set
+        {
+            if (Set(ref _recommendedModelId, value)) OnPropertyChanged(nameof(RecommendLabel));
+        }
+    }
+
+    public string PickerHeader => Localizer.Get("Settings.Model.PickHeader");
+
+    public string RecommendLabel => string.Format(
+        Localizer.Get("Settings.Model.Recommend"),
+        ModelChoices.FirstOrDefault(choice => choice.Recommended)?.Title ?? RecommendedModelId);
+
+    /// <summary>Fills the picker from what the host offers and what its hardware suggests.</summary>
+    public void RefreshModelChoices(IReadOnlyList<LocalModelOption> options, string? recommendedId)
+    {
+        ModelChoices = options;
+        RecommendedModelId = recommendedId ?? options.FirstOrDefault(option => option.Recommended)?.Id ?? string.Empty;
+        OnPropertyChanged(nameof(RecommendLabel));
+    }
+
+    public void OpenModelPicker() => IsModelPickerOpen = true;
+    public void CloseModelPicker() => IsModelPickerOpen = false;
     public RelayCommand DeleteCommand { get; }
     public RelayCommand AddCommand { get; }
 
@@ -161,6 +416,12 @@ public sealed class ModelConfigurationViewModel : ObservableObject
     }
 
     public string AdvancedChevron => _advancedOpen ? "\uE70E" : "\uE70D";
+
+    /// <summary>
+    /// The chevron tracks "the advanced panel was opened from here". Closing the panel puts it
+    /// back, so the arrow does not keep pointing at a window that is gone.
+    /// </summary>
+    public void ResetAdvancedChevron() => AdvancedOpen = false;
 
     public string LocalModelName
     {
@@ -271,6 +532,13 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(DocsNote));
         OnPropertyChanged(nameof(AdvancedLabel));
         OnPropertyChanged(nameof(AdvancedNote));
+        OnPropertyChanged(nameof(TestLabel));
+        OnPropertyChanged(nameof(SaveLabel));
+        OnPropertyChanged(nameof(SaveHint));
+        OnPropertyChanged(nameof(UnsavedLabel));
+        OnPropertyChanged(nameof(SaveStatus));
+        OnPropertyChanged(nameof(TestHint));
+        OnPropertyChanged(nameof(TestStatus));
         OnPropertyChanged(nameof(LocalModelHeader));
         OnPropertyChanged(nameof(LocalModelNote));
         OnPropertyChanged(nameof(GpuLabel));
@@ -281,6 +549,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(CheckLabel));
         OnPropertyChanged(nameof(DeleteLabel));
         OnPropertyChanged(nameof(AddLabel));
+        OnPropertyChanged(nameof(RemoveLabel));
         OnPropertyChanged(nameof(OllamaTitleLabel));
         OnPropertyChanged(nameof(OllamaAddressLabel));
         OnPropertyChanged(nameof(OllamaModelLabel));

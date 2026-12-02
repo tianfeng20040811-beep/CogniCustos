@@ -71,6 +71,8 @@ public sealed class MailboxRow : ObservableObject
     public int FolderCount { get; }
     public string FolderSummary => $"{FolderCount} " + Localizer.Get("Settings.Email.FolderUnit");
 
+    public void RefreshText() => OnPropertyChanged(nameof(FolderSummary));
+
     public bool Enabled
     {
         get => _enabled;
@@ -94,14 +96,17 @@ public sealed class MailboxRow : ObservableObject
 public sealed class EmailAccountRow : ObservableObject
 {
     private string _status;
+    private readonly bool _unreadOnly;
+    private readonly int _lookbackDays;
 
     public EmailAccountRow(EmailAccountInfo account)
     {
         Address = account.Address;
         Host = account.Host;
         Port = account.Port;
-        Scope = $"最近 {account.LookbackDays} 天 · {(account.UnreadOnly ? "只抓未读" : "全部")}";
-        _status = "未验证";
+        _lookbackDays = account.LookbackDays;
+        _unreadOnly = account.UnreadOnly;
+        _status = Localizer.Get("Settings.Email.Unverified");
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke(this));
         TestCommand = new RelayCommand(() => TestRequested?.Invoke(this));
     }
@@ -110,7 +115,12 @@ public sealed class EmailAccountRow : ObservableObject
     public string Host { get; }
     public int Port { get; }
     public string Server => $"{Host}:{Port}";
-    public string Scope { get; }
+
+    /// <summary>Built from resources, so it re-renders when the language changes.</summary>
+    public string Scope => string.Format(Localizer.Get("Settings.Email.ScopeFormat"), _lookbackDays,
+        Localizer.Get(_unreadOnly ? "Settings.Email.UnreadOnly" : "Settings.Email.All"));
+
+    public void RefreshText() => OnPropertyChanged(nameof(Scope));
 
     public string Status
     {
@@ -239,7 +249,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
 
     public string OnlyOneHint => Localizer.Get("Settings.Email.OnlyOneHint");
 
-    /// <summary>"只读 wutianhao@student.usm.my"：one click keeps that mailbox and drops the rest.</summary>
+    /// <summary>"只读 student@student.example.edu"：one click keeps that mailbox and drops the rest.</summary>
     public event Action<string>? OnlyMailboxRequested;
 
     public void BuildMailboxes()
@@ -343,7 +353,22 @@ public sealed class EmailRetrievalViewModel : ObservableObject
 
     public bool HasAccounts => Accounts.Count > 0;
 
-    public string EmptyNote => "还没有账号：添加一个邮箱后，每日抓取会读取最近若干天的新邮件。";
+    /// <summary>Re-render every resource-derived string after a language switch.</summary>
+    public void RefreshText()
+    {
+        OnPropertyChanged(nameof(AdvancedLabel));
+        OnPropertyChanged(nameof(ThunderbirdHeader));
+        OnPropertyChanged(nameof(ThunderbirdNote));
+        OnPropertyChanged(nameof(UseThunderbirdLabel));
+        OnPropertyChanged(nameof(RescanLabel));
+        OnPropertyChanged(nameof(OnlyOneHint));
+        OnPropertyChanged(nameof(EmptyNote));
+
+        foreach (var row in Accounts) row.RefreshText();
+        foreach (var mailbox in Mailboxes) mailbox.RefreshText();
+    }
+
+    public string EmptyNote => Localizer.Get("Settings.Email.EmptyNote");
 
     public void ClearForm()
     {
@@ -351,23 +376,122 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     }
 }
 
-/// <summary>One row in 网页浏览配置.</summary>
+/// <summary>One row in 网页浏览配置: a page, its domain's approval, and a read-once check.</summary>
 public sealed class WebSourceRow : ObservableObject
 {
-    public WebSourceRow(string url)
+    private bool _approved;
+    private string _verdict = string.Empty;
+
+    public WebSourceRow(string url, bool approved = false)
     {
         Url = url;
-        Host = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
+        Host = HostOf(url);
+        _approved = approved;
+
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke(this));
+        AllowCommand = new RelayCommand(() => AllowRequested?.Invoke(this));
+        RevokeCommand = new RelayCommand(() => RevokeRequested?.Invoke(this), () => Approved);
+        ReadOnceCommand = new RelayCommand(() => ReadOnceRequested?.Invoke(this));
+        SaveCookieCommand = new RelayCommand(() => CookieSaveRequested?.Invoke(this),
+            () => CookieText.Trim().Length > 0);
+        ClearCookieCommand = new RelayCommand(() => CookieClearRequested?.Invoke(this));
     }
 
     public string Url { get; }
     public string Host { get; }
-    public string Access => "只读 GET · 表单提交被禁止";
+
+    /// <summary>The host of a URL; what an approval names.</summary>
+    public static string HostOf(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
+    public string Access => Localizer.Get("Settings.Web.Access");
+
+    /// <summary>Whether this page's domain may be fetched at all.</summary>
+    public bool Approved
+    {
+        get => _approved;
+        private set
+        {
+            if (!Set(ref _approved, value)) return;
+            OnPropertyChanged(nameof(ApprovedLabel));
+            OnPropertyChanged(nameof(ApprovedBrush));
+            RevokeCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string ApprovedLabel => Localizer.Get(Approved ? "Settings.Web.Allowed" : "Settings.Web.NotAllowed");
+
+    public string ApprovedBrush => Approved ? "#FF2E6B5A" : "#FF8A5A1E";
+
+    /// <summary>What the last read returned: read / needs login / not allowed / failed.</summary>
+    public string Verdict
+    {
+        get => _verdict;
+        private set
+        {
+            if (!Set(ref _verdict, value)) return;
+            OnPropertyChanged(nameof(HasVerdict));
+        }
+    }
+
+    public bool HasVerdict => _verdict.Length > 0;
+
+    public void SetApproved(bool approved) => Approved = approved;
+
+    // ---------- session cookie ----------
+
+    private string _cookieText = string.Empty;
+    private bool _hasCookie;
+
+    /// <summary>Typed here, held in memory by the host, and never read back to the UI.</summary>
+    public string CookieText
+    {
+        get => _cookieText;
+        set
+        {
+            if (!Set(ref _cookieText, value)) return;
+            SaveCookieCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public bool HasCookie
+    {
+        get => _hasCookie;
+        private set
+        {
+            if (!Set(ref _hasCookie, value)) return;
+            OnPropertyChanged(nameof(CookieLabel));
+            OnPropertyChanged(nameof(CookieBrush));
+        }
+    }
+
+    public string CookieLabel => Localizer.Get(HasCookie ? "Settings.Web.CookieSet" : "Settings.Web.CookieUnset");
+
+    public string CookieBrush => HasCookie ? "#FF2E6B5A" : "#FF93A29F";
+
+    public void SetCookieState(bool hasCookie) => HasCookie = hasCookie;
+
+    public RelayCommand SaveCookieCommand { get; private set; } = null!;
+    public RelayCommand ClearCookieCommand { get; private set; } = null!;
+
+    public void ShowVerdict(string verdict) => Verdict = verdict;
 
     public RelayCommand DeleteCommand { get; }
+    public RelayCommand AllowCommand { get; }
+    public RelayCommand RevokeCommand { get; }
+    public RelayCommand ReadOnceCommand { get; }
 
     public event Action<WebSourceRow>? DeleteRequested;
+    public event Action<WebSourceRow>? AllowRequested;
+    public event Action<WebSourceRow>? RevokeRequested;
+    public event Action<WebSourceRow>? ReadOnceRequested;
+    public event Action<WebSourceRow>? CookieSaveRequested;
+    public event Action<WebSourceRow>? CookieClearRequested;
+
+    public void RefreshText()
+    {
+        OnPropertyChanged(nameof(Access));
+        OnPropertyChanged(nameof(ApprovedLabel));
+    }
 }
 
 /// <summary>
@@ -391,11 +515,32 @@ public sealed class WebBrowsingViewModel : ObservableObject
 
     public event Action<string>? AddRequested;
     public event Action<string>? RemoveRequested;
+    public event Action<WebSourceRow>? AllowRequested;
+    public event Action<WebSourceRow>? RevokeRequested;
+    public event Action<WebSourceRow>? ReadOnceRequested;
+    public event Action<WebSourceRow>? CookieSaveRequested;
+    public event Action<WebSourceRow>? CookieClearRequested;
 
     public string NewUrl
     {
         get => _newUrl;
         set => Set(ref _newUrl, value);
+    }
+
+    /// <summary>The allow-list, so the rows can show which domain is approved.</summary>
+    public IReadOnlyList<string> AllowedDomains { get; private set; } = [];
+
+    public void SetAllowedDomains(IEnumerable<string> domains) => AllowedDomains = domains.ToList();
+
+    public bool IsDomainAllowed(string host) =>
+        AllowedDomains.Any(d => DomainCovers(d, host));
+
+    /// <summary>An approved parent domain covers its subdomains; a subdomain does not cover its parent.</summary>
+    private static bool DomainCovers(string allowed, string host)
+    {
+        var a = (allowed ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
+        var h = (host ?? string.Empty).ToLowerInvariant();
+        return a.Length > 0 && (h == a || h.EndsWith("." + a, StringComparison.Ordinal));
     }
 
     public string Status
@@ -417,8 +562,13 @@ public sealed class WebBrowsingViewModel : ObservableObject
         Sources.Clear();
         foreach (var url in urls)
         {
-            var row = new WebSourceRow(url);
+            var row = new WebSourceRow(url, IsDomainAllowed(WebSourceRow.HostOf(url)));
             row.DeleteRequested += r => RemoveRequested?.Invoke(r.Url);
+            row.AllowRequested += r => AllowRequested?.Invoke(r);
+            row.RevokeRequested += r => RevokeRequested?.Invoke(r);
+            row.ReadOnceRequested += r => ReadOnceRequested?.Invoke(r);
+            row.CookieSaveRequested += r => CookieSaveRequested?.Invoke(r);
+            row.CookieClearRequested += r => CookieClearRequested?.Invoke(r);
             Sources.Add(row);
         }
 
@@ -428,5 +578,13 @@ public sealed class WebBrowsingViewModel : ObservableObject
 
     public bool HasSources => Sources.Count > 0;
 
-    public string EmptyNote => "还没有网址：添加通知页或教务页后，每日抓取只读取正文，不做任何写操作。";
+    public string EmptyNote => Localizer.Get("Settings.Web.EmptyNote");
+
+    /// <summary>Re-render resource-derived strings after a language switch.</summary>
+
+    public void RefreshText()
+    {
+        OnPropertyChanged(nameof(EmptyNote));
+        OnPropertyChanged(nameof(Status));
+    }
 }
