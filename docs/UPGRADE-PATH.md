@@ -103,6 +103,27 @@ if (version < 2) settings = settings with { NewName = settings.OldName };
 - 不认识的键经过「读 → 保存」往返后仍在；
 - 损坏的配置文件被备份成 `settings.broken-*.json`，程序用默认值启动。
 
+## 6.5 数据目录可以搬到别的盘
+
+设置、提示词、登录档案留在用户目录；大的东西（数据库、知识库、模型、下载的课件）可以放到任意位置：
+
+- 设置 → 隐私设置 → 「数据目录」填完整路径（例如 `D:\CogniCustos-data`），点「应用并复制」；
+- 它把现有数据**复制**过去，写进 `settings.json` 的 `DataRoot`；**重启后生效**；
+- 原目录保留，想换回来改回路径即可；
+- 没有设置 `DataRoot` 时，数据就在 root 下，与 1.0.5–1.0.9 的行为完全一致（不会突然换库）。
+
+实现：`CogniCustosRuntime.Create(root, dataRoot)` 两个根 + `DataHome.MoveData`。
+
+## 6.6 检查更新（只下载，不自动替换）
+
+设置 → 隐私设置 → 「数据目录与更新」显示当前版本，并有「检查更新」：
+
+1. 读 GitHub 最新 release（`releases/latest`），把 tag（`ver1.0.10_261201`）解析成版本号比较；
+2. 有新版就下载 zip 到 `%LOCALAPPDATA%\CogniCustos\updates\<tag>\package.zip`，解压到同目录 `app\`，写 `ready.json`；
+3. **不替换**正在运行的程序——Windows 上重命名运行中的 exe、启动新进程、失败回滚，风险高，留到有代码签名后再做。
+
+所以现在的"更新"是：自动取回并解包，你从 `updates\<tag>\app\` 启动新版本；数据是独立的，不受影响。
+
 ## 7. 已知限制
 
 - **不迁移** `%LOCALAPPDATA%\CogniCustos\portal-profile`（WebView2 登录档案）：它一直就在固定位置，无需迁移；
