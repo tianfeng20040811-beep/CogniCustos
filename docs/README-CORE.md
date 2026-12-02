@@ -1,5 +1,8 @@
 # CogniCustos — 可运行骨架（架构验证版）
 
+> **已经可以下载运行了**：最新发布 [ver1.0.10_261201](../../releases/tag/ver1.0.10_261201)（Windows x64，免安装）。
+> 下面的说明保留为「从源码构建与自检」的参考。
+
 这不是产品，也不是本学期的完成版本。它是**一个能跑的“系统与操作层面”的主体**，用来验证：
 
 1. 分层是否成立（UI / 编排 / 模型 / 工具 / 数据 各自可换）；
@@ -55,11 +58,12 @@ dotnet publish samples/CogniCustos.Sample -c Release -r win-x64 --self-contained
 | **出站审计**（含被拒记录） | ✅ JSONL，`/audit` 可查 |
 | **只读文件访问**（限制在应用目录内，≤512 KB） | ✅ 无任何写工具 |
 | **自文档检索**（README + 源码，AI 能解释系统怎么用） | ✅ 启动时自动索引 |
-| 大学门户只读读取（经本地 HTTP 接口复用 cookie-whitelist） | ✅ 接口就位，sidecar 未配置时如实报错 |
+| **学校门户读取**（WebView2 登录一次 → 扫描日历/作业 → 每事件一张待确认卡 → 确认后落库） | ✅ 结构、规则与排查见 `docs/PORTAL-WEB.md` |
+| 大学门户只读读取（经本地 HTTP 接口复用 cookie-whitelist） | ⚠️ 旧的 sidecar 预留接口保留，但已被上面的门户读取取代 |
 | 图像识别 | ❌ 仅预留 `ModelRole.Vision`，未接 |
 | MCP 协议的真正实现（JSON-RPC over stdio/HTTP） | ❌ 工具已是 MCP 形状，但还没有协议层 |
 
-自检：**37 条离线不变式** + 3 条真模型往返（工具调用、计划+日程、确认落库），全过。
+自检：**242 条离线不变式**（其中门户相关 20 条）+ 界面测试 202 条，全过。
 
 ```bash
 dotnet build -c Debug

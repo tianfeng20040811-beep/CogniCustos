@@ -1,4 +1,5 @@
 > 开发、构建、自检与打包说明见 **[docs/README-CORE.md](docs/README-CORE.md)**（可运行骨架 + UI 沙箱 + 小样）。
+> 最新可运行版本：**[ver1.0.10_261201](../../releases/tag/ver1.0.10_261201)** — Windows x64，免安装，解压即可运行。
 
 <div align="center">
 
@@ -11,12 +12,12 @@
 <p><sub>Local-first · Private · Offline-ready · Multimodal</sub></p>
 
 <p>
-  <img alt="status" src="https://img.shields.io/badge/status-pre--alpha-F59E0B?style=flat-square" />
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2563EB?style=flat-square" />
+  <img alt="status" src="https://img.shields.io/badge/status-v1.0.10__261201-16A34A?style=flat-square" />
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20x64-2563EB?style=flat-square" />
   <img alt="dotnet" src="https://img.shields.io/badge/.NET-8%2B-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white" />
-  <img alt="avalonia" src="https://img.shields.io/badge/UI-Avalonia%2011.x-8B5CF6?style=flat-square" />
+  <img alt="avalonia" src="https://img.shields.io/badge/UI-Avalonia%2012-8B5CF6?style=flat-square" />
   <img alt="local-first" src="https://img.shields.io/badge/local--first-offline%20ready-16A34A?style=flat-square" />
-  <img alt="mcp" src="https://img.shields.io/badge/MCP-tool%20layer-7C3AED?style=flat-square" />
+  <img alt="mcp" src="https://img.shields.io/badge/tools-MCP-shaped-7C3AED?style=flat-square" />
   <img alt="sdg4" src="https://img.shields.io/badge/SDG%204-Quality%20Education-C5192D?style=flat-square" />
 </p>
 
@@ -26,7 +27,7 @@
 
 ## 💡 项目简介
 
-**CogniCustos**（*Cognition* × *Custos*，认知的守护者）是一个**本地优先的个人 AI 学习助手**。它把「数据库 + 知识库 + AI Harness（模型编排与工具调用框架）」组合成一个整体：任务与日程落在 SQLite，资料与笔记沉淀为可检索的 LanceDB 知识库，AI 通过 MCP 工具层在两者之间自由流转。
+**CogniCustos**（*Cognition* × *Custos*，认知的守护者）是一个**本地优先的个人 AI 学习助手**。它把「数据库 + 知识库 + AI Harness（模型编排与工具调用框架）」组合成一个整体：任务与日程落在 SQLite，资料与笔记沉淀为可检索的 SQLite 知识库（全文检索），AI 通过工具层在两者之间流转。
 
 - **无服务器、无登录**：所有数据（数据库、知识库、邮件缓存）只留在本地设备；
 - **模型与数据源可配置**：云端 API、本地量化模型、NAS、网盘、邮件与社交消息，按需接驳；
@@ -40,7 +41,10 @@
 - 🗂 **数据库 × 知识库 × AI 三位一体** — 结构化数据与语义检索各司其职，AI 在同一上下文中完成查询、整理、写入与调用。
 - 📥 **AI 主动落库** — 不必先问“要不要产出”：日程规划、学习方案、课程准备、学术工具、项目指导等产出会直接写进数据库 / 知识库——用户要用时调用，不用时就是 AI 自己的上下文。
 - 📬 **主动式信息管家** — 读取邮件与社交消息，联网检索学校官网（课表、校历、教授信息），主动生成通知、提醒与日程草稿；邮件只做总结、标注、筛选和分类，删除与否始终由用户决定。
-- 🧩 **MCP 工具层** — 数据库、知识库、文件系统、沙箱、邮箱都以 MCP Server 形式接入，能力可插拔、权限可审计。
+- 🎓 **学校门户读取** — 内嵌浏览器登录学校门户**一次**，之后扫描日历与作业页，把每个事件变成一张**待确认卡**（新增 / 时间变化 / 门户上消失 / 课件是否收进知识库）。确认后才写进任务与日程；更新时旧行**归档而不删除**，课件确认后才下载并解析进知识库。（详见 [docs/PORTAL-WEB.md](docs/PORTAL-WEB.md)）
+- 📝 **AI 笔记** — 每次提问留一条记录：问题、查到的资料、提议、回答、用的模型；AI 写的内容标「待核实」，学生确认后去掉。可以写「给助手的指导」，它只是偏好而不是命令；学生亲手写在本机的话不会发到云端。
+- 🗓️ **学习计划** — 按截止日期把学习时间排进空档（后端自动排块 + 周视图时间网格），计划落库前同样走确认。
+- 🧩 **工具层（MCP 形状）** — 数据库、知识库、文件、沙箱、邮箱都以工具形式注册，写入统一经过审批门；JSON-RPC 协议层尚未实现。
 - 📖 **自带说明书的 AI** — AI 可以只读地查看项目全部代码与内置文档，清楚自己能做什么、怎么用，因此也能反过来教会用户使用。
 - ⚡ **小模型兜底，省 token** — 内置 2B（移动端）/ 4B（PC）量化模型：断网时可应急对话，日常处理大量简单文本；复杂任务再交给云端或更大的本地模型。
 - 🎨 **多模态统一调度** — 识图与语音先转成结构化输入，再由主推理模型判断任务类型，分派给图像、声音、代码等能力。
@@ -62,32 +66,33 @@
 
 ```mermaid
 flowchart TB
-    UI["🖥️ Avalonia 桌面端"] --> AGENT["🧠 AI Harness<br/>Semantic Kernel + MCP"]
-    AGENT --> MODEL["主推理模型<br/>云端 API / 本地 GGUF"]
-    MODEL --> VISION["👁️ 识图模型"]
+    UI["🖥️ Avalonia 桌面端"] --> SHELL["🧠 界面壳<br/>ShellViewModel"]
+    SHELL --> AGENT["编排：AgentProtocol + ModelRouter<br/>工具注册表 · 审批门"]
+    AGENT --> MODEL["主推理模型<br/>云端 API（OpenAI 兼容）/ 本地 GGUF"]
+    MODEL --> VISION["👁️ 识图（Ollama 视觉模型）"]
     MODEL --> ASR["🎙️ 语音识别"]
-    MODEL --> CODE["⌨️ 代码 / 工具调用"]
-    AGENT --> DB["🗄️ SQLite MCP<br/>任务 · 日程"]
-    AGENT --> KB["📚 LanceDB MCP<br/>知识库检索"]
-    AGENT --> FS["📂 FileSystem MCP<br/>本地 / NAS / 网盘"]
-    AGENT --> SB["🧪 Sandbox MCP<br/>AI 私有文本仓库"]
-    AGENT --> MAIL["📬 IMAP MCP<br/>邮件（后期）"]
-    LOCAL["⚡ 本地小模型 2B / 4B"] -.->|离线兜底 · 隐私脱敏| AGENT
+    AGENT --> DB["🗄️ SQLite<br/>任务 · 日程 · 待确认"]
+    AGENT --> KB["📚 SQLite 全文检索<br/>知识库（同一个库文件）"]
+    AGENT --> FS["📂 只读文件工具"]
+    AGENT --> SB["🧪 沙箱<br/>AI 私有文本仓库"]
+    AGENT --> MAIL["📬 Thunderbird 本地邮件"]
+    AGENT --> WEB["🌐 网页 / 门户读取<br/>WebView2 登录一次"]
+    LOCAL["⚡ 本地小模型 0.5B–7B"] -.->|离线兜底 · 隐私脱敏| AGENT
 ```
 
-四层解耦：**交互**（Avalonia）→ **编排**（Semantic Kernel + MCP）→ **模型**（云端 / 本地）→ **数据**（SQLite + LanceDB）。所有模型均可配置，读写权限彼此独立——这也是“令 AI 全知，令用户全能”得以成立的架构基础。
+四层解耦：**交互**（Avalonia）→ **编排**（自研 AgentProtocol + ModelRouter + 审批门）→ **模型**（云端 / 本地）→ **数据**（SQLite，知识库用全文检索）。工具是 MCP 的形状，但 JSON-RPC 协议层还没实现；所有模型均可配置，读写权限彼此独立。
 
 ## 🛠️ 技术栈
 
 | 层 | 选型 | 说明 |
 | :--- | :--- | :--- |
-| UI | Avalonia 11.x | 跨平台桌面，轻量、.NET 生态 |
-| 本地模型 | LLamaSharp + GGUF | 2B–4B 量化模型（Qwen2.5 / Llama 3.2 / Phi-3 mini），CPU / GPU 可推理 |
-| 多模态 | qwen3-ASR 0.6B · 识图模型 | 语音转写与图片理解，统一交给主推理模型调度 |
-| 数据层 | SQLite 3 | 结构化任务、日程与产出，零配置本地存储 |
-| 知识库 | LanceDB | 嵌入式向量检索，无需独立服务 |
-| AI 编排 | Semantic Kernel + MCP | 工具调用、权限隔离、可插拔 MCP Server |
-| 集成 | Ultimate IMAP MCP | 邮件读取与分类（后期阶段） |
+| UI | Avalonia 12.1.6 | 跨平台桌面，轻量、.NET 生态；目前只发布 Windows x64 |
+| 本地模型 | LLamaSharp + GGUF | Qwen2.5 0.5B–7B（Q4_K_M），CPU，可选 Vulkan |
+| 多模态 | 语音输入 · 识图（Ollama） | 语音转写可用；图像识别仍在补 |
+| 数据层 | SQLite 3 | 任务、日程、待确认、门户事件，零配置本地存储 |
+| 知识库 | SQLite 全文检索 | 与主库同一个文件，回答带来源引用 |
+| AI 编排 | 自研（AgentProtocol + ApprovalGate） | 工具调用、权限隔离；MCP 形状，协议层未实现 |
+| 集成 | Thunderbird 本地库 · WebView2 门户 | 邮件读本机副本；门户登录一次后扫描日程与作业 |
 
 ## 🔐 权限与隐私边界
 
@@ -98,18 +103,18 @@ flowchart TB
 | AI 沙箱 | ✅ | ✅ | ✅ | ✅ | AI 可写，标注幻觉 |
 | 文件系统 | ✅ | ❌ | ✅ | ✅ | 本地 / NAS / 网盘只读 |
 | 程序代码 / 文档 | ✅ | ❌ | ✅ | ✅ | AI 只读，用于自我解释与教学 |
-| 邮件（后期） | ✅ | ❌ | ✅ | ✅ | 总结 · 标注 · 分类 |
+| 邮件（Thunderbird 本地库） | ✅ | ❌ | ✅ | ✅ | 总结 · 标注 · 分类 |
 
 > **只读权限近乎无限，写入权限严格受限且彼此解耦——令 AI 全知，令用户全能。**
 
 ## 🗺️ 路线图
 
 - [x] **需求与架构设计** — 场景调研、功能架构、MCP 权限模型
-- [ ] **Phase 1 · 核心骨架** — Avalonia UI + Semantic Kernel + LLamaSharp + SQLite，跑通「对话 + 本地知识库检索」
-- [ ] **Phase 2 · MCP 工具层** — 封装数据库、知识库、文件系统等本地能力，让 Agent 通过 MCP 调用
-- [ ] **Phase 3 · 多模态** — 集成 FasterWhisper.NET / qwen3-ASR 语音识别与图片识别
-- [ ] **Phase 4 · 主动能力** — Ultimate IMAP MCP 邮件管理，联网检索学校信息
-- [ ] **Phase 5 · 移动端** — 编译 Android 原生库，适配移动端性能与交互
+- [x] **Phase 1 · 核心骨架** — Avalonia UI + SQLite + 本地知识库；对话、任务、日历、待确认、点读均已跑通
+- [x] **Phase 2 · MCP 工具层** — 数据库、知识库、文件、沙箱、邮箱以工具形式接入，写入统一走审批门（协议层仍在补）
+- [ ] **Phase 3 · 多模态** — 语音输入已接入；图像识别与扒谱待做
+- [x] **Phase 4 · 主动能力** — 邮件读取与学校门户读取（登录一次 → 待确认卡）已落地；更多来源待接
+- [ ] **Phase 5 · 移动端** — 编译 Android 原生库，适配移动端性能与交互 · **长期待办，未排期**，评估见 [docs/ANDROID-PORT.md](docs/ANDROID-PORT.md)
 
 <details>
 <summary><b>🔭 更远的探索</b></summary>
@@ -144,13 +149,13 @@ flowchart TB
 
 | 模块 | MVP 包含 | 后续规划（Future Work） |
 | :--- | :--- | :--- |
-| UI | Avalonia 桌面端 | Android 适配 |
-| 本地模型 | LLamaSharp + GGUF，2B / 4B 量化 | 多模型自动切换 |
-| 数据库 / 知识库 | SQLite + LanceDB | 云同步、多模态知识库 |
-| AI 编排 | Semantic Kernel + MCP 基础 | 复杂多 Agent |
-| 工具层 | 文件系统、SQLite、LanceDB 三个 MCP Server | 邮件、社交、NAS、云盘 |
+| UI | Avalonia 桌面端（Windows x64） | Android 适配（长期待办，见 docs/ANDROID-PORT.md） |
+| 本地模型 | LLamaSharp + GGUF，0.5B–7B 量化 | 多模型自动切换 |
+| 数据库 / 知识库 | SQLite（含全文检索） | 云同步、多模态知识库 |
+| AI 编排 | 自研编排 + 审批门 | 复杂多 Agent |
+| 工具层 | 工具注册表（数据库、知识库、文件、沙箱、邮箱） | 邮件、社交、NAS、云盘 |
 | 多模态 | 可选：语音转文字 | 图像识别、音乐扒谱、艺术风格提取 |
-| 主动能力 | 本地日程提醒 | 邮件 / 社交读取、自动排程 |
+| 主动能力 | 本地提醒、邮件读取、门户扫描 | 社交读取、自动排程 |
 | 隐私 | 全本地存储，云端 API 可选 | 本地模型隐私网关完整实现 |
 
 </details>
@@ -176,15 +181,41 @@ flowchart TB
 
 ## 🚀 快速开始
 
-> 🚧 **项目处于早期设计 / MVP 开发阶段，暂无可运行版本。**
->
-> 首个可运行 MVP 会优先发布在 [Releases](../../releases)；届时本 README 会补上完整的环境要求与构建步骤。
+### 下载运行（推荐）
 
-规划中的运行环境：
+1. 到 [Releases](../../releases/tag/ver1.0.10_261201) 下载 **CogniCustos-ver1.0.10_261201-win-x64.zip**；
+2. 解压到任意目录（免安装，不需要另外装 .NET 运行时）；
+3. 双击 `CogniCustos.Sample.exe`。
 
-- Windows / macOS / Linux（.NET + Avalonia 11.x）
-- 4 GB 以上内存即可运行本地小模型，可选 GPU 加速
-- Android 端将在 Phase 5 适配
+环境要求：
+
+- Windows 10 1809+ / Windows 11（x64）
+- **WebView2 Runtime**：Win11 和较新的 Win10 已自带；若「登录门户」打不开窗口，装一次 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 即可
+- 学校门户按 Moodle 形状适配（默认是 USM 的 `elearning.usm.my/sidang2627`，可在「设置 → 门户」改种子地址）
+- 云端模型可选：在「设置 → 模型配置」填 OpenAI 兼容端点；不填也能用，本地与演示功能照常
+
+第一次使用的建议顺序：**设置 → 门户 → 登录门户 → 立即扫描 → 回主界面看待确认**（每张卡可以校对后再确认）。
+
+### 从源码运行
+
+```bash
+dotnet run --project samples/CogniCustos.Sample          # 可运行界面
+dotnet run --project tools/CogniCustos.Ui.Tests          # 界面测试
+dotnet run --project src/CogniCustos.Selftest            # 后端自检
+```
+
+自包含发布、单文件、体积开销等细节见 [docs/README-CORE.md](docs/README-CORE.md)。
+
+### 这个版本里有什么（ver1.0.10_261201）
+
+> 相对 ver1.0.9：数据目录可搬到别的盘（设置里填路径，自动复制）；设置页新增「检查更新」，从 GitHub 取回新版本并解包到 updates\（不自动替换程序）。
+
+- 后端自检 **242 条**、界面测试 **202 条**全过；`Sample --check`（确认 → 落库全链路）通过
+- 任务 / 日历 / 待确认（可校对再确认）/ 知识库（按页导入、回答带来源）/ 点读（PDF 框选提问）
+- 学校门户读取：登录一次 → 待确认卡 → 确认落库，更新归档不删除（[docs/PORTAL-WEB.md](docs/PORTAL-WEB.md)）
+- AI 笔记（请求记录、待核实标记、给助手的指导）与学习计划（step 1：后端排块 + 周视图）
+- 中英双语、浅深色主题、四区模型（原始区 / 沙箱 / 主库 / 知识库）
+- 数据只在 `%LOCALAPPDATA%\CogniCustos`：把新版本解压到别的目录，设置与数据库照样在
 
 **参与与交流**
 
@@ -200,8 +231,8 @@ flowchart TB
 - SDG 4 优质教育报告
 - 大学生时间管理 / 学业压力研究
 - 本地 AI / 边缘推理
-- MCP 协议文档、Semantic Kernel 文档
-- LanceDB / 向量数据库
+- MCP 协议文档、Agent 编排与工具调用相关文档
+- SQLite FTS5 / 全文检索
 - 隐私计算与本地优先架构
 
 正式版将补充更多可引用的论文与规范。
@@ -214,6 +245,6 @@ flowchart TB
 
 <sub><b>CogniCustos</b> · Cognition × Custos · 认知的守护者</sub><br/>
 <sub>对齐 <b>SDG 4 优质教育</b> · MySTIE（AI · 数字技术 · 教育）· Madani（创新 · 可持续 · 信任 · 关怀）</sub><br/>
-<sub>项目处于早期阶段，欢迎 Issue / Discussion / PR · License 待定</sub>
+<sub>项目处于早期阶段 · <b>ver1.0.10_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
 
 </div>
