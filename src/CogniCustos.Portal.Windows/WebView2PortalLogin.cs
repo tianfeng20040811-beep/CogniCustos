@@ -340,6 +340,9 @@ public static class WebView2PortalLogin
                     if (decided) return;
 
                     view.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                    // the browser offers to keep nothing the student types: no saved passwords, no form autofill
+                    view.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
+                    view.CoreWebView2.Settings.IsGeneralAutofillEnabled = false;
                     view.CoreWebView2.NavigationStarting += (_, _) => done.Enabled = false;
                     view.CoreWebView2.SourceChanged += (_, _) => ShowPlace(view.CoreWebView2.Source);
                     view.CoreWebView2.NavigationCompleted += (_, e) =>

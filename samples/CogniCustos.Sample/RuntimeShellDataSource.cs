@@ -618,8 +618,17 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public string AppVersion() => UpdateService.CurrentVersion();
 
+    /// <summary>What happened at start-up, said once in the window (AppRuntime.StartupNotices).</summary>
+    public string? StartupNotice { get; init; }
+
     /// <summary>Moves the big files to another folder; the setting takes effect on the next start.</summary>
-    public string? ChangeDataRoot(string path)
+    public string? ChangeDataRoot(string path) => ChangeDataRootAsync(path).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// The copy runs on the thread pool with its progress; the new folder is saved only after it succeeded,
+    /// and the app should be restarted at once (what is written after the copy stays in the old folder).
+    /// </summary>
+    public async Task<string?> ChangeDataRootAsync(string path, IProgress<double>? progress = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(path)) return PromptLanguage.L("请填写一个目录。", "Enter a folder.");
         if (!Path.IsPathRooted(path))
@@ -633,12 +642,15 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
         catch (Exception ex)
         {
-            return PromptLanguage.L($"这个目录不能用：{ex.Message}", $"That folder cannot be used: {ex.Message}");
+            Note("data-folder", ex.GetType().Name);
+            return PromptLanguage.L("这个文件夹建不了，换一个位置试试。", "That folder cannot be created; try another place.");
         }
 
         if (!string.Equals(Path.GetFullPath(_rt.Root), path, StringComparison.OrdinalIgnoreCase))
         {
-            var moved = DataHome.MoveData(_rt.Root, path);
+            var from = _rt.Root;
+            var moved = await Task.Run(() => DataHome.MoveData(from, path, progress: progress, ct: ct), CancellationToken.None)
+                .ConfigureAwait(false);
             if (moved.Warning is not null) return moved.Warning;
         }
 

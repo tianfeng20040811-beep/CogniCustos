@@ -615,12 +615,14 @@ internal static partial class Program
                 "只在你点「读取一次」时读。",
                 "确认后才写进任务和日程。",
                 "每次读取都记在「隐私设置 › 读取记录」里。",
+                "登录信息保存在这台电脑上，直到你退出并清除。",
+                "读到的页面内容存在这台电脑上。",
             ];
             var claims = Find<Grid>(w, "PortalClaims");
             var shown = claims.GetVisualDescendants().OfType<TextBlock>()
                 .Where(t => t.IsEffectivelyVisible && !t.Classes.Contains("glyph")).Select(t => t.Text).ToList();
-            Check(shown.SequenceEqual(decided), "the claims are not the six decided ones: " + string.Join(" | ", shown));
-            Check(claims.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("tickGlyph") && t.IsEffectivelyVisible) == 6,
+            Check(shown.SequenceEqual(decided), "the claims are not the eight decided ones: " + string.Join(" | ", shown));
+            Check(claims.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("tickGlyph") && t.IsEffectivelyVisible) == 8,
                 "each claim does not carry its tick");
 
             // the names the claims use are the ones on screen
@@ -862,18 +864,56 @@ internal static partial class Program
                 var list = Find<ItemsControl>(window, "InboxList");
                 var card = (Control)list.ContainerFromIndex(shell.Inbox.IndexOf(entry))!;
                 Check(card.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "InboxDownload").IsEffectivelyVisible, "the card shows no progress");
-                Check(card.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini") && b.IsVisible).All(b => !b.IsEffectivelyEnabled),
+                Check(card.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini") && b.IsVisible && b.Name != "InboxDownloadCancel")
+                        .All(b => !b.IsEffectivelyEnabled),
                     "the card's buttons can be pressed while it downloads");
+                Check(card.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "InboxDownloadCancel") is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true },
+                    "the running download has no working 取消");
                 shell.ConfirmIncomingCommand.Execute(entry);
                 Pump();
                 Check(source.Downloads.Count == 1, "a second press started a second download");
 
-                // a failure: one sentence, the card stays and can be tried again
+                // a failure: one sentence under the card, no button for this one; the card stays and can be tried again
                 download.SetResult(new PortalDownloadResult(false, null, 0, PortalProblem.TooLarge));
                 PumpUntil(() => !shell.Inbox.Single(e => e.Head.Ref == "pc-file").IsDownloading, "the download to end");
-                Check(shell.Toast == Localizer.Get("Portal.Error.TooLarge"), $"the failure is not one sentence: {shell.Toast}");
                 entry = shell.Inbox.Single(e => e.Head.Ref == "pc-file");
+                Check(entry.HasDownloadFailure && entry.Download!.Failure == Localizer.Get("Portal.Download.TooLarge") && !entry.Download.HasAction,
+                    $"the failure is not one sentence under the card: {entry.Download?.Failure}");
+                card = (Control)list.ContainerFromIndex(shell.Inbox.IndexOf(entry))!;
+                Check(card.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "InboxDownloadFailure").IsEffectivelyVisible,
+                    "the sentence is not drawn under the card");
                 Check(entry.PrimaryEnabled && entry.CanDecide && source.PortalRows.Contains(row), "the card did not stay, ready to try again");
+
+                // an expired sign-in: its sentence and 重新登录
+                source.DownloadGate = null;
+                source.NextDownload = new PortalDownloadResult(false, null, 0, PortalProblem.Expired);
+                shell.ConfirmIncomingCommand.Execute(entry);
+                PumpUntil(() => shell.Inbox.Single(e => e.Head.Ref == "pc-file") is { IsDownloading: false, HasDownloadFailure: true }, "the second download to end");
+                entry = shell.Inbox.Single(e => e.Head.Ref == "pc-file");
+                Check(entry.Download!.Failure == Localizer.Get("Portal.Download.Expired") && entry.Download.Action == PortalDownloadAction.SignIn
+                      && entry.Download.ActionLabel == Localizer.Get("Portal.SignInAgain"), $"the expired sign-in is not said with 重新登录: {entry.Download.Failure}");
+
+                // 取消 while it runs: the card says it was cancelled and stays
+                var held = new TaskCompletionSource<PortalDownloadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                source.DownloadGate = held;
+                shell.ConfirmIncomingCommand.Execute(entry);
+                Pump();
+                entry = shell.Inbox.Single(e => e.Head.Ref == "pc-file");
+                Check(entry is { IsDownloading: true, HasDownloadFailure: false }, "a new attempt did not clear the old sentence");
+                Check(entry.Download!.StageText.Length > 0, "no stage while the new attempt runs");
+                shell.CancelPortalDownloadCommand.Execute(entry);
+                PumpUntil(() => !shell.Inbox.Single(e => e.Head.Ref == "pc-file").IsDownloading, "the cancelled download to end");
+                entry = shell.Inbox.Single(e => e.Head.Ref == "pc-file");
+                Check(entry.Download!.Failure == Localizer.Get("Portal.Download.Cancelled") && source.PortalRows.Contains(row),
+                    $"the cancel is not said, or the card left: {entry.Download.Failure}");
+
+                // a file with no text names its type; the rest of the table
+                Check(PortalText.DownloadProblem(new PortalDownloadResult(false, null, 0, PortalProblem.NoText) { Extension = ".pptx" }).Sentence
+                      == string.Format(Localizer.Get("Portal.Download.NoText"), ".pptx")
+                      && PortalText.DownloadProblem(new PortalDownloadResult(false, null, 0, PortalProblem.Offline)).Action == PortalDownloadAction.Retry
+                      && PortalText.DownloadProblem(new PortalDownloadResult(false, null, 0, PortalProblem.NotAFile)) is { Action: PortalDownloadAction.None } notAFile
+                      && notAFile.Sentence == Localizer.Get("Portal.Download.NotAFile"),
+                    "the outcome table is not the designed one");
 
                 // from the details dialog: the dialog closes and the card downloads; success takes it out, nothing on the today line
                 source.DownloadGate = null;
@@ -882,7 +922,7 @@ internal static partial class Program
                 Pump();
                 shell.Dialog.Buttons.First(b => b.Text == Localizer.Get("Portal.Button.Download")).Command.Execute(null);
                 PumpUntil(() => shell.Inbox.All(e => e.Head.Ref != "pc-file"), "the downloaded card to leave");
-                Check(!shell.Dialog.IsOpen && source.Downloads.Count == 2, "the dialog did not hand over to the download");
+                Check(!shell.Dialog.IsOpen && source.Downloads.Count == 4, "the dialog did not hand over to the download");
                 Check(shell.Toast == string.Format(Localizer.Get("Portal.Download.Done"), "Course Planner.pdf", 12), $"the success is not said: {shell.Toast}");
                 Check(shell.Today.Items.Count == today, "the download was added to the today line");
             }
@@ -944,7 +984,7 @@ internal static partial class Program
                 var card = (Control)Find<ItemsControl>(window, "InboxList").ContainerFromIndex(shell.Inbox.IndexOf(entry))!;
                 var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("mini") && b.IsVisible).ToList();
                 Check(!buttons[0].IsEffectivelyEnabled && buttons[1].IsEffectivelyEnabled, "the blocked card's confirm can be pressed, or its ignore cannot");
-                Check(card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("portalLine")).Classes.Contains("blocked"), "the reason is not set apart");
+                Check(card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("portalLine") && t.IsEffectivelyVisible).Classes.Contains("blocked"), "the reason is not set apart");
                 shell.ConfirmIncomingCommand.Execute(entry);
                 Pump();
                 Check(source.Confirmed.Count == 0, "a blocked card was confirmed");
@@ -953,6 +993,83 @@ internal static partial class Program
             {
                 window.Close();
                 Pump();
+            }
+        });
+
+        Test("portal_time_changed_card_says_earlier_or_later_and_an_earlier_one_this_week_is_red", (_, _) =>
+        {
+            var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedIn) };
+            source.PortalRows.Add(PortalCard("pc-earlier", PortalCardKind.TimeChanged, "Essay 1", due: InDays(3), oldDue: InDays(6)));
+            source.PortalRows.Add(PortalCard("pc-later", PortalCardKind.TimeChanged, "Lab Report 3", due: InDays(9), oldDue: InDays(4)));
+            source.PortalRows.Add(PortalCard("pc-far", PortalCardKind.TimeChanged, "Quiz 2", due: InDays(20), oldDue: InDays(25)));
+            var (shell, window) = PortalShell(source);
+            try
+            {
+                Localizer.SetLanguage(Localizer.Chinese);
+                shell.Navigate(NavPage.Inbox);
+                Pump();
+                var earlier = shell.Inbox.Single(e => e.Head.Ref == "pc-earlier");
+                var later = shell.Inbox.Single(e => e.Head.Ref == "pc-later");
+                var far = shell.Inbox.Single(e => e.Head.Ref == "pc-far");
+                Check(earlier.KindChip == "提前了" && earlier.KindIsUrgent && !earlier.KindIsWarn, $"an earlier date this week is not a red 提前了: {earlier.KindChip}");
+                Check(later.KindChip == "推迟了" && later.KindIsWarn && !later.KindIsUrgent, $"a later date is not an amber 推迟了: {later.KindChip}");
+                Check(far.KindChip == "提前了" && far.KindIsWarn && !far.KindIsUrgent, "an earlier date beyond 7 days is red");
+                var card = (Control)Find<ItemsControl>(window, "InboxList").ContainerFromIndex(shell.Inbox.IndexOf(earlier))!;
+                Check(card.GetVisualDescendants().OfType<Border>().Any(x => x.Classes.Contains("kindChip") && x.Classes.Contains("urgent") && x.IsEffectivelyVisible),
+                    "the red chip is not drawn");
+                Check(Localizer.Get("Portal.Line.Gone").Contains("不再提醒", StringComparison.Ordinal)
+                      && !Localizer.Get("Portal.Line.Gone").Contains("不会删除", StringComparison.Ordinal), "the archive card does not say what archiving does");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("privacy_portal_record_clears_after_a_second_yes", (vm, w) =>
+        {
+            vm.OpenSettingsSection("Section.Privacy");
+            Pump();
+            var privacy = vm.Settings.Privacy;
+            Check(privacy.HasPortalRecords, "the demo has no portal rows to clear");
+            var clear = Find<Button>(w, "PortalAccessClear");
+            Check(clear.IsEffectivelyVisible && clear.IsEffectivelyEnabled, "清空记录 is not there");
+            clear.Command!.Execute(null);
+            Pump();
+            Check(vm.Dialog.IsOpen && vm.Dialog.Kind == DialogKind.PortalLogClear, "清空记录 did not ask first");
+            Check(privacy.HasPortalRecords, "the rows went before the second yes");
+            vm.Dialog.Buttons.Single(b => b.Text == Localizer.Get("Dialog.Cancel")).Command.Execute(null);
+            Pump();
+            Check(!vm.Dialog.IsOpen && privacy.HasPortalRecords, "cancel cleared the record");
+            clear.Command!.Execute(null);
+            Pump();
+            var yes = vm.Dialog.Buttons.Single(b => b.Danger);
+            Check(yes.Text == Localizer.Get("Privacy.Portal.Clear.Yes"), "the second step is not the red 清空");
+            yes.Command.Execute(null);
+            Pump();
+            Check(!vm.Dialog.IsOpen && !privacy.HasPortalRecords && privacy.PortalIsEmpty, "the record is not empty after the second yes");
+            Check(vm.Toast == Localizer.Get("Privacy.Portal.Clear.Done"), $"clearing is not said: {vm.Toast}");
+            Check(!clear.IsEffectivelyEnabled, "清空记录 still works on an empty record");
+        });
+
+        Test("portal_sign_in_check_outcomes_are_one_sentence_each", (_, _) =>
+        {
+            foreach (var outcome in new[] { PortalSignInOutcome.Rejected, PortalSignInOutcome.Offline, PortalSignInOutcome.NotConfirmed })
+            {
+                var key = PortalText.SignInKey(outcome);
+                Check(key.StartsWith("Portal.SignIn.", StringComparison.Ordinal) && Localizer.HasKey(key), $"{outcome} has no sentence of its own");
+            }
+
+            Localizer.SetLanguage(Localizer.Chinese);
+            try
+            {
+                Check(string.Format(Localizer.Get("Portal.State.SignedIn"), "今天 14:05") == "今天 14:05 确认登录有效", "the signed-in state does not say when it was confirmed");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
             }
         });
 
@@ -991,7 +1108,7 @@ internal static partial class Program
                 Pump();
                 var after = CountBlocks(window);
                 Check(after == "2 新的截止|1 课件" && after != before, $"the numbers did not follow the language: {after}");
-                Check(Find<Border>(window, "PortalLoginChip").GetVisualDescendants().OfType<TextBlock>().Single().Text!.StartsWith("已登录", StringComparison.Ordinal),
+                Check(Find<Border>(window, "PortalLoginChip").GetVisualDescendants().OfType<TextBlock>().Single().Text!.EndsWith("确认登录有效", StringComparison.Ordinal),
                     "the sign-in chip did not follow the language");
                 Check((Find<Button>(window, "PortalRead").Content as string) == "读取一次" && Find<TextBlock>(window, "PortalLastRead").Text!.StartsWith("上次读取", StringComparison.Ordinal),
                     "the read step did not follow the language");
@@ -1254,7 +1371,7 @@ internal sealed partial class RecordingSource
     {
         Downloads.Add(item);
         foreach (var step in DownloadSteps) progress?.Report(step);
-        var result = DownloadGate is { } gate ? await gate.Task : NextDownload;
+        var result = DownloadGate is { } gate ? await gate.Task.WaitAsync(ct) : NextDownload;
         if (result.Ok) PortalRows.Remove(item);
         return result;
     }

@@ -23,6 +23,12 @@ public sealed partial class ShellViewModel
     /// <summary>「读取门户」 in the Inbox header (UI-9): reads, or opens the portal settings when it is not set up.</summary>
     public RelayCommand ReadPortalCommand { get; }
 
+    /// <summary>「取消」 on a file card while its download runs.</summary>
+    public RelayCommand CancelPortalDownloadCommand { get; }
+
+    /// <summary>The button under a download that did not succeed: 重新登录 or 再试一次.</summary>
+    public RelayCommand PortalDownloadActionCommand { get; }
+
     /// <summary>A read runs. There is one at a time: the settings card and the Inbox button share it.</summary>
     public bool PortalReading => _portalReadCts is not null;
 
@@ -213,6 +219,33 @@ public sealed partial class ShellViewModel
         Settings.Portal.EndSignIn(result, ReadPortalStatus());
     }
 
+    /// <summary>清空记录 asks once more: the request rows cannot be brought back.</summary>
+    private void AskClearPortalLog()
+    {
+        _dialogItem = null;
+        _dialogCard = null;
+        _dialogOrigin = DialogOrigin.None;
+        Dialog.Open(DialogKind.PortalLogClear, Localizer.Get("Privacy.Portal.Clear.Title"), Localizer.Get("Privacy.Portal.Clear.Body"),
+            BuildDialogButtons(DialogKind.PortalLogClear));
+    }
+
+    private void ClearPortalLog()
+    {
+        FinishDialog();
+        bool cleared;
+        try
+        {
+            cleared = _source.ClearPortalAccessLog();
+        }
+        catch (Exception)
+        {
+            cleared = false;
+        }
+
+        Settings.Privacy.RefreshPortal();
+        SetToast(Localizer.Get(cleared ? "Privacy.Portal.Clear.Done" : "Portal.Error.Failed"));
+    }
+
     /// <summary>退出并清除登录信息 asks once: it deletes the sign-in window's data on this computer.</summary>
     private void AskPortalSignOut()
     {
@@ -358,7 +391,11 @@ public sealed partial class ShellViewModel
         PortalDownloadResult result;
         try
         {
-            result = await _source.PortalDownloadAsync(item, progress, CancellationToken.None).ConfigureAwait(true);
+            result = await _source.PortalDownloadAsync(item, progress, view.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            result = new PortalDownloadResult(false, null, 0, PortalProblem.Cancelled);
         }
         catch (Exception)
         {
@@ -366,21 +403,44 @@ public sealed partial class ShellViewModel
         }
 
         view.Stop();
-        if (_portalDownloads.TryGetValue(key, out var current) && ReferenceEquals(current, view)) _portalDownloads.Remove(key);
+        var stillOurs = _portalDownloads.TryGetValue(key, out var current) && ReferenceEquals(current, view);
 
         if (result.Ok)
         {
+            if (stillOurs) _portalDownloads.Remove(key);
             var name = result.Name ?? item.Portal?.Title ?? item.Title;
             SetToast(string.Format(Localizer.Get("Portal.Download.Done"), name, result.Pages));
             ReloadBoards(); // the approved card leaves; nothing is added by hand
         }
         else
         {
-            SetToast(PortalText.Problem(result.Problem == PortalProblem.None ? PortalProblem.Failed : result.Problem));
-            RefreshPendingPreview(); // the card stays and its buttons come back
+            // the card stays, its buttons come back, and one sentence under it says what happened (01 section 4)
+            var (sentence, action) = PortalText.DownloadProblem(result);
+            if (stillOurs) view.Fail(sentence, action);
+            RefreshPendingPreview();
         }
 
         RefreshPortalStatus();
+    }
+
+    /// <summary>
+    /// The button under a failed download: 重新登录 opens the sign-in window (the sentence goes, and
+    /// 下载并收录 is the way to try again); 再试一次 downloads again.
+    /// </summary>
+    private void RunPortalDownloadAction(CardItem item)
+    {
+        if (DownloadOf(item) is not { IsRunning: false, HasFailure: true } view) return;
+        switch (view.Action)
+        {
+            case PortalDownloadAction.SignIn:
+                view.ClearFailure();
+                RefreshPendingPreview();
+                _ = SignInPortalAsync();
+                break;
+            case PortalDownloadAction.Retry:
+                _ = DownloadPortalFileAsync(item);
+                break;
+        }
     }
 
     /// <summary>

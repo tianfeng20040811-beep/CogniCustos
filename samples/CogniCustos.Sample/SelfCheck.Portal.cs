@@ -285,6 +285,25 @@ internal static partial class SelfCheck
                 $"cards {second.NewDeadlines}/{second.TimeChanged}/{second.Files}/{second.Gone}, waiting {second.AlreadyPending}; " +
                 string.Join(" | ", rows.Where(r => r.Portal is not null && r.Heading is not null).Select(r => $"{r.Portal!.Kind} {r.Heading} read {r.Portal.ReadId}")));
 
+            // 8b. a deadline with no clock time (Quiz 2, still waiting): every row is a sentence, not a parse error,
+            // and confirming adds one task and one all-day calendar entry
+            List<CardItem> quizRows = quiz is null ? [] : rows.Where(r => r.Ref == quiz.Ref).ToList();
+            var quizDay = today.AddDays(10).ToString("yyyy-MM-dd", inv);
+            var tasksBefore = rt.Tasks.ListAsync().GetAwaiter().GetResult().Count;
+            var blocksBefore = rt.Schedule.ListDayAsync(quizDay).GetAwaiter().GetResult().Count;
+            var quizConfirmed = quiz is null ? "no card" : shell.IncomingConfirmed(quiz);
+            var tasksAfter = rt.Tasks.ListAsync().GetAwaiter().GetResult().Count;
+            var quizBlocks = rt.Schedule.ListDayAsync(quizDay).GetAwaiter().GetResult();
+            Check("a deadline without a clock time",
+                quizRows.Count == 2
+                && quizRows.All(r => !r.Title.Contains("无法解析", StringComparison.Ordinal) && !r.Title.Contains("Cannot parse", StringComparison.Ordinal)
+                                     && !r.Title.Contains("为空", StringComparison.Ordinal))
+                && quizRows.Any(r => r.Title.Contains("全天", StringComparison.Ordinal)) && quizRows[0].Portal is { CanConfirm: true }
+                && quizConfirmed is null && tasksAfter == tasksBefore + 1 && quizBlocks.Count == blocksBefore + 1
+                && quizBlocks.Any(x => x.Start.Length == 0 && x.End.Length == 0 && x.Title.Contains("Quiz 2", StringComparison.Ordinal)),
+                $"rows: {string.Join(" / ", quizRows.Select(r => r.Title))}; confirm {quizConfirmed ?? "ok"}; tasks {tasksBefore}->{tasksAfter}; " +
+                $"entries {blocksBefore}->{quizBlocks.Count}");
+
             // 9. one read at a time: a second one meanwhile is told so, and the card says busy
             site.CourseDelay = TimeSpan.FromMilliseconds(1500);
             var running = shell.PortalReadAsync();

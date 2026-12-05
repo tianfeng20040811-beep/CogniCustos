@@ -43,6 +43,12 @@ public static partial class Moodle
     }
 
     /// <summary>
+    /// The month calendar's day grid is there (at least one day anchor). A calendar page without it is a page
+    /// this reader no longer understands; one with it and no events is simply an empty month.
+    /// </summary>
+    public static bool HasDayGrid(string html) => !string.IsNullOrEmpty(html) && DayAnchor.IsMatch(html);
+
+    /// <summary>
     /// The month calendar as dated events. The date comes from the day anchor that precedes the
     /// event, the type from <c>data-event-component</c>/<c>data-event-eventtype</c>.
     /// </summary>

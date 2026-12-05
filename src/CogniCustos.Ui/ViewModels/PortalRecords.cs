@@ -46,7 +46,11 @@ public sealed record PortalStatusInfo(
         new(false, "", "", PortalLoginState.SignedOut, null, false, null, 0, false);
 }
 
-public enum PortalSignInOutcome { SignedIn, Cancelled, Closed, NoCookies, WindowFailed, Unsupported, NoSeed, Busy }
+/// <summary>
+/// How 登录门户 ended. <see cref="Rejected"/>: the portal's page still asked for a sign-in;
+/// <see cref="Offline"/>: the check could not reach it; <see cref="NotConfirmed"/>: the check failed otherwise.
+/// </summary>
+public enum PortalSignInOutcome { SignedIn, Cancelled, Closed, NoCookies, WindowFailed, Unsupported, NoSeed, Busy, Rejected, Offline, NotConfirmed }
 
 public sealed record PortalSignInResult(PortalSignInOutcome Outcome, DateTime? At = null);
 
@@ -77,6 +81,11 @@ public sealed record PortalReadResult(
     public int Cards => NewDeadlines + TimeChanged + Files + Gone;
 
     public bool HasNews => Cards > 0;
+
+    /// <summary>The earliest and latest date among what this read recognised; null when it recognised nothing dated.</summary>
+    public DateTime? DatesFrom { get; init; }
+
+    public DateTime? DatesTo { get; init; }
 
     public static PortalReadResult NotWired { get; } = new("", DateTime.MinValue, 0, 24, 0, 0,
         0, 0, 0, 0, 0, 0, PortalProblem.NotAvailable, PortalNextStep.None);
@@ -110,10 +119,17 @@ public sealed record PortalCardInfo(
 
 public enum PortalDownloadStage { Downloading, Reading, Adding }
 
+/// <summary>The one button under a download that did not succeed.</summary>
+public enum PortalDownloadAction { None, SignIn, Retry }
+
 /// <summary>Where "下载并收录" stands: bytes while downloading, pages while reading.</summary>
 public sealed record PortalDownloadProgress(PortalDownloadStage Stage, long Bytes, long? TotalBytes, int Page, int Pages);
 
-public sealed record PortalDownloadResult(bool Ok, string? Name, int Pages, PortalProblem Problem);
+public sealed record PortalDownloadResult(bool Ok, string? Name, int Pages, PortalProblem Problem)
+{
+    /// <summary>".pptx" when the file came down but no text could be read from it; else null.</summary>
+    public string? Extension { get; init; }
+}
 
 /// <summary>One line of the portal access log (F8). Never page content.</summary>
 /// <param name="Action">"read", "download", "sign-in" or "sign-out".</param>

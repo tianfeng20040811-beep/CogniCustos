@@ -14,10 +14,11 @@ public sealed class StorageViewModel : ObservableObject
     private string _version = string.Empty;
     private string _status = string.Empty;
     private bool _busy;
+    private bool _copying;
 
     public StorageViewModel()
     {
-        ApplyDataRootCommand = new RelayCommand(() => DataRootRequested?.Invoke(DataRootText.Trim()));
+        ApplyDataRootCommand = new RelayCommand(() => DataRootRequested?.Invoke(DataRootText.Trim()), () => !_copying);
         CheckUpdateCommand = new RelayCommand(() => UpdateRequested?.Invoke(), () => !Busy);
     }
 
@@ -74,6 +75,37 @@ public sealed class StorageViewModel : ObservableObject
     }
 
     public bool IsIdle => !_busy;
+
+    /// <summary>"应用并复制" runs: its button is off and the status line shows how far the copy is.</summary>
+    public bool IsCopying
+    {
+        get => _copying;
+        private set
+        {
+            if (!Set(ref _copying, value)) return;
+            ApplyDataRootCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public void BeginCopy()
+    {
+        IsCopying = true;
+        ReportCopy(0);
+    }
+
+    /// <summary>"正在复制…（45%）".</summary>
+    public void ReportCopy(double fraction)
+    {
+        if (!_copying) return;
+        var percent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
+        ShowStatus(string.Format(Localizer.Get("Settings.Storage.Copying"), percent));
+    }
+
+    public void EndCopy(string message)
+    {
+        IsCopying = false;
+        ShowStatus(message);
+    }
 
     public string Header => Localizer.Get("Settings.Storage.Header");
     public string Note => Localizer.Get("Settings.Storage.Note");

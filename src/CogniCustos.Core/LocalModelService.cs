@@ -70,7 +70,9 @@ public sealed class LocalModelService
         var (ok, message) = await installer.InstallAsync(progress, ct).ConfigureAwait(false);
         if (ok)
         {
-            Settings = Settings with { LocalModelFile = choice.FileName, BuiltInInstalled = true };
+            // read the file again first: the language, the data folder and the chosen model are written
+            // elsewhere, and saving the copy loaded at start-up would erase them (TW 3bfceb3/15fc2e5/e36d82e)
+            Settings = SettingsStore.Load(_settingsPath) with { LocalModelFile = choice.FileName, BuiltInInstalled = true };
             SettingsStore.Save(_settingsPath, Settings);
         }
 

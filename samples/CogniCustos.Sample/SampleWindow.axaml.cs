@@ -18,7 +18,10 @@ public sealed partial class SampleWindow : Window
 
         // one assembly point, shared with the CLI checks and --model-status
         var (runtime, vision) = AppRuntime.Build(root);
-        _source = new RuntimeShellDataSource(runtime, vision);
+        _source = new RuntimeShellDataSource(runtime, vision)
+        {
+            StartupNotice = AppRuntime.StartupNotices.Count == 0 ? null : string.Join(Environment.NewLine + Environment.NewLine, AppRuntime.StartupNotices),
+        };
 
         var shell = new ShellViewModel(_source);
         DataContext = shell;

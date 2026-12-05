@@ -16,6 +16,9 @@ namespace CogniCustos.Core;
 /// <summary>Whether the session can read the portal now (for the seed host).</summary>
 public enum PortalSessionState { SignedOut, SignedIn, Expired }
 
+/// <summary>What one request with the sign-in window's cookies found: the page itself, the sign-in form again, no answer, or something else.</summary>
+public enum PortalSignInCheck { Valid, NeedsLogin, Unreachable, Failed }
+
 /// <summary>Why a read did not end normally; <see cref="None"/> when it read and staged.</summary>
 public enum PortalReadProblem
 {
@@ -112,4 +115,8 @@ public sealed record PortalFileProgress(string Stage, long Bytes, long? TotalByt
 
 /// <summary>How "download and add" ended. <see cref="Detail"/> is for the command line and the log only, never the app.</summary>
 public sealed record PortalFileOutcome(bool Ok, string? Name, int Pages, int Passages, PortalFileProblem Problem,
-    string Detail);
+    string Detail)
+{
+    /// <summary>The file's extension (".pptx") when it was downloaded but had no text to read; else null.</summary>
+    public string? Extension { get; init; }
+}

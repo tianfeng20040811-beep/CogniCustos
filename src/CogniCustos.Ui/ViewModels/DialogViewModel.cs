@@ -19,6 +19,9 @@ public enum DialogKind
 
     /// <summary>The school portal's "sign out and clear": asked once, because it deletes the browser folder.</summary>
     PortalSignOut,
+
+    /// <summary>清空记录 in the privacy settings: the second step, because the rows cannot be brought back.</summary>
+    PortalLogClear,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>

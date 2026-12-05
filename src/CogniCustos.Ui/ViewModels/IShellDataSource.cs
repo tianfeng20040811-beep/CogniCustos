@@ -130,6 +130,16 @@ public interface IShellDataSource
     /// <summary>Saves a new data folder and copies the existing data there. Null on success.</summary>
     string? ChangeDataRoot(string path) => null;
 
+    /// <summary>
+    /// The same off the UI thread, with the copy's progress (0..1): the new folder is saved only once the copy
+    /// has succeeded. Null on success, else one sentence.
+    /// </summary>
+    Task<string?> ChangeDataRootAsync(string path, IProgress<double>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult(ChangeDataRoot(path));
+
+    /// <summary>One sentence about something that happened at start-up (a data folder that could not be found); null when nothing did.</summary>
+    string? StartupNotice => null;
+
     /// <summary>The running build's version, as "major.minor.build".</summary>
     string AppVersion() => string.Empty;
 
@@ -449,6 +459,9 @@ public interface IShellDataSource
 
     /// <summary>The newest portal access-log rows, at most <paramref name="count"/>, any order (the privacy section sorts them).</summary>
     IReadOnlyList<PortalAccessRow> PortalAccessLog(int count) => [];
+
+    /// <summary>清空记录 (asked twice in the shell): deletes every portal request row. False when it could not.</summary>
+    bool ClearPortalAccessLog() => false;
 
     /// <summary>Which speech recogniser the microphone button would use, and why not when not.</summary>
     VoiceInfo SpeechStatus();

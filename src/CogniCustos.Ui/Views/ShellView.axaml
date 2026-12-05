@@ -298,7 +298,7 @@
                                     Margin="0,0,8,0" VerticalAlignment="Center">
                               <TextBlock Text="{Binding Tag}" />
                             </Border>
-                            <Border Grid.Column="1" Classes="kindChip" Classes.warn="{Binding KindIsWarn}" IsVisible="{Binding HasKindChip}"
+                            <Border Grid.Column="1" Classes="kindChip" Classes.warn="{Binding KindIsWarn}" Classes.urgent="{Binding KindIsUrgent}" IsVisible="{Binding HasKindChip}"
                                     Margin="0,0,8,0" VerticalAlignment="Center">
                               <TextBlock Text="{Binding KindChip}" />
                             </Border>
@@ -894,7 +894,7 @@
                                       IsVisible="{Binding HasTag}" Margin="0,0,10,0" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Tag}" />
                               </Border>
-                              <Border Grid.Column="1" Classes="kindChip" Classes.warn="{Binding KindIsWarn}"
+                              <Border Grid.Column="1" Classes="kindChip" Classes.warn="{Binding KindIsWarn}" Classes.urgent="{Binding KindIsUrgent}"
                                       IsVisible="{Binding HasKindChip}" Margin="0,0,10,0" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding KindChip}" />
                               </Border>
@@ -929,7 +929,24 @@
                               </Border>
                               <TextBlock Text="{Binding Download.StageText, FallbackValue=''}" FontSize="13"
                                          Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                              <Button Name="InboxDownloadCancel" Classes="mini" VerticalAlignment="Center" IsVisible="{Binding IsDownloading}"
+                                      Content="{DynamicResource Portal.Download.Cancel}"
+                                      Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).CancelPortalDownloadCommand}"
+                                      CommandParameter="{Binding}" />
                             </StackPanel>
+                            <!-- a download that did not succeed: one sentence, and at most one button (01 section 4) -->
+                            <StackPanel Name="InboxDownloadFailure" Orientation="Horizontal" Spacing="10" IsVisible="{Binding HasDownloadFailure}">
+                              <TextBlock Classes="portalLine blocked" Text="{Binding Download.Failure, FallbackValue=''}"
+                                         TextWrapping="Wrap" VerticalAlignment="Center" />
+                              <Button Name="InboxDownloadAction" Classes="mini" VerticalAlignment="Center"
+                                      Content="{Binding Download.ActionLabel, FallbackValue=''}"
+                                      IsVisible="{Binding Download.HasAction, FallbackValue=False}"
+                                      Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).PortalDownloadActionCommand}"
+                                      CommandParameter="{Binding}" />
+                            </StackPanel>
+                            <!-- 确认 was pressed and the write still runs -->
+                            <TextBlock Name="InboxConfirming" Text="{DynamicResource Confirm.Working}" FontSize="13"
+                                       Foreground="{DynamicResource Text2}" IsVisible="{Binding IsConfirming}" />
                             <ItemsControl ItemsSource="{Binding Details}" IsVisible="{Binding ShowDetails}">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="sys:String">
@@ -1274,7 +1291,7 @@
                               IsVisible="{Binding HasTag}" Margin="0,0,10,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Tag}" />
                       </Border>
-                      <Border Grid.Column="1" Classes="kindChip" Classes.warn="{Binding KindIsWarn}" IsVisible="{Binding HasKindChip}"
+                      <Border Grid.Column="1" Classes="kindChip" Classes.warn="{Binding KindIsWarn}" Classes.urgent="{Binding KindIsUrgent}" IsVisible="{Binding HasKindChip}"
                               Margin="0,0,10,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding KindChip}" />
                       </Border>

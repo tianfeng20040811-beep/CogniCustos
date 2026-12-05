@@ -286,6 +286,12 @@ public sealed partial class DemoShellDataSource
     public IReadOnlyList<PortalAccessRow> PortalAccessLog(int count) =>
         _portalLog.OrderByDescending(r => r.At).Take(Math.Max(0, count)).ToList();
 
+    public bool ClearPortalAccessLog()
+    {
+        _portalLog.Clear();
+        return true;
+    }
+
     // ---------- the cards ----------
 
     /// <summary>The waiting portal cards, newest read first, as the bridge groups them (one read's cards together).</summary>

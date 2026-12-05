@@ -11,12 +11,12 @@ namespace CogniCustos.Core;
 ///   result and size. Never page content;
 /// - portal_cards: what an Inbox card from the portal draws, keyed by proposal id, so no payload, key
 ///   or matching rule changes.
-/// Request and read rows are kept for <see cref="KeepDays"/> days (one semester).
+/// Request and read rows are kept for <see cref="KeepDays"/> days (decided 11-30); the student can clear the requests at any time.
 /// </summary>
 public sealed class PortalReadLog
 {
     /// <summary>How long request and read rows are kept; older ones are deleted at start-up, without asking.</summary>
-    public const int KeepDays = 180;
+    public const int KeepDays = 90;
 
     private readonly string _connectionString;
     private readonly object _sync = new();
@@ -93,8 +93,24 @@ public sealed class PortalReadLog
     public PortalReadRow? Read(long readId) => QueryReads("WHERE id = $id", ("$id", readId)).FirstOrDefault();
 
     /// <summary>The newest read that read at least one page (the settings card's "last read").</summary>
+    /// <summary>The last read that read pages and was not cancelled: a cancelled read leaves "上次读取" as it was.</summary>
     public PortalReadRow? LastWithPages() =>
-        QueryReads("WHERE pages_read > 0 ORDER BY id DESC LIMIT 1").FirstOrDefault();
+        QueryReads("WHERE pages_read > 0 AND problem <> 'cancelled' ORDER BY id DESC LIMIT 1").FirstOrDefault();
+
+    /// <summary>
+    /// 清空记录 in the privacy settings: deletes every request row and returns how many went. The read rows (the
+    /// card's "上次读取") and the facts of cards still waiting stay; they are not the record of requests.
+    /// </summary>
+    public int ClearRequests()
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM portal_requests;";
+            return cmd.ExecuteNonQuery();
+        }
+    }
 
     // ---------- requests ----------
 

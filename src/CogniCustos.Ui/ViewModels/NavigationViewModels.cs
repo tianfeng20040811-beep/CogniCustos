@@ -238,7 +238,13 @@ public sealed class InboxEntry
     /// <summary>The grey chip after the tag: 时间变了 / 课件 / 门户上不见了 (a new deadline has none).</summary>
     public string? KindChip => Head.Portal?.Kind switch
     {
-        PortalCardKind.TimeChanged => Localizer.Get("Portal.Kind.Changed"),
+        // which way it moved: 提前了 / 推迟了; the same day with another time is still 时间变了
+        PortalCardKind.TimeChanged => Localizer.Get(Moved(Head.Portal) switch
+        {
+            < 0 => "Portal.Kind.Earlier",
+            > 0 => "Portal.Kind.Later",
+            _ => "Portal.Kind.Changed",
+        }),
         PortalCardKind.File => Localizer.Get("Portal.Kind.File"),
         PortalCardKind.Gone => Localizer.Get("Portal.Kind.Gone"),
         _ => null,
@@ -246,8 +252,16 @@ public sealed class InboxEntry
 
     public bool HasKindChip => KindChip is not null;
 
-    /// <summary>The kind chip is amber for 时间变了.</summary>
-    public bool KindIsWarn => Head.Portal?.Kind == PortalCardKind.TimeChanged;
+    /// <summary>The kind chip is amber for 时间变了 (red instead when it is <see cref="KindIsUrgent"/>).</summary>
+    public bool KindIsWarn => Head.Portal?.Kind == PortalCardKind.TimeChanged && !KindIsUrgent;
+
+    /// <summary>Moved earlier, to a day within the next 7: the chip is red (01 section 5).</summary>
+    public bool KindIsUrgent => Head.Portal is { Kind: PortalCardKind.TimeChanged, Due: { } due } portal
+                                && Moved(portal) < 0 && due.Date <= DateTime.Today.AddDays(7);
+
+    /// <summary>Negative when the new date is earlier than the old one, positive when later, 0 otherwise.</summary>
+    private static int Moved(PortalCardInfo portal) =>
+        portal is { Due: { } due, OldDue: { } old } ? due.Date.CompareTo(old.Date) : 0;
 
     /// <summary>The course code chip after the title ("ABC101").</summary>
     public string? Course => Head.Portal?.Course;
@@ -317,13 +331,22 @@ public sealed class InboxEntry
     /// Nothing runs on this card: while "下载并收录" runs, both buttons are off. The shell builds the entries
     /// again when a download starts or ends, so this is read fresh each time.
     /// </summary>
-    public bool CanDecide => Download is not { IsRunning: true };
+    public bool CanDecide => Download is not { IsRunning: true } && !IsConfirming;
 
     /// <summary>The filled button works: the card can be confirmed and nothing runs on it.</summary>
     public bool PrimaryEnabled => CanConfirm && CanDecide;
 
     /// <summary>A file card whose download runs: its stage line and bar show.</summary>
     public bool IsDownloading => Download is { IsRunning: true };
+
+    /// <summary>A download on this card ended without success: its sentence (and maybe one button) shows under it.</summary>
+    public bool HasDownloadFailure => Download is { IsRunning: false, HasFailure: true };
+
+    /// <summary>
+    /// 确认 was pressed on this card and the write still runs: both buttons are off and the card says
+    /// "正在处理…" until it ends. Set by the shell when it builds the entries.
+    /// </summary>
+    public bool IsConfirming { get; set; }
 
     /// <summary>A portal card hides the renderer lines in the list; the details dialog still shows what would be written.</summary>
     public bool ShowDetailsInList => !IsPortal;
@@ -433,11 +456,72 @@ public sealed class PortalDownloadView : ObservableObject
     private bool _isRunning;
     private string _stageText = string.Empty;
     private double _fraction = double.NaN;
+    private string? _failure;
+    private PortalDownloadAction _action;
+    private CancellationTokenSource? _cts;
 
     public bool IsRunning
     {
         get => _isRunning;
         private set => Set(ref _isRunning, value);
+    }
+
+    /// <summary>Cancels the running download (its 「取消」); the card then says it was cancelled.</summary>
+    public CancellationToken Token => _cts?.Token ?? CancellationToken.None;
+
+    /// <summary>The one sentence under the card after a download that did not succeed; null otherwise.</summary>
+    public string? Failure
+    {
+        get => _failure;
+        private set
+        {
+            if (!Set(ref _failure, value)) return;
+            OnPropertyChanged(nameof(HasFailure));
+            OnPropertyChanged(nameof(HasAction));
+            OnPropertyChanged(nameof(ActionLabel));
+        }
+    }
+
+    public bool HasFailure => _failure is not null;
+
+    /// <summary>The one button that goes with the sentence: 重新登录, 再试一次, or none.</summary>
+    public PortalDownloadAction Action => _action;
+
+    public bool HasAction => HasFailure && _action != PortalDownloadAction.None;
+
+    public string ActionLabel => _action switch
+    {
+        PortalDownloadAction.SignIn => Localizer.Get("Portal.SignInAgain"),
+        PortalDownloadAction.Retry => Localizer.Get("Portal.Retry"),
+        _ => string.Empty,
+    };
+
+    public void Cancel()
+    {
+        try
+        {
+            _cts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // already over
+        }
+    }
+
+    /// <summary>The sentence and its button for a download that ended without success.</summary>
+    public void Fail(string sentence, PortalDownloadAction action)
+    {
+        _action = action;
+        Failure = sentence;
+        OnPropertyChanged(nameof(Action));
+    }
+
+    /// <summary>The sentence goes (a new attempt, or the student signed in again).</summary>
+    public void ClearFailure()
+    {
+        _action = PortalDownloadAction.None;
+        Failure = null;
+        OnPropertyChanged(nameof(Action));
     }
 
     /// <summary>"正在下载…（1.2 MB）", "正在读取第 3/12 页", "正在收进知识库".</summary>
@@ -468,6 +552,9 @@ public sealed class PortalDownloadView : ObservableObject
 
     public void Start()
     {
+        ClearFailure();
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
         IsRunning = true;
         Report(new PortalDownloadProgress(PortalDownloadStage.Downloading, 0, null, 0, 0));
     }
@@ -477,7 +564,10 @@ public sealed class PortalDownloadView : ObservableObject
         switch (progress.Stage)
         {
             case PortalDownloadStage.Downloading:
-                StageText = string.Format(Localizer.Get("Portal.Download.Getting"), SizeText(progress.Bytes));
+                // "3.2 MB / 12.0 MB" when the portal said the size; only what came so far when it did not
+                StageText = progress.TotalBytes is long size && size > 0
+                    ? string.Format(Localizer.Get("Portal.Download.GettingOf"), SizeText(progress.Bytes), SizeText(size))
+                    : string.Format(Localizer.Get("Portal.Download.Getting"), SizeText(progress.Bytes));
                 Fraction = progress.TotalBytes is long total && total > 0
                     ? Math.Clamp((double)progress.Bytes / total, 0, 1)
                     : double.NaN;

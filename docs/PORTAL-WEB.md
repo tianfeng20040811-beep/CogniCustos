@@ -5,7 +5,7 @@
 
 ## 1. 它做什么
 
-1. 用户在学校门户（elearning.usm.my，Moodle 装在 `/sidang2627/` 下）**登录一次**，登录态只留在内存；
+1. 用户在学校门户（elearning.usm.my，Moodle 装在 `/sidang2627/` 下）**登录一次**。登录信息保存在这台电脑上（Cookie 用 Windows DPAPI 加密存一份，登录窗口另有自己的浏览器文件夹 `portal-profile`），直到在设置里点「退出并清除登录信息」；
 2. 扫描：读门户主页 → 课程页 → 日历（本月 + upcoming）→ 每份作业页，另发现课件文件；
 3. 抽取：把页面里的**带日期事件**抽成 `PortalEvent`（课程、类型、标题、日期/时间、状态、URL）；
 4. 比对：与主库已有的任务/日程比较，**每个事件一张卡**：
@@ -14,13 +14,13 @@
    - 一样 → 不出卡；
    - 上次门户上有、这次没了 → 「门户上找不到了」卡（确认后归档）；
    - 课件/planner 文件 → 「是否下载进知识库」卡（确认后才下载 + 解析 + 入库）。
-5. 确认后由审批门（`ApprovalGate`）在事务里落库，走和其它写入完全相同的规则。
+5. 确认后由审批门（`ApprovalGate`）写入：任务、日程、归档在审批门的事务里；课件在事务外先下载、读出文字，再导入知识库。
 
 ## 2. 代码位置
 
 | 文件 | 作用 |
 |---|---|
-| `src/CogniCustos.Core/PortalSession.cs` | 内存 Cookie 仓：按域名/路径/secure/过期匹配，值永不落盘 |
+| `src/CogniCustos.Core/PortalSession.cs` | 内存里的 Cookie 仓：按域名/路径/secure/过期匹配。保存登录（DPAPI 加密文件）由 `CogniCustos.Portal.Windows/PortalCookieStore.cs` 负责，退出时删除 |
 | `src/CogniCustos.Core/PortalFetch.cs` | 单跳抓取（GET、字节上限、登录墙判定）+ 逐跳校验的读取器（每跳各用自己主机的 Cookie） |
 | `src/CogniCustos.Core/PortalLinks.cs` | 链接提取（相对转绝对、去重、过滤非 http）、文件判定（扩展名 / pluginfile / planner 关键词） |
 | `src/CogniCustos.Core/PortalCrawler.cs` | 分类（日历/作业/测验/课程/文件/其它）与爬取，含「upcoming + 作业页」的补充读取 |
@@ -80,9 +80,9 @@
 
 - 只发 GET；重定向逐跳校验，**跨主机不带上一个主机的 Cookie**；拒绝 https→http。
 - 域名必须在允许列表里，**登录成功即视为允许该门户域名**（`WebSourcesService.Allow`）。
-- Cookie 只在内存；登录窗口的 `GetCookiesAsync` 按页面实际路径询问（Moodle 在子路径下时，会话 Cookie 的 path 是 `/sidang2627/`）。
-- 响应体有上限（页面 16 MiB、下载 32 MiB）；登录页/401/403 判为 `NeedsLogin` 而不是当成正文。
-- 所有写入都经审批门；归档是「隐藏」不是删除。
+- 读取时 Cookie 从内存里的会话取；为了重启后不用重新登录，另有一份用 DPAPI 加密存在本机（只有当前 Windows 用户能解开），退出并清除时删除。登录窗口的 `GetCookiesAsync` 按页面实际路径询问（Moodle 在子路径下时，会话 Cookie 的 path 是 `/sidang2627/`）。
+- 响应体有上限（页面 16 MiB、下载 128 MiB）；登录页/401/403 判为 `NeedsLogin` 而不是当成正文。
+- 任务、日程和知识库的写入都经审批门；归档是从任务列表里拿掉、不再提醒，行本身不删除。不经审批门、由程序直接写的有：读到的页面文字（存进本机原始区）、门户事件表、读取记录（只留 90 天，可在隐私设置里清空）。
 
 ## 6. 怎么加一个新校区/新站点
 
@@ -123,7 +123,7 @@ upcoming 时间与作业状态合并。
 - 只有 Moodle 形状的解析器；别的门户需要新的抽取器（接口已是「页面 → PortalEvent」）。
 - 只读一条主线：主页 → 课程页 → 日历/作业；不点「下一页」，不处理 JS 渲染的日历。
 - 课件下载依赖 `DocumentOpener`：PDF 原生可靠，docx/pptx 需要 Office 转换（这台机器上转换不可靠，会如实报错）。
-- 门户里出现的姓名/学号目前不落盘；如果以后把原始 HTML 存进 `state/portal/`，要先过一次 `SensitiveContentChecker`。
+- 读到的页面文字会原样存进本机的原始区，页面上显示的姓名、学号也在里面；这些文字不上传，也不直接进对话。清除读到的页面内容是第 11 步（F9/F14）的事。
 
 ## 10. 设计说明（为什么这样切）
 

@@ -211,6 +211,28 @@ public sealed partial class RuntimeShellDataSource
             probe.Replace(login.Cookies);
             if (!probe.Covers(seed.Host)) return new PortalSignInResult(PortalSignInOutcome.NoCookies);
 
+            // 完成登录 only counts once the portal's own page opens with these cookies (01 section 5)
+            PortalSignInCheck check;
+            try
+            {
+                check = await Task.Run(() => _rt.Portal.CheckSignInAsync(seed.ToString(), login.Cookies, ct), CancellationToken.None);
+            }
+            catch (OperationCanceledException)
+            {
+                return new PortalSignInResult(PortalSignInOutcome.Cancelled);
+            }
+
+            if (check != PortalSignInCheck.Valid)
+            {
+                Note("sign-in", "check " + check);
+                return new PortalSignInResult(check switch
+                {
+                    PortalSignInCheck.NeedsLogin => PortalSignInOutcome.Rejected,
+                    PortalSignInCheck.Unreachable => PortalSignInOutcome.Offline,
+                    _ => PortalSignInOutcome.NotConfirmed,
+                });
+            }
+
             _rt.Portal.SignedIn(login.Cookies);
             // kept between runs (TW ccb1e40): DPAPI, this Windows user only; 退出并清除 deletes it again
             PortalCookieStore.Save(PortalCookiePath, login.Cookies);
@@ -337,7 +359,11 @@ public sealed partial class RuntimeShellDataSource
             outcome.PagesRead, PortalCrawler.DefaultMaxPages, outcome.PageNotes.Count, outcome.EventsFound,
             counts.NewDeadlines + counts.NewEvents, counts.TimeChanged, counts.Files, counts.Gone,
             counts.Unchanged, counts.AlreadyPending,
-            problem, next);
+            problem, next)
+        {
+            DatesFrom = outcome.DatesFrom?.ToDateTime(TimeOnly.MinValue),
+            DatesTo = outcome.DatesTo?.ToDateTime(TimeOnly.MinValue),
+        };
     }
 
     /// <summary>Core's reason → the shell's problem and its one button (work order §2.9).</summary>
@@ -410,11 +436,11 @@ public sealed partial class RuntimeShellDataSource
             PortalFileProblem.TooLarge => PortalProblem.TooLarge,
             PortalFileProblem.NotAFile => PortalProblem.NotAFile,
             // an empty file has no text either; "try again" would only fail the same way
-            PortalFileProblem.NoText or PortalFileProblem.Empty => PortalProblem.NoText,
+            PortalFileProblem.NoText or PortalFileProblem.Empty or PortalFileProblem.Unreadable => PortalProblem.NoText,
             PortalFileProblem.Cancelled => PortalProblem.Cancelled,
             PortalFileProblem.Busy => PortalProblem.Busy,
             _ => PortalProblem.Failed,
-        });
+        }) { Extension = outcome.Extension };
     }
 
     // ---------- the reading record ----------
@@ -429,6 +455,22 @@ public sealed partial class RuntimeShellDataSource
         return log.Recent(count)
             .Select(r => new PortalAccessRow(r.At.LocalDateTime, r.Action, r.Host, r.Path, r.FileName, r.Result))
             .ToList();
+    }
+
+    /// <summary>清空记录: every request row goes; the last read and the waiting cards' facts stay.</summary>
+    public bool ClearPortalAccessLog()
+    {
+        if (_rt.Portal.Log is not { } log) return false;
+        try
+        {
+            log.ClearRequests();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Note("clear-record", ex.GetType().Name);
+            return false;
+        }
     }
 
     // ---------- portal cards in To confirm ----------

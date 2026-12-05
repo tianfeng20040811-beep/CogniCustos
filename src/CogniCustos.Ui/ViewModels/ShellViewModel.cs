@@ -26,6 +26,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     private bool _helpOpen;
     private bool _confirming;
 
+    /// <summary>The card whose 确认 still runs: its buttons stay off and it says "正在处理…" (01 section 4).</summary>
+    private CardItem? _confirmingItem;
+
     /// <summary>
     /// The confirmation that is running right now. A portal material card downloads a file, so the
     /// work is not instant; the UI shows "working" and tests wait on this.
@@ -47,6 +50,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings = new SettingsViewModel(includeDeveloperPreview: _source.IsSample);
         Settings.Privacy.Attach(() => _source.OutboundRecords(PrivacyViewModel.Shown));
         Settings.Privacy.AttachPortal(() => _source.PortalAccessLog(PrivacyViewModel.PortalShown));
+        Settings.Privacy.PortalClearRequested += AskClearPortalLog;
         WireModelSection();
         Today = new TodayViewModel();
         Calendar = new CalendarViewModel();
@@ -137,6 +141,14 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         CheckMailCommand = new RelayCommand(() => _ = CheckMailAsync());
         CheckWebCommand = new RelayCommand(() => _ = CheckWebAsync());
         ReadPortalCommand = new RelayCommand(ReadPortalFromInbox);
+        CancelPortalDownloadCommand = new RelayCommand(parameter =>
+        {
+            if (HeadOf(parameter) is { } item) DownloadOf(item)?.Cancel();
+        });
+        PortalDownloadActionCommand = new RelayCommand(parameter =>
+        {
+            if (HeadOf(parameter) is { } item) RunPortalDownloadAction(item);
+        });
 
         Cards =
         [
@@ -329,6 +341,20 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         CheckReminders(DateTime.Now);
 
         RefreshText();
+
+        // something the start-up had to decide on its own (a data folder it could not find): said once, here
+        string? notice = null;
+        try
+        {
+            notice = _source.StartupNotice;
+        }
+        catch (Exception)
+        {
+            // a source that cannot answer has nothing to say
+        }
+
+        if (!string.IsNullOrWhiteSpace(notice))
+            Dialog.Open(DialogKind.Info, Localizer.Get("Startup.NoticeTitle"), notice, BuildDialogButtons(DialogKind.Info));
     }
 
     public SettingsViewModel Settings { get; }
@@ -594,6 +620,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             // a study plan is corrected on its own page, never in the one-event edit form; a portal card is
             // not corrected at all (the next read would stage the portal's own version again)
             entry.CanRevise = !entry.IsPlan && !entry.IsPortal && _source.PendingDraftOf(entry.Head) is not null;
+            entry.IsConfirming = _confirmingItem is { } running && entry.Rows.Contains(running);
             Inbox.Add(entry);
         }
 
@@ -1586,10 +1613,24 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
         // storage: where the big files live, and the update check
         Settings.Storage.SetCurrent(_source.DataRootPath(), _source.AppVersion());
-        Settings.Storage.DataRootRequested += path =>
+        Settings.Storage.DataRootRequested += async path =>
         {
-            var failure = _source.ChangeDataRoot(path);
-            Settings.Storage.ShowStatus(failure ?? Localizer.Get("Settings.Storage.Restart"));
+            // the copy runs off the UI thread with its progress; the new folder is saved only once it worked,
+            // and then the app has to be restarted at once (01 section 6)
+            if (Settings.Storage.IsCopying) return;
+            Settings.Storage.BeginCopy();
+            var progress = new Progress<double>(Settings.Storage.ReportCopy);
+            string? failure;
+            try
+            {
+                failure = await _source.ChangeDataRootAsync(path, progress).ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+                failure = Localizer.Get("Portal.Error.Failed");
+            }
+
+            Settings.Storage.EndCopy(failure ?? Localizer.Get("Settings.Storage.Restart"));
         };
         Settings.Storage.UpdateRequested += async () =>
         {
@@ -1822,6 +1863,11 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             new(Localizer.Get("Revise.Back"), new RelayCommand(BackToDecision)),
         ],
         DialogKind.IgnoreConfirm => IgnoreButtons(),
+        DialogKind.PortalLogClear =>
+        [
+            new(Localizer.Get("Privacy.Portal.Clear.Yes"), new RelayCommand(ClearPortalLog), true, Danger: true),
+            new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
+        ],
         DialogKind.PortalSignOut =>
         [
             new(Localizer.Get("Portal.SignOut.Yes"), new RelayCommand(() => _ = SignOutPortalAsync()), true, Danger: true),
@@ -1955,6 +2001,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         }
 
         _confirming = true;
+        _confirmingItem = confirmed;
+        RefreshPendingPreview(); // the card's buttons go grey at once and it says it is working
         SetToast(Localizer.Get("Confirm.Working"));
         ConfirmationInFlight = ConfirmIncomingAsync(confirmed, _dialogCard);
     }
@@ -1997,6 +2045,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         finally
         {
             _confirming = false;
+            _confirmingItem = null;
+            RefreshPendingPreview(); // a card that stayed (the write was refused) gets its buttons back
         }
     }
 

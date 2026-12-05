@@ -16,6 +16,12 @@ internal static class AppRuntime
     public const string OllamaUrl = "http://127.0.0.1:11434";
     public const string VisionModel = "qwen3-vl:4b";
 
+    /// <summary>
+    /// What happened at start-up that the student should know (a copy of old data that failed, a data
+    /// folder that could not be found): shown once in the window, never only on a console it does not have.
+    /// </summary>
+    public static List<string> StartupNotices { get; } = [];
+
     public static string Home(string? overrideRoot = null)
     {
         // an explicit folder (argument or COGNICUSTOS_HOME) is never migrated into: it is the home
@@ -29,7 +35,12 @@ internal static class AppRuntime
         var legacy = explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory);
         var prepared = DataHome.Prepare(root, legacy, message => Console.WriteLine("[data] " + message));
 
-        if (prepared.Warning is not null) Console.Error.WriteLine(prepared.Warning);
+        if (prepared.Warning is not null)
+        {
+            Console.Error.WriteLine(prepared.Warning);
+            StartupNotices.Add(prepared.Warning);
+        }
+
         if (prepared.Migrated) Console.WriteLine($"[data] moved from {prepared.MovedFrom} to {prepared.Root}");
 
         return prepared.Root;
@@ -43,6 +54,16 @@ internal static class AppRuntime
         // another drive while the settings stay in the per-user folder
         var settingsPath = Path.Combine(root, "state", "settings.json");
         var dataRoot = SettingsStore.Load(settingsPath).DataRoot;
+
+        // a data folder that cannot be found (a drive not plugged in, a folder deleted): start on the default
+        // folder this time and say so, instead of failing or creating an empty one there. The setting stays,
+        // so plugging the drive back in and starting again uses it again (01 section 6)
+        string? missingDataRoot = null;
+        if (!string.IsNullOrWhiteSpace(dataRoot) && !DataHome.HoldsData(dataRoot))
+        {
+            missingDataRoot = dataRoot;
+            dataRoot = null;
+        }
 
         var runtime = log is null
             ? CogniCustosRuntime.Create(root, dataRoot)
@@ -69,6 +90,11 @@ internal static class AppRuntime
         // interface dictionary from; only the prompt language applies then
         if (Avalonia.Application.Current is not null) CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
         PromptCatalog.ConfigureLanguage(language);
+
+        if (missingDataRoot is not null)
+            StartupNotices.Add(PromptLanguage.L(
+                $"设置里的数据文件夹现在找不到（{missingDataRoot}），这次先用默认的数据文件夹（{runtime.Root}）。接上那个盘后重新打开程序，就会用回它。",
+                $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
 
         var vision = new OllamaVisionModel(OllamaUrl, VisionModel);
 

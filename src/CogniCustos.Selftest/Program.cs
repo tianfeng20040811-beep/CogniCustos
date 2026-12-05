@@ -3714,6 +3714,153 @@ internal static class Program
             return Task.FromResult(moved.Migrated && copiedDb == "db-bytes" && copiedModel && oldStillThere);
         });
 
+        await Check("data home: a copy that fails leaves nothing behind and works when tried again; a non-empty target is refused", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datacopy-" + Guid.NewGuid().ToString("N")[..6]);
+            var from = Path.Combine(baseDir, "from");
+            var to = Path.Combine(baseDir, "to");
+            Directory.CreateDirectory(Path.Combine(from, "state"));
+            Directory.CreateDirectory(Path.Combine(from, "sandbox"));
+            // a real database, open while it is copied (as it is when the app runs)
+            var db = Path.Combine(from, "state", "cognicustos.db");
+            using (var open = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db};Pooling=False"))
+            {
+                open.Open();
+                using (var cmd = open.CreateCommand())
+                {
+                    cmd.CommandText = "CREATE TABLE t(x TEXT); INSERT INTO t VALUES ('made-up row');";
+                    cmd.ExecuteNonQuery();
+                }
+
+                File.WriteAllText(Path.Combine(from, "sandbox", "notes.md"), "made-up notes");
+                var locked = Path.Combine(from, "sandbox", "z-locked.bin");
+                File.WriteAllText(locked, "made-up");
+
+                DataHomeResult failed;
+                using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+                    failed = DataHome.MoveData(from, to);
+                var leftAfterFailure = Directory.Exists(to) ? Directory.EnumerateFileSystemEntries(to, "*", SearchOption.AllDirectories).Count() : 0;
+
+                var fractions = new List<double>();
+                var retried = DataHome.MoveData(from, to, progress: new SyncProgress<double>(f => { lock (fractions) fractions.Add(f); }));
+                var refused = DataHome.MoveData(from, to);
+
+                string copiedRow;
+                using (var copy = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(to, "state", "cognicustos.db")};Mode=ReadOnly;Pooling=False"))
+                {
+                    copy.Open();
+                    using var read = copy.CreateCommand();
+                    read.CommandText = "SELECT x FROM t;";
+                    copiedRow = read.ExecuteScalar() as string ?? string.Empty;
+                }
+
+                var staging = Directory.Exists(Path.Combine(to, DataHome.StagingFolderName));
+                Console.WriteLine($"      failed={!failed.Migrated} left={leftAfterFailure} retried={retried.Migrated} row='{copiedRow}' " +
+                                  $"progress={fractions.Count} last={fractions.LastOrDefault():0.##} refused={!refused.Migrated} staging={staging}");
+                var ok = !failed.Migrated && failed.Warning is { Length: > 0 } && !failed.Warning.Contains("Exception", StringComparison.Ordinal)
+                         && leftAfterFailure == 0
+                         && retried.Migrated && copiedRow == "made-up row" && fractions.Count > 1 && Math.Abs(fractions[^1] - 1) < 0.001
+                         && File.Exists(Path.Combine(to, "sandbox", "z-locked.bin"))
+                         && !refused.Migrated && refused.Warning is { Length: > 0 } && !staging;
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                open.Close();
+                try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+                return Task.FromResult(ok);
+            }
+        });
+
+        await Check("data home: the first-start copy is all or nothing, so a failed one is tried again at the next start", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datafirst-" + Guid.NewGuid().ToString("N")[..6]);
+            var legacy = Path.Combine(baseDir, "legacy");
+            var home = Path.Combine(baseDir, "home");
+            Directory.CreateDirectory(Path.Combine(legacy, "state"));
+            File.WriteAllText(Path.Combine(legacy, "state", "settings.json"), "{}");
+            File.WriteAllText(Path.Combine(legacy, "state", "cognicustos.db"), "db-bytes");
+            var locked = Path.Combine(legacy, "state", "z.bin");
+            File.WriteAllText(locked, "made-up");
+
+            DataHomeResult first;
+            using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+                first = DataHome.Prepare(home, legacy);
+            var emptyAfter = DataHome.IsEmptyData(home) && !Directory.Exists(Path.Combine(home, DataHome.StagingFolderName));
+            var second = DataHome.Prepare(home, legacy);
+            var copied = File.Exists(Path.Combine(home, "state", "cognicustos.db")) && File.Exists(Path.Combine(home, "state", "z.bin"));
+
+            // the configured data folder: usable only when it is there with its database
+            var missing = !DataHome.HoldsData(Path.Combine(baseDir, "not-plugged-in")) && !DataHome.HoldsData("Q:\\CogniCustos-data-made-up");
+            var present = DataHome.HoldsData(home);
+
+            try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+            Console.WriteLine($"      first={first.Migrated} warning={first.Warning is not null} empty={emptyAfter} second={second.Migrated} copied={copied} missing={missing} present={present}");
+            return Task.FromResult(!first.Migrated && first.Warning is not null && emptyAfter && second.Migrated && copied && missing && present);
+        });
+
+        await Check("schema: a database written by a newer build is refused with its own exception, and left untouched", () =>
+        {
+            var db = Path.Combine(AppContext.BaseDirectory, "schema-new-" + Guid.NewGuid().ToString("N")[..6] + ".db");
+            try
+            {
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db};Pooling=False"))
+                {
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = $"PRAGMA user_version = {SqliteSchema.Version + 1};";
+                    cmd.ExecuteNonQuery();
+                }
+
+                DatabaseTooNewException? caught = null;
+                try
+                {
+                    _ = new SqliteTaskStore(db);
+                }
+                catch (DatabaseTooNewException ex)
+                {
+                    caught = ex;
+                }
+
+                long after;
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db};Pooling=False"))
+                {
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "PRAGMA user_version;";
+                    after = (long)cmd.ExecuteScalar()!;
+                }
+
+                Console.WriteLine($"      caught={caught?.Found}/{caught?.Supported} after={after}");
+                return Task.FromResult(caught is { } e && e.Found == SqliteSchema.Version + 1 && e.Supported == SqliteSchema.Version
+                                       && after == SqliteSchema.Version + 1);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { File.Delete(db); } catch { }
+            }
+        });
+
+        await Check("settings: the model services read the file again before they write, so nothing saved elsewhere is lost", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-rw-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            SettingsStore.Save(path, new AppSettings());
+
+            // both services load their copy first (as at start-up); the language and the data folder are saved afterwards
+            var local = new LocalModelService(new ModelRouter(), path, Path.Combine(dir, "models"));
+            var cloud = new CloudModelService(new ModelRouter(), path);
+            SettingsStore.Save(path, SettingsStore.Load(path) with { UiLanguage = "zh-CN", DataRoot = "D:\\made-up-data", LocalModelFile = "made-up.gguf" });
+
+            local.UseGpu = !local.UseGpu;
+            var saved = cloud.UseCloud("made-up-model", "https://api.example.invalid/v1", "made-up-key");
+            cloud.ClearCloud();
+            var after = SettingsStore.Load(path);
+
+            try { Directory.Delete(dir, true); } catch { /* temp */ }
+            Console.WriteLine($"      saved={saved.Ok} lang={after.UiLanguage} data={after.DataRoot} model={after.LocalModelFile}");
+            return Task.FromResult(after.UiLanguage == "zh-CN" && after.DataRoot == "D:\\made-up-data" && after.LocalModelFile == "made-up.gguf");
+        });
+
         await Check("updates: release tags compare the way versions do", () =>
         {
             var parsed = UpdateService.ParseTag("ver1.0.9_261201");
@@ -4175,6 +4322,96 @@ internal static class Program
                    && outcome.Cards >= 1
                    && pending.Any(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksAdd))
                    && raw.Any(a => a.Source.Contains("localhost", StringComparison.OrdinalIgnoreCase));
+        });
+
+        await Check("portal: an empty month is no change, not a changed page; a read reports the span of the dates it read", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-range-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            rt.WebSources.Allow("localhost");
+            rt.Portal.Session.Replace([new PortalCookie("sid", "check", "localhost", "/", Secure: false)]);
+            const string Home = """<html><body><a href="/sidang2627/calendar/view.php?view=month">Calendar</a></body></html>""";
+            static string Day(int d) => $"<a data-action=\"view-day-link\" data-year=\"2026\" data-month=\"12\" data-day=\"{d}\" data-timestamp=\"1\"></a>";
+            static string Item(int id, string title) =>
+                $"<div data-region=\"day-content\"><ul><li data-region=\"event-item\" data-event-component=\"mod_assign\" data-event-eventtype=\"due\"><a href=\"https://elearning.usm.my/mod/assign/view.php?id={id}\"><span class=\"eventname\">{title} is due</span></a></li></ul></div>";
+
+            var month = "<html><body>" + Day(1) + Day(2) + Day(3) + "<p>Made-up month with nothing due.</p></body></html>";
+            var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
+            {
+                ["/sidang2627/my/"] = (200, Html, Home, null),
+                ["/sidang2627/calendar/view.php?view=month"] = (200, Html, month, null),
+            };
+
+            PortalScanOutcome empty, dated, broken;
+            using (var server = new RoutedStubServer(routes))
+                empty = await rt.Portal.ScanAsync(server.Base + "/sidang2627/my/");
+
+            routes["/sidang2627/calendar/view.php?view=month"] = (200, Html,
+                "<html><body>" + Day(4) + Item(51, "Made-up Lab 5") + Day(18) + Item(52, "Made-up Essay 2") + "</body></html>", null);
+            using (var server = new RoutedStubServer(routes))
+                dated = await rt.Portal.ScanAsync(server.Base + "/sidang2627/my/");
+
+            // the calendar page comes back with no day grid at all: a page this reader no longer understands
+            routes["/sidang2627/calendar/view.php?view=month"] = (200, Html, "<html><body><p>Made-up redesigned calendar.</p></body></html>", null);
+            using (var server = new RoutedStubServer(routes))
+                broken = await rt.Portal.ScanAsync(server.Base + "/sidang2627/my/");
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      empty={empty.Problem}/{empty.EventsFound} dated={dated.Problem} {dated.DatesFrom}..{dated.DatesTo} broken={broken.Problem}");
+            // the stub serves no upcoming view, so a read here is Partial; what matters is that it is not "the page changed"
+            return empty is { Problem: PortalReadProblem.None or PortalReadProblem.Partial, EventsFound: 0, DatesFrom: null, DatesTo: null }
+                   && dated.Problem is PortalReadProblem.None or PortalReadProblem.Partial
+                   && dated.DatesFrom == new DateOnly(2026, 12, 4) && dated.DatesTo == new DateOnly(2026, 12, 18)
+                   && broken.Problem == PortalReadProblem.NothingRecognised;
+        });
+
+        await Check("portal: the sign-in window's cookies count only when the portal's page opens with them", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/ok/my/"] = (200, Html, "<html><head><title>Dashboard</title></head><body><p>Made-up dashboard for a signed-in student.</p></body></html>", null),
+                ["/no/my/"] = (302, Html, "", "/login/index.php"),
+                ["/login/index.php"] = (200, Html, "<html><head><title>Log in</title></head><body>Please sign in with your username and password.</body></html>", null),
+            });
+            using var rig = new PortalRig("portal-sign-in-check");
+            rig.Session.Clear();
+            PortalCookie[] cookies = [new PortalCookie("sid", "made-up-window-cookie", "127.0.0.1", "/", Secure: false)];
+
+            var valid = await rig.Portal.CheckSignInAsync(server.BaseIp + "/ok/my/", cookies);
+            var rejected = await rig.Portal.CheckSignInAsync(server.BaseIp + "/no/my/", cookies);
+            var offline = await rig.Portal.CheckSignInAsync("http://127.0.0.1:9/my/", cookies);
+            var rows = rig.Portal.Log!.Recent(20).Where(r => r.Action == "sign-in-check").ToList();
+            Console.WriteLine($"      valid={valid} rejected={rejected} offline={offline} rows={rows.Count} session={rig.Session.IsEmpty}");
+            return valid == PortalSignInCheck.Valid && rejected == PortalSignInCheck.NeedsLogin && offline == PortalSignInCheck.Unreachable
+                   && rows.Count >= 3 && rows.All(r => !r.Path.Contains("made-up-window-cookie", StringComparison.Ordinal))
+                   && rig.Session.IsEmpty   // the check never touches the session the app reads with
+                   && rig.Portal.LoginStatus("127.0.0.1").State == PortalSessionState.SignedOut;
+        });
+
+        await Check("portal: a cancelled read leaves the last read as it was, and clearing the record keeps the reads", async () =>
+        {
+            var db = Path.Combine(AppContext.BaseDirectory, "portal-last-" + Guid.NewGuid().ToString("N")[..6] + ".db");
+            try
+            {
+                var log = new PortalReadLog(db);
+                var now = DateTimeOffset.Now;
+                var done = log.BeginRead("portal.example.invalid", now.AddHours(-2));
+                log.FinishRead(done, now.AddHours(-2), 6, 7, 3, PortalReadCounts.Zero, PortalReadProblem.None);
+                var cancelled = log.BeginRead("portal.example.invalid", now.AddMinutes(-5));
+                log.FinishRead(cancelled, now.AddMinutes(-5), 2, 2, 0, PortalReadCounts.Zero, PortalReadProblem.Cancelled);
+                log.Write(done, new PortalRequestRecord(now.AddHours(-2), "read", "portal.example.invalid", "/my/", null, 200, "ok", 10));
+                var last = log.LastWithPages();
+                var cleared = log.ClearRequests();
+                Console.WriteLine($"      last={last?.Id} (done {done}, cancelled {cancelled}) cleared={cleared} left={log.Recent(10).Count}");
+                return last?.Id == done && cleared == 1 && log.Recent(10).Count == 0 && log.LastWithPages()?.Id == done;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { File.Delete(db); } catch { }
+            }
         });
 
         await Check("portal: an update writes the new row and archives the old one instead of deleting it", async () =>
@@ -5054,7 +5291,7 @@ internal static class Program
             }
         });
 
-        await Check("portal log: rows read back newest first; 180 days are kept by instant, pending cards keep their facts", async () =>
+        await Check("portal log: rows read back newest first; 90 days are kept by instant, pending cards keep their facts", async () =>
         {
             var dir = Path.Combine(AppContext.BaseDirectory, "portallog-" + Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(dir);
@@ -5684,6 +5921,57 @@ internal static class Program
                    && File.Exists(saved)
                    && rows.Count == 2 && rows.Any(r => r.FileName == "planner.txt" && r.Result == "ok") && rows.All(r => r.ReadId is null)
                    && !rig.Portal.IsBusy;
+        });
+
+        await Check("portal: confirming a course-file card from the pending list succeeds, and the material is searchable", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/mod/resource/view.php"] = (302, Html, "", "/pluginfile.php/8/mod_resource/content/1/notes.txt"),
+                ["/pluginfile.php/8/mod_resource/content/1/notes.txt"] = (200, "text/plain; charset=utf-8",
+                    "Made-up lecture notes: the zebracrossing pattern keeps actors apart.", null),
+            });
+            using var rig = new PortalRig("portal-confirm-file");
+            var url = server.BaseIp + "/mod/resource/view.php?id=31";
+            var card = rig.FileCard(url, "ABC101 · Lecture Notes File", "ABC101");
+
+            // the ordinary confirm: the pending list approves the card through the gate, nothing prepared first
+            var approve = Task.Run(() => rig.Gate.Approve(card.Id));
+            var finished = await Task.WhenAny(approve, Task.Delay(TimeSpan.FromSeconds(30))) == approve;
+            var result = finished ? approve.Result : ToolResult.Fail("timed out");
+            IReadOnlyList<KnowledgeHit> hits = finished ? await rig.Runtime.Knowledge.SearchAsync("zebracrossing") : [];
+            Console.WriteLine($"      ok={result.Ok} status={rig.Gate.Get(card.Id)?.Status} hits={hits.Count} first='{hits.FirstOrDefault()?.Source}'");
+            return result.Ok
+                   && rig.Gate.Get(card.Id)!.Status == ProposalStatus.Approved
+                   && hits.Count > 0
+                   && Scalar(rig.DbPath, $"SELECT COUNT(*) FROM kb_documents WHERE source_ref = '{url}';") == 1;
+        });
+
+        await Check("portal: a download waits in .incoming until it is read, and what an interrupted one left goes at the next start", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/mod/resource/view.php"] = (302, Html, "", "/pluginfile.php/9/mod_resource/content/1/week9.txt"),
+                ["/pluginfile.php/9/mod_resource/content/1/week9.txt"] = (200, "text/plain; charset=utf-8", "Made-up week 9 notes.", null),
+            });
+            using var rig = new PortalRig("portal-incoming");
+            var card = rig.FileCard(server.BaseIp + "/mod/resource/view.php?id=9", "ABC101 · Week 9 File", "ABC101");
+            var outcome = await rig.Portal.DownloadAndApproveAsync(card.Id);
+            var incoming = Path.Combine(rig.FilesDir, PortalService.IncomingFolder);
+            var emptyAfter = !Directory.Exists(incoming) || !Directory.EnumerateFileSystemEntries(incoming).Any();
+            var document = rig.Runtime.Knowledge.Documents().SingleOrDefault();
+
+            // a crash mid-download: the file is still in .incoming when the app starts again
+            Directory.CreateDirectory(incoming);
+            File.WriteAllText(Path.Combine(incoming, "half.pdf"), "made-up half file");
+            _ = new PortalService(rig.Session, () => ["127.0.0.1"], rig.Runtime.Tasks, rig.Runtime.Schedule, rig.Gate,
+                rig.Runtime.Knowledge, rig.FilesDir, rig.DbPath);
+            Console.WriteLine($"      ok={outcome.Ok} emptyAfter={emptyAfter} doc='{document?.Path}' leftover={Directory.Exists(incoming)}");
+            return outcome.Ok && emptyAfter
+                   && document is not null && File.Exists(document.Path)
+                   && string.Equals(Path.GetDirectoryName(document.Path), Path.Combine(rig.FilesDir, "ABC101"), StringComparison.OrdinalIgnoreCase)
+                   && !Directory.Exists(incoming)
+                   && File.Exists(Path.Combine(rig.FilesDir, "ABC101", "week9.txt"));
         });
 
         await Check("portal: a download that fails leaves the knowledge base alone, the card pending and no partial file", async () =>

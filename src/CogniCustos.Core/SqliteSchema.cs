@@ -3,6 +3,18 @@ using Microsoft.Data.Sqlite;
 namespace CogniCustos.Core;
 
 /// <summary>
+/// The database was written by a newer build than this one: it is left untouched, and the app says so in
+/// one sentence instead of failing at start-up (01 section 6).
+/// </summary>
+public sealed class DatabaseTooNewException(int found, int supported)
+    : InvalidOperationException($"database schema v{found} is newer than this build (v{supported})")
+{
+    public int Found { get; } = found;
+
+    public int Supported { get; } = supported;
+}
+
+/// <summary>
 /// The one place that owns the database shape. Every store calls
 /// <see cref="EnsureUpgraded"/> before using the file, and a step only ever runs
 /// once: <c>PRAGMA user_version</c> remembers how far the file has got.
@@ -19,9 +31,7 @@ public static class SqliteSchema
     public static void EnsureUpgraded(SqliteConnection conn)
     {
         var version = UserVersion(conn);
-        if (version > Version)
-            throw new InvalidOperationException(
-                $"database schema v{version} is newer than this build (v{Version})");
+        if (version > Version) throw new DatabaseTooNewException(version, Version);
 
         if (version == Version) return;
 

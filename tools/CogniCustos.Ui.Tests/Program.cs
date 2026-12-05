@@ -4662,6 +4662,45 @@ internal static partial class Program
             vm.StudyPlan.Legend[0].PickColorCommand.Execute(null);
             Check(vm.StudyPlan.Colors.IsOpen && !vm.StudyPlan.Looks.IsOpen, "both panels are open at once");
         });
+        Test("data_folder_copy_runs_with_progress_and_says_restart_only_after_it_worked", (_, _) =>
+        {
+            var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var source = new RecordingSource { DataRootGate = gate };
+            var shell = new ShellViewModel(source);
+            Pump();
+            var storage = shell.Settings.Storage;
+            storage.DataRootText = "D:\\made-up-data";
+            storage.ApplyDataRootCommand.Execute(null);
+            Pump();
+            Check(storage.IsCopying && !storage.ApplyDataRootCommand.CanExecute(null), "the copy does not show it runs, or the button can be pressed again");
+            Check(storage.Status == string.Format(Localizer.Get("Settings.Storage.Copying"), 45), $"the copy's progress is not shown: {storage.Status}");
+            storage.ApplyDataRootCommand.Execute(null);
+            Pump();
+            Check(source.DataRootsAsked.Count == 1, "a second press started a second copy");
+
+            // a failure: its sentence, and the button works again (nothing was saved)
+            gate.SetResult("made-up failure sentence");
+            PumpUntil(() => !storage.IsCopying, "the copy to end");
+            Check(storage.Status == "made-up failure sentence" && storage.ApplyDataRootCommand.CanExecute(null), "the failure is not said, or the button stays off");
+
+            // success: the restart sentence
+            source.DataRootGate = null;
+            storage.ApplyDataRootCommand.Execute(null);
+            PumpUntil(() => !storage.IsCopying, "the second copy to end");
+            Check(storage.Status == Localizer.Get("Settings.Storage.Restart"), $"success does not ask for a restart: {storage.Status}");
+        });
+
+        Test("startup_notice_is_said_once_in_a_dialog", (_, _) =>
+        {
+            var quiet = new ShellViewModel(new RecordingSource());
+            Pump();
+            Check(!quiet.Dialog.IsOpen, "a dialog opened with nothing to say");
+            var shell = new ShellViewModel(new RecordingSource { StartupNotice = "made-up start-up sentence" });
+            Pump();
+            Check(shell.Dialog.IsOpen && shell.Dialog.Kind == DialogKind.Info && shell.Dialog.Body == "made-up start-up sentence"
+                  && shell.Dialog.Title == Localizer.Get("Startup.NoticeTitle"), "the start-up notice is not shown");
+        });
+
         Test("confirm_that_finishes_later_removes_the_card_it_confirmed", (_, _) =>
         {
             using var hold = new ManualResetEventSlim(false);
@@ -4675,6 +4714,12 @@ internal static partial class Program
 
             shell.ConfirmIncomingCommand.Execute(first);
             Pump();
+            // the card being written says so and its buttons are off at once; the other card is untouched
+            var writing = shell.Inbox.FirstOrDefault(e => e.Rows.Contains(first));
+            Check(writing is { IsConfirming: true, PrimaryEnabled: false, CanDecide: false },
+                "the confirmed card's buttons did not go grey while it was written");
+            Check(shell.Inbox.FirstOrDefault(e => e.Rows.Contains(second)) is { IsConfirming: false, CanDecide: true },
+                "the other card was greyed out too");
             // while the first is still being written, the student ignores the second
             shell.IgnoreIncomingCommand.Execute(second);
             Pump();
@@ -4887,6 +4932,21 @@ internal static partial class Program
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
 internal sealed partial class RecordingSource : IShellDataSource
 {
+    // ---- the data folder: a copy the test holds open, and a start-up notice ----
+
+    public TaskCompletionSource<string?>? DataRootGate { get; set; }
+
+    public List<string> DataRootsAsked { get; } = [];
+
+    public string? StartupNotice { get; set; }
+
+    public async Task<string?> ChangeDataRootAsync(string path, IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        DataRootsAsked.Add(path);
+        progress?.Report(0.45);
+        return DataRootGate is { } gate ? await gate.Task : null;
+    }
+
     // ---- a study plan draft handed in by the test, to check how the page treats it ----
 
     public StudyPlanSnapshot? PlanDraft { get; set; }

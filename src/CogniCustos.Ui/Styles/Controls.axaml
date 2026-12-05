@@ -1079,6 +1079,13 @@
   <Style Selector="Border.kindChip.warn TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
   </Style>
+  <!-- moved earlier, into the coming week -->
+  <Style Selector="Border.kindChip.urgent">
+    <Setter Property="Background" Value="{DynamicResource BadgeRed}" />
+  </Style>
+  <Style Selector="Border.kindChip.urgent TextBlock">
+    <Setter Property="Foreground" Value="White" />
+  </Style>
 
   <!-- the course code after a portal card's title: outlined, quieter than the tags -->
   <Style Selector="Border.courseChip">

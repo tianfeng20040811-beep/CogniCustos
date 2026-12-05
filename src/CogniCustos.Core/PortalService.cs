@@ -33,6 +33,11 @@ public sealed record PortalScanOutcome(
     /// <summary>When the read started.</summary>
     public DateTimeOffset At { get; init; }
 
+    /// <summary>The earliest and latest date among the events this read recognised; null when it recognised none.</summary>
+    public DateOnly? DatesFrom { get; init; }
+
+    public DateOnly? DatesTo { get; init; }
+
     public int Cards => Plan.Cards.Count + FileCards + GoneCards;
 
     /// <summary>
@@ -164,7 +169,29 @@ public sealed class PortalService
         // record's own rows, not the student's content)
         try { Log?.Prune(_clock()); }
         catch { /* keeping old rows a little longer is harmless; starting must not fail on it */ }
+
+        // a download the app did not live to finish (a crash, a power cut) leaves its file here; it was
+        // never added, so it goes at start-up
+        if (_filesDir is not null)
+        {
+            try
+            {
+                var incoming = Path.Combine(_filesDir, IncomingFolder);
+                if (Directory.Exists(incoming)) Directory.Delete(incoming, recursive: true);
+            }
+            catch
+            {
+                // a file still open elsewhere stays until the next start; starting must not fail on it
+            }
+        }
     }
+
+    /// <summary>
+    /// portal-files/.incoming: a downloaded course file waits here until it is read; only then does it move
+    /// into its course folder. A failed, cancelled or interrupted download leaves nothing beside the
+    /// student's files.
+    /// </summary>
+    public const string IncomingFolder = ".incoming";
 
     /// <summary>The in-memory cookie jar the scan reads with (never written to disk).</summary>
     public PortalSession Session => _session;
@@ -214,6 +241,52 @@ public sealed class PortalService
         _session.Replace(cookies ?? [], at);
         lock (_loginSync) _expiredAt = null;
         WriteSessionRow("sign-in", string.Join(", ", _session.Hosts), _session.IsEmpty ? "failed" : "ok", at);
+    }
+
+    /// <summary>
+    /// The sign-in window's cookies tried on the portal's own page once, before they count: one logged request
+    /// ("sign-in-check") to the seed, through a session of their own (the current one is not touched).
+    /// <see cref="PortalSignInCheck.Valid"/> only when the page reads as a page and not as a sign-in form.
+    /// </summary>
+    public async Task<PortalSignInCheck> CheckSignInAsync(string seedUrl, IEnumerable<PortalCookie> cookies,
+        CancellationToken ct = default)
+    {
+        if (!Uri.TryCreate(seedUrl?.Trim(), UriKind.Absolute, out var seed) ||
+            (seed.Scheme != Uri.UriSchemeHttp && seed.Scheme != Uri.UriSchemeHttps))
+            return PortalSignInCheck.Failed;
+
+        var probe = new PortalSession();
+        probe.Replace(cookies ?? [], _clock());
+        var host = seed.Host.ToLowerInvariant();
+        // the student typed this address and signed in on it: that is the approval for this one request
+        var reader = new PortalReader(new PortalFetcher(_handler), () => [host], probe, Throttle,
+            record => Log?.Write(null, record), "sign-in-check")
+        {
+            Clock = _clock,
+            RequestLimit = 6,
+        };
+
+        PortalResponse response;
+        try
+        {
+            response = await reader.ReadAsync(seed.ToString(), PortalFetcher.DefaultMaxBytes, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return PortalSignInCheck.Failed;
+        }
+
+        if (response.Ok) return PortalSignInCheck.Valid;
+        return response.Problem switch
+        {
+            PortalFetchProblem.NeedsLogin => PortalSignInCheck.NeedsLogin,
+            PortalFetchProblem.Unreachable or PortalFetchProblem.Timeout => PortalSignInCheck.Unreachable,
+            _ => response.Verdict == WebVerdict.NeedsLogin ? PortalSignInCheck.NeedsLogin : PortalSignInCheck.Failed,
+        };
     }
 
     /// <summary>Empties the session, clears Expired, writes one "sign-out" row; the next read says not signed in.</summary>
@@ -335,10 +408,18 @@ public sealed class PortalService
             var counts = CountsOf(staged, plan);
             if (readId > 0) Log?.SaveCards(staged.Select(s => PortalDisplay.Facts(s, readId, at)));
 
+            // "the page may have changed" only when no calendar page showed its day grid: a month with no
+            // deadlines in it is an ordinary read with nothing new (01 section 5)
+            var gridSeen = crawl.Pages.Any(p => PortalCrawler.KindOf(p.Url) == PortalPageKind.Calendar && Moodle.HasDayGrid(p.Html));
             var readProblem = neededLogin ? PortalReadProblem.Expired
-                : events.Count == 0 ? PortalReadProblem.NothingRecognised
+                : events.Count == 0 && !gridSeen ? PortalReadProblem.NothingRecognised
                 : crawl.PageNotes.Count > 0 ? PortalReadProblem.Partial
                 : PortalReadProblem.None;
+
+            var dates = events
+                .Select(e => DateOnly.TryParseExact(e.Due ?? e.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var d) ? d : (DateOnly?)null)
+                .Where(d => d is not null).Select(d => d!.Value).ToList();
 
             LastScanAt = _clock();
             var outcome = Finished(new PortalScanOutcome(seed.ToString(), crawl.Pages.Count, events.Count,
@@ -346,6 +427,7 @@ public sealed class PortalService
             {
                 ReadId = readId, Problem = readProblem, Counts = counts, Requests = reader.RequestsSent,
                 PageNotes = crawl.PageNotes, At = at,
+                DatesFrom = dates.Count == 0 ? null : dates.Min(), DatesTo = dates.Count == 0 ? null : dates.Max(),
             });
             LastSummary = outcome.Summary;
             return outcome;
@@ -519,11 +601,15 @@ public sealed class PortalService
             if (!material.Ok)
             {
                 TryDelete(path);
-                return FileFailed(ProblemOf(material.Problem), material.Problem + " " + material.Detail);
+                return FileFailed(ProblemOf(material.Problem), material.Problem + " " + material.Detail)
+                    with { Extension = ExtensionOf(path) };
             }
 
             // the last point a cancel stops it: once the approval starts, it finishes
             ct.ThrowIfCancellationRequested();
+
+            // read: out of .incoming and into its course folder, under a name nothing else has
+            path = MoveIntoCourse(path, file.Course);
 
             progress?.Report(new PortalFileProgress("import", size, size, material.Pages.Count, material.Pages.Count));
             prepared = new PreparedFile(path, file.Title, file.Url, material);
@@ -602,7 +688,7 @@ public sealed class PortalService
 
         var name = PortalLinks.FileNameFor(response, "portal-file");
         if (Path.GetExtension(name).Length == 0) name += ExtensionFor(response.ContentType);
-        var path = await SaveNewAsync(CourseFolder(file.Course), name, response.Bytes).ConfigureAwait(false);
+        var path = await SaveNewAsync(Path.Combine(_filesDir!, IncomingFolder), name, response.Bytes).ConfigureAwait(false);
         return new FetchedFile(path, response.Bytes.Length, PortalFileProblem.None, string.Empty);
 
         FetchedFile Failed(PortalResponse failed)
@@ -664,6 +750,47 @@ public sealed class PortalService
         return name;
     }
 
+    /// <summary>
+    /// A read file from .incoming into portal-files/&lt;course&gt;/ as "name", else "name (2)"… An existing file is
+    /// never replaced. Returns the new path.
+    /// </summary>
+    private string MoveIntoCourse(string incomingPath, string course)
+    {
+        var directory = CourseFolder(course);
+        Directory.CreateDirectory(directory);
+        var root = Path.GetFullPath(directory);
+        var name = Path.GetFileName(incomingPath);
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var extension = Path.GetExtension(name);
+
+        for (var i = 1; i < 1000; i++)
+        {
+            var candidate = Path.GetFullPath(Path.Combine(root, i == 1 ? name : $"{stem} ({i}){extension}"));
+            if (!string.Equals(Path.GetDirectoryName(candidate), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("the file name leaves its folder");
+            if (File.Exists(candidate)) continue;
+
+            try
+            {
+                File.Move(incomingPath, candidate, overwrite: false);
+                return candidate;
+            }
+            catch (IOException) when (File.Exists(candidate))
+            {
+                // taken a moment ago
+            }
+        }
+
+        throw new IOException("no free file name");
+    }
+
+    /// <summary>".pptx" for the sentence about a file with no text; null when the name has none.</summary>
+    private static string? ExtensionOf(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return extension.Length is > 1 and <= 10 ? extension.ToLowerInvariant() : null;
+    }
+
     /// <summary>Writes a new file: "name", else "name (2)", "name (3)"… An existing file is never replaced.</summary>
     private static async Task<string> SaveNewAsync(string directory, string name, byte[] bytes)
     {
@@ -709,7 +836,8 @@ public sealed class PortalService
     private static PortalFileProblem ProblemOf(MaterialProblem problem) => problem switch
     {
         MaterialProblem.NoText => PortalFileProblem.NoText,
-        MaterialProblem.TooLarge => PortalFileProblem.TooLarge,
+        // a text file over the reader's own limit: downloaded fine, so not "over 128 MB", only unreadable
+        MaterialProblem.TooLarge => PortalFileProblem.Unreadable,
         MaterialProblem.Unsupported or MaterialProblem.Unreadable => PortalFileProblem.Unreadable,
         _ => PortalFileProblem.Failed,
     };
@@ -889,9 +1017,20 @@ public sealed class PortalService
                 $"The file could not be read ({material.Problem}): {material.Detail}"));
         }
 
-        var direct = new PreparedFile(fetched.Path, file.Title, file.Url, material);
+        string moved;
+        try
+        {
+            moved = MoveIntoCourse(fetched.Path, file.Course);
+        }
+        catch (Exception ex)
+        {
+            TryDelete(fetched.Path);
+            return ToolResult.Fail(PromptLanguage.L("保存课件时出错：" + ex.Message, "The material could not be saved: " + ex.Message));
+        }
+
+        var direct = new PreparedFile(moved, file.Title, file.Url, material);
         var result = Import(direct);
-        if (!result.Ok) TryDelete(fetched.Path);
+        if (!result.Ok) TryDelete(moved);
         return result;
     }
 

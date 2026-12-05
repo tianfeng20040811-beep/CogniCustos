@@ -140,7 +140,13 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     {
         RefreshCommand = new RelayCommand(Refresh);
         PortalRefreshCommand = new RelayCommand(RefreshPortal);
+        PortalClearCommand = new RelayCommand(() => PortalClearRequested?.Invoke(), () => HasPortalRecords);
     }
+
+    /// <summary>清空记录: the shell asks once more, then clears and refreshes.</summary>
+    public RelayCommand PortalClearCommand { get; }
+
+    public event Action? PortalClearRequested;
 
     public ObservableCollection<OutboundLogItem> Records { get; } = [];
 
@@ -231,6 +237,7 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
         foreach (var row in _portalRows) PortalRecords.Add(new PortalAccessItem(row));
         OnPropertyChanged(nameof(PortalIsEmpty));
         OnPropertyChanged(nameof(HasPortalRecords));
+        PortalClearCommand.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(PortalMessage));
         OnPropertyChanged(nameof(HasPortalMessage));
     }

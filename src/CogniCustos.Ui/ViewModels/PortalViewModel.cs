@@ -60,6 +60,26 @@ public static class PortalText
     public static string Problem(PortalProblem problem) =>
         problem == PortalProblem.None ? string.Empty : Localizer.Get("Portal.Error." + problem);
 
+    /// <summary>
+    /// How "下载并收录" ended, when it did not succeed: one sentence and at most one button (01 section 4).
+    /// The card stays waiting and nothing is in the knowledge base in every one of these.
+    /// </summary>
+    public static (string Sentence, PortalDownloadAction Action) DownloadProblem(PortalDownloadResult result) => result.Problem switch
+    {
+        PortalProblem.Expired or PortalProblem.NotSignedIn => (Localizer.Get("Portal.Download.Expired"), PortalDownloadAction.SignIn),
+        PortalProblem.Offline => (Localizer.Get("Portal.Download.Offline"), PortalDownloadAction.Retry),
+        PortalProblem.TooLarge => (Localizer.Get("Portal.Download.TooLarge"), PortalDownloadAction.None),
+        PortalProblem.NoText => (result.Extension is { Length: > 0 } extension
+            ? string.Format(Localizer.Get("Portal.Download.NoText"), extension)
+            : Localizer.Get("Portal.Download.NoTextPlain"), PortalDownloadAction.None),
+        PortalProblem.NotAFile => (Localizer.Get("Portal.Download.NotAFile"), PortalDownloadAction.None),
+        PortalProblem.Cancelled => (Localizer.Get("Portal.Download.Cancelled"), PortalDownloadAction.None),
+        // another read or download runs, or the address is not allowed yet: the portal's own sentence says so
+        PortalProblem.Busy => (Localizer.Get("Portal.Error.Busy"), PortalDownloadAction.Retry),
+        PortalProblem.NotAllowed => (Localizer.Get("Portal.Error.NotAllowed"), PortalDownloadAction.SignIn),
+        _ => (Localizer.Get("Portal.Download.Failed"), PortalDownloadAction.Retry),
+    };
+
     /// <summary>What a sign-in ended with; a throw (null) is "that did not work".</summary>
     public static string SignInKey(PortalSignInOutcome? outcome) => outcome switch
     {
@@ -71,6 +91,9 @@ public static class PortalText
         PortalSignInOutcome.Unsupported => "Portal.SignIn.Unsupported",
         PortalSignInOutcome.NoSeed => "Portal.Error.NoSeed",
         PortalSignInOutcome.Busy => "Portal.Error.Busy",
+        PortalSignInOutcome.Rejected => "Portal.SignIn.Rejected",
+        PortalSignInOutcome.Offline => "Portal.SignIn.Offline",
+        PortalSignInOutcome.NotConfirmed => "Portal.SignIn.NotConfirmed",
         _ => "Portal.Error.Failed",
     };
 
@@ -236,7 +259,7 @@ public sealed class PortalViewModel : ObservableObject
     {
         PortalLoginState.SignedIn => _status.SignedInAt is { } at
             ? string.Format(Localizer.Get("Portal.State.SignedIn"), PortalText.When(at))
-            : string.Format(Localizer.Get("Portal.State.SignedIn"), string.Empty).TrimEnd(' ', '·'),
+            : string.Format(Localizer.Get("Portal.State.SignedIn"), string.Empty).Trim(' ', '·'),
         PortalLoginState.Expired => Localizer.Get("Portal.State.Expired"),
         _ => Localizer.Get("Portal.State.SignedOut"),
     };
@@ -310,6 +333,18 @@ public sealed class PortalViewModel : ObservableObject
     public string NoChangeText => string.Format(Localizer.Get("Portal.NoChange"), _result?.EventsFound ?? 0);
 
     public bool ShowPartial => !_reading && _result is { Problem: PortalProblem.Partial };
+
+    /// <summary>"另有 2 项还在待确认。": cards an earlier read staged that still wait, reported apart from the new ones.</summary>
+    public bool ShowStillWaiting => !_reading && _result is { AlreadyPending: > 0 } r && PortalText.HasCounts(r);
+
+    public string StillWaitingText => string.Format(Localizer.Get("Portal.StillWaiting"), _result?.AlreadyPending ?? 0);
+
+    /// <summary>"读到的日期：12/05 至 12/15": the span of the dates this read recognised.</summary>
+    public bool ShowRange => !_reading && _result is { DatesFrom: not null, DatesTo: not null } r && PortalText.HasCounts(r);
+
+    public string RangeText => _result is { DatesFrom: { } from, DatesTo: { } to }
+        ? string.Format(Localizer.Get("Portal.Range"), from.ToString("MM/dd", CultureInfo.InvariantCulture), to.ToString("MM/dd", CultureInfo.InvariantCulture))
+        : string.Empty;
 
     /// <summary>"有 2 页没读到，结果可能不全。" next to the numbers.</summary>
     public string PartialText => string.Format(Localizer.Get("Portal.Partial"), Math.Max(1, _result?.PagesMissed ?? 0));
