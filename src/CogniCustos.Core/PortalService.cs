@@ -105,8 +105,8 @@ public sealed record PortalScanOutcome(
 /// </summary>
 public sealed class PortalService
 {
-    /// <summary>32 MiB: a planner PDF fits; a mislabelled recording does not.</summary>
-    public const long DefaultDownloadMaxBytes = 32L * 1024 * 1024;
+    /// <summary>128 MiB (TW, ad7a9ef): large slide decks fit; anything larger is refused with a sentence.</summary>
+    public const long DefaultDownloadMaxBytes = 128L * 1024 * 1024;
 
     /// <summary>Requests one download may send: the wrapper page, the file, and their redirects.</summary>
     private const int DownloadRequestLimit = 12;

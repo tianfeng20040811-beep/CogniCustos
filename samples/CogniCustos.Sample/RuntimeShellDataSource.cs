@@ -399,6 +399,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (IsStudyPlan(item))
             return StudyPlanDraft() is { } plan ? ConfirmStudyPlan(plan.ChosenBlocks.Select(b => b.Key).ToList()) : CogniCustos.Ui.Localization.Localizer.Get("Plan.Gone");
 
+        // after a restart the kept sign-in must be back before a material card downloads (TW, ad7a9ef)
+        RestorePortalSession();
         var portal = IsPortalItem(item);
         var result = _rt.Gate.Approve(item.Ref);
         if (result.Ok) return null;
@@ -408,6 +410,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         Note("confirm", result.Content);
         return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
     }
+
 
     public string? IncomingIgnored(CardItem item)
     {
