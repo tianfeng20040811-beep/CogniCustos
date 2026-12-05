@@ -15,7 +15,7 @@ internal sealed record LedgerCard(string ProposalId, long? EventId, PortalStaged
 /// The portal's own tables (portal_events, portal_cards): each method one short transaction, never open across a call to the
 /// approval gate (two connections writing at once is what made SQLite say "database is locked").
 /// </summary>
-internal sealed class PortalLedger
+internal sealed partial class PortalLedger
 {
     private readonly string _connectionString;
     private readonly object _sync = new();

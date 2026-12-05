@@ -386,7 +386,12 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         });
 
         // plan B5 / proposal T9: what is due is asked every half minute and shown until dismissed
-        _reminderTimer.Tick += (_, _) => CheckReminders(_clock());
+        _reminderTimer.Tick += (_, _) =>
+        {
+            CheckReminders(_clock());
+            TickPortal(_clock());   // design 03, 3.8: the data source decides whether the check is due
+        };
+        WirePortalBin();
         _reminderTimer.Start();
         CheckReminders(_clock());
 
@@ -1190,6 +1195,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     public void RefreshText()
     {
         Settings.RefreshTitles();
+        PortalBin.RefreshText();
         Settings.Model.SetLocalStatus(_source.LocalModelStatus());
         Settings.Model.SetGpuState(_source.GpuEnabled(), string.Empty);
 
@@ -1550,6 +1556,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     public void ReloadBoards()
     {
         foreach (var card in Cards) card.Refresh();
+        RefreshPortalBin();
 
         // the calendar, the strip, the Today list and the cards read the data again (design 12, R7, F9)
         RefreshTimeViews();
@@ -2105,6 +2112,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             new(Localizer.Get("Revise.Back"), new RelayCommand(BackToDecision)),
         ],
         DialogKind.IgnoreConfirm => IgnoreButtons(),
+        DialogKind.PortalBinAsk or DialogKind.PortalBinDelete or DialogKind.PortalClear => PortalBinButtons(kind),
         DialogKind.PortalLogClear =>
         [
             new(Localizer.Get("Privacy.Portal.Clear.Yes"), new RelayCommand(ClearPortalLog), true, Danger: true),

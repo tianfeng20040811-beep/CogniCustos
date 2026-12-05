@@ -22,6 +22,15 @@ public enum DialogKind
 
     /// <summary>清空记录 in the privacy settings: the second step, because the rows cannot be brought back.</summary>
     PortalLogClear,
+
+    /// <summary>Design 03, 5.5: the 30-day question about the recycle bin, also 全部清理.</summary>
+    PortalBinAsk,
+
+    /// <summary>立即删除 one recycle-bin entry.</summary>
+    PortalBinDelete,
+
+    /// <summary>清除读到的门户内容.</summary>
+    PortalClear,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>

@@ -5051,6 +5051,7 @@ internal static partial class Program
         // ---- a picture in the chat (design 07): Program.Image.cs ----
         ImageTests();
         PolishTests();
+        PortalBinTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;

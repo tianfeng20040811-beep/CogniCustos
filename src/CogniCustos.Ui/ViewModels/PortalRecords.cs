@@ -16,6 +16,9 @@ public enum PortalProblem
 {
     None, NotAvailable, NoSeed, NotSignedIn, Expired, Offline, NotAllowed,
     PageNotRecognised, Partial, Busy, Cancelled, TooLarge, NotAFile, NoText, WindowOpen, Failed,
+
+    /// <summary>Design 03, CS-3: a card cannot go back: its task is gone, or its deadline passed more than 7 days ago.</summary>
+    TaskGone, TooLate,
 }
 
 /// <summary>The one button an error offers.</summary>

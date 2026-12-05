@@ -238,8 +238,14 @@ public interface IRawStore
     /// <summary>Application-only path to the bytes; no tool is allowed to expose this.</summary>
     string? ReadText(string id);
 
-    /// <summary>Application-only status change (kept / accepted / expired).</summary>
+    /// <summary>Application-only status change (kept / accepted / expired / binned).</summary>
     bool SetStatus(string id, string status);
+
+    /// <summary>
+    /// Deletes a row and its text file. The store only adds; a deletion happens only in a clean-up the student agreed to
+    /// (design 03, RB-5). Stores that cannot delete say false.
+    /// </summary>
+    bool Delete(string id) => false;
 
     /// <summary>
     /// Optional model summary for R1. Null (or a failing summarizer) means the store falls

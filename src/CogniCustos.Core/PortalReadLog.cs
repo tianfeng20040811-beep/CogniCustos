@@ -418,8 +418,8 @@ public sealed class PortalReadLog
         cmd.CommandText = """
             SELECT c.proposal_id, c.updated_at FROM portal_cards c
             LEFT JOIN proposals p ON p.id = c.proposal_id
-            WHERE p.id IS NULL OR p.status <> 'Pending';
-            """;
+            WHERE (p.id IS NULL OR p.status <> 'Pending') AND COALESCE(c.state, '') <> 'declined';
+            """;   // design 03, RT-6: a card set aside or in the bin keeps its facts however long it waits there
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {

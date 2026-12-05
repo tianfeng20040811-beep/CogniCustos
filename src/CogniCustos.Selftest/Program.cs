@@ -5871,6 +5871,7 @@ internal static partial class Program
         await PortalFixChecksAsync();
         await ImageChecksAsync();
         await MeasureChecksAsync();
+        await PortalBinChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {
@@ -7663,6 +7664,8 @@ internal static partial class Program
         text.Length > 40 ? text[..40].Replace("\n", " ") + "…" : text.Replace("\n", " ");
 
     private static async Task Check(string name, Func<Task<bool>> body)    {
+        // CC_SELFTEST_ONLY=<prefix> runs only the checks whose name starts with it (a quick rerun while working)
+        if (Environment.GetEnvironmentVariable("CC_SELFTEST_ONLY") is { Length: > 0 } only && !name.StartsWith(only, StringComparison.Ordinal)) return;
         try
         {
             var ok = await body();

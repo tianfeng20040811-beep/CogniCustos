@@ -927,6 +927,54 @@
                              Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
                 </Grid>
               </Grid>
+
+              <!-- design 03, 5.4: what is kept on this computer, the recycle bin, and clearing everything read from the portal -->
+              <StackPanel Name="PortalStored" Spacing="6" Margin="0,8,0,0">
+                <TextBlock Text="{DynamicResource Portal.Stored.Title}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                <TextBlock Text="{DynamicResource Portal.Stored.SignIn}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Name="PortalStoredPages" Text="{Binding PortalBin.StoredPages}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Name="PortalStoredCards" Text="{Binding PortalBin.StoredCards}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource Portal.Stored.Log}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource Portal.Stored.Cloud}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                  <Button Name="PortalBinLink" Classes="textLink" Content="{Binding PortalBin.BinLink}" Command="{Binding PortalBin.ToggleBinCommand}" />
+                  <Button Name="PortalClear" Classes="textLink muted" Content="{DynamicResource Portal.Clear.Link}" Command="{Binding PortalBin.ClearCommand}" />
+                </StackPanel>
+
+                <StackPanel Name="PortalBin" Spacing="6" IsVisible="{Binding PortalBin.BinOpen}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{DynamicResource Portal.Bin.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Name="PortalBinPurgeAll" Classes="textLink" Foreground="{DynamicResource BadgeRed}"
+                            Content="{DynamicResource Portal.Bin.PurgeAll}" Command="{Binding PortalBin.PurgeAllCommand}"
+                            IsVisible="{Binding PortalBin.HasBin}" IsEnabled="{Binding PortalBin.CanAct}" />
+                  </Grid>
+                  <TextBlock Name="PortalBinEmpty" Text="{DynamicResource Portal.Bin.Empty}" FontSize="13" Foreground="{DynamicResource Text2}"
+                             IsVisible="{Binding PortalBin.BinEmpty}" />
+                  <ItemsControl Name="PortalBinList" ItemsSource="{Binding PortalBin.Bin}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:BinItem">
+                        <Border Background="{DynamicResource CardAlt}" CornerRadius="10" Padding="12,8" Margin="0,0,0,6">
+                          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                            <Border Grid.Column="0" Classes="tagChip" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding KindText}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                              <TextBlock Text="{Binding Title}" FontSize="13" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis"
+                                         ToolTip.Tip="{Binding Title}" />
+                              <TextBlock Text="{Binding Since}" FontSize="12.5" Foreground="{DynamicResource Text2}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Name="BinRestore" Classes="mini" MinHeight="36" Content="{DynamicResource Portal.Bin.Restore}"
+                                    IsVisible="{Binding IsCard}" IsEnabled="{Binding CanRestore}" Command="{Binding RestoreCommand}" />
+                            <Button Grid.Column="3" Name="BinDelete" Classes="mini danger" MinHeight="36" Content="{DynamicResource Portal.Bin.Delete}"
+                                    Command="{Binding DeleteCommand}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 

@@ -1079,9 +1079,10 @@
         <TextBlock Grid.Row="3" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
                    TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,6,0,0" />
         <Grid Grid.Row="4" Margin="0,14,0,0">
-          <TextBlock Text="{DynamicResource Inbox.Empty}" IsVisible="{Binding Cards[1].IsEmpty}"
-                     Classes="caption" VerticalAlignment="Top" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+            <TextBlock Text="{DynamicResource Inbox.Empty}" IsVisible="{Binding Cards[1].IsEmpty}"
+                       Classes="caption" VerticalAlignment="Top" Margin="0,0,0,12" />
             <ItemsControl Name="InboxList" ItemsSource="{Binding Inbox}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:InboxEntry">
@@ -1213,6 +1214,40 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+
+            <!-- design 03, 5.2: what was not taken, folded under the list; it goes to the recycle bin after 7 days -->
+            <StackPanel Name="InboxSetAside" Spacing="6" Margin="0,4,0,12" IsVisible="{Binding PortalBin.HasSetAside}">
+              <Button Name="InboxSetAsideToggle" Classes="plainRow" Padding="0,6" HorizontalAlignment="Left"
+                      Command="{Binding PortalBin.ToggleSetAsideCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="glyph" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Text2}"
+                             Text="{StaticResource GlyphChevronRight}" IsVisible="{Binding !PortalBin.SetAsideOpen}" />
+                  <TextBlock Classes="glyph" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Text2}"
+                             Text="{StaticResource GlyphChevronDown}" IsVisible="{Binding PortalBin.SetAsideOpen}" />
+                  <TextBlock Text="{Binding PortalBin.SetAsideHeader}" FontSize="13" Foreground="{DynamicResource Text2}"
+                             VerticalAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+              </Button>
+              <ItemsControl Name="InboxSetAsideList" ItemsSource="{Binding PortalBin.SetAside}" IsVisible="{Binding PortalBin.SetAsideOpen}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:SetAsideItem">
+                    <Border Classes="surface" Padding="16,10" Margin="0,0,0,8">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Line}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding WhyNot}" IsVisible="{Binding HasWhyNot}" FontSize="13" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource CloudBadgeInk}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Name="SetAsidePutBack" Classes="mini" MinHeight="36" VerticalAlignment="Center"
+                                Content="{DynamicResource Inbox.SetAside.PutBack}" IsEnabled="{Binding CanPutBack}"
+                                Command="{Binding PutBackCommand}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+            </StackPanel>
           </ScrollViewer>
         </Grid>
       </Grid>

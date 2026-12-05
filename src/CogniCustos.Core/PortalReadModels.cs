@@ -172,6 +172,22 @@ public sealed record PortalExtraction(IReadOnlyList<PortalEvent> Events, IReadOn
 /// <summary>Why a decision on a portal card did not go through.</summary>
 public enum PortalDecisionProblem { None, NotFound, NotWaiting, Blocked, TaskGone, TooLate, Failed }
 
+/// <summary>A portal card the student did not take (design 03, 5.2).</summary>
+public sealed record PortalSetAsideItem(string ProposalId, PortalStagedKind Kind, string Course, string Title, string? Due, string? DueTime,
+    DateTimeOffset DecidedAt, string Reason, bool CanPutBack, PortalDecisionProblem WhyNot);
+
+/// <summary>One recycle-bin entry: a card ("c:{proposal}") or the pages of one read ("p:{read}") (RB-1).</summary>
+public sealed record PortalBinItem(string Id, bool IsPages, string Course, string Title, long ReadId, DateTimeOffset? ReadAt, int Pages,
+    DateTimeOffset BinnedAt, bool CanRestore);
+
+/// <summary>What one check moved, and whether the 30-day question is due (3.8).</summary>
+public sealed record PortalSweepResult(int SetAside, int Binned, bool AskDue, int BinItems, DateTimeOffset? BinOldest, IReadOnlyList<string> BinIds);
+
+public sealed record PortalPurgeOutcome(bool Ok, int Items);
+
+/// <summary>The numbers in "what is kept on this computer" (5.4).</summary>
+public sealed record PortalStoredCounts(int Waiting, int SetAside, int BinItems, int Pages);
+
 /// <summary>How a decision on a portal card ended; <see cref="Detail"/> is for the command line only.</summary>
 public sealed record PortalDecisionOutcome(bool Ok, PortalDecisionProblem Problem, string Detail);
 

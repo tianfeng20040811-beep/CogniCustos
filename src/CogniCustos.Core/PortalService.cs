@@ -108,7 +108,7 @@ public sealed record PortalScanOutcome(
 /// What the reader did is kept apart from what it found (<see cref="PortalReadLog"/>): one row per read,
 /// one row per request (never page content), and the facts each card is drawn from.
 /// </summary>
-public sealed class PortalService
+public sealed partial class PortalService
 {
     /// <summary>128 MiB (TW, ad7a9ef): large slide decks fit; anything larger is refused with a sentence.</summary>
     public const long DefaultDownloadMaxBytes = 128L * 1024 * 1024;
@@ -548,7 +548,7 @@ public sealed class PortalService
             catch (Exception) { /* folder names are a convenience; the read goes on */ }
             var events = read.Events.ToList();
             var documents = ExtractDocuments(crawl);
-            KeepRaw(crawl);
+            KeepRaw(crawl, readId, at);
 
             // design 03: each event by its identity, the student's decisions remembered, "gone" only when it is gone
             var flow = await RunFlowAsync(seed, readId, at, read, crawl.MetLogin || neededLogin, documents).ConfigureAwait(false);
@@ -611,14 +611,18 @@ public sealed class PortalService
         _allowedDomains().Any(d => WebReader.DomainAllows(d, host)) ? [host] : [];
 
     /// <summary>Raw zone first (docs/PARTITION-MODEL.md §1.3): a page with no readable text has nothing to keep.</summary>
-    private void KeepRaw(PortalScan crawl)
+    private void KeepRaw(PortalScan crawl, long readId, DateTimeOffset at)
     {
         if (_raw is null) return;
         foreach (var page in crawl.Pages)
         {
             var text = HttpWebFetcher.ReadableText(page.Html);
             if (string.IsNullOrWhiteSpace(text)) continue;
-            _raw.Put("portal", page.Url, text, HttpWebFetcher.TitleOf(page.Html));
+            var kept = _raw.Put("portal", page.Url, text, HttpWebFetcher.TitleOf(page.Html));
+            // design 03, RT-2: each page a read kept, counted from the last time it was read; read again, it leaves the bin
+            if (_ledger is not null && long.TryParse(kept.Id, out var rawId) && Uri.TryCreate(page.Url, UriKind.Absolute, out var url))
+                try { _ledger.Page(rawId, null, PortalDisplay.MaskedPath(url), readId, at); }
+                catch (Exception) { /* the page is kept; only its clock is missing */ }
         }
     }
 

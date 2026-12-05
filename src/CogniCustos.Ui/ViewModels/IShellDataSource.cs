@@ -579,6 +579,32 @@ public interface IShellDataSource
     /// <summary>清空记录 (asked twice in the shell): deletes every portal request row. False when it could not.</summary>
     bool ClearPortalAccessLog() => false;
 
+    // ---------- design 03, F13 and F14: not taken, the recycle bin, deletion with consent ----------
+
+    /// <summary>Portal cards the student did not take, still out of the recycle bin.</summary>
+    IReadOnlyList<PortalSetAsideRow> PortalSetAside() => [];
+
+    /// <summary>放回待确认 (from "Not taken" or the bin), by the card's proposal id.</summary>
+    PortalActionResult PortalPutBack(string reference) => new(false, PortalProblem.NotAvailable);
+
+    /// <summary>The recycle bin: cards and the page text of each read.</summary>
+    IReadOnlyList<PortalBinRow> PortalBin() => [];
+
+    /// <summary>Deletes exactly these bin entries for good (立即删除, 清理, 全部清理).</summary>
+    PortalActionResult PortalBinDelete(IReadOnlyCollection<string> ids) => new(false, PortalProblem.NotAvailable);
+
+    /// <summary>清除读到的门户内容: every portal card not confirmed and every page read; Busy while a read runs.</summary>
+    PortalActionResult PortalClearContent() => new(false, PortalProblem.NotAvailable);
+
+    /// <summary>The numbers in "what is kept on this computer".</summary>
+    PortalStoredInfo PortalStored() => PortalStoredInfo.Empty;
+
+    /// <summary>Runs the portal's check when it is due (first call, then hourly or when the day changes) and says what came of it.</summary>
+    PortalTickInfo PortalTick(DateTime now) => PortalTickInfo.Nothing;
+
+    /// <summary>The 30-day question was answered (any answer); it is asked again 30 days later.</summary>
+    void PortalBinAnswered(DateTime now) { }
+
     /// <summary>Which speech recogniser the microphone button would use, and why not when not.</summary>
     VoiceInfo SpeechStatus();
 

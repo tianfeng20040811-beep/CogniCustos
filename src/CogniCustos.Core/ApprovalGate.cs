@@ -296,6 +296,39 @@ public sealed class ApprovalGate : IApprovalGate
         }
     }
 
+    /// <summary>
+    /// Deletes proposals and their changes for good, on a connection with secure_delete on, and rewrites the export at once
+    /// (design 03, RB-5). Only for portal cards the student agreed to delete; not part of <see cref="IApprovalGate"/>.
+    /// </summary>
+    public int Purge(IReadOnlyCollection<string> ids)
+    {
+        if (ids.Count == 0) return 0;
+        lock (_sync)
+        {
+            var deleted = 0;
+            using var conn = Open();
+            using (var pragma = conn.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA secure_delete = ON;";
+                pragma.ExecuteNonQuery();
+            }
+
+            using var tx = conn.BeginTransaction();
+            foreach (var id in ids)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "DELETE FROM proposal_changes WHERE proposal_id = $id; DELETE FROM proposals WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$id", id);
+                deleted += cmd.ExecuteNonQuery() > 0 ? 1 : 0;
+            }
+
+            tx.Commit();
+            Export();
+            return deleted;
+        }
+    }
+
     // ---------- correcting ----------
 
     /// <summary>

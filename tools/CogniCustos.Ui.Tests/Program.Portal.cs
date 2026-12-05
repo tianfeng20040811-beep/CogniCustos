@@ -628,7 +628,9 @@ internal static partial class Program
             Check(Localizer.Get("Portal.ReadOnce") == "读取一次" && Localizer.Get("Section.Privacy") == "隐私设置" && Localizer.Get("Privacy.Portal.Title") == "读取记录",
                 "a claim names a button or a place that is called otherwise");
             var links = PortalSection(w).GetVisualDescendants().OfType<Button>()
-                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("textLink") && b.Name != "PortalSignOut" && b.Name != "PortalSeeInbox").ToList();
+                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("textLink") && b.Name != "PortalSignOut" && b.Name != "PortalSeeInbox"
+                            // design 03, 5.4: the recycle bin and clearing sit under "what is kept", not beside the heading
+                            && b.Name != "PortalBinLink" && b.Name != "PortalClear").ToList();
             Check(links.Count == 1 && links[0].Name == "PortalViewLog", $"expected one link beside the heading, got {Names(links)}");
 
             // the link: the privacy section, with the portal's record brought into view
