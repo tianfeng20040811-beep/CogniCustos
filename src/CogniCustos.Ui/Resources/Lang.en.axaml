@@ -637,7 +637,6 @@
 
   <x:String x:Key="Settings.Email.Thunderbird">Read mail from Thunderbird</x:String>
   <x:String x:Key="Settings.Email.ThunderbirdNote">While this is off, the program does not look at any Thunderbird file. Turned on, it lists the mailboxes in Thunderbird and you choose which to read; it reads the copies Thunderbird keeps on this computer.</x:String>
-  <x:String x:Key="Settings.Email.UseThunderbird">Use Thunderbird</x:String>
   <x:String x:Key="Settings.Email.Rescan">Scan again</x:String>
   <x:String x:Key="Settings.Email.Advanced">Advanced: configure a server by hand (not recommended)</x:String>
 
@@ -645,7 +644,6 @@
 
   <x:String x:Key="Settings.Email.OnlyThis">Only this</x:String>
 
-  <x:String x:Key="Settings.Email.FolderUnit">folder(s)</x:String>
 
   <x:String x:Key="Card.Tag.Mail">Important mail</x:String>
   <x:String x:Key="Tile.CheckingMail">Reading mailboxes…</x:String>
@@ -1476,4 +1474,12 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Demo.Image.Text">Dear all: the SDLC mid-term quiz is on 10 December, 2 pm to 4 pm. Venue: DK A.</x:String>
   <x:String x:Key="Demo.Image.Answer">This is a notice about a mid-term quiz.</x:String>
   <x:String x:Key="Demo.Image.Cancelled">Stopped; the picture was not read.</x:String>
+  <x:String x:Key="Settings.Email.Line.All">Reading all {0} folders · {1}</x:String>
+  <x:String x:Key="Settings.Email.Line.Some">Reading {0} of {1} folders · {2}</x:String>
+  <x:String x:Key="Settings.Email.Line.None">Not read · {0} folders · {1}</x:String>
+  <x:String x:Key="Settings.Email.NotRead">Not read</x:String>
+  <x:String x:Key="Settings.Email.Changed">last changed {0}</x:String>
+  <x:String x:Key="Settings.Email.UnderOneMb">under 1 MB</x:String>
+  <x:String x:Key="Settings.Email.Totals">Mailboxes: {0} · folders: {1} · largest: {2}</x:String>
+  <x:String x:Key="Settings.Email.Off">Turned off: no mailbox is read.</x:String>
 </ResourceDictionary>

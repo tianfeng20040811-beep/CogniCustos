@@ -646,10 +646,32 @@
   <Style Selector="Button.mini.filled:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="#FF3F51BF" />
   </Style>
-  <!-- the main action when it cannot be used yet: clearly off, not a broken blue button -->
-  <Style Selector="Button.mini.filled:disabled /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource AccentDisabled}" />
-    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  <!-- design 08, G2: a button that cannot be used looks the same in every class, the main action too:
+       light grey, grey text, a thin edge (not a pale blue with white text nobody can read) -->
+  <Style Selector="Button.mini:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.mini.filled:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.mini.danger:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.mini.ghost:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.primaryAction:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.secondaryAction:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.tab:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.chipGhost:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.dangerOutline:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ButtonOffBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource ButtonOffInk}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ButtonOffLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <!-- design 08, U6: the notice bar; the whole bar is the button that closes it -->
+  <Style Selector="Button.noticeBar">
+    <Setter Property="Padding" Value="14,9" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{DynamicResource NoticeInk}" />
+  </Style>
+  <Style Selector="Button.noticeBar /template/ ContentPresenter#PART_ContentPresenter, Button.noticeBar:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.noticeBar:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource NoticeBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource NoticeInk}" />
+  </Style>
+
+  <!-- icon and link buttons have no surface: only the text or glyph turns grey -->
+  <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.link:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
   </Style>
 
   <!-- a whole day column of the 7-day strip is one button -->
@@ -1393,9 +1415,6 @@
     <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
     <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
     <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />
-  </Style>
-  <Style Selector="Button.dangerOutline:disabled /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Opacity" Value="0.5" />
   </Style>
 
   <Style Selector="Button.textLink.muted">

@@ -564,7 +564,8 @@ internal static partial class Program
             Check(!vm.PendingIsEmpty, "the demo starts with pending items");
 
             var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "PendingPreviewList");
-            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsVisible).ToList();
+            // the narrow layout (assistant open, design 08 U5) is in the template too, hidden: count what is shown
+            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
             Check(buttons.Count == vm.PendingPreview.Sum(e => e.CanRevise ? 3 : 2), "every pending row needs confirm and ignore, and edit when it can be edited");
             Check(buttons.All(b => b.Bounds.Height >= 36), "an inline decision button is under 36 high");
 
@@ -4641,7 +4642,7 @@ internal static partial class Program
             var confirm = Find<Button>(w, "PlanConfirm");
             Check(!confirm.IsEffectivelyEnabled, "confirm is available over a conflict");
             var presenter = confirm.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
-            Check(presenter.Background is ISolidColorBrush { Color: var c } && c == Color.Parse("#FFB9C0EC"),
+            Check(presenter.Background is ISolidColorBrush { Color: var c } && c == Color.Parse("#FFEEF0F7"),   // design 08, G2: the one disabled look (ButtonOffBg)
                 $"the unavailable confirm is drawn like an available one: {presenter.Background}");
 
             // a one-line block name is cut where the line is full, not at the last space
@@ -5049,6 +5050,7 @@ internal static partial class Program
         PortalFileTests();
         // ---- a picture in the chat (design 07): Program.Image.cs ----
         ImageTests();
+        PolishTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;

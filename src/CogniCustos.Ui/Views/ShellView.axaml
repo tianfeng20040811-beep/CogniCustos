@@ -290,7 +290,15 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:InboxEntry">
                     <Panel>
-                      <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,4,0,8" IsVisible="{Binding IsNotPlan}">
+                      <!-- design 08, U5: with the assistant open the card is narrow, so the title gets its own line and
+                           the time is never cut; this wide layout is for the assistant closed -->
+                      <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,4,0,8">
+                        <Grid.IsVisible>
+                          <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="IsNotPlan" />
+                            <Binding Path="$parent[ItemsControl].((vm:ShellViewModel)DataContext).AssistantClosed" />
+                          </MultiBinding>
+                        </Grid.IsVisible>
                         <StackPanel Grid.Column="0" Spacing="6" VerticalAlignment="Center">
                           <!-- tag, the portal's kind of change, the title, the course code -->
                           <Grid ColumnDefinitions="Auto,Auto,*,Auto">
@@ -302,7 +310,7 @@
                                     Margin="0,0,8,0" VerticalAlignment="Center">
                               <TextBlock Text="{Binding KindChip}" />
                             </Border>
-                            <TextBlock Grid.Column="2" Classes="body" Text="{Binding Title}"
+                            <TextBlock Grid.Column="2" Classes="body" Text="{Binding Title}" ToolTip.Tip="{Binding Title}"
                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             <Border Grid.Column="3" Classes="courseChip" IsVisible="{Binding HasCourse}"
                                     Margin="8,0,0,0" VerticalAlignment="Center">
@@ -329,8 +337,89 @@
 
                       <!-- a study plan: its heading and the decisions on top, its days and its week below
                            (corrected on its page, so "view plan" takes the place of "revise") -->
-                      <Grid ColumnDefinitions="*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" Margin="0,2,0,6"
-                            IsVisible="{Binding IsPlan}">
+                      <Grid Name="NarrowPendingRow" RowDefinitions="Auto,Auto" Margin="0,4,0,8">
+                        <Grid.IsVisible>
+                          <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="IsNotPlan" />
+                            <Binding Path="$parent[ItemsControl].((vm:ShellViewModel)DataContext).AssistantOpen" />
+                          </MultiBinding>
+                        </Grid.IsVisible>
+                        <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto">
+                          <Border Grid.Column="0" Classes="tagChip" Classes.portal="{Binding TagIsCalm}" IsVisible="{Binding HasTag}"
+                                  Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Tag}" />
+                          </Border>
+                          <Border Grid.Column="1" Classes="kindChip" Classes.warn="{Binding KindIsWarn}" Classes.urgent="{Binding KindIsUrgent}" IsVisible="{Binding HasKindChip}"
+                                  Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding KindChip}" />
+                          </Border>
+                          <TextBlock Grid.Column="2" Name="NarrowTitle" Classes="body" Text="{Binding Title}" ToolTip.Tip="{Binding Title}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          <Border Grid.Column="3" Classes="courseChip" IsVisible="{Binding HasCourse}"
+                                  Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Course}" />
+                          </Border>
+                        </Grid>
+                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,6,0,0">
+                          <ContentControl Grid.Column="0" Name="NarrowTimePlace" Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center" />
+                          <Button Grid.Column="1" Classes="mini filled" Margin="8,0,0,0" VerticalAlignment="Center"
+                                  Content="{Binding PrimaryLabel}" IsEnabled="{Binding PrimaryEnabled}"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).ConfirmIncomingCommand}"
+                                  CommandParameter="{Binding}" />
+                          <Button Grid.Column="2" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"
+                                  Content="{Binding SecondaryLabel}" IsEnabled="{Binding CanDecide}"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).IgnoreIncomingCommand}"
+                                  CommandParameter="{Binding}" />
+                          <Button Grid.Column="3" Name="RowReviseIcon" Classes="mini" Margin="8,0,0,0" Width="36" Height="36" Padding="0"
+                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" VerticalAlignment="Center"
+                                  IsVisible="{Binding CanRevise}"
+                                  ToolTip.Tip="{DynamicResource Dialog.Revise}" AutomationProperties.Name="{DynamicResource Dialog.Revise}"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).ReviseIncomingCommand}"
+                                  CommandParameter="{Binding}">
+                            <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="14" />
+                          </Button>
+                        </Grid>
+                      </Grid>
+
+                      <!-- a narrow study plan: the heading alone, then the decisions and the week -->
+                      <Grid RowDefinitions="Auto,Auto,Auto" Margin="0,2,0,6">
+                        <Grid.IsVisible>
+                          <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="IsPlan" />
+                            <Binding Path="$parent[ItemsControl].((vm:ShellViewModel)DataContext).AssistantOpen" />
+                          </MultiBinding>
+                        </Grid.IsVisible>
+                        <Grid Grid.Row="0" ColumnDefinitions="Auto,*">
+                          <Border Grid.Column="0" Classes="tagChip plan" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Tag}" />
+                          </Border>
+                          <TextBlock Grid.Column="1" Classes="body" Text="{Binding DisplayTitle}" ToolTip.Tip="{Binding DisplayTitle}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </Grid>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                          <Button Classes="mini filled" Content="{DynamicResource Dialog.Confirm}" VerticalAlignment="Center"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).ConfirmIncomingCommand}"
+                                  CommandParameter="{Binding}" />
+                          <Button Classes="mini" Content="{DynamicResource Dialog.Ignore}" VerticalAlignment="Center"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).IgnoreIncomingCommand}"
+                                  CommandParameter="{Binding}" />
+                          <Button Classes="mini" Content="{DynamicResource Plan.Inbox.View}" VerticalAlignment="Center"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).OpenStudyPlanCommand}" />
+                          <ContentControl Content="{Binding PlanThumb}" ContentTemplate="{StaticResource PlanThumbTemplate}"
+                                          VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </StackPanel>
+                        <ContentControl Grid.Row="2" Content="{Binding}" ContentTemplate="{StaticResource PlanFactLine}"
+                                        HorizontalAlignment="Left" Margin="0,4,0,0" />
+                      </Grid>
+
+                      <Grid ColumnDefinitions="*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" Margin="0,2,0,6">
+                        <Grid.IsVisible>
+                          <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="IsPlan" />
+                            <Binding Path="$parent[ItemsControl].((vm:ShellViewModel)DataContext).AssistantClosed" />
+                          </MultiBinding>
+                        </Grid.IsVisible>
                         <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
                           <Border Grid.Column="0" Classes="tagChip plan" Margin="0,0,8,0" VerticalAlignment="Center">
                             <TextBlock Text="{Binding Tag}" />
@@ -399,17 +488,17 @@
       </Grid>
 
       <!-- page: calendar (month and selected day) -->
-      <views:CalendarPage IsVisible="{Binding ShowCalendarMonth}" Margin="40,28,40,84" />
+      <views:CalendarPage IsVisible="{Binding ShowCalendarMonth}" Margin="{Binding PageMargin}" />
 
       <!-- the calendar in plan mode: a week of suggested study time (proposal UC09) -->
-      <views:StudyPlanPage Name="StudyPlanPage" IsVisible="{Binding ShowStudyPlan}" Margin="40,28,40,84" />
+      <views:StudyPlanPage Name="StudyPlanPage" IsVisible="{Binding ShowStudyPlan}" Margin="{Binding PageMargin}" />
 
       <!-- page: tasks and deadlines (proposal UC06) -->
-      <views:TasksPage IsVisible="{Binding IsTasksPage}" Margin="40,28,40,84" />
+      <views:TasksPage IsVisible="{Binding IsTasksPage}" Margin="{Binding PageMargin}" />
 
       <!-- page: study — the documents being read, where the user left off, and which pages
            raised the most questions ("weak points", counted by questions asked) -->
-      <Grid IsVisible="{Binding IsStudyPage}" RowDefinitions="Auto,*" Margin="40,28,40,84">
+      <Grid IsVisible="{Binding IsStudyPage}" RowDefinitions="Auto,*" Margin="{Binding PageMargin}">
 
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,28">
           <StackPanel Grid.Column="0" Spacing="4">
@@ -796,7 +885,7 @@
       </Grid>
 
       <!-- page: AI notes — the sandbox made visible: what the AI wrote (editable) and what it did -->
-      <Grid IsVisible="{Binding IsSandboxPage}" RowDefinitions="Auto,*" Margin="40,28,40,84">
+      <Grid IsVisible="{Binding IsSandboxPage}" RowDefinitions="Auto,*" Margin="{Binding PageMargin}">
         <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,24">
           <TextBlock Classes="pageTitle" Text="{DynamicResource Sandbox.Title}" />
           <TextBlock Classes="caption" FontSize="14" TextWrapping="Wrap" MaxWidth="820" HorizontalAlignment="Left"
@@ -953,7 +1042,7 @@
       </Grid>
 
       <!-- page: inbox (what waits for the user's decision) -->
-      <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,Auto,*" Margin="40,28,40,84">
+      <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,Auto,*" Margin="{Binding PageMargin}">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto">
           <TextBlock Grid.Column="0" Classes="pageTitle" Text="{DynamicResource Inbox.Title}"
                      VerticalAlignment="Center" />
@@ -1921,6 +2010,14 @@
     <Canvas Grid.ColumnSpan="3" ZIndex="30" IsVisible="{Binding Calendar.IsVisible}">
       <views:CalendarWindow Canvas.Left="{Binding Calendar.X}" Canvas.Top="{Binding Calendar.Y}" />
     </Canvas>
+
+    <!-- design 08, U6: a notice on a page that has no place for it, above the ask pill; a click closes it -->
+    <Button Name="NoticeBar" Grid.Column="1" Grid.ColumnSpan="2" ZIndex="50" IsVisible="{Binding ShowNoticeBar}"
+            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,76" MaxWidth="560"
+            Classes="noticeBar" Command="{Binding DismissNoticeCommand}"
+            AutomationProperties.Name="{Binding Toast}">
+      <TextBlock Text="{Binding Toast}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource NoticeInk}" />
+    </Button>
 
   </Grid>
 </UserControl>

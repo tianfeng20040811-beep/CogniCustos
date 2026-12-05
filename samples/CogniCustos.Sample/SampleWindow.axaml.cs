@@ -25,7 +25,8 @@ public sealed partial class SampleWindow : Window
 
         var shell = new ShellViewModel(_source);
         DataContext = shell;
-        Title = $"CogniCustos — Sample · {_source.DataRoot}";
+        // design 08, U8: no "Sample" and no folder path in the title bar (the data folder is shown in Settings, Privacy)
+        Title = "CogniCustos";
 
         // today's fetch runs after the window is up (a slow page must not delay opening);
         // what it proposed shows on To confirm when it ends
@@ -34,6 +35,21 @@ public sealed partial class SampleWindow : Window
 
         // a fixed 1280x720 window does not fit a small laptop screen; clamp it to the working area
         CogniCustos.Ui.WindowSizing.FitToScreen(this);
+    }
+
+    /// <summary>
+    /// Escape closes the top-most layer (design 08, U7), the same order as the sandbox window. Handled at the window on
+    /// purpose: right after launch nothing has focus, so a key handler on the view would never see the key.
+    /// </summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && DataContext is ShellViewModel vm)
+        {
+            vm.CloseTopmost();
+            e.Handled = true;
+        }
+
+        base.OnKeyDown(e);
     }
 
     private static async Task FetchTodayAsync(CogniCustosRuntime runtime, ShellViewModel shell)

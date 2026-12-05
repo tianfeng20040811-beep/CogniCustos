@@ -61,6 +61,13 @@
   <SolidColorBrush x:Key="Accent" Color="{StaticResource AccentColor}" />
   <SolidColorBrush x:Key="AccentSoft" Color="{StaticResource AccentSoftColor}" />
   <SolidColorBrush x:Key="AccentDisabled" Color="#FFB9C0EC" />
+  <!-- design 08, G2: every disabled button looks the same: light grey, grey text (contrast at least 4.5), a thin edge -->
+  <SolidColorBrush x:Key="ButtonOffBg" Color="#FFEEF0F7" />
+  <SolidColorBrush x:Key="ButtonOffInk" Color="#FF5B6075" />
+  <SolidColorBrush x:Key="ButtonOffLine" Color="#FFE1E4EE" />
+  <!-- design 08, U6: the notice bar at the bottom of the page -->
+  <SolidColorBrush x:Key="NoticeBg" Color="#FF1F2130" />
+  <SolidColorBrush x:Key="NoticeInk" Color="#FFFFFFFF" />
   <SolidColorBrush x:Key="BadgeRed" Color="{StaticResource BadgeRedColor}" />
   <SolidColorBrush x:Key="LocalBadge" Color="{StaticResource LocalBadgeColor}" />
   <SolidColorBrush x:Key="LocalBadgeInk" Color="{StaticResource LocalBadgeInkColor}" />

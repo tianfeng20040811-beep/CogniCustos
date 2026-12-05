@@ -16,7 +16,7 @@ public sealed class MailFolderRow : ObservableObject
         Folder = folder;
         Mailbox = mailbox.Length > 0 ? mailbox : account;
         Server = server;
-        SizeText = megabytes >= 1 ? $"{megabytes:0.#} MB" : "< 1 MB";
+        Megabytes = megabytes;
         Newest = newest;
         _enabled = enabled;
     }
@@ -28,7 +28,17 @@ public sealed class MailFolderRow : ObservableObject
     public string Mailbox { get; }
 
     public string Server { get; }
-    public string SizeText { get; }
+
+    /// <summary>The folder's size, for the size text and the largest one in the status line.</summary>
+    public double Megabytes { get; }
+
+    /// <summary>"282.3 MB" or "under 1 MB" in the interface language (design 08, 5.3).</summary>
+    public string SizeText => SizeOf(Megabytes);
+
+    public static string SizeOf(double megabytes) =>
+        megabytes >= 1 ? $"{megabytes:0.#} MB" : Localizer.Get("Settings.Email.UnderOneMb");
+
+    public void RefreshText() => OnPropertyChanged(nameof(SizeText));
 
     /// <summary>When this folder last changed ("2026-12-04"), empty when unknown.</summary>
     public string Newest { get; }
@@ -55,45 +65,99 @@ public sealed class MailFolderRow : ObservableObject
     public event Action<MailFolderRow, bool>? Toggled;
 }
 
-/// <summary>One mailbox: a switch for all of its folders, and a "only this one" button.</summary>
+/// <summary>
+/// One mailbox card (design 08, U3): its tick means "at least one of its folders is read" (G6): ticking reads all of
+/// them, clearing it reads none. The second line, the folder list and "only this one" are worked out from
+/// <see cref="Folders"/> every time they are shown.
+/// </summary>
 public sealed class MailboxRow : ObservableObject
 {
-    private bool _enabled;
+    private bool _othersRead;
 
-    public MailboxRow(string mailbox, string server, bool enabled, int folderCount, string newest = "")
+    public MailboxRow(string mailbox, string server, string newest = "")
     {
         Mailbox = mailbox;
         Server = server;
-        FolderCount = folderCount;
         Newest = newest;
-        _enabled = enabled;
 
         OnlyCommand = new RelayCommand(() => OnlyRequested?.Invoke(Mailbox));
+        Folders.CollectionChanged += (_, e) =>
+        {
+            foreach (var row in e.NewItems?.OfType<MailFolderRow>() ?? [])
+                row.PropertyChanged += (_, p) => { if (p.PropertyName == nameof(MailFolderRow.Enabled)) Changed(); };
+            Changed();
+        };
     }
 
     public string Mailbox { get; }
     public string Server { get; }
-    public int FolderCount { get; }
     public string Newest { get; }
 
-    public string FolderSummary
+    public int FolderCount => Folders.Count;
+
+    public int ReadCount => Folders.Count(f => f.Enabled);
+
+    /// <summary>Under the address: what is read, how much, on which server, and when it last changed.</summary>
+    public string SummaryLine
     {
         get
         {
-            var text = $"{FolderCount} " + Localizer.Get("Settings.Email.FolderUnit");
-            return Newest.Length > 0 ? $"{text} · {Newest}" : text;
+            var server = Server.Length > 0 ? Server : Mailbox;
+            string text;
+            if (Folders.Count == 1)
+            {
+                var only = Folders[0];
+                var parts = new List<string>();
+                if (!only.Enabled) parts.Add(Localizer.Get("Settings.Email.NotRead"));
+                parts.Add(only.Folder);
+                parts.Add(only.SizeText);
+                parts.Add(server);
+                text = string.Join(" · ", parts);
+            }
+            else if (ReadCount == FolderCount) text = string.Format(Localizer.Get("Settings.Email.Line.All"), FolderCount, server);
+            else if (ReadCount == 0) text = string.Format(Localizer.Get("Settings.Email.Line.None"), FolderCount, server);
+            else text = string.Format(Localizer.Get("Settings.Email.Line.Some"), ReadCount, FolderCount, server);
+            return Newest.Length > 0 ? text + " · " + string.Format(Localizer.Get("Settings.Email.Changed"), Newest) : text;
         }
     }
 
-    public void RefreshText() => OnPropertyChanged(nameof(FolderSummary));
+    /// <summary>One folder is governed by the mailbox's own tick, so it is not listed again.</summary>
+    public bool ShowFolders => Folders.Count > 1;
 
+    /// <summary>"Only this one" helps only when another mailbox is read too.</summary>
+    public bool ShowOnly => _othersRead;
+
+    /// <summary>Set by the list: whether any other mailbox reads a folder.</summary>
+    public void SetOthersRead(bool othersRead)
+    {
+        _othersRead = othersRead;
+        OnPropertyChanged(nameof(ShowOnly));
+    }
+
+    public void RefreshText()
+    {
+        foreach (var folder in Folders) folder.RefreshText();
+        OnPropertyChanged(nameof(SummaryLine));
+    }
+
+    private void Changed()
+    {
+        OnPropertyChanged(nameof(Enabled));
+        OnPropertyChanged(nameof(SummaryLine));
+        OnPropertyChanged(nameof(ShowFolders));
+        OnPropertyChanged(nameof(FolderCount));
+        OnPropertyChanged(nameof(ReadCount));
+    }
+
+    /// <summary>At least one folder is read (G6). Ticking asks for all of them, clearing it for none.</summary>
     public bool Enabled
     {
-        get => _enabled;
+        get => Folders.Any(f => f.Enabled);
         set
         {
-            if (!Set(ref _enabled, value)) return;
+            if (value == Enabled && (value ? ReadCount == FolderCount : ReadCount == 0)) return;
             Toggled?.Invoke(this, value);
+            OnPropertyChanged();
         }
     }
 
@@ -286,7 +350,42 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     public bool UseThunderbird
     {
         get => _useThunderbird;
-        private set => Set(ref _useThunderbird, value);
+        private set
+        {
+            if (!Set(ref _useThunderbird, value)) return;
+            OnPropertyChanged(nameof(ThunderbirdOn));
+            OnListChanged();
+        }
+    }
+
+    /// <summary>The check box at the top of the card (design 08, U13): ticking asks the data source; the box shows what it says.</summary>
+    public bool ThunderbirdOn
+    {
+        get => _useThunderbird;
+        set
+        {
+            if (value == _useThunderbird) return;
+            UseThunderbirdRequested?.Invoke(value);
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// The line under the switch: off, the data source's sentence when nothing was found, else the counts worked out
+    /// from the list (design 08, 5.3), so they always agree with what is shown.
+    /// </summary>
+    public string StatusLine => !_useThunderbird ? Localizer.Get("Settings.Email.Off")
+        : !HasMailFolders ? _thunderbirdStatus
+        : string.Format(Localizer.Get("Settings.Email.Totals"), Mailboxes.Count, MailFolders.Count,
+            MailFolderRow.SizeOf(MailFolders.Max(f => f.Megabytes)));
+
+    /// <summary>The mailboxes are listed only while reading from Thunderbird is on.</summary>
+    public bool ShowMailboxList => _useThunderbird && HasMailboxes;
+
+    private void OnListChanged()
+    {
+        OnPropertyChanged(nameof(StatusLine));
+        OnPropertyChanged(nameof(ShowMailboxList));
     }
 
     public RelayCommand ToggleThunderbirdCommand => _toggleThunderbird ??= new RelayCommand(() =>
@@ -298,7 +397,10 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     public string ThunderbirdStatus
     {
         get => _thunderbirdStatus;
-        private set => Set(ref _thunderbirdStatus, value);
+        private set
+        {
+            if (Set(ref _thunderbirdStatus, value)) OnPropertyChanged(nameof(StatusLine));
+        }
     }
 
     public bool ThunderbirdAvailable
@@ -317,7 +419,6 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     public string AdvancedLabel => Localizer.Get("Settings.Email.Advanced");
     public string ThunderbirdHeader => Localizer.Get("Settings.Email.Thunderbird");
     public string ThunderbirdNote => Localizer.Get("Settings.Email.ThunderbirdNote");
-    public string UseThunderbirdLabel => Localizer.Get("Settings.Email.UseThunderbird");
     public string RescanLabel => Localizer.Get("Settings.Email.Rescan");
 
     public void SetThunderbirdStatus(string status, bool available, bool enabled)
@@ -351,6 +452,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasMailFolders));
+        OnListChanged();
     }
 
     public bool HasMailFolders => MailFolders.Count > 0;
@@ -369,21 +471,30 @@ public sealed class EmailRetrievalViewModel : ObservableObject
             var newest = group.Select(f => f.Newest).Where(n => n.Length > 0).DefaultIfEmpty("").Max() ?? "";
             var row = new MailboxRow(group.Key,
                 group.Select(f => f.Server).Distinct().FirstOrDefault() ?? "",
-                group.All(f => f.Enabled),
-                group.Count(f => f.Enabled),
                 newest);
 
             row.Toggled += (_, enabled) => MailboxToggleRequested?.Invoke(row.Mailbox, enabled);
             row.OnlyRequested += mailbox => OnlyMailboxRequested?.Invoke(mailbox);
-            foreach (var folder in group) row.Folders.Add(folder);
+            foreach (var folder in group)
+            {
+                row.Folders.Add(folder);
+                folder.PropertyChanged += (_, p) => { if (p.PropertyName == nameof(MailFolderRow.Enabled)) UpdateOthersRead(); };
+            }
 
             Mailboxes.Add(row);
         }
 
+        UpdateOthersRead();
         OnPropertyChanged(nameof(HasMailboxes));
+        OnListChanged();
     }
 
     public bool HasMailboxes => Mailboxes.Count > 0;
+
+    private void UpdateOthersRead()
+    {
+        foreach (var box in Mailboxes) box.SetOthersRead(Mailboxes.Any(other => other != box && other.Enabled));
+    }
 
     public RelayCommand AddCommand { get; }
     public RelayCommand ImportCommand { get; }
@@ -469,7 +580,9 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         OnPropertyChanged(nameof(AdvancedLabel));
         OnPropertyChanged(nameof(ThunderbirdHeader));
         OnPropertyChanged(nameof(ThunderbirdNote));
-        OnPropertyChanged(nameof(UseThunderbirdLabel));
+        foreach (var box in Mailboxes) box.RefreshText();
+        foreach (var folder in MailFolders) folder.RefreshText();
+        OnPropertyChanged(nameof(StatusLine));
         OnPropertyChanged(nameof(RescanLabel));
         OnPropertyChanged(nameof(OnlyOneHint));
         OnPropertyChanged(nameof(EmptyNote));

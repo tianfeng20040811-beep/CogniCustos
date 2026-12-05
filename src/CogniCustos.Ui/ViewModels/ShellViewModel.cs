@@ -369,6 +369,22 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             Toast = string.Empty;
         };
 
+        // design 08, U6: the notice bar shows only where nothing else shows the notice
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(HasToast) or nameof(SettingsOpen) or nameof(AssistantOpen) or nameof(IsInboxPage))
+                OnPropertyChanged(nameof(ShowNoticeBar));
+        };
+        Reader.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ReaderViewModel.IsOpen)) OnPropertyChanged(nameof(ShowNoticeBar));
+        };
+        DismissNoticeCommand = new RelayCommand(() =>
+        {
+            _toastTimer.Stop();
+            Toast = string.Empty;
+        });
+
         // plan B5 / proposal T9: what is due is asked every half minute and shown until dismissed
         _reminderTimer.Tick += (_, _) => CheckReminders(_clock());
         _reminderTimer.Start();
@@ -545,10 +561,17 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         {
             if (!Set(ref _assistantOpen, value)) return;
             OnPropertyChanged(nameof(AssistantClosed));
+            OnPropertyChanged(nameof(PageMargin));
         }
     }
 
     public bool AssistantClosed => !_assistantOpen;
+
+    /// <summary>
+    /// The pages' margin (design 08, U1): 84 at the bottom leaves room for the ask pill; with the assistant open the
+    /// pill is hidden, so the page keeps only 24.
+    /// </summary>
+    public Avalonia.Thickness PageMargin => new(40, 28, 40, _assistantOpen ? 24 : 84);
 
     /// <summary>Today and the six days after it.</summary>
     public ObservableCollection<StripDay> Strip { get; } = [];
@@ -965,6 +988,23 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     }
 
     public bool HasToast => !string.IsNullOrWhiteSpace(_toast);
+
+    /// <summary>
+    /// Design 08, U6 and G4: a notice is shown in one place, where it can be seen. The assistant panel's status line
+    /// and the To confirm page's line show it already; on every other page (and over Settings or the reader, which
+    /// cover both) the bar at the bottom of the page shows it.
+    /// </summary>
+    public bool ShowNoticeBar => HasToast && (SettingsOpen || Reader.IsOpen || (!AssistantOpen && !IsInboxPage));
+
+    /// <summary>A click on the notice bar closes it.</summary>
+    public RelayCommand DismissNoticeCommand { get; }
+
+    /// <summary>G4: 6 s; past 36 characters one more second for every 12, at most 12 s.</summary>
+    public static TimeSpan NoticeDuration(string text)
+    {
+        var extra = Math.Max(0, (text?.Length ?? 0) - 36);
+        return TimeSpan.FromSeconds(Math.Min(12, 6 + (int)Math.Ceiling(extra / 12d)));
+    }
 
     /// <summary>First drawer layer: the icon grid. It covers the top bar; home blurs behind it.</summary>
     public bool MenuOpen
@@ -1757,7 +1797,33 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         Toast = text;
         _toastTimer.Stop();
-        if (HasToast) _toastTimer.Start();
+        if (!HasToast) return;
+        _toastTimer.Interval = NoticeDuration(text);
+        _toastTimer.Start();
+    }
+
+    /// <summary>
+    /// Escape closes the top-most layer (design 08, U7). Both windows call this, so the real program and the
+    /// sandbox behave the same. Top-most first: a menu, the question before sending to the cloud (Escape = don't
+    /// send), a mail's kept text, the dialog, the help panel (it opens over the reader), the calendar, the reader,
+    /// the advanced panel, then the page's own layers and the shell overlays.
+    /// </summary>
+    public void CloseTopmost()
+    {
+        if (IsLanguageMenuOpen) IsLanguageMenuOpen = false;
+        else if (Outbound.IsOpen) Outbound.CancelCommand.Execute(null);
+        else if (MailViewer.IsOpen) MailViewer.Close();
+        else if (Dialog.IsOpen) Dialog.CancelCommand.Execute(null);
+        else if (HelpOpen) CloseFloating();
+        else if (Calendar.IsVisible) Calendar.Close();
+        else if (Reader.IsOpen) Reader.Close();
+        else if (Advanced.IsOpen) Advanced.Close();
+        else if (IsTasksPage && !SettingsOpen && Tasks.CancelPending()) { }
+        // the study plan: its colour panel first, then back to the month (the draft stays where it is)
+        else if (ShowStudyPlan && !SettingsOpen && !MenuOpen && StudyPlan.Colors.IsOpen) StudyPlan.Colors.Close();
+        else if (ShowStudyPlan && !SettingsOpen && !MenuOpen && StudyPlan.Looks.IsOpen) StudyPlan.Looks.Close();
+        else if (ShowStudyPlan && !SettingsOpen && !MenuOpen) StudyPlan.Close();
+        else CloseOverlays();
     }
 
     // ---------- reminders (plan B5; design 12) ----------

@@ -637,7 +637,6 @@
 
   <x:String x:Key="Settings.Email.Thunderbird">从 Thunderbird 读取邮件</x:String>
   <x:String x:Key="Settings.Email.ThunderbirdNote">关着的时候，程序不会查看 Thunderbird 的任何文件。打开后，会列出 Thunderbird 里的邮箱，由你选要读哪些；读的是 Thunderbird 保存在这台电脑上的邮件副本。</x:String>
-  <x:String x:Key="Settings.Email.UseThunderbird">使用 Thunderbird</x:String>
   <x:String x:Key="Settings.Email.Rescan">重新扫描</x:String>
   <x:String x:Key="Settings.Email.Advanced">高级：手动配置服务器（不推荐）</x:String>
 
@@ -645,7 +644,6 @@
 
   <x:String x:Key="Settings.Email.OnlyThis">只读这个</x:String>
 
-  <x:String x:Key="Settings.Email.FolderUnit">个文件夹</x:String>
 
   <x:String x:Key="Card.Tag.Mail">重要邮件</x:String>
   <x:String x:Key="Tile.CheckingMail">正在读取邮箱…</x:String>
@@ -1475,4 +1473,12 @@
   <x:String x:Key="Demo.Image.Text">各位同学：SDLC 期中测验定于 12 月 10 日下午 2 点到 4 点，地点：DK A。</x:String>
   <x:String x:Key="Demo.Image.Answer">这是一条期中测验的通知。</x:String>
   <x:String x:Key="Demo.Image.Cancelled">已取消，没有识别这张图片。</x:String>
+  <x:String x:Key="Settings.Email.Line.All">读取全部 {0} 个文件夹 · {1}</x:String>
+  <x:String x:Key="Settings.Email.Line.Some">读取 {0} 个，共 {1} 个文件夹 · {2}</x:String>
+  <x:String x:Key="Settings.Email.Line.None">不读取 · 共 {0} 个文件夹 · {1}</x:String>
+  <x:String x:Key="Settings.Email.NotRead">不读取</x:String>
+  <x:String x:Key="Settings.Email.Changed">最近变动 {0}</x:String>
+  <x:String x:Key="Settings.Email.UnderOneMb">小于 1 MB</x:String>
+  <x:String x:Key="Settings.Email.Totals">邮箱 {0} 个 · 文件夹 {1} 个 · 最大 {2}</x:String>
+  <x:String x:Key="Settings.Email.Off">已停用：不读取任何邮箱。</x:String>
 </ResourceDictionary>

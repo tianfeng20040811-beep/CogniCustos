@@ -311,60 +311,60 @@
 
               <Border Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
                 <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                    <TextBlock Grid.Column="0" Text="{Binding Settings.EmailRetrieval.ThunderbirdHeader}"
-                               FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
-                               VerticalAlignment="Center" />
+                  <!-- design 08, U13: a check box says whether reading is on; the button's fixed words did not -->
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <CheckBox Grid.Column="0" Name="UseThunderbirdBox" IsChecked="{Binding Settings.EmailRetrieval.ThunderbirdOn, Mode=TwoWay}"
+                              VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Settings.EmailRetrieval.ThunderbirdHeader}"
+                                 FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                    </CheckBox>
                     <Button Grid.Column="1" Classes="mini"
                             Content="{Binding Settings.EmailRetrieval.RescanLabel}"
                             Command="{Binding Settings.EmailRetrieval.RescanCommand}" />
-                    <Button Grid.Column="2" Classes="mini"
-                            Content="{Binding Settings.EmailRetrieval.UseThunderbirdLabel}"
-                            Command="{Binding Settings.EmailRetrieval.ToggleThunderbirdCommand}"
-                            ToolTip.Tip="{Binding Settings.EmailRetrieval.UseThunderbird}" />
                   </Grid>
-                  <TextBlock Text="{Binding Settings.EmailRetrieval.ThunderbirdStatus}" FontSize="13"
-                             Foreground="{DynamicResource Text1}" />
+                  <TextBlock Name="MailTotals" Text="{Binding Settings.EmailRetrieval.StatusLine}" FontSize="13"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
                   <TextBlock Text="{Binding Settings.EmailRetrieval.ThunderbirdNote}" FontSize="13"
                              Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
 
                   <TextBlock Text="{DynamicResource Settings.Email.Folders}" FontSize="13"
                              Foreground="{DynamicResource Text2}" Margin="0,4,0,0"
-                             IsVisible="{Binding Settings.EmailRetrieval.HasMailFolders}" />
+                             IsVisible="{Binding Settings.EmailRetrieval.ShowMailboxList}" />
 
-                  <ItemsControl ItemsSource="{Binding Settings.EmailRetrieval.Mailboxes}">
+                  <!-- design 08, U3: one card per mailbox; the second line says what is read and where -->
+                  <ItemsControl Name="MailboxCards" ItemsSource="{Binding Settings.EmailRetrieval.Mailboxes}"
+                                IsVisible="{Binding Settings.EmailRetrieval.ShowMailboxList}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
-                        <StackPanel Margin="0,4,0,0">
-                          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                            <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}"
-                                      VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                              <TextBlock Text="{Binding Mailbox}" FontSize="13" Foreground="{DynamicResource Text1}" />
-                              <TextBlock Text="{Binding FolderSummary}" FontSize="11.5" Foreground="{DynamicResource Text2}" />
-                            </StackPanel>
-                            <TextBlock Grid.Column="2" Text="{Binding Server}" FontSize="11.5"
-                                       Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
-                            <Button Grid.Column="3" Classes="chipGhost"
-                                    Content="{DynamicResource Settings.Email.OnlyThis}"
-                                    Command="{Binding OnlyCommand}" />
-                          </Grid>
+                        <Border Background="{DynamicResource Card}" CornerRadius="10" Padding="12,8" Margin="0,4,0,0">
+                          <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                              <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Center"
+                                        AutomationProperties.Name="{Binding Mailbox}" />
+                              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{Binding Mailbox}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Mailbox}" />
+                                <TextBlock Classes="mailboxLine" Text="{Binding SummaryLine}" FontSize="13" Foreground="{DynamicResource Text2}"
+                                           TextWrapping="Wrap" />
+                              </StackPanel>
+                              <Button Grid.Column="2" Classes="chipGhost" VerticalAlignment="Center"
+                                      Content="{DynamicResource Settings.Email.OnlyThis}"
+                                      Command="{Binding OnlyCommand}" IsVisible="{Binding ShowOnly}" />
+                            </Grid>
 
-                          <ItemsControl ItemsSource="{Binding Folders}" Margin="26,0,0,0">
-                            <ItemsControl.ItemTemplate>
-                              <DataTemplate>
-                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1,0,0">
-                                  <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}"
-                                            VerticalAlignment="Center" />
-                                  <TextBlock Grid.Column="1" Text="{Binding Folder}" FontSize="12.5"
-                                             Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
-                                  <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="11.5"
-                                             Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
-                                </Grid>
-                              </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                          </ItemsControl>
-                        </StackPanel>
+                            <ItemsControl ItemsSource="{Binding Folders}" Margin="28,0,0,0" IsVisible="{Binding ShowFolders}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                  <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="0,1,0,0">
+                                    <TextBlock FontSize="13" Foreground="{DynamicResource Text2}">
+                                      <Run Text="{Binding Folder}" /><Run Text=" · " /><Run Text="{Binding SizeText}" />
+                                    </TextBlock>
+                                  </CheckBox>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </StackPanel>
+                        </Border>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>

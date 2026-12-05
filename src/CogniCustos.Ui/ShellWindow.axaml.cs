@@ -31,27 +31,8 @@ public sealed partial class ShellWindow : LocalizedWindow
     {
         if (e.Key == Key.Escape && DataContext is ShellViewModel vm)
         {
-            // Top-most first: the question before sending to the cloud (Escape = don't send),
-            // dialog, the help panel (it opens over the reader), calendar, reader, advanced panel,
-            // shell overlays.
-            if (vm.Outbound.IsOpen) vm.Outbound.CancelCommand.Execute(null);
-            // a mail's kept text sits over the details dialog it was opened from
-            else if (vm.MailViewer.IsOpen) vm.MailViewer.Close();
-            else if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
-            else if (vm.HelpOpen) vm.CloseFloating();
-            else if (vm.Calendar.IsVisible) vm.Calendar.Close();
-            else if (vm.Reader.IsOpen) vm.Reader.Close();
-            else if (vm.Advanced.IsOpen) vm.Advanced.Close();
-            else if (vm.IsTasksPage && !vm.SettingsOpen && vm.Tasks.CancelPending()) { }
-            // the study plan: its colour panel first, then back to the month (the draft stays where it is);
-            // a menu open over it closes first
-            else if (vm.ShowStudyPlan && !vm.SettingsOpen && !vm.MenuOpen && !vm.IsLanguageMenuOpen && vm.StudyPlan.Colors.IsOpen)
-                vm.StudyPlan.Colors.Close();
-            else if (vm.ShowStudyPlan && !vm.SettingsOpen && !vm.MenuOpen && !vm.IsLanguageMenuOpen && vm.StudyPlan.Looks.IsOpen)
-                vm.StudyPlan.Looks.Close();
-            else if (vm.ShowStudyPlan && !vm.SettingsOpen && !vm.MenuOpen && !vm.IsLanguageMenuOpen) vm.StudyPlan.Close();
-            else vm.CloseOverlays();
-
+            // the order lives in the view model, shared with the real program's window (design 08, U7)
+            vm.CloseTopmost();
             e.Handled = true;
         }
 
