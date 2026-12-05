@@ -97,8 +97,120 @@ public sealed class CogniCustosRuntime
     {
         var day = today ?? DateTime.Today;
         if (!Poller.IsDue(day)) return null;
+        // the automatic read takes the same one place as a press of 检查邮件 (design 11, R5)
+        if (!_mailGate.Wait(0)) return null;
+        try
+        {
+            return await Poller.RunAsync(day, ct, "daily").ConfigureAwait(false);
+        }
+        finally
+        {
+            _mailGate.Release();
+        }
+    }
 
-        return await Poller.RunAsync(day, ct).ConfigureAwait(false);
+    // ---------- mail (design 11): one read at a time, mail only, recorded ----------
+
+    private readonly SemaphoreSlim _mailGate = new(1, 1);
+
+    /// <summary>The mail ledger: reads and the facts of each mail read (same database file).</summary>
+    public MailLog Mail { get; private init; } = null!;
+
+    /// <summary>True while a mail read (manual or automatic) runs.</summary>
+    public bool MailBusy => _mailGate.CurrentCount == 0;
+
+    public sealed record MailSetup(string FolderPath, string FolderName, bool FolderExists, int FolderFiles,
+        bool ThunderbirdOn, int ThunderbirdFound, int ThunderbirdSelected, bool Busy);
+
+    public MailSetup GetMailSetup()
+    {
+        var settings = SettingsStore.Load(SettingsPath);
+        var path = settings.InboxPath?.Trim() ?? string.Empty;
+        var exists = path.Length > 0 && Directory.Exists(path);
+        var files = 0;
+        if (exists)
+        {
+            try
+            {
+                foreach (var _ in Directory.EnumerateFiles(path, "*.*", SearchOption.TopDirectoryOnly).Where(InboxInfoSource.IsMailFile))
+                    if (++files > 1000) break;
+            }
+            catch (Exception)
+            {
+                exists = false;
+            }
+        }
+
+        var muted = settings.MutedMailFolders ?? [];
+        var selected = settings.UseThunderbird ? MailFolders.Count(f => !muted.Contains($"{f.Account}/{f.Folder}")) : 0;
+        return new MailSetup(path, path.Length == 0 ? "" : Path.GetFileName(path.TrimEnd('\\', '/')), exists, files,
+            settings.UseThunderbird, settings.UseThunderbird ? MailFolders.Count : 0, selected, MailBusy);
+    }
+
+    /// <summary>「检查邮件」 and 「现在读取」: the mail sources only, not the web, not the daily marker (R4, R5).</summary>
+    public async Task<MailReadOutcome> RunMailReadAsync(CancellationToken ct = default)
+    {
+        var none = new MailReadOutcome(0, DateTimeOffset.Now, "manual", 0, 0, 0, 0, 0, 0, 0, MailTrouble.None, []);
+        if (!_mailGate.Wait(0)) return none with { Trouble = MailTrouble.Busy };
+        try
+        {
+            var mail = BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher).Where(s => s.Kind == "email").ToList();
+            if (mail.Count == 0) return none with { Trouble = MailTrouble.NotSetUp };
+            try
+            {
+                var result = await Poller.RunSourcesAsync(mail, DateTime.Today, ct, "manual").ConfigureAwait(false);
+                return result.Mail ?? none with { Trouble = MailTrouble.Failed };
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // only the kind of failure is kept, never its text (R29)
+                return none with { Trouble = MailTrouble.Failed };
+            }
+        }
+        finally
+        {
+            _mailGate.Release();
+        }
+    }
+
+    /// <summary>Saves (or clears, with null) the mail folder. Does not read (R36). None: saved.</summary>
+    public MailTrouble SetMailFolder(string? path)
+    {
+        var settings = SettingsStore.Load(SettingsPath);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            SettingsStore.Save(SettingsPath, settings with { InboxPath = null });
+            Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+            return MailTrouble.None;
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path.Trim());
+        }
+        catch (Exception)
+        {
+            return MailTrouble.FolderMissing;
+        }
+
+        if (!Directory.Exists(full)) return MailTrouble.FolderMissing;
+        static bool Inside(string folder, string root)
+        {
+            var a = Path.GetFullPath(folder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            var b = Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            return a.StartsWith(b, StringComparison.OrdinalIgnoreCase);
+        }
+        var settingsFolder = Path.GetDirectoryName(SettingsPath) ?? SettingsPath;
+        if (Inside(full, Root) || Inside(full, settingsFolder)) return MailTrouble.Failed;
+
+        SettingsStore.Save(SettingsPath, settings with { InboxPath = full });
+        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+        return MailTrouble.None;
     }
 
     /// <summary>
@@ -137,7 +249,10 @@ public sealed class CogniCustosRuntime
     /// <summary>Re-scan Thunderbird after the user adds an account there.</summary>
     public void RescanMail()
     {
-        MailFolders = ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles());
+        // while Thunderbird is off, none of its files is opened (design 11, R2)
+        MailFolders = SettingsStore.Load(SettingsPath).UseThunderbird
+            ? ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles())
+            : [];
         Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
     }
 
@@ -366,7 +481,8 @@ public sealed class CogniCustosRuntime
 
         var webCookies = new WebSessionCookies();
         var webFetcher = new HttpWebFetcher();
-        var poller = new InfoPoller(raw, gate, BuildSources(settingsPath, mailSource, webCookies, webFetcher), settingsPath);
+        var mailLog = new MailLog(tasks.DbPath);
+        var poller = new InfoPoller(raw, gate, BuildSources(settingsPath, mailSource, webCookies, webFetcher), settingsPath, mail: mailLog);
         var emailAccounts = new EmailAccountsService(settingsPath);
         var webSources = new WebSourcesService(settingsPath);
         var selfDocs = new SelfDocs(appRoot ?? CogniCustos.Core.SelfDocs.ResolveAppRoot());
@@ -392,7 +508,10 @@ public sealed class CogniCustosRuntime
             Portal = new PortalService(new PortalSession(),
                 () => SettingsStore.Load(settingsPath).WebAllowedDomains ?? [], tasks, schedule, gate,
                 knowledge, Path.Combine(data, "portal-files"), tasks.DbPath, raw),
-            MailFolders = ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles()),
+            MailFolders = SettingsStore.Load(settingsPath).UseThunderbird
+                ? ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles())
+                : [],
+            Mail = mailLog,
             SettingsPath = settingsPath,
             MailSource = mailSource,
             Reminders = new ReminderLog(tasks.DbPath),

@@ -294,7 +294,7 @@
                         <StackPanel Grid.Column="0" Spacing="6" VerticalAlignment="Center">
                           <!-- tag, the portal's kind of change, the title, the course code -->
                           <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-                            <Border Grid.Column="0" Classes="tagChip" Classes.portal="{Binding IsPortal}" IsVisible="{Binding HasTag}"
+                            <Border Grid.Column="0" Classes="tagChip" Classes.portal="{Binding TagIsCalm}" IsVisible="{Binding HasTag}"
                                     Margin="0,0,8,0" VerticalAlignment="Center">
                               <TextBlock Text="{Binding Tag}" />
                             </Border>
@@ -844,11 +844,12 @@
       </Grid>
 
       <!-- page: inbox (what waits for the user's decision) -->
-      <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,*" Margin="40,28,40,84">
+      <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,Auto,*" Margin="40,28,40,84">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto">
           <TextBlock Grid.Column="0" Classes="pageTitle" Text="{DynamicResource Inbox.Title}"
                      VerticalAlignment="Center" />
-          <Button Grid.Column="1" Classes="mini" Command="{Binding CheckMailCommand}" Margin="0,0,8,0">
+          <Button Grid.Column="1" Name="InboxCheckMail" Classes="mini" Command="{Binding CheckMailCommand}" Margin="0,0,8,0"
+                  IsEnabled="{Binding CanCheckMail}" ToolTip.Tip="{Binding MailCheckTip}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <TextBlock Classes="glyph" Text="{StaticResource GlyphMail}" FontSize="14" />
               <TextBlock Text="{DynamicResource Inbox.CheckMail}" FontSize="13" VerticalAlignment="Center" />
@@ -870,9 +871,16 @@
         </Grid>
         <TextBlock Grid.Row="1" Text="{DynamicResource Inbox.Hint}" FontSize="14" TextWrapping="Wrap"
                    Foreground="{DynamicResource Text2}" Margin="0,8,0,0" />
-        <TextBlock Grid.Row="2" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
+        <!-- the mail status line: how the last read went; it stays, unlike a toast (design 11, 5.2) -->
+        <StackPanel Grid.Row="2" Name="MailStatus" Orientation="Horizontal" Spacing="8" Margin="0,6,0,0" IsVisible="{Binding HasMailStatus}">
+          <TextBlock Name="MailStatusText" Text="{Binding MailStatusText}" FontSize="13" TextWrapping="Wrap" MaxWidth="760"
+                     Classes.warn="{Binding MailStatusIsWarn}" Classes="mailStatus" VerticalAlignment="Center" />
+          <Button Name="MailStatusAction" Classes="link" FontSize="13" Content="{Binding MailStatusActionText}"
+                  Command="{Binding MailStatusActionCommand}" IsVisible="{Binding HasMailStatusAction}" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Grid.Row="3" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
                    TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,6,0,0" />
-        <Grid Grid.Row="3" Margin="0,14,0,0">
+        <Grid Grid.Row="4" Margin="0,14,0,0">
           <TextBlock Text="{DynamicResource Inbox.Empty}" IsVisible="{Binding Cards[1].IsEmpty}"
                      Classes="caption" VerticalAlignment="Top" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -890,7 +898,7 @@
                           <StackPanel Spacing="8">
                             <!-- tag, the portal's kind of change, then the title with its course code -->
                             <Grid ColumnDefinitions="Auto,Auto,*">
-                              <Border Grid.Column="0" Classes="tagChip" Classes.plan="{Binding IsPlan}" Classes.portal="{Binding IsPortal}"
+                              <Border Grid.Column="0" Classes="tagChip" Classes.plan="{Binding IsPlan}" Classes.portal="{Binding TagIsCalm}"
                                       IsVisible="{Binding HasTag}" Margin="0,0,10,0" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Tag}" />
                               </Border>
@@ -900,7 +908,8 @@
                               </Border>
                               <WrapPanel Grid.Column="2" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding DisplayTitle}" FontSize="16" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource Text1}" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Text1}" TextWrapping="Wrap" MaxLines="2"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayTitle}"
                                            VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <Border Classes="courseChip" IsVisible="{Binding HasCourse}" VerticalAlignment="Center">
                                   <TextBlock Text="{Binding Course}" />
@@ -917,7 +926,23 @@
                               </Border>
                               <TextBlock Classes="portalLine" Classes.blocked="{Binding IsBlocked}" Text="{Binding PortalLine}"
                                          IsVisible="{Binding HasPortalLine}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                              <TextBlock Name="InboxMailEffect" Classes="portalLine" Classes.blocked="{Binding IsBlocked}" Text="{Binding MailEffect}"
+                                         IsVisible="{Binding HasMailEffect}" TextWrapping="Wrap" VerticalAlignment="Center" />
                             </WrapPanel>
+                            <!-- a mail card: what the program filled in by rule; who sent it, when, attachments; how it starts -->
+                            <TextBlock Name="InboxMailCaution" Classes="cautionLine" Text="{Binding MailCaution}" IsVisible="{Binding HasMailCaution}" />
+                            <StackPanel Name="InboxMailFrom" Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsMail}">
+                              <TextBlock Classes="glyph" Text="{StaticResource GlyphPerson}" FontSize="13" Foreground="{DynamicResource Text3}"
+                                         VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding MailFromLine}" FontSize="13" Foreground="{DynamicResource Text2}" MaxWidth="520"
+                                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding MailFromLine}" VerticalAlignment="Center" />
+                              <TextBlock Classes="glyph" Text="{StaticResource GlyphAttach}" FontSize="13" Foreground="{DynamicResource Text3}"
+                                         IsVisible="{Binding HasAttachments}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                              <TextBlock Text="{Binding AttachmentText}" FontSize="13" Foreground="{DynamicResource Text2}"
+                                         IsVisible="{Binding HasAttachments}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Name="InboxMailPreview" Text="{Binding Preview}" FontSize="13" Foreground="{DynamicResource Text2}"
+                                       MaxLines="1" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasPreview}" />
                             <!-- why the card is back, or what the task says now (design 03, 5.1) -->
                             <TextBlock Name="InboxPortalNote" Classes="portalLine" Text="{Binding PortalNote}"
                                        IsVisible="{Binding HasPortalNote}" TextWrapping="Wrap" />
@@ -1305,6 +1330,7 @@
                      Foreground="{DynamicResource Text2}" IsVisible="{Binding Dialog.ShowBody}" />
 
           <!-- a decision about a pending item: the same tag, time, place and source lines as its row -->
+          <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding Dialog.HasEntry}">
           <ContentControl Name="DialogEntry" Content="{Binding Dialog.Entry}" IsVisible="{Binding Dialog.HasEntry}">
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="vm:InboxEntry">
@@ -1312,7 +1338,7 @@
                         CornerRadius="12" Padding="16,12">
                   <StackPanel Spacing="8">
                     <Grid ColumnDefinitions="Auto,Auto,*">
-                      <Border Grid.Column="0" Classes="tagChip" Classes.plan="{Binding IsPlan}" Classes.portal="{Binding IsPortal}"
+                      <Border Grid.Column="0" Classes="tagChip" Classes.plan="{Binding IsPlan}" Classes.portal="{Binding TagIsCalm}"
                               IsVisible="{Binding HasTag}" Margin="0,0,10,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Tag}" />
                       </Border>
@@ -1339,6 +1365,29 @@
                     <!-- a portal card: what confirming does (the renderer lines below say what is written) -->
                     <TextBlock Classes="portalLine" Classes.blocked="{Binding IsBlocked}" Text="{Binding PortalLine}"
                                IsVisible="{Binding HasPortalLine}" TextWrapping="Wrap" />
+                    <!-- a mail card (design 11, 5.3): who, when, where from, attachments, the mail's words, how it starts -->
+                    <TextBlock Classes="cautionLine" Text="{Binding MailCaution}" IsVisible="{Binding HasMailCaution}" />
+                    <Grid Name="DialogMailFacts" ColumnDefinitions="96,*" RowDefinitions="Auto,Auto,Auto,Auto" IsVisible="{Binding IsMail}">
+                      <TextBlock Grid.Row="0" Classes="mailFactLabel" Text="{Binding FromLabel}" />
+                      <SelectableTextBlock Grid.Row="0" Grid.Column="1" Classes="mailFact" Text="{Binding SenderFull}" />
+                      <TextBlock Grid.Row="1" Classes="mailFactLabel" Text="{Binding SentLabel}" />
+                      <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="mailFact" Text="{Binding SentFull}" />
+                      <TextBlock Grid.Row="2" Classes="mailFactLabel" Text="{Binding SourceLabel}" />
+                      <SelectableTextBlock Grid.Row="2" Grid.Column="1" Classes="mailFact" Text="{Binding SourceText}" />
+                      <TextBlock Grid.Row="3" Classes="mailFactLabel" Text="{Binding AttachmentsLabel}" IsVisible="{Binding HasAttachments}" />
+                      <SelectableTextBlock Grid.Row="3" Grid.Column="1" Classes="mailFact" Text="{Binding AttachmentsFull}" IsVisible="{Binding HasAttachments}" />
+                    </Grid>
+                    <Border Name="DialogMailEvidence" Classes="quote" IsVisible="{Binding HasEvidence}">
+                      <TextBlock Text="{Binding EvidenceText}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                    </Border>
+                    <Border Name="DialogMailPreview" Classes="quote" IsVisible="{Binding HasPreview}">
+                      <TextBlock Text="{Binding Preview}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                    </Border>
+                    <Button Name="DialogMailOpen" Classes="link" HorizontalAlignment="Left" MinHeight="36" FontSize="13" Content="{Binding MailOpenText}"
+                            IsVisible="{Binding IsMail}"
+                            Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).OpenMailOriginalCommand}"
+                            CommandParameter="{Binding}" />
+                    <TextBlock Classes="caption" Text="{Binding WritesHeading}" IsVisible="{Binding IsMail}" />
                     <!-- a study plan: its days and its small week, as on its card -->
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PlanFactLine}"
                                     HorizontalAlignment="Left" IsVisible="{Binding IsPlan}" />
@@ -1357,6 +1406,7 @@
               </DataTemplate>
             </ContentControl.ContentTemplate>
           </ContentControl>
+          </ScrollViewer>
 
           <!-- the student's corrections to a pending item, before confirming it -->
           <ContentControl Name="DialogForm" Content="{Binding Dialog.Form}" IsVisible="{Binding Dialog.HasForm}">
@@ -1442,6 +1492,42 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- ===================== A MAIL'S KEPT TEXT (design 11, 5.5): plain, selectable, no links ===================== -->
+    <Grid Grid.ColumnSpan="3" ZIndex="42" Name="MailViewerOverlay" IsVisible="{Binding MailViewer.IsOpen}">
+      <Border Name="MailViewerBackdrop" Background="#47000000" PointerPressed="OnMailViewerBackdropPressed" />
+      <Border Classes="surface" Width="680" MaxHeight="620" Padding="24,20" HorizontalAlignment="Center" VerticalAlignment="Center"
+              BoxShadow="0 24 60 0 #33000000">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+            <TextBlock Classes="sectionTitle" FontSize="18" Text="{Binding MailViewer.Title}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Name="MailViewerClose" Classes="icon" Width="36" Height="36" Command="{Binding MailViewer.CloseCommand}"
+                    ToolTip.Tip="{Binding MailViewer.CloseText}" AutomationProperties.Name="{Binding MailViewer.CloseText}">
+              <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="14" />
+            </Button>
+          </Grid>
+          <SelectableTextBlock Grid.Row="1" Text="{Binding MailViewer.Subject}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
+                               Foreground="{DynamicResource Text1}" Margin="0,8,0,0" />
+          <SelectableTextBlock Grid.Row="2" Text="{Binding MailViewer.SenderText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" Margin="0,4,0,0" />
+          <StackPanel Grid.Row="3" Spacing="2" Margin="0,2,0,8">
+            <TextBlock Text="{Binding MailViewer.SentAndSource}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+            <TextBlock Text="{Binding MailViewer.AttachmentsLine}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}"
+                       IsVisible="{Binding MailViewer.HasAttachments}" />
+          </StackPanel>
+          <ScrollViewer Grid.Row="4" Name="MailViewerScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <SelectableTextBlock Name="MailViewerBody" Text="{Binding MailViewer.Body}" FontSize="14" TextWrapping="Wrap"
+                                 Foreground="{DynamicResource Text1}" />
+          </ScrollViewer>
+          <ItemsControl Grid.Row="5" ItemsSource="{Binding MailViewer.Notes}" Margin="0,10,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="sys:String">
+                <TextBlock Classes="caption" Text="{Binding}" TextWrapping="Wrap" Margin="0,1" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
       </Border>
     </Grid>
 

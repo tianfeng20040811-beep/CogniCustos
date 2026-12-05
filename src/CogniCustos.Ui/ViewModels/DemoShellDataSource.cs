@@ -350,7 +350,8 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         // cards come before it (there are none until the demo portal has been read: DemoShellDataSource.Portal.cs)
         var rows = new List<CardItem>(PortalRows());
         if (PlanRow() is { } plan) rows.Add(plan);
-        if (!_demoDecided.Contains("demo-1")) rows.Add(first);
+        // the sample mail cards (design 11, 6.7): 01 is the old demo-1, read yesterday; 02-04 after 检查邮件
+        rows.AddRange(MailRows());
         if (!_demoDecided.Contains("demo-2")) rows.Add(second);
         return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), rows);
     }
@@ -359,9 +360,12 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     {
         if (item.Ref is not ("demo-1" or "demo-2")) return null; // only the sample items can be edited
         if (_demoEdits.TryGetValue(item.Ref, out var edit)) return edit;
-        var day = DateTime.Today.AddDays(item.Ref == "demo-1" ? 3 : 6);
-        var (start, end) = item.Ref == "demo-1" ? ("15:00", "17:00") : ("09:00", "11:00");
-        return new PendingDraft(item.Title, day, start, end, item.Place ?? string.Empty, day, HasEvent: true, HasTask: true);
+        // demo-1 is mail 01 (D6 09:00-11:00, DK A); demo-2 the assistant's item on today + 3
+        var day = DateTime.Today.AddDays(item.Ref == "demo-1" ? 6 : 3);
+        var (start, end) = ("09:00", "11:00");
+        var title = item.Ref == "demo-1" ? DemoMailSet.For(DateTime.Today)[0].Subject : item.Title;
+        var place = item.Ref == "demo-1" ? "DK A" : item.Place ?? string.Empty;
+        return new PendingDraft(title, day, start, end, place, day, HasEvent: true, HasTask: true);
     }
 
     public string? RevisePending(CardItem item, PendingDraft draft)
@@ -467,6 +471,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     // card leaves the demo's own list, so the reload after it does not bring it back
     public string? IncomingConfirmed(CardItem item)
     {
+        if (MailDecided(item)) return null;
         if (item.Ref is "demo-1" or "demo-2")
         {
             // a sample card confirmed really lands on the sample calendar (design 12, F12)
@@ -483,6 +488,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public string? IncomingIgnored(CardItem item)
     {
+        if (MailDecided(item)) return null;
         if (item.Ref is "demo-1" or "demo-2")
         {
             _demoDecided.Add(item.Ref);
@@ -546,14 +552,14 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public bool SetOnlyMailbox(string mailbox) => true;
 
-    public string FetchNow() => Localizer.Get("Demo.FetchMail");
+    public string FetchNow() => string.Empty;
 
     public void RescanMail()
     {
     }
 
     public IReadOnlyList<EmailAccountInfo> EmailAccounts() =>
-        [new EmailAccountInfo("student@usm.my", "outlook.office365.com", 993, 7, true)];
+        [new EmailAccountInfo("student@student.example.edu", "outlook.office365.com", 993, 7, true)];
 
     public string? AddEmailAccount(string address, string host, int port, string secret, int lookbackDays,
         bool unreadOnly) => null;

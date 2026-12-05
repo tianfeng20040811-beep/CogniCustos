@@ -576,7 +576,7 @@ internal static partial class Program
             PumpConfirmation(vm);
             Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
                 "confirm did not take the item out of pending");
-            Check(vm.Cards[0].Items.Any(i => i.Title == first.Title), "the confirmed item did not reach the calendar card");
+            Check(vm.Cards[0].Items.Any(i => i.Title == (first.Heading ?? first.Title)), "the confirmed item did not reach the calendar card");
             Check(vm.PendingPreview.All(e => e.Head != first), "the today page still lists the confirmed item");
             Check(vm.PendingCount == countBefore - 1, "the count next to the title did not follow");
 
@@ -679,7 +679,7 @@ internal static partial class Program
             Pump();
             Check(vm.Settings.Selected?.Key == "Section.EmailRetrieval", "selection was reset by the language switch");
             Check(vm.Settings.SelectedTitle == Localizer.Get("Section.EmailRetrieval"), "selection title went stale");
-            Check(vm.Settings.SelectedTitle == "邮件抓取配置", $"unexpected title: {vm.Settings.SelectedTitle}");
+            Check(vm.Settings.SelectedTitle == "邮件读取", $"unexpected title: {vm.Settings.SelectedTitle}"); // renamed by design 11, 5.6
         });
 
         // ---- regression C: user rows ----
@@ -1683,7 +1683,8 @@ internal static partial class Program
                 ("reminder", () => ShellScenarios.Apply(vm, "reminder")),
             };
             // the school portal's screens (plan section 十.3): the settings card in every state, the cards, the record
-            steps = steps.Concat(ShellScenarios.PortalStates.Select(s => (s, (Action)(() => ShellScenarios.Apply(vm, s))))).ToArray();
+            steps = steps.Concat(ShellScenarios.PortalStates.Select(s => (s, (Action)(() => ShellScenarios.Apply(vm, s))))).ToArray(); // and the mail screens (design 11, 8.2)
+            steps = steps.Concat(ShellScenarios.MailStates.Where(s => s != "inbox-mail-reading").Select(s => (s, (Action)(() => ShellScenarios.Apply(vm, s))))).ToArray();
 
             var leaks = new List<string>();
             foreach (var (state, apply) in steps)
@@ -2049,7 +2050,7 @@ internal static partial class Program
 
         Test("drawer_mail_button_reads_and_relists", (_, _) =>
         {
-            var source = new RecordingSource();
+            var source = new RecordingSource { MailStatusAnswer = MailStatusInfo.NotWired with { Available = true, FolderPath = @"C:\mail", FolderName = "mail", FolderFiles = 3 } };
             var shell = new ShellViewModel(source);
             Pump();
 
@@ -2060,8 +2061,9 @@ internal static partial class Program
                 System.Threading.Thread.Sleep(16);
             }
 
-            Check(source.FetchCalls == 1, $"the mail button did not fetch (calls={source.FetchCalls})");
-            Check(shell.Toast.Contains("fetched"), $"the result was not reported: '{shell.Toast}'");
+            // design 11 (R4, R28): the button reads mail only, through MailReadAsync, and the status line tells the result
+            Check(source.MailReadCalls == 1 && source.FetchCalls == 0, $"the mail button did not read mail once (calls={source.MailReadCalls})");
+            Check(shell.MailStatusText == MailText.LastRead(source.MailReadAnswer, DateTime.Now), $"the status line is '{shell.MailStatusText}'");
         });
 
         // ---- reasoning record list and thought trace (two independent entries) ----
@@ -2346,10 +2348,11 @@ internal static partial class Program
             Check(!pending.Items.Contains(item), "the confirmed item stayed in the pending card");
             // design 12 (F9, F12): nothing is added by hand; the sample calendar has it on its day (today + 3),
             // read again; the reminder list changes only for today or tomorrow, so not here
-            Check(vm.Cards[0].Items.Count == planBefore + 1 && vm.Cards[0].Items.Any(i => i.Title == item.Title),
+            Check(vm.Cards[0].Items.Count == planBefore + 1 && vm.Cards[0].Items.Any(i => i.Title == (item.Heading ?? item.Title)),
                 "the plan card does not show the confirmed item from the data");
-            vm.Calendar.ShowDay(DateTime.Today.AddDays(3), string.Empty);
-            Check(vm.Calendar.DayRows.Any(r => r.Title == item.Title), "the confirmed item is not on its calendar day");
+            // the first sample card is mail 01: its exam on today + 6 (design 11, 6.7)
+            vm.Calendar.ShowDay(DateTime.Today.AddDays(6), string.Empty);
+            Check(vm.Calendar.DayRows.Any(r => r.Title == (item.Heading ?? item.Title)), "the confirmed item is not on its calendar day");
             Check(vm.Today.Items.Count == lineBefore, "the reminder list grew by a row made up by hand");
         });
 
@@ -3408,7 +3411,7 @@ internal static partial class Program
             var exam = vm.Inbox[0];
             Check(exam.HasTag && exam.Tag == Localizer.Get("Card.Tag.Mail"), "the exam item lost its tag");
             Check(exam.HasTime && exam.HasPlace && !exam.PlaceMissing, "the exam item must carry a time and a place");
-            Check(exam.Place == Localizer.Get("Demo.Incoming.Place"), $"unexpected place '{exam.Place}'");
+            Check(exam.Place == "DK A", $"unexpected place '{exam.Place}'");
             var group = vm.Inbox[1];
             Check(group.HasTime && !group.HasPlace && group.PlaceMissing,
                 "an item with a time but no place must say that the place is not stated");
@@ -5032,6 +5035,8 @@ internal static partial class Program
         });
         // ---- the school portal (plan section 十.3): Program.Portal.cs ----
         PortalTests();
+        // ---- mail reading (design 11): Program.Mail.cs ----
+        MailTests();
         // ---- the calendar and the reminders from one list (design 12): Program.Calendar.cs ----
         CalendarTests();
 
@@ -5485,6 +5490,42 @@ internal sealed partial class RecordingSource : IShellDataSource
     }
 
     public int FetchCalls { get; private set; }
+
+    // ---------- mail (design 11): every answer set by the test ----------
+
+    public MailStatusInfo MailStatusAnswer { get; set; } = MailStatusInfo.NotWired with { Available = true };
+
+    public MailReadResult MailReadAnswer { get; set; } = new("m1", DateTime.Now, false, 3, 0, 1, 1, 1, 0, 0, false,
+        MailProblem.None, MailProblem.None, MailNextStep.None);
+
+    public int MailReadCalls { get; private set; }
+
+    /// <summary>Holds a read until it is set.</summary>
+    public TaskCompletionSource? MailReadGate { get; set; }
+
+    public MailProblem MailFolderAnswer { get; set; } = MailProblem.None;
+
+    public List<string?> MailFoldersSaved { get; } = [];
+
+    public MailOriginal? MailOriginalAnswer { get; set; }
+
+    public MailStatusInfo MailStatus() => MailStatusAnswer;
+
+    public async Task<MailReadResult> MailReadAsync(CancellationToken ct = default)
+    {
+        MailReadCalls++;
+        if (MailReadGate is { } gate) await gate.Task;
+        MailStatusAnswer = MailStatusAnswer with { LastRead = MailReadAnswer };
+        return MailReadAnswer;
+    }
+
+    public MailProblem SetMailFolder(string? path)
+    {
+        MailFoldersSaved.Add(path);
+        return MailFolderAnswer;
+    }
+
+    public MailOriginal? MailOriginalOf(string key) => MailOriginalAnswer;
 
     public string FetchNow()
     {

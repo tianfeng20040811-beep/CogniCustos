@@ -143,7 +143,7 @@ public sealed class StripDay
 /// may describe one proposal as several rows (one per place it would be written to); rows
 /// that share a reference are one entry here, so there is one card and one decision.
 /// </summary>
-public sealed class InboxEntry
+public sealed partial class InboxEntry
 {
     public InboxEntry(IReadOnlyList<CardItem> rows)
     {
@@ -169,6 +169,14 @@ public sealed class InboxEntry
             Time = PortalWhen(portal);
             Place = string.Empty;
             OldTime = PortalOldWhen(portal);
+        }
+
+        // a mail card (design 11): its subject as the title, the time and place from what the proposal holds now
+        if (Head.Mail is { } mail)
+        {
+            Title = MailTitle(mail);
+            Time = MailTime(mail);
+            Place = mail.Place ?? string.Empty;
         }
 
         var details = new List<string>();
@@ -203,13 +211,14 @@ public sealed class InboxEntry
     public bool HasPlace => !string.IsNullOrWhiteSpace(Place);
 
     /// <summary>An event with a time but no stated place: say so instead of leaving a gap (the portal never states one).</summary>
-    public bool PlaceMissing => HasTime && !HasPlace && !IsPortal;
+    public bool PlaceMissing => HasTime && !HasPlace && !IsPortal
+                                && (Head.Mail is null || Head.Mail.Category is MailCategory.Exam or MailCategory.Event);
 
     public bool HasTimeOrPlace => HasTime || HasPlace || HasOldTime;
 
-    public string? Tag => Head.Tag;
+    public string? Tag => Head.Mail is { } mail ? MailTag(mail) : Head.Tag;
 
-    public bool HasTag => Head.HasTag;
+    public bool HasTag => !string.IsNullOrWhiteSpace(Tag);
 
     public IReadOnlyList<string> Details { get; }
 
@@ -249,7 +258,7 @@ public sealed class InboxEntry
     public bool IsPortal => Head.Portal is not null;
 
     /// <summary>The grey chip after the tag: 时间变了 / 课件 / 门户上不见了 (a new deadline has none).</summary>
-    public string? KindChip => Head.Portal?.Kind switch
+    public string? KindChip => Head.Mail is { } mail ? MailCategoryText(mail.Category) : Head.Portal?.Kind switch
     {
         // which way it moved: 提前了 / 推迟了; the same day with another time is still 时间变了
         PortalCardKind.TimeChanged => Localizer.Get(Moved(Head.Portal) switch
@@ -321,7 +330,7 @@ public sealed class InboxEntry
     public bool HasFacts => HasTimeOrPlace || HasStatus;
 
     /// <summary>The list's row under the title: the time strip, the submission chip and the portal's line.</summary>
-    public bool HasFactRow => IsNotPlan && (HasFacts || HasPortalLine);
+    public bool HasFactRow => IsNotPlan && (HasFacts || HasPortalLine || HasMailEffect);
 
     /// <summary>The portal card's buttons say what they do (design 03, 5.1); the shared confirm label on every other row.</summary>
     public string PrimaryLabel => Localizer.Get(Head.Portal?.Kind switch
@@ -355,10 +364,10 @@ public sealed class InboxEntry
     public bool HasPortalNote => PortalNote is not null;
 
     /// <summary>False when the dry run says confirming would fail: the primary button is disabled (UI-20).</summary>
-    public bool CanConfirm => Head.Portal?.CanConfirm ?? true;
+    public bool CanConfirm => Head.Portal?.CanConfirm ?? Head.Mail?.CanConfirm ?? true;
 
     /// <summary>A portal card that cannot be confirmed now: its line says why, in amber.</summary>
-    public bool IsBlocked => IsPortal && !CanConfirm;
+    public bool IsBlocked => (IsPortal || IsMail) && !CanConfirm;
 
     /// <summary>
     /// Nothing runs on this card: while "下载并收录" runs, both buttons are off. The shell builds the entries
@@ -382,7 +391,7 @@ public sealed class InboxEntry
     public bool IsConfirming { get; set; }
 
     /// <summary>A portal card hides the renderer lines in the list; the details dialog still shows what would be written.</summary>
-    public bool ShowDetailsInList => !IsPortal;
+    public bool ShowDetailsInList => !IsPortal && !IsMail;
 
     /// <summary>The renderer lines under the card in the list (never on a portal card).</summary>
     public bool ShowDetails => HasDetails && ShowDetailsInList;

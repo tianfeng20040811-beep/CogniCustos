@@ -288,6 +288,27 @@
               <TextBlock Text="{DynamicResource Settings.Email.Note}" FontSize="13"
                          Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
 
+              <!-- the mail folder (design 11, 5.4): saving does not read -->
+              <Border Name="MailFolderCard" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="{DynamicResource Mail.Folder.Title}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                  <TextBlock Text="{DynamicResource Mail.Folder.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBox Grid.Column="0" Name="MailFolderPath" Classes="field" Text="{Binding Settings.EmailRetrieval.FolderPath, Mode=TwoWay}"
+                             PlaceholderText="{DynamicResource Mail.Folder.Placeholder}" />
+                    <Button Grid.Column="1" Name="MailFolderSave" Classes="mini filled" MinHeight="36" Content="{DynamicResource Mail.Folder.Save}"
+                            Command="{Binding Settings.EmailRetrieval.SaveFolderCommand}" IsEnabled="{Binding Settings.EmailRetrieval.CanSaveFolder}" />
+                    <Button Grid.Column="2" Name="MailFolderClear" Classes="mini" MinHeight="36" Content="{DynamicResource Mail.Folder.Clear}"
+                            Command="{Binding Settings.EmailRetrieval.ClearFolderCommand}" IsVisible="{Binding Settings.EmailRetrieval.FolderIsSet}" />
+                  </Grid>
+                  <TextBlock Name="MailFolderState" Text="{Binding Settings.EmailRetrieval.FolderStateText}" FontSize="13"
+                             Classes="mailStatus" Classes.warn="{Binding Settings.EmailRetrieval.FolderStateIsWarn}" />
+                  <TextBlock Name="MailFolderNote" Text="{Binding Settings.EmailRetrieval.FolderNoteText}" FontSize="13" TextWrapping="Wrap"
+                             Classes="mailStatus" Classes.warn="{Binding Settings.EmailRetrieval.FolderNoteIsWarn}"
+                             IsVisible="{Binding Settings.EmailRetrieval.HasFolderNote}" />
+                </StackPanel>
+              </Border>
+
               <Border Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
                 <StackPanel Spacing="6">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
@@ -350,6 +371,30 @@
                 </StackPanel>
               </Border>
 
+              <!-- read now, the last read, and what it can and cannot do: each sentence true (R34) -->
+              <TextBlock Text="{DynamicResource Mail.Thunderbird.Limit}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Button Grid.Column="0" Name="MailReadNow" Classes="mini filled" MinHeight="36" Content="{Binding Settings.EmailRetrieval.ReadNowLabel}"
+                        Command="{Binding Settings.EmailRetrieval.ReadNowCommand}" IsEnabled="{Binding Settings.EmailRetrieval.CanReadNow}" />
+                <TextBlock Grid.Column="1" Name="MailLastRead" Text="{Binding Settings.EmailRetrieval.LastReadText}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Name="MailSeeInbox" Classes="link" FontSize="13" Content="{Binding Settings.EmailRetrieval.SeeInboxText}"
+                        Command="{Binding Settings.EmailRetrieval.SeeInboxCommand}" IsVisible="{Binding Settings.EmailRetrieval.HasSeeInbox}" />
+              </Grid>
+              <TextBlock Text="{DynamicResource Mail.Auto.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <StackPanel Name="MailClaims" Spacing="4">
+                <TextBlock Text="{DynamicResource Mail.Can.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                <ItemsControl ItemsSource="{Binding Settings.EmailRetrieval.Claims}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" Margin="0,1" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <!-- the manual server entry is not offered: nothing reads with it (design 11, R35); its code stays -->
+              <StackPanel Spacing="12" IsVisible="{Binding Settings.EmailRetrieval.ShowManualAccounts}">
               <Button Classes="chipGhost" HorizontalAlignment="Left"
                       Content="{Binding Settings.EmailRetrieval.AdvancedLabel}"
                       Command="{Binding Settings.EmailRetrieval.ToggleAdvancedCommand}" />
@@ -429,6 +474,7 @@
                              IsVisible="{Binding Settings.EmailRetrieval.HasAddStatus}" />
                 </StackPanel>
               </Border>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 

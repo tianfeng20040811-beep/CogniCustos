@@ -494,6 +494,20 @@ public interface IShellDataSource
     /// </summary>
     string? UseModelSpeech(bool useModel);
 
+    // ---------- mail reading (design 11): mail files on this computer, one read at a time ----------
+
+    /// <summary>How mail reading is set up and how the last read went.</summary>
+    MailStatusInfo MailStatus() => MailStatusInfo.NotWired;
+
+    /// <summary>Reads the mail sources once (not the web, not the daily marker).</summary>
+    Task<MailReadResult> MailReadAsync(CancellationToken ct = default) => Task.FromResult(MailReadResult.NotWired);
+
+    /// <summary>Saves (or clears, with null) the mail folder; None: saved. Does not read.</summary>
+    MailProblem SetMailFolder(string? path) => MailProblem.NotAvailable;
+
+    /// <summary>The kept text of one mail, shown to the student as it is (no model).</summary>
+    MailOriginal? MailOriginalOf(string key) => null;
+
     // ---------- the calendar and the reminders from one list (design 12, R1) ----------
 
     /// <summary>Everything the calendar shows from <paramref name="from"/> to <paramref name="to"/> (both inclusive), in display order.</summary>

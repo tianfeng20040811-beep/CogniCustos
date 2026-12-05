@@ -1179,6 +1179,31 @@
     <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
   </Style>
 
+  <!-- a mail card's caution line (shared with design 07): what the program filled in by rule -->
+  <Style Selector="TextBlock.cautionLine">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <!-- the mail status line on To confirm: amber when a read did not work -->
+  <Style Selector="TextBlock.mailStatus">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="TextBlock.mailStatus.warn">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+  <Style Selector="TextBlock.mailFactLabel">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="Margin" Value="0,2" />
+  </Style>
+  <Style Selector="SelectableTextBlock.mailFact">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Margin" Value="0,2" />
+  </Style>
+
   <!-- above the first card of one portal read: "学校门户 · 今天 14:05 读取 · 5 条" -->
   <Style Selector="TextBlock.batchHeader">
     <Setter Property="FontSize" Value="12.5" />

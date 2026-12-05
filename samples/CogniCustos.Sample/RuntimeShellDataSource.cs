@@ -322,13 +322,21 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         // the school portal's cards: their facts read once, each read's cards kept together (the batch header)
         var pending = _rt.Gate.Pending().Where(p => p.Id != planRow?.Ref).ToList();
         var portal = PortalCardInfos(pending);
+        var mail = MailFactsOf(pending);
 
-        foreach (var proposal in InboxOrder(pending, portal))
+        foreach (var proposal in InboxOrder(pending, portal, mail))
         {
             var preview = _rt.Gate.Preview(proposal.Id);
             if (portal.TryGetValue(proposal.Id, out var portalCard))
             {
                 items.AddRange(PortalRows(proposal, preview, portalCard));
+                continue;
+            }
+
+            // a mail card: its facts from the mail ledger (design 11, F5)
+            if (mail.TryGetValue(proposal.Id, out var mailFacts))
+            {
+                items.AddRange(MailRows(proposal, preview, mailFacts));
                 continue;
             }
 
@@ -801,6 +809,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     {
         var settings = SettingsStore.Load(_rt.SettingsPath);
         SettingsStore.Save(_rt.SettingsPath, settings with { UseThunderbird = enabled });
+        // switched on: its mailboxes are listed now; switched off: none of its files is looked at (design 11, R2)
+        _rt.RescanMail();
         return true;
     }
 

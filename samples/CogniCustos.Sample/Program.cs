@@ -12,6 +12,16 @@ internal static class Program
             return MailPeek.Run();
         }
 
+        if (args.Contains("--mail-demo"))
+        {
+            return MailCommands.Demo(args);
+        }
+
+        if (args.Contains("--mail-read"))
+        {
+            return MailCommands.ReadAsync().GetAwaiter().GetResult();
+        }
+
         if (args.Contains("--fetch-now"))
         {
             return FetchNow.RunAsync().GetAwaiter().GetResult();

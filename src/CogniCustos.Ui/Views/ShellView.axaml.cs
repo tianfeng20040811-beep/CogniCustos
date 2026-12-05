@@ -95,6 +95,13 @@ public sealed partial class ShellView : UserControl
             scroll.Offset = scroll.Offset.WithY(top is { } y ? Math.Min(y, end) : end);
         }, DispatcherPriority.Background);
 
+    /// <summary>A press on the backdrop closes the mail text; the details dialog under it stays.</summary>
+    private void OnMailViewerBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel vm) vm.MailViewer.Close();
+        e.Handled = true;
+    }
+
     /// <summary>Click outside the help panel or the reminder list closes it.</summary>
     private void OnBackdropPressed(object? sender, PointerPressedEventArgs e)
     {

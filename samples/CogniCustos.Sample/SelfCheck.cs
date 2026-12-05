@@ -351,8 +351,9 @@ internal static partial class SelfCheck
 
             // the school portal through the bridge, against a made-up Moodle on 127.0.0.1 (SelfCheck.Portal.cs)
             var portalOk = PortalChecks(root);
+            var mailOk = MailChecks(root);
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

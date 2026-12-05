@@ -8,8 +8,13 @@ namespace CogniCustos.Core;
 /// <param name="Key">A stable identity for dedupe (Message-ID for mail; URL for a page).</param>
 /// <param name="From">Who sent it, when the source knows (mail only).</param>
 /// <param name="When">When it arrived, when the source knows.</param>
+/// <param name="Mail">The whole mail as read (design 11, F1); null for a page or a plain text file's extras.</param>
+/// <param name="AltKey">The key a folder file had before the upgrade (R7): read before means read.</param>
+/// <param name="Mailbox">Thunderbird: the mailbox; a folder: the folder's own name.</param>
+/// <param name="Folder">Thunderbird: the folder inside the mailbox; a folder source: empty.</param>
 public sealed record FetchedItem(string Kind, string Source, string Title, string Text, string? Url = null,
-    string Key = "", string? From = null, DateTime? When = null);
+    string Key = "", string? From = null, DateTime? When = null,
+    ParsedMail? Mail = null, string? AltKey = null, string? Mailbox = null, string? Folder = null);
 
 /// <summary>A place the poller reads from. Web pages and an inbox folder are enough for v1.</summary>
 public interface IInfoSource
@@ -58,7 +63,7 @@ public sealed class InfoKeywords
         var haystack = (title + " " + text).ToLowerInvariant();
 
         if (Ignored.Any(w => haystack.Contains(w.ToLowerInvariant()))) return "promo";
-        return _words.Any(w => haystack.Contains(w.ToLowerInvariant())) ? "important" : "routine";
+        return _words.Any(w => haystack.Contains(w.ToLowerInvariant())) || LatinAny.IsMatch(haystack) ? "important" : "routine";
     }
 
     public bool LooksImportant(string title, string text)
@@ -66,16 +71,47 @@ public sealed class InfoKeywords
         var haystack = (title + " " + text).ToLowerInvariant();
         if (Ignored.Any(w => haystack.Contains(w, StringComparison.OrdinalIgnoreCase))) return false;
 
-        return _words.Any(w => haystack.Contains(w, StringComparison.OrdinalIgnoreCase));
+        return _words.Any(w => haystack.Contains(w, StringComparison.OrdinalIgnoreCase)) || LatinAny.IsMatch(haystack);
+    }
+
+    // design 11, 6.2: Latin words match as whole words, any case ("example" is not an exam). Malay words [UNVERIFIED].
+    private static Regex LatinWords(string words) => new(@"\b(?:" + words + @")\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex LatinExam = LatinWords("exam|exams|examination|examinations|midterm|mid-term|quiz|quizzes|peperiksaan|ujian|kuiz");
+    private static readonly Regex LatinWork = LatinWords("assignment|assignments|submission|submissions|deadline|due|overdue|tugasan");
+    private static readonly Regex LatinAdmin = LatinWords("registration|pendaftaran|yuran");
+    private static readonly Regex LatinAny = LatinWords(
+        "exam|exams|examination|examinations|midterm|mid-term|quiz|quizzes|peperiksaan|ujian|kuiz|assignment|assignments|submission|submissions|deadline|due|overdue|tugasan|registration|pendaftaran|yuran|postponed|rescheduled|cancelled|canceled|ditunda|dibatalkan");
+
+    /// <summary>The category key as stored: exam, assignment, admin, event, notice.</summary>
+    public static string Category(string bucket) => bucket switch
+    {
+        "考试" => "exam",
+        "作业" => "assignment",
+        "行政" => "admin",
+        "活动" => "event",
+        _ => "notice",
+    };
+
+    /// <summary>True when the text states a time range ("09:00 - 11:00"), not one clock time.</summary>
+    public static bool IsRange(string text) => Regex.IsMatch(text ?? string.Empty,
+        @"\d{1,2}[:：]\d{2}\s*(?:[APap]\.?[Mm]\.?)?\s*[-–~至到]\s*\d{1,2}[:：]\d{2}");
+
+    /// <summary>R20: the line the date was found on, trimmed, at most 120 characters.</summary>
+    public static string EvidenceLine(string text, int index)
+    {
+        var start = text.LastIndexOf('\n', Math.Max(0, Math.Min(index, text.Length - 1))) + 1;
+        var end = text.IndexOf('\n', Math.Min(index, text.Length));
+        var line = (end < 0 ? text[start..] : text[start..end]).Trim();
+        return SensitiveContentChecker.ClipSafely(line, 120);
     }
 
     public string Bucket(string title, string text)
     {
         var haystack = title + " " + text;
-        if (haystack.Contains("考试") || haystack.Contains("exam")) return "考试";
-        if (haystack.Contains("缴费") || haystack.Contains("注册")) return "行政";
+        if (haystack.Contains("考试") || LatinExam.IsMatch(haystack)) return "考试";
+        if (haystack.Contains("缴费") || haystack.Contains("注册") || LatinAdmin.IsMatch(haystack)) return "行政";
         if (haystack.Contains("会议") || haystack.Contains("讲座")) return "活动";
-        if (haystack.Contains("作业") || haystack.Contains("截止")) return "作业";
+        if (haystack.Contains("作业") || haystack.Contains("截止") || LatinWork.IsMatch(haystack)) return "作业";
         return "通知";
     }
 
@@ -95,19 +131,28 @@ public sealed class InfoKeywords
         BucketLabel(Bucket(title, text)) + PromptLanguage.L("：", ": ") + title.Trim();
 
     /// <summary>The first plausible date in the text, as a date only (no time guessing).</summary>
-    public DateTime? FindDate(string text, DateTime today)
+    public DateTime? FindDate(string text, DateTime today) => FindDateWithText(text, today)?.Date;
+
+    /// <summary>
+    /// The first plausible date, the words it was written as and where (R18, R20). A date without a year takes the
+    /// reference day's year (the sent date when known), or the next year when that falls before the reference.
+    /// </summary>
+    public (DateTime Date, string Matched, int Index)? FindDateWithText(string text, DateTime reference)
     {
         var ymd = Regex.Match(text, @"(?<y>20\d{2})[-/.](?<m>\d{1,2})[-/.](?<d>\d{1,2})");
-        if (ymd.Success) return Build(ymd.Groups["y"].Value, ymd.Groups["m"].Value, ymd.Groups["d"].Value);
+        if (ymd.Success && Build(ymd.Groups["y"].Value, ymd.Groups["m"].Value, ymd.Groups["d"].Value) is { } full)
+            return (full, ymd.Value, ymd.Index);
 
-        var md = Regex.Match(text, @"(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*日");
+        var md = Regex.Match(text, @"(?:(?<y>20\d{2})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*日");
         if (md.Success)
         {
-            var sameYear = Build(today.Year.ToString(), md.Groups["m"].Value, md.Groups["d"].Value);
+            if (md.Groups["y"].Success)
+                return Build(md.Groups["y"].Value, md.Groups["m"].Value, md.Groups["d"].Value) is { } dated ? (dated, md.Value, md.Index) : null;
+            var sameYear = Build(reference.Year.ToString(), md.Groups["m"].Value, md.Groups["d"].Value);
             if (sameYear is null) return null;
 
             // "4 月 6 日" written in November means next year's April, not last April
-            return sameYear.Value < today.Date ? sameYear.Value.AddYears(1) : sameYear;
+            return (sameYear.Value < reference.Date ? sameYear.Value.AddYears(1) : sameYear.Value, md.Value, md.Index);
         }
 
         return null;
@@ -292,56 +337,82 @@ public sealed class WebInfoSource : IInfoSource
 }
 
 /// <summary>
-/// Reads an inbox folder: one file per message (.txt or .eml). Subject is the first line.
-/// A folder keeps v1 credential-free; an IMAP source can implement the same interface.
+/// Reads a mail folder on this computer: one file per mail. A .eml is read as a mail (subject, sender, sent time,
+/// body, attachment names: design 11, F1); a .txt or .md is its first line and its text. Top level only, newest 200,
+/// nothing over 8 MB (R6). No account, no network.
 /// </summary>
-public sealed class InboxInfoSource : IInfoSource
+public sealed class InboxInfoSource : IInfoSource, IMailSourceReport
 {
+    public const int MaxFiles = 200;
+    public const long MaxBytes = 8L * 1024 * 1024;
+
     private readonly string _folder;
 
     public InboxInfoSource(string folder) => _folder = folder;
 
     public string Kind => "email";
 
+    public MailSourceReport LastReport { get; private set; } = new("folder", "", 0, 0, 0, MailTrouble.None);
+
+    public static bool IsMailFile(string path) => Path.GetExtension(path).ToLowerInvariant() is ".txt" or ".eml" or ".md";
+
     public Task<IReadOnlyList<FetchedItem>> FetchAsync(CancellationToken ct)
     {
         var items = new List<FetchedItem>();
-        if (!Directory.Exists(_folder)) return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
-
-        foreach (var file in Directory.EnumerateFiles(_folder, "*.*", SearchOption.TopDirectoryOnly))
+        var name = Path.GetFileName(_folder.TrimEnd('\\', '/'));
+        if (!Directory.Exists(_folder))
         {
-            var extension = Path.GetExtension(file).ToLowerInvariant();
-            if (extension is not (".txt" or ".eml" or ".md")) continue;
+            LastReport = new MailSourceReport("folder", name, 0, 0, 0, MailTrouble.FolderMissing);
+            return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
+        }
+
+        var files = Directory.EnumerateFiles(_folder, "*.*", SearchOption.TopDirectoryOnly).Where(IsMailFile)
+            .Select(f => new FileInfo(f)).OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+        var unreadable = 0;
+        foreach (var file in files.Take(MaxFiles))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (file.Length > MaxBytes)
+            {
+                unreadable++;
+                continue;
+            }
 
             try
             {
-                var text = File.ReadAllText(file, Encoding.UTF8);
-                var firstLine = text.Split('\n').FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? Path.GetFileName(file);
-                var stamp = File.GetLastWriteTimeUtc(file).Ticks;
-                var from = extension == ".eml" ? Header(text, "From") : null;
-                items.Add(new FetchedItem("email", Path.GetFileName(_folder), firstLine, text, file,
-                    $"inbox:{file}|{stamp}", from, File.GetLastWriteTime(file)));
+                var bytes = File.ReadAllBytes(file.FullName);
+                var text = Encoding.UTF8.GetString(bytes);
+                // R7: the Message-ID when there is one, else a hash of the whole file; the old path-and-time key still counts
+                var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16].ToLowerInvariant();
+                var oldKey = $"inbox:{file.FullName}|{file.LastWriteTimeUtc.Ticks}";
+                if (file.Extension.Equals(".eml", StringComparison.OrdinalIgnoreCase))
+                {
+                    var mail = MailMessageParser.Parse(text);
+                    var key = mail.MessageId.Length > 0 ? "mail:" + mail.MessageId : "inbox:" + hash;
+                    items.Add(new FetchedItem("email", name, mail.Subject, mail.Body, file.FullName, key,
+                        mail.FromRaw.Length > 0 ? mail.FromRaw : null, mail.SentAt?.LocalDateTime, mail, oldKey, name, ""));
+                }
+                else
+                {
+                    var tidy = MailMessageParser.Tidy(text.Replace("\r\n", "\n"));
+                    var first = tidy.Split('\n').FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? string.Empty;
+                    var mail = new ParsedMail("", first, new MailSender("", ""), "", null, tidy.Trim(), false, false, []);
+                    items.Add(new FetchedItem("email", name, first, tidy, file.FullName, "inbox:" + hash, null, null, mail, oldKey, name, ""));
+                }
             }
-            catch
+            catch (IOException)
             {
-                // unreadable file: skip it
+                unreadable++;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                unreadable++;
             }
         }
 
+        LastReport = new MailSourceReport("folder", name, items.Count, unreadable, Math.Max(0, files.Count - MaxFiles),
+            files.Count == 0 ? MailTrouble.FolderEmpty : MailTrouble.None);
         return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
-    }
-
-    /// <summary>The first "From:" style header in the top lines of a mail file, if any.</summary>
-    private static string? Header(string text, string name)
-    {
-        foreach (var line in text.Split('\n').Take(40))
-        {
-            if (!line.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)) continue;
-            var value = line[(name.Length + 1)..].Trim();
-            return value.Length == 0 ? null : value;
-        }
-
-        return null;
     }
 }
 
@@ -349,6 +420,9 @@ public sealed class InboxInfoSource : IInfoSource
 public sealed record PollResult(int Fetched, int Important, IReadOnlyList<string> ProposalIds,
     IReadOnlyList<string> Titles, int SourceCount = 0, int Skipped = 0)
 {
+    /// <summary>The mail part of the run, when a mail source was read and the ledger is wired (design 11).</summary>
+    public MailReadOutcome? Mail { get; init; }
+
     public string Summary =>
         SourceCount == 0
             ? PromptLanguage.L("没有可抓取的来源", "No sources to fetch from")
@@ -373,10 +447,12 @@ public sealed class InfoPoller
     private IReadOnlyList<IInfoSource> _sources;
     private readonly InfoKeywords _keywords;
     private readonly string _settingsPath;
+    private readonly MailLog? _mail;
 
     public InfoPoller(IRawStore raw, IApprovalGate gate, IReadOnlyList<IInfoSource> sources,
-        string settingsPath, InfoKeywords? keywords = null)
+        string settingsPath, InfoKeywords? keywords = null, MailLog? mail = null)
     {
+        _mail = mail;
         _raw = raw;
         _gate = gate;
         _sources = sources;
@@ -402,27 +478,37 @@ public sealed class InfoPoller
         SettingsStore.Save(_settingsPath, settings with { LastFetchDate = today.ToString("yyyy-MM-dd") });
     }
 
-    public async Task<PollResult> RunAsync(DateTime today, CancellationToken ct = default)
+    public async Task<PollResult> RunAsync(DateTime today, CancellationToken ct = default, string trigger = "daily")
     {
-        var result = await RunSourcesAsync(_sources, today, ct).ConfigureAwait(false);
+        var result = await RunSourcesAsync(_sources, today, ct, trigger).ConfigureAwait(false);
 
         // only the scheduled run consumes the day; a manual subset run must not
         MarkRan(today);
         return result;
     }
 
+    /// <summary>The sources the scheduled run reads (the runtime picks the mail ones out of them).</summary>
+    public IReadOnlyList<IInfoSource> Sources => _sources;
+
     /// <summary>
-    /// Run only some sources (the drawer's web tile uses this): the same pipeline, without
-    /// consuming the daily marker, so "read the web now" does not eat today's scheduled run.
+    /// Run only some sources (the drawer's web tile, the mail button): the same pipeline, without consuming the
+    /// daily marker. Mail sources are recorded in the mail ledger as one read (design 11, F3).
     /// </summary>
     public async Task<PollResult> RunSourcesAsync(IReadOnlyList<IInfoSource> sources, DateTime today,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string trigger = "manual")
     {
         var fetched = 0;
         var important = 0;
         var skipped = 0;
         var proposalIds = new List<string>();
         var titles = new List<string>();
+
+        var hasMail = _mail is not null && sources.Any(s => s.Kind == "email");
+        long readId = 0;
+        var startedAt = DateTimeOffset.Now;
+        if (hasMail) readId = _mail!.Begin(trigger, startedAt);
+        int newMails = 0, alreadyRead = 0, cards = 0, routine = 0, promo = 0, unreadable = 0;
+        var reports = new List<MailSourceReport>();
 
         foreach (var source in sources)
         {
@@ -431,93 +517,169 @@ public sealed class InfoPoller
             {
                 items = await source.FetchAsync(ct).ConfigureAwait(false);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch
             {
+                if (source.Kind == "email") reports.Add(new MailSourceReport(source is ThunderbirdMailSource ? "thunderbird" : "folder", "", 0, 0, 0, MailTrouble.Failed));
                 continue;
             }
 
+            if (source is IMailSourceReport reporting && source.Kind == "email") reports.Add(reporting.LastReport);
+
             foreach (var item in items)
             {
-                // a message that was already read is not news; the ledger remembers every
-                // Message-ID so a daily run only reports what changed
-                var key = item.Key.Length > 0 ? item.Key : item.Source + "|" + item.Title;
-                if (_raw.WasIngested(key))
+                var isMail = item.Kind == "email";
+                try
                 {
-                    skipped++;
-                    continue;
-                }
-
-                var artifact = _raw.Put(item.Kind, item.Source, item.Text, item.Title);
-                _raw.MarkIngested(key, item.Source);
-                fetched++;
-
-                var label = _keywords.Label(item.Title, item.Text);
-                _raw.SetLabel(artifact.Id, label);
-
-                if (label != "important") continue;
-                important++;
-
-                var haystack = item.Text + " " + item.Title;
-                var due = _keywords.FindDate(haystack, today);
-                var time = _keywords.FindTime(item.Text);
-                var place = _keywords.FindPlace(item.Text);
-                // design 12, R13: no date or clock time the source did not state; one name for the task and its entry;
-                // an entry only for a dated, timed exam, event or notice (a deadline shows on its day already)
-                var bucket = _keywords.Bucket(item.Title, item.Text);
-                var name = SensitiveContentChecker.ClipSafely(_keywords.Headline(item.Title, item.Text), 60);
-                var isEvent = due is not null && time is not null && bucket is not ("作业" or "行政");
-                var changes = new List<Change>
-                {
-                    new(BuiltinTools.TargetTasksAdd, System.Text.Json.JsonSerializer.Serialize(new
+                    // a message that was already read is not news; the ledger remembers every key (and the key it had
+                    // before the upgrade), so a daily run only reports what changed (R7)
+                    var key = item.Key.Length > 0 ? item.Key : item.Source + "|" + item.Title;
+                    var readUnderOldKey = !_raw.WasIngested(key) && item.AltKey is { Length: > 0 } alt && _raw.WasIngested(alt);
+                    if (readUnderOldKey) _raw.MarkIngested(key, item.Source); // remembered under the new key too: a copy is not new
+                    if (readUnderOldKey || _raw.WasIngested(key))
                     {
-                        title = name,
-                        due = due?.ToString("yyyy-MM-dd"),
-                        level = "mid",
-                        note = PromptLanguage.L(
-                            $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
-                            $"Fetched from {item.Source}" + (place is null ? "" : $", place: {place}")),
-                    })),
-                };
+                        skipped++;
+                        if (isMail) alreadyRead++;
+                        continue;
+                    }
 
-                if (isEvent)
-                {
-                    changes.Add(new Change(PlannerTools.TargetScheduleAdd,
-                        System.Text.Json.JsonSerializer.Serialize(new
+                    // an empty body is stored as its title line, never as nothing (R11, Q5)
+                    var stored = item.Text.Trim().Length > 0 ? item.Text : item.Title.Trim().Length > 0 ? item.Title : "(no text)";
+                    var artifact = _raw.Put(item.Kind, item.Source, stored, item.Title);
+                    _raw.MarkIngested(key, item.Source);
+                    fetched++;
+                    if (isMail) newMails++;
+
+                    var label = _keywords.Label(item.Title, item.Text);
+                    _raw.SetLabel(artifact.Id, label);
+
+                    var bucket = _keywords.Bucket(item.Title, item.Text);
+                    // dates come from the subject and the body only, never the headers; a year left out is the sent date's (R18)
+                    var reference = item.When ?? today;
+                    var found = _keywords.FindDateWithText(item.Title + "\n" + item.Text, reference);
+                    var due = found?.Date;
+                    var time = due is null ? null : _keywords.FindTime(item.Text);
+                    // a homework or fee notice's clock time is when it is due, never an event of its own (design 12, R13)
+                    var isRange = time is not null && InfoKeywords.IsRange(item.Text) && time.Value.Start != time.Value.End;
+                    var timeKind = time is null ? "none"
+                        : bucket is "作业" or "行政" || time.Value.Start == "23:59" ? "deadline"
+                        : isRange ? "range"
+                        : "start";
+                    if (timeKind == "deadline" && isRange) time = (time!.Value.End, time.Value.End);
+                    var place = _keywords.FindPlace(item.Text);
+                    string? proposalId = null;
+                    string? proposedStart = null, proposedEnd = null;
+
+                    if (label == "important")
+                    {
+                        important++;
+                        // design 12, R13: no date or clock time the source did not state; one name for the task and its
+                        // entry; an entry only for a dated, timed exam, event or notice (a deadline shows on its day already)
+                        var name = SensitiveContentChecker.ClipSafely(_keywords.Headline(item.Title, item.Text), 60);
+                        var isEvent = due is not null && time is not null && timeKind is "range" or "start";
+                        var changes = new List<Change>
                         {
-                            date = due!.Value.ToString("yyyy-MM-dd"),
-                            start = time!.Value.Start,
-                            end = time.Value.End,
-                            title = name,
-                            place,
-                        })));
+                            new(BuiltinTools.TargetTasksAdd, System.Text.Json.JsonSerializer.Serialize(new
+                            {
+                                title = name,
+                                due = due?.ToString("yyyy-MM-dd"),
+                                level = "mid",
+                                note = PromptLanguage.L(
+                                    $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
+                                    $"Fetched from {item.Source}" + (place is null ? "" : $", place: {place}")),
+                            })),
+                        };
+
+                        if (isEvent)
+                        {
+                            proposedStart = time!.Value.Start;
+                            proposedEnd = time.Value.End;
+                            changes.Add(new Change(PlannerTools.TargetScheduleAdd,
+                                System.Text.Json.JsonSerializer.Serialize(new
+                                {
+                                    date = due!.Value.ToString("yyyy-MM-dd"),
+                                    start = proposedStart,
+                                    end = proposedEnd,
+                                    title = name,
+                                    place,
+                                })));
+                        }
+
+                        // the pending card leads with the brief: date/time first, then the category
+                        var title = _keywords.Brief(item.Title, item.Text, due, isEvent ? time : null);
+                        // a web page is a notice, not mail (plan defect 24)
+                        var tag = item.Kind == "web"
+                            ? PromptLanguage.L("重要通知", "Important notice")
+                            : PromptLanguage.L("重要邮件", "Important mail");
+                        var fromLine = string.IsNullOrWhiteSpace(item.From)
+                            ? ""
+                            : PromptLanguage.L($"发件人：{item.From}\n", $"From: {item.From}\n");
+                        // the sent time on this computer's clock (Q3)
+                        var whenLine = item.When is { } when
+                            ? PromptLanguage.L($"时间：{when:yyyy-MM-dd HH:mm}\n", $"Received: {when:yyyy-MM-dd HH:mm}\n")
+                            : "";
+                        var description = PromptLanguage.L(
+                                              $"{tag} · {bucket}\n来源：{item.Source}\n",
+                                              $"{tag} · {InfoKeywords.BucketLabel(bucket)}\nSource: {item.Source}\n") +
+                                          fromLine + whenLine +
+                                          (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
+                                          (item.Text.Length > 2000 ? item.Text[..2000] + "…" : item.Text);
+
+                        var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
+                        proposalId = proposal.Id;
+                        proposalIds.Add(proposal.Id);
+                        titles.Add(item.Title);
+                        if (isMail) cards++;
+                    }
+                    else if (isMail)
+                    {
+                        if (label == "promo") promo++;
+                        else routine++;
+                    }
+
+                    if (isMail && hasMail)
+                    {
+                        var mail = item.Mail;
+                        _mail!.Add(new MailFacts(key, readId, artifact.Id,
+                            item.Folder is { Length: > 0 } ? "thunderbird" : "folder",
+                            item.Mailbox ?? item.Source, item.Folder ?? "",
+                            mail?.Subject ?? item.Title, mail?.From.Name ?? "", mail?.From.Address ?? "",
+                            mail?.SentAt ?? (item.When is { } w ? new DateTimeOffset(w) : null),
+                            MailMessageParser.Preview(mail?.Body ?? item.Text), mail?.Attachments ?? [], mail?.BodyWasHtml ?? false,
+                            mail?.BodyTruncated ?? false, label, InfoKeywords.Category(bucket),
+                            due?.ToString("yyyy-MM-dd"), time?.Start, timeKind == "range" ? time?.End : null, place,
+                            found is { } f ? InfoKeywords.EvidenceLine(item.Title + "\n" + item.Text, f.Index) : null,
+                            timeKind, due?.ToString("yyyy-MM-dd"), proposedStart, proposedEnd, proposalId));
+                    }
                 }
-
-                // the pending card leads with the brief: date/time first, then the category
-                var title = _keywords.Brief(item.Title, item.Text, due, time);
-                // a web page is a notice, not mail (plan defect 24)
-                var tag = item.Kind == "web"
-                    ? PromptLanguage.L("重要通知", "Important notice")
-                    : PromptLanguage.L("重要邮件", "Important mail");
-                var fromLine = string.IsNullOrWhiteSpace(item.From)
-                    ? ""
-                    : PromptLanguage.L($"发件人：{item.From}\n", $"From: {item.From}\n");
-                var whenLine = item.When is { } when
-                    ? PromptLanguage.L($"时间：{when:yyyy-MM-dd HH:mm}\n", $"Received: {when:yyyy-MM-dd HH:mm}\n")
-                    : "";
-                var description = PromptLanguage.L(
-                                      $"{tag} · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n",
-                                      $"{tag} · {InfoKeywords.BucketLabel(_keywords.Bucket(item.Title, item.Text))}\nSource: {item.Source}\n") +
-                                  fromLine + whenLine +
-                                  (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
-                                  (item.Text.Length > 2000 ? item.Text[..2000] + "…" : item.Text);
-
-                var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
-                proposalIds.Add(proposal.Id);
-                titles.Add(item.Title);
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // one mail that cannot be handled is skipped and counted; the rest go on (R29)
+                    if (isMail) unreadable++;
+                }
             }
         }
 
-        return new PollResult(fetched, important, proposalIds, titles, sources.Count, skipped);
+        MailReadOutcome? outcome = null;
+        if (hasMail)
+        {
+            var mailSources = reports;
+            var trouble = mailSources.Count > 0 && mailSources.All(r => r.Trouble != MailTrouble.None)
+                ? mailSources[0].Trouble
+                : MailTrouble.None;
+            outcome = new MailReadOutcome(readId, startedAt, trigger, newMails, alreadyRead, cards, routine, promo,
+                unreadable + mailSources.Sum(r => r.Unreadable), mailSources.Sum(r => r.LeftOut), trouble, mailSources);
+            _mail!.End(outcome);
+        }
+
+        return new PollResult(fetched, important, proposalIds, titles, sources.Count, skipped) { Mail = outcome };
     }
 }
 

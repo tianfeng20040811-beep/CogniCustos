@@ -26,7 +26,7 @@ public sealed class DatabaseTooNewException(int found, int supported)
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 15;
+    public const int Version = 16;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -52,6 +52,7 @@ public static class SqliteSchema
         if (version < 13) Step13PortalLog(conn);
         if (version < 14) Step14PortalFlow(conn);
         if (version < 15) Step15ReminderLog(conn);
+        if (version < 16) Step16MailLog(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -497,6 +498,62 @@ public static class SqliteSchema
             """);
         Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_cards_read ON portal_cards(read_id);");
     }
+
+    /// <summary>Design 11 (F3): one row per mail read and one per mail read in it; the body stays in the raw zone.</summary>
+    private static void Step16MailLog(SqliteConnection conn) => Exec(conn, """
+        CREATE TABLE IF NOT EXISTS mail_reads (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            trigger       TEXT NOT NULL,
+            started_at    TEXT NOT NULL,
+            finished_at   TEXT NULL,
+            new_mails     INTEGER NOT NULL DEFAULT 0,
+            already_read  INTEGER NOT NULL DEFAULT 0,
+            cards         INTEGER NOT NULL DEFAULT 0,
+            routine       INTEGER NOT NULL DEFAULT 0,
+            promo         INTEGER NOT NULL DEFAULT 0,
+            unreadable    INTEGER NOT NULL DEFAULT 0,
+            left_out      INTEGER NOT NULL DEFAULT 0,
+            trouble       TEXT NOT NULL DEFAULT 'none',
+            sources       TEXT NOT NULL DEFAULT '[]',
+            failure       TEXT NULL,
+            partition TEXT NOT NULL DEFAULT 'main', author TEXT NOT NULL DEFAULT 'mail',
+            source_ref TEXT NULL, representation TEXT NOT NULL DEFAULT 'value'
+        );
+        CREATE INDEX IF NOT EXISTS idx_mail_reads_started ON mail_reads(started_at);
+        CREATE TABLE IF NOT EXISTS mail_messages (
+            key            TEXT PRIMARY KEY,
+            read_id        INTEGER NOT NULL,
+            artifact_id    TEXT NULL,
+            source_kind    TEXT NOT NULL,
+            mailbox        TEXT NOT NULL DEFAULT '',
+            folder         TEXT NOT NULL DEFAULT '',
+            subject        TEXT NOT NULL DEFAULT '',
+            sender_name    TEXT NOT NULL DEFAULT '',
+            sender_address TEXT NOT NULL DEFAULT '',
+            sent_at        TEXT NULL,
+            preview        TEXT NOT NULL DEFAULT '',
+            attachments    TEXT NOT NULL DEFAULT '[]',
+            was_html       INTEGER NOT NULL DEFAULT 0,
+            truncated      INTEGER NOT NULL DEFAULT 0,
+            label          TEXT NOT NULL,
+            category       TEXT NOT NULL DEFAULT 'notice',
+            found_date     TEXT NULL,
+            found_clock    TEXT NULL,
+            found_end      TEXT NULL,
+            found_place    TEXT NULL,
+            evidence       TEXT NULL,
+            time_kind      TEXT NOT NULL DEFAULT 'none',
+            proposed_date  TEXT NULL,
+            proposed_start TEXT NULL,
+            proposed_end   TEXT NULL,
+            proposal_id    TEXT NULL,
+            skip_reason    TEXT NULL,
+            partition TEXT NOT NULL DEFAULT 'main', author TEXT NOT NULL DEFAULT 'mail',
+            source_ref TEXT NULL, representation TEXT NOT NULL DEFAULT 'value'
+        );
+        CREATE INDEX IF NOT EXISTS idx_mail_messages_read ON mail_messages(read_id);
+        CREATE INDEX IF NOT EXISTS idx_mail_messages_proposal ON mail_messages(proposal_id);
+        """);
 
     /// <summary>Design 12 (R6): the reminders the student closed, by key only; a ledger like ingested_messages.</summary>
     private static void Step15ReminderLog(SqliteConnection conn) => Exec(conn, """

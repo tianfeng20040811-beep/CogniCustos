@@ -156,6 +156,100 @@ public sealed class EmailAccountRow : ObservableObject
 /// </summary>
 public sealed class EmailRetrievalViewModel : ObservableObject
 {
+    // ---------- the mail folder, "read now" and what the page promises (design 11, 5.4, R34–R36) ----------
+
+    private string _folderPath = string.Empty;
+    private string _savedFolder = string.Empty;
+    private MailStatusInfo _mail = MailStatusInfo.NotWired;
+    private bool _reading;
+    private string _folderNote = string.Empty;
+    private bool _folderNoteIsWarn;
+
+    /// <summary>The folder box; saving it does not read (R36).</summary>
+    public string FolderPath
+    {
+        get => _folderPath;
+        set
+        {
+            if (!Set(ref _folderPath, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(CanSaveFolder));
+        }
+    }
+
+    public bool FolderIsSet => _mail.FolderSet;
+
+    public bool CanSaveFolder => _folderPath.Trim().Length > 0 && !string.Equals(_folderPath.Trim(), _savedFolder, StringComparison.OrdinalIgnoreCase);
+
+    public string FolderStateText => !_mail.FolderSet ? Localizer.Get("Mail.Folder.State.None")
+        : _mail.FolderProblem == MailProblem.FolderMissing ? Localizer.Get("Mail.Folder.State.Missing")
+        : _mail.FolderFiles == 0 ? Localizer.Get("Mail.Folder.State.Empty")
+        : string.Format(Localizer.Get("Mail.Folder.State.Ok"), _mail.FolderFiles);
+
+    public bool FolderStateIsWarn => _mail.FolderSet && _mail.FolderProblem == MailProblem.FolderMissing;
+
+    /// <summary>The line after a save or a refusal.</summary>
+    public string FolderNoteText => _folderNote;
+
+    public bool HasFolderNote => _folderNote.Length > 0;
+
+    public bool FolderNoteIsWarn => _folderNoteIsWarn;
+
+    public void ShowFolderNote(string text, bool warn)
+    {
+        _folderNote = text;
+        _folderNoteIsWarn = warn;
+        OnPropertyChanged(nameof(FolderNoteText));
+        OnPropertyChanged(nameof(HasFolderNote));
+        OnPropertyChanged(nameof(FolderNoteIsWarn));
+    }
+
+    public bool CanReadNow => _mail.Available && _mail.IsSetUp && !_reading;
+
+    public string ReadNowLabel => Localizer.Get(_reading ? "Mail.Status.ReadingShort" : "Mail.ReadNow");
+
+    public string LastReadText => _mail.LastRead is not { } read ? Localizer.Get("Mail.NeverRead")
+        : read.Problem != MailProblem.None
+            ? string.Format(Localizer.Get("Mail.LastRead.Failed"), MailText.When(read.At, DateTime.Now), MailText.Problem(read.Problem))
+            : string.Format(Localizer.Get("Mail.LastRead"), MailText.When(read.At, DateTime.Now), read.NewMails, read.Cards);
+
+    public bool HasSeeInbox => _mail.WaitingFromLastRead > 0;
+
+    public string SeeInboxText => string.Format(Localizer.Get("Mail.SeeInbox"), _mail.WaitingFromLastRead);
+
+    /// <summary>Six sentences, each true and each guarded by a test (R34).</summary>
+    public IReadOnlyList<string> Claims => Enumerable.Range(1, 6).Select(i => Localizer.Get($"Mail.Can.{i}")).ToList();
+
+    /// <summary>The manual server entry is not offered: nothing reads with it (R35).</summary>
+    public bool ShowManualAccounts => false;
+
+    public event Action<string>? SaveFolderRequested;
+    public event Action? ClearFolderRequested;
+    public event Action? ReadNowRequested;
+    public event Action? SeeInboxRequested;
+
+    private RelayCommand? _saveFolder, _clearFolder, _readNow, _seeInbox;
+
+    public RelayCommand SaveFolderCommand => _saveFolder ??= new RelayCommand(() => { if (CanSaveFolder) SaveFolderRequested?.Invoke(_folderPath.Trim()); });
+
+    public RelayCommand ClearFolderCommand => _clearFolder ??= new RelayCommand(() => ClearFolderRequested?.Invoke());
+
+    public RelayCommand ReadNowCommand => _readNow ??= new RelayCommand(() => { if (CanReadNow) ReadNowRequested?.Invoke(); });
+
+    public RelayCommand SeeInboxCommand => _seeInbox ??= new RelayCommand(() => SeeInboxRequested?.Invoke());
+
+    /// <summary>The page shows what the data source says now; the folder box keeps a path being typed.</summary>
+    public void ShowMail(MailStatusInfo status, bool reading)
+    {
+        var changed = !string.Equals(_savedFolder, status.FolderPath, StringComparison.OrdinalIgnoreCase);
+        _mail = status;
+        _reading = reading;
+        _savedFolder = status.FolderPath;
+        if (changed) FolderPath = status.FolderPath;
+        foreach (var name in new[] { nameof(FolderIsSet), nameof(CanSaveFolder), nameof(FolderStateText), nameof(FolderStateIsWarn), nameof(CanReadNow),
+                     nameof(ReadNowLabel), nameof(LastReadText), nameof(HasSeeInbox), nameof(SeeInboxText), nameof(Claims) })
+            OnPropertyChanged(name);
+    }
+
     private string _address = string.Empty;
     private string _host = string.Empty;
     private string _port = "993";

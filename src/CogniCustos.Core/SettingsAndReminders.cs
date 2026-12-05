@@ -53,7 +53,7 @@ public sealed record AppSettings
     public System.Collections.Generic.List<string>? WebSources { get; init; }
 
     /// <summary>Read mail from Thunderbird's local store (the default: no protocol, no password).</summary>
-    public bool UseThunderbird { get; init; } = true;
+    public bool UseThunderbird { get; init; } = false;
 
     /// <summary>
     /// Thunderbird folders the user turned off ("account/folder"). Null or empty means

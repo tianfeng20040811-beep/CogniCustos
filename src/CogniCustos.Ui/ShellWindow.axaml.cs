@@ -35,6 +35,8 @@ public sealed partial class ShellWindow : LocalizedWindow
             // dialog, the help panel (it opens over the reader), calendar, reader, advanced panel,
             // shell overlays.
             if (vm.Outbound.IsOpen) vm.Outbound.CancelCommand.Execute(null);
+            // a mail's kept text sits over the details dialog it was opened from
+            else if (vm.MailViewer.IsOpen) vm.MailViewer.Close();
             else if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
             else if (vm.HelpOpen) vm.CloseFloating();
             else if (vm.Calendar.IsVisible) vm.Calendar.Close();

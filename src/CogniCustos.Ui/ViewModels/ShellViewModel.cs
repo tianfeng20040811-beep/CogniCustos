@@ -145,7 +145,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         GoHomeCommand = new RelayCommand(GoHome);
         SubmitInputCommand = new RelayCommand(SubmitInput);
         MicCommand = new RelayCommand(ToggleListening);   // press to start, press again to stop
-        CheckMailCommand = new RelayCommand(() => _ = CheckMailAsync());
+        CheckMailCommand = new RelayCommand(CheckMail);
         CheckWebCommand = new RelayCommand(() => _ = CheckWebAsync());
         ReadPortalCommand = new RelayCommand(ReadPortalFromInbox);
         CancelPortalDownloadCommand = new RelayCommand(parameter =>
@@ -655,6 +655,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Inbox.Clear();
         var entries = InboxEntry.Group(Cards[1].Items);
         DecoratePortalEntries(entries);
+        DecorateMailEntries(entries);
         foreach (var entry in entries)
         {
             // a study plan is corrected on its own page, never in the one-event edit form; a portal card is
@@ -1184,6 +1185,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Outbound.RefreshText();
         Advanced.RefreshText();
         foreach (var reminder in DueReminders) reminder.RefreshText();
+        MailViewer.RefreshText();
+        RefreshMailStatus();
         foreach (var card in Cards) card.Refresh();
         RefreshTimeViews();
         RebuildLanguageMenu();
@@ -1484,30 +1487,6 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             row.SetCookieState(_source.WebCookieSet(row.Host));
     }
 
-    /// <summary>
-    /// The manual fetch: the user clicks, the app reads every permitted mailbox, and whatever
-    /// the filters call important becomes a pending proposal. Reading is I/O, so it runs off
-    /// the UI thread; the cards are rebuilt afterwards, on the dispatcher.
-    /// </summary>
-    private async Task CheckMailAsync()
-    {
-        SetToast(Localizer.Get("Tile.CheckingMail"));
-
-        string summary;
-        try
-        {
-            summary = await Task.Run(() => _source.FetchNow());
-        }
-        catch (Exception ex)
-        {
-            SetToast(ex.Message);
-            return;
-        }
-
-        ReloadBoards();
-        SetToast(summary);
-    }
-
     /// <summary>Rebuild everything the user can see from the data source.</summary>
     public void ReloadBoards()
     {
@@ -1648,6 +1627,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings.EmailRetrieval.MailFolderToggleRequested += ToggleMailFolder;
         Settings.EmailRetrieval.MailboxToggleRequested += ToggleMailbox;
         Settings.EmailRetrieval.OnlyMailboxRequested += OnlyMailbox;
+        WireMailSettings();
         Settings.WebBrowsing.AddRequested += AddWebSource;
         Settings.WebBrowsing.AllowRequested += row =>
         {
@@ -2256,6 +2236,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         // a portal card asks with its own words (保留 on a gone card; "it may appear again" on the others)
         if (AskPortalIgnore()) return;
+        if (AskMailIgnore()) return;
         OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"),
             _dialogItem is { Plan: not null } ? string.Empty : _dialogItem?.Summary ?? string.Empty);
     }

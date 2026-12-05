@@ -16,6 +16,7 @@ public static class ShellScenarios
 
         // the school portal's states have their own setup (they share the demo portal's hooks)
         if (ApplyPortal(vm, state)) return;
+        if (ApplyMail(vm, state)) return;
 
         switch (state)
         {
@@ -416,6 +417,77 @@ public static class ShellScenarios
         "inbox-portal", "inbox-portal-download", "dialog-portal-file", "dialog-portal-keep", "home-portal",
         "privacy-portal-log",
     ];
+
+    /// <summary>Mail reading (design 11, 6.7): "-zh" Chinese, "-en" English.</summary>
+    public static IReadOnlyList<string> MailStates { get; } =
+        ["inbox-mail", "inbox-mail-reading", "inbox-mail-nothing", "inbox-mail-failed", "dialog-mail", "mail-original", "mail-original-html",
+         "settings-mail", "settings-mail-notset"];
+
+    private static bool ApplyMail(ShellViewModel vm, string state)
+    {
+        var name = state;
+        string? language = null;
+        if (state.EndsWith("-zh", StringComparison.Ordinal)) { name = state[..^3]; language = Localizer.Chinese; }
+        else if (state.EndsWith("-en", StringComparison.Ordinal)) { name = state[..^3]; language = Localizer.English; }
+        if (!MailStates.Contains(name) || vm.Source is not DemoShellDataSource demo) return false;
+        if (language is not null) vm.SetLanguageCommand.Execute(language);
+        if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
+
+        void Read(DemoShellDataSource.MailDemoRead? next = null)
+        {
+            demo.MailNextRead = next;
+            var read = vm.ReadMailCoreAsync();
+            for (var i = 0; i < 50 && !read.IsCompleted; i++) System.Threading.Thread.Sleep(10);
+        }
+
+        InboxEntry Mail(string start) => vm.Inbox.First(e => e.IsMail && e.Mail!.Subject.StartsWith(start, StringComparison.Ordinal));
+
+        switch (name)
+        {
+            case "inbox-mail":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                break;
+            case "inbox-mail-reading":
+                vm.Navigate(NavPage.Inbox);
+                demo.MailHoldRead = new TaskCompletionSource();
+                _ = vm.ReadMailCoreAsync();
+                break;
+            case "inbox-mail-nothing":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                Read();
+                break;
+            case "inbox-mail-failed":
+                vm.Navigate(NavPage.Inbox);
+                Read(DemoShellDataSource.MailDemoRead.FolderMissing);
+                break;
+            case "dialog-mail":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                var exam = Mail("ABC101");
+                exam.Command?.Execute(exam.Head);
+                break;
+            case "mail-original":
+            case "mail-original-html":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                var mail = Mail(name == "mail-original" ? "ABC101" : "Urgent");
+                mail.Command?.Execute(mail.Head);
+                vm.OpenMailOriginalCommand.Execute(mail);
+                break;
+            case "settings-mail":
+                vm.OpenSettingsSection("Section.EmailRetrieval");
+                break;
+            case "settings-mail-notset":
+                demo.MailDemoFresh();
+                vm.RefreshMailStatus();
+                vm.OpenSettingsSection("Section.EmailRetrieval");
+                break;
+        }
+
+        return true;
+    }
 
     private static bool ApplyPortal(ShellViewModel vm, string state)
     {

@@ -40,7 +40,8 @@ public sealed partial class SampleWindow : Window
     {
         try
         {
-            await Task.Run(() => runtime.Poller.RunAsync(DateTime.Today));
+            // the same one place as 检查邮件: a press while it runs says "reading" (design 11, R5)
+            await Task.Run(() => runtime.RunDailyFetchAsync(DateTime.Today));
         }
         catch
         {
@@ -48,5 +49,6 @@ public sealed partial class SampleWindow : Window
         }
 
         shell.ReloadBoards();
+        shell.RefreshMailStatus();
     }
 }

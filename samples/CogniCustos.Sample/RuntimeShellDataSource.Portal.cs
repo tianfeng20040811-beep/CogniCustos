@@ -513,9 +513,14 @@ public sealed partial class RuntimeShellDataSource
     /// The order To confirm shows: as the gate lists them (newest first), except that the cards of one read
     /// stay together, at the place of that read's newest card, in the order the read staged them.
     /// </summary>
-    private static List<Proposal> InboxOrder(IReadOnlyList<Proposal> pending, IReadOnlyDictionary<string, PortalCardInfo> portal)
+    private static List<Proposal> InboxOrder(IReadOnlyList<Proposal> pending, IReadOnlyDictionary<string, PortalCardInfo> portal,
+        IReadOnlyDictionary<string, MailFacts>? mail = null)
     {
-        string? ReadOf(Proposal p) => portal.TryGetValue(p.Id, out var info) && info.ReadId.Length > 0 ? info.ReadId : null;
+        // a portal read's cards and a mail read's cards each stay together ("m" keeps the two numberings apart)
+        string? ReadOf(Proposal p) =>
+            portal.TryGetValue(p.Id, out var info) && info.ReadId.Length > 0 ? info.ReadId
+            : mail is not null && mail.TryGetValue(p.Id, out var facts) ? "m" + facts.ReadId.ToString(CultureInfo.InvariantCulture)
+            : null;
 
         var byRead = pending
             .Where(p => ReadOf(p) is not null)

@@ -69,6 +69,9 @@ public sealed class CardItem
     /// </summary>
     public PortalCardInfo? Portal { get; set; }
 
+    /// <summary>A mail card's facts (design 11): sender, sent time, preview, attachments, what the proposal holds now.</summary>
+    public MailCardInfo? Mail { get; set; }
+
     /// <summary>The one-line form used in dialogs and tooltips.</summary>
     public string Summary => HasWhen ? $"{When} · {Title}" : Title;
 }
