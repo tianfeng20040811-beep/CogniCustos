@@ -40,7 +40,7 @@ public static class ReaderCheck
             Console.WriteLine("model: none (Ollama not reachable) — the outline will fall back");
         }
 
-        var vision = new OllamaVisionModel("http://127.0.0.1:11434", "qwen3-vl:4b");
+        var vision = new OllamaVisionModel("http://127.0.0.1:11434", AppRuntime.VisionModel);
         Console.WriteLine($"vision: {vision.Id} available={vision.IsAvailable}");
 
         var reader = new RuntimeReaderService(runtime, vision,

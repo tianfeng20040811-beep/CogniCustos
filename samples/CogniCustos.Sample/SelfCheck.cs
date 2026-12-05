@@ -355,8 +355,9 @@ internal static partial class SelfCheck
             var modelsOk = ModelRoleChecks(root);
             var routesOk = RouteChecks(root);
             var knowledgeOk = KnowledgeChecks(root);
+            var imageOk = ImageChecks(root);
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

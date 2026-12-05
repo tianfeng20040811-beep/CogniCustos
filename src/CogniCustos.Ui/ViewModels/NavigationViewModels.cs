@@ -812,6 +812,79 @@ public sealed class ChatMessage : ObservableObject
     /// <summary>How the request was sorted (design 05); the line under the answer is made from it and the stamp.</summary>
     public AnswerRoute? RouteInfo { get; set; }
 
+    // ---- a picture in the question (design 07, 5.2) ----
+
+    private Avalonia.Media.IImage? _picture;
+    private string _pictureText = string.Empty;
+    private bool _pictureTruncated;
+    private bool _pictureOpen;
+    private bool _canCancelImage;
+    private bool _inboxLink;
+
+    /// <summary>The small preview of the picture sent (at most 96 px); null for messages without one.</summary>
+    public Avalonia.Media.IImage? Picture
+    {
+        get => _picture;
+        set
+        {
+            if (!Set(ref _picture, value)) return;
+            OnPropertyChanged(nameof(HasPicture));
+        }
+    }
+
+    public bool HasPicture => _picture is not null;
+
+    public string PictureText
+    {
+        get => _pictureText;
+        set
+        {
+            if (!Set(ref _pictureText, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(HasPictureText));
+            OnPropertyChanged(nameof(PictureTextHeader));
+        }
+    }
+
+    public bool HasPictureText => _pictureText.Length > 0;
+
+    public string PictureTextHeader => string.Format(Localizer.Get("Assistant.Image.TextHeader"), _pictureText.Length);
+
+    public bool PictureTruncated
+    {
+        get => _pictureTruncated;
+        set => Set(ref _pictureTruncated, value);
+    }
+
+    public bool PictureTextOpen
+    {
+        get => _pictureOpen;
+        set
+        {
+            if (!Set(ref _pictureOpen, value)) return;
+            OnPropertyChanged(nameof(PictureToggleText));
+        }
+    }
+
+    public string PictureToggleText => Localizer.Get(_pictureOpen ? "Assistant.Image.Collapse" : "Assistant.Image.Expand");
+
+    public Mvvm.RelayCommand TogglePictureTextCommand => _togglePicture ??= new Mvvm.RelayCommand(() => PictureTextOpen = !PictureTextOpen);
+
+    private Mvvm.RelayCommand? _togglePicture;
+
+    /// <summary>The waiting bubble while a picture is read: 「取消识别」 shows.</summary>
+    public bool CanCancelImage
+    {
+        get => _canCancelImage;
+        set => Set(ref _canCancelImage, value);
+    }
+
+    /// <summary>The answer to a picture that staged a card offers 「去待确认」.</summary>
+    public bool InboxLink
+    {
+        get => _inboxLink;
+        set => Set(ref _inboxLink, value);
+    }
+
     // ---- where the answer came from (design 06, 5.5) ----
 
     public const int SourcesShown = 4;

@@ -1224,6 +1224,13 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     private void SubmitInput()
     {
         var text = InputText.Trim();
+        // a picture may be sent without words (design 07, R24)
+        if (HasAttachment)
+        {
+            _ = SubmitWithImageAsync(text);
+            return;
+        }
+
         if (text.Length == 0) return;
 
         InputText = string.Empty;

@@ -38,6 +38,9 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>How the request was sorted and what the turn did (design 05, L1); null when no answer came (L3).</summary>
     public RouteTrace? Route { get; init; }
 
+    /// <summary>The card a picture turn staged (design 07, F12); null when it staged none.</summary>
+    public string? ImageProposalId { get; init; }
+
     /// <summary>The materials and pages this answer was given (design 06, R28), in the order used; the program writes them, not the model.</summary>
     public IReadOnlyList<AnswerSource> Sources { get; init; } = [];
 
@@ -911,7 +914,7 @@ public sealed partial class CogniCustosRuntime
 
     /// <summary>A word that asks for a change: 安排, 改到, 挪…; add, move, book…; tambahkan, jadualkan….</summary>
     private static readonly System.Text.RegularExpressions.Regex ChangeVerb = new(
-        @"加一个|加个|加任务|加到|添加|新建|建个|定个|定一个|提醒|安排|排到|排进|排一下|放进|记一下|记下|记个|记到|删除|删掉|改到|改成|改一下|挪|订个|订一下|订在|取消|"
+        @"加一个|加个|加任务|加到|加进|添加|新建|建个|定个|定一个|提醒|安排|排到|排进|排一下|放进|记一下|记下|记个|记到|删除|删掉|改到|改成|改一下|挪|订个|订一下|订在|取消|"
         + @"\b(?:add|create|new task|remind|schedule|reschedule|move|book|set (?:a|an|up|my)|put|block (?:out|off)|mark|delete|cancel|change|remove|plan|push back)\b|"
         + @"\b(?:tambah\w*|jadual\w*|padam\w*|pindah\w*|ingatkan|susun\w*|buatkan|masukkan|letak\w*|ubah\w*)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -924,7 +927,7 @@ public sealed partial class CogniCustosRuntime
 
     /// <summary>Wording that is a command wherever it stands: "…，记一下？", "帮我加个任务".</summary>
     private static readonly System.Text.RegularExpressions.Regex StrongCommand = new(
-        @"帮我(?:加|记|订|设|排一下)|帮(?:我|忙)(?:把[^，,。？?]{0,12})?(?:安排|改到|改成|挪|删|取消)|给我(?:加|记|订|设)|提醒我|记一下|记下来|加个任务|加到(?:日历|日程|任务|待办)|\b(?:remind me|set a reminder|ingatkan)\b",
+        @"帮我(?:加|记|订|设|排一下)|帮(?:我|忙)(?:把[^，,。？?]{0,12})?(?:安排|改到|改成|挪|删|取消)|给我(?:加|记|订|设)|提醒我|记一下|记下来|加个任务|加(?:到|进)(?:日历|日程|任务|待办)|\b(?:remind me|set a reminder|ingatkan)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>Asking to be told something: "请问…", "tell me how…".</summary>
@@ -1669,6 +1672,10 @@ public sealed partial class CogniCustosRuntime
         /// <summary>No answer came (the model failed, or the student kept it from the cloud): no route line (L3).</summary>
         public bool Failed { get; set; }
 
+        /// <summary>A turn with a picture (design 07, R13, R14): the reference block, and whether the program staged a card.</summary>
+        public string? ImageBlock { get; set; }
+        public bool ImageStaged { get; set; }
+
         /// <summary>What the student typed went to the cloud this turn, and how it was checked before (K10, K11).</summary>
         public bool Sent { get; set; }
         public string? Check { get; set; }
@@ -1793,11 +1800,16 @@ public sealed partial class CogniCustosRuntime
         var background = string.Join("\n\n", new[] { request ? string.Empty : guidance, EarlierTurns(forCloud, trace) }.Where(part => part.Length > 0));
         if (background.Length > 0) asked = background + "\n" + PromptLanguage.L("--- 现在 ---", "--- Now ---") + "\n" + asked;
         // the student's own materials: code finds the passages, the model words the answer, code names the sources
-        var (used, searched) = await FindMaterialAsync(userMessage, decision.Lookup, ct).ConfigureAwait(false);
+        // a turn with a picture does not look in the knowledge base: the picture's text is the reference (design 07, R13)
+        var (used, searched) = trace.ImageBlock is null
+            ? await FindMaterialAsync(userMessage, decision.Lookup, ct).ConfigureAwait(false)
+            : ([], false);
         if (used.Count > 0) asked += "\n\n" + MaterialBlock(used);
+        if (trace.ImageBlock is { } picture)
+            asked += "\n\n" + picture + (trace.ImageStaged ? "\n" + ImageMessages.AlreadyStaged() : string.Empty);
         trace.Retrieved.AddRange(used.Select(RecordLine));
         // once someone else's text is in the context, nothing acts this turn without the student
-        var tainted = used.Count > 0;
+        var tainted = used.Count > 0 || trace.ImageBlock is not null;
         var cited = used.ToList();
         trace.Passages = cited;
         var notDone = new List<string>();
@@ -1826,6 +1838,10 @@ public sealed partial class CogniCustosRuntime
             if (waiting > 0)
                 notes.Add(PromptLanguage.L($"还没有写入：{waiting} 条提议在“待确认”里，确认后才生效。",
                     $"Not written yet: {waiting} proposal(s) are waiting in To confirm."));
+            else if (trace.ImageBlock is not null)
+            {
+                // a picture turn: the program's own notes already say what came of it (design 07, 11)
+            }
             else if (!removed && !wroteNotes && heldBack)
                 notes.Add(PromptLanguage.L("这次只当作提问，没有生成提议；要改动请直接说，例如“帮我安排…”。",
                     "This was taken as a question, so no proposal was made; to change something, ask for it, e.g. \"please schedule …\"."));
@@ -1895,6 +1911,12 @@ public sealed partial class CogniCustosRuntime
                 outcome = PromptLanguage.L("这一轮带了资料、网页内容或学生的笔记，不会执行不经确认的操作。请直接回答问题，并告诉学生这一步没有做。",
                     "Materials, web text or the student's notes are in this turn, so nothing is done without confirmation. Answer the question and say this was not done.");
             }
+            else if (ChangingTools.Contains(call.ToolName) && trace.ImageBlock is not null)
+            {
+                // items in a picture are extracted by the program only (design 07, R14)
+                Log?.Invoke($"tool {call.ToolName} -> not run, this turn holds a picture's text");
+                outcome = ImageMessages.ToolHeld();
+            }
             else if (ChangingTools.Contains(call.ToolName) && decision.HoldChanges)
             {
                 heldBack = true;
@@ -1944,6 +1966,9 @@ public sealed partial class CogniCustosRuntime
             return new ChatReply(PromptLanguage.L($"我生成了 {staged} 条提议，正在“待确认”里等你确认。",
                 $"I made {staged} proposals; they are waiting for you in To confirm."), note is null ? [] : [note]);
         Log?.Invoke("tool-call limit reached:\n" + transcript);
+        // a picture turn whose model kept trying held tools: the program's notes above already say what came of it
+        if (trace.ImageBlock is not null)
+            return Noted(PromptLanguage.L("图片里的文字在上面；模型这次没有给出回答。", "The text from the picture is shown above; the model gave no answer this time."));
         return Noted(PromptLanguage.L("试了几步还没有得出回答，什么都没有写入。请换个说法再问一次。",
             "After several steps there is still no answer, and nothing was written. Please ask again in other words."));
     }

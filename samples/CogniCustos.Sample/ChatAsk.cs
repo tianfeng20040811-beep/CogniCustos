@@ -17,8 +17,11 @@ public static class ChatAsk
     {
         try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
 
-        var text = string.Join(' ', args.Skip(1)).Trim();
-        if (text.Length == 0)
+        // design 07, F9: --image <png> sends a picture with the message (a PNG file, given as it is)
+        var imageAt = Array.IndexOf(args, "--image");
+        var imagePath = imageAt >= 0 && imageAt + 1 < args.Length ? args[imageAt + 1] : null;
+        var text = string.Join(' ', args.Skip(1).Where((a, i) => imageAt < 0 || (i + 1 != imageAt && i + 1 != imageAt + 1))).Trim();
+        if (text.Length == 0 && imagePath is null)
         {
             Console.WriteLine("usage: --ask <message>");
             return 1;
@@ -30,7 +33,25 @@ public static class ChatAsk
         Console.WriteLine($"asked    : {text}");
 
         var clock = Stopwatch.StartNew();
-        var reply = source.AskReplyAsync(text, new CogniCustos.Ui.ViewModels.AskProgress()).GetAwaiter().GetResult();
+        CogniCustos.Ui.ViewModels.AssistantReply? reply;
+        if (imagePath is not null)
+        {
+            var png = File.ReadAllBytes(imagePath);
+            if (png.Length < 8 || png[0] != 0x89 || png[1] != 0x50 || png[2] != 0x4E || png[3] != 0x47)
+            {
+                Console.WriteLine("image    : not a PNG file");
+                return 1;
+            }
+
+            var status = source.ImageInputStatusAsync().GetAwaiter().GetResult();
+            Console.WriteLine($"vision   : {status.Model} {status.State}");
+            var progress = new Progress<CogniCustos.Ui.ViewModels.ImageAskProgress>(p =>
+            {
+                if (p.Stage == CogniCustos.Ui.ViewModels.ImageAskStage.Read) Console.WriteLine($"read     : {p.Text.Length} chars in {clock.Elapsed.TotalSeconds:0.0} s");
+            });
+            reply = source.AskWithImageAsync(text, png, progress).GetAwaiter().GetResult();
+        }
+        else reply = source.AskReplyAsync(text, new CogniCustos.Ui.ViewModels.AskProgress()).GetAwaiter().GetResult();
         Console.WriteLine($"time     : {clock.Elapsed.TotalSeconds:0.0}s");
         Console.WriteLine($"answer   : {reply?.Answer}");
         foreach (var note in reply?.Notes ?? []) Console.WriteLine($"note     : {note}");

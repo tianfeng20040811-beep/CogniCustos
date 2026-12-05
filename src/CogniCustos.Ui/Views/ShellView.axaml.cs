@@ -156,6 +156,18 @@ public sealed partial class ShellView : UserControl
             _ = DocumentPicker.OpenIntoReaderAsync(vm, TopLevel.GetTopLevel(this));
     }
 
+    /// <summary>Design 07, R7, R24: ask whether a picture can be read now; only then open the file picker.</summary>
+    private async void OnAttachImageClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        if (!await vm.PrepareImageAsync()) return;
+        var path = await ImagePicker.PickAsync(TopLevel.GetTopLevel(this));
+        if (path is null) return;
+        var (image, problem) = ImagePicker.Load(path);
+        if (image is not null) vm.AttachImage(image);
+        else vm.RefuseImage(problem!);
+    }
+
     /// <summary>Design 06, F1: choose a material, then the dialog reads it and shows the preview.</summary>
     private async void OnImportClicked(object? sender, RoutedEventArgs e)
     {

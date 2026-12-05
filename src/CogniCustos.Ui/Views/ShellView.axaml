@@ -1137,12 +1137,20 @@
               HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,20">
         <Grid ColumnDefinitions="Auto,*,Auto,Auto">
           <!-- the microphone: one press, one utterance, text lands in the box -->
-          <Button Grid.Column="0" Width="36" Height="36" CornerRadius="18" VerticalAlignment="Bottom"
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom">
+          <Button Width="36" Height="36" CornerRadius="18" VerticalAlignment="Bottom"
                   Background="{Binding MicBackground}" BorderThickness="0"
                   Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}">
             <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16"
                        Foreground="{StaticResource InkSoft}" />
           </Button>
+          <!-- design 07: a picture, read on this computer only -->
+            <Button Name="AskImageButton" Classes="icon" Width="36" Height="36" VerticalAlignment="Bottom" Click="OnAttachImageClicked"
+                    ToolTip.Tip="{DynamicResource Composer.Image}" AutomationProperties.Name="{DynamicResource Composer.Image}"
+                    Classes.accent="{Binding HasAttachment}">
+              <TextBlock Classes="glyph" Text="&#xE8B9;" FontSize="16" Foreground="{StaticResource InkSoft}" />
+            </Button>
+          </StackPanel>
           <!-- A3: grows with the text up to about five lines, then scrolls; Enter sends and Shift+Enter
                starts a new line (ShellView.OnAskKeyDown) -->
           <TextBox x:Name="InputBox" Grid.Column="1" Classes="pill" Margin="10,4,6,4" FontSize="15"
@@ -1274,8 +1282,21 @@
                   <Panel Margin="0,5">
                     <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="270"
                             Background="{DynamicResource AccentSoft}" CornerRadius="14,14,4,14" Padding="12,8">
+                      <StackPanel Spacing="4">
+                      <Image Name="QuestionPicture" MaxWidth="96" MaxHeight="96" HorizontalAlignment="Left" Source="{Binding Picture}"
+                             IsVisible="{Binding HasPicture}" ToolTip.Tip="{DynamicResource Assistant.Image.Thumb}" />
                       <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="15"
                                            Foreground="{DynamicResource Text1}" />
+                      <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasPictureText}">
+                        <TextBlock Text="{Binding PictureTextHeader}" FontSize="12" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="chipGhost" FontSize="12" Content="{Binding PictureToggleText}" Command="{Binding TogglePictureTextCommand}" />
+                      </Grid>
+                      <ScrollViewer MaxHeight="220" IsVisible="{Binding PictureTextOpen}">
+                        <SelectableTextBlock Name="QuestionPictureText" Text="{Binding PictureText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                      </ScrollViewer>
+                      <TextBlock Text="{DynamicResource Assistant.Image.Truncated}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text2}"
+                                 IsVisible="{Binding PictureTruncated}" />
+                      </StackPanel>
                     </Border>
                     <Border IsVisible="{Binding IsAssistant}" HorizontalAlignment="Left" MaxWidth="300"
                             Background="{DynamicResource CardAlt}" CornerRadius="14,14,14,4" Padding="12,8"
@@ -1340,6 +1361,12 @@
                         <!-- design 05: kind · who answered · what was done -->
                         <TextBlock Name="AnswerStamp" Text="{Binding Stamp}" IsVisible="{Binding HasStamp}" FontSize="12"
                                    TextWrapping="Wrap" Foreground="{DynamicResource Text2}" ToolTip.Tip="{Binding StampTip}" />
+                        <Button Name="ImageCancel" Classes="mini" MinHeight="36" HorizontalAlignment="Left" IsVisible="{Binding CanCancelImage}"
+                                Content="{DynamicResource Assistant.Image.Cancel}"
+                                Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).CancelImageCommand}" />
+                        <Button Name="ImageViewPending" Classes="mini" MinHeight="32" HorizontalAlignment="Left" IsVisible="{Binding InboxLink}"
+                                Content="{DynamicResource Assistant.Image.ViewPending}"
+                                Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).NavigateCommand}" CommandParameter="Inbox" />
                       </StackPanel>
                     </Border>
                   </Panel>
@@ -1350,18 +1377,51 @@
         </Grid>
 
         <!-- status line: what the last action did (mail check, web read, errors) -->
-        <TextBlock Grid.Row="2" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
-                   TextWrapping="Wrap" Foreground="{DynamicResource Text2}" Margin="0,0,0,6" />
+        <StackPanel Grid.Row="2" Spacing="4" Margin="0,0,0,6">
+          <TextBlock Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
+                     TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+          <!-- design 07, R24: why a picture cannot be read now, and the way to the model settings -->
+          <StackPanel Name="ImageNotice" Spacing="2" IsVisible="{Binding HasImageNotice}">
+            <TextBlock Text="{Binding ImageNotice}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource CloudBadgeInk}" />
+            <Button Classes="link" Content="{DynamicResource Composer.Image.OpenSettings}" HorizontalAlignment="Left"
+                    IsVisible="{Binding ImageNoticeHasSettings}" Command="{Binding OpenModelSettingsCommand}" />
+          </StackPanel>
+        </StackPanel>
 
         <Border Grid.Row="3" CornerRadius="14" BorderBrush="{DynamicResource HairlineStrong}" BorderThickness="1"
                 Background="{DynamicResource Card}" Padding="6">
+          <StackPanel Spacing="6">
+          <!-- design 07, 5.2: the attached picture, its size, and remove -->
+          <Border Name="ImageChip" Background="{DynamicResource CardAlt}" CornerRadius="10" Padding="6" IsVisible="{Binding HasAttachment}">
+            <StackPanel Spacing="4">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <Image Grid.Column="0" Width="44" Height="44" Source="{Binding Attachment.Thumbnail}" Stretch="UniformToFill" />
+                <StackPanel Grid.Column="1" Margin="8,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Attachment.Name}" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+                  <TextBlock Text="{Binding Attachment.SizeText}" FontSize="12" Foreground="{DynamicResource Text2}" />
+                </StackPanel>
+                <Button Grid.Column="2" Name="ImageRemove" Classes="icon" Width="36" Height="36" Command="{Binding RemoveImageCommand}"
+                        ToolTip.Tip="{DynamicResource Composer.Image.Remove}" AutomationProperties.Name="{DynamicResource Composer.Image.Remove}">
+                  <TextBlock Classes="glyph" Text="&#xE711;" FontSize="12" />
+                </Button>
+              </Grid>
+              <TextBlock Name="ImageChipNote" Text="{Binding AttachmentNote}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+            </StackPanel>
+          </Border>
           <Grid ColumnDefinitions="Auto,*,Auto">
-            <Button Grid.Column="0" Width="36" Height="36" CornerRadius="18" VerticalAlignment="Bottom"
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom">
+            <Button Width="36" Height="36" CornerRadius="18" VerticalAlignment="Bottom"
                     Background="{Binding MicBackground}" BorderThickness="0"
                     Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}">
               <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16"
                          Foreground="{StaticResource InkSoft}" />
             </Button>
+            <Button Name="PanelImageButton" Classes="icon" Width="36" Height="36" VerticalAlignment="Bottom" Click="OnAttachImageClicked"
+                    ToolTip.Tip="{DynamicResource Composer.Image}" AutomationProperties.Name="{DynamicResource Composer.Image}"
+                    Classes.accent="{Binding HasAttachment}">
+              <TextBlock Classes="glyph" Text="&#xE8B9;" FontSize="16" Foreground="{StaticResource InkSoft}" />
+            </Button>
+            </StackPanel>
             <TextBox x:Name="PanelInputBox" Grid.Column="1" Classes="pill" Margin="8,0,6,0"
                      FontSize="15" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="110" MinHeight="36"
                      ToolTip.Tip="{DynamicResource Assistant.InputTip}"
@@ -1372,6 +1432,7 @@
               <TextBlock Classes="glyph" Text="&#xE724;" FontSize="16" Foreground="{DynamicResource Accent}" />
             </Button>
           </Grid>
+          </StackPanel>
         </Border>
       </Grid>
     </Border>

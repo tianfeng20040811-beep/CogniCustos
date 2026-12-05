@@ -14,7 +14,8 @@ namespace CogniCustos.Sample;
 internal static class AppRuntime
 {
     public const string OllamaUrl = "http://127.0.0.1:11434";
-    public const string VisionModel = "qwen3-vl:4b";
+    /// <summary>The default vision tag (design 07, R6); the settings' VisionModel overrides it.</summary>
+    public const string VisionModel = "qwen3-vl:2b";
 
     /// <summary>
     /// What happened at start-up that the student should know (a copy of old data that failed, a data
@@ -97,7 +98,9 @@ internal static class AppRuntime
                 $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
 
         // the vision model: the saved choice, else the default (the roles table picks an installed one, design 04, M11)
-        var vision = new OllamaVisionModel(OllamaUrl, SettingsStore.Load(runtime.SettingsPath).VisionModel ?? VisionModel);
+        // pictures are read only by an Ollama on this computer: the address from the settings is checked in Probe (design 07, R4)
+        var vision = new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, SettingsStore.Load(runtime.SettingsPath).VisionModel ?? VisionModel);
+        runtime.Vision = vision;
         WireModelRoles(runtime);
 
         if (borrowLocalModel) BorrowLocalModel(runtime);

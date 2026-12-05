@@ -36,6 +36,9 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
     /// <summary>How the request was sorted and what was done (design 05, L1); null: the stamp alone.</summary>
     public AnswerRoute? Route { get; init; }
 
+    /// <summary>The card a picture turn staged (design 07); the answer then offers 「去待确认」.</summary>
+    public string? PendingReference { get; init; }
+
     /// <summary>The materials and pages this answer used (design 06, F3), shown as tags under it.</summary>
     public IReadOnlyList<AnswerSourceInfo> Sources { get; init; } = [];
 }
@@ -306,6 +309,16 @@ public interface IShellDataSource
 
     /// <summary>The latest request records, newest first, at most <paramref name="limit"/>.</summary>
     IReadOnlyList<SandboxRequest> SandboxRequests(int limit) => [];
+
+    // ---------- a picture in the chat (proposal UC03; design 07) ----------
+
+    /// <summary>Asked before a picture is attached or sent: fresh, not a remembered answer.</summary>
+    Task<ImageInputInfo> ImageInputStatusAsync() => Task.FromResult(ImageInputInfo.Unsupported);
+
+    /// <summary>One message with a picture (PNG bytes, already scaled): read on this computer first, then answered.</summary>
+    Task<AssistantReply?> AskWithImageAsync(string instruction, byte[] png,
+        IProgress<ImageAskProgress>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult<AssistantReply?>(new AssistantReply(CogniCustos.Ui.Localization.Localizer.Get("Composer.Image.Unsupported"), []));
 
     // ---------- where portal course files are saved (real portal check, 12-06) ----------
 

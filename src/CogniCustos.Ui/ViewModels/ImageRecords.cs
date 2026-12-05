@@ -1,0 +1,17 @@
+namespace CogniCustos.Ui.ViewModels;
+
+/// <summary>Whether a picture can be read now (design 07, 6.4).</summary>
+public enum ImageInputState { Ready, NotRunning, NotInstalled, NotLocal, Unsupported }
+
+public sealed record ImageInputInfo(ImageInputState State, string Model = "", string Address = "", bool TextGoesToCloud = false)
+{
+    public static readonly ImageInputInfo Unsupported = new(ImageInputState.Unsupported);
+}
+
+public enum ImageAskStage { Reading, Read }
+
+public sealed record ImageAskProgress(ImageAskStage Stage, string Text = "", bool Truncated = false);
+
+/// <summary>How a pending card's date came from a picture; neutral fields, worded by the interface.</summary>
+public sealed record CardOrigin(string Words, string Basis, DateTime Anchor, DateTime Date, string Start,
+    bool YearAssumed, bool SlashAmbiguous, bool EndAssumed, bool AmPmUnclear, bool Edited);
