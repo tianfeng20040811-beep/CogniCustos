@@ -16,7 +16,7 @@ namespace CogniCustos.Adapters;
 /// Honest failure: when the file is missing the provider reports unavailable and the
 /// router falls back to standby instead of pretending to answer.
 /// </summary>
-public sealed class LlamaModelProvider : IModelProvider, IDisposable
+public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
 {
     private readonly string _modelPath;
     private readonly int _contextSize;
@@ -72,7 +72,11 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
             ["user"] = user,
         });
 
-    public async Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+    public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        => CompleteAsync(system, user, static _ => { }, ct);
+
+    /// <summary>The same inference, with every non-empty token handed to <paramref name="onText"/> as it comes (design 08, F-M2).</summary>
+    public async Task<string> CompleteAsync(string system, string user, Action<string> onText, CancellationToken ct = default)
     {
         // a failure is an exception, never an answer: a sentence returned here would be shown, or kept as a summary (T7)
         if (!IsAvailable)
@@ -98,6 +102,7 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
             await foreach (var token in executor.InferAsync(prompt, parameters, ct).ConfigureAwait(false))
             {
                 builder.Append(token);
+                if (!string.IsNullOrEmpty(token)) onText(token);
             }
 
             return builder.ToString().Trim();

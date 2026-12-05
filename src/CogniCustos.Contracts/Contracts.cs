@@ -54,6 +54,20 @@ public interface IModelProvider
 /// <summary>A model reached at a network address (Ollama, an OpenAI-compatible server).</summary>
 public interface INetworkModel { string BaseUrl { get; } }
 
+/// <summary>A provider that can hand its answer over piece by piece, so the first piece can be timed (design 08, F-M2).</summary>
+public interface IStreamingModelProvider : IModelProvider
+{
+    /// <param name="onText">Called for every non-empty piece of text, in order.</param>
+    Task<string> CompleteAsync(string system, string user, Action<string> onText, CancellationToken ct = default);
+}
+
+/// <summary>What Ollama reported at the end of one streamed answer (its own counters; durations in milliseconds).</summary>
+public sealed record ModelRunStats(double LoadMs, int PromptTokens, double PromptMs, int EvalTokens, double EvalMs)
+{
+    /// <summary>Generated tokens per second, from Ollama's own counters; null when it reported no time.</summary>
+    public double? TokensPerSecond => EvalMs > 0 ? EvalTokens / (EvalMs / 1000d) : null;
+}
+
 public interface IModelRouter
 {
     IReadOnlyList<IModelProvider> All { get; }

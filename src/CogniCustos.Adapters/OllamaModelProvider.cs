@@ -10,7 +10,7 @@ namespace CogniCustos.Adapters;
 /// that dsh-plugin-ollama-bridge also speaks, so the two can coexist and either can
 /// be swapped: the design is reused, not the JavaScript.
 /// </summary>
-public sealed class OllamaModelProvider : IModelProvider, INetworkModel
+public sealed class OllamaModelProvider : IStreamingModelProvider, INetworkModel
 {
     private readonly HttpClient _http;
     private readonly string _model;
@@ -26,14 +26,21 @@ public sealed class OllamaModelProvider : IModelProvider, INetworkModel
     /// <summary>Replaceable so the 15 s can be tested without waiting.</summary>
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
 
-    public OllamaModelProvider(string baseUrl, string model, double temperature = 0.2, int numPredict = 700)
+    /// <param name="handler">Only for tests: answers the HTTP calls instead of a real Ollama.</param>
+    public OllamaModelProvider(string baseUrl, string model, double temperature = 0.2, int numPredict = 700,
+        HttpMessageHandler? handler = null)
     {
         BaseUrl = baseUrl.TrimEnd('/');
         _model = model;
         Temperature = temperature;
         NumPredict = numPredict;
-        _http = new HttpClient { BaseAddress = new Uri(BaseUrl + "/"), Timeout = TimeSpan.FromSeconds(120) };
+        _http = handler is null ? new HttpClient() : new HttpClient(handler);
+        _http.BaseAddress = new Uri(BaseUrl + "/");
+        _http.Timeout = TimeSpan.FromSeconds(120);
     }
+
+    /// <summary>Ollama's own counters from the last streamed answer (design 08, M3); null before one finished.</summary>
+    public ModelRunStats? LastRun { get; private set; }
 
     public string BaseUrl { get; }
 
@@ -142,6 +149,74 @@ public sealed class OllamaModelProvider : IModelProvider, INetworkModel
         if (doc.RootElement.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content))
             return content.GetString() ?? "";
         throw new InvalidOperationException("Ollama response carried no message.content");
+    }
+
+    /// <summary>
+    /// The same request with <c>stream = true</c>: every non-empty <c>message.content</c> piece goes to
+    /// <paramref name="onText"/> as it arrives; the last line's counters are kept in <see cref="LastRun"/>.
+    /// Only <c>content</c> counts: a thinking field is not an answer (design 08, M2).
+    /// </summary>
+    public async Task<string> CompleteAsync(string system, string user, Action<string> onText, CancellationToken ct = default)
+    {
+        LastRun = null;
+        var messages = new List<object>();
+        if (!string.IsNullOrWhiteSpace(system)) messages.Add(new { role = "system", content = system });
+        messages.Add(new { role = "user", content = user });
+        var body = new
+        {
+            model = _model,
+            stream = true,
+            messages,
+            options = new { temperature = Temperature, num_predict = NumPredict }
+        };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/chat") { Content = JsonContent.Create(body) };
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _available = null;
+            throw;
+        }
+
+        using var _ = resp;
+        if (!resp.IsSuccessStatusCode)
+        {
+            _available = null;
+            var error = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            throw new InvalidOperationException($"Ollama HTTP {(int)resp.StatusCode}: {Trim(error)}");
+        }
+
+        var answer = new StringBuilder();
+        await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            if (line.Length == 0) continue;
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out var err)) throw new InvalidOperationException("Ollama: " + Trim(err.ToString()));
+            if (root.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content)
+                && content.GetString() is { Length: > 0 } piece)
+            {
+                answer.Append(piece);
+                onText(piece);
+            }
+
+            if (root.TryGetProperty("done", out var done) && done.ValueKind == JsonValueKind.True)
+            {
+                static double Ms(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.TryGetInt64(out var ns) ? ns / 1_000_000d : 0;
+                static int Count(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
+                LastRun = new ModelRunStats(Ms(root, "load_duration"), Count(root, "prompt_eval_count"), Ms(root, "prompt_eval_duration"),
+                    Count(root, "eval_count"), Ms(root, "eval_duration"));
+                break;
+            }
+        }
+
+        return answer.ToString();
     }
 
     public async Task<float[]> EmbedAsync(string text, CancellationToken ct = default)

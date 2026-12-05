@@ -2070,6 +2070,9 @@ public sealed partial class CogniCustosRuntime
     /// The chat system prompt, with the tool catalogue injected. The text itself lives in
     /// <see cref="PromptCatalog"/> so the advanced-settings panel shows exactly what is sent.
     /// </summary>
+    /// <summary>The system prompt a real turn sends now, for timing the model with it (design 08, M2).</summary>
+    public string ChatSystemPromptText() => ChatSystemPrompt();
+
     private string ChatSystemPrompt() =>
         PromptCatalog.Render(PromptKeys.ChatSystem, new Dictionary<string, string>
         {

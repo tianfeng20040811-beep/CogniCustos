@@ -32,6 +32,10 @@ internal static class Program
             return ModelCheck.RunAsync(args.Contains("--gpu")).GetAwaiter().GetResult();
         }
 
+        // design 08, 6.2: timings for the report; --measure-one is the built-in model's cold sample in its own process
+        if (args.Contains("--measure-one")) return Measure.RunOne(args);
+        if (args.Contains("--measure")) return Measure.Run(args);
+
         if (args.Contains("--check"))
         {
             return SelfCheck.Run();
