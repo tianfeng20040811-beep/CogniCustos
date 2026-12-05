@@ -274,15 +274,13 @@ internal static partial class Program
                     "archiving did not go straight to the source and reload");
                 Check(shell.Today.Items.All(i => !i.Text.Contains("Reading Log 1", StringComparison.Ordinal)), "an archived item reached the today line");
 
-                // ignore asks once, with the portal's note, then reloads
+                // 不加入: no dialog (design 03, CS-4), one line in the status, the card leaves through a reload
                 reads = source.PendingReads;
                 shell.IgnoreIncomingCommand.Execute(shell.Inbox.Single(e => e.Head.Ref == "pc-quiz"));
                 Pump();
-                Check(shell.Dialog.Kind == DialogKind.IgnoreConfirm && shell.Dialog.ShowBody && shell.Dialog.Body == Localizer.Get("Portal.Ignore.Body"),
-                    "ignoring a portal card does not say it may come back");
-                PortalPress(shell, "Dialog.IgnoreYes");
+                Check(!shell.Dialog.IsOpen && shell.Toast == Localizer.Get("Portal.Toast.SetAside"), $"setting a portal card aside asked or said nothing: {shell.Toast}");
                 Check(source.Ignored.Any(i => i.Ref == "pc-quiz") && source.PendingReads > reads && shell.Inbox.All(e => e.Head.Ref != "pc-quiz"),
-                    "the ignored card did not leave through a reload");
+                    "the set-aside card did not leave through a reload");
             }
             finally
             {
@@ -737,7 +735,8 @@ internal static partial class Program
                 Check(View("pc-new").GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("statusChip")).Classes.Contains("warn"),
                     "not submitted is not amber");
                 Check(essay.PortalLine == string.Format(Localizer.Get("Portal.Line.New"), Localizer.Get("Portal.Activity.Assignment")), $"the line reads '{essay.PortalLine}'");
-                Check(!essay.HasKindChip && essay.PrimaryLabel == Localizer.Get("Dialog.Confirm") && essay.SecondaryLabel == Localizer.Get("Dialog.Ignore"),
+                // the buttons say what they do (design 03, 5.1): 加入 / 不加入
+                Check(!essay.HasKindChip && essay.PrimaryLabel == Localizer.Get("Portal.Button.Add") && essay.SecondaryLabel == Localizer.Get("Portal.Button.Skip"),
                     "a new deadline has a kind chip or other labels");
 
                 // a time change: the old date struck through and faint, an arrow, the new one bold; amber kind chip; submitted is green
@@ -766,7 +765,7 @@ internal static partial class Program
                 var file = Card("pc-file");
                 Check(file.KindChip == Localizer.Get("Portal.Kind.File") && !file.KindIsWarn && file.PortalLine == Localizer.Get("Portal.Line.File") && !file.HasTime,
                     "the file card is not drawn as a course file");
-                Check(file.PrimaryLabel == Localizer.Get("Portal.Button.Download") && file.SecondaryLabel == Localizer.Get("Dialog.Ignore"), "the file card's labels");
+                Check(file.PrimaryLabel == Localizer.Get("Portal.Button.Download") && file.SecondaryLabel == Localizer.Get("Portal.Button.NoDownload"), "the file card's labels");
                 var gone = Card("pc-gone");
                 Check(gone.KindChip == Localizer.Get("Portal.Kind.Gone") && gone.PortalLine == Localizer.Get("Portal.Line.Gone"), "the gone card is not drawn as gone");
                 Check(gone.PrimaryLabel == Localizer.Get("Portal.Button.Archive") && gone.SecondaryLabel == Localizer.Get("Portal.Button.Keep"), "the gone card's labels");
@@ -776,7 +775,7 @@ internal static partial class Program
                 row.Command!.Execute(row);
                 Pump();
                 Check(shell.Dialog.Kind == DialogKind.IncomingDecision && shell.Dialog.Entry?.IsPortal == true, "the file card's details did not open");
-                Check(shell.Dialog.Buttons.Select(b => b.Text).SequenceEqual([Localizer.Get("Portal.Button.Download"), Localizer.Get("Dialog.Ignore")]),
+                Check(shell.Dialog.Buttons.Select(b => b.Text).SequenceEqual([Localizer.Get("Portal.Button.Download"), Localizer.Get("Portal.Button.NoDownload")]),
                     "the dialog's buttons are not the card's (or offer 修改)");
                 var dialog = Find<Border>(window, "DialogCard");
                 Check(VisibleTexts(dialog).Contains(row.Title), "the dialog does not list what would be written");
@@ -820,17 +819,13 @@ internal static partial class Program
             var (shell, window) = PortalShell(source);
             try
             {
-                shell.IgnoreIncomingCommand.Execute(shell.Inbox.Single(e => e.Head.Ref == "pc-gone"));
+                // 保留: no question any more (CS-4), the task stays, one line says so
+                var entry = shell.Inbox.Single(e => e.Head.Ref == "pc-gone");
+                Check(entry.SecondaryLabel == Localizer.Get("Portal.Button.Keep") && entry.SecondaryTip == Localizer.Get("Portal.Tip.Keep"), "保留 has no note of what it does");
+                shell.IgnoreIncomingCommand.Execute(entry);
                 Pump();
-                Check(shell.Dialog.Kind == DialogKind.IgnoreConfirm && shell.Dialog.Title == Localizer.Get("Portal.Keep.Title")
-                      && shell.Dialog.ShowBody && shell.Dialog.Body == Localizer.Get("Portal.Keep.Body"), "保留 does not ask with its own words");
-                Check(shell.Dialog.Title != Localizer.Get("Dialog.IgnoreTitle"), "保留 asks the ignore question");
-                var keep = shell.Dialog.Buttons.First();
-                Check(keep.Text == Localizer.Get("Portal.Keep.Yes") && keep.IsFilled && !keep.Danger, "keeping is not the plain filled answer");
-                Check(source.Ignored.Count == 0, "the card was kept before the answer");
-                keep.Command.Execute(null);
-                Pump();
-                Check(source.Ignored.Any(i => i.Ref == "pc-gone") && shell.Inbox.All(e => e.Head.Ref != "pc-gone") && !shell.Dialog.IsOpen,
+                Check(!shell.Dialog.IsOpen && shell.Toast == Localizer.Get("Portal.Toast.Kept"), $"保留 asked, or said nothing: {shell.Toast}");
+                Check(source.Ignored.Any(i => i.Ref == "pc-gone") && shell.Inbox.All(e => e.Head.Ref != "pc-gone"),
                     "保留 did not take the card out of To confirm");
             }
             finally

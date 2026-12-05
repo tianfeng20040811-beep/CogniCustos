@@ -402,6 +402,15 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         // after a restart the kept sign-in must be back before a material card downloads (TW, ad7a9ef)
         RestorePortalSession();
         var portal = IsPortalItem(item);
+        if (portal)
+        {
+            // a portal card's decision is remembered on its event (design 03): through the portal service
+            var decided = _rt.Portal.Confirm(item.Ref);
+            if (decided.Ok) return null;
+            Note("confirm", decided.Problem + " " + decided.Detail);
+            return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
+        }
+
         var result = _rt.Gate.Approve(item.Ref);
         if (result.Ok) return null;
         if (!portal) return result.Content;
@@ -418,6 +427,14 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (IsStudyPlan(item)) return DiscardStudyPlan();
 
         var portal = IsPortalItem(item);
+        if (portal)
+        {
+            var decided = _rt.Portal.Decline(item.Ref);
+            if (decided.Ok) return null;
+            Note("ignore", decided.Problem + " " + decided.Detail);
+            return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
+        }
+
         var result = _rt.Gate.Reject(item.Ref);
         if (result.Ok) return null;
         if (!portal) return result.Content;
@@ -701,8 +718,14 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return true;
     });
 
+    /// <summary>The tasks page has a date picker only: a new date keeps the deadline's clock time (design 03, TM-7).</summary>
     public string? UpdateTask(string id, string title, DateTime? due, string level) =>
-        TaskTitleProblem(title) ?? Try(() => _rt.Tasks.UpdateAsync(TaskId(id), title.Trim(), DueText(due), level).GetAwaiter().GetResult());
+        TaskTitleProblem(title) ?? Try(() =>
+        {
+            var old = _rt.Tasks.ListAsync().GetAwaiter().GetResult().FirstOrDefault(t => t.Id == TaskId(id))?.Due;
+            var text = TaskDue.WithDate(old, due is { } d ? DateOnly.FromDateTime(d) : null);
+            return _rt.Tasks.UpdateAsync(TaskId(id), title.Trim(), text, level).GetAwaiter().GetResult();
+        });
 
     public string? SetTaskDone(string id, bool done) =>
         Try(() => _rt.Tasks.SetDoneAsync(TaskId(id), done).GetAwaiter().GetResult());
@@ -713,8 +736,9 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     private static string? DueText(DateTime? due) => due?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    /// <summary>A due text as a date, with its clock time when it has one (the tasks page groups by the date part).</summary>
     private static DateTime? ParseDue(string? due) =>
-        DateTime.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date.Date : null;
+        TaskDue.TryParse(due, out var day, out var time) ? day.ToDateTime(time ?? TimeOnly.MinValue) : null;
 
     private static string? TaskTitleProblem(string title) =>
         string.IsNullOrWhiteSpace(title) ? PromptLanguage.L("请写任务内容。", "Write what the task is.")

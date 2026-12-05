@@ -26,7 +26,7 @@ public sealed class DatabaseTooNewException(int found, int supported)
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 13;
+    public const int Version = 14;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -50,6 +50,7 @@ public static class SqliteSchema
         if (version < 11) Step11SearchTerms(conn);
         if (version < 12) Step12Portal(conn);
         if (version < 13) Step13PortalLog(conn);
+        if (version < 14) Step14PortalFlow(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -494,6 +495,82 @@ public static class SqliteSchema
             );
             """);
         Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_cards_read ON portal_cards(read_id);");
+    }
+
+    /// <summary>
+    /// Design 03 (F3, F4): each portal event keeps its own identity, the portal's last date and time, the
+    /// student's decision and when it went missing; each portal card keeps its state and its event. Two small
+    /// tables for later steps (pages kept, a few remembered values). Old keys get the "t:" prefix of a
+    /// title key, the event type leaves the status column, and old cards take their state from the gate.
+    /// </summary>
+    private static void Step14PortalFlow(SqliteConnection conn)
+    {
+        var events = Columns(conn, "portal_events");
+        foreach (var (name, type) in new[]
+                 {
+                     ("due_time", "TEXT NULL"), ("event_type", "TEXT NULL"), ("course_ref", "TEXT NULL"), ("decision", "TEXT NULL"),
+                     ("decided_due", "TEXT NULL"), ("decided_time", "TEXT NULL"), ("decided_at", "TEXT NULL"),
+                     ("missing_since", "TEXT NULL"), ("submitted_offered", "INTEGER NOT NULL DEFAULT 0"),
+                 })
+            if (!events.Contains(name)) Exec(conn, $"ALTER TABLE portal_events ADD COLUMN {name} {type};");
+
+        var cards = Columns(conn, "portal_cards");
+        foreach (var (name, type) in new[]
+                 {
+                     ("event_id", "INTEGER NULL"), ("state", "TEXT NOT NULL DEFAULT 'waiting'"), ("reason", "TEXT NULL"),
+                     ("decided_at", "TEXT NULL"), ("binned_at", "TEXT NULL"), ("note", "TEXT NULL"),
+                     ("mine_due", "TEXT NULL"), ("mine_time", "TEXT NULL"),
+                 })
+            if (!cards.Contains(name)) Exec(conn, $"ALTER TABLE portal_cards ADD COLUMN {name} {type};");
+
+        var reads = Columns(conn, "portal_reads");
+        foreach (var (name, type) in new[]
+                 {
+                     ("trigger", "TEXT NOT NULL DEFAULT 'manual'"), ("declined", "INTEGER NOT NULL DEFAULT 0"),
+                     ("skipped_overdue", "INTEGER NOT NULL DEFAULT 0"), ("skipped_submitted", "INTEGER NOT NULL DEFAULT 0"),
+                     ("withdrawn", "INTEGER NOT NULL DEFAULT 0"), ("gone_held", "INTEGER NOT NULL DEFAULT 0"),
+                     ("covered_from", "TEXT NULL"), ("covered_to", "TEXT NULL"),
+                 })
+            if (!reads.Contains(name)) Exec(conn, $"ALTER TABLE portal_reads ADD COLUMN {name} {type};");
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS portal_pages (
+                raw_id         INTEGER PRIMARY KEY,
+                site_id        INTEGER NULL,
+                path           TEXT NOT NULL,
+                first_read_id  INTEGER NOT NULL,
+                last_read_id   INTEGER NOT NULL,
+                last_read_at   TEXT NOT NULL,
+                binned_at      TEXT NULL,
+                partition      TEXT NOT NULL DEFAULT 'raw',
+                author         TEXT NOT NULL DEFAULT 'portal',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'text'
+            );
+            CREATE TABLE IF NOT EXISTS portal_state (
+                key            TEXT PRIMARY KEY,
+                value          TEXT NOT NULL,
+                updated_at     TEXT NOT NULL,
+                partition      TEXT NOT NULL DEFAULT 'main',
+                author         TEXT NOT NULL DEFAULT 'portal',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'value'
+            );
+            CREATE INDEX IF NOT EXISTS idx_portal_cards_event ON portal_cards(event_id, state);
+            """);
+
+        // the old keys were course|kind|title: they become title keys, and the event type stops living in status
+        Exec(conn, "UPDATE portal_events SET key = 't:' || key WHERE substr(key, 2, 1) <> ':';");
+        Exec(conn, "UPDATE portal_events SET status = NULL;");
+        Exec(conn, """
+            UPDATE portal_cards SET state = CASE
+                (SELECT status FROM proposals WHERE proposals.id = portal_cards.proposal_id)
+                WHEN 'Pending' THEN 'waiting' WHEN 'Approved' THEN 'confirmed' ELSE 'dropped' END;
+            """);
+        Exec(conn, """
+            INSERT OR IGNORE INTO portal_pages(raw_id, path, first_read_id, last_read_id, last_read_at)
+            SELECT id, '', 0, 0, fetched_at FROM raw_artifacts WHERE kind = 'portal' AND status <> 'accepted';
+            """);
     }
 
     // ---------- helpers ----------

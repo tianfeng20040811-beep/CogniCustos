@@ -37,7 +37,11 @@ public enum PortalFetchProblem
 }
 
 /// <summary>Which kind of card a staging pass made.</summary>
-public enum PortalStagedKind { NewDeadline, NewEvent, TimeChanged, File, Gone }
+/// <summary>What a portal card is. <see cref="Mismatch"/>: a task of the student's with the same title and another date (LK-2).</summary>
+public enum PortalStagedKind { NewDeadline, NewEvent, TimeChanged, File, Gone, Mismatch }
+
+/// <summary>Why a card is back, said on the card (design 03, 5.1).</summary>
+public enum PortalFlowNote { None, DeclinedBefore, ExpiredBefore, RemovedBefore, KeptTimeBefore, ChangedAgain, BackOnPortal, TitleMatch, NotOnPortal }
 
 /// <summary>Why "download and add" on a file card did not finish; the card then stays pending.</summary>
 public enum PortalFileProblem
@@ -63,6 +67,20 @@ public sealed record PortalReadCounts(int NewDeadlines, int NewEvents, int TimeC
 {
     public static PortalReadCounts Zero { get; } = new(0, 0, 0, 0, 0, 0, 0, 0);
 
+    /// <summary>Events the student said no to and that did not change (DM-3): no card.</summary>
+    public int Declined { get; init; }
+
+    /// <summary>New deadlines not offered: more than 7 days past (FL-2), already submitted (FL-3).</summary>
+    public int SkippedOverdue { get; init; }
+
+    public int SkippedSubmitted { get; init; }
+
+    /// <summary>Waiting new-deadline cards the portal took back (GN-8).</summary>
+    public int Withdrawn { get; init; }
+
+    /// <summary>"Gone" cards held back this time because a page lost several at once (GN-5).</summary>
+    public int GoneHeld { get; init; }
+
     public int Cards => NewDeadlines + NewEvents + TimeChanged + Files + Gone;
 }
 
@@ -79,7 +97,18 @@ public sealed record PortalPageNote(string Url, PortalPageKind Kind, WebVerdict 
 /// <param name="OldTime">Time-changed calendar entries: the old start (a task stores no time of day).</param>
 public sealed record PortalStagedCard(Proposal Card, PortalStagedKind Kind, string Course, string Title,
     PortalEventKind? Activity, string? Due, string? DueTime, string? EndTime, string? OldDue, string? OldTime,
-    string? Status, string? SourceUrl, bool AlreadyPending);
+    string? Status, string? SourceUrl, bool AlreadyPending)
+{
+    /// <summary>The ledger row the card is about (portal_events.id).</summary>
+    public long? EventId { get; init; }
+
+    public PortalFlowNote Note { get; init; }
+
+    /// <summary>The task's own due when it differs from both the portal's old and new value (TM-3).</summary>
+    public string? MineDue { get; init; }
+
+    public string? MineTime { get; init; }
+}
 
 /// <summary>
 /// What the app needs to draw a portal card: one row per proposal in portal_cards. The title is cleaned
@@ -87,7 +116,16 @@ public sealed record PortalStagedCard(Proposal Card, PortalStagedKind Kind, stri
 /// </summary>
 public sealed record PortalCardFacts(string ProposalId, long ReadId, PortalStagedKind Kind, string Course, string Title,
     PortalEventKind? Activity, string? Due, string? DueTime, string? EndTime, string? OldDue, string? OldTime,
-    string? Status, string? SourceUrl, DateTimeOffset UpdatedAt);
+    string? Status, string? SourceUrl, DateTimeOffset UpdatedAt)
+{
+    public long? EventId { get; init; }
+
+    public PortalFlowNote Note { get; init; }
+
+    public string? MineDue { get; init; }
+
+    public string? MineTime { get; init; }
+}
 
 /// <summary>
 /// One request (or a refusal made before any request: <see cref="Status"/> 0) as a reader reports it to
@@ -120,3 +158,16 @@ public sealed record PortalFileOutcome(bool Ok, string? Name, int Pages, int Pas
     /// <summary>The file's extension (".pptx") when it was downloaded but had no text to read; else null.</summary>
     public string? Extension { get; init; }
 }
+
+/// <summary>A course page this read understood: its id, its short name, the activity numbers it lists (GN-3 ②).</summary>
+public sealed record PortalCourseSeen(string CourseRef, string ShortName, IReadOnlySet<string> ActivityIds);
+
+/// <summary>What one read understood: the events, the course pages, the month calendar pages.</summary>
+public sealed record PortalExtraction(IReadOnlyList<PortalEvent> Events, IReadOnlyList<PortalCourseSeen> Courses,
+    IReadOnlyList<PortalMonthGrid> Grids);
+
+/// <summary>Why a decision on a portal card did not go through.</summary>
+public enum PortalDecisionProblem { None, NotFound, NotWaiting, Blocked, TaskGone, TooLate, Failed }
+
+/// <summary>How a decision on a portal card ended; <see cref="Detail"/> is for the command line only.</summary>
+public sealed record PortalDecisionOutcome(bool Ok, PortalDecisionProblem Problem, string Detail);

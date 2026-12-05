@@ -4293,38 +4293,165 @@ internal static class Program
             return Task.FromResult(unrendered.Count == 0);
         });
 
-        await Check("portal: an event the portal dropped becomes an archive card, and confirming archives the row", async () =>
+        await Check("portal: each event is asked once; a decision is remembered until the portal changes it (F3)", async () =>
         {
-            var root = Path.Combine(AppContext.BaseDirectory, "portal-gone-" + Guid.NewGuid().ToString("N")[..6]);
-            var rt = CogniCustosRuntime.Create(root);
-            var store = new PortalEventStore(Path.Combine(root, "state", "cognicustos.db"));
-            var site = store.EnsureSite("https://elearning.usm.my/sidang2627/my/");
+            // two courses' "Essay" on the same day are two events (ID-1, ID-2); the clock is fixed on 2026-12-01
+            var now = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(8));
+            using var server = new RoutedStubServer(new());
+            void Portal(string essayDay, string otherDay) => server.Routes["/calendar/view.php?view=month"] = (200, Html, MonthPage(
+                (essayDay, "mod_assign", "due", "/mod/assign/view.php?id=51", "Essay is due"),
+                (otherDay, "mod_assign", "due", "/mod/assign/view.php?id=61", "Essay is due")), null);
+            server.Routes["/my/"] = (200, Html, """<html><body><a href="/calendar/view.php?view=month">Calendar</a><a href="/course/view.php?id=5">ABC101</a></body></html>""", null);
+            server.Routes["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>Nothing upcoming here.</p></body></html>", null);
+            server.Routes["/course/view.php"] = (200, Html, CoursePage("ABC101", ("assign", 51, "Essay", "Assignment"), ("assign", 61, "Essay", "Assignment")), null);
+            server.Routes["/mod/assign/view.php"] = (200, Html, "<html><body><table><tr><td>Submission status</td><td>No submissions have been made yet</td></tr></table></body></html>", null);
+            Portal("2026-12-09", "2026-12-09");
+            using var rig = new PortalRig("portal-flow-asked");
+            var portal = new PortalService(rig.Session, () => ["127.0.0.1"], rig.Runtime.Tasks, rig.Runtime.Schedule, rig.Gate,
+                rig.Runtime.Knowledge, rig.FilesDir, rig.DbPath, rig.Runtime.Raw, throttle: PortalThrottle.None, clock: () => now);
+            var seed = server.BaseIp + "/my/";
 
-            var tutorial = new PortalEvent("CMT221W", PortalEventKind.Assignment, "Tutorial 2 Submission", Due: "2026-11-27");
-            var lab = new PortalEvent("CMT221W", PortalEventKind.Assignment, "Lab 5 Submission", Due: "2026-12-04");
+            var first = await portal.ScanAsync(seed);
+            var cards = rig.Gate.Pending().Where(p => p.Tag == PortalProposals.Tag).ToList();
+            var twice = await portal.ScanAsync(seed);                       // not decided yet: still the same two
+            var stillTwo = rig.Gate.Pending().Count(p => p.Tag == PortalProposals.Tag) == 2;
 
-            store.Record(site, [tutorial, lab], DateTimeOffset.Now);
-            var missing = store.Record(site, [tutorial], DateTimeOffset.Now);
+            var add = cards[0];
+            var skip = cards[1];
+            var added = portal.Confirm(add.Id).Ok;
+            var declined = portal.Decline(skip.Id).Ok;
+            var tasks = await rig.Runtime.Tasks.ListAsync();
+            var blocks = await rig.Runtime.Schedule.ListRangeAsync("2026-12-01", "2026-12-31");
+            var again = await portal.ScanAsync(seed);                       // nothing new: 0 cards, the "no" counted
+            now = now.AddDays(31);
+            var monthLater = await portal.ScanAsync(seed);                  // still nothing, a month later
 
-            var plan = await PortalProposals.StageAsync([tutorial, lab], rt.Tasks, rt.Schedule, rt.Gate, "portal");
-            foreach (var card in plan.Cards) rt.Gate.Approve(card.Id);
-            var before = (await rt.Tasks.ListAsync()).Count;
+            // the portal moves the declined one: the same card comes back, saying why
+            now = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.FromHours(8));
+            Portal("2026-12-11", "2026-12-11");
+            var moved = await portal.ScanAsync(seed);
+            var back = rig.Gate.Get(skip.Id);
+            var facts = portal.CardFacts([skip.Id]);
 
-            var gone = PortalProposals.StageGone(missing, rt.Gate);
-            var archived = gone.Count == 1 ? rt.Gate.Approve(gone[0].Id) : null;
-            var approved = archived?.Ok == true;
-            var after = await rt.Tasks.ListAsync();
+            Console.WriteLine($"      first={first.Counts.NewDeadlines} twice={twice.Counts.NewDeadlines}/{twice.Counts.AlreadyPending} again={again.Counts.Cards}/{again.Counts.Declined} later={monthLater.Counts.Cards} moved={moved.Counts.NewDeadlines} back={back?.Status} note={facts.GetValueOrDefault(skip.Id)?.Note}");
+            return first.Counts.NewDeadlines == 2 && twice.Counts.NewDeadlines == 0 && stillTwo && added && declined
+                   && tasks.Count(t => t.Due == "2026-12-09") == 1 && blocks.Count(b => b.TaskId == tasks.Single(t => t.Due == "2026-12-09").Id && b.Start == "") == 1
+                   && again.Counts.Cards == 0 && again.Counts.Declined == 1 && monthLater.Counts.Cards == 0
+                   && moved.Counts.NewDeadlines == 1 && moved.Counts.TimeChanged == 1 && back is { Status: ProposalStatus.Pending }
+                   && facts.GetValueOrDefault(skip.Id) is { Note: PortalFlowNote.DeclinedBefore, Due: "2026-12-11", OldDue: "2026-12-09" };
+        });
 
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            try { Directory.Delete(root, true); } catch { }
+        await Check("portal: a time change edits the same task in place; done stays done; the old value is kept as a copy (TM-4, TM-5)", async () =>
+        {
+            var now = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(8));
+            using var server = new RoutedStubServer(new());
+            void Portal(string day, string time) => server.Routes["/calendar/view.php?view=month"] = (200, Html, MonthPage(
+                (day, "mod_assign", "due", "/mod/assign/view.php?id=71", "Report is due")), null);
+            server.Routes["/my/"] = (200, Html, """<html><body><a href="/calendar/view.php?view=month">Calendar</a><a href="/course/view.php?id=5">ABC101</a></body></html>""", null);
+            server.Routes["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>Nothing upcoming here.</p></body></html>", null);
+            server.Routes["/course/view.php"] = (200, Html, CoursePage("ABC101", ("assign", 71, "Report", "Assignment")), null);
+            server.Routes["/mod/assign/view.php"] = (200, Html, "<html><body><table><tr><th>Due date</th><td>Wednesday, 9 December 2026, 11:59 PM</td></tr></table></body></html>", null);
+            Portal("2026-12-09", "23:59");
+            using var rig = new PortalRig("portal-flow-retime");
+            var portal = new PortalService(rig.Session, () => ["127.0.0.1"], rig.Runtime.Tasks, rig.Runtime.Schedule, rig.Gate,
+                rig.Runtime.Knowledge, rig.FilesDir, rig.DbPath, rig.Runtime.Raw, throttle: PortalThrottle.None, clock: () => now);
+            var seed = server.BaseIp + "/my/";
 
-            Console.WriteLine($"      missing={missing.Count} goneCards={gone.Count} approved={approved} tasks {before}->{after.Count} " +
-                              $"said='{archived?.Content}'");
+            await portal.ScanAsync(seed);
+            var add = rig.Gate.Pending().Single(p => p.Tag == PortalProposals.Tag);
+            portal.Confirm(add.Id);
+            var task = (await rig.Runtime.Tasks.ListAsync()).Single(t => t.Title.Contains("Report", StringComparison.Ordinal));
+            var timed = task.Due == "2026-12-09 23:59";
 
-            return missing.Count == 1 && missing[0].Title == "Lab 5 Submission"
-                   && gone.Count == 1 && approved
-                   && before == 2 && after.Count == 1
-                   && after.All(t => t.Title != "CMT221W · Lab 5 Submission");
+            // the student changes the due by hand: the portal did not change, so nothing is asked (TM-2)
+            var reread = await portal.ScanAsync(seed);
+
+            // the portal moves it to 12/11 09:00; the student ticks the task off before deciding
+            Portal("2026-12-11", "09:00");
+            server.Routes["/mod/assign/view.php"] = (200, Html, "<html><body><table><tr><th>Due date</th><td>Friday, 11 December 2026, 9:00 AM</td></tr></table></body></html>", null);
+            var moved = await portal.ScanAsync(seed);
+            var card = rig.Gate.Pending().Single(p => p.Tag == PortalProposals.Tag);
+            await rig.Runtime.Tasks.CompleteAsync(task.Id);
+            var confirmed = portal.Confirm(card.Id).Ok;
+            var after = (await rig.Runtime.Tasks.ListAsync()).Single(t => t.Id == task.Id);
+            var copies = Scalar(rig.DbPath, $"SELECT COUNT(*) FROM tasks WHERE superseded_by = {task.Id} AND archived_at IS NOT NULL;");
+            var block = (await rig.Runtime.Schedule.ListRangeAsync("2026-12-01", "2026-12-31")).Where(b => b.TaskId == task.Id).ToList();
+
+            // a tasks.update card from before this version: in place too, and a done task stays done
+            var old = rig.Gate.ProposeSet("old", "old", [new Change(BuiltinTools.TargetTasksUpdate,
+                System.Text.Json.JsonSerializer.Serialize(new { id = task.Id, title = after.Title, due = "2026-12-12", level = "short" }))], PortalProposals.Tag);
+            var oldOk = rig.Gate.Approve(old.Id).Ok;
+            var afterOld = (await rig.Runtime.Tasks.ListAsync()).Single(t => t.Id == task.Id);
+
+            Console.WriteLine($"      timed={timed} reread={reread.Counts.Cards} moved={moved.Counts.TimeChanged} confirmed={confirmed} due={after.Due} done={after.Done} copies={copies} blocks={string.Join(",", block.Select(b => b.Date))} old={oldOk}/{afterOld.Due}/{afterOld.Done}");
+            return timed && reread.Counts.Cards == 0 && moved.Counts.TimeChanged == 1 && confirmed
+                   && after is { Due: "2026-12-11 09:00", Done: true } && copies >= 1
+                   && block is [{ Date: "2026-12-11" }]
+                   && oldOk && afterOld is { Due: "2026-12-12", Done: true };
+        });
+
+        await Check("portal: gone only when the month calendar and the course page both lack it; archived by id (F4)", async () =>
+        {
+            var now = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(8));
+            using var server = new RoutedStubServer(new());
+            server.Routes["/my/"] = (200, Html, """<html><body><a href="/calendar/view.php?view=month">Calendar</a><a href="/course/view.php?id=5">ABC101</a></body></html>""", null);
+            server.Routes["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>Nothing upcoming here.</p></body></html>", null);
+            server.Routes["/mod/assign/view.php"] = (200, Html, "<html><body><p>Made-up assignment page.</p></body></html>", null);
+            void Month(params (string Day, int Id, string Title)[] items) => server.Routes["/calendar/view.php?view=month"] =
+                (200, Html, MonthPage(items.Select(i => (i.Day, "mod_assign", "due", $"/mod/assign/view.php?id={i.Id}", i.Title + " is due")).ToArray()), null);
+            void Course(params (int Id, string Title)[] items) => server.Routes["/course/view.php"] =
+                (200, Html, CoursePage("ABC101", items.Select(i => ("assign", i.Id, i.Title, "Assignment")).ToArray()), null);
+            Month(("2026-12-09", 81, "Lab 5"), ("2026-12-10", 82, "Lab 6"));
+            Course((81, "Lab 5"), (82, "Lab 6"));
+            using var rig = new PortalRig("portal-flow-gone");
+            var portal = new PortalService(rig.Session, () => ["127.0.0.1"], rig.Runtime.Tasks, rig.Runtime.Schedule, rig.Gate,
+                rig.Runtime.Knowledge, rig.FilesDir, rig.DbPath, rig.Runtime.Raw, throttle: PortalThrottle.None, clock: () => now);
+            var seed = server.BaseIp + "/my/";
+            await portal.ScanAsync(seed);
+            foreach (var card in rig.Gate.Pending().Where(p => p.Tag == PortalProposals.Tag).ToList()) portal.Confirm(card.Id);
+            // the student's own task with the same name: never archived for the portal's
+            await rig.Runtime.Tasks.AddPlannedAsync("ABC101 · Lab 5", "2026-12-20", "short", null);
+
+            // Lab 5 is still on the course page but not in the calendar (moved to a month not read): no "gone"
+            Month(("2026-12-10", 82, "Lab 6"));
+            var calendarOnly = await portal.ScanAsync(seed);
+
+            // the course page was not read this time: no "gone" either
+            server.Routes["/course/view.php"] = (500, Html, "<html><body>made-up error</body></html>", null);
+            var noCourse = await portal.ScanAsync(seed);
+
+            // both lack it: one "gone" card; confirming archives the linked task by its id
+            Course((82, "Lab 6"));
+            var both = await portal.ScanAsync(seed);
+            var gone = rig.Gate.Pending().SingleOrDefault(p => p.Tag == PortalProposals.Tag && p.Changes[0].Target == PortalProposals.TargetArchive);
+            var archived = gone is not null && portal.Confirm(gone.Id).Ok;
+            var left = await rig.Runtime.Tasks.ListAsync();
+
+            Console.WriteLine($"      calendarOnly={calendarOnly.Counts.Gone} noCourse={noCourse.Counts.Gone} both={both.Counts.Gone} archived={archived} left={string.Join(" | ", left.Select(t => t.Title + " " + t.Due))}");
+            return calendarOnly.Counts.Gone == 0 && noCourse.Counts.Gone == 0 && both.Counts.Gone == 1 && archived
+                   && left.Count(t => t.Title == "ABC101 · Lab 5") == 1 && left.Single(t => t.Title == "ABC101 · Lab 5").Due == "2026-12-20"
+                   && left.Any(t => t.Title.Contains("Lab 6", StringComparison.Ordinal));
+        });
+
+        await Check("portal: identity keys, the next month's calendar near month end, and due texts with a time", () =>
+        {
+            var a = new PortalEvent("ABC101", PortalEventKind.Assignment, "Essay", Due: "2026-12-09", Url: "https://x.invalid/mod/assign/view.php?id=51") { EventType = "due" };
+            var renamed = a with { Title = "Essay (final)", Course = "" };
+            var noLink = new PortalEvent("ABC101", PortalEventKind.Assignment, "Essay", Due: "2026-12-09") { EventId = "9001" };
+            var title = new PortalEvent("ABC101", PortalEventKind.Assignment, "Essay", Due: "2026-12-09");
+            var keys = a.Key == "a:51:due" && renamed.Key == a.Key && noLink.Key == "c:9001" && title.Key == "t:abc101|assignment|essay";
+
+            var month = "https://x.invalid/calendar/view.php?view=month";
+            var early = PortalCrawler.NextMonthUrl(month, new DateOnly(2026, 12, 10)) is null;
+            var late = PortalCrawler.NextMonthUrl(month, new DateOnly(2026, 12, 20)) is { } next && next.Contains("time=", StringComparison.Ordinal);
+
+            var parsed = TaskDue.TryParse("2026-12-09 23:59", out var day, out var time) && day == new DateOnly(2026, 12, 9) && time == new TimeOnly(23, 59)
+                         && TaskDue.TryParse("2026-12-09", out _, out var none) && none is null;
+            var written = TaskDue.Format("2026-12-09", "23:59") == "2026-12-09 23:59" && TaskDue.Format("2026-12-09", null) == "2026-12-09"
+                          && TaskDue.WithDate("2026-12-09 23:59", new DateOnly(2026, 12, 11)) == "2026-12-11 23:59"
+                          && TaskDue.WithDate("2026-12-09", new DateOnly(2026, 12, 11)) == "2026-12-11" && TaskDue.WithDate("2026-12-09 23:59", null) is null;
+            Console.WriteLine($"      keys={keys} ({a.Key}, {noLink.Key}, {title.Key}) early={early} late={late} parsed={parsed} written={written}");
+            return Task.FromResult(keys && early && late && parsed && written);
         });
 
         await Check("portal: a course document becomes a download-into-the-knowledge-base card, once", async () =>
@@ -4626,7 +4753,7 @@ internal static class Program
             return outcome.PagesRead >= 2
                    && outcome.EventsFound == 1
                    && outcome.Cards >= 1
-                   && pending.Any(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksAdd))
+                   && pending.Any(p => p.Changes.Any(c => c.Target == PortalProposals.TargetAdd))
                    && raw.Any(a => a.Source.Contains("localhost", StringComparison.OrdinalIgnoreCase));
         });
 
@@ -4720,83 +4847,7 @@ internal static class Program
             }
         });
 
-        await Check("portal: an update writes the new row and archives the old one instead of deleting it", async () =>
-        {
-            var root = Path.Combine(AppContext.BaseDirectory, "portal-update-" + Guid.NewGuid().ToString("N")[..6]);
-            var rt = CogniCustosRuntime.Create(root);
-            var id = await rt.Tasks.AddAsync("SEA205E Assignment", "2026-11-29");
-
-            var proposal = rt.Gate.Propose("update", "time changed", BuiltinTools.TargetTasksUpdate,
-                $$"""{"id":{{id}},"title":"SEA205E Assignment","due":"2026-12-06","level":"short"}""");
-            var approved = rt.Gate.Approve(proposal.Id);
-
-            var active = await rt.Tasks.ListAsync();
-
-            var dbPath = Path.Combine(root, "state", "cognicustos.db");
-            using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
-            {
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT archived_at, archived_reason, superseded_by FROM tasks WHERE id = $id;";
-                cmd.Parameters.AddWithValue("$id", id);
-                using var reader = cmd.ExecuteReader();
-                var archived = reader.Read() && !reader.IsDBNull(0);
-                var reason = archived ? reader.GetString(1) : string.Empty;
-                var successor = archived && !reader.IsDBNull(2) ? reader.GetInt32(2) : -1;
-
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-                try { Directory.Delete(root, true); } catch { }
-
-                Console.WriteLine($"      approved={approved.Ok} active={active.Count} archived={archived} successor={successor}");
-
-                return approved.Ok
-                       && active.Count == 1 && active[0].Due == "2026-12-06" && active[0].Id != id
-                       && archived && reason.Contains("portal", StringComparison.OrdinalIgnoreCase)
-                       && successor == active[0].Id;
-            }
-        });
-
         await Check("portal: the diff says new / time-changed / unchanged for the same event", () => Task.FromResult(DiffCase()));
-
-        await Check("portal: staging makes one card per event, and a second scan of the same pages makes none", async () =>
-        {
-            var root = Path.Combine(AppContext.BaseDirectory, "portal-stage-" + Guid.NewGuid().ToString("N")[..6]);
-            var rt = CogniCustosRuntime.Create(root);
-
-            // the portal already told us about this one, with an earlier date
-            var oldId = await rt.Tasks.AddAsync("CMT221W · Tutorial 2 Submission", "2026-11-20");
-
-            var events = new[]
-            {
-                new PortalEvent("CMT221W", PortalEventKind.Assignment, "Tutorial 2 Submission", Due: "2026-11-27"),
-                new PortalEvent("SEA205E", PortalEventKind.Assignment, "Lab 4 Submission", Due: "2026-11-08")
-            };
-
-            var first = await PortalProposals.StageAsync(events, rt.Tasks, rt.Schedule, rt.Gate, "portal");
-            // one card can now carry both a calendar entry and a task, so look at its changes
-            var updateCard = rt.Gate.Pending().FirstOrDefault(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksUpdate));
-            var addCard = rt.Gate.Pending().FirstOrDefault(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksAdd));
-
-            var updateApproved = updateCard is not null && rt.Gate.Approve(updateCard.Id).Ok;
-            var addApproved = addCard is not null && rt.Gate.Approve(addCard.Id).Ok;
-
-            var tasks = await rt.Tasks.ListAsync();
-            var second = await PortalProposals.StageAsync(events, rt.Tasks, rt.Schedule, rt.Gate, "portal");
-
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            try { Directory.Delete(root, true); } catch { }
-
-            Console.WriteLine($"      first={first.Cards.Count} cards, update={updateCard is not null}, add={addCard is not null}, " +
-                              $"tasks={tasks.Count}, second={second.Cards.Count} cards/{second.Unchanged} unchanged");
-
-            return first.Cards.Count == 2
-                   && updateCard is not null && addCard is not null
-                   && updateApproved && addApproved
-                   && tasks.Count == 2
-                   && tasks.Any(t => t.Id != oldId && t.Due == "2026-11-27")
-                   && tasks.All(t => t.Id != oldId)               // the replaced row is archived, not listed
-                   && second.Cards.Count == 0 && second.Unchanged == 2;
-        });
 
         await PortalRoundChecks();
 
@@ -5544,7 +5595,7 @@ internal static class Program
                 var reads = Scalar(db, "SELECT COUNT(*) FROM portal_reads;");
                 var siteLinked = Scalar(db, $"SELECT COUNT(*) FROM portal_reads WHERE id = {readId} AND site_id = {site};");
                 Console.WriteLine($"      before={before} after=v{version} survived={survived} reads={reads} siteLinked={siteLinked}");
-                return before == (12, -1) && version == 13 && survived && reads == 1 && siteLinked == 1
+                return before == (12, -1) && version == SqliteSchema.Version && survived && reads == 1 && siteLinked == 1
                        && TableCount(db, "portal_requests") == 0 && TableCount(db, "portal_cards") == 0;
             }
             finally
@@ -5866,8 +5917,8 @@ internal static class Program
             var pending = rig.Gate.Pending();
             var tutorial = pending.FirstOrDefault(p => p.Payload.Contains("Tutorial 2", StringComparison.Ordinal));
             var lab = pending.FirstOrDefault(p => p.Payload.Contains("Lab 5", StringComparison.Ordinal));
-            var approved = tutorial is not null && rig.Gate.Approve(tutorial.Id).Ok;
-            if (lab is not null) rig.Gate.Reject(lab.Id);
+            var approved = tutorial is not null && rig.Portal.Confirm(tutorial.Id).Ok;
+            if (lab is not null) rig.Portal.Decline(lab.Id);
 
             // the portal moves Tutorial 2, drops Lab 5, adds Quiz 1 and a planner file
             server.Routes["/calendar/view.php?view=month"] = (200, Html, MonthPage(
@@ -5897,13 +5948,14 @@ internal static class Program
             Console.WriteLine($"      refused='{refused.Summary}'");
 
             return first.Counts.NewDeadlines == 2 && first.Problem == PortalReadProblem.None && approved
-                   && second.Counts == new PortalReadCounts(1, 0, 1, 1, 1, 0, 0, 0)
+                   // Lab 5 was left out, never added: its going away is no card (GN-4)
+                   && second.Counts is { NewDeadlines: 1, TimeChanged: 1, Files: 1, Gone: 0 }
                    && second.Problem == PortalReadProblem.None && second.ReadId > first.ReadId && second.PageNotes.Count == 0
-                   && facts.Count == 4
+                   && facts.Count == 3
                    && moved is { Title: "Tutorial 2 Submission", Course: "ABC101", Due: "2026-12-06", OldDue: "2026-12-04", Status: "not-submitted" }
                    && quiz is { Title: "Quiz 1", Activity: PortalEventKind.Test, Due: "2026-12-12" }
                    && file is { Title: "Course Planner 2026/2027", Course: "ABC101", Activity: null }
-                   && gone is { Title: "Lab 5 Submission", Course: "ABC101" }
+                   && gone is null
                    && facts.Values.All(f => f.ReadId == second.ReadId)
                    && refused.Problem == PortalReadProblem.NotSignedIn && refused.ReadId == 0 && refused.Requests == 0
                    && CountOf(refused.Summary, reason) == 1
@@ -6094,9 +6146,12 @@ internal static class Program
                     [new StoredPortalEvent("abc101|assignment|lab 4 submission", "ABC101", PortalEventKind.Assignment, "Lab 4 Submission", "2026-11-08", null)],
                     rt.Gate);
                 changes.AddRange(files.Concat(gone).SelectMany(p => p.Changes));
+                // design 03: a deadline taken in, and its time moved on the same task
+                changes.Add(new Change(PortalProposals.TargetAdd, System.Text.Json.JsonSerializer.Serialize(new { @event = 3, title = "ABC101 · Essay 1", due = "2026-12-09", time = "23:59" })));
+                changes.Add(new Change(PortalProposals.TargetRetime, System.Text.Json.JsonSerializer.Serialize(new { @event = 3, title = "ABC101 · Essay 1", due = "2026-12-11", time = (string?)null })));
 
                 var covered = changes.Select(c => c.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var everyTarget = PortalProposals.Targets.Count == 6
+                var everyTarget = PortalProposals.Targets.Count == 8
                                   && PortalProposals.Targets.All(covered.Contains)
                                   && covered.All(t => PortalProposals.Targets.Contains(t, StringComparer.OrdinalIgnoreCase));
 

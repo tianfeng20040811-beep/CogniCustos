@@ -572,6 +572,7 @@ public sealed partial class RuntimeShellDataSource
             PortalStagedKind.TimeChanged => PortalCardKind.TimeChanged,
             PortalStagedKind.File => PortalCardKind.File,
             PortalStagedKind.Gone => PortalCardKind.Gone,
+            PortalStagedKind.Mismatch => PortalCardKind.Mismatch,
             _ => PortalCardKind.NewDeadline,
         },
         facts.Title,
@@ -592,7 +593,12 @@ public sealed partial class RuntimeShellDataSource
             _ => PortalSubmission.Unknown,
         },
         facts.ReadId > 0 ? facts.ReadId.ToString(CultureInfo.InvariantCulture) : string.Empty,
-        facts.ReadId > 0 && facts.UpdatedAt != DateTimeOffset.MinValue ? facts.UpdatedAt.LocalDateTime : null);
+        facts.ReadId > 0 && facts.UpdatedAt != DateTimeOffset.MinValue ? facts.UpdatedAt.LocalDateTime : null)
+    {
+        Note = (PortalCardNote)(int)facts.Note,
+        MineDue = ParseDue(facts.MineDue),
+        MineTime = ClockText(facts.MineTime),
+    };
 
     /// <summary>A card with no facts row: the kind from its target, the title and dates from its payload; no course, no read.</summary>
     private static PortalCardInfo FallbackCardInfo(Proposal proposal)

@@ -66,7 +66,7 @@
 | 情况 | 卡片 | 确认后 |
 |---|---|---|
 | 新事件 | 新增 | `tasks.add`（截止）或 `schedule.add`（有起止时间） |
-| 时间变化 | 更新 | `tasks.update` / `schedule.update`：写新行，旧行 `archived_at` + `superseded_by` |
+| 时间变化 | 改时间 | `portal.retime`：原地改同一条任务的截止和同一条全天日程的日期（编号、完成状态不变），旧值复制成一行已归档的副本（`superseded_by` 指向原编号）；旧版本留下的 `tasks.update` / `schedule.update` 卡也原地改 |
 | 没变化 | 不出卡 | — |
 | 门户上消失 | 门户上找不到了 | `portal.archive`：归档任务/日程，不删除 |
 | 课件文件 | 下载课件 | `portal.file`：下载 → `MaterialReader` 解析 → 知识库（`source_ref` = URL） |
@@ -189,8 +189,11 @@ schedule_blocks.archived_at / archived_reason / superseded_by
 
 ### 10.4 事务边界（踩过的坑）
 
-- `tasks.update` / `schedule.update` / `portal.archive` 都是**事务内** applier：和审批门的
-  `conn`+`tx` 同一个连接，写新行与归档旧行同进同退。
+- `portal.add` / `portal.retime` / `portal.archive` / `tasks.update` / `schedule.update` 都是**事务内** applier：和审批门的
+  `conn`+`tx` 同一个连接，原地修改和归档副本同进同退。
+- 事件身份（设计稿 03）：活动链接 `/mod/<模块>/view.php?id=N` 的事件键是 `a:N:<类型>`；没有时用日历的 `data-event-id`（`c:`），
+  都没有才用课程、种类、标题（`t:`）。事件行记着门户上次的日期和钟点、对应的任务和全天日程、学生的决定（不加入、保持原时间、保留、删掉）。
+  门户没变就不再问；"门户上不见了"要月历和课程页两头都没有才提，按编号归档。
 - 曾经把 `portal.archive` 写成「另开连接」的普通 applier，结果审批门持着事务时 SQLite 直接报
   `database is locked`（自检 `portal: an event the portal dropped …` 复现并修复）。
 - `portal.file` 必须是**非事务**的：它要下载、写盘、导入知识库，无法回滚；代价是它只能单独成卡

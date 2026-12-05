@@ -6,6 +6,9 @@ namespace CogniCustos.Core;
 /// <summary>One activity row on a course page (an assignment, a file, a folder, a quiz).</summary>
 public sealed record PortalActivity(string Kind, string Title, Uri Url, string Id);
 
+/// <summary>One month calendar page this read understood: its span, and how many events it showed (GN-3).</summary>
+public sealed record PortalMonthGrid(string Url, bool Found, DateOnly? First, DateOnly? Last, int Events);
+
 /// <summary>A course page as the extractor read it.</summary>
 public sealed record PortalCourse(string Title, string ShortName, IReadOnlyList<PortalActivity> Activities);
 
@@ -48,6 +51,31 @@ public static partial class Moodle
     /// </summary>
     public static bool HasDayGrid(string html) => !string.IsNullOrEmpty(html) && DayAnchor.IsMatch(html);
 
+
+    private static readonly Regex DayTimestamp = new(@"data-day-timestamp=""(?<t>\d+)""", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The span a month calendar page shows (GN-3, GN-10): 28 or more day timestamps give the first and last day;
+    /// else the day anchors give the whole month of the first one; else the page has no grid this reader knows.
+    /// Whether the real site writes these marks this way is not checked yet: it is decided here only.
+    /// </summary>
+    public static PortalMonthGrid MonthGrid(string html, string url, int events)
+    {
+        var stamps = DayTimestamp.Matches(html ?? string.Empty)
+            .Select(m => long.TryParse(m.Groups["t"].Value, out var s) ? s : (long?)null)
+            .Where(s => s is not null).Select(s => s!.Value).Distinct().ToList();
+        if (stamps.Count >= 28)
+        {
+            DateOnly Day(long s) => DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(s).LocalDateTime);
+            return new PortalMonthGrid(url, true, Day(stamps.Min()), Day(stamps.Max()), events);
+        }
+
+        var anchor = DayAnchor.Match(html ?? string.Empty);
+        if (!anchor.Success) return new PortalMonthGrid(url, false, null, null, events);
+        var first = new DateOnly(int.Parse(anchor.Groups["y"].Value), int.Parse(anchor.Groups["m"].Value), 1);
+        return new PortalMonthGrid(url, true, first, first.AddMonths(1).AddDays(-1), events);
+    }
+
     /// <summary>
     /// The month calendar as dated events. The date comes from the day anchor that precedes the
     /// event, the type from <c>data-event-component</c>/<c>data-event-eventtype</c>.
@@ -80,12 +108,11 @@ public static partial class Moodle
                 var href = Attr(body, "href");
                 var title = Clean(EventTitle(body));
                 if (title.Length == 0 || IsMenuNoise(title)) continue;
-                if (!seen.Add(date + "|" + title)) continue;
 
                 var kind = ComponentKind(component, eventType);
                 if (kind is null) continue; // attendance points ("点到") and menu rows are not deadlines
 
-                events.Add(new PortalEvent(
+                var e = new PortalEvent(
                     Course: string.Empty,
                     Kind: kind.Value,
                     Title: CleanTitle(title),
@@ -93,9 +120,17 @@ public static partial class Moodle
                     Date: date,
                     Start: null,
                     End: null,
-                    Status: eventType,
+                    Status: null,
                     Url: href,
-                    SourceRef: url));
+                    SourceRef: url)
+                {
+                    EventType = NullIfEmpty(eventType?.ToLowerInvariant()),
+                    EventId = NullIfEmpty(Attr(attrs, "data-event-id")) ?? NullIfEmpty(Attr(body, "data-event-id")),
+                    RawTitle = title,
+                };
+                // one event per identity (ID-2): two courses' same-named work on one day stays two
+                if (!seen.Add(e.Key)) continue;
+                events.Add(e);
             }
         }
 
@@ -133,9 +168,14 @@ public static partial class Moodle
                 Date: date,
                 Start: start,
                 End: end,
-                Status: eventType,
+                Status: null,
                 Url: Attr(body, "href"),
-                SourceRef: url));
+                SourceRef: url)
+            {
+                EventType = NullIfEmpty(eventType?.ToLowerInvariant()),
+                EventId = NullIfEmpty(Attr(attrs, "data-event-id")) ?? NullIfEmpty(Attr(body, "data-event-id")),
+                RawTitle = Clean(EventTitle(body)),
+            });
         }
 
         return events;
@@ -263,7 +303,7 @@ public static partial class Moodle
     private static bool IsMenuNoise(string title) =>
         title.StartsWith("Hide ", StringComparison.OrdinalIgnoreCase);
 
-    private static string CleanTitle(string title)
+    public static string CleanTitle(string title)
     {
         var text = title.Trim();
         text = Regex.Replace(text, @"\s+is due\.?$", string.Empty, RegexOptions.IgnoreCase);

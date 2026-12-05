@@ -245,6 +245,7 @@ public sealed class InboxEntry
             > 0 => "Portal.Kind.Later",
             _ => "Portal.Kind.Changed",
         }),
+        PortalCardKind.Mismatch => Localizer.Get("Portal.Kind.Mismatch"),
         PortalCardKind.File => Localizer.Get("Portal.Kind.File"),
         PortalCardKind.Gone => Localizer.Get("Portal.Kind.Gone"),
         _ => null,
@@ -253,7 +254,7 @@ public sealed class InboxEntry
     public bool HasKindChip => KindChip is not null;
 
     /// <summary>The kind chip is amber for 时间变了 (red instead when it is <see cref="KindIsUrgent"/>).</summary>
-    public bool KindIsWarn => Head.Portal?.Kind == PortalCardKind.TimeChanged && !KindIsUrgent;
+    public bool KindIsWarn => (Head.Portal?.Kind == PortalCardKind.TimeChanged && !KindIsUrgent) || Head.Portal?.Kind == PortalCardKind.Mismatch;
 
     /// <summary>Moved earlier, to a day within the next 7: the chip is red (01 section 5).</summary>
     public bool KindIsUrgent => Head.Portal is { Kind: PortalCardKind.TimeChanged, Due: { } due } portal
@@ -309,17 +310,36 @@ public sealed class InboxEntry
     /// <summary>The list's row under the title: the time strip, the submission chip and the portal's line.</summary>
     public bool HasFactRow => IsNotPlan && (HasFacts || HasPortalLine);
 
-    /// <summary>确认 / 下载并收录 / 归档; the shared confirm label on every other row.</summary>
+    /// <summary>The portal card's buttons say what they do (design 03, 5.1); the shared confirm label on every other row.</summary>
     public string PrimaryLabel => Localizer.Get(Head.Portal?.Kind switch
     {
         PortalCardKind.File => "Portal.Button.Download",
         PortalCardKind.Gone => "Portal.Button.Archive",
+        PortalCardKind.TimeChanged => "Portal.Button.Retime",
+        PortalCardKind.Mismatch => "Portal.Button.UsePortal",
+        PortalCardKind.NewDeadline or PortalCardKind.NewEvent => "Portal.Button.Add",
         _ => "Dialog.Confirm",
     });
 
-    /// <summary>无视, or 保留 on a gone card; the shared ignore label on every other row.</summary>
-    public string SecondaryLabel =>
-        Localizer.Get(Head.Portal?.Kind == PortalCardKind.Gone ? "Portal.Button.Keep" : "Dialog.Ignore");
+    /// <summary>不加入 / 保持原时间 / 保持我的 / 不下载 / 保留 on a portal card; the shared ignore label elsewhere.</summary>
+    public string SecondaryLabel => Localizer.Get(Head.Portal?.Kind switch
+    {
+        PortalCardKind.Gone => "Portal.Button.Keep",
+        PortalCardKind.TimeChanged => "Portal.Button.KeepTime",
+        PortalCardKind.Mismatch => "Portal.Button.KeepMine",
+        PortalCardKind.File => "Portal.Button.NoDownload",
+        PortalCardKind.NewDeadline or PortalCardKind.NewEvent => "Portal.Button.Skip",
+        _ => "Dialog.Ignore",
+    });
+
+    /// <summary>The second button's pointer-rest note on a portal card: what setting it aside means.</summary>
+    public string? SecondaryTip => Head.Portal is null ? null
+        : Localizer.Get(Head.Portal.Kind == PortalCardKind.Gone ? "Portal.Tip.Keep" : "Portal.Tip.SetAside");
+
+    /// <summary>Why the card is back, or what the task says now (design 03, 5.1); null when there is nothing to add.</summary>
+    public string? PortalNote => Head.Portal is { } portal ? NoteOf(portal) : null;
+
+    public bool HasPortalNote => PortalNote is not null;
 
     /// <summary>False when the dry run says confirming would fail: the primary button is disabled (UI-20).</summary>
     public bool CanConfirm => Head.Portal?.CanConfirm ?? true;
@@ -405,6 +425,8 @@ public sealed class InboxEntry
 
         return portal.Kind switch
         {
+            PortalCardKind.Mismatch => string.Format(Localizer.Get("Portal.Line.Mismatch"),
+                When(portal.Due, portal.DueTime), When(portal.OldDue, portal.OldTime)),
             PortalCardKind.File => Localizer.Get("Portal.Line.File"),
             PortalCardKind.Gone => Localizer.Get("Portal.Line.Gone"),
             PortalCardKind.TimeChanged => Localizer.Get(IsPortalEvent(portal) ? "Portal.Line.Moved" : "Portal.Line.Changed"),
@@ -413,6 +435,27 @@ public sealed class InboxEntry
                 Localizer.Get(string.IsNullOrWhiteSpace(portal.DueTime) ? "Portal.Line.NoTime" : "Portal.Line.New"),
                 ActivityWord(portal.Activity)),
         };
+    }
+
+    private static string? NoteOf(PortalCardInfo portal)
+    {
+        var mine = portal.MineDue is { } day ? string.Format(Localizer.Get("Portal.Line.Mine"), When(day, portal.MineTime)) : null;
+        var note = portal.Note switch
+        {
+            PortalCardNote.DeclinedBefore or PortalCardNote.ExpiredBefore or PortalCardNote.RemovedBefore =>
+                string.Format(Localizer.Get("Portal.Note." + portal.Note), When(portal.OldDue, portal.OldTime), When(portal.Due, portal.DueTime)),
+            PortalCardNote.KeptTimeBefore or PortalCardNote.ChangedAgain or PortalCardNote.BackOnPortal => Localizer.Get("Portal.Note." + portal.Note),
+            _ => null,
+        };
+        return note is null ? mine : mine is null ? note : note + " " + mine;
+    }
+
+    /// <summary>"12/9 周三 23:59", or the day alone.</summary>
+    private static string When(DateTime? day, string? time)
+    {
+        if (day is not { } d) return string.Empty;
+        var text = $"{d.Month}/{d.Day} {StudyPlanText.Weekday(d)}";
+        return string.IsNullOrWhiteSpace(time) ? text : $"{text} {time}";
     }
 
     /// <summary>作业 / 测验 / 上课, or 截止 when the portal did not say what it is.</summary>

@@ -45,15 +45,21 @@ public static class PortalProposals
     /// <summary>A file-backed target: confirms the download and the knowledge-base import.</summary>
     public const string TargetFile = "portal.file";
 
-    /// <summary>A file-backed target: archives a row the portal no longer lists.</summary>
+    /// <summary>Archives the task (and its all-day entry) linked to an event the portal no longer lists.</summary>
     public const string TargetArchive = "portal.archive";
+
+    /// <summary>A portal deadline taken in: a task and an all-day entry, linked to the event (design 03, LK-1).</summary>
+    public const string TargetAdd = "portal.add";
+
+    /// <summary>The portal moved a deadline: the same task and entry get the new date (TM-4).</summary>
+    public const string TargetRetime = "portal.retime";
 
     /// <summary>Every target a portal card can carry; each one has a plain-language rendering rule (F2).</summary>
     public static IReadOnlyList<string> Targets { get; } =
     [
         BuiltinTools.TargetTasksAdd, BuiltinTools.TargetTasksUpdate,
         PlannerTools.TargetScheduleAdd, PlannerTools.TargetScheduleUpdate,
-        TargetFile, TargetArchive,
+        TargetFile, TargetArchive, TargetAdd, TargetRetime,
     ];
 
     /// <summary>

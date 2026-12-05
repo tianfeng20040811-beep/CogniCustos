@@ -30,6 +30,8 @@ public static class ChangeRenderer
                 PlannerTools.TargetScheduleUpdate => ScheduleUpdate(change),
                 PortalProposals.TargetFile => PortalFile(change),
                 PortalProposals.TargetArchive => PortalArchive(change),
+                PortalProposals.TargetAdd => PortalAdd(change),
+                PortalProposals.TargetRetime => PortalRetime(change),
                 _ => new ChangeNarrative(change.Target, change.Target,
                     PromptLanguage.L($"未知变更类型 {change.Target}", $"Unknown change type {change.Target}"),
                     PromptLanguage.L("目标没有对应的渲染规则", "No rendering rule for this target")),
@@ -179,6 +181,32 @@ public static class ChangeRenderer
         return new ChangeNarrative(change.Target, PromptLanguage.L("门户上消失", "Gone from the portal"),
             PromptLanguage.L($"归档「{title}」（隐藏，不删除）；它在门户上再出现会重新提议",
                 $"Archive \"{title}\" (hidden, not deleted); if it is back on the portal, it is proposed again"), null);
+    }
+
+    /// <summary>portal.add: the task, with its time when the portal gave one, and the all-day entry that goes with it.</summary>
+    private static ChangeNarrative PortalAdd(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var title = Required(doc, "title");
+        var due = Required(doc, "due");
+        var time = Optional(doc, "time");
+        var when = WithWeekday(due, DateTime.TryParse(due, out var d) ? d.ToString("MM/dd") : due) + (string.IsNullOrWhiteSpace(time) ? "" : " " + time);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("任务和日程", "Task and calendar"),
+            PromptLanguage.L($"新任务「{title}」，{when} 截止；日历上这一天标一条全天日程",
+                $"New task \"{title}\", due {when}; an all-day entry on that day in your calendar"), null);
+    }
+
+    /// <summary>portal.retime: the same task (and its all-day entry) moves to the new time.</summary>
+    private static ChangeNarrative PortalRetime(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var title = Required(doc, "title");
+        var due = Required(doc, "due");
+        var time = Optional(doc, "time");
+        var when = WithWeekday(due, DateTime.TryParse(due, out var d) ? d.ToString("MM/dd") : due) + (string.IsNullOrWhiteSpace(time) ? "" : " " + time);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("改时间", "New time"),
+            PromptLanguage.L($"「{title}」改到 {when} 截止（同一条任务，完成状态不变；旧时间留一份归档）",
+                $"\"{title}\" now due {when} (the same task, done or not as it is; the old time is kept archived)"), null);
     }
 
     /// <summary>An AI summary is named as one, so it can never pass for the student's own file.</summary>

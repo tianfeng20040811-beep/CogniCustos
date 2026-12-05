@@ -270,6 +270,32 @@ public sealed class ApprovalGate : IApprovalGate
         }
     }
 
+    /// <summary>
+    /// A rejected proposal waits again, under the same id (design 03: a set-aside portal card comes back when the portal
+    /// changes). Not part of <see cref="IApprovalGate"/>: only the portal flow uses it.
+    /// </summary>
+    public ToolResult Reopen(string id)
+    {
+        lock (_sync)
+        {
+            var proposal = Get(id);
+            if (proposal is null) return ToolResult.Fail($"no proposal '{id}'");
+            if (proposal.Status != ProposalStatus.Rejected)
+                return ToolResult.Fail($"proposal '{id}' is {proposal.Status}, not rejected");
+
+            using var conn = Open();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "UPDATE proposals SET status = 'Pending', decided_at = NULL WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+
+            Export();
+            return ToolResult.Ok0($"reopened {id}");
+        }
+    }
+
     // ---------- correcting ----------
 
     /// <summary>

@@ -224,6 +224,8 @@ public sealed class TasksViewModel : ObservableObject
         if (due is not { } date) return string.Empty;
         var days = (date.Date - today).Days;
         var when = date.ToString(Localizer.Get("Tasks.DateFormat"), CultureInfo.GetCultureInfo(Localizer.Current));
+        // a deadline with its clock time shows it (design 03, TM-7): 23:59 and 09:00 are a whole day apart
+        if (date.TimeOfDay != TimeSpan.Zero) when += " " + date.ToString("HH:mm", CultureInfo.InvariantCulture);
         var relative = days switch
         {
             0 => Localizer.Get("Tasks.Today"),

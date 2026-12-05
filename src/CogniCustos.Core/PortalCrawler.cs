@@ -41,6 +41,9 @@ public sealed record PortalScan(
     /// <summary>The pages that were not read, as values (the app counts them; <see cref="Notes"/> stays for the command line).</summary>
     public IReadOnlyList<PortalPageNote> PageNotes { get; init; } = [];
 
+    /// <summary>A page answered with the sign-in page: the read stopped there (GN-2), and nothing may be called gone.</summary>
+    public bool MetLogin { get; init; }
+
     public string? PageOf(PortalPageKind kind) =>
         Pages.FirstOrDefault(p => PortalCrawler.KindOf(p.Url) == kind)?.Url;
 
@@ -78,13 +81,17 @@ public sealed class PortalCrawler
 
     private readonly PortalReader _reader;
     private readonly int _maxPages;
+    private readonly DateOnly _today;
 
     /// <param name="progress">Pages read and requests sent, reported after each page.</param>
-    public PortalCrawler(PortalReader reader, int maxPages = DefaultMaxPages, IProgress<PortalCrawlProgress>? progress = null)
+    /// <param name="today">The local day (the next month's calendar is read near the end of a month).</param>
+    public PortalCrawler(PortalReader reader, int maxPages = DefaultMaxPages, IProgress<PortalCrawlProgress>? progress = null,
+        DateOnly? today = null)
     {
         _reader = reader;
         _maxPages = Math.Max(1, maxPages);
         Progress = progress;
+        _today = today ?? DateOnly.FromDateTime(DateTime.Now);
     }
 
     private IProgress<PortalCrawlProgress>? Progress { get; }
@@ -183,6 +190,9 @@ public sealed class PortalCrawler
                 {
                     Missed(target.Url.ToString(), page);
                     Report();
+                    // the session ended half way: no further request (GN-2)
+                    if (page.Problem == PortalFetchProblem.NeedsLogin)
+                        return new PortalScan(seedUrl, pages, documents, skipped, notes) { PageNotes = pageNotes, MetLogin = true };
                     continue;
                 }
 
@@ -200,7 +210,7 @@ public sealed class PortalCrawler
 
             // Two more page kinds carry what a card needs and the seed page does not link to directly:
             // the upcoming calendar (it has times) and each assignment page (due time + submission status).
-            foreach (var url in FollowUps(pages))
+            foreach (var url in FollowUps(pages, _today))
             {
                 if (pages.Count >= _maxPages) break;
                 if (!_reader.IsAllowed(url)) continue;
@@ -213,6 +223,8 @@ public sealed class PortalCrawler
                 {
                     Missed(url, page);
                     Report();
+                    if (page.Problem == PortalFetchProblem.NeedsLogin)
+                        return new PortalScan(seedUrl, pages, documents, skipped, notes) { PageNotes = pageNotes, MetLogin = true };
                     continue;
                 }
 
@@ -235,7 +247,26 @@ public sealed class PortalCrawler
     /// The pages worth reading after the crawl: "same calendar, upcoming view" and the assignment
     /// pages linked from the course pages. They are plain GETs on pages already allowed.
     /// </summary>
-    public static IReadOnlyList<string> FollowUps(IReadOnlyList<PortalResponse> pages)
+    public static IReadOnlyList<string> FollowUps(IReadOnlyList<PortalResponse> pages) =>
+        FollowUps(pages, DateOnly.FromDateTime(DateTime.Now));
+
+    /// <summary>
+    /// The month calendar of the next month, near the end of this one (GN-1): the same address with <c>time=</c> set to
+    /// the next month's first day at local midnight. Null while <see cref="PortalRules.NextMonthDays"/> or more days are left.
+    /// </summary>
+    public static string? NextMonthUrl(string monthUrl, DateOnly today)
+    {
+        if (DateTime.DaysInMonth(today.Year, today.Month) - today.Day >= PortalRules.NextMonthDays) return null;
+        var first = new DateOnly(today.Year, today.Month, 1).AddMonths(1).ToDateTime(TimeOnly.MinValue);
+        var seconds = new DateTimeOffset(first, TimeZoneInfo.Local.GetUtcOffset(first)).ToUnixTimeSeconds()
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (System.Text.RegularExpressions.Regex.IsMatch(monthUrl, @"[?&]time=\d+"))
+            return System.Text.RegularExpressions.Regex.Replace(monthUrl, @"([?&]time=)\d+", "${1}" + seconds);
+        return monthUrl + (monthUrl.Contains('?') ? "&" : "?") + "time=" + seconds;
+    }
+
+    /// <summary>Upcoming view, then the next month's calendar (near month end), then the assignment pages.</summary>
+    public static IReadOnlyList<string> FollowUps(IReadOnlyList<PortalResponse> pages, DateOnly today)
     {
         var urls = new List<string>();
 
@@ -246,6 +277,7 @@ public sealed class PortalCrawler
         {
             var upcoming = month.Url.Replace("view=month", "view=upcoming", StringComparison.OrdinalIgnoreCase);
             if (!upcoming.Equals(month.Url, StringComparison.OrdinalIgnoreCase)) urls.Add(upcoming);
+            if (NextMonthUrl(month.Url, today) is { } next) urls.Add(next);
         }
 
         var assignments = pages

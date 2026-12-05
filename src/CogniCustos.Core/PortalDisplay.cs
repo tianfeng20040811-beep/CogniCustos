@@ -88,7 +88,13 @@ public static partial class PortalDisplay
             staged.Card.Id, readId, staged.Kind, course, title,
             staged.Kind == PortalStagedKind.File ? null : staged.Activity,
             staged.Due, staged.DueTime, staged.EndTime, staged.OldDue, staged.OldTime,
-            StatusCode(staged.Status), staged.SourceUrl, at);
+            StatusCode(staged.Status), staged.SourceUrl, at)
+        {
+            EventId = staged.EventId,
+            Note = staged.Note,
+            MineDue = staged.MineDue,
+            MineTime = staged.MineTime,
+        };
     }
 
     /// <summary>"CMT221W · Lab 5" → "Lab 5" when the course is CMT221W; a code that only starts the same word stays.</summary>

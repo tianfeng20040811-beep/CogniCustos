@@ -205,7 +205,7 @@ internal static partial class SelfCheck
             var afterRead = shell.PortalStatus();
             var reports = pages.Items;
             Check("read with progress",
-                first is { Problem: PortalProblem.None, Next: PortalNextStep.None, NewDeadlines: 3, TimeChanged: 0, Files: 1, Gone: 0, PagesMissed: 0, EventsFound: 3, MaxPages: 24 }
+                first is { Problem: PortalProblem.None, Next: PortalNextStep.None, NewDeadlines: 2, TimeChanged: 0, Files: 1, Gone: 0, PagesMissed: 0, EventsFound: 3, MaxPages: 24 }
                 && first.ReadId.Length > 0 && first.PagesRead >= 5
                 && reports.Count > first.PagesRead && reports[^1].PagesRead == first.PagesRead
                 && reports.Zip(reports.Skip(1)).All(p => p.Second.PagesRead >= p.First.PagesRead) && reports.All(p => p.MaxPages == 24)
@@ -223,10 +223,10 @@ internal static partial class SelfCheck
             var ids = new Regex(@"#\d|p\d{13}-[0-9a-f]{4}");
             // one card per thing; a deadline card carries two rows now (its calendar entry and its task, TW 886f9fc)
             Check("cards draw from the read's facts",
-                portalRows.Select(r => r.Ref).Distinct().Count() == 4
+                // one row per card now (portal.add), Lab Report 3 not offered: it is submitted (design 03, FL-3)
+                portalRows.Select(r => r.Ref).Distinct().Count() == 3 && lab is null
                 && essay?.Portal is { Kind: PortalCardKind.NewDeadline, Course: PortalFakeSite.CourseCode, Activity: "assignment", DueTime: "23:59", Submission: PortalSubmission.NotSubmitted, CanConfirm: true, ReadAt: not null }
                 && essay.Portal.Due == today.AddDays(4) && essay.Portal.ReadId == first.ReadId
-                && lab?.Portal is { Submission: PortalSubmission.Submitted, DueTime: "17:00" }
                 && quiz?.Portal is { Activity: "test", DueTime: null, Submission: PortalSubmission.Unknown }
                 && planner?.Portal is { Course: PortalFakeSite.CourseCode, CanConfirm: true } && planner.Heading == "Course Planner"
                 && portalRows.All(r => r.Tag == Localizer.Get("Portal.Tag") && string.IsNullOrEmpty(r.EventTime) && r.When.Length == 0
@@ -252,7 +252,8 @@ internal static partial class SelfCheck
             // 6. confirming a deadline writes the task through the gate
             var confirmed = essay is null ? "no card" : shell.IncomingConfirmed(essay);
             var task = rt.Tasks.ListAsync().GetAwaiter().GetResult().FirstOrDefault(t => t.Title == PortalFakeSite.CourseCode + " · Essay 1");
-            Check("confirm a deadline", confirmed is null && task?.Due == today.AddDays(4).ToString("yyyy-MM-dd", inv), confirmed ?? "");
+            // the deadline keeps the portal's time (TM-1)
+            Check("confirm a deadline", confirmed is null && task?.Due == today.AddDays(4).ToString("yyyy-MM-dd", inv) + " 23:59", confirmed ?? "");
 
             // 7. 下载并收录 through the bridge: off this thread, in stages, into the knowledge base, card approved
             var stages = new Collect<PortalDownloadProgress>();
@@ -278,10 +279,12 @@ internal static partial class SelfCheck
             var moved = rows.FirstOrDefault(r => r.Portal?.Kind == PortalCardKind.TimeChanged);
             var gone = rows.FirstOrDefault(r => r.Portal?.Kind == PortalCardKind.Gone);
             Check("second read stages the change and the gone card",
-                second is { Problem: PortalProblem.None, NewDeadlines: 0, TimeChanged: 1, Files: 0, Gone: 1, AlreadyPending: 1 }
+                // Lab Report 3 was never added (submitted): its going away is no card (GN-4)
+                second is { Problem: PortalProblem.None, NewDeadlines: 0, TimeChanged: 1, Files: 0, Gone: 0, AlreadyPending: 1 }
                 && moved?.Portal is { Title: "Essay 1", CanConfirm: true } && moved.Portal.Due == today.AddDays(6) && moved.Portal.OldDue == today.AddDays(4)
-                && gone?.Portal is { Title: "Lab Report 3" } && gone.Portal.ReadId == second.ReadId
-                && Together(rows, second.ReadId) && Together(rows, first.ReadId),
+                && gone is null
+                // every waiting card was read again this time, so they all sit under this read
+                && Together(rows, second.ReadId),
                 $"cards {second.NewDeadlines}/{second.TimeChanged}/{second.Files}/{second.Gone}, waiting {second.AlreadyPending}; " +
                 string.Join(" | ", rows.Where(r => r.Portal is not null && r.Heading is not null).Select(r => $"{r.Portal!.Kind} {r.Heading} read {r.Portal.ReadId}")));
 
@@ -295,7 +298,7 @@ internal static partial class SelfCheck
             var tasksAfter = rt.Tasks.ListAsync().GetAwaiter().GetResult().Count;
             var quizBlocks = rt.Schedule.ListDayAsync(quizDay).GetAwaiter().GetResult();
             Check("a deadline without a clock time",
-                quizRows.Count == 2
+                quizRows.Count == 1
                 && quizRows.All(r => !r.Title.Contains("无法解析", StringComparison.Ordinal) && !r.Title.Contains("Cannot parse", StringComparison.Ordinal)
                                      && !r.Title.Contains("为空", StringComparison.Ordinal))
                 && quizRows.Any(r => r.Title.Contains("全天", StringComparison.Ordinal)) && quizRows[0].Portal is { CanConfirm: true }
@@ -498,7 +501,7 @@ internal static partial class SelfCheck
             var chinese = texts.Where(HasChinese).Distinct().ToList();
             Check("english folder has no Chinese portal text",
                 enSignIn.Outcome == PortalSignInOutcome.SignedIn && enOpened == LangLoginTexts() && enOpened.Done == "Done"
-                && enRead.Problem == PortalProblem.None && enRows.Select(r => r.Ref).Distinct().Count() == 4 && enRows.All(r => r.Tag == "Portal")
+                && enRead.Problem == PortalProblem.None && enRows.Select(r => r.Ref).Distinct().Count() == 3 && enRows.All(r => r.Tag == "Portal")
                 && enConfirm is null && enRefused == Localizer.Get("Portal.Confirm.Failed") && chinese.Count == 0,
                 $"{texts.Count} texts, with Chinese {chinese.Count}{(chinese.Count == 0 ? "" : ": " + string.Join(" | ", chinese.Take(3)))}");
         }

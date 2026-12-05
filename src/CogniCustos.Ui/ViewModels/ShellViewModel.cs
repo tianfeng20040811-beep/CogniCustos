@@ -298,7 +298,14 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             _dialogItem = item;
             _dialogCard = Cards[1];
             _dialogOrigin = DialogOrigin.Pending;
-            AskIgnore(); // ignoring still asks once: it cannot be undone
+            // a portal card is set aside at once and says so (design 03, CS-4); anything else still asks once
+            if (item.Portal is not null)
+            {
+                SetAsidePortal(item);
+                return;
+            }
+
+            AskIgnore();
         });
         ReviseIncomingCommand = new RelayCommand(parameter =>
         {
@@ -2142,6 +2149,20 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         if (AskPortalIgnore()) return;
         OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"),
             _dialogItem is { Plan: not null } ? string.Empty : _dialogItem?.Summary ?? string.Empty);
+    }
+
+    /// <summary>The portal card's second button: no dialog, one line in the status, the card leaves; a failure leaves it.</summary>
+    private void SetAsidePortal(CardItem item)
+    {
+        if (item.Portal is not { } portal || _source.IncomingIgnored(item) is { } failure)
+        {
+            SetToast(Localizer.Get("Portal.Confirm.Failed"));
+            return;
+        }
+
+        FinishDialog();
+        ReloadBoards();
+        SetToast(Localizer.Get(portal.Kind == PortalCardKind.Gone ? "Portal.Toast.Kept" : "Portal.Toast.SetAside"));
     }
 
     private void ConfirmIgnore()

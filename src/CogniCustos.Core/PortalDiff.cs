@@ -73,8 +73,23 @@ public sealed record PortalEvent(
         }
     }
 
-    /// <summary>Stable identity: the same course + kind + title is the same event, whatever the date does.</summary>
-    public string Key => PortalDiff.Normalize(Course) + "|" + Kind.ToString().ToLowerInvariant() + "|" + PortalDiff.Normalize(Title);
+    /// <summary>Moodle's event type ("due", "close"); it no longer rides in <see cref="Status"/>.</summary>
+    public string? EventType { get; init; }
+
+    /// <summary>The calendar's own event number (<c>data-event-id</c>), when the page gives one.</summary>
+    public string? EventId { get; init; }
+
+    /// <summary>The title as the page wrote it, before cleaning (an old title key is tried with both).</summary>
+    public string? RawTitle { get; init; }
+
+    /// <summary>The course page's id this activity was listed on, when that page was read.</summary>
+    public string? CourseRef { get; init; }
+
+    /// <summary>Known only from its assignment page (not in the calendar this time): it can move a known event, never start one (GN-5b).</summary>
+    public bool PageOnly { get; init; }
+
+    /// <summary>Identity (ID-1): the activity number and event type, else the calendar's event number, else a title key.</summary>
+    public string Key => PortalIdentity.KeyOf(this);
 
     /// <summary>A calendar block rather than a task: it has a date and a start time.</summary>
     public bool IsTimed => !string.IsNullOrWhiteSpace(Date) && !string.IsNullOrWhiteSpace(Start);

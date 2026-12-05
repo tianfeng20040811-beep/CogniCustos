@@ -219,15 +219,16 @@ public sealed class PortalReadLog
                 cmd.Transaction = tx;
                 cmd.CommandText = """
                     INSERT INTO portal_cards(proposal_id, read_id, kind, course, title, activity, due, due_time, end_time,
-                                             old_due, old_time, status, updated_at, source_ref)
+                                             old_due, old_time, status, updated_at, source_ref, event_id, note, mine_due, mine_time)
                     VALUES ($id, $read, $kind, $course, $title, $activity, $due, $dueTime, $endTime,
-                            $oldDue, $oldTime, $status, $at, $src)
+                            $oldDue, $oldTime, $status, $at, $src, $event, $note, $mineDue, $mineTime)
                     ON CONFLICT(proposal_id) DO UPDATE SET
                         read_id = excluded.read_id, kind = excluded.kind, course = excluded.course,
                         title = excluded.title, activity = excluded.activity, due = excluded.due,
                         due_time = excluded.due_time, end_time = excluded.end_time, old_due = excluded.old_due,
                         old_time = excluded.old_time, status = excluded.status, updated_at = excluded.updated_at,
-                        source_ref = excluded.source_ref;
+                        source_ref = excluded.source_ref, event_id = COALESCE(excluded.event_id, portal_cards.event_id),
+                        note = excluded.note, mine_due = excluded.mine_due, mine_time = excluded.mine_time;
                     """;
                 cmd.Parameters.AddWithValue("$id", card.ProposalId);
                 cmd.Parameters.AddWithValue("$read", card.ReadId);
@@ -243,6 +244,10 @@ public sealed class PortalReadLog
                 cmd.Parameters.AddWithValue("$status", (object?)card.Status ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("$at", card.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
                 cmd.Parameters.AddWithValue("$src", (object?)card.SourceUrl ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$event", (object?)card.EventId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$note", card.Note == PortalFlowNote.None ? DBNull.Value : Kebab(card.Note.ToString()));
+                cmd.Parameters.AddWithValue("$mineDue", (object?)card.MineDue ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$mineTime", (object?)card.MineTime ?? DBNull.Value);
                 cmd.ExecuteNonQuery();
             }
 
@@ -272,7 +277,7 @@ public sealed class PortalReadLog
 
                 cmd.CommandText = $"""
                     SELECT proposal_id, read_id, kind, course, title, activity, due, due_time, end_time,
-                           old_due, old_time, status, source_ref, updated_at
+                           old_due, old_time, status, source_ref, updated_at, event_id, note, mine_due, mine_time
                     FROM portal_cards WHERE proposal_id IN ({string.Join(", ", names)});
                     """;
                 using var reader = cmd.ExecuteReader();
@@ -289,7 +294,14 @@ public sealed class PortalReadLog
                         reader.IsDBNull(5) ? null : ActivityOf(reader.GetString(5)),
                         Text(reader, 6), Text(reader, 7), Text(reader, 8), Text(reader, 9), Text(reader, 10),
                         Text(reader, 11), Text(reader, 12),
-                        ParseTime(reader.GetString(13)) ?? DateTimeOffset.MinValue);
+                        ParseTime(reader.GetString(13)) ?? DateTimeOffset.MinValue)
+                    {
+                        EventId = reader.IsDBNull(14) ? null : reader.GetInt64(14),
+                        Note = reader.IsDBNull(15) ? PortalFlowNote.None
+                            : Enum.GetValues<PortalFlowNote>().FirstOrDefault(n => Kebab(n.ToString()) == reader.GetString(15)),
+                        MineDue = Text(reader, 16),
+                        MineTime = Text(reader, 17),
+                    };
                 }
             }
         }

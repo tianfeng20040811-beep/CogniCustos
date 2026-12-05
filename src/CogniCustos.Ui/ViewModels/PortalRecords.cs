@@ -91,7 +91,11 @@ public sealed record PortalReadResult(
         0, 0, 0, 0, 0, 0, PortalProblem.NotAvailable, PortalNextStep.None);
 }
 
-public enum PortalCardKind { NewDeadline, NewEvent, TimeChanged, File, Gone }
+/// <summary>What a portal card is. <see cref="Mismatch"/>: a task of the student's with the same name and another date.</summary>
+public enum PortalCardKind { NewDeadline, NewEvent, TimeChanged, File, Gone, Mismatch }
+
+/// <summary>Why a card is back (design 03, 5.1): one more line on it.</summary>
+public enum PortalCardNote { None, DeclinedBefore, ExpiredBefore, RemovedBefore, KeptTimeBefore, ChangedAgain, BackOnPortal, TitleMatch, NotOnPortal }
 
 public enum PortalSubmission { Unknown, NotSubmitted, Submitted }
 
@@ -115,7 +119,16 @@ public sealed record PortalCardInfo(
     DateTime? OldDue, string? OldTime,
     PortalSubmission Submission,
     string ReadId, DateTime? ReadAt,
-    bool CanConfirm = true);
+    bool CanConfirm = true)
+{
+    /// <summary>Why the card is back (design 03, 5.1).</summary>
+    public PortalCardNote Note { get; init; }
+
+    /// <summary>The task's own due when it differs from both the portal's old and new value (TM-3).</summary>
+    public DateTime? MineDue { get; init; }
+
+    public string? MineTime { get; init; }
+}
 
 public enum PortalDownloadStage { Downloading, Reading, Adding }
 

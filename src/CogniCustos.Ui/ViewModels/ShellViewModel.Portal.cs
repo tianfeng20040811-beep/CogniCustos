@@ -335,7 +335,11 @@ public sealed partial class ShellViewModel
         return
         [
             new(entry.PrimaryLabel, new RelayCommand(() => ConfirmPortal(item), () => entry.CanConfirm && !running), true),
-            new(entry.SecondaryLabel, new RelayCommand(AskIgnore, () => !running)),
+            new(entry.SecondaryLabel, new RelayCommand(() =>
+            {
+                FinishDialog();
+                SetAsidePortal(item);
+            }, () => !running)),
         ];
     }
 

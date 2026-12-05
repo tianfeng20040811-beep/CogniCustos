@@ -918,6 +918,9 @@
                               <TextBlock Classes="portalLine" Classes.blocked="{Binding IsBlocked}" Text="{Binding PortalLine}"
                                          IsVisible="{Binding HasPortalLine}" TextWrapping="Wrap" VerticalAlignment="Center" />
                             </WrapPanel>
+                            <!-- why the card is back, or what the task says now (design 03, 5.1) -->
+                            <TextBlock Name="InboxPortalNote" Classes="portalLine" Text="{Binding PortalNote}"
+                                       IsVisible="{Binding HasPortalNote}" TextWrapping="Wrap" />
                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PlanFactLine}"
                                             HorizontalAlignment="Left" IsVisible="{Binding IsPlan}" />
                             <!-- a course file on its way into the knowledge base (F6) -->
@@ -967,8 +970,8 @@
                                 Content="{Binding PrimaryLabel}" IsEnabled="{Binding PrimaryEnabled}"
                                 Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).ConfirmIncomingCommand}"
                                 CommandParameter="{Binding}" />
-                        <Button Grid.Column="3" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"
-                                Content="{Binding SecondaryLabel}" IsEnabled="{Binding CanDecide}"
+                        <Button Grid.Column="3" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center" MinWidth="84"
+                                Content="{Binding SecondaryLabel}" IsEnabled="{Binding CanDecide}" ToolTip.Tip="{Binding SecondaryTip}"
                                 Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).IgnoreIncomingCommand}"
                                 CommandParameter="{Binding}" />
                         <Button Grid.Column="4" Name="RowRevise" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"

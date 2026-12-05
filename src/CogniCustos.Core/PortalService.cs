@@ -124,6 +124,10 @@ public sealed class PortalService
     private readonly IKnowledgeBase? _knowledge;
     private readonly string? _filesDir;
     private readonly PortalEventStore? _store;
+    private readonly PortalLedger? _ledger;
+
+    // one at a time: a read's flow and a decision on a card never interleave
+    private readonly SemaphoreSlim _flowLock = new(1, 1);
     private readonly IRawStore? _raw;
     private readonly Func<DateTimeOffset> _clock;
     private readonly HttpMessageHandler? _handler;
@@ -153,6 +157,7 @@ public sealed class PortalService
         _knowledge = knowledge;
         _filesDir = filesDirectory;
         _store = databasePath is null ? null : new PortalEventStore(databasePath);
+        _ledger = databasePath is null ? null : new PortalLedger(databasePath);
         _raw = raw;
         _clock = clock ?? (() => DateTimeOffset.Now);
         _handler = handler;
@@ -164,6 +169,27 @@ public sealed class PortalService
         // archiving is a main-database write, so it joins the change set's own connection and
         // transaction; opening a second connection there would make SQLite report "database is locked"
         gate.RegisterTransactionalApplier(PortalProposals.TargetArchive, ApplyArchive);
+
+        // a "gone" card from before this version names a title, not an event: archiving by title could hit another task of
+        // that name, so it is withdrawn once (GN-6); the next read asks again properly
+        if (_ledger is not null)
+        {
+            try
+            {
+                foreach (var old in gate.Pending().Where(p => p.Tag == PortalProposals.Tag && p.Changes.Count == 1
+                                                              && p.Changes[0].Target == PortalProposals.TargetArchive
+                                                              && !p.Changes[0].Payload.Contains("\"event\"", StringComparison.Ordinal)).ToList())
+                {
+                    if (!gate.Reject(old.Id).Ok) continue;
+                    _ledger.EnsureCard(old.Id, null, PortalStagedKind.Gone, old.Title, DateTimeOffset.Now);
+                    _ledger.SetState(old.Id, "dropped", null, DateTimeOffset.Now);
+                }
+            }
+            catch
+            {
+                // starting must not fail on an old card
+            }
+        }
 
         // the record keeps one semester; older rows go at start-up, without asking (they are the
         // record's own rows, not the student's content)
@@ -192,6 +218,128 @@ public sealed class PortalService
     /// student's files.
     /// </summary>
     public const string IncomingFolder = ".incoming";
+
+    private async Task<PortalFlowResult> RunFlowAsync(Uri seed, long readId, DateTimeOffset at, PortalExtraction read, bool metLogin,
+        IReadOnlyList<(string Course, PortalActivity Document)> documents)
+    {
+        if (_store is null || _ledger is null) return new PortalFlowResult([], PortalReadCounts.Zero);
+        var siteId = _store.EnsureSite(seed.ToString());
+        var tasks = await _tasks.ListAsync(CancellationToken.None).ConfigureAwait(false);
+        var blocks = await _schedule.ListRangeAsync("0000-01-01", "9999-12-31", CancellationToken.None).ConfigureAwait(false);
+        await _flowLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return new PortalFlow(_gate, _ledger, _knowledge).Run(new PortalFlowInput(siteId, readId, at, read, metLogin, documents,
+                seed.Host, tasks, blocks));
+        }
+        finally
+        {
+            _flowLock.Release();
+        }
+    }
+
+    // ---------- the student's decision on a card (design 03, 3.3, 3.7) ----------
+
+    /// <summary>
+    /// The card's main button through the gate: 加入, 改成新时间, 改成门户的, 归档 (a course file goes through
+    /// <see cref="DownloadAndApproveAsync"/>). A "gone" card confirmed leaves its event unlinked.
+    /// </summary>
+    public PortalDecisionOutcome Confirm(string proposalId)
+    {
+        _flowLock.Wait();
+        try
+        {
+            if (_gate.Get(proposalId) is not { Status: ProposalStatus.Pending }) return new(false, PortalDecisionProblem.NotWaiting, "not waiting");
+            var card = _ledger?.Card(proposalId);
+            var result = _gate.Approve(proposalId);
+            if (!result.Ok) return new(false, PortalDecisionProblem.Failed, result.Content);
+            if (card is not null && _ledger is not null)
+            {
+                _ledger.SetState(proposalId, "confirmed", null, _clock());
+                if (card is { Kind: PortalStagedKind.Gone, EventId: { } gone }) _ledger.SetLink(gone, null, null);
+            }
+
+            return new(true, PortalDecisionProblem.None, result.Content);
+        }
+        finally
+        {
+            _flowLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// The card's second button, remembered on its event (DM-2): 不加入 and 不下载 as declined, 保持原时间 as kept-time,
+    /// 保持我的 links the task and keeps its time, 保留 marks the item kept. A card from before this version is only dropped.
+    /// </summary>
+    public PortalDecisionOutcome Decline(string proposalId)
+    {
+        _flowLock.Wait();
+        try
+        {
+            if (_gate.Get(proposalId) is not { Status: ProposalStatus.Pending } proposal)
+                return new(false, PortalDecisionProblem.NotWaiting, "not waiting");
+            var card = _ledger?.Card(proposalId);
+            var result = _gate.Reject(proposalId);
+            if (!result.Ok) return new(false, PortalDecisionProblem.Failed, result.Content);
+            if (_ledger is null || card is null) return new(true, PortalDecisionProblem.None, result.Content);
+
+            var now = _clock();
+            if (card.EventId is not { } eventId)
+            {
+                _ledger.SetState(proposalId, "dropped", null, now);
+                return new(true, PortalDecisionProblem.None, result.Content);
+            }
+
+            var (due, time, task) = PayloadValue(proposal);
+            switch (card.Kind)
+            {
+                case PortalStagedKind.NewDeadline or PortalStagedKind.NewEvent:
+                    _ledger.Decide(eventId, "declined", due, time, now);
+                    _ledger.SetState(proposalId, "declined", "student", now);
+                    break;
+                case PortalStagedKind.TimeChanged:
+                    _ledger.Decide(eventId, "kept-time", due, time, now);
+                    _ledger.SetState(proposalId, "declined", "student", now);
+                    break;
+                case PortalStagedKind.Mismatch:
+                    // "keep mine": the task is linked, its own time stays, and the card has nothing left to offer
+                    if (task is { } linked) _ledger.SetLink(eventId, linked, null);
+                    _ledger.Decide(eventId, "kept-time", due, time, now);
+                    _ledger.SetState(proposalId, "dropped", null, now);
+                    break;
+                case PortalStagedKind.Gone:
+                    _ledger.Decide(eventId, "kept", null, null, now);
+                    _ledger.SetState(proposalId, "kept", null, now);
+                    break;
+                case PortalStagedKind.File:
+                    _ledger.Decide(eventId, "declined", null, null, now);
+                    _ledger.SetState(proposalId, "declined", "student", now);
+                    break;
+            }
+
+            return new(true, PortalDecisionProblem.None, result.Content);
+        }
+        finally
+        {
+            _flowLock.Release();
+        }
+    }
+
+    private static (string? Due, string? Time, int? Task) PayloadValue(Proposal proposal)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(proposal.Changes.FirstOrDefault()?.Payload ?? "{}");
+            var root = doc.RootElement;
+            string? T(string n) => root.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            int? task = root.TryGetProperty("task", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetInt32() : null;
+            return (T("due"), T("time"), task);
+        }
+        catch (JsonException)
+        {
+            return (null, null, null);
+        }
+    }
 
     /// <summary>The in-memory cookie jar the scan reads with (never written to disk).</summary>
     public PortalSession Session => _session;
@@ -387,43 +535,34 @@ public sealed class PortalService
             // the session worked for every page it was asked for
             if (!neededLogin) ClearExpired();
 
-            var events = Extract(crawl);
+            var read = ExtractRead(crawl);
+            var events = read.Events.Where(e => !e.PageOnly).ToList();
             var documents = ExtractDocuments(crawl);
             KeepRaw(crawl);
 
-            var staged = new List<PortalStagedCard>();
-            var plan = await PortalProposals.StageAsync(events, _tasks, _schedule, _gate, seed.Host, CancellationToken.None)
-                .ConfigureAwait(false);
-            staged.AddRange(plan.Staged);
-
-            IReadOnlyList<Proposal> fileCards = _knowledge is null
-                ? []
-                : PortalProposals.StageDocuments(documents, _knowledge, _gate, seed.Host, staged);
-
-            IReadOnlyList<StoredPortalEvent> missing = _store is null
-                ? []
-                : _store.Record(_store.EnsureSite(seed.ToString()), events, _clock());
-            var goneCards = PortalProposals.StageGone(missing, _gate, staged);
-
-            var counts = CountsOf(staged, plan);
+            // design 03: each event by its identity, the student's decisions remembered, "gone" only when it is gone
+            var flow = await RunFlowAsync(seed, readId, at, read, crawl.MetLogin || neededLogin, documents).ConfigureAwait(false);
+            var staged = flow.Staged.ToList();
+            var counts = flow.Counts;
             if (readId > 0) Log?.SaveCards(staged.Select(s => PortalDisplay.Facts(s, readId, at)));
+            var plan = new PortalPlanResult(staged.Where(s => !s.AlreadyPending && s.Kind != PortalStagedKind.File && s.Kind != PortalStagedKind.Gone)
+                .Select(s => s.Card).ToList(), [], counts.Unchanged, counts.Undated) { Staged = staged, AlreadyPending = counts.AlreadyPending };
 
-            // "the page may have changed" only when no calendar page showed its day grid: a month with no
-            // deadlines in it is an ordinary read with nothing new (01 section 5)
-            var gridSeen = crawl.Pages.Any(p => PortalCrawler.KindOf(p.Url) == PortalPageKind.Calendar && Moodle.HasDayGrid(p.Html));
-            var readProblem = neededLogin ? PortalReadProblem.Expired
+            // "the page may have changed" only when no calendar page showed its day grid (GN-10)
+            var gridSeen = read.Grids.Any(g => g.Found);
+            var readProblem = neededLogin || crawl.MetLogin ? PortalReadProblem.Expired
                 : events.Count == 0 && !gridSeen ? PortalReadProblem.NothingRecognised
                 : crawl.PageNotes.Count > 0 ? PortalReadProblem.Partial
                 : PortalReadProblem.None;
+            if (crawl.MetLogin) MarkExpired();
 
             var dates = events
                 .Select(e => DateOnly.TryParseExact(e.Due ?? e.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.None, out var d) ? d : (DateOnly?)null)
                 .Where(d => d is not null).Select(d => d!.Value).ToList();
-
             LastScanAt = _clock();
             var outcome = Finished(new PortalScanOutcome(seed.ToString(), crawl.Pages.Count, events.Count,
-                plan, fileCards.Count, goneCards.Count, crawl.Notes)
+                plan, counts.Files, counts.Gone, crawl.Notes)
             {
                 ReadId = readId, Problem = readProblem, Counts = counts, Requests = reader.RequestsSent,
                 PageNotes = crawl.PageNotes, At = at,
@@ -874,11 +1013,19 @@ public sealed class PortalService
     /// The crawled pages → the dated events. Course pages name the course and list its activities;
     /// the calendar carries the dates; an activity id links the two.
     /// </summary>
-    public static IReadOnlyList<PortalEvent> Extract(PortalScan crawl)
+    public static IReadOnlyList<PortalEvent> Extract(PortalScan crawl) => ExtractRead(crawl).Events;
+
+    /// <summary>
+    /// Everything one read understood (design 03, 7.2): the events (month calendar, then upcoming items the month
+    /// did not show, then known assignments seen only on their own page), the course pages read with their activity
+    /// numbers, and the month calendar pages with their spans. Portal events are deadlines: no start or end.
+    /// </summary>
+    public static PortalExtraction ExtractRead(PortalScan crawl)
     {
-        var courses = new List<PortalCourse>();
+        var courses = new List<(PortalCourse Course, string? Ref)>();
         var events = new List<PortalEvent>();
         var upcoming = new List<PortalEvent>();
+        var grids = new List<PortalMonthGrid>();
         var statuses = new Dictionary<string, (string? Date, string? Time, string? Status)>(StringComparer.Ordinal);
 
         foreach (var page in crawl.Pages)
@@ -887,12 +1034,15 @@ public sealed class PortalService
             {
                 case PortalPageKind.Course:
                     var course = Moodle.Course(page.Html, page.Url);
-                    if (course is not null) courses.Add(course);
+                    if (course is not null) courses.Add((course, ActivityId(page.Url)));
                     break;
 
                 case PortalPageKind.Calendar:
-                    events.AddRange(Moodle.CalendarMonth(page.Html, page.Url));
+                    var month = Moodle.CalendarMonth(page.Html, page.Url);
+                    events.AddRange(month);
                     upcoming.AddRange(Moodle.CalendarUpcoming(page.Html, page.Url));
+                    if (!page.Url.Contains("view=upcoming", StringComparison.OrdinalIgnoreCase))
+                        grids.Add(Moodle.MonthGrid(page.Html, page.Url, month.Count));
                     break;
 
                 case PortalPageKind.Assignments when page.Url.Contains("/mod/assign/view.php", StringComparison.OrdinalIgnoreCase):
@@ -904,25 +1054,31 @@ public sealed class PortalService
         }
 
         var courseByActivity = courses
-            .SelectMany(c => c.Activities.Select(a => (a.Id, Course: c.ShortName)))
+            .SelectMany(c => c.Course.Activities.Select(a => (a.Id, Course: c.Course.ShortName, c.Ref, a.Title)))
             .GroupBy(x => x.Id)
-            .ToDictionary(g => g.Key, g => g.First().Course);
+            .ToDictionary(g => g.Key, g => g.First());
+
+        // upcoming items the month calendar did not show are events too (GN-1)
+        var keys = events.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var u in upcoming)
+            if (u.Due is not null && keys.Add(u.Key)) events.Add(u);
 
         var enriched = new List<PortalEvent>(events.Count);
         foreach (var e in events)
         {
-            var id = ActivityId(e.Url);
+            var id = PortalIdentity.ActivityIdOf(e.Url);
             var updated = e;
 
-            if (string.IsNullOrWhiteSpace(updated.Course) && id is not null &&
-                courseByActivity.TryGetValue(id, out var name))
-                updated = updated with { Course = name };
+            if (id is not null && courseByActivity.TryGetValue(id, out var owner))
+            {
+                if (string.IsNullOrWhiteSpace(updated.Course)) updated = updated with { Course = owner.Course };
+                updated = updated with { CourseRef = owner.Ref };
+            }
 
             if (id is not null)
             {
-                var timed = upcoming.FirstOrDefault(u => ActivityId(u.Url) == id && u.Start is not null);
-                if (timed is not null)
-                    updated = updated with { Start = timed.Start, End = timed.End, DueTime = timed.Start ?? updated.DueTime };
+                var timed = upcoming.FirstOrDefault(u => PortalIdentity.ActivityIdOf(u.Url) == id && u.Start is not null);
+                if (timed is not null) updated = updated with { DueTime = timed.Start ?? updated.DueTime };
 
                 if (statuses.TryGetValue(id, out var status))
                 {
@@ -930,15 +1086,38 @@ public sealed class PortalService
                     {
                         Due = status.Date ?? updated.Due,
                         DueTime = status.Time ?? updated.DueTime,
-                        Status = status.Status ?? updated.Status
+                        Status = status.Status ?? updated.Status,
                     };
                 }
             }
+            else if (updated.Start is not null)
+            {
+                updated = updated with { DueTime = updated.DueTime ?? updated.Start };
+            }
 
-            enriched.Add(updated);
+            // a portal event is a deadline: no start or end (an all-day entry goes with the task)
+            enriched.Add(updated with { Start = null, End = null, Due = updated.Due ?? updated.Date });
         }
 
-        return enriched;
+        // a known assignment seen on its own page but in neither calendar: moved to a month not read (GN-5b)
+        var seenIds = enriched.Select(e => PortalIdentity.ActivityIdOf(e.Url)).Where(x => x is not null).ToHashSet(StringComparer.Ordinal);
+        foreach (var (assignment, status) in statuses)
+        {
+            if (seenIds.Contains(assignment) || status.Date is null || !courseByActivity.TryGetValue(assignment, out var owner)) continue;
+            var url = crawl.Pages.Select(p => p.Url).FirstOrDefault(u => PortalIdentity.ActivityIdOf(u) == assignment);
+            enriched.Add(new PortalEvent(owner.Course, PortalEventKind.Assignment, Moodle.CleanTitle(owner.Title), status.Date, status.Date,
+                Status: status.Status, Url: url, DueTime: status.Time)
+            {
+                EventType = "due",
+                CourseRef = owner.Ref,
+                PageOnly = true,
+            });
+        }
+
+        var seen = courses.Where(c => c.Ref is not null)
+            .Select(c => new PortalCourseSeen(c.Ref!, c.Course.ShortName, c.Course.Activities.Select(a => a.Id).ToHashSet(StringComparer.Ordinal)))
+            .ToList();
+        return new PortalExtraction(enriched, seen, grids);
     }
 
     /// <summary>The course documents worth offering (Course Planner, schedule, teaching plan).</summary>
@@ -1054,26 +1233,7 @@ public sealed class PortalService
 
     /// <summary>Archive the task or block an event became; the row stays, it is only hidden.</summary>
     private static ToolResult ApplyArchive(Microsoft.Data.Sqlite.SqliteConnection conn,
-        Microsoft.Data.Sqlite.SqliteTransaction tx, string payload)
-    {
-        using var doc = JsonDocument.Parse(payload);
-        var title = doc.RootElement.GetProperty("title").GetString() ?? string.Empty;
-        if (title.Length == 0) return ToolResult.Fail("title is required");
-
-        var taskId = IdOf(conn, tx, "tasks", title);
-        if (taskId is not null)
-            return SqliteTaskStore.Archive(conn, tx, taskId.Value, "gone from the portal", null)
-                ? ToolResult.Ok0(PromptLanguage.L($"已归档任务 #{taskId}：{title}", $"Task #{taskId} archived: {title}"))
-                : ToolResult.Fail(PromptLanguage.L($"任务 #{taskId} 归档失败", $"Task #{taskId} could not be archived"));
-
-        var blockId = IdOf(conn, tx, "schedule_blocks", title);
-        if (blockId is not null)
-            return SqliteScheduleStore.Archive(conn, tx, blockId.Value, "gone from the portal", null)
-                ? ToolResult.Ok0(PromptLanguage.L($"已归档日程 #{blockId}：{title}", $"Block #{blockId} archived: {title}"))
-                : ToolResult.Fail(PromptLanguage.L($"日程 #{blockId} 归档失败", $"Block #{blockId} could not be archived"));
-
-        return ToolResult.Ok0(PromptLanguage.L("没有找到这条记录，可能已经处理过。", "No matching row was found; it may already be handled."));
-    }
+        Microsoft.Data.Sqlite.SqliteTransaction tx, string payload) => PortalWrites.Archive(conn, tx, payload);
 
     /// <summary>The id of the live row with this title in <paramref name="table"/> (tasks or schedule_blocks).</summary>
     private static int? IdOf(Microsoft.Data.Sqlite.SqliteConnection conn, Microsoft.Data.Sqlite.SqliteTransaction tx,

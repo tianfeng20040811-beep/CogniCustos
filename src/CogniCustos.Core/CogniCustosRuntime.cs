@@ -455,43 +455,14 @@ public sealed class CogniCustosRuntime
             return ToolResult.Ok0($"block #{id} added: {date} {startTime}-{endTime} {title}");
         });
 
-        // The portal may correct something it already told us. "Update" writes the new row and
-        // archives the old one with the reason and a pointer to its replacement: the plan is
-        // explicit that old data is kept, not deleted. Both rows move inside one transaction.
-        gate.RegisterTransactionalApplier(BuiltinTools.TargetTasksUpdate, (conn, tx, payload) =>
-        {
-            using var doc = JsonDocument.Parse(payload);
-            var id = doc.RootElement.GetProperty("id").GetInt32();
-            var title = doc.RootElement.GetProperty("title").GetString() ?? "";
-            var due = doc.RootElement.TryGetProperty("due", out var d) && d.ValueKind == JsonValueKind.String
-                ? d.GetString() : null;
-            var level = doc.RootElement.TryGetProperty("level", out var l) && l.ValueKind == JsonValueKind.String
-                ? l.GetString() : "short";
-            if (!SqliteTaskStore.TryNormalizeLevel(level, out var normalized))
-                return ToolResult.Fail($"unknown level '{level}' (expected long | mid | short)");
+        // The portal may correct something it already told us. It is changed in place (design 03, TM-5): the same id, the
+        // done mark kept; the old values stay as an archived copy that points at the row. A card made before still works.
+        gate.RegisterTransactionalApplier(BuiltinTools.TargetTasksUpdate, (conn, tx, payload) => PortalWrites.UpdateTask(conn, tx, payload));
+        gate.RegisterTransactionalApplier(PlannerTools.TargetScheduleUpdate, (conn, tx, payload) => PortalWrites.UpdateBlock(conn, tx, payload));
 
-            var newId = tasks.AddPlanned(conn, tx, title, string.IsNullOrWhiteSpace(due) ? null : due, normalized, null);
-            return SqliteTaskStore.Archive(conn, tx, id, "superseded by a portal scan", newId)
-                ? ToolResult.Ok0($"task #{newId} added and task #{id} archived")
-                : ToolResult.Fail($"no active task #{id}");
-        });
-
-        gate.RegisterTransactionalApplier(PlannerTools.TargetScheduleUpdate, (conn, tx, payload) =>
-        {
-            using var doc = JsonDocument.Parse(payload);
-            var id = doc.RootElement.GetProperty("id").GetInt32();
-            var date = doc.RootElement.GetProperty("date").GetString() ?? "";
-            var startTime = doc.RootElement.GetProperty("start").GetString() ?? "";
-            var endTime = doc.RootElement.GetProperty("end").GetString() ?? "";
-            var title = doc.RootElement.GetProperty("title").GetString() ?? "";
-            var place = doc.RootElement.TryGetProperty("place", out var pl) && pl.ValueKind == JsonValueKind.String
-                ? pl.GetString() : null;
-
-            var newId = schedule.Add(conn, tx, date, startTime, endTime, PlannerTools.TitleWithPlace(title, place), null);
-            return SqliteScheduleStore.Archive(conn, tx, id, "superseded by a portal scan", newId)
-                ? ToolResult.Ok0($"block #{newId} added and block #{id} archived")
-                : ToolResult.Fail($"no active block #{id}");
-        });
+        // a portal deadline taken in, or its time moved: the task and its all-day entry, linked to the event (LK-1, TM-4)
+        gate.RegisterTransactionalApplier(PortalProposals.TargetAdd, (conn, tx, payload) => PortalWrites.Add(conn, tx, tasks, schedule, payload));
+        gate.RegisterTransactionalApplier(PortalProposals.TargetRetime, (conn, tx, payload) => PortalWrites.Retime(conn, tx, payload));
 
         // A summary the student confirms goes in with the decision, in one transaction. It is the
         // model's text, stored under its own name: it can never replace an imported material.
