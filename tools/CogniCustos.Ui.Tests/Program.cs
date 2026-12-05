@@ -5045,6 +5045,8 @@ internal static partial class Program
         RouteTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
+        // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----
+        PortalFileTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;

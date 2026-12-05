@@ -83,7 +83,11 @@ public sealed partial class ShellViewModel
         }
     }
 
-    public void RefreshPortalStatus() => Settings.Portal.ShowStatus(ReadPortalStatus());
+    public void RefreshPortalStatus()
+    {
+        Settings.Portal.ShowStatus(ReadPortalStatus());
+        Settings.Portal.Files.Refresh();
+    }
 
     /// <summary>Not set up (no portal, no saved address, signed out or expired): the settings card says what to do.</summary>
     private void ReadPortalFromInbox()
@@ -414,6 +418,8 @@ public sealed partial class ShellViewModel
             if (stillOurs) _portalDownloads.Remove(key);
             var name = result.Name ?? item.Portal?.Title ?? item.Title;
             SetToast(string.Format(Localizer.Get("Portal.Download.Done"), name, result.Pages));
+            // where it went, with 「打开文件夹」 (real portal check, 12-06); several at once share one window
+            if (result.SavedPath is { } saved) ShowSaved(name, saved);
             ReloadBoards(); // the approved card leaves; nothing is added by hand
         }
         else

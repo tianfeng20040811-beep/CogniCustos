@@ -307,6 +307,18 @@ public interface IShellDataSource
     /// <summary>The latest request records, newest first, at most <paramref name="limit"/>.</summary>
     IReadOnlyList<SandboxRequest> SandboxRequests(int limit) => [];
 
+    // ---------- where portal course files are saved (real portal check, 12-06) ----------
+
+    PortalFilesInfo PortalFiles() => PortalFilesInfo.NotAvailable;
+
+    /// <summary>Null puts it back to the default; null on success, else why not.</summary>
+    string? SetPortalFilesRoot(string? folder) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Unsupported");
+
+    string? SetPortalCourseFolder(string code, string? folder) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Unsupported");
+
+    /// <summary>Opens a folder in the file manager, with one file selected when given.</summary>
+    void OpenFolder(string folder, string? selectFile) { }
+
     // ---------- knowledge base (proposal UC04, UC05; design 06 F1-F3) ----------
 
     /// <summary>Every material, newest first.</summary>

@@ -271,7 +271,10 @@ public sealed partial class DemoShellDataSource
             _portalPending.Remove(staged);
             _portalDecided.Add(staged.Card.Ref);
             Log(DateTime.Now, "download", "/pluginfile.php/…", staged.Card.Title, "ok");
-            return new PortalDownloadResult(true, staged.Card.Title, pages, PortalProblem.None);
+            return new PortalDownloadResult(true, staged.Card.Title, pages, PortalProblem.None)
+            {
+                SavedPath = System.IO.Path.Combine(PortalFiles().Courses[0].Folder, staged.Card.Title + ".pdf"),
+            };
         }
         catch (OperationCanceledException)
         {

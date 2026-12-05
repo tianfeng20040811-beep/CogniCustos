@@ -67,6 +67,15 @@ public sealed record AppSettings
     /// </summary>
     public bool? OutboundModelCheck { get; init; }
 
+    /// <summary>Where course files from the portal are saved; null is the data folder's portal-files (real portal check, 12-06).</summary>
+    public string? PortalFilesRoot { get; init; }
+
+    /// <summary>A folder chosen for one course (course code → folder); a course not listed goes under the root.</summary>
+    public System.Collections.Generic.Dictionary<string, string>? PortalCourseFolders { get; init; }
+
+    /// <summary>The courses the portal showed (course code → "code name"), so each gets a folder named after it.</summary>
+    public System.Collections.Generic.Dictionary<string, string>? PortalCourseNames { get; init; }
+
     /// <summary>
     /// Thunderbird folders the user turned off ("account/folder"). Null or empty means
     /// "read everything that was found", so a fresh profile needs no configuration.

@@ -424,7 +424,7 @@ public sealed partial class RuntimeShellDataSource
             return new PortalDownloadResult(false, null, 0, PortalProblem.Failed);
         }
 
-        if (outcome.Ok) return new PortalDownloadResult(true, outcome.Name, outcome.Pages, PortalProblem.None);
+        if (outcome.Ok) return new PortalDownloadResult(true, outcome.Name, outcome.Pages, PortalProblem.None) { SavedPath = outcome.SavedPath };
 
         Note("download", outcome.Problem + " " + outcome.Detail);
         if (outcome.Problem == PortalFileProblem.Expired) ForgetKeptSignIn();

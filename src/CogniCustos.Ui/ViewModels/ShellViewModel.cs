@@ -57,6 +57,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings = new SettingsViewModel(includeDeveloperPreview: _source.IsSample);
         Settings.Privacy.Attach(() => _source.OutboundRecords(PrivacyViewModel.Shown));
         Settings.Privacy.AttachModelCheck(() => Task.Run(_source.OutboundModelCheck), _source.SetOutboundModelCheck);
+        Settings.Portal.Files.Attach(_source);
         Settings.Privacy.AttachPortal(() => _source.PortalAccessLog(PrivacyViewModel.PortalShown));
         Settings.Privacy.PortalClearRequested += AskClearPortalLog;
         WireModelSection();

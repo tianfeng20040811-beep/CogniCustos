@@ -261,7 +261,8 @@ internal static partial class SelfCheck
                 ? new PortalDownloadResult(false, null, 0, PortalProblem.Failed)
                 : shell.PortalDownloadAsync(planner, stages).GetAwaiter().GetResult();
             var steps = stages.Items.Select(s => s.Stage).Distinct().ToList();
-            var plannerFile = Path.Combine(rt.Root, "portal-files", PortalFakeSite.CourseCode, "course-planner.txt");
+            // the course folder is "code name" since 12-06 (real portal check)
+            var plannerFile = Path.Combine(rt.Portal.FolderFor(PortalFakeSite.CourseCode), "course-planner.txt");
             Check("download and add",
                 download is { Ok: true, Problem: PortalProblem.None, Pages: >= 1 } && download.Name is { } name
                 && name.Contains("Course Planner", StringComparison.Ordinal) && !name.EndsWith(" File", StringComparison.Ordinal)

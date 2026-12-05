@@ -486,7 +486,8 @@ internal static partial class Program
                 source.Portal = PortalStatusOf(login: PortalLoginState.SignedIn);
                 shell.RefreshPortalStatus();
                 Pump();
-                Check(link.IsEffectivelyVisible && link.Classes.Contains("textLink") && !link.Classes.Contains("filled"), "signed in, the sign-out link is not a quiet link");
+                // since 12-06 (real portal check) an outlined red button, still never the filled one
+                Check(link.IsEffectivelyVisible && link.Classes.Contains("dangerOutline") && !link.Classes.Contains("filled"), "signed in, sign out is not the outlined red button");
 
                 // it asks once; cancel keeps everything
                 link.Command!.Execute(null);

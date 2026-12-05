@@ -151,6 +151,9 @@ public sealed class PortalViewModel : ObservableObject
     private int _maxPages = 24;
     private PortalReadResult? _result;
 
+    /// <summary>Where course files are saved, and a folder per course (real portal check, 12-06).</summary>
+    public PortalFilesViewModel Files { get; } = new();
+
     public PortalViewModel()
     {
         SaveSeedCommand = new RelayCommand(() => SaveSeedRequested?.Invoke(Seed.Trim()));
@@ -470,7 +473,11 @@ public sealed class PortalViewModel : ObservableObject
     public void RequestRefresh() => RefreshRequested?.Invoke();
 
     /// <summary>The language changed: everything is worded again from the same state.</summary>
-    public void RefreshText() => Update();
+    public void RefreshText()
+    {
+        Update();
+        Files.RefreshText();
+    }
 
     private void Update()
     {

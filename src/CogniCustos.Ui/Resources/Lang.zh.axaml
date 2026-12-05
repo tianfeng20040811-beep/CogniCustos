@@ -1428,4 +1428,19 @@
   <x:String x:Key="Source.Tip.Meaning">按意思找到的（问题里没有相同的词）</x:String>
   <x:String x:Key="Source.Gone">这份资料已经从知识库移除了。</x:String>
   <x:String x:Key="Source.FileMissing">原文件不在原来的位置了，改为显示知识库里存的这一段。</x:String>
+  <x:String x:Key="Portal.Files.Root">课件保存在：{0}</x:String>
+  <x:String x:Key="Portal.Files.Open">打开文件夹</x:String>
+  <x:String x:Key="Portal.Files.Hint">换个保存位置：填路径、点“选择文件夹…”，或者把文件夹拖到这里。已经下载的文件不会搬走。</x:String>
+  <x:String x:Key="Portal.Files.Pick">选择文件夹…</x:String>
+  <x:String x:Key="Portal.Files.Apply">保存</x:String>
+  <x:String x:Key="Portal.Files.Default">恢复默认</x:String>
+  <x:String x:Key="Portal.Files.Saved">已保存。以后下载的课件放在新位置，已经下载的留在原处。</x:String>
+  <x:String x:Key="Portal.Files.NotAFolder">请拖一个文件夹进来，不是文件。</x:String>
+  <x:String x:Key="Portal.Files.CannotWrite">这个文件夹写不进去，没有保存。</x:String>
+  <x:String x:Key="Portal.Files.Unsupported">这个数据源不能改保存位置。</x:String>
+  <x:String x:Key="Portal.Files.Courses">每门课的文件夹（可以单独选别的文件夹，或把文件夹拖到那一行）：</x:String>
+  <x:String x:Key="Portal.Saved.Title">课件已下载并收进知识库</x:String>
+  <x:String x:Key="Portal.Saved.TitleMany">{0} 份课件已下载并收进知识库</x:String>
+  <x:String x:Key="Portal.Saved.Line">{0}：保存在 {1}</x:String>
+  <x:String x:Key="Portal.Saved.Close">知道了</x:String>
 </ResourceDictionary>

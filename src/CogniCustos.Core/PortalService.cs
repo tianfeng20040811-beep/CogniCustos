@@ -536,7 +536,17 @@ public sealed class PortalService
             if (!neededLogin) ClearExpired();
 
             var read = ExtractRead(crawl);
-            var events = read.Events.Where(e => !e.PageOnly).ToList();
+            // the courses this read showed, so their folders can be named "code name" (real portal check, 12-06)
+            try
+            {
+                var names = crawl.Pages.Where(p => PortalCrawler.KindOf(p.Url) == PortalPageKind.Course)
+                    .Select(p => Moodle.Course(p.Html, p.Url)).Where(c => c is not null)
+                    .GroupBy(c => c!.ShortName, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First()!.Title, StringComparer.OrdinalIgnoreCase);
+                if (names.Count > 0) CoursesSeen?.Invoke(names);
+            }
+            catch (Exception) { /* folder names are a convenience; the read goes on */ }
+            var events = read.Events.ToList();
             var documents = ExtractDocuments(crawl);
             KeepRaw(crawl);
 
@@ -764,7 +774,8 @@ public sealed class PortalService
 
             var document = prepared.Imported;
             return new PortalFileOutcome(true, PortalDisplay.CleanDocumentTitle(file.Title),
-                document?.Pages ?? material.Pages.Count, document?.Passages ?? 0, PortalFileProblem.None, approved.Content);
+                document?.Pages ?? material.Pages.Count, document?.Passages ?? 0, PortalFileProblem.None, approved.Content)
+                { SavedPath = path };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -866,12 +877,30 @@ public sealed class PortalService
         return url.Host.ToLowerInvariant();
     }
 
-    /// <summary>portal-files/&lt;course&gt;: one folder per course, so two courses' same-named files never meet.</summary>
-    private string CourseFolder(string course)
+    /// <summary>Where course files go, read from the settings each time (null: the data folder's portal-files).</summary>
+    public Func<PortalFolderSettings>? Folders { get; set; }
+
+    /// <summary>Told the courses a read showed (code → "code name"), so their folders can carry the name.</summary>
+    public Action<IReadOnlyDictionary<string, string>>? CoursesSeen { get; set; }
+
+    /// <summary>The folder course files are saved under now.</summary>
+    public string FilesRoot => Folders?.Invoke().Root is { Length: > 0 } root ? root : _filesDir ?? string.Empty;
+
+    /// <summary>
+    /// The folder of one course: the one chosen for it, else &lt;root&gt;/&lt;code name&gt; (only the code when the portal
+    /// gave no name). Invalid characters are taken out and long names cut (real portal check, 12-06).
+    /// </summary>
+    public string FolderFor(string course)
     {
-        var folder = SafeName(course);
-        return folder.Length == 0 ? _filesDir! : Path.Combine(_filesDir!, folder);
+        var settings = Folders?.Invoke();
+        if (settings?.CourseFolders.GetValueOrDefault(course) is { Length: > 0 } chosen) return chosen;
+        var named = settings?.CourseNames.GetValueOrDefault(course) is { Length: > 0 } title ? title : course;
+        var folder = SafeName(named);
+        if (folder.Length == 0) folder = SafeName(course);
+        return folder.Length == 0 ? FilesRoot : Path.Combine(FilesRoot, folder);
     }
+
+    private string CourseFolder(string course) => FolderFor(course);
 
     /// <summary>A folder name from a course code: invalid characters replaced, never "." or "..", never a device name.</summary>
     private static string SafeName(string? text)
@@ -1039,7 +1068,9 @@ public sealed class PortalService
 
                 case PortalPageKind.Calendar:
                     var month = Moodle.CalendarMonth(page.Html, page.Url);
-                    events.AddRange(month);
+                    // two month pages are read now (this month and the next): an event on both counts once
+                    foreach (var e in month)
+                        if (events.All(x => x.Key != e.Key)) events.Add(e);
                     upcoming.AddRange(Moodle.CalendarUpcoming(page.Html, page.Url));
                     if (!page.Url.Contains("view=upcoming", StringComparison.OrdinalIgnoreCase))
                         grids.Add(Moodle.MonthGrid(page.Html, page.Url, month.Count));

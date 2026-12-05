@@ -1429,4 +1429,19 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Source.Tip.Meaning">Found by meaning (the question shares no words with it)</x:String>
   <x:String x:Key="Source.Gone">This material has been removed from your knowledge base.</x:String>
   <x:String x:Key="Source.FileMissing">The original file is no longer where it was; showing the passage kept in your knowledge base.</x:String>
+  <x:String x:Key="Portal.Files.Root">Course files are saved in: {0}</x:String>
+  <x:String x:Key="Portal.Files.Open">Open folder</x:String>
+  <x:String x:Key="Portal.Files.Hint">Save somewhere else: type a path, press "Choose folder…", or drop a folder here. Files already downloaded stay where they are.</x:String>
+  <x:String x:Key="Portal.Files.Pick">Choose folder…</x:String>
+  <x:String x:Key="Portal.Files.Apply">Save</x:String>
+  <x:String x:Key="Portal.Files.Default">Back to default</x:String>
+  <x:String x:Key="Portal.Files.Saved">Saved. Files downloaded from now on go to the new place; earlier ones stay where they are.</x:String>
+  <x:String x:Key="Portal.Files.NotAFolder">Please drop a folder, not a file.</x:String>
+  <x:String x:Key="Portal.Files.CannotWrite">This folder cannot be written to, so nothing was saved.</x:String>
+  <x:String x:Key="Portal.Files.Unsupported">This data source cannot change where files are saved.</x:String>
+  <x:String x:Key="Portal.Files.Courses">Each course's folder (choose another one, or drop a folder on its row):</x:String>
+  <x:String x:Key="Portal.Saved.Title">Course file downloaded and added</x:String>
+  <x:String x:Key="Portal.Saved.TitleMany">{0} course files downloaded and added</x:String>
+  <x:String x:Key="Portal.Saved.Line">{0}: saved in {1}</x:String>
+  <x:String x:Key="Portal.Saved.Close">OK</x:String>
 </ResourceDictionary>

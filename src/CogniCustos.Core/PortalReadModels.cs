@@ -157,6 +157,9 @@ public sealed record PortalFileOutcome(bool Ok, string? Name, int Pages, int Pas
 {
     /// <summary>The file's extension (".pptx") when it was downloaded but had no text to read; else null.</summary>
     public string? Extension { get; init; }
+
+    /// <summary>Where the file was saved, for "open the folder" (real portal check, 12-06); null when it failed.</summary>
+    public string? SavedPath { get; init; }
 }
 
 /// <summary>A course page this read understood: its id, its short name, the activity numbers it lists (GN-3 ②).</summary>
@@ -171,3 +174,7 @@ public enum PortalDecisionProblem { None, NotFound, NotWaiting, Blocked, TaskGon
 
 /// <summary>How a decision on a portal card ended; <see cref="Detail"/> is for the command line only.</summary>
 public sealed record PortalDecisionOutcome(bool Ok, PortalDecisionProblem Problem, string Detail);
+
+/// <summary>Where course files go (real portal check, 12-06): a root, folders chosen per course, and the courses' names.</summary>
+public sealed record PortalFolderSettings(string? Root, IReadOnlyDictionary<string, string> CourseFolders,
+    IReadOnlyDictionary<string, string> CourseNames);

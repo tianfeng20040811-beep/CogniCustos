@@ -46,7 +46,9 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
             if (!seenKeys.Add(key)) continue;
             var now = (Day: (e.Due ?? e.Date)!, Time: e.DueTime);
 
-            // the row: by key; else an old title key (ID-5); else a new one (an assignment page alone never starts one)
+            // the row: by key; else an old title key (ID-5); else a new one. Since the real portal check (12-06) an
+            // assignment page alone starts one too: a deadline next month is in neither the month nor the upcoming view;
+            // overdue and submitted ones are still skipped below (FL-2, FL-3)
             if (!rows.TryGetValue(key, out var row))
             {
                 var old = new[] { PortalIdentity.LegacyKey(e.Course, e.Kind, e.Title), PortalIdentity.LegacyKey(e.Course, e.Kind, e.RawTitle ?? e.Title) }
@@ -56,10 +58,6 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
                     ledger.Rekey(old.Id, key);
                     rows.Remove(old.Key);
                     row = old with { Key = key };
-                }
-                else if (e.PageOnly)
-                {
-                    continue;
                 }
                 else
                 {

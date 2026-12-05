@@ -1364,6 +1364,40 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource Text3}" />
   </Style>
+  <!-- a secondary action that removes something (sign out and clear): an outlined button in red text, a pale red on
+       hover; never filled, so the step keeps its one filled button (design 01, 5; real portal check 12-06) -->
+  <!-- a refusal under a field (the save folder could not be used): the alert colour -->
+  <Style Selector="TextBlock.okNote">
+    <Setter Property="Foreground" Value="{DynamicResource OkInk}" />
+  </Style>
+  <Style Selector="TextBlock.okNote.failed">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+
+  <Style Selector="Button.dangerOutline">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.dangerOutline /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.dangerOutline:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />
+  </Style>
+  <Style Selector="Button.dangerOutline:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+
   <Style Selector="Button.textLink.muted">
     <Setter Property="FontWeight" Value="Normal" />
     <Setter Property="Foreground" Value="{DynamicResource Text2}" />

@@ -4476,7 +4476,8 @@ internal static partial class Program
             var keys = a.Key == "a:51:due" && renamed.Key == a.Key && noLink.Key == "c:9001" && title.Key == "t:abc101|assignment|essay";
 
             var month = "https://x.invalid/calendar/view.php?view=month";
-            var early = PortalCrawler.NextMonthUrl(month, new DateOnly(2026, 12, 10)) is null;
+            // since 12-06 the next month is read on any day (real portal check), not only near month end
+            var early = PortalCrawler.NextMonthUrl(month, new DateOnly(2026, 12, 10)) is { } soon && soon.Contains("time=", StringComparison.Ordinal);
             var late = PortalCrawler.NextMonthUrl(month, new DateOnly(2026, 12, 20)) is { } next && next.Contains("time=", StringComparison.Ordinal);
 
             var parsed = TaskDue.TryParse("2026-12-09 23:59", out var day, out var time) && day == new DateOnly(2026, 12, 9) && time == new TimeOnly(23, 59)
@@ -4742,7 +4743,8 @@ internal static partial class Program
             Console.WriteLine($"      coursePage={(coursePage is null ? "none" : coursePage.Url)} " +
                               $"parsed={parsed?.ShortName} acts={parsed?.Activities.Count}");
 
-            return scan.Pages.Count == 5
+            // six pages since 12-06: the next month's calendar is read on any day
+            return scan.Pages.Count == 6
                    && card is not null
                    && card.Due == "2026-12-04"
                    && card.DueTime == "23:59"
@@ -5866,6 +5868,7 @@ internal static partial class Program
         await RouteChecksAsync();
         await ScreenChecksAsync();
         await KnowledgeChecksAsync();
+        await PortalFixChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {
@@ -6398,7 +6401,7 @@ internal static partial class Program
             var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
             var rawAfter = rig.Runtime.Raw.List(1000).Count;
             Console.WriteLine($"      pages={outcome.PagesRead} problem={outcome.Problem} cards={outcome.Cards} raw {rawBefore}->{rawAfter}");
-            return outcome.PagesRead == 4 && outcome.Problem == PortalReadProblem.None && outcome.Cards == 1
+            return outcome.PagesRead == 5 && outcome.Problem == PortalReadProblem.None && outcome.Cards == 1
                    && rawAfter - rawBefore == 3;
         });
 
@@ -6457,7 +6460,7 @@ internal static partial class Program
                    && reports.Zip(reports.Skip(1)).All(p => p.Second.PagesRead - p.First.PagesRead is 0 or 1 && p.Second.Requests >= p.First.Requests)
                    && reports.All(r => r.MaxPages == PortalCrawler.DefaultMaxPages)
                    && reports[^1].PagesRead == outcome.PagesRead && reports[^1].Requests == outcome.Requests
-                   && outcome.PagesRead == 4 && outcome.PageNotes.Count == 1 && outcome.Problem == PortalReadProblem.Partial;
+                   && outcome.PagesRead == 5 && outcome.PageNotes.Count == 1 && outcome.Problem == PortalReadProblem.Partial;
         });
 
         await Check("portal: a second read or a download while one runs is told Busy", async () =>
@@ -7450,11 +7453,16 @@ internal static partial class Program
                 if (Delays.TryGetValue(target, out var delay) || Delays.TryGetValue(path, out delay))
                     await Task.Delay(delay);
 
+                // the next month's calendar (read on any day since 12-06) is the same page with time=… added: a
+                // made-up portal without its own route for it answers with the month page
+                var bare = System.Text.RegularExpressions.Regex.Replace(target, @"[&?]time=\d+", "");
                 var route = _routes.TryGetValue(target, out var exact)
                     ? exact
-                    : _routes.TryGetValue(path, out var found)
-                        ? found
-                        : (404, "text/html", "<html><body>not found</body></html>", null);
+                    : _routes.TryGetValue(bare, out var month)
+                        ? month
+                        : _routes.TryGetValue(path, out var found)
+                            ? found
+                            : (404, "text/html", "<html><body>not found</body></html>", null);
 
                 var body = System.Text.Encoding.UTF8.GetBytes(route.Body);
                 var head2 = new System.Text.StringBuilder();

@@ -142,6 +142,9 @@ public sealed record PortalDownloadResult(bool Ok, string? Name, int Pages, Port
 {
     /// <summary>".pptx" when the file came down but no text could be read from it; else null.</summary>
     public string? Extension { get; init; }
+
+    /// <summary>Where the file was saved (real portal check, 12-06); null when it was not.</summary>
+    public string? SavedPath { get; init; }
 }
 
 /// <summary>One line of the portal access log (F8). Never page content.</summary>

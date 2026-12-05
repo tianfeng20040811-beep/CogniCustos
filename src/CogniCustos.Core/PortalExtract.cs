@@ -227,8 +227,10 @@ public static partial class Moodle
 
         if (date is null)
         {
-            var fallback = Regex.Match(html,
-                @"Due\s*:?\s*(?<d>\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}(?:,?\s+\d{1,2}[:.]\d{2}\s*(?:AM|PM)?)?)",
+            // Moodle 4's activity dates: "<strong>Due:</strong> Friday, 12 December 2026, 11:59 PM" (a tag between the
+            // label and the date, the weekday first); matched on the page text (real portal check, 12-06)
+            var fallback = Regex.Match(Clean(html),
+                @"\bDue\s*:?\s*(?:[a-z]+day,?\s+)?(?<d>\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}(?:,?\s+\d{1,2}[:.]\d{2}\s*(?:AM|PM)?)?)",
                 RegexOptions.IgnoreCase);
             if (fallback.Success)
             {

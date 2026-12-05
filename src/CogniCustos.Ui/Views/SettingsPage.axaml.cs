@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CogniCustos.Ui.ViewModels;
@@ -17,6 +18,51 @@ public sealed partial class SettingsPage : UserControl
     {
         AvaloniaXamlLoader.Load(this);
         DataContextChanged += (_, _) => Attach((DataContext as ShellViewModel)?.Settings);
+        // a folder dropped on the save-location box, or on one course's row (real portal check, 12-06)
+        AddHandler(DragDrop.DragOverEvent, OnFolderDragOver);
+        AddHandler(DragDrop.DropEvent, OnFolderDrop);
+    }
+
+    private static (bool Root, string? Course) DropTarget(object? source)
+    {
+        for (var visual = source as Visual; visual is not null; visual = visual.GetVisualParent())
+        {
+            if (visual is Control { DataContext: PortalCourseRow row } && visual is Grid) return (false, row.Course.Code);
+            if (visual is Control { Name: "PortalFilesDrop" }) return (true, null);
+        }
+
+        return (false, null);
+    }
+
+    private void OnFolderDragOver(object? sender, DragEventArgs e)
+    {
+        var (root, course) = DropTarget(e.Source);
+        if (!root && course is null) return;
+        e.DragEffects = e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Link : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnFolderDrop(object? sender, DragEventArgs e)
+    {
+        var (root, course) = DropTarget(e.Source);
+        if ((!root && course is null) || _settings is null) return;
+        var item = e.DataTransfer.TryGetFiles()?.FirstOrDefault();
+        var path = item?.TryGetLocalPath();
+        if (path is null) return;
+        _settings.Portal.Files.Dropped(path, item is Avalonia.Platform.Storage.IStorageFolder, course);
+        e.Handled = true;
+    }
+
+    /// <summary>The system's folder picker for the save location.</summary>
+    private async Task<string?> PickFolderAsync()
+    {
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanPickFolder: true } storage) return null;
+        var folders = await storage.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions
+        {
+            Title = CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Pick"),
+            AllowMultiple = false,
+        });
+        return folders.Count == 0 ? null : folders[0].TryGetLocalPath();
     }
 
     private void Attach(SettingsViewModel? settings)
@@ -30,6 +76,7 @@ public sealed partial class SettingsPage : UserControl
         _settings = settings;
         if (_settings is not null)
         {
+            _settings.Portal.Files.PickFolder = PickFolderAsync;
             _settings.PortalLogRequested += OnPortalLogRequested;
             _settings.Model.ScrollRequested += OnModelScrollRequested;
         }

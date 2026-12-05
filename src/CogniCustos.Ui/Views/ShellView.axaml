@@ -1706,6 +1706,28 @@
 
     <!-- ===================== BEFORE FLAGGED TEXT GOES TO THE CLOUD ===================== -->
     <!-- above everything, the reader included: the cloud call is waiting for this answer -->
+    <!-- after a course file is saved: where it went, 「打开文件夹」 selects it; several at once share this window -->
+    <Grid Grid.ColumnSpan="3" ZIndex="43" Name="SavedOverlay" IsVisible="{Binding SavedOpen}">
+      <Border Background="#47000000" />
+      <Border Name="SavedCard" Classes="surface" Width="480" Padding="24,20"
+              HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="0 24 60 0 #33000000">
+        <StackPanel Spacing="12">
+          <TextBlock Name="SavedTitle" Classes="sectionTitle" FontSize="17" Text="{Binding SavedTitle}" />
+          <ItemsControl Name="SavedLines" ItemsSource="{Binding SavedLines}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="sys:String">
+                <TextBlock Text="{Binding}" FontSize="13.5" TextWrapping="Wrap" Margin="0,0,0,6" Foreground="{DynamicResource Text1}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Name="SavedClose" Classes="mini" Content="{DynamicResource Portal.Saved.Close}" Command="{Binding CloseSavedCommand}" />
+            <Button Name="SavedOpenFolder" Classes="mini filled" Content="{DynamicResource Portal.Files.Open}" Command="{Binding OpenSavedCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+
     <!-- design 06, 5.3: reading, preview and the student's confirmation; cancelling writes nothing -->
     <Grid Grid.ColumnSpan="3" ZIndex="44" Name="ImportOverlay" IsVisible="{Binding ImportOpen}">
       <Border Background="#47000000" />

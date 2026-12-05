@@ -256,7 +256,8 @@ public sealed class PortalCrawler
     /// </summary>
     public static string? NextMonthUrl(string monthUrl, DateOnly today)
     {
-        if (DateTime.DaysInMonth(today.Year, today.Month) - today.Day >= PortalRules.NextMonthDays) return null;
+        // always one month ahead (real portal check, 12-06): a deadline early next month is in neither this month
+        // nor the upcoming view
         var first = new DateOnly(today.Year, today.Month, 1).AddMonths(1).ToDateTime(TimeOnly.MinValue);
         var seconds = new DateTimeOffset(first, TimeZoneInfo.Local.GetUtcOffset(first)).ToUnixTimeSeconds()
             .ToString(System.Globalization.CultureInfo.InvariantCulture);

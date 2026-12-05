@@ -587,6 +587,27 @@ public sealed partial class CogniCustosRuntime
             Reminders = new ReminderLog(tasks.DbPath),
         };
         built = rt;
+        // course files: where they go and the course names come from the settings file (real portal check, 12-06)
+        rt.Portal.Folders = () =>
+        {
+            var s = SettingsStore.Load(settingsPath);
+            return new PortalFolderSettings(s.PortalFilesRoot,
+                s.PortalCourseFolders ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                s.PortalCourseNames ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+        };
+        rt.Portal.CoursesSeen = names =>
+        {
+            try
+            {
+                var s = SettingsStore.Load(settingsPath);
+                var known = new Dictionary<string, string>(s.PortalCourseNames ?? [], StringComparer.OrdinalIgnoreCase);
+                var changed = false;
+                foreach (var (code, title) in names)
+                    if (!known.TryGetValue(code, out var before) || before != title) { known[code] = title; changed = true; }
+                if (changed) SettingsStore.Save(settingsPath, SettingsStore.Load(settingsPath) with { PortalCourseNames = known });
+            }
+            catch (Exception ex) { log?.Invoke("course names not saved: " + ex.Message); }
+        };
         // review points brought into the knowledge base once at start-up (design 06, R11); a failure only goes to the log
         try
         {
