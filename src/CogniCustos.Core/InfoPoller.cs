@@ -118,18 +118,18 @@ public sealed class InfoKeywords
     public (string Start, string End)? FindTime(string text)
     {
         var range = Regex.Match(text,
-            @"(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*[-–~至到]\s*(?<h2>\d{1,2})[:：](?<m2>\d{2})");
+            @"(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*(?<ap1>[APap]\.?[Mm]\.?)?\s*[-–~至到]\s*(?<h2>\d{1,2})[:：](?<m2>\d{2})\s*(?<ap2>[APap]\.?[Mm]\.?)?");
         if (range.Success)
         {
-            var start = Clock(range.Groups["h1"].Value, range.Groups["m1"].Value);
-            var end = Clock(range.Groups["h2"].Value, range.Groups["m2"].Value);
+            var start = Clock(range.Groups["h1"].Value, range.Groups["m1"].Value, range.Groups["ap1"].Value);
+            var end = Clock(range.Groups["h2"].Value, range.Groups["m2"].Value, range.Groups["ap2"].Value);
             if (start is not null && end is not null) return (start, end);
         }
 
-        var single = Regex.Match(text, @"(?<!\d)(?<h>\d{1,2})[:：](?<m>\d{2})(?!\d)");
+        var single = Regex.Match(text, @"(?<!\d)(?<h>\d{1,2})[:：](?<m>\d{2})\s*(?<ap>[APap]\.?[Mm]\.?)?(?!\d)");
         if (single.Success)
         {
-            var start = Clock(single.Groups["h"].Value, single.Groups["m"].Value);
+            var start = Clock(single.Groups["h"].Value, single.Groups["m"].Value, single.Groups["ap"].Value);
             if (start is not null)
             {
                 var hour = int.Parse(start[..2]);
@@ -138,23 +138,36 @@ public sealed class InfoKeywords
             }
         }
 
-        var chinese = Regex.Match(text, @"(上午|下午|晚上)?\s*(?<h>\d{1,2})\s*点(半)?");
+        var chinese = Regex.Match(text, @"(上午|下午|晚上)?\s*(?<h>\d{1,2})\s*点(?<half>半)?");
         if (chinese.Success)
         {
             var hour = int.Parse(chinese.Groups["h"].Value);
             if (chinese.Groups[1].Value is "下午" or "晚上" && hour < 12) hour += 12;
             if (hour > 23) return null;
 
-            var start = $"{hour:00}:00";
-            return (start, $"{Math.Min(23, hour + 1):00}:00");
+            var minute = chinese.Groups["half"].Success ? 30 : 0;
+            var start = $"{hour:00}:{minute:00}";
+            return (start, $"{Math.Min(23, hour + 1):00}:{minute:00}");
         }
 
         return null;
 
-        static string? Clock(string h, string m)
+        static string? Clock(string h, string m, string? ap = null)
         {
             if (!int.TryParse(h, out var hour) || !int.TryParse(m, out var minute)) return null;
-            if (hour is < 0 or > 23 || minute is < 0 or > 59) return null;
+            if (minute is < 0 or > 59) return null;
+
+            // "11:59 PM" is late evening, not late morning: the meridiem is part of the time
+            var meridiem = (ap ?? string.Empty).Replace(".", string.Empty).Trim().ToUpperInvariant();
+            if (meridiem.Length > 0)
+            {
+                if (hour is < 1 or > 12) return null;
+                var pm = meridiem.StartsWith("P", StringComparison.Ordinal);
+                if (pm && hour < 12) hour += 12;
+                if (!pm && hour == 12) hour = 0;
+            }
+
+            if (hour is < 0 or > 23) return null;
             return $"{hour:00}:{minute:00}";
         }
     }

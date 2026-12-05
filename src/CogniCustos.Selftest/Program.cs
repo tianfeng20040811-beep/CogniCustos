@@ -3648,6 +3648,34 @@ internal static class Program
                 && UpdateService.CurrentVersion().Split('.').Length == 3);
         });
 
+        await Check("parsing: clock times follow the way the text writes them", () =>
+        {
+            var keywords = new InfoKeywords();
+            var cases = new (string Text, string? Start, string? End)[]
+            {
+                ("Due 11:59 PM", "23:59", "23:59"),
+                ("Starts 12:00 AM", "00:00", "01:00"),
+                ("Tutorial 09:00-10:30", "09:00", "10:30"),
+                ("活动 下午 3 点", "15:00", "16:00"),
+                ("9 点半见", "09:30", "10:30"),
+                ("no time here", null, null),
+            };
+
+            var ok = true;
+            foreach (var (text, start, end) in cases)
+            {
+                var got = keywords.FindTime(text);
+                if (got?.Start != start || got?.End != end)
+                {
+                    ok = false;
+                    Console.WriteLine($"      '{text}' -> ({got?.Start}, {got?.End}); expected ({start}, {end})");
+                }
+            }
+
+            Console.WriteLine($"      checked {cases.Length} clock strings");
+            return Task.FromResult(ok);
+        });
+
         await Check("local models: the recommendation follows the machine's memory", () =>
         {
             var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);
