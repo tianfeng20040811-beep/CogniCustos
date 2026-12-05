@@ -181,6 +181,9 @@ public sealed class StorageViewModel : ObservableObject
     public void EndUpdate(string message)
     {
         Busy = false;
+        // a failed check says nothing about a newer build: do not keep showing the last one
+        AvailableVersion = string.Empty;
+        UpdatesFolder = string.Empty;
         ShowStatus(message);
     }
 
@@ -206,5 +209,7 @@ public sealed class StorageViewModel : ObservableObject
         OnPropertyChanged(nameof(UpdateNote));
         OnPropertyChanged(nameof(CheckUpdateLabel));
         OnPropertyChanged(nameof(VersionLine));
+        OnPropertyChanged(nameof(AvailableLine));
+        OnPropertyChanged(nameof(OpenUpdatesLabel));
     }
 }
