@@ -101,7 +101,7 @@ internal static class ModelCheck
         var hit = verdicts.FirstOrDefault(v => v.ArtifactId == probe.Id);
         Console.WriteLine($"judge hit  : #{hit?.ArtifactId} relevant={hit?.Relevant} category={hit?.Category} title={hit?.Title}");
 
-        // the failure text follows the interface language (LlamaModelProvider), so look for both
-        return reply.Contains("内置模型调用失败") || reply.Contains("the bundled model call failed") ? 1 : 0;
+        // the built-in model throws on failure now (design 04, T7); the runtime says "模型调用失败" in its answer
+        return reply.Contains("模型调用失败") || reply.Contains("model call failed") ? 1 : 0;
     }
 }

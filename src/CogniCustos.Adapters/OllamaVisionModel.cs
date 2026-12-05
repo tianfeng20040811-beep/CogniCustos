@@ -54,14 +54,8 @@ public sealed class OllamaVisionModel : IVisionModel
             if (!resp.IsSuccessStatusCode) return false;
 
             var raw = resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult();
-            using var doc = JsonDocument.Parse(raw);
-            if (!doc.RootElement.TryGetProperty("models", out var models)) return false;
-
-            // Only claim availability when the configured model is really installed.
-            var wanted = _model.Split(':')[0];
-            return models.EnumerateArray().Any(m =>
-                m.TryGetProperty("name", out var n) &&
-                (n.GetString() ?? string.Empty).StartsWith(wanted, StringComparison.OrdinalIgnoreCase));
+            // only the very model counts: an installed 2b is not the 4b asked for (design 04, T2)
+            return OllamaModelProvider.Lists(raw, _model);
         }
         catch
         {

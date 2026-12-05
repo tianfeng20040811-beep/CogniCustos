@@ -5039,6 +5039,8 @@ internal static partial class Program
         MailTests();
         // ---- the calendar and the reminders from one list (design 12): Program.Calendar.cs ----
         CalendarTests();
+        // ---- models (design 04): Program.Models.cs ----
+        ModelTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
@@ -5304,6 +5306,36 @@ internal sealed partial class RecordingSource : IShellDataSource
     public AssistantReply? NextReply { get; set; }
 
     public Task<AssistantReply?> AskReplyAsync(string instruction) => Task.FromResult(NextReply);
+
+    // ---------- models (design 04): the question's progress, the roles table ----------
+
+    public AskProgress? LastProgress { get; private set; }
+
+    /// <summary>Holds the answer until set, so the waiting bubble can be looked at.</summary>
+    public TaskCompletionSource<AssistantReply?>? AskGate { get; set; }
+
+    public bool SwitchedToLocal { get; private set; }
+
+    public Task<AssistantReply?> AskReplyAsync(string instruction, AskProgress progress)
+    {
+        LastProgress = progress;
+        progress.SwitchToLocal = () => SwitchedToLocal = true;
+        return AskGate?.Task ?? Task.FromResult(NextReply);
+    }
+
+    public List<ModelRoleRow> RolesAnswer { get; } = [];
+
+    public List<(string Role, string Key)> ChoicesMade { get; } = [];
+
+    public string? ChoiceRefusal { get; set; }
+
+    public Task<IReadOnlyList<ModelRoleRow>> ModelRolesAsync(bool probe = true) => Task.FromResult<IReadOnlyList<ModelRoleRow>>(RolesAnswer.ToList());
+
+    public Task<string?> SetModelChoiceAsync(string role, string key)
+    {
+        ChoicesMade.Add((role, key));
+        return Task.FromResult(ChoiceRefusal);
+    }
 
     /// <summary>What Attention answers, whatever the time; DueFails makes it throw. A dismissed key comes back not reminding.</summary>
     public List<ReminderNotice> Due { get; } = [];

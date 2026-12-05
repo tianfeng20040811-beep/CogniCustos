@@ -332,3 +332,12 @@ public interface ISelfDocs
     IReadOnlyList<KnowledgeHit> Search(string query, int topK = 5);
     string Root { get; }
 }
+
+/// <summary>A prompt plus its answer room does not fit the local model's context window (design 04, B4).</summary>
+public sealed class PromptTooLongException(int tokens, int limit)
+    : Exception($"the prompt needs {tokens} tokens; the model holds {limit}")
+{
+    public int Tokens { get; } = tokens;
+
+    public int Limit { get; } = limit;
+}

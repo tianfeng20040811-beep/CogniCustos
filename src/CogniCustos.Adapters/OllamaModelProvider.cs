@@ -15,6 +15,16 @@ public sealed class OllamaModelProvider : IModelProvider
     private readonly HttpClient _http;
     private readonly string _model;
     private bool? _available;
+    private DateTimeOffset _probedAt;
+
+    /// <summary>A probe answers within this long or Ollama counts as not running.</summary>
+    public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>A probe is believed for this long, then asked again (design 04, T4).</summary>
+    public static readonly TimeSpan ProbeCacheFor = TimeSpan.FromSeconds(15);
+
+    /// <summary>Replaceable so the 15 s can be tested without waiting.</summary>
+    public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
 
     public OllamaModelProvider(string baseUrl, string model, double temperature = 0.2, int numPredict = 700)
     {
@@ -34,21 +44,60 @@ public sealed class OllamaModelProvider : IModelProvider
     public int NumPredict { get; }
     public string Id => $"ollama:{_model}";
     public ModelRole Role => ModelRole.Reasoning;
-    public bool IsAvailable => _available ??= Probe();
+    public bool IsAvailable
+    {
+        get
+        {
+            if (_available is { } known && Clock() - _probedAt < ProbeCacheFor) return known;
+            return Probe();
+        }
+    }
 
+    /// <summary>Ollama answers /api/tags and lists this model ("x" and "x:latest" are the same, T2).</summary>
     private bool Probe()
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            var resp = _http.GetAsync("api/tags", cts.Token).GetAwaiter().GetResult();
-            _available = resp.IsSuccessStatusCode;
+            using var cts = new CancellationTokenSource(ProbeTimeout);
+            using var resp = _http.GetAsync("api/tags", cts.Token).GetAwaiter().GetResult();
+            if (!resp.IsSuccessStatusCode)
+            {
+                _available = false;
+            }
+            else
+            {
+                var json = resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult();
+                _available = Lists(json, _model);
+            }
         }
         catch
         {
             _available = false;
         }
+
+        _probedAt = Clock();
         return _available.Value;
+    }
+
+    /// <summary>The model's name is in an /api/tags answer, exactly; a missing ":tag" means ":latest".</summary>
+    public static bool Lists(string tagsJson, string model)
+    {
+        static string Full(string name) => name.Contains(':') ? name : name + ":latest";
+        try
+        {
+            using var doc = JsonDocument.Parse(tagsJson);
+            if (!doc.RootElement.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array) return false;
+            foreach (var m in models.EnumerateArray())
+            {
+                var name = m.TryGetProperty("name", out var n) ? n.GetString() : m.TryGetProperty("model", out var n2) ? n2.GetString() : null;
+                if (name is not null && string.Equals(Full(name), Full(model), StringComparison.OrdinalIgnoreCase)) return true;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return false;
     }
 
     /// <summary>Re-probe after the user changes settings.</summary>
@@ -68,10 +117,26 @@ public sealed class OllamaModelProvider : IModelProvider
             options = new { temperature = Temperature, num_predict = NumPredict }
         };
 
-        using var resp = await _http.PostAsJsonAsync("api/chat", body, ct).ConfigureAwait(false);
-        var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        HttpResponseMessage resp;
+        string text;
+        try
+        {
+            resp = await _http.PostAsJsonAsync("api/chat", body, ct).ConfigureAwait(false);
+            text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // a failed call forgets the last probe (T4)
+            _available = null;
+            throw;
+        }
+
+        using var _ = resp;
         if (!resp.IsSuccessStatusCode)
+        {
+            _available = null;
             throw new InvalidOperationException($"Ollama HTTP {(int)resp.StatusCode}: {Trim(text)}");
+        }
 
         using var doc = JsonDocument.Parse(text);
         if (doc.RootElement.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content))

@@ -109,6 +109,8 @@ public sealed class SettingsViewModel : ObservableObject
             if (ShowPrivacy) Privacy.Refresh();
             // the portal's sign-in state and last read likewise
             if (ShowPortal) Portal.RequestRefresh();
+            // the roles table looks again on this computer when its section opens (design 04, T2)
+            if (ShowModelConfiguration) Model.Roles.RequestRefresh();
         }
     }
 

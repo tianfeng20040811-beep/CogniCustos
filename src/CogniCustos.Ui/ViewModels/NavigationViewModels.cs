@@ -785,4 +785,64 @@ public sealed class ChatMessage : ObservableObject
     public DateTime? PlanNext { get; set; }
 
     public bool HasPlanPart => HasPlan || _planLink != ChatPlanLink.None;
+
+    // ---------- who answered, and the wait (design 04, T5, W4, W9) ----------
+
+    private string _stamp = string.Empty;
+    private string _waitText = string.Empty;
+    private bool _canUseLocal;
+    private bool _switching;
+
+    /// <summary>"Ollama · qwen2.5:3b" under the answer; empty: no stamp.</summary>
+    public string Stamp
+    {
+        get => _stamp;
+        set
+        {
+            if (!Set(ref _stamp, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(HasStamp));
+        }
+    }
+
+    public bool HasStamp => _stamp.Length > 0;
+
+    /// <summary>The structured stamp, kept so a language switch can reword it.</summary>
+    public AnswerStamp? StampInfo { get; set; }
+
+    /// <summary>"已等 12 秒" / "云端已等 12 秒，最多等 45 秒".</summary>
+    public string WaitText
+    {
+        get => _waitText;
+        set
+        {
+            if (!Set(ref _waitText, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(HasWaitText));
+        }
+    }
+
+    public bool HasWaitText => _waitText.Length > 0;
+
+    public bool CanUseLocal
+    {
+        get => _canUseLocal;
+        set => Set(ref _canUseLocal, value);
+    }
+
+    public bool IsSwitching
+    {
+        get => _switching;
+        set => Set(ref _switching, value);
+    }
+
+    public RelayCommand? UseLocalCommand { get; set; }
+
+    public string? UseLocalTip { get; set; }
+
+    /// <summary>When the question was asked (the local wait counts from here).</summary>
+    public DateTime AskedAt { get; set; } = DateTime.Now;
+
+    /// <summary>The cloud request on its way for this question, if any.</summary>
+    public CloudWait? Cloud { get; set; }
+
+    public AskProgress? Progress { get; set; }
 }

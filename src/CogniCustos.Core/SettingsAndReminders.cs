@@ -36,6 +36,12 @@ public sealed record AppSettings
     /// <summary>File name of the bundled model last installed (which size the person picked).</summary>
     public string? LocalModelFile { get; init; }
 
+    /// <summary>False: the saved cloud model is kept but not asked. True by default, so older files behave as before (design 04, M13).</summary>
+    public bool CloudEnabled { get; init; } = true;
+
+    /// <summary>The Ollama model the Vision role uses; null picks an installed one (ModelRoleService.ResolveVisionModel).</summary>
+    public string? VisionModel { get; init; }
+
     /// <summary>False after the bundled model has been removed (or before it was ever installed).</summary>
     public bool BuiltInInstalled { get; init; } = true;
 

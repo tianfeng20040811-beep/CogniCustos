@@ -1132,11 +1132,13 @@
               <TextBlock Classes="glyph" Text="&#xE89F;" FontSize="15" />
             </Button>
           </Grid>
-          <Border HorizontalAlignment="Left" CornerRadius="8" Padding="8,3"
-                  Classes="modelBadge" Classes.cloud="{Binding ModelIsCloud}">
-            <TextBlock Text="{Binding ModelBadge}" FontSize="13" TextTrimming="CharacterEllipsis"
-                       MaxWidth="300" />
-          </Border>
+          <!-- who the next question goes to first (design 04, T6); nothing can answer: amber, and it opens the model settings -->
+          <Button Name="ModelBadgeButton" Classes="plainRow" Padding="0" HorizontalAlignment="Left" Command="{Binding OpenModelSettingsCommand}"
+                  ToolTip.Tip="{Binding ModelBadgeTip}">
+            <Border CornerRadius="8" Padding="8,3" Classes="modelBadge" Classes.cloud="{Binding ModelIsCloud}" Classes.none="{Binding NoModel}">
+              <TextBlock Text="{Binding ModelBadge}" FontSize="13" TextTrimming="CharacterEllipsis" MaxWidth="300" />
+            </Border>
+          </Button>
         </StackPanel>
 
         <Grid Grid.Row="1" Margin="0,14,0,8">
@@ -1175,6 +1177,12 @@
                                    TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Text2}" />
                         <SelectableTextBlock Name="AnswerText" mvvm:MarkdownText.Source="{Binding Text}" TextWrapping="Wrap"
                                              FontSize="15" Foreground="{DynamicResource Text1}" />
+                        <!-- a long wait says so; a silent cloud offers the local model (design 04, W4, W9) -->
+                        <TextBlock Name="WaitLine" Text="{Binding WaitText}" IsVisible="{Binding HasWaitText}" FontSize="12"
+                                   Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                        <Button Name="UseLocalButton" Classes="mini" MinHeight="32" HorizontalAlignment="Left"
+                                Content="{DynamicResource Assistant.Wait.UseLocal}" IsVisible="{Binding CanUseLocal}"
+                                Command="{Binding UseLocalCommand}" ToolTip.Tip="{Binding UseLocalTip}" />
                         <!-- a drafted study plan: its week at a glance and the way to the page -->
                         <StackPanel Spacing="8" Margin="0,6,0,2" IsVisible="{Binding HasPlanPart}">
                           <ContentControl Name="AnswerPlanThumb" Content="{Binding Plan}" IsVisible="{Binding HasPlan}"
@@ -1195,6 +1203,9 @@
                                   Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).GoCalendarFromPlanCommand}"
                                   CommandParameter="{Binding}" />
                         </StackPanel>
+                        <!-- who really answered this one (design 04, T5) -->
+                        <TextBlock Name="AnswerStamp" Text="{Binding Stamp}" IsVisible="{Binding HasStamp}" FontSize="12"
+                                   Foreground="{DynamicResource Text2}" ToolTip.Tip="{DynamicResource Assistant.Stamp.Tip}" />
                       </StackPanel>
                     </Border>
                   </Panel>

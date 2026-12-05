@@ -9,7 +9,7 @@ namespace CogniCustos.Selftest;
 /// No test framework on purpose: this runs the real wiring against a throwaway
 /// directory and prints a pass/fail line per invariant. Run it after every change.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static int _passed;
     private static int _failed;
@@ -5824,6 +5824,9 @@ internal static class Program
                 try { Directory.Delete(own, true); } catch { }
             }
         });
+
+        // design 04: models (ModelChecks.cs)
+        await ModelChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {

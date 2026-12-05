@@ -36,41 +36,74 @@ public sealed class ModelRouter : IModelRouter
         }
     }
 
+    /// <summary>A provider answered or passed a test: it is not skipped any more.</summary>
+    public void ClearRest(string providerId)
+    {
+        lock (_sync) _resting.Remove(providerId);
+    }
+
+    /// <summary>What each model last did (a test or a real answer), in memory only (design 04, T1).</summary>
+    public ModelEvidenceLog Evidence { get; } = new();
+
     /// <summary>Remove one provider (the cloud service replaces only what it registered itself).</summary>
-    public void Remove(IModelProvider provider) => _providers.Remove(provider);
+    public void Remove(IModelProvider provider)
+    {
+        lock (_sync) _providers.Remove(provider);
+    }
 
-    public IReadOnlyList<IModelProvider> All => _providers.ToList();
+    public IReadOnlyList<IModelProvider> All
+    {
+        get
+        {
+            lock (_sync) return _providers.ToList();
+        }
+    }
 
-    public void Add(IModelProvider provider) => _providers.Add(provider);
+    public void Add(IModelProvider provider)
+    {
+        lock (_sync) _providers.Add(provider);
+    }
 
     /// <summary>Register at highest priority (a configured cloud model outranks local ones).</summary>
-    public void AddFirst(IModelProvider provider) => _providers.Insert(0, provider);
+    public void AddFirst(IModelProvider provider)
+    {
+        lock (_sync) _providers.Insert(0, provider);
+    }
 
-    /// <summary>Replace every provider of one role (switching local model source).</summary>
+    /// <summary>Replace every provider of one role (kept for older callers; switching local models uses <see cref="ReplaceLocal"/>).</summary>
     public void ReplaceRole(ModelRole role, IModelProvider? provider)
     {
-        _providers.RemoveAll(p => p.Role == role);
-        if (provider is not null) _providers.Add(provider);
+        lock (_sync)
+        {
+            _providers.RemoveAll(p => p.Role == role);
+            if (provider is not null) _providers.Add(provider);
+        }
+    }
+
+    /// <summary>Replace the local models of one role in this order; the cloud model stays in front (design 04, M13).</summary>
+    public void ReplaceLocal(ModelRole role, IReadOnlyList<IModelProvider> locals)
+    {
+        lock (_sync)
+        {
+            _providers.RemoveAll(p => p.Role == role && p is not ICloudModelProvider);
+            _providers.AddRange(locals.Where(p => p.Role == role));
+        }
     }
 
     /// <summary>
-    /// The first available provider for the role. When that is a cloud model and a local model
-    /// is also available, the answer is a <see cref="FallbackModelProvider"/>: the cloud first,
-    /// the local model when the cloud cannot be reached (plan F4).
+    /// The first available provider for the role. With two or more available the answer is a
+    /// <see cref="FallbackModelProvider"/>: the first, then the local ones in order when it fails (plan F4; design 04, B2).
     /// </summary>
     public IModelProvider Resolve(ModelRole role)
     {
-        var available = _providers.Where(p => p.Role == role && p.IsAvailable).ToList();
+        List<IModelProvider> candidates;
+        lock (_sync) candidates = _providers.Where(p => p.Role == role).ToList();
+        var available = candidates.Where(p => p.IsAvailable).ToList();
         if (available.Count == 0) return _standby;
 
         var first = available[0];
-        if (first is ICloudModelProvider)
-        {
-            var locals = available.Where(p => p is not ICloudModelProvider).ToList();
-            if (locals.Count > 0) return new FallbackModelProvider(first, locals, this);
-        }
-
-        return first;
+        var locals = available.Skip(1).Where(p => p is not ICloudModelProvider).ToList();
+        return locals.Count > 0 ? new FallbackModelProvider(first, locals, this) : first;
     }
 }
 

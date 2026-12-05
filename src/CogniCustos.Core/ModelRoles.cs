@@ -1,0 +1,463 @@
+using CogniCustos.Contracts;
+
+namespace CogniCustos.Core;
+
+public enum ModelEngine { None, BuiltIn, Ollama, OllamaElsewhere, Cloud, WindowsSpeech }
+
+/// <summary>The six state words (design 04, M7).</summary>
+public enum ModelState { Ready, NotRunning, NotInstalled, NotConfigured, Untested, Failed }
+
+public sealed record ModelOption(string Key, ModelEngine Engine, string Name, bool Enabled, string? DisabledWhy);
+
+/// <param name="Via">"file" (a download into the data folder) or "ollama".</param>
+public sealed record RoleInstallOffer(string Key, string Name, double SizeGb, string SourceHost, string Via);
+
+public sealed record CloudLine(bool Configured, bool Enabled, string Model, string Host, ModelState State, ModelEvidence? Evidence, int RestSeconds);
+
+/// <summary>One row of the roles table.</summary>
+/// <param name="Basis">"file" "bundled" "tags" "speech" "tested" "answered" "elsewhere" "none".</param>
+/// <param name="Detail">The fact the sentence needs: a file name, a failure's words, the missing model's name.</param>
+/// <param name="NextInLine">The local models tried after this one, in order.</param>
+/// <param name="AnsweringInstead">The chosen model cannot answer now and this one does.</param>
+public sealed record ModelRoleStatus(ModelRole Role, string SelectedKey, ModelEngine Engine, string Name, ModelState State,
+    string Basis, DateTimeOffset? BasisAt, string Detail,
+    IReadOnlyList<ModelOption> Options, IReadOnlyList<string> NextInLine, string? AnsweringInstead, bool Borrowed, bool InUse,
+    RoleInstallOffer? Install, CloudLine? Cloud);
+
+public sealed record OllamaTags(bool Running, IReadOnlyList<string> Models);
+
+public sealed record RoleTestResult(bool Ok, long ElapsedMs, string Message);
+
+/// <summary>
+/// Which model each role uses, and whether it works (design 04, G8): four rows in a fixed order, states only from a probe
+/// on this computer, a test the student ran, or a real answer. Reading the table never contacts the cloud or another computer.
+/// </summary>
+public sealed class ModelRoleService
+{
+    public const string VisionUrl = "http://127.0.0.1:11434";
+    public const string RecommendedVision = "qwen3-vl:2b";
+    public static readonly TimeSpan LocalTestCap = TimeSpan.FromSeconds(90);
+    public static readonly TimeSpan VisionTestCap = TimeSpan.FromSeconds(120);
+
+    private static readonly string[] NotChat = ["embed", "bge", "vl", "vision", "llava", "moondream", "whisper", "asr"];
+    private static readonly string[] Seeing = ["vl", "vision", "llava", "moondream"];
+
+    private readonly ModelRouter _router;
+    private readonly LocalModelService _local;
+    private readonly CloudModelService _cloud;
+    private readonly string _settingsPath;
+    private readonly SemaphoreSlim _download = new(1, 1);
+    private OllamaTags? _tags;
+    private OllamaTags? _visionTags;
+    private SpeechInfo? _speech;
+    private DateTimeOffset? _probedAt;
+
+    public ModelRoleService(ModelRouter router, LocalModelService local, CloudModelService cloud, string settingsPath)
+    {
+        _router = router;
+        _local = local;
+        _cloud = cloud;
+        _settingsPath = settingsPath;
+    }
+
+    // adapters live outside Core and are injected by the app; without them the rows say "not running" / "not installed"
+    public Func<string, CancellationToken, Task<OllamaTags>> OllamaList { get; set; } = (_, _) => Task.FromResult(new OllamaTags(false, []));
+
+    public Func<SpeechInfo>? SpeechStatus { get; set; }
+
+    public Func<string, CancellationToken, Task<RoleTestResult>>? VisionTest { get; set; }
+
+    public Action<string>? VisionChanged { get; set; }
+
+    public Func<string, string, string?, CancellationToken, Task<CloudTestResult>>? CloudTest { get; set; }
+
+    /// <summary>The local reasoning model changed: the runtime wires its judge and summaries to it.</summary>
+    public event Action<IModelProvider?, bool>? LocalReasoningChanged;
+
+    /// <summary>True once vector search uses an embedding model (batch 3); until then the row is locked (M9).</summary>
+    public bool EmbeddingInUse { get; set; }
+
+    public IReadOnlyList<ModelRoleStatus>? Last { get; private set; }
+
+    /// <summary>The table. <paramref name="probe"/>: look again on this computer (Ollama, files, speech); never the cloud.</summary>
+    public async Task<IReadOnlyList<ModelRoleStatus>> SnapshotAsync(bool probe, CancellationToken ct = default)
+    {
+        if (probe || _probedAt is null)
+        {
+            var reasoningUrl = _local.OllamaBaseUrl;
+            var tags = _local.OllamaIsLocal ? SafeList(reasoningUrl, ct) : Task.FromResult<OllamaTags?>(null);
+            var vision = string.Equals(reasoningUrl.TrimEnd('/'), VisionUrl, StringComparison.OrdinalIgnoreCase) && _local.OllamaIsLocal
+                ? tags
+                : SafeList(VisionUrl, ct);
+            _speech = SafeSpeech();
+            _tags = await tags.ConfigureAwait(false);
+            _visionTags = await vision.ConfigureAwait(false);
+            _probedAt = DateTimeOffset.Now;
+        }
+
+        Last = [Reasoning(), Embedding(), Speech(), Vision()];
+        return Last;
+    }
+
+    private async Task<OllamaTags?> SafeList(string url, CancellationToken ct)
+    {
+        try
+        {
+            return await OllamaList(url, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return new OllamaTags(false, []);
+        }
+    }
+
+    private SpeechInfo? SafeSpeech()
+    {
+        try
+        {
+            return SpeechStatus?.Invoke();
+        }
+        catch
+        {
+            return SpeechInfo.None;
+        }
+    }
+
+    // ---------- the four rows ----------
+
+    private static string Full(string name) => name.Contains(':') ? name : name + ":latest";
+
+    private static bool Has(OllamaTags? tags, string model) =>
+        tags is { Running: true } && tags.Models.Any(m => string.Equals(Full(m), Full(model), StringComparison.OrdinalIgnoreCase));
+
+    private string? SelectedProviderId()
+    {
+        if (_local.Source == LocalModelSource.Ollama && !string.IsNullOrWhiteSpace(_local.OllamaModel)) return "ollama:" + _local.OllamaModel;
+        return _local.FindBuiltIn() is { } file ? "builtin:" + Path.GetFileNameWithoutExtension(file.Path) : null;
+    }
+
+    private ModelRoleStatus Reasoning()
+    {
+        var options = new List<ModelOption>();
+        foreach (var file in _local.InstalledBuiltIns())
+            options.Add(new ModelOption("builtin:" + file.Choice.Id, ModelEngine.BuiltIn, file.Choice.Name, true, null));
+        var elsewhere = !_local.OllamaIsLocal;
+        if (_tags is { Running: true })
+            foreach (var tag in _tags.Models.Where(n => !LocalModelService.IsHostedModel(n)
+                                                        && !NotChat.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))))
+                options.Add(new ModelOption("ollama:" + tag, ModelEngine.Ollama, tag, true, null));
+
+        string key, name;
+        ModelEngine engine;
+        if (_local.Source == LocalModelSource.Ollama && !string.IsNullOrWhiteSpace(_local.OllamaModel))
+        {
+            key = "ollama:" + _local.OllamaModel;
+            name = _local.OllamaModel;
+            engine = elsewhere ? ModelEngine.OllamaElsewhere : ModelEngine.Ollama;
+        }
+        else
+        {
+            var choice = _local.ActiveChoice;
+            key = "builtin:" + choice.Id;
+            name = choice.Name;
+            engine = ModelEngine.BuiltIn;
+        }
+
+        // the saved choice is listed even when it cannot be used now (M3)
+        if (options.All(o => o.Key != key))
+            options.Insert(0, new ModelOption(key, engine, name, true, engine == ModelEngine.BuiltIn ? "not-installed" : null));
+
+        ModelState state;
+        string basis;
+        var detail = string.Empty;
+        RoleInstallOffer? install = null;
+        if (engine == ModelEngine.BuiltIn)
+        {
+            var file = _local.InstalledBuiltIns().FirstOrDefault(f => "builtin:" + f.Choice.Id == key);
+            if (file is null)
+            {
+                state = ModelState.NotInstalled;
+                basis = "none";
+                var offer = LocalModelCatalog.Default;
+                install = new RoleInstallOffer("builtin:" + offer.Id, offer.Name, offer.SizeGb, new Uri(offer.Url).Host, "file");
+            }
+            else
+            {
+                state = ModelState.Ready;
+                basis = file.Bundled ? "bundled" : "file";
+                detail = Path.GetFileName(file.Path);
+            }
+        }
+        else if (engine == ModelEngine.OllamaElsewhere)
+        {
+            state = ModelState.Untested;
+            basis = "elsewhere";
+            detail = Uri.TryCreate(_local.OllamaBaseUrl, UriKind.Absolute, out var u) ? u.Host : _local.OllamaBaseUrl;
+        }
+        else if (_tags is not { Running: true })
+        {
+            state = ModelState.NotRunning;
+            basis = "none";
+        }
+        else if (!Has(_tags, name))
+        {
+            state = ModelState.NotInstalled;
+            basis = "none";
+            detail = name;
+        }
+        else
+        {
+            state = ModelState.Ready;
+            basis = "tags";
+        }
+
+        var providerId = engine == ModelEngine.BuiltIn
+            ? _local.InstalledBuiltIns().FirstOrDefault(f => "builtin:" + f.Choice.Id == key) is { } f2 ? "builtin:" + Path.GetFileNameWithoutExtension(f2.Path) : null
+            : "ollama:" + name;
+        var basisAt = _probedAt;
+        (state, basis, basisAt, detail) = WithEvidence(providerId, state, basis, basisAt, detail);
+
+        var locals = _router.All.Where(p => p.Role == ModelRole.Reasoning && p is not ICloudModelProvider).ToList();
+        var next = locals.Where(p => p.Id != providerId).Select(p => p.Id).ToList();
+        var builtInIds = _local.InstalledBuiltIns().Select(f => "builtin:" + Path.GetFileNameWithoutExtension(f.Path)).ToHashSet();
+        var borrowed = locals.Any(p => p.Id != providerId && !builtInIds.Contains(p.Id));
+        string? instead = null;
+        if (state != ModelState.Ready)
+            instead = locals.FirstOrDefault(p => p.Id != providerId && SafeAvailable(p))?.Id;
+
+        return new ModelRoleStatus(ModelRole.Reasoning, key, engine, name, state, basis, basisAt, detail, options, next, instead, borrowed, true,
+            install, CloudRow());
+    }
+
+    private static bool SafeAvailable(IModelProvider provider)
+    {
+        try
+        {
+            return provider.IsAvailable;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A probe that says "missing" wins; otherwise the newest evidence decides: a failure is "failed last time".</summary>
+    private (ModelState, string, DateTimeOffset?, string) WithEvidence(string? providerId, ModelState state, string basis, DateTimeOffset? at, string detail)
+    {
+        if (providerId is null || state is ModelState.NotInstalled or ModelState.NotRunning or ModelState.NotConfigured) return (state, basis, at, detail);
+        if (_router.Evidence.Latest(providerId) is not { } evidence) return (state, basis, at, detail);
+        return evidence.Ok
+            ? (ModelState.Ready, evidence.Kind, evidence.At, evidence.Kind == "tested" ? (evidence.ElapsedMs / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : detail)
+            : (ModelState.Failed, evidence.Kind, evidence.At, evidence.Detail);
+    }
+
+    private CloudLine CloudRow()
+    {
+        var model = _cloud.Model;
+        var host = Uri.TryCreate(_cloud.BaseUrl, UriKind.Absolute, out var uri) ? uri.Host : _cloud.BaseUrl;
+        if (!_cloud.IsConfigured) return new CloudLine(false, _cloud.Enabled, model, host, ModelState.NotConfigured, null, 0);
+        var id = "cloud:" + model;
+        var evidence = _router.Evidence.Latest(id);
+        var rest = 0;
+        var registered = _router.All.FirstOrDefault(p => p is ICloudModelProvider);
+        if (registered is not null && _router.IsResting(registered, out var until))
+            rest = Math.Max(1, (int)Math.Ceiling((until - _router.Clock()).TotalSeconds));
+        var state = evidence is null ? ModelState.Untested : evidence.Ok ? ModelState.Ready : ModelState.Failed;
+        return new CloudLine(true, _cloud.Enabled, model, host, state, evidence, rest);
+    }
+
+    private ModelRoleStatus Embedding() =>
+        new(ModelRole.Embedding, "none", ModelEngine.None, string.Empty, ModelState.NotInstalled, "none", null, string.Empty,
+            [new ModelOption("none", ModelEngine.None, string.Empty, false, "embedding-unused")], [], null, false, EmbeddingInUse, null, null);
+
+    private ModelRoleStatus Speech()
+    {
+        var info = _speech;
+        var ready = info is { Available: true };
+        var options = new List<ModelOption>
+        {
+            new("windows", ModelEngine.WindowsSpeech, string.Empty, true, null),
+            new("speech-model", ModelEngine.None, string.Empty, false, "speech-model"),
+        };
+        var (state, basis, at, detail) = ready
+            ? (ModelState.Ready, "speech", _probedAt, info!.Detail)
+            : (ModelState.NotInstalled, "none", _probedAt, info?.Detail ?? string.Empty);
+        return new ModelRoleStatus(ModelRole.SpeechToText, "windows", ModelEngine.WindowsSpeech, string.Empty, state, basis, at, detail,
+            options, [], null, false, true, null, null);
+    }
+
+    private ModelRoleStatus Vision()
+    {
+        var saved = SettingsStore.Load(_settingsPath).VisionModel;
+        var options = new List<ModelOption>();
+        if (_visionTags is { Running: true })
+            foreach (var name in _visionTags.Models.Where(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))))
+                options.Add(new ModelOption("ollama:" + name, ModelEngine.Ollama, name, true, null));
+        var model = saved ?? ResolveVisionModel(_visionTags ?? new OllamaTags(false, [])) ?? RecommendedVision;
+        var key = "ollama:" + model;
+        if (options.All(o => o.Key != key)) options.Insert(0, new ModelOption(key, ModelEngine.Ollama, model, true, "not-installed"));
+
+        ModelState state;
+        string basis;
+        var detail = model;
+        if (_visionTags is not { Running: true }) { state = ModelState.NotRunning; basis = "none"; }
+        else if (!Has(_visionTags, model)) { state = ModelState.NotInstalled; basis = "none"; detail = RecommendedVision; }
+        else { state = ModelState.Ready; basis = "tags"; }
+        var at = _probedAt;
+        (state, basis, at, detail) = WithEvidence("vision:" + model, state, basis, at, detail);
+        return new ModelRoleStatus(ModelRole.Vision, key, ModelEngine.Ollama, model, state, basis, at, detail, options, [], null, false, true, null, null);
+    }
+
+    /// <summary>M11: the saved one, else an installed qwen3-vl:2b, then qwen3-vl:4b, then any other vision model; null: none.</summary>
+    public string? ResolveVisionModel(OllamaTags tags)
+    {
+        var saved = SettingsStore.Load(_settingsPath).VisionModel;
+        if (!string.IsNullOrWhiteSpace(saved)) return saved;
+        if (!tags.Running) return null;
+        foreach (var wanted in new[] { "qwen3-vl:2b", "qwen3-vl:4b" })
+            if (Has(tags, wanted)) return wanted;
+        return tags.Models.FirstOrDefault(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    // ---------- choosing, the cloud switch, tests, installing ----------
+
+    /// <summary>Saved and in use at once (M4); no file is deleted (M5). A refusal keeps the old choice.</summary>
+    public async Task<(bool Ok, string Message)> ChooseAsync(ModelRole role, string optionKey, CancellationToken ct = default)
+    {
+        (bool Ok, string Message) result;
+        switch (role)
+        {
+            case ModelRole.Reasoning when optionKey.StartsWith("builtin:", StringComparison.Ordinal):
+                result = _local.ChooseBuiltIn(optionKey["builtin:".Length..]);
+                if (result.Ok) LocalReasoningChanged?.Invoke(Chosen(), true);
+                break;
+            case ModelRole.Reasoning when optionKey.StartsWith("ollama:", StringComparison.Ordinal):
+                result = _local.ChooseOllama(optionKey["ollama:".Length..]);
+                if (result.Ok) LocalReasoningChanged?.Invoke(Chosen(), false);
+                break;
+            case ModelRole.Vision when optionKey.StartsWith("ollama:", StringComparison.Ordinal):
+                var model = optionKey["ollama:".Length..];
+                SettingsStore.Save(_settingsPath, SettingsStore.Load(_settingsPath) with { VisionModel = model });
+                VisionChanged?.Invoke(model);
+                result = (true, model);
+                break;
+            case ModelRole.SpeechToText when optionKey == "windows":
+                result = (true, string.Empty);
+                break;
+            default:
+                result = (false, PromptLanguage.L("这一项现在不能选。", "This cannot be chosen now."));
+                break;
+        }
+
+        // the changed row is looked at again on this computer only (M4)
+        await SnapshotAsync(probe: true, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private IModelProvider? Chosen() =>
+        SelectedProviderId() is { } id ? _router.All.FirstOrDefault(p => p.Id == id) : null;
+
+    public (bool Ok, string Message) SetCloudEnabled(bool enabled) => _cloud.SetEnabled(enabled);
+
+    /// <summary>
+    /// A test the student asked for (M8): one real call to the chosen model itself, not through the router; the cloud gets one
+    /// fixed sentence. A pass ends the model's rest and becomes its evidence; so does a failure.
+    /// </summary>
+    public async Task<RoleTestResult> TestAsync(ModelRole role, bool cloudLine, CancellationToken ct = default)
+    {
+        var started = DateTimeOffset.Now;
+        RoleTestResult result;
+        string? evidenceId = null;
+        try
+        {
+            switch (role)
+            {
+                case ModelRole.Reasoning when cloudLine:
+                    if (CloudTest is null || !_cloud.IsConfigured)
+                        return new RoleTestResult(false, 0, PromptLanguage.L("没有配置云端模型。", "No cloud model is set up."));
+                    var settings = SettingsStore.Load(_settingsPath);
+                    var cloud = await CloudTest(settings.CloudBaseUrl!, settings.CloudModel!, settings.CloudApiKey, ct).ConfigureAwait(false);
+                    evidenceId = "cloud:" + settings.CloudModel;
+                    result = new RoleTestResult(cloud.Ok, cloud.ElapsedMs, cloud.Message);
+                    break;
+                case ModelRole.Reasoning:
+                    var provider = Chosen();
+                    if (provider is null) return new RoleTestResult(false, 0, PromptLanguage.L("先装好再测试。", "Install it first, then test."));
+                    evidenceId = provider.Id;
+                    using (var cap = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        cap.CancelAfter(LocalTestCap);
+                        var answer = await provider.CompleteAsync("你是连通性测试器。", "只回复两个字：可以。", cap.Token).ConfigureAwait(false);
+                        result = string.IsNullOrWhiteSpace(answer)
+                            ? new RoleTestResult(false, Ms(started), PromptLanguage.L("回答是空的", "the answer was empty"))
+                            : new RoleTestResult(true, Ms(started), answer.Trim());
+                    }
+                    break;
+                case ModelRole.SpeechToText:
+                    var speech = SafeSpeech() ?? SpeechInfo.None;
+                    _speech = speech;
+                    result = new RoleTestResult(speech.Available, 0, speech.Detail);
+                    break;
+                case ModelRole.Vision when VisionTest is not null:
+                    var vision = Last?.FirstOrDefault(r => r.Role == ModelRole.Vision)?.Name ?? RecommendedVision;
+                    evidenceId = "vision:" + vision;
+                    using (var cap = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        cap.CancelAfter(VisionTestCap);
+                        result = await VisionTest(vision, cap.Token).ConfigureAwait(false);
+                    }
+                    break;
+                default:
+                    return new RoleTestResult(false, 0, PromptLanguage.L("这一行现在不能测试。", "This row cannot be tested now."));
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            result = new RoleTestResult(false, Ms(started), ex.Message);
+        }
+
+        if (evidenceId is not null)
+        {
+            _router.Evidence.Record(evidenceId, new ModelEvidence(result.Ok, "tested", DateTimeOffset.Now, result.ElapsedMs, result.Ok ? "" : result.Message));
+            if (result.Ok) _router.ClearRest(evidenceId);
+        }
+
+        await SnapshotAsync(probe: role != ModelRole.Reasoning || !cloudLine, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private static long Ms(DateTimeOffset started) => (long)(DateTimeOffset.Now - started).TotalMilliseconds;
+
+    /// <summary>A built-in model, downloaded only on the student's press (I1); one download at a time (I3). Then it is in use (I6).</summary>
+    public async Task<(bool Ok, string Message)> InstallAsync(ModelRole role, string optionKey, IProgress<double>? progress, CancellationToken ct = default)
+    {
+        if (role != ModelRole.Reasoning || !optionKey.StartsWith("builtin:", StringComparison.Ordinal)
+            || LocalModelCatalog.ById(optionKey["builtin:".Length..]) is not { } choice)
+            return (false, PromptLanguage.L("这一项这一版不能安装。", "This cannot be installed in this version."));
+        if (!_download.Wait(0)) return (false, PromptLanguage.L("正在下载另一个模型。", "Another model is being downloaded."));
+        try
+        {
+            var (ok, message) = await _local.InstallModelAsync(choice, progress, ct).ConfigureAwait(false);
+            if (ok)
+            {
+                var chosen = _local.ChooseBuiltIn(choice.Id);
+                if (chosen.Ok) LocalReasoningChanged?.Invoke(Chosen(), true);
+            }
+
+            await SnapshotAsync(probe: true, ct).ConfigureAwait(false);
+            return (ok, message);
+        }
+        finally
+        {
+            _download.Release();
+        }
+    }
+}

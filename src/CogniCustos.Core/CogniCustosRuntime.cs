@@ -26,6 +26,15 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>Set when the request was for a study plan: the program answered it, no model.</summary>
     public StudyPlanAnswer? StudyPlan { get; init; }
 
+    /// <summary>The model that really answered (its Id); "standby" when none could; null when no model was asked (design 04, T5).</summary>
+    public string? ServedBy { get; init; }
+
+    /// <summary>The program wrote this answer (a study plan, a slash command): no model.</summary>
+    public bool ByProgram { get; init; }
+
+    /// <summary>Another model answered than the one asked first.</summary>
+    public bool FellBack { get; init; }
+
     /// <summary>The answer as one text, notes first: what <see cref="CogniCustosRuntime.ChatAsync"/> has always returned.</summary>
     public string Combined => Notes.Count == 0 ? Answer : string.Join("\n\n", Notes) + "\n\n" + Answer;
 }
@@ -375,10 +384,7 @@ public sealed class CogniCustosRuntime
     /// </summary>
     public (bool Ok, string Message) SwitchToBuiltIn()
     {
-        // an explicitly chosen local model takes over from the cloud one; the saved
-        // cloud configuration is kept so the user can switch back
-        CloudModels.Unregister();
-
+        // the cloud is no longer taken out here: "先问云端" decides that, and it is saved (design 04, M13)
         var (ok, message) = LocalModels.UseBuiltIn();
         if (!ok) return (ok, message);
 
@@ -403,13 +409,31 @@ public sealed class CogniCustosRuntime
             : PromptLanguage.L("（已接内置运行时）", " (bundled runtime attached)")));
     }
 
+    /// <summary>Which model each role uses (design 04, G8).</summary>
+    public ModelRoleService ModelRoles { get; private set; } = null!;
+
+    /// <summary>
+    /// The judge and the background summaries follow the local reasoning model: the built-in one also writes summaries,
+    /// Ollama only judges (as the two switches always did).
+    /// </summary>
+    private void WireLocalHelpers(IModelProvider? provider, bool summaries)
+    {
+        Judge = provider is null ? new KeywordJudge() : new ModelJudge(() => provider);
+        Raw.BackgroundSummaries = summaries && provider is not null;
+        Raw.Summarizer = summaries && provider is not null
+            ? text =>
+            {
+                var summary = provider.CompleteAsync(PromptCatalog.Render(PromptKeys.SummaryOneLine), text).GetAwaiter().GetResult();
+                return string.IsNullOrWhiteSpace(summary) ? null : summary;
+            }
+            : null;
+    }
+
     /// <summary>Switch to Ollama and stop using a local model for summaries.</summary>
     public (bool Ok, string Message) SwitchToOllama(string model)
     {
         var (ok, message) = LocalModels.UseOllama(model);
         if (!ok) return (ok, message);
-
-        CloudModels.Unregister();
 
         Raw.BackgroundSummaries = false;
         Raw.Summarizer = null;
@@ -519,6 +543,10 @@ public sealed class CogniCustosRuntime
         try { rt.Reminders.Forget(DateTime.Now.AddDays(-30)); }
         catch { /* an old ledger row left behind is harmless; start-up goes on */ }
         if (log is not null) rt.Log += log;
+        rt.ModelRoles = new ModelRoleService(models, localModels, cloudModels, settingsPath);
+        rt.ModelRoles.LocalReasoningChanged += (provider, summaries) => rt.WireLocalHelpers(provider, summaries);
+        // a download that did not finish last time is not kept (design 04, I7)
+        BuiltInModelInstaller.RemoveLeftovers(Path.Combine(data, "models", "builtin"));
 
         // The confirmation handler owns the only path from a proposal to the real stores.
         // Database targets register the transactional form: they run inside the change
@@ -655,16 +683,23 @@ public sealed class CogniCustosRuntime
     /// which model answered when the first choice could not. A chat panel shows the notes as a label
     /// next to the answer, not as its first line (the first-line display used to hide the answer).
     /// </summary>
-    public async Task<ChatReply> ChatReplyAsync(string userMessage, CancellationToken ct = default)
+    public Task<ChatReply> ChatReplyAsync(string userMessage, CancellationToken ct = default) => ChatReplyAsync(userMessage, null, ct);
+
+    /// <summary>The same, with the turn the assistant panel watches for a cloud wait (design 04, W4).</summary>
+    public async Task<ChatReply> ChatReplyAsync(string userMessage, ChatTurn? turn, CancellationToken ct = default)
     {
+        using var entered = ChatTurn.Enter(turn);
         // a request for a study plan is drafted by the program, not answered by a model (UC09)
         var planAsk = StudyPlanner.Classify(userMessage);
-        if (planAsk.Kind != PlanAskKind.None) return await StudyPlanReplyAsync(userMessage, planAsk, ct).ConfigureAwait(false);
+        if (planAsk.Kind != PlanAskKind.None)
+            return (await StudyPlanReplyAsync(userMessage, planAsk, ct).ConfigureAwait(false)) with { ByProgram = true };
 
         var notice = MaterialNotice(userMessage);
         var trace = new Trace();
         var pendingBefore = Gate.Pending().Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         var reply = await ChatCoreAsync(userMessage, trace, ct).ConfigureAwait(false);
+        // the stamp under the answer: who really answered, or the program, or nobody
+        if (!reply.ByProgram && reply.ServedBy is null && trace.Model is { } model) reply = reply with { ServedBy = model, FellBack = trace.FellBack };
         Remember(userMessage, reply.Answer, trace.OwnNotes);
         RecordRequest(userMessage, trace, pendingBefore, reply.Answer);
         return notice is null ? reply : reply with { Notes = [notice, .. reply.Notes] };
@@ -1462,6 +1497,8 @@ public sealed class CogniCustosRuntime
     {
         public string? Model { get; set; }
 
+        public bool FellBack { get; set; }
+
         public List<string> Retrieved { get; } = [];
 
         /// <summary>The prompt held paragraphs the student wrote in their notes (local models only).</summary>
@@ -1540,11 +1577,11 @@ public sealed class CogniCustosRuntime
         await Sandbox.AppendThoughtAsync("user: " + userMessage, ct).ConfigureAwait(false);
 
         var direct = await TryDirectCommandAsync(userMessage, trace, ct).ConfigureAwait(false);
-        if (direct is not null) return ChatReply.Of(direct);
+        if (direct is not null) return ChatReply.Of(direct) with { ByProgram = true };
 
         var provider = Models.Resolve(ModelRole.Reasoning);
         if (provider is StandbyModelProvider)
-            return ChatReply.Of(await provider.CompleteAsync("", userMessage, ct).ConfigureAwait(false));
+            return ChatReply.Of(await provider.CompleteAsync("", userMessage, ct).ConfigureAwait(false)) with { ServedBy = "standby" };
         trace.Model = provider.Id;
 
         var maxSteps = MaxToolSteps;
@@ -1560,7 +1597,7 @@ public sealed class CogniCustosRuntime
         var changing = IsChangeRequest(userMessage);
         var mayChange = MayChange(userMessage);
         var request = changing || !LooksLikeQuestion(userMessage);
-        var forCloud = provider is ICloudModelProvider or FallbackModelProvider;
+        var forCloud = provider is ICloudModelProvider || provider is FallbackModelProvider { CloudFirst: true };
         var guidance = GuidanceBlock(request, forCloud, trace);
         if (request && guidance.Length > 0) asked += "\n\n" + guidance;
         var background = string.Join("\n\n", new[] { request ? string.Empty : guidance, EarlierTurns(forCloud, trace) }.Where(part => part.Length > 0));
@@ -1616,10 +1653,11 @@ public sealed class CogniCustosRuntime
             string raw;
             try
             {
-                var reply = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(), workingUser, ct).ConfigureAwait(false);
+                var reply = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(), workingUser, ct, Models as ModelRouter).ConfigureAwait(false);
                 raw = reply.Text;
                 answered = true;
                 trace.Model = reply.ServedBy.Id;
+                trace.FellBack |= reply.FellBack;
                 if (reply.FellBack) note ??= ModelCalls.FallbackNote(reply);
             }
             catch (OutboundRefusedException refused)

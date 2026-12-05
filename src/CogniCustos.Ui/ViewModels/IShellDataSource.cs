@@ -25,7 +25,11 @@ public sealed record LocalModelOption(string Id, string Title, string Detail, bo
 /// study-plan request with this picture; <paramref name="OfferPlan"/>: a view or cancel found no draft, so the
 /// answer offers 「排学习计划」.
 /// </summary>
-public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, StudyPlanSnapshot? Plan = null, bool OfferPlan = false);
+public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, StudyPlanSnapshot? Plan = null, bool OfferPlan = false)
+{
+    /// <summary>Who really answered (design 04, T5); null: no stamp (a failed call).</summary>
+    public AnswerStamp? Stamp { get; init; }
+}
 
 public interface IShellDataSource
 {
@@ -102,6 +106,27 @@ public interface IShellDataSource
         var text = await AskAsync(instruction).ConfigureAwait(false);
         return text is null ? null : new AssistantReply(text, []);
     }
+
+    /// <summary>The same question with its cloud wait reported and the switch to the local model wired (design 04, W4).</summary>
+    Task<AssistantReply?> AskReplyAsync(string instruction, AskProgress progress) => AskReplyAsync(instruction);
+
+    // ---------- which model each role uses (design 04, G8) ----------
+
+    Task<IReadOnlyList<ModelRoleRow>> ModelRolesAsync(bool probe = true) => Task.FromResult<IReadOnlyList<ModelRoleRow>>([]);
+
+    Task<string?> SetModelChoiceAsync(string role, string key) =>
+        Task.FromResult<string?>(CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported"));
+
+    string? SetCloudEnabled(bool enabled) => CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported");
+
+    Task<ModelTestResult> TestModelRoleAsync(string role, bool cloudLine, CancellationToken ct = default) =>
+        Task.FromResult(new ModelTestResult(false, 0, CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported")));
+
+    Task<string?> InstallRoleModelAsync(string role, string key, IProgress<double> progress, CancellationToken ct = default) =>
+        Task.FromResult<string?>(CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported"));
+
+    /// <summary>The Ollama address Core really uses (the window used to say "fixed").</summary>
+    string OllamaAddress() => "http://127.0.0.1:11434";
 
     /// <summary>What the settings page shows on the "Small local model" row.</summary>
     string LocalModelStatus();

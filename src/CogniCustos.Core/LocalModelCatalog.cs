@@ -7,7 +7,10 @@ public sealed record LocalModelChoice(
     string Url,
     double SizeGb,
     int MinRamGb,
-    string Name);
+    string Name,
+    long Bytes = 0,
+    string? Sha256 = null,
+    string License = "");
 
 /// <summary>
 /// The local models offered in the picker. All are Qwen2.5 Instruct in Q4_K_M, from the same
@@ -16,14 +19,15 @@ public sealed record LocalModelChoice(
 /// </summary>
 public static class LocalModelCatalog
 {
-    public const string DefaultId = "qwen2.5-0.5b";
+    /// <summary>The built-in default is 1.5B (decision F3; the proposal's 1.5B-4B); 0.5B stays as the smallest fallback.</summary>
+    public const string DefaultId = "qwen2.5-1.5b";
 
     public static IReadOnlyList<LocalModelChoice> All { get; } =
     [
-        new(DefaultId, "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        new("qwen2.5-0.5b", "qwen2.5-0.5b-instruct-q4_k_m.gguf",
             "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
             0.4, 4, "Qwen2.5 0.5B"),
-        new("qwen2.5-1.5b", "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        new(DefaultId, "qwen2.5-1.5b-instruct-q4_k_m.gguf",
             "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
             1.0, 8, "Qwen2.5 1.5B"),
         new("qwen2.5-3b", "qwen2.5-3b-instruct-q4_k_m.gguf",
@@ -34,7 +38,7 @@ public static class LocalModelCatalog
             4.7, 32, "Qwen2.5 7B")
     ];
 
-    public static LocalModelChoice Default => All[0];
+    public static LocalModelChoice Default => ById(DefaultId)!;
 
     public static LocalModelChoice? ById(string? id) =>
         string.IsNullOrWhiteSpace(id)

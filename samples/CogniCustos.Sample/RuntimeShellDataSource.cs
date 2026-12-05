@@ -618,10 +618,22 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     /// The demo borrows an installed Ollama model when nothing is set up, and the settings status
     /// only knows the configured one: the badge names the model that would really answer.
     /// </summary>
-    public string AnsweringModelName() =>
-        _rt.Models.Resolve(ModelRole.Reasoning) is { } model && model.Id.StartsWith("ollama:", StringComparison.Ordinal)
-            ? "Ollama · " + model.Id["ollama:".Length..]
-            : LocalModelStatus();
+    /// <summary>No probe here (design 04, T3): the last roles table, else what is registered.</summary>
+    public string AnsweringModelName()
+    {
+        if (_rt.ModelRoles.Last?.FirstOrDefault(r => r.Role == ModelRole.Reasoning) is { } row)
+        {
+            if (row.AnsweringInstead is { } instead) return StampText(StampOf(instead));
+            return row.Engine switch
+            {
+                ModelEngine.BuiltIn => PromptLanguage.L("内置 · ", "Built-in · ") + row.Name,
+                ModelEngine.Ollama or ModelEngine.OllamaElsewhere => "Ollama · " + row.Name,
+                _ => row.Name,
+            };
+        }
+        var local = _rt.Models.All.FirstOrDefault(p => p.Role == ModelRole.Reasoning && p is not ICloudModelProvider);
+        return local is null ? LocalModelStatus() : StampText(StampOf(local.Id));
+    }
 
     public string? EnableOllama(string model)
     {

@@ -1144,6 +1144,20 @@
   <Style Selector="Border.statusChip.warn TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
   </Style>
+  <!-- not installed / not set up / not tried yet: a quiet outline, never red (design 04, 5.2) -->
+  <Style Selector="Border.statusChip.off">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.statusChip.off TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Border.modelBadge.none">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.modelBadge.none TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
   <Style Selector="Border.statusChip.ok">
     <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
   </Style>

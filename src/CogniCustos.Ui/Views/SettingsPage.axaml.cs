@@ -22,10 +22,25 @@ public sealed partial class SettingsPage : UserControl
     private void Attach(SettingsViewModel? settings)
     {
         if (ReferenceEquals(settings, _settings)) return;
-        if (_settings is not null) _settings.PortalLogRequested -= OnPortalLogRequested;
+        if (_settings is not null)
+        {
+            _settings.PortalLogRequested -= OnPortalLogRequested;
+            _settings.Model.ScrollRequested -= OnModelScrollRequested;
+        }
         _settings = settings;
-        if (_settings is not null) _settings.PortalLogRequested += OnPortalLogRequested;
+        if (_settings is not null)
+        {
+            _settings.PortalLogRequested += OnPortalLogRequested;
+            _settings.Model.ScrollRequested += OnModelScrollRequested;
+        }
     }
+
+    /// <summary>"添加自定义模型与服务" brings the roles table into view; "配置云端…" the cloud form (design 04, 5.2).</summary>
+    private void OnModelScrollRequested(string target) => Dispatcher.UIThread.Post(() =>
+    {
+        var control = this.FindControl<Control>(target == "cloud" ? "ModelCloudHeader" : "ModelRolesTable");
+        control?.BringIntoView();
+    });
 
     /// <summary>
     /// "查看读取记录 ›" on the portal card: the privacy section is selected by then; once it is laid out,

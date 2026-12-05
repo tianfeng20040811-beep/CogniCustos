@@ -673,15 +673,6 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         OnPropertyChanged(nameof(TodaySummary));
     }
 
-    private void UpdateModelBadge()
-    {
-        var cloud = _source.CloudSettings();
-        ModelIsCloud = cloud.Configured;
-        ModelBadge = cloud.Configured
-            ? string.Format(Localizer.Get("Assistant.Cloud"), cloud.Model)
-            : string.Format(Localizer.Get("Assistant.Local"), _source.AnsweringModelName());
-    }
-
     /// <summary>Today's reminders: the line at the top of the window.</summary>
     public TodayViewModel Today { get; }
 
@@ -1186,6 +1177,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Advanced.RefreshText();
         foreach (var reminder in DueReminders) reminder.RefreshText();
         MailViewer.RefreshText();
+        // who answered, reworded in the new language (design 04, T5)
+        foreach (var message in Chat.Where(m => m.StampInfo is not null)) message.Stamp = StampText(message.StampInfo);
         RefreshMailStatus();
         foreach (var card in Cards) card.Refresh();
         RefreshTimeViews();
@@ -1245,7 +1238,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         try
         {
             var waiting = StudyPlanWaiting ? Cards[1].Items.FirstOrDefault(i => i.Plan is not null)?.Ref : null;
-            var reply = await _source.AskReplyAsync(text).ConfigureAwait(true);
+            var reply = await _source.AskReplyAsync(text, ProgressFor(pending)).ConfigureAwait(true);
             if (reply?.Plan is { } plan)
             {
                 // a study plan: the program says what it did (no model wrote this); a draft that was
@@ -1264,7 +1257,11 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             void Show()
             {
                 if (offer) pending.PlanLink = ChatPlanLink.Offer;
+                // who really answered, under the answer (design 04, T5)
+                pending.StampInfo = reply?.Stamp;
+                pending.Stamp = StampText(reply?.Stamp);
                 ShowAnswer(pending, line, note);
+                _ = RefreshRolesAsync(false);
             }
 
             if (Dispatcher.UIThread.CheckAccess()) Show();
@@ -1320,6 +1317,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
     private void ShowAnswer(ChatMessage pending, string line, string? note, PlanThumb? plan = null)
     {
+        pending.WaitText = string.Empty;
+        pending.CanUseLocal = false;
         pending.Text = line;
         pending.Note = note;
         pending.Plan = plan;
@@ -1609,8 +1608,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             Settings.Model.OpenModelPicker();
         };
         Settings.Model.ModelInstallRequested += id => _ = InstallChosenModelAsync(id);
-        Settings.Model.AddRequested += () =>
-            ShowInfoDialog("Settings.Model.AddTitle", "Settings.Model.AddPending");
+        // "add custom models and services": the roles table is where models sit side by side (design 04, 5.2)
+        Settings.Model.AddRequested += () => Settings.Model.RequestScrollToRoles();
+        WireModelRoles();
         Settings.Model.DeleteRequested += AskRemoveLocalModel;
         Settings.Model.OllamaEnableRequested += EnableOllama;
         Settings.Model.GpuToggleRequested += ToggleGpu;

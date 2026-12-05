@@ -29,7 +29,7 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
 
     /// <param name="gpuLayers">0 = CPU only; a high number offloads every layer to the GPU backend.</param>
     /// <param name="preferVulkan">Use the Vulkan build (works on AMD Radeon) instead of the CPU one.</param>
-    public LlamaModelProvider(string modelPath, int contextSize = 2048, int gpuLayers = 0,
+    public LlamaModelProvider(string modelPath, int contextSize = DefaultContext, int gpuLayers = 0,
         bool preferVulkan = false)
     {
         _modelPath = modelPath;
@@ -48,6 +48,12 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
 
     /// <summary>Hard output cap per answer (was a literal inside the inference call).</summary>
     public const int MaxTokens = 512;
+
+    /// <summary>The context window: the system prompt with its tool list and a passage does not fit 2048 (design 04, B4).</summary>
+    public const int DefaultContext = 4096;
+
+    /// <summary>The same sampling temperature as the Ollama path: small models call tools more steadily (B5).</summary>
+    public const float Temperature = 0.2f;
 
     /// <summary>How the conversation is wrapped for this model family.</summary>
     public static string ChatTemplate => ChatTemplates.QwenInstruct;
@@ -68,36 +74,33 @@ public sealed class LlamaModelProvider : IModelProvider, IDisposable
 
     public async Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
     {
-        if (!IsAvailable) return PromptLanguage.L("(内置模型文件不存在)", "(the bundled model file does not exist)");
+        // a failure is an exception, never an answer: a sentence returned here would be shown, or kept as a summary (T7)
+        if (!IsAvailable)
+            throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The bundled model file does not exist"), _modelPath);
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             var executor = EnsureExecutor();
+            var prompt = Wrap(system, user);
+            // counted before sending: llama.cpp would otherwise shift the context and drop the system prompt (B4)
+            var tokens = _weights!.Tokenize(prompt, true, true, Encoding.UTF8).Length;
+            if (tokens + MaxTokens > _contextSize) throw new PromptTooLongException(tokens + MaxTokens, _contextSize);
+
             var parameters = new InferenceParams
             {
                 MaxTokens = LlamaModelProvider.MaxTokens,
                 AntiPrompts = ["<|im_end|>", "<|endoftext|>"],
+                SamplingPipeline = new LLama.Sampling.DefaultSamplingPipeline { Temperature = Temperature },
             };
 
             var builder = new StringBuilder();
-            await foreach (var token in executor.InferAsync(Wrap(system, user), parameters, ct).ConfigureAwait(false))
+            await foreach (var token in executor.InferAsync(prompt, parameters, ct).ConfigureAwait(false))
             {
                 builder.Append(token);
             }
 
             return builder.ToString().Trim();
-        }
-        catch (Exception ex)
-        {
-            var chain = new System.Text.StringBuilder();
-            for (var current = ex; current is not null; current = current.InnerException)
-            {
-                if (chain.Length > 0) chain.Append(" <- ");
-                chain.Append($"{current.GetType().Name}: {current.Message}");
-            }
-
-            return PromptLanguage.L($"(内置模型调用失败：{chain})", $"(the bundled model call failed: {chain})");
         }
         finally
         {

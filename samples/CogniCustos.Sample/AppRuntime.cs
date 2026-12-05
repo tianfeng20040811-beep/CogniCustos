@@ -96,11 +96,54 @@ internal static class AppRuntime
                 $"设置里的数据文件夹现在找不到（{missingDataRoot}），这次先用默认的数据文件夹（{runtime.Root}）。接上那个盘后重新打开程序，就会用回它。",
                 $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
 
-        var vision = new OllamaVisionModel(OllamaUrl, VisionModel);
+        // the vision model: the saved choice, else the default (the roles table picks an installed one, design 04, M11)
+        var vision = new OllamaVisionModel(OllamaUrl, SettingsStore.Load(runtime.SettingsPath).VisionModel ?? VisionModel);
+        WireModelRoles(runtime);
 
         if (borrowLocalModel) BorrowLocalModel(runtime);
 
         return (runtime, vision);
+    }
+
+    /// <summary>The roles table's probes and tests, which need the adapters Core cannot see (design 04, 6.2).</summary>
+    private static void WireModelRoles(CogniCustosRuntime runtime)
+    {
+        var roles = runtime.ModelRoles;
+        roles.OllamaList = async (url, ct) =>
+        {
+            try
+            {
+                using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                quick.CancelAfter(OllamaModelProvider.ProbeTimeout);
+                var models = await new OllamaModelProvider(url, "probe").ListModelsAsync(quick.Token).ConfigureAwait(false);
+                return new OllamaTags(true, models);
+            }
+            catch (Exception)
+            {
+                return new OllamaTags(false, []);
+            }
+        };
+        var voice = new VoiceInput(new SystemSpeechRecognizer(), new ModelSpeechRecognizer());
+        roles.SpeechStatus = () => voice.Status();
+        roles.CloudTest = async (url, model, key, ct) => await new OpenAiCompatibleProvider(url, model, key).TestAsync(ct).ConfigureAwait(false);
+        roles.VisionTest = async (model, ct) =>
+        {
+            // a 96 x 96 white picture with a black square, drawn here: nothing of the student's is sent
+            var bgra = new byte[96 * 96 * 4];
+            for (var y = 0; y < 96; y++)
+                for (var x = 0; x < 96; x++)
+                {
+                    var dark = x is >= 28 and < 68 && y is >= 28 and < 68;
+                    var i = (y * 96 + x) * 4;
+                    bgra[i] = bgra[i + 1] = bgra[i + 2] = dark ? (byte)0 : (byte)255;
+                    bgra[i + 3] = 255;
+                }
+            var started = DateTimeOffset.Now;
+            var answer = await new OllamaVisionModel(ModelRoleService.VisionUrl, model)
+                .DescribeAsync("图里是什么形状？用一个词回答。", CogniCustos.Documents.PngEncoder.FromBgra(96, 96, bgra), ct).ConfigureAwait(false);
+            var ms = (long)(DateTimeOffset.Now - started).TotalMilliseconds;
+            return string.IsNullOrWhiteSpace(answer) ? new RoleTestResult(false, ms, "the answer was empty") : new RoleTestResult(true, ms, answer.Trim());
+        };
     }
 
     /// <summary>
@@ -118,12 +161,14 @@ internal static class AppRuntime
                 p.Role == ModelRole.Reasoning && p.IsAvailable && p is not ICloudModelProvider);
             if (already) return;
 
+            // a list answered within 2 s is Ollama running (its availability now also asks for one named model)
             var probe = new OllamaModelProvider(OllamaUrl, "probe");
-            if (!probe.IsAvailable) return;
+            IReadOnlyList<string> listed;
+            using (var quick = new CancellationTokenSource(OllamaModelProvider.ProbeTimeout))
+                listed = probe.ListModelsAsync(quick.Token).GetAwaiter().GetResult();
 
             // models Ollama runs on its own servers are not local: never borrowed
-            var installed = probe.ListModelsAsync().GetAwaiter().GetResult()
-                .Where(m => !LocalModelService.IsHostedModel(m)).ToList();
+            var installed = listed.Where(m => !LocalModelService.IsHostedModel(m)).ToList();
             var pick = installed.FirstOrDefault(m => m.StartsWith("qwen2.5:7b", StringComparison.OrdinalIgnoreCase))
                        ?? installed.FirstOrDefault(m => !m.Contains("vl", StringComparison.OrdinalIgnoreCase)
                                                        && !m.Contains("coder", StringComparison.OrdinalIgnoreCase)

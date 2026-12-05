@@ -166,15 +166,29 @@ public sealed class OutboundGuard
         string decision, IReadOnlyList<string> reasons, Func<Task<string>> send)
     {
         string reply;
+        // the cloud wait counts from here: the local check and any question are over (design 04, W3)
+        ChatTurn.Current?.MarkSent();
         try
         {
             reply = await send().ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            // it had left the device but no answer came: no reply in time, or the request was stopped (W6)
+            var detail = reasons.Concat(["attempted: " + decision,
+                "error: " + (ex is TimeoutException ? "no reply within the time limit" : "stopped before a reply")]).ToList();
+            Record(endpoint, hash, length, flagged, "sent-no-reply", detail);
+            throw;
+        }
+        catch (Exception ex)
         {
             var detail = reasons.Concat(["attempted: " + decision, "error: " + OneLine(ex.Message)]).ToList();
             Record(endpoint, hash, length, flagged, "send-failed", detail);
             throw;
+        }
+        finally
+        {
+            ChatTurn.Current?.MarkDone();
         }
 
         Record(endpoint, hash, length, flagged, decision, reasons);

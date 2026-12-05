@@ -860,10 +860,81 @@
           </ScrollViewer>
 
           <!-- Model Configuration: the first real settings form -->
-          <ScrollViewer Grid.Row="2" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+          <ScrollViewer Grid.Row="2" Name="ModelSectionScroll" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
                         IsVisible="{Binding Settings.ShowModelConfiguration}">
             <StackPanel Spacing="12">
-              <TextBlock Text="{Binding Settings.Model.PrimaryHeader}" FontSize="16" FontWeight="SemiBold"
+              <!-- which model each role uses (design 04, 5.1): inserted above the existing controls, which stay as they were -->
+              <StackPanel Name="ModelRolesTable" Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding Settings.Model.Roles.Header}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Name="ModelRolesRecheck" Classes="mini" MinHeight="36" Content="{Binding Settings.Model.Roles.RecheckText}"
+                          Command="{Binding Settings.Model.Roles.RecheckCommand}" IsEnabled="{Binding Settings.Model.Roles.CanRecheck}" />
+                </Grid>
+                <TextBlock Text="{Binding Settings.Model.Roles.Caption}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Settings.Model.Roles.EmptyText}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap"
+                           IsVisible="{Binding Settings.Model.Roles.IsEmpty}" />
+                <ItemsControl Name="ModelRoleRows" ItemsSource="{Binding Settings.Model.Roles.Rows}" IsVisible="{Binding Settings.Model.Roles.HasRows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ModelRoleRowViewModel">
+                      <Border Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="14,12" Margin="0,0,0,8">
+                        <StackPanel Spacing="6">
+                          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <StackPanel Grid.Column="0">
+                              <TextBlock Text="{Binding RoleName}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                              <TextBlock Text="{Binding Purpose}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Classes="statusChip" Classes.ok="{Binding StateOk}" Classes.warn="{Binding StateWarn}"
+                                    Classes.off="{Binding StateOff}" IsVisible="{Binding HasState}" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding StateText}" />
+                            </Border>
+                            <Button Grid.Column="2" Classes="mini" MinHeight="36" Content="{Binding TestText}" Command="{Binding TestCommand}"
+                                    IsEnabled="{Binding CanTest}" VerticalAlignment="Center" />
+                          </Grid>
+                          <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice, Mode=TwoWay}" IsEnabled="{Binding CanChoose}"
+                                    HorizontalAlignment="Left" MinWidth="320" MaxWidth="420" MinHeight="36" />
+                          <TextBlock Text="{Binding Detail}" FontSize="12.5" TextWrapping="Wrap" Classes="mailStatus" Classes.warn="{Binding DetailIsWarn}" />
+                          <TextBlock Text="{Binding Chain}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" IsVisible="{Binding HasChain}" />
+                          <StackPanel Spacing="4" IsVisible="{Binding HasInstall}">
+                            <WrapPanel>
+                              <Button Classes="mini filled" MinHeight="36" Content="{Binding InstallText}" Command="{Binding InstallCommand}"
+                                      IsEnabled="{Binding CanInstall}" Margin="0,0,10,4" />
+                              <Button Classes="link" FontSize="13" Content="{Binding OtherSizesText}" Command="{Binding OtherSizesCommand}"
+                                      IsVisible="{Binding HasOtherSizes}" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding InstallFrom}" FontSize="12" Foreground="{DynamicResource Text2}" />
+                          </StackPanel>
+                          <WrapPanel IsVisible="{Binding IsInstalling}">
+                            <TextBlock Text="{Binding ProgressText}" FontSize="13" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Classes="mini" MinHeight="36" Content="{Binding CancelInstallText}" Command="{Binding CancelInstallCommand}" />
+                          </WrapPanel>
+                          <!-- the cloud line: optional, asked first while ticked (M2) -->
+                          <StackPanel Spacing="6" IsVisible="{Binding HasCloud}">
+                            <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,4" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                              <TextBlock Text="{Binding CloudLabel}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                              <Border Grid.Column="1" Classes="statusChip" Classes.ok="{Binding CloudStateOk}" Classes.warn="{Binding CloudStateWarn}"
+                                      Classes.off="{Binding CloudStateOff}" IsVisible="{Binding CloudHasState}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CloudStateText}" />
+                              </Border>
+                              <Button Grid.Column="2" Classes="mini" MinHeight="36" Content="{Binding CloudTestText}" Command="{Binding CloudTestCommand}"
+                                      IsEnabled="{Binding CanCloudTest}" />
+                            </Grid>
+                            <CheckBox Content="{Binding CloudToggleText}" IsChecked="{Binding CloudEnabled, Mode=TwoWay}" IsEnabled="{Binding CloudConfigured}" FontSize="13" />
+                            <TextBlock Text="{Binding CloudDetail}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Text="{Binding CloudHint}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                              <Button Grid.Column="1" Classes="link" FontSize="13" Content="{Binding CloudConfigureText}" Command="{Binding ConfigureCloudCommand}" />
+                            </Grid>
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <TextBlock Name="ModelCloudHeader" Text="{Binding Settings.Model.PrimaryHeader}" FontSize="16" FontWeight="SemiBold"
                          Foreground="{DynamicResource Text1}" />
               <ItemsControl ItemsSource="{Binding Settings.Model.Fields}"
                             ItemTemplate="{StaticResource ModelFieldRow}" />

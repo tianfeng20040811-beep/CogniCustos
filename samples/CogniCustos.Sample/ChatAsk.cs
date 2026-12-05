@@ -30,10 +30,13 @@ public static class ChatAsk
         Console.WriteLine($"asked    : {text}");
 
         var clock = Stopwatch.StartNew();
-        var reply = source.AskReplyAsync(text).GetAwaiter().GetResult();
+        var reply = source.AskReplyAsync(text, new CogniCustos.Ui.ViewModels.AskProgress()).GetAwaiter().GetResult();
         Console.WriteLine($"time     : {clock.Elapsed.TotalSeconds:0.0}s");
         Console.WriteLine($"answer   : {reply?.Answer}");
         foreach (var note in reply?.Notes ?? []) Console.WriteLine($"note     : {note}");
+        // who really answered (design 04, T5): the engine and the name, or the program, or nobody
+        if (reply?.Stamp is { } stamp)
+            Console.WriteLine($"stamp    : {stamp.Engine switch { "builtin" => "内置 · " + stamp.Name, "ollama" => "Ollama · " + stamp.Name, "cloud" => "云端 · " + stamp.Name, "program" => "program", "none" => "no model", _ => stamp.Name }}{(stamp.FellBack ? " (fell back)" : "")}");
 
         if (reply?.Plan is { } plan)
         {

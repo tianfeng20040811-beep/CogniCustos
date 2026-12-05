@@ -45,24 +45,41 @@ public sealed class FallbackModelProvider : IModelProvider
     public async Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) =>
         (await CompleteWithSourceAsync(system, user, ct).ConfigureAwait(false)).Text;
 
-    /// <summary>Like <see cref="CompleteAsync"/>, but says which model answered and why the cloud did not.</summary>
+    /// <summary>The first model is a cloud one: the chain is a cloud call (the private notes stay out of its prompt).</summary>
+    public bool CloudFirst => Primary is ICloudModelProvider;
+
+    /// <summary>Like <see cref="CompleteAsync"/>, but says which model answered and why the first did not.</summary>
     public async Task<ModelReply> CompleteWithSourceAsync(string system, string user, CancellationToken ct = default)
     {
         string reason;
-        Exception? cloudFailure = null;
+        Exception? firstFailure = null;
+        var turn = ChatTurn.Current;
+        var cloud = Primary is ICloudModelProvider;
 
         if (_router.IsResting(Primary, out var until))
         {
             var seconds = Math.Max(1, (int)Math.Ceiling((until - _router.Clock()).TotalSeconds));
-            reason = PromptLanguage.L(
-                $"云端模型 {Primary.Id} 刚才连不上，{seconds} 秒内先不再尝试",
-                $"the cloud model {Primary.Id} failed a moment ago and is not retried for {seconds} s");
+            reason = cloud
+                ? PromptLanguage.L($"云端模型 {Primary.Id} 刚才连不上，{seconds} 秒内先不再尝试",
+                    $"the cloud model {Primary.Id} failed a moment ago and is not retried for {seconds} s")
+                : PromptLanguage.L($"本机模型 {Primary.Id} 刚才没有回答，{seconds} 秒内先不再尝试",
+                    $"the local model {Primary.Id} failed a moment ago and is not retried for {seconds} s");
+        }
+        else if (cloud && turn?.LocalRequested == true)
+        {
+            // the student chose the local model for this question (design 04, W5)
+            reason = PromptLanguage.L("你选了改用本机模型回答这个问题（问题已经发给过云端）",
+                "you chose to have the local model answer this question (it had already been sent to the cloud)");
         }
         else
         {
+            using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (cloud) turn?.BeginCloud(link, Primary.Id, Fallbacks.FirstOrDefault()?.Id);
+            var started = DateTimeOffset.Now;
             try
             {
-                var text = await Primary.CompleteAsync(system, user, ct).ConfigureAwait(false);
+                var text = await Primary.CompleteAsync(system, user, cloud ? link.Token : ct).ConfigureAwait(false);
+                _router.Evidence.Record(Primary.Id, new ModelEvidence(true, "answered", DateTimeOffset.Now, Elapsed(started), ""));
                 return new ModelReply(text, Primary, null);
             }
             catch (OutboundRefusedException)
@@ -74,21 +91,40 @@ public sealed class FallbackModelProvider : IModelProvider
             {
                 throw;
             }
+            catch (OperationCanceledException) when (cloud && turn?.LocalRequested == true)
+            {
+                // not a failure of the cloud: no rest (W5)
+                reason = PromptLanguage.L("你选了改用本机模型回答这个问题（问题已经发给过云端）",
+                    "you chose to have the local model answer this question (it had already been sent to the cloud)");
+            }
             catch (Exception ex)
             {
-                cloudFailure = ex;
+                firstFailure = ex;
                 _router.Rest(Primary);
-                reason = PromptLanguage.L($"云端模型 {Primary.Id} 这次没有连上（" + Short(ex.Message) + "）",
-                    $"the cloud model {Primary.Id} could not be reached this time (" + Short(ex.Message) + ")");
+                _router.Evidence.Record(Primary.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, Elapsed(started), Short(ex.Message)));
+                reason = cloud
+                    ? ex is TimeoutException
+                        ? PromptLanguage.L($"云端模型 {Primary.Id} 45 秒没有回答", $"the cloud model {Primary.Id} gave no answer in 45 s")
+                        : PromptLanguage.L($"云端模型 {Primary.Id} 这次没有连上（" + Short(ex.Message) + "）",
+                            $"the cloud model {Primary.Id} could not be reached this time (" + Short(ex.Message) + ")")
+                    : PromptLanguage.L($"本机模型 {Primary.Id} 这次没有回答（" + Short(ex.Message) + "）",
+                        $"the local model {Primary.Id} did not answer this time (" + Short(ex.Message) + ")");
+            }
+            finally
+            {
+                if (cloud) turn?.EndCloud();
             }
         }
 
         Exception? localFailure = null;
         foreach (var local in Fallbacks)
         {
+            if (_router.IsResting(local, out _)) continue;
+            var started = DateTimeOffset.Now;
             try
             {
                 var text = await local.CompleteAsync(system, user, ct).ConfigureAwait(false);
+                _router.Evidence.Record(local.Id, new ModelEvidence(true, "answered", DateTimeOffset.Now, Elapsed(started), ""));
                 return new ModelReply(text, local, reason);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -98,6 +134,9 @@ public sealed class FallbackModelProvider : IModelProvider
             catch (Exception ex)
             {
                 localFailure = ex;
+                // a local model that fails rests too, so the next question goes to the one after it (B2)
+                _router.Rest(local);
+                _router.Evidence.Record(local.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, Elapsed(started), Short(ex.Message)));
             }
         }
 
@@ -105,8 +144,10 @@ public sealed class FallbackModelProvider : IModelProvider
         throw new InvalidOperationException(PromptLanguage.L(
             reason + "，本地模型也没有回答" + (localFailure is null ? "" : "（" + Short(localFailure.Message) + "）") + "。",
             reason + ", and the local model did not answer either" + (localFailure is null ? "" : " (" + Short(localFailure.Message) + ")") + "."),
-            cloudFailure ?? localFailure);
+            firstFailure ?? localFailure);
     }
+
+    private static long Elapsed(DateTimeOffset started) => (long)(DateTimeOffset.Now - started).TotalMilliseconds;
 
     public async Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
     {
@@ -160,13 +201,52 @@ public sealed class FallbackModelProvider : IModelProvider
 public static class ModelCalls
 {
     public static async Task<ModelReply> CompleteAsync(IModelProvider provider, string system, string user,
-        CancellationToken ct = default) =>
-        provider is FallbackModelProvider chain
-            ? await chain.CompleteWithSourceAsync(system, user, ct).ConfigureAwait(false)
-            : new ModelReply(await provider.CompleteAsync(system, user, ct).ConfigureAwait(false), provider, null);
+        CancellationToken ct = default, ModelRouter? router = null)
+    {
+        if (provider is FallbackModelProvider chain) return await chain.CompleteWithSourceAsync(system, user, ct).ConfigureAwait(false);
+        var started = DateTimeOffset.Now;
+        try
+        {
+            var text = await provider.CompleteAsync(system, user, ct).ConfigureAwait(false);
+            if (provider is not StandbyModelProvider)
+                router?.Evidence.Record(provider.Id, new ModelEvidence(true, "answered", DateTimeOffset.Now, (long)(DateTimeOffset.Now - started).TotalMilliseconds, ""));
+            return new ModelReply(text, provider, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutboundRefusedException)
+        {
+            router?.Evidence.Record(provider.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, (long)(DateTimeOffset.Now - started).TotalMilliseconds, ex.Message));
+            throw;
+        }
+    }
 
     /// <summary>The line put in front of an answer the local model gave instead of the cloud one.</summary>
     public static string FallbackNote(ModelReply reply) => PromptLanguage.L(
         $"（{reply.FallbackReason}，这次由本地模型 {reply.ServedBy.Id} 回答。）",
         $"({reply.FallbackReason}; the local model {reply.ServedBy.Id} answered instead.)");
+}
+
+/// <summary>One thing a model did that tells whether it works: a test the student asked for, or a real answer.</summary>
+/// <param name="Kind">"tested" or "answered".</param>
+public sealed record ModelEvidence(bool Ok, string Kind, DateTimeOffset At, long ElapsedMs, string Detail);
+
+/// <summary>The newest evidence per model, in memory only: a restart starts without any (design 04, T1, M7).</summary>
+public sealed class ModelEvidenceLog
+{
+    private readonly Dictionary<string, ModelEvidence> _latest = new(StringComparer.Ordinal);
+    private readonly object _sync = new();
+
+    public void Record(string providerId, ModelEvidence evidence)
+    {
+        lock (_sync) _latest[providerId] = evidence;
+    }
+
+    public ModelEvidence? Latest(string providerId)
+    {
+        lock (_sync) return _latest.TryGetValue(providerId, out var e) ? e : null;
+    }
+
+    public void Forget(string providerId)
+    {
+        lock (_sync) _latest.Remove(providerId);
+    }
 }
