@@ -23,7 +23,7 @@ internal static class Program
     [
         "home", "settings", "help",
         "toast", "settings-zh", "settings-deep", "appearance", "calendar", "dialog-incoming", "dialog-note", "dialog-compose", "dialog-revise-zh", "sandbox", "sandbox-zh", "sandbox-edit-zh", "settings-privacy-zh", "help-zh", "cards-full", "settings-model", "settings-model-zh", "settings-ollama", "settings-email", "settings-web", "today-list", "today-list-long", "language-menu", "reader", "reader-ask", "advanced",
-        "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
+        "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "plan-stale-zh", "plan-covered-zh", "plan-late-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
         "inbox", "study", "chat", "home-zh", "assistant", "assistant-zh", "calendar-zh", "calendar-assistant", "inbox-zh", "study-zh", "study-assistant", "study-empty", "review-zh", "review-cover-zh", "review-open", "reader-review-zh", "privacy-zh", "reminder-zh", "ask-multiline-zh", "chat-note-zh", "chat-markdown-zh", "tasks", "tasks-zh", "tasks-edit-zh", "tasks-delete-zh", "tasks-assistant-zh",
         // the school portal (plan section 十.3): the settings card in each state, the cards in To confirm, the record
         "portal-noseed-zh", "portal-signedout-zh", "portal-signedin-zh", "portal-reading-zh", "portal-done-zh", "portal-nochange-zh",

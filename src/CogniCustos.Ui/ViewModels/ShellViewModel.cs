@@ -200,10 +200,12 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             Cards[1].Refresh();
             Cards[0].Refresh();
             RefreshOverview();
+            // the draft keeps its id when it is planned again: the assistant's small weeks follow it
+            RefreshPlanPictures();
         };
         StudyPlan.Written += (day, count) =>
         {
-            var done = string.Format(Localizer.Get("Plan.Done"), count);
+            var done = StudyPlanText.Counted("Plan.Done", count, count);
             Calendar.ShowDay(day, done);
             SetToast(done);
         };
@@ -213,6 +215,16 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             if (!Sandbox.IsEditingGuidance) Sandbox.EditGuidanceCommand.Execute(null);
         };
         StudyPlan.TasksRequested += () => Navigate(NavPage.Tasks);
+        StudyPlan.CalendarRequested += next =>
+        {
+            Navigate(NavPage.Calendar);
+            Calendar.ShowDay((next ?? DateTime.Today).Date, string.Empty);
+        };
+        GoCalendarFromPlanCommand = new RelayCommand(parameter =>
+        {
+            Navigate(NavPage.Calendar);
+            Calendar.ShowDay(parameter is ChatMessage { PlanNext: { } next } ? next.Date : DateTime.Today, string.Empty);
+        });
         PlanStudyCommand = new RelayCommand(StartStudyPlan);
         OpenStudyPlanCommand = new RelayCommand(OpenStudyPlan);
 
@@ -1208,7 +1220,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 // a study plan: the program says what it did (no model wrote this); a draft that was
                 // already waiting is that one, not a new one
                 var reopened = plan.Reference is not null && plan.Reference == waiting;
-                void ShowPlan() => ShowPlanAnswer(pending, plan, reopened);
+                void ShowPlan() => ShowPlanAnswer(pending, plan, reopened, reply);
                 if (Dispatcher.UIThread.CheckAccess()) ShowPlan();
                 else Dispatcher.UIThread.Post(ShowPlan);
                 return;
@@ -1216,8 +1228,16 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
             var line = reply is null || string.IsNullOrWhiteSpace(reply.Answer) ? Localizer.Get("Assistant.NoAnswer") : reply.Answer.Trim();
             var note = NoteOf(reply);
-            if (Dispatcher.UIThread.CheckAccess()) ShowAnswer(pending, line, note);
-            else Dispatcher.UIThread.Post(() => ShowAnswer(pending, line, note)); // a service may answer from a worker thread
+            // a view or cancel with no draft waiting: the answer offers to plan one
+            var offer = reply?.OfferPlan == true;
+            void Show()
+            {
+                if (offer) pending.PlanLink = ChatPlanLink.Offer;
+                ShowAnswer(pending, line, note);
+            }
+
+            if (Dispatcher.UIThread.CheckAccess()) Show();
+            else Dispatcher.UIThread.Post(Show); // a service may answer from a worker thread
         }
         catch (Exception ex)
         {
@@ -1236,12 +1256,22 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     /// The answer to a plan request: what was drafted (or reopened), the small week, and the way to
     /// the page. A plan that staged nothing still leads to the page, where it says what did not fit.
     /// </summary>
-    private void ShowPlanAnswer(ChatMessage pending, StudyPlanSnapshot plan, bool reopened)
+    private void ShowPlanAnswer(ChatMessage pending, StudyPlanSnapshot plan, bool reopened, AssistantReply? reply = null)
     {
         pending.PlanReference = plan.Reference;
-        pending.PlanLink = plan.IsStaged ? ChatPlanLink.Open : plan.HasTasks ? ChatPlanLink.Start : ChatPlanLink.None;
-        ShowAnswer(pending, StudyPlanText.Reply(plan, reopened), StudyPlanText.ReplyNote(plan),
-            plan.ChosenBlocks.Count > 0 ? PlanThumb.From(plan, onGrey: true) : null);
+        // one button (5.2): view the draft (or the week where not one block fitted), go to the calendar when every
+        // task already has its time, offer to plan when a view or cancel found no draft
+        pending.PlanNext = plan.Covered?.Next;
+        pending.PlanLink = plan.IsStaged ? ChatPlanLink.Open
+            : plan.Covered is not null ? ChatPlanLink.Calendar
+            : reply?.OfferPlan == true ? ChatPlanLink.Offer
+            : plan.HasTasks ? ChatPlanLink.Start
+            : ChatPlanLink.None;
+        // the program's own sentence when the source gives one (the same words as the AI notes' record); the demo's words otherwise
+        var own = reply is not { Answer.Length: > 0 };
+        var answer = own ? StudyPlanText.Reply(plan, reopened) : reply!.Answer.Trim();
+        var note = own ? StudyPlanText.ReplyNote(plan) : NoteOf(reply);
+        ShowAnswer(pending, answer, note, plan.LiveBlocks.Count > 0 ? PlanThumb.From(plan, onGrey: true) : null);
         // the page is open: it shows the draft the assistant just made or reopened
         if (ShowStudyPlan && plan.IsStaged) StudyPlan.Open();
     }
@@ -1457,7 +1487,23 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
         // the reminder line is a seed list, so it is replaced wholesale
         Today.ResetSeeds(_source.Today());
+
+        // a draft withdrawn because every block in it was over says so once (R11)
+        string? notice = null;
+        try
+        {
+            notice = _source.TakeStudyPlanNotice();
+        }
+        catch (Exception)
+        {
+            // a source that cannot answer has nothing to say
+        }
+
+        if (!string.IsNullOrWhiteSpace(notice)) SetToast(notice);
     }
+
+    /// <summary>「去日历」 under an answer that found every task already planned: the month, on the next study entry.</summary>
+    public RelayCommand GoCalendarFromPlanCommand { get; }
 
     /// <summary>
     /// The connection test: one real request to what is typed in the form, off the UI thread.

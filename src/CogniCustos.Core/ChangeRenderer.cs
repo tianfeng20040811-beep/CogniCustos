@@ -90,6 +90,9 @@ public static class ChangeRenderer
         var line = PromptLanguage.L(
             $"日程 {day} {clock}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
             $"Calendar entry {day} {clock} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
+        // a study plan block the student left out (or moved away) is shown, but says it will not be written (5.5)
+        bool Flag(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+        if (Flag("leftOut") || Flag("movedAway")) line = PromptLanguage.L("（已取消，不会写入）", "(left out, not written) ") + line;
         return new ChangeNarrative(change.Target, PromptLanguage.L("日程", "Calendar entry"), line, null);
     }
 

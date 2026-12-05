@@ -7,91 +7,93 @@ using CogniCustos.Ui.ViewModels;
 namespace CogniCustos.Sample;
 
 /// <summary>
-/// The study plan (proposal UC09) on the real runtime. The draft is the one pending proposal tagged
-/// <see cref="StudyPlanner.Tag"/>; the page is drawn from it with the tasks, the calendar and the
-/// guidance as they are now. A block's key is its day, time and task, so it stays the same however
-/// often the proposal is read. What the student chooses (blocks left out, subject colours, how
-/// calendar entries look) is kept in the settings on this computer, not in the database.
+/// The study plan (proposal UC09; design 02) on the real runtime. The draft is the one pending proposal tagged
+/// <see cref="StudyPlanner.Tag"/>, and its state (blocks left out or moved away) is on that proposal. Core counts
+/// everything once (<see cref="StudyPlanner.Review"/>); this bridge only turns it into the interface's records. A
+/// block's key is its day, time and task, so it stays the same however often the proposal is read. Subject colours
+/// and how calendar entries look are kept in the settings on this computer.
 /// </summary>
 public sealed partial class RuntimeShellDataSource
 {
-    private const int PlanDays = 7;
+    private const int PlanDays = StudyPlanner.PlanDays;
     private readonly object _planSettingsLock = new();
 
     // ---------- the draft ----------
 
-    public StudyPlanSnapshot? StudyPlanDraft() =>
-        _rt.PendingStudyPlan() is { } proposal ? PlanOf(proposal.Id, StudyPlanner.BlocksOf(proposal), DateTime.Now) : null;
+    public StudyPlanSnapshot? StudyPlanDraft()
+    {
+        var review = _rt.ReviewStudyPlanAsync(DateTime.Now).GetAwaiter().GetResult();
+        return review is null ? null : SnapshotOf(review);
+    }
 
     public (StudyPlanSnapshot? Plan, string? Failure) PlanStudy()
     {
         try
         {
             var answer = _rt.PlanStudyAsync(DateTime.Now).GetAwaiter().GetResult();
-            return PlanOf(answer) is { } plan ? (plan, null) : (null, Localizer.Get("Plan.Gone"));
+            var plan = SnapshotOf(answer);
+            if (plan is null) return (null, Localizer.Get("Plan.Gone"));
+            // the entry button says a top-up or a kept draft in the page's notice line; a withdrawn draft first
+            var notice = answer.Outcome is PlanOutcome.ToppedUp or PlanOutcome.Kept ? answer.Sentence
+                : answer.ExpiredNote;
+            return (notice is null ? plan : plan with { Notice = notice }, null);
         }
         catch (Exception ex)
         {
-            return (null, ex.Message);
+            Note("plan", ex.GetType().Name);
+            return (null, Localizer.Get("Plan.Error.Unsupported"));
         }
     }
 
+    /// <summary>「重新排」 (keep null) or 「给取消的换个时间」: which blocks were left out is read from the proposal itself.</summary>
     public (StudyPlanSnapshot? Plan, string? Failure) ReplanStudy(IReadOnlyCollection<string>? keep)
     {
         if (_rt.PendingStudyPlan() is not { } proposal) return (null, Localizer.Get("Plan.Gone"));
-        var kept = keep is null ? null : Changes(StudyPlanner.BlocksOf(proposal), keep);
         try
         {
-            var answer = _rt.ReplanStudyAsync(proposal.Id, DateTime.Now, kept).GetAwaiter().GetResult();
-            ForgetLeftOut(); // a new draft: every block in it starts chosen
-            return PlanOf(answer) is { } plan ? (plan, null) : (null, Localizer.Get("Plan.Gone"));
+            var answer = _rt.ReplanStudyAsync(proposal.Id, DateTime.Now, moveRemoved: keep is not null).GetAwaiter().GetResult();
+            var plan = SnapshotOf(answer);
+            if (plan is null) return (null, Localizer.Get("Plan.Gone"));
+            return (answer.Outcome == PlanOutcome.Kept ? plan with { Notice = answer.Sentence } : plan, null);
         }
         catch (Exception ex)
         {
-            return (null, ex.Message);
+            Note("plan", ex.GetType().Name);
+            return (null, Localizer.Get("Plan.Error.Unsupported"));
         }
     }
 
+    /// <summary>A click on a block: left out or taken back on the proposal itself (R8); the change number is looked up by the key each time.</summary>
     public string? SetStudyPlanChoice(string reference, string blockKey, bool chosen)
     {
-        if (_rt.PendingStudyPlan() is not { } proposal || proposal.Id != reference
-            || StudyPlanner.BlocksOf(proposal).All(b => b is null || KeyOf(b) != blockKey))
-            return Localizer.Get("Plan.Gone");
-
-        return SaveSettings(s =>
-        {
-            var left = s.StudyPlanLeftOut is { } kept && kept.ProposalId == reference ? kept.Blocks.ToList() : [];
-            left.Remove(blockKey);
-            if (!chosen) left.Add(blockKey);
-            return s with { StudyPlanLeftOut = left.Count == 0 ? null : new PlanLeftOut(reference, left) };
-        });
+        if (_rt.PendingStudyPlan() is not { } proposal || proposal.Id != reference) return Localizer.Get("Plan.Gone");
+        var change = Changes(proposal, [blockKey]).FirstOrDefault(-1);
+        if (change < 0) return Localizer.Get("Plan.Gone");
+        var result = _rt.SetStudyPlanBlock(proposal.Id, change, leftOut: !chosen);
+        return result.Ok ? null : result.Content;
     }
 
-    public string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen)
+    public string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen) => ConfirmStudyPlanBlocks(chosen).Failure;
+
+    /// <summary>Writes the live blocks among <paramref name="chosen"/> and says which were written (R7).</summary>
+    public (IReadOnlyList<string> Written, string? Failure) ConfirmStudyPlanBlocks(IReadOnlyCollection<string> chosen)
     {
-        if (_rt.PendingStudyPlan() is not { } proposal) return Localizer.Get("Plan.Gone");
-        var now = DateTime.Now;
-        var blocks = StudyPlanner.BlocksOf(proposal);
-        var plan = PlanOf(proposal.Id, blocks, now);
-
-        // only what is asked for, still chosen with the draft and not over yet; nothing on top of a calendar entry
-        var writing = plan.Blocks.Where(b => chosen.Contains(b.Key) && b.Chosen && b.Date.Date + b.End > now).ToList();
-        if (writing.Count == 0 || writing.Any(b => b.ConflictWith is not null)) return Localizer.Get("Plan.CannotConfirm");
-
-        var result = _rt.ConfirmStudyPlan(proposal.Id, Changes(blocks, writing.Select(b => b.Key).ToList()));
-        if (!result.Ok) return result.Content;
-        ForgetLeftOut();
-        return null;
+        if (_rt.PendingStudyPlan() is not { } proposal) return ([], Localizer.Get("Plan.Gone"));
+        var keys = KeysOf(proposal);
+        var only = Changes(proposal, chosen);
+        var (result, written) = _rt.ConfirmStudyPlanAsync(proposal.Id, DateTime.Now, only).GetAwaiter().GetResult();
+        if (!result.Ok) return ([], result.Content);
+        return (written.Where(keys.ContainsKey).Select(i => keys[i]).ToList(), null);
     }
 
     public string? DiscardStudyPlan()
     {
         if (_rt.PendingStudyPlan() is not { } proposal) return Localizer.Get("Plan.Gone");
         var result = _rt.DiscardStudyPlan(proposal.Id);
-        if (!result.Ok) return result.Content;
-        ForgetLeftOut();
-        return null;
+        return result.Ok ? null : result.Content;
     }
+
+    public string? TakeStudyPlanNotice() => _rt.TakeStudyPlanNotice();
 
     // ---------- what the student chose, kept on this computer ----------
 
@@ -138,66 +140,66 @@ public sealed partial class RuntimeShellDataSource
 
     private bool IsStudyPlan(CardItem item) => item.Ref is { } id && id == _rt.PendingStudyPlan()?.Id;
 
-    /// <summary>The draft behind a runtime answer: the staged one, or the empty week when nothing could be staged.</summary>
-    private StudyPlanSnapshot? PlanOf(StudyPlanAnswer answer)
+    // ---------- the picture of a draft: a translation of what Core counted, nothing worked out here ----------
+
+    /// <summary>The picture behind a runtime answer: the waiting draft as reviewed, or the week that was not staged.</summary>
+    private StudyPlanSnapshot? SnapshotOf(StudyPlanAnswer answer)
     {
-        if (answer.ProposalId is { } id)
-            return _rt.Gate.Get(id) is { Status: ProposalStatus.Pending } proposal
-                ? PlanOf(proposal.Id, StudyPlanner.BlocksOf(proposal), DateTime.Now)
-                : null;
-        return answer.Draft is null ? null : PlanOf(null, [], DateTime.Now);
+        if (answer.ProposalId is { } id && _rt.Gate.Get(id) is { Status: ProposalStatus.Pending })
+            return answer.Review is { } review && review.ProposalId == id ? SnapshotOf(review) : StudyPlanDraft();
+        return answer.Draft is { } draft ? SnapshotOf(draft, answer.Outcome) : null;
     }
 
-    // ---------- the picture of a draft ----------
+    /// <summary>A waiting draft (Core's review): its blocks (moved-away ones are not shown, left-out ones are not chosen), the tasks, the calendar.</summary>
+    private StudyPlanSnapshot SnapshotOf(PlanReview review)
+    {
+        var tasks = review.Work.Select(TaskOf).ToList();
+        var known = tasks.Select(t => t.Key).ToHashSet(StringComparer.Ordinal);
+        var blocks = review.Blocks
+            .Where(b => known.Contains(TaskKey(b.Block.TaskId)))
+            .Select(b => new PlanBlock(KeyOf(b.Block), TaskKey(b.Block.TaskId), ToDate(b.Block.Date), b.Block.Start, b.Block.End,
+                b.Issue == BlockIssue.Calendar ? b.IssueText ?? string.Empty : null, !b.LeftOut))
+            .ToList();
+        return Picture(review.Now, review.Preferences, tasks, blocks, review.Busy, review.Unplaced, review.ProposalId) with
+        {
+            DraftedOn = ToDate(review.Drafted),
+            Passed = review.Passed,
+            PastExams = review.PastExams.Select(t => t.Title).ToList(),
+            TooLate = review.TooLate,
+        };
+    }
 
-    /// <summary>
-    /// The plan page's picture of a draft: its blocks (those whose task is still open with a deadline,
-    /// from today on), the calendar as it is now, the guidance as it reads now, and what still has no time.
-    /// </summary>
-    private StudyPlanSnapshot PlanOf(string? reference, IReadOnlyList<PlannedBlock?> proposed, DateTime now)
+    /// <summary>A week that was not staged (no task, already planned, not one block fitted).</summary>
+    private StudyPlanSnapshot SnapshotOf(StudyPlanDraft draft, PlanOutcome outcome)
+    {
+        var now = DateTime.Now;
+        var picture = Picture(now, draft.Preferences, draft.Work.Select(TaskOf).ToList(), [], draft.Busy, draft.Unplaced, null) with
+        {
+            PastExams = draft.PastExams.Select(t => t.Title).ToList(),
+            TooLate = draft.TooLate,
+        };
+        if (outcome != PlanOutcome.Covered) return picture;
+        var coming = draft.Work.SelectMany(w => w.Coming).Select(StartOf).Where(s => s is not null).Select(s => s!.Value).ToList();
+        return picture with
+        {
+            Covered = new PlanCovered(draft.Work.Select(w => w.Task.Title).ToList(), coming.Count, coming.Count == 0 ? null : coming.Min()),
+        };
+    }
+
+    private static StudyPlanSnapshot Picture(DateTime now, PlanPreferences preferences, IReadOnlyList<PlanTask> tasks,
+        IReadOnlyList<PlanBlock> blocks, IReadOnlyList<ScheduleBlock> calendar, IReadOnlyList<UnplacedWork> unplaced, string? reference)
     {
         var today = now.Date;
         var first = DateOnly.FromDateTime(today);
-        var last = first.AddDays(PlanDays - 1);
-        var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
-        // from a few weeks back, as the planner reads it: earlier study blocks count for their task
-        var calendar = _rt.Schedule.ListRangeAsync(IsoDay(first.AddDays(-StudyPlanner.HistoryDays)), IsoDay(last))
-            .GetAwaiter().GetResult();
-        var preferences = StudyPlanner.ReadPreferences(_rt.StudyGuidance());
-        var leftOut = reference is null ? [] : LeftOut(reference);
-
-        var open = tasks.Where(t => !t.Done && StudyPlanner.DueDay(t) is not null).ToDictionary(t => t.Id);
-        var blocks = proposed.OfType<PlannedBlock>()
-            .Where(b => open.ContainsKey(b.TaskId) && b.Date >= first && b.Date <= last)
-            .ToList();
-
         var busy = new List<PlanBusy>();
         foreach (var entry in calendar)
         {
             if (!DateOnly.TryParseExact(entry.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                || day < first || day > last) continue;
+                || day < first || day > first.AddDays(PlanDays - 1)) continue;
+            // an entry with no clock time (the portal's all-day deadline) takes no time and is not drawn
             if (ParseClock(entry.Start) is not { } start || ParseClock(entry.End) is not { } end || end <= start) continue;
             busy.Add(new PlanBusy(ToDate(day), start, end, entry.Title));
         }
-
-        var planBlocks = blocks
-            .Select(b => new PlanBlock(KeyOf(b), TaskKey(b.TaskId), ToDate(b.Date), b.Start, b.End,
-                busy.FirstOrDefault(x => x.Date == ToDate(b.Date) && x.Start < b.End && b.Start < x.End)?.Title,
-                !leftOut.Contains(KeyOf(b))))
-            .OrderBy(b => b.Date).ThenBy(b => b.Start)
-            .ToList();
-
-        // the tasks it is for: the ones a plan covers now, and any a block still belongs to; by deadline
-        var planTasks = StudyPlanner.Planned(tasks, first)
-            .Concat(blocks.Select(b => open[b.TaskId]))
-            .DistinctBy(t => t.Id)
-            .OrderBy(t => StudyPlanner.DueDay(t)).ThenBy(t => t.Id)
-            .Select(t => new PlanTask(TaskKey(t.Id), t.Title, ToDate(StudyPlanner.DueDay(t)!.Value)))
-            .ToList();
-
-        var unplaced = StudyPlanner.Shortfall(now, tasks, calendar, blocks, PlanDays)
-            .Select(u => new PlanShortfall(TaskKey(u.TaskId), u.Title, ToDate(u.Due), u.MinutesLeft))
-            .ToList();
 
         var excluded = new List<PlanExcluded>();
         for (var i = 0; i < PlanDays; i++)
@@ -207,26 +209,44 @@ public sealed partial class RuntimeShellDataSource
                 .Select(x => new PlanExcluded(date, x.From, x.To, x.Reason)));
         }
 
-        return new StudyPlanSnapshot(today, PlanDays, now, preferences.Earliest, preferences.Latest, planTasks, planBlocks,
-            busy, excluded, unplaced, preferences.AppliedLines, preferences.Unread, reference, SubjectColors());
+        var shortfalls = unplaced.Select(u => new PlanShortfall(TaskKey(u.TaskId), u.Title, ToDate(u.Due), u.MinutesLeft)).ToList();
+        return new StudyPlanSnapshot(today, PlanDays, now, preferences.Earliest, preferences.Latest, tasks,
+            blocks.OrderBy(b => b.Date).ThenBy(b => b.Start).ToList(), busy, excluded, shortfalls,
+            preferences.AppliedLines, preferences.Unread, reference, null);
     }
+
+    private static PlanTask TaskOf(PlanWork work) =>
+        new(TaskKey(work.Task.Id), work.Task.Title, ToDate(work.Day),
+            work.Kind switch { PlanKind.Exam => "exam", PlanKind.Work => "work", _ => "other" },
+            work.Blocks, work.BlockMinutes, work.DaysLate);
+
+    private static DateTime? StartOf(ScheduleBlock entry) =>
+        DateOnly.TryParseExact(entry.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+        && ParseClock(entry.Start) is { } start
+            ? ToDate(day) + start
+            : null;
 
     /// <summary>A block's key: its day, time and task (the same however often the proposal is read).</summary>
     private static string KeyOf(PlannedBlock block) =>
         string.Create(CultureInfo.InvariantCulture, $"{block.Date:yyyyMMdd}-{block.Start:hhmm}-{block.End:hhmm}-{block.TaskId}");
 
+    /// <summary>The change number of each shown block (moved-away ones are not shown), by key.</summary>
+    private static Dictionary<int, string> KeysOf(Proposal proposal)
+    {
+        var map = new Dictionary<int, string>();
+        var blocks = StudyPlanner.BlocksOf(proposal);
+        for (var i = 0; i < blocks.Count; i++)
+            if (blocks[i] is { MovedAway: false } b) map[i] = KeyOf(b.Block);
+        return map;
+    }
+
     /// <summary>The change numbers of the blocks with these keys.</summary>
-    private static List<int> Changes(IReadOnlyList<PlannedBlock?> blocks, IReadOnlyCollection<string> keys) =>
-        blocks.Select((block, index) => (block, index))
-            .Where(x => x.block is not null && keys.Contains(KeyOf(x.block)))
-            .Select(x => x.index)
-            .ToList();
+    private static List<int> Changes(Proposal proposal, IReadOnlyCollection<string> keys) =>
+        KeysOf(proposal).Where(x => keys.Contains(x.Value)).Select(x => x.Key).ToList();
 
     private static string TaskKey(int id) => id.ToString(CultureInfo.InvariantCulture);
 
     private static DateTime ToDate(DateOnly day) => day.ToDateTime(TimeOnly.MinValue);
-
-    private static string IsoDay(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static TimeSpan? ParseClock(string text) =>
         TimeSpan.TryParseExact(text.Trim(), [@"h\:mm", @"hh\:mm"], CultureInfo.InvariantCulture, out var time) ? time : null;
@@ -249,11 +269,4 @@ public sealed partial class RuntimeShellDataSource
             return ex.Message;
         }
     }
-
-    private HashSet<string> LeftOut(string reference) =>
-        Settings().StudyPlanLeftOut is { } left && left.ProposalId == reference
-            ? left.Blocks.ToHashSet(StringComparer.Ordinal)
-            : [];
-
-    private void ForgetLeftOut() => SaveSettings(s => s.StudyPlanLeftOut is null ? s : s with { StudyPlanLeftOut = null });
 }

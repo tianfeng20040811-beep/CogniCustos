@@ -4266,7 +4266,10 @@ internal static partial class Program
             vm.SubmitInputCommand.Execute(null);
             Pump();
             var answer = vm.Chat[^1];
-            Check(!answer.IsPending && answer.Text.StartsWith("排了一份草稿", StringComparison.Ordinal), $"unexpected answer: {answer.Text}");
+            // the program's sentence (5.5): the window, how many tasks and which, how many blocks and hours
+            Check(!answer.IsPending && answer.Text.StartsWith("排了 ", StringComparison.Ordinal) && answer.Text.Contains("项任务：", StringComparison.Ordinal)
+                  && answer.Text.Contains($"{StudyPlanText.ShortDate(DateTime.Today)}–{StudyPlanText.ShortDate(DateTime.Today.AddDays(6))}", StringComparison.Ordinal),
+                $"unexpected answer: {answer.Text}");
             Check(answer.HasNote && answer.Note!.Contains("还没有写入"), "the answer does not say that nothing is written yet");
             Check(answer.HasPlan && answer.Plan!.OnGrey, "the answer has no small week (on the grey bubble)");
             Check(CountEntries(vm) == before && vm.StudyPlanWaiting, "the request wrote into the calendar or staged nothing");
@@ -4605,11 +4608,11 @@ internal static partial class Program
             vm.InputText = "帮我安排这周的复习";
             vm.SubmitInputCommand.Execute(null);
             Pump();
-            Check(vm.Chat[^1].Text.StartsWith("排了一份草稿", StringComparison.Ordinal), $"unexpected first answer: {vm.Chat[^1].Text}");
+            Check(vm.Chat[^1].Text.StartsWith("排了 ", StringComparison.Ordinal), $"unexpected first answer: {vm.Chat[^1].Text}");
             vm.InputText = "帮我安排这周的复习";
             vm.SubmitInputCommand.Execute(null);
             Pump();
-            Check(vm.Chat[^1].Text.StartsWith("已经有一份草稿", StringComparison.Ordinal), $"asking again did not say the draft was waiting: {vm.Chat[^1].Text}");
+            Check(vm.Chat[^1].Text.StartsWith("今天已经排过一份学习计划草稿", StringComparison.Ordinal), $"asking again did not say the draft was waiting: {vm.Chat[^1].Text}");
             Check(!vm.Chat[^1].Text.Contains("。 "), "the Chinese answer puts a space between sentences");
         });
 
@@ -4738,6 +4741,232 @@ internal static partial class Program
             Check(!left.Contains("p1") && !left.Contains("p2"), $"cards still pending: {string.Join(",", left)}");
         });
 
+        Test("plan_numbers_count_only_blocks_still_chosen_and_not_over", (_, _) =>
+        {
+            Localizer.SetLanguage(Localizer.Chinese);
+            try
+            {
+                var plan = PlanSnapshot(
+                [
+                    new("over", "t1", DateTime.Today, TimeSpan.FromHours(9), TimeSpan.FromHours(10)),
+                    new("left", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5), Chosen: false),
+                    new("a", "t1", DateTime.Today.AddDays(2), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                    new("b", "t2", DateTime.Today.AddDays(3), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                ]);
+                Check(plan.LiveBlocks.Select(b => b.Key).SequenceEqual(["a", "b"]), "live blocks are not the chosen ones still to come");
+                Check(StudyPlanText.InboxTitle(plan) == "2 个时间段 · 共 3 小时", $"the card counts more than the live blocks: {StudyPlanText.InboxTitle(plan)}");
+                var range = $"{StudyPlanText.ShortDate(DateTime.Today)}–{StudyPlanText.ShortDate(DateTime.Today.AddDays(6))}";
+                Check(StudyPlanText.InboxFacts(plan) == $"{range} · 2 项任务 · 都排在截止之前", $"the facts are not the window and the tasks: {StudyPlanText.InboxFacts(plan)}");
+                Check(PlanThumb.From(plan, onGrey: false).Days.Sum(d => d.Bars.Count) == 2, "the small week draws blocks that are left out or over");
+                Check(StudyPlanText.Reply(plan).StartsWith($"排了 {range}，2 项任务：", StringComparison.Ordinal), $"the answer counts otherwise: {StudyPlanText.Reply(plan)}");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
+            }
+        });
+
+        Test("plan_older_draft_says_when_it_was_made", (_, _) =>
+        {
+            var source = new RecordingSource
+            {
+                PlanDraft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))]) with
+                {
+                    DraftedOn = DateTime.Today.AddDays(-2), Passed = 3,
+                },
+            };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                Localizer.SetLanguage(Localizer.Chinese);
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var expected = $"这份草稿是 {StudyPlanText.ShortDate(DateTime.Today.AddDays(-2))} 排的，其中 3 段已经过去。";
+                Check(shell.StudyPlan.StaleText == expected && Find<TextBlock>(window, "PlanStale").IsEffectivelyVisible,
+                    $"an older draft does not say when it was made: {shell.StudyPlan.StaleText}");
+                Check(Find<TextBlock>(window, "PlanRange").Text!.Contains("1 项任务", StringComparison.Ordinal), "the range line does not count the tasks");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_past_exams_and_late_tasks_are_listed", (_, _) =>
+        {
+            var source = new RecordingSource
+            {
+                PlanDraft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))],
+                    late: true) with { PastExams = ["Quiz 1"], TooLate = 2 },
+            };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var plan = shell.StudyPlan;
+                Check(plan.HasPastExams && plan.PastExamsText.Contains("Quiz 1", StringComparison.Ordinal), "a past exam is not named");
+                Check(plan.HasTooLate && plan.TooLateText.StartsWith("2 unfinished tasks", StringComparison.Ordinal), $"work too late is not counted: {plan.TooLateText}");
+                Check(Find<Button>(window, "PlanTooLateGo").IsEffectivelyVisible, "the too-late strip has no way to the tasks page");
+                Check(StudyPlanText.InboxFacts(plan.Plan!).Contains("1 block is for a task past its deadline", StringComparison.Ordinal),
+                    $"the facts still say all before their deadlines: {StudyPlanText.InboxFacts(plan.Plan!)}");
+                var chip = plan.Legend.Single(c => c.TaskKey == "t2");
+                Check(chip.DueText == "2 d late" && chip.IsSoon, $"a late task's chip does not say how late in red: {chip.DueText}");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_already_covered_leads_to_the_calendar", (_, _) =>
+        {
+            var next = DateTime.Today.AddDays(2).AddHours(19);
+            var covered = PlanSnapshot([]) with { Reference = null, Covered = new PlanCovered(["Essay"], 2, next) };
+            var source = new RecordingSource { PlanDraft = covered };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.PlanStudyCommand.Execute(null);
+                Pump();
+                var plan = shell.StudyPlan;
+                Check(plan.IsCovered && !plan.ShowGrid && !plan.ShowRetry && Find<Border>(window, "PlanCovered").IsEffectivelyVisible,
+                    "an already-planned week does not show its card");
+                Check(plan.CoveredText.StartsWith("These already have enough study time in your calendar: Essay.", StringComparison.Ordinal)
+                      && plan.CoveredText.Contains("2 blocks are still to come", StringComparison.Ordinal), $"the card's words: {plan.CoveredText}");
+                Find<Button>(window, "PlanGoCalendar").Command!.Execute(null);
+                Pump();
+                Check(!shell.ShowStudyPlan && shell.Calendar.SelectedDate.Date == next.Date, "去日历 does not open the day of the next entry");
+
+                // the assistant: the same card offers 去日历 instead of 查看计划
+                source.NextReply = new AssistantReply("These already have enough study time in your calendar: Essay.", [], covered);
+                shell.InputText = "plan my revision";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Check(shell.Chat[^1] is { HasPlanCalendar: true, HasPlanOpen: false, HasPlanStart: false }, "the answer does not lead to the calendar");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_replan_that_places_nothing_keeps_the_draft_and_says_so", (_, _) =>
+        {
+            var draft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))]);
+            var source = new RecordingSource { PlanDraft = draft, ReplanResult = draft with { Notice = "No new blocks came out this time (there is no free time); the draft is unchanged." } };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                shell.StudyPlan.ReplanCommand.Execute(null);
+                Pump();
+                Check(shell.StudyPlan.IsStaged && shell.StudyPlan.Message.StartsWith("No new blocks", StringComparison.Ordinal)
+                      && shell.StudyPlan.MessageIsNotice, "a kept draft does not say so in the notice colour");
+                Check(shell.StudyPlan.Plan!.Blocks.Count == 1, "the draft changed");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_answer_uses_the_sources_sentence_and_offers_to_plan", (_, _) =>
+        {
+            var draft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))]);
+            var source = new RecordingSource { NextReply = new AssistantReply("Planned the week (the program's own words).", ["Nothing is written yet."], draft) };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.InputText = "plan my revision";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Check(shell.Chat[^1].Text == "Planned the week (the program's own words)." && shell.Chat[^1].Note == "Nothing is written yet."
+                      && shell.Chat[^1].HasPlanOpen, $"the bubble does not use the source's sentence and note: {shell.Chat[^1].Text}");
+
+                source.NextReply = new AssistantReply("No study plan draft is waiting for you.", [], null, OfferPlan: true);
+                shell.InputText = "cancel my study plan";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Check(shell.Chat[^1] is { HasPlanOffer: true, HasPlan: false }, "a view or cancel with no draft does not offer to plan");
+                var offer = window.GetVisualDescendants().OfType<Button>().LastOrDefault(b => b.Name == "AnswerPlanOffer" && b.IsEffectivelyVisible);
+                Check(offer is not null && offer.Content as string == Localizer.Get("Plan.Entry"), "the offer is not the 排学习计划 button");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_expired_draft_notice_is_shown_once", (_, _) =>
+        {
+            var source = new RecordingSource { PlanNotice = "The earlier study plan draft (made on 12/1) had only blocks that are already over, so it was withdrawn." };
+            var shell = new ShellViewModel(source);
+            Pump();
+            shell.ReloadBoards();
+            Check(shell.Toast.StartsWith("The earlier study plan draft", StringComparison.Ordinal), $"the withdrawn draft is not said: {shell.Toast}");
+            shell.ReloadBoards();
+            Check(source.PlanNotice is null, "the notice was not taken");
+        });
+
+        Test("plan_done_toast_counts_what_was_written", (_, _) =>
+        {
+            var draft = PlanSnapshot(
+            [
+                new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                new("b", "t1", DateTime.Today.AddDays(2), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                new("c", "t2", DateTime.Today.AddDays(3), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+            ]);
+            var source = new RecordingSource { PlanDraft = draft, PlanWrites = ["b"] };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                shell.StudyPlan.ConfirmCommand.Execute(null);
+                Pump();
+                Check(shell.Toast == StudyPlanText.Counted("Plan.Done", 1, 1), $"the toast counts what was asked, not what was written: {shell.Toast}");
+                Check(shell.Calendar.SelectedDate.Date == DateTime.Today.AddDays(2), "the calendar does not go to the first day written");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_legend_says_the_estimate_and_how_late", (_, _) =>
+        {
+            var source = new RecordingSource { PlanDraft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))], late: true) };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                Localizer.SetLanguage(Localizer.Chinese);
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var exam = shell.StudyPlan.Legend.Single(c => c.TaskKey == "t1");
+                var late = shell.StudyPlan.Legend.Single(c => c.TaskKey == "t2");
+                Check(exam.Tip.Contains("按考试类估计：共 4.5 小时（3 段 × 1.5 小时）", StringComparison.Ordinal), $"the estimate is not said: {exam.Tip}");
+                Check(late.DueText == "已过 2 天" && late.Tip.Contains("已过截止 2 天", StringComparison.Ordinal), $"how late is not said: {late.DueText} / {late.Tip}");
+                Check(StudyPlanText.Due(DateTime.Today.AddDays(8), DateTime.Today) == StudyPlanText.ShortDate(DateTime.Today.AddDays(8))
+                      && !StudyPlanText.Due(DateTime.Today.AddDays(8), DateTime.Today).Contains("下", StringComparison.Ordinal),
+                    "a deadline a week away is still said as \"next Mon\"");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
+                window.Close();
+                Pump();
+            }
+        });
+
         Test("plan_guards_a_snapshot_that_breaks_the_rules", (_, _) =>
         {
             var today = DateTime.Today;
@@ -4746,8 +4975,9 @@ internal static partial class Program
             {
                 new("old", "t", today.AddDays(-1), TimeSpan.FromHours(10), TimeSpan.FromHours(11)),
                 new("gone", "t", today, TimeSpan.FromHours(9), TimeSpan.FromHours(10)),
-                // marked as overlapping its own copy among the calendar entries
-                new("ok", "t", today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), ConflictWith: "Essay"),
+                // a calendar entry at exactly the same time: a real conflict now (R16), never taken for the block itself
+                new("clash", "t", today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), ConflictWith: "Essay"),
+                new("ok", "t", today.AddDays(2), TimeSpan.FromHours(14), TimeSpan.FromHours(15)),
             };
             var busy = new List<PlanBusy> { new(today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), "Essay") };
             var source = new RecordingSource
@@ -4772,13 +5002,12 @@ internal static partial class Program
                 Check(items.Single(b => b.Key == "old").IsOver && items.Single(b => b.Key == "gone").IsOver && !items.Single(b => b.Key == "ok").IsOver,
                     "blocks already over are not marked");
                 Check(!items.Single(b => b.Key == "old").ToggleCommand.CanExecute(null), "a block already over can be chosen");
-                Check(plan.Days.SelectMany(d => d.Busy).All(b => b.Title != "Essay"), "the draft's own block is drawn as a calendar entry");
-                Check(!items.Single(b => b.Key == "ok").IsConflict && !plan.HasConflicts, "the draft's own block counts as a conflict");
-                Check(plan.CanConfirm && plan.TotalText.StartsWith("1 ", StringComparison.Ordinal), $"only one block can be written: {plan.TotalText}");
+                Check(plan.Days.SelectMany(d => d.Busy).Any(b => b.Title == "Essay"), "the calendar entry at the block's own time is hidden");
+                Check(items.Single(b => b.Key == "clash").IsConflict && plan.HasConflicts, "the entry at the same time is not a conflict");
+                Check(!plan.CanConfirm && !plan.ConfirmCommand.CanExecute(null), "confirm can be pressed over a conflict");
                 plan.ConfirmCommand.Execute(null);
                 Pump();
-                Check(source.PlanConfirmed.Count == 1 && source.PlanConfirmed[0].SequenceEqual(["ok"]),
-                    $"confirm asked for {string.Join(",", source.PlanConfirmed.SelectMany(c => c))}");
+                Check(source.PlanConfirmed.Count == 0, $"confirm asked for {string.Join(",", source.PlanConfirmed.SelectMany(c => c))}");
             }
             finally
             {
@@ -4791,6 +5020,26 @@ internal static partial class Program
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>A made-up draft for the plan tests: an exam due in 4 days, and (with <paramref name="late"/>) coursework 2 days late.</summary>
+    private static StudyPlanSnapshot PlanSnapshot(IReadOnlyList<PlanBlock> blocks, bool late = false)
+    {
+        var today = DateTime.Today;
+        var tasks = new List<PlanTask> { new("t1", "SDLC Quiz", today.AddDays(4), "exam", 3, 90) };
+        tasks.Add(late ? new PlanTask("t2", "Lab Report", today.AddDays(-2), "work", 2, 90, 2) : new PlanTask("t2", "Essay", today.AddDays(5), "work", 2, 90));
+        var all = late ? blocks.Append(new PlanBlock("late", "t2", today.AddDays(2), TimeSpan.FromHours(14), TimeSpan.FromHours(15.5))).ToList() : blocks.ToList();
+        return new StudyPlanSnapshot(today, 7, today.AddHours(10.5), TimeSpan.FromHours(9), TimeSpan.FromHours(22),
+            tasks, all, [], [], [], [], [], "r1") { DraftedOn = today };
+    }
+
+    private static (ShellViewModel Shell, ShellWindow Window) PlanShell(RecordingSource source)
+    {
+        var shell = new ShellViewModel(source);
+        var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+        window.Show();
+        Pump();
+        return (shell, window);
     }
 
     // ---------- assertions ----------
@@ -4970,6 +5219,32 @@ internal sealed partial class RecordingSource : IShellDataSource
         PlanDraft = null;
         return null;
     }
+
+    /// <summary>Set: the source writes only these of the chosen keys (the done toast must count what was written).</summary>
+    public IReadOnlyCollection<string>? PlanWrites { get; set; }
+
+    public (IReadOnlyList<string> Written, string? Failure) ConfirmStudyPlanBlocks(IReadOnlyCollection<string> chosen)
+    {
+        PlanConfirmed.Add(chosen.ToList());
+        PlanDraft = null;
+        return (PlanWrites is { } only ? chosen.Where(only.Contains).ToList() : chosen.ToList(), null);
+    }
+
+    /// <summary>The one-time notice the shell takes once (a withdrawn draft).</summary>
+    public string? PlanNotice { get; set; }
+
+    public string? TakeStudyPlanNotice()
+    {
+        var notice = PlanNotice;
+        PlanNotice = null;
+        return notice;
+    }
+
+    /// <summary>Set: what 重新排 / 给取消的换个时间 hands back (e.g. the same draft with a notice).</summary>
+    public StudyPlanSnapshot? ReplanResult { get; set; }
+
+    public (StudyPlanSnapshot? Plan, string? Failure) ReplanStudy(IReadOnlyCollection<string>? keep) =>
+        (ReplanResult ?? PlanDraft, ReplanResult is null && PlanDraft is null ? "no draft" : null);
 
     public int NewConversations { get; private set; }
 

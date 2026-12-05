@@ -319,6 +319,29 @@ public static class ShellScenarios
                 }
 
                 break;
+            case "plan-stale-zh":
+                // a draft made two days ago, three of its blocks over by now
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                (vm.Source as DemoShellDataSource)?.AgePlanDraft(2, 3);
+                vm.StudyPlan.Open();
+                break;
+            case "plan-covered-zh":
+                // every block written, then asked again: the week already has its study time
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                if (vm.StudyPlan.Plan is { } drafted) vm.Source.ConfirmStudyPlanBlocks(drafted.LiveBlocks.Select(b => b.Key).ToList());
+                vm.StudyPlan.Close();
+                vm.PlanStudyCommand.Execute(null);
+                break;
+            case "plan-late-zh":
+                // a report two days late, a quiz yesterday, a task long overdue
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                (vm.Source as DemoShellDataSource)?.AddPlanTask("p5", "Demo.PlanTask.Late", -2, 2, 90);
+                (vm.Source as DemoShellDataSource)?.AddPlanTask("p6", "Demo.PlanTask.OldQuiz", -1, 3, 90);
+                (vm.Source as DemoShellDataSource)?.AddPlanTask("p7", "Demo.PlanTask.Late", -10, 2, 90);
+                vm.PlanStudyCommand.Execute(null);
+                break;
             case "plan-empty-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 (vm.Source as DemoShellDataSource)?.ClearPlanTasks();

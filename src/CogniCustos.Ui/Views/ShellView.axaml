@@ -1150,6 +1150,15 @@
                           <Button Name="AnswerPlanStart" Classes="mini" MinHeight="32" HorizontalAlignment="Left"
                                   Content="{DynamicResource Plan.Inbox.View}" IsVisible="{Binding HasPlanStart}"
                                   Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).PlanStudyCommand}" />
+                          <Button Name="AnswerPlanOffer" Classes="mini" MinHeight="32" HorizontalAlignment="Left"
+                                  Content="{DynamicResource Plan.Entry}" IsVisible="{Binding HasPlanOffer}"
+                                  AutomationProperties.Name="{DynamicResource Plan.Entry}"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).PlanStudyCommand}" />
+                          <Button Name="AnswerPlanCalendar" Classes="mini" MinHeight="32" HorizontalAlignment="Left"
+                                  Content="{DynamicResource Plan.GoCalendar}" IsVisible="{Binding HasPlanCalendar}"
+                                  AutomationProperties.Name="{DynamicResource Plan.GoCalendar}"
+                                  Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).GoCalendarFromPlanCommand}"
+                                  CommandParameter="{Binding}" />
                         </StackPanel>
                       </StackPanel>
                     </Border>

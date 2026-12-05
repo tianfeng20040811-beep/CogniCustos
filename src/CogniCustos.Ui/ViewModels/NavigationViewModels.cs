@@ -603,6 +603,8 @@ public enum ChatPlanLink
     None,
     Open,
     Start,
+    Offer,
+    Calendar,
 }
 
 public enum ChatRole
@@ -696,6 +698,8 @@ public sealed class ChatMessage : ObservableObject
             if (!Set(ref _planLink, value)) return;
             OnPropertyChanged(nameof(HasPlanOpen));
             OnPropertyChanged(nameof(HasPlanStart));
+            OnPropertyChanged(nameof(HasPlanOffer));
+            OnPropertyChanged(nameof(HasPlanCalendar));
             OnPropertyChanged(nameof(HasPlanPart));
         }
     }
@@ -705,6 +709,15 @@ public sealed class ChatMessage : ObservableObject
 
     /// <summary>Nothing was staged (nothing fitted): "view plan" tries again and shows why.</summary>
     public bool HasPlanStart => _planLink == ChatPlanLink.Start;
+
+    /// <summary>A view or cancel found no draft: 「排学习计划」.</summary>
+    public bool HasPlanOffer => _planLink == ChatPlanLink.Offer;
+
+    /// <summary>Every task already has its study time: 「去日历」, on the day of <see cref="PlanNext"/>.</summary>
+    public bool HasPlanCalendar => _planLink == ChatPlanLink.Calendar;
+
+    /// <summary>The next study entry still to come (for 「去日历」).</summary>
+    public DateTime? PlanNext { get; set; }
 
     public bool HasPlanPart => HasPlan || _planLink != ChatPlanLink.None;
 }

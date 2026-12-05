@@ -258,8 +258,8 @@ internal static partial class SelfCheck
             var planRt = CogniCustosRuntime.Create(Path.Combine(root, "plan"));
             var planSource = new RuntimeShellDataSource(planRt);
             string PlanDay(int offset) => DateTime.Today.AddDays(offset).ToString("yyyy-MM-dd");
-            planRt.Tasks.AddPlannedAsync("SDLC 测验", PlanDay(3), "short", null).GetAwaiter().GetResult();
-            planRt.Tasks.AddPlannedAsync("读第 3 章", PlanDay(2), "short", null).GetAwaiter().GetResult();
+            planRt.Tasks.AddPlannedAsync("SDLC 测验", PlanDay(5), "short", null).GetAwaiter().GetResult();
+            planRt.Tasks.AddPlannedAsync("读第 3 章", PlanDay(4), "short", null).GetAwaiter().GetResult();
             var (draft1, planFailure) = planSource.PlanStudy();
             var staged = planFailure is null && draft1 is { IsStaged: true } && draft1.Blocks.Count > 0;
             var planRows = planSource.PendingCard().Items.Where(i => i.Ref == draft1?.Reference).ToList();
@@ -267,25 +267,41 @@ internal static partial class SelfCheck
             var leftKey = staged ? draft1!.Blocks[0].Key : "";
             var leftTask = staged ? draft1!.Blocks[0].TaskKey : "";
             var leftOk = staged && planSource.SetStudyPlanChoice(draft1!.Reference!, leftKey, false) is null
-                         && planSource.StudyPlanDraft()?.Blocks.Single(b => b.Key == leftKey).Chosen == false;
+                         && planSource.StudyPlanDraft()?.Blocks.Single(b => b.Key == leftKey).Chosen == false
+                         // the choice is on the proposal: a new data source object (a restart) still reads it left out
+                         && new RuntimeShellDataSource(planRt).StudyPlanDraft()?.Blocks.Single(b => b.Key == leftKey).Chosen == false;
             // the choices stay in the settings, and a model setting saved later does not undo them
             var colourOk = planSource.SetSubjectColor("SDLC", 5) is null && planSource.SetStudyPlanBusyLook("navy") is null;
             planRt.LocalModels.UseGpu = !planRt.LocalModels.UseGpu;
             planRt.LocalModels.UseGpu = !planRt.LocalModels.UseGpu;
             colourOk = colourOk && planSource.SubjectColors().Any(c => c is { Subject: "SDLC", Hue: 5 }) && planSource.StudyPlanBusyLook() == "navy";
             var chosenCount = staged ? draft1!.Blocks.Count - 1 : -1;
-            var confirmOk = staged && planSource.ConfirmStudyPlan(draft1!.Blocks.Select(b => b.Key).ToList()) is null
-                            && planSource.StudyPlanDraft() is null;
+            // confirming every key writes only the live ones, and says how many it wrote (R7)
+            var (wroteKeys, confirmFailure) = staged ? planSource.ConfirmStudyPlanBlocks(draft1!.Blocks.Select(b => b.Key).ToList()) : ([], "not staged");
+            var confirmOk = confirmFailure is null && planSource.StudyPlanDraft() is null;
             var studyBlocks = planRt.Schedule.ListRangeAsync(PlanDay(0), PlanDay(7)).GetAwaiter().GetResult().Count(b => b.TaskId is not null);
             // asking the assistant again: the program plans only what is missing (the block left out, and what did not fit before)
             var planAnswer = planSource.AskReplyAsync("帮我安排这周的复习").GetAwaiter().GetResult();
             var againOk = planAnswer?.Plan is { IsStaged: true } replanned
                           && replanned.Blocks.Count(b => b.TaskKey == leftTask) == 1
                           && replanned.Blocks.All(b => b.TaskKey == leftTask || draft1!.Unplaced.Any(u => u.TaskKey == b.TaskKey))
+                          && planAnswer.Answer.StartsWith("排了 ", StringComparison.Ordinal)
                           && planSource.SandboxRequests(1).FirstOrDefault()?.Model.StartsWith("program", StringComparison.Ordinal) == true;
-            var planOk = staged && rowOk && leftOk && colourOk && confirmOk && studyBlocks == chosenCount && againOk
-                         && planSource.DiscardStudyPlan() is null && planSource.StudyPlanDraft() is null;
-            Console.WriteLine($"plan     : staged {staged}, inbox row {rowOk}, left out {leftOk}, colours kept {colourOk}, wrote {studyBlocks}/{chosenCount}, asked again {againOk}, ok {planOk}");
+            // everything written: asking once more is "already planned", not "nothing fits"
+            var secondKeys = planSource.StudyPlanDraft()?.LiveBlocks.Select(b => b.Key).ToList() ?? [];
+            var secondOk = planSource.ConfirmStudyPlanBlocks(secondKeys).Failure is null;
+            // the runtime's own sample task is not this check's: ticked off, so only the two made-up tasks remain
+            foreach (var other in planRt.Tasks.ListAsync().GetAwaiter().GetResult().Where(x => x.Title is not ("SDLC 测验" or "读第 3 章") && !x.Done))
+                planRt.Tasks.CompleteAsync(other.Id).GetAwaiter().GetResult();
+            var coveredAnswer = planSource.AskReplyAsync("帮我安排这周的复习").GetAwaiter().GetResult();
+            var coveredOk = secondOk && coveredAnswer?.Plan is { IsStaged: false, Covered: not null }
+                            && coveredAnswer.Answer.StartsWith("这几项在日历里已经排够学习时间了", StringComparison.Ordinal);
+            // "取消学习计划" with no draft: the answer has no plan picture and offers to plan one
+            var cancelAnswer = planSource.AskReplyAsync("取消学习计划").GetAwaiter().GetResult();
+            var cancelOk = cancelAnswer is { Plan: null, OfferPlan: true };
+            var planOk = staged && rowOk && leftOk && colourOk && confirmOk && studyBlocks == chosenCount && wroteKeys.Count == chosenCount
+                         && againOk && coveredOk && cancelOk && planSource.StudyPlanDraft() is null;
+            Console.WriteLine($"plan     : staged {staged}, inbox row {rowOk}, left out {leftOk}, colours kept {colourOk}, wrote {studyBlocks}/{chosenCount} (said {wroteKeys.Count}), asked again {againOk}, covered {coveredOk}, cancel offers {cancelOk}, ok {planOk}");
 
             // the school portal through the bridge, against a made-up Moodle on 127.0.0.1 (SelfCheck.Portal.cs)
             var portalOk = PortalChecks(root);

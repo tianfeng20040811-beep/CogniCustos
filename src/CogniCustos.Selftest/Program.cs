@@ -482,7 +482,8 @@ internal static class Program
                 await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
                 await runtime.Tasks.AddPlannedAsync("读第 3 章", "2027-03-03", "short", null);
                 await runtime.Tasks.AddPlannedAsync("交数据库大作业", "2027-03-08", "mid", null);
-                await runtime.Tasks.AddPlannedAsync("拿到一等成绩", "2027-03-06", "long", null);
+                // a long-term goal is not planned for its level, but because it is due beyond the two weeks (R13)
+                await runtime.Tasks.AddPlannedAsync("拿到一等成绩", "2027-04-30", "long", null);
                 await runtime.Schedule.AddAsync("2027-03-01", "20:00", "21:00", "社团", null);
                 await ((SandboxStore)runtime.Sandbox).SetGuidanceAsync("周五下午不排复习。复习只排在晚上 8 点以后。回答先给结论，再给要点。");
 
@@ -496,16 +497,13 @@ internal static class Program
                          && !draft.Blocks.Any(b => b.Title.Contains("一等成绩"))
                          && draft.Preferences.Unread.Count == 0 && draft.Unplaced.Count == 0
                          && draft.Deadlines.Count == 2;
-                // 22:00 - 20:00 is one 90-minute block a day; seven days hold all six
                 if (!ok) Console.WriteLine($"      blocks={string.Join("; ", draft.Blocks.Select(b => $"{b.Date:MM-dd} {b.Start:hh\\:mm} {b.Title}"))} unplaced={draft.Unplaced.Count} unread={string.Join("|", draft.Preferences.Unread)} deadlines={draft.Deadlines.Count}");
 
-                var proposal = await runtime.StageStudyPlanAsync(draft);
-                var again = await runtime.DraftStudyPlanAsync(now);
-                var noDouble = again.Blocks.All(b => draft.Blocks.All(o => o.Date != b.Date || o.End <= b.Start || b.End <= o.Start));
+                var proposal = await runtime.StageStudyPlanAsync(draft, DateOnly.FromDateTime(now));
                 var approved = proposal is not null && runtime.Gate.Approve(proposal.Id).Ok;
                 var written = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-07")).Count(b => b.TaskId is not null);
                 var output = await runtime.Sandbox.ReadAsync("output");
-                return ok && proposal!.Changes.Count == 6 && noDouble && approved && written == 6 && output.Contains("SDLC");
+                return ok && proposal!.Changes.Count == 6 && approved && written == 6 && output.Contains("SDLC");
             }
             finally
             {
@@ -521,14 +519,18 @@ internal static class Program
             {
                 new(1, "期末考试", "2027-03-02", false, "short"),
                 new(2, "补交作业", "2027-02-27", false, "short"),
+                // 8 days late: not planned any more, only counted (R14)
+                new(3, "补交实验报告", "2027-02-21", false, "short"),
             };
             var draft = StudyPlanner.Draft(now, tasks, [], "晚上8点以后不排。上午不排。每天最多 2 小时");
             var overdue = draft.Blocks.Where(b => b.TaskId == 2).ToList();
             var ok = draft.Unplaced.Any(u => u.TaskId == 1 && u.MinutesLeft == 180)
                      && overdue.Count == 2 && overdue[0].Date == new DateOnly(2027, 3, 2)
                      && draft.Blocks.All(b => b.End <= new TimeSpan(20, 0, 0) && b.Start >= new TimeSpan(12, 0, 0))
-                     && draft.Blocks.GroupBy(b => b.Date).All(g => g.Sum(b => (b.End - b.Start).TotalMinutes) <= 120);
-            if (!ok) Console.WriteLine($"      blocks={string.Join("; ", draft.Blocks.Select(b => $"{b.TaskId} {b.Date:MM-dd} {b.Start:hh\\:mm}-{b.End:hh\\:mm}"))} unplaced={string.Join(";", draft.Unplaced.Select(u => $"{u.TaskId}:{u.MinutesLeft}"))}");
+                     && draft.Blocks.GroupBy(b => b.Date).All(g => g.Sum(b => (b.End - b.Start).TotalMinutes) <= 120)
+                     && draft.TooLate == 1 && draft.Blocks.All(b => b.TaskId != 3)
+                     && draft.Work.Select(w => w.Task.Id).SequenceEqual(new[] { 1, 2 }) && draft.Work[1].DaysLate == 2;
+            if (!ok) Console.WriteLine($"      blocks={string.Join("; ", draft.Blocks.Select(b => $"{b.TaskId} {b.Date:MM-dd} {b.Start:hh\\:mm}-{b.End:hh\\:mm}"))} unplaced={string.Join(";", draft.Unplaced.Select(u => $"{u.TaskId}:{u.MinutesLeft}"))} late={draft.TooLate}");
             return Task.FromResult(ok);
         });
 
@@ -551,12 +553,358 @@ internal static class Program
             return Task.FromResult(ok);
         });
 
-        await Check("plan: a plan request is told apart; kept, avoided and earlier study time are respected", () =>
+        await Check("plan: a request is told apart (draft, view, cancel, or the model's)", () =>
         {
-            string[] asks = ["帮我安排这周的复习", "排一下复习计划", "plan my revision", "学习计划"];
-            string[] others = ["把复习排进计划", "周三晚上安排两小时复习", "明天下午安排复习", "学习计划是什么", "取消学习计划", "plan my study tomorrow", "Plan my revision on Friday"];
-            var told = asks.All(StudyPlanner.IsPlanRequest) && !others.Any(StudyPlanner.IsPlanRequest);
+            // design 02, 3.1: every test sentence, with the other period and the time wishes in brackets
+            var drafts = new (string Text, string? Period, string? Ask)[]
+            {
+                ("帮我安排这周的复习", null, null), ("排一下复习计划", null, null), ("plan my revision", null, null), ("学习计划", null, null),
+                ("复习计划！", null, null), ("排学习计划", null, null), ("制定复习计划", null, null), ("重新排学习计划", null, null),
+                ("排复习", null, null), ("安排复习", null, null), ("帮我做个 CAT304 的复习计划", null, null),
+                ("安排一下期末考试和 SDLC 测验的复习", null, null), ("帮我安排3门课的复习", null, null), ("这周的复习帮我安排一下", null, null),
+                ("能帮我安排一下复习吗？", null, null), ("能不能帮我排个学习计划", null, null), ("期末复习帮我安排一下", null, null),
+                ("帮我做个学习计划，给点建议", null, null), ("帮我安排一点时间复习", null, null), ("帮我安排复习，不要太满", null, null),
+                ("学习计划帮我重新排一下", null, null), ("我想要一个学习计划", null, null), ("帮我排一下学习", null, null),
+                ("帮我制定一个复习计划", null, null), ("Can you make a study plan for me?", null, null), ("I need a study plan", null, null),
+                ("study plan please", null, null), ("make a plan for my exams", null, null), ("plan my week", null, null),
+                ("Please plan my study for this week", null, null), ("jadual ulang kaji", null, null), ("帮我看看日历，再排个学习计划", null, null),
+                ("取消明天的课，然后帮我排学习计划", "明天", null), ("帮我安排下周的复习", "下周", null), ("下周安排复习", "下周", null),
+                ("帮我安排周末的复习", "周末", null), ("帮我安排明天的复习", "明天", null), ("帮我安排今天的复习", "今天", null),
+                ("帮我安排这周三的复习", "这周三", null), ("帮我安排12月的复习", "12月", null), ("老师说下周考试，帮我安排复习", "下周", null),
+                ("plan my study tomorrow", "tomorrow", null), ("Plan my revision on Friday", "Friday", null),
+                ("plan my revision for next week", "next week", null), ("帮我排复习计划，周末不要排", null, "周末不要排"),
+                ("帮我排复习，每天最多 2 小时", null, "每天最多 2 小时"), ("帮我安排复习，下午不要排", null, "下午不要排"),
+                ("帮我安排复习，晚上8点以后再排", null, "晚上8点以后再排"), ("帮我安排复习，今晚开始", null, "今晚开始"),
+                ("帮我安排两小时复习", null, "两小时"), ("帮我安排复习3小时", null, "3小时"), ("下午安排复习", null, "下午"),
+                ("每晚8点复习，帮我排个学习计划", null, "每晚8点复习"), ("帮我安排周五的复习，下午别排", "周五", "下午别排"),
+                ("plan my revision, no study on weekends", null, "no study on weekends"),
+            };
+            string[] none =
+            [
+                "周三晚上安排两小时复习", "明天下午安排复习", "下午一点安排复习", "12 月 3 日安排两小时复习", "今晚8点安排复习",
+                "帮我安排明天下午三点到五点复习", "帮我安排今天下午的复习", "帮我安排一下明天3小时的复习", "明天有考试，帮我安排今晚复习",
+                "schedule my revision at 8pm tomorrow", "怎么安排复习比较好", "老师说要做学习计划", "不要了，别排了", "把复习排进计划",
+                "学习计划是什么", "什么是学习计划", "What is a study plan?", "我安排了周末复习", "安排了复习", "我已经安排好复习了",
+                "我计划明天复习", "不需要学习计划", "不用排学习计划了", "请不要给我排学习计划", "先别安排复习", "don't plan my revision",
+                "no need for a study plan", "I have a study plan already", "学习计划做好了吗", "今天的学习计划", "学习计划怎么用？",
+                "怎么让助手排学习计划", "解释一下傅里叶变换", "下周有什么考试？", "/plan 复习", "我排球课后学习", "考试安排在哪看",
+                "我想复习，帮我排一下", "帮我安排一下，我要复习期末", "帮我规划一下期末", "帮我把周五下午空出来复习", "给我三点建议，怎么复习",
+            ];
+            string[] cancels = ["取消学习计划", "帮我取消学习计划", "学习计划不要了", "学习计划不用了", "delete my study plan", "学习计划怎么取消"];
+            string[] views = ["看看我的学习计划", "学习计划在哪", "我的复习计划呢", "我的学习计划", "帮我看看学习计划排得怎么样", "show my study plan", "where is my revision plan"];
 
+            var wrong = new List<string>();
+            foreach (var (text, period, ask) in drafts)
+            {
+                var got = StudyPlanner.Classify(text);
+                var asks = got.TimeAskList;
+                if (got.Kind != PlanAskKind.Draft || got.OtherPeriod != period
+                    || (ask is null ? asks.Count != 0 : asks.Count != 1 || asks[0] != ask))
+                    wrong.Add($"{text} → {got.Kind} ({got.OtherPeriod} / {string.Join("|", asks)})");
+            }
+
+            wrong.AddRange(none.Where(t => StudyPlanner.Classify(t).Kind != PlanAskKind.None).Select(t => $"{t} → {StudyPlanner.Classify(t).Kind}"));
+            wrong.AddRange(cancels.Where(t => StudyPlanner.Classify(t).Kind != PlanAskKind.Cancel).Select(t => $"{t} → {StudyPlanner.Classify(t).Kind}"));
+            wrong.AddRange(views.Where(t => StudyPlanner.Classify(t).Kind != PlanAskKind.View).Select(t => $"{t} → {StudyPlanner.Classify(t).Kind}"));
+            foreach (var w in wrong) Console.WriteLine("      " + w);
+            Console.WriteLine($"      {drafts.Length + none.Length + cancels.Length + views.Length} sentences, {wrong.Count} wrong");
+            return Task.FromResult(wrong.Count == 0 && StudyPlanner.IsPlanRequest("取消学习计划") && !StudyPlanner.IsPlanRequest("学习计划怎么用？"));
+        });
+
+        await Check("plan: effort follows the task's name, not its level", () =>
+        {
+            string[] work = ["CAT304 Final Report", "Final Year Project", "Test Plan", "期末报告", "Midterm project", "Unit test report", "系统测试报告"];
+            string[] exams = ["Lab test", "期末", "Quiz 2", "Test 1"];
+            string[] other = ["读第 3 章", "Revision", "示例：复习 AKP202w 第 3–4 章"];
+            var wrong = work.Where(t => StudyPlanner.KindOf(t) != PlanKind.Work)
+                .Concat(exams.Where(t => StudyPlanner.KindOf(t) != PlanKind.Exam))
+                .Concat(other.Where(t => StudyPlanner.KindOf(t) != PlanKind.Other))
+                .Select(t => $"{t}={StudyPlanner.KindOf(t)}").ToList();
+            var levelIgnored = StudyPlanner.Needed(new TaskItem(1, "读第 3 章", "2027-03-05", false, "mid")) == (1, 60)
+                               && StudyPlanner.Needed(new TaskItem(2, "Quiz 2", "2027-03-05", false, "long")) == (3, 90);
+            if (wrong.Count > 0) Console.WriteLine("      " + string.Join(", ", wrong));
+            return Task.FromResult(wrong.Count == 0 && levelIgnored);
+        });
+
+        await Check("plan: tasks are chosen by deadline; a parent gives way to a planned subtask", () =>
+        {
+            var now = new DateTime(2027, 3, 1, 10, 0, 0);
+            var tasks = new List<TaskItem>
+            {
+                new(1, "拿到一等成绩", "2027-03-06", false, "long"),
+                new(2, "交论文初稿", "2027-03-04", false, "short", 1),
+                new(3, "做毕业项目", "2027-03-07", false, "mid"),
+                new(4, "写第 5 章", "2027-03-31", false, "short", 3),   // beyond two weeks: the parent stays
+                new(5, "做完的作业", "2027-03-03", true, "short"),
+                new(6, "没日期的事", null, false, "short"),
+                new(7, "环 A", "2027-03-05", false, "short", 8),
+                new(8, "环 B", "2027-03-05", false, "short", 7),
+            };
+            var work = StudyPlanner.Planned(now, tasks, []).Select(w => w.Task.Id).OrderBy(i => i).ToList();
+            Console.WriteLine($"      chosen={string.Join(",", work)}");
+            // 1 gives way to its subtask 2; 3 stays (its subtask is not chosen); 7 and 8 point at each other and both give way
+            return Task.FromResult(work.SequenceEqual(new[] { 2, 3 }));
+        });
+
+        await Check("plan: past exams and work more than 7 days late are not planned; late work comes last", () =>
+        {
+            var now = new DateTime(2027, 3, 10, 10, 0, 0);
+            var tasks = new List<TaskItem>
+            {
+                new(1, "Quiz 2", "2027-03-09", false),              // an exam yesterday: listed, not planned
+                new(2, "期中考试", "2027-03-10 09:00", false),       // timed, this morning: over
+                new(3, "Test 1", "2027-03-01", false),              // 9 days ago: counted only
+                new(4, "Lab report", "2027-03-07", false),          // 3 days late: planned after the work on time
+                new(5, "Essay", "2027-03-12", false),
+                new(6, "Old homework", "2027-03-02", false),        // 8 days late
+            };
+            var draft = StudyPlanner.Draft(now, tasks, [], null);
+            var order = draft.Work.Select(w => w.Task.Id).ToList();
+            var ok = draft.PastExams.Select(t => t.Id).OrderBy(i => i).SequenceEqual(new[] { 1, 2 })
+                     && draft.TooLate == 2 && order.SequenceEqual(new[] { 5, 4 })
+                     && draft.Work[1].DaysLate == 3 && draft.Blocks.Count(b => b.TaskId == 4) == 2
+                     && draft.Deadlines.All(d => d.TaskId == 5);
+            Console.WriteLine($"      past={string.Join(",", draft.PastExams.Select(t => t.Id))} tooLate={draft.TooLate} order={string.Join(",", order)}");
+            return Task.FromResult(ok);
+        });
+
+        await Check("plan: every outcome has its one sentence", () =>
+        {
+            var language = PromptLanguage.Code;
+            try
+            {
+                var day = new DateOnly(2027, 3, 1);
+                IReadOnlyList<string> names = ["CAT304 Final Report", "Quiz 2"];
+                string[] Make() =>
+                [
+                    PlanSentences.Drafted(day, names, 8, 690),
+                    PlanSentences.Reopened(day, 8, 690),
+                    PlanSentences.ToppedUp(day.AddDays(-2), day, 8, 690),
+                    PlanSentences.KeptReplan(PlanSentences.KeptReason.NoTime),
+                    PlanSentences.Covered(names, 2, new DateTime(2027, 3, 2, 19, 0, 0)),
+                    PlanSentences.NothingFits([new UnplacedWork(1, "Quiz 2", day, 270)]),
+                    PlanSentences.NoTasks(),
+                    PlanSentences.View(day, 8, 690),
+                ];
+                PromptCatalog.ConfigureLanguage("zh-CN");
+                var zh = Make();
+                PromptCatalog.ConfigureLanguage("en-US");
+                var en = Make();
+                var ok = zh[0] == "排了 3/1–3/7，2 项任务：CAT304 Final Report、Quiz 2；8 个时间段，共 11.5 小时。"
+                         && en[0] == "Planned 3/1–3/7, 2 tasks: CAT304 Final Report; Quiz 2; 8 blocks, 11.5 h in all."
+                         && zh[2].Contains("2/27 排的", StringComparison.Ordinal) && zh[3].Contains("没有空的时间", StringComparison.Ordinal)
+                         && zh[4].Contains("还有 2 段没到，下一段 3/2 周二 19:00。", StringComparison.Ordinal)
+                         && en[4].Contains("the next is Tue 3/2 19:00", StringComparison.Ordinal)
+                         && zh[5] == "一段都排不下：Quiz 2还差 4.5 小时。可以在日历里空出时间，或放宽 AI 笔记里的指导，再排一次。"
+                         && zh.All(s => s.Length > 0 && !s.Contains('\n') && !s.StartsWith('-') && !s.StartsWith('#'))
+                         && en.All(s => s.Length > 0 && !s.Any(c => c >= 0x4E00 && c <= 0x9FFF))
+                         && PlanSentences.Names(["a", "b", "c", "d", "e", "f"]) == "a; b; c; d and 2 more";
+                if (!ok) foreach (var s in zh.Concat(en)) Console.WriteLine("      " + s);
+                return Task.FromResult(ok);
+            }
+            finally
+            {
+                PromptCatalog.ConfigureLanguage(language);
+            }
+        });
+
+        await Check("plan: the draft's state lives on the proposal; replanning keeps the id", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "plan3-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var now = new DateTime(2027, 3, 1, 10, 0, 0);
+                await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
+                await runtime.Tasks.AddPlannedAsync("读第 3 章", "2027-03-04", "short", null);
+
+                var made = await runtime.PlanStudyAsync(now);
+                var id = made.ProposalId!;
+                var again = await runtime.PlanStudyAsync(now);
+                var chat = await runtime.ChatReplyAsync("帮我安排这周的复习");
+                var oneAtATime = made.Outcome == PlanOutcome.Drafted && again.Outcome == PlanOutcome.Reopened && again.ProposalId == id
+                                 && chat.StudyPlan is { } c && c.ProposalId == id
+                                 && runtime.Gate.Pending().Count(p => p.Tag == StudyPlanner.Tag) == 1
+                                 && ((SandboxStore)runtime.Sandbox).Requests(1) is [{ } request]
+                                 && request.Model.StartsWith("program", StringComparison.Ordinal);
+
+                // leave the first block out, then move it twice: the time first removed never comes back
+                var first = StudyPlanner.BlocksOf(runtime.Gate.Get(id)!)[0]!.Block;
+                var left = runtime.SetStudyPlanBlock(id, 0, leftOut: true);
+                var moved1 = await runtime.ReplanStudyAsync(id, now, moveRemoved: true);
+                var afterOne = StudyPlanner.BlocksOf(runtime.Gate.Get(id)!).OfType<ProposedBlock>().ToList();
+                var leave = afterOne.FindIndex(b => !b.MovedAway && !b.LeftOut);
+                runtime.SetStudyPlanBlock(id, leave, leftOut: true);
+                var moved2 = await runtime.ReplanStudyAsync(id, now, moveRemoved: true);
+                var after = StudyPlanner.BlocksOf(runtime.Gate.Get(id)!).OfType<ProposedBlock>().ToList();
+                bool Overlaps(PlannedBlock a, PlannedBlock b) => a.Date == b.Date && a.Start < b.End && b.Start < a.End;
+                var neverBack = after.Where(b => !b.MovedAway).All(b => !Overlaps(b.Block, first))
+                                && after.Any(b => b.MovedAway && Overlaps(b.Block, first));
+                var sameId = left.Ok && moved1.ProposalId == id && moved2.ProposalId == id
+                             && runtime.Gate.Get(id)!.Status == ProposalStatus.Pending
+                             && !runtime.Gate.All().Any(p => p.Tag == StudyPlanner.Tag && p.Status == ProposalStatus.Rejected);
+
+                // a new runtime over the same folder reads the same flags
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                var reopened = CogniCustosRuntime.Create(own);
+                var flags = StudyPlanner.BlocksOf(reopened.Gate.Get(id)!).OfType<ProposedBlock>().Count(b => b.MovedAway);
+
+                // confirm: only the live blocks are written, and the count is returned
+                var review = await reopened.ReviewStudyPlanAsync(now);
+                var (result, written) = await reopened.ConfirmStudyPlanAsync(id, now);
+                var inCalendar = (await reopened.Schedule.ListRangeAsync("2027-02-01", "2027-03-31")).Count(b => b.TaskId is not null);
+                var wrote = result.Ok && written.Count == review!.Live.Count && inCalendar == written.Count;
+
+                var ok = oneAtATime && sameId && neverBack && flags >= 2 && wrote;
+                Console.WriteLine($"      once={oneAtATime} sameId={sameId} neverBack={neverBack} moved={flags} wrote={written.Count}/{inCalendar} ({result.Content})");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("plan: a replan that places nothing leaves the draft as it was", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "plan4-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var now = new DateTime(2027, 3, 1, 10, 0, 0);
+                var quiz = await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
+                var made = await runtime.PlanStudyAsync(now);
+                var before = runtime.Gate.Get(made.ProposalId!)!.Changes.Select(c => c.Payload).ToList();
+                await runtime.Tasks.CompleteAsync(quiz);
+                var full = await runtime.ReplanStudyAsync(made.ProposalId!, now, moveRemoved: false);
+                var move = await runtime.ReplanStudyAsync(made.ProposalId!, now, moveRemoved: true);
+                var after = runtime.Gate.Get(made.ProposalId!)!;
+                var ok = full.Outcome == PlanOutcome.Kept && move.Outcome == PlanOutcome.Kept
+                         && full.Sentence.Contains(PlanSentences.Reason(PlanSentences.KeptReason.NoTasks), StringComparison.Ordinal)
+                         && after.Status == ProposalStatus.Pending && after.Changes.Select(c => c.Payload).SequenceEqual(before);
+                Console.WriteLine($"      {full.Outcome}: {full.Sentence} | {move.Sentence}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("plan: an older draft is topped up from today; a draft whose blocks are all over is withdrawn once", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "plan5-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var monday = new DateTime(2027, 3, 1, 10, 0, 0);
+                await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
+                await runtime.Tasks.AddPlannedAsync("交数据库大作业", "2027-03-08", "short", null);
+                var made = await runtime.PlanStudyAsync(monday);
+                var id = made.ProposalId!;
+
+                var wednesday = monday.AddDays(2);
+                var topped = await runtime.PlanStudyAsync(wednesday);
+                var drafted = StudyPlanner.DraftedOf(runtime.Gate.Get(id)!);
+                var toppedOk = topped.ProposalId == id && topped.Outcome is PlanOutcome.ToppedUp or PlanOutcome.Kept
+                               && (topped.Outcome != PlanOutcome.ToppedUp || drafted == DateOnly.FromDateTime(wednesday))
+                               && topped.Sentence.Contains("3/1", StringComparison.Ordinal);
+
+                // a month later every block is over: the next read withdraws it, once, and leaves one notice
+                var later = monday.AddDays(40);
+                var review = await runtime.ReviewStudyPlanAsync(later);
+                var notice = runtime.TakeStudyPlanNotice();
+                var second = runtime.TakeStudyPlanNotice();
+                var thoughts = File.ReadAllText(((SandboxStore)runtime.Sandbox).ThoughtsPath);
+                var withdrawn = review is null && runtime.Gate.Get(id)!.Status == ProposalStatus.Rejected
+                                && notice is { Length: > 0 } && second is null && runtime.PendingStudyPlan() is null
+                                && thoughts.Contains("withdrawn", StringComparison.Ordinal);
+                Console.WriteLine($"      topped={topped.Outcome} ({topped.Sentence}) withdrawn={withdrawn} notice={notice}");
+                return toppedOk && withdrawn;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("plan: left-out, moved-away and ended plan blocks are never written, however the proposal is approved", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "plan6-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var today = DateOnly.FromDateTime(DateTime.Now);
+                var task = await runtime.Tasks.AddPlannedAsync("SDLC 测验", today.AddDays(5).ToString("yyyy-MM-dd"), "short", null);
+                PlannedBlock Block(int days, int hour) => new(today.AddDays(days), TimeSpan.FromHours(hour), TimeSpan.FromHours(hour + 1.5), task, "复习：SDLC 测验", today.AddDays(5));
+                var changes = new List<Change>
+                {
+                    StudyPlanner.ChangeOf(Block(1, 19), today, leftOut: false, movedAway: false),
+                    StudyPlanner.ChangeOf(Block(2, 19), today, leftOut: true, movedAway: false),
+                    StudyPlanner.ChangeOf(Block(3, 19), today, leftOut: false, movedAway: true),
+                    StudyPlanner.ChangeOf(Block(-2, 19), today, leftOut: false, movedAway: false),
+                };
+                // a plain calendar change for yesterday (the model's, no plan flag) is the student's own wish: written
+                changes.Add(new Change(PlannerTools.TargetScheduleAdd, System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    date = today.AddDays(-1).ToString("yyyy-MM-dd"), start = "10:00", end = "11:00", title = "补记", place = (string?)null,
+                })));
+                var proposal = runtime.Gate.ProposeSet("学习计划：4 个时间段", "made-up", changes, StudyPlanner.Tag);
+                var preview = runtime.Gate.Preview(proposal.Id);
+                var approved = runtime.Gate.Approve(proposal.Id);
+                var rows = await runtime.Schedule.ListRangeAsync(today.AddDays(-5).ToString("yyyy-MM-dd"), today.AddDays(10).ToString("yyyy-MM-dd"));
+                var dates = rows.Select(r => r.Date).OrderBy(d => d, StringComparer.Ordinal).ToList();
+                Console.WriteLine($"      preview={preview.Ok} approved={approved.Ok} written={string.Join(",", dates)} lines={string.Join(" | ", preview.Changes.Select(c => c.Line))}");
+                return preview.Ok && approved.Ok && rows.Count == 2
+                       && dates.Contains(today.AddDays(1).ToString("yyyy-MM-dd")) && dates.Contains(today.AddDays(-1).ToString("yyyy-MM-dd"))
+                       && preview.Changes.Count(c => c.Line.StartsWith("（已取消，不会写入）", StringComparison.Ordinal)) == 2;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("plan: the answer says what in the request was not followed", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "plan7-" + Guid.NewGuid().ToString("N")[..6]);
+            var language = PromptLanguage.Code;
+            try
+            {
+                PromptCatalog.ConfigureLanguage("zh-CN");
+                var runtime = CogniCustosRuntime.Create(own);
+                var today = DateOnly.FromDateTime(DateTime.Now);
+                await runtime.Tasks.AddPlannedAsync("CAT304 Final Report", today.AddDays(6).ToString("yyyy-MM-dd"), "short", null);
+                var reply = await runtime.ChatReplyAsync("帮我安排下周的复习，周末不要排");
+                var answer = reply.Answer;
+                var cancel = await runtime.ChatReplyAsync("取消学习计划");
+                var view = await runtime.ChatReplyAsync("看看我的学习计划");
+                var record = ((SandboxStore)runtime.Sandbox).Requests(3);
+                var ok = reply.StudyPlan is { Outcome: PlanOutcome.Drafted }
+                         && answer.StartsWith("排了 ", StringComparison.Ordinal)
+                         && answer.Contains("没有单独按“下周”排", StringComparison.Ordinal)
+                         && answer.Contains("“周末不要排”这次没有照做", StringComparison.Ordinal)
+                         && reply.Notes.SequenceEqual(new[] { PlanSentences.Note() })
+                         && cancel.Answer == PlanSentences.Cancel() && runtime.PendingStudyPlan() is not null
+                         && view.Answer.StartsWith("你的学习计划草稿在", StringComparison.Ordinal)
+                         && record.All(r => r.Model.StartsWith("program", StringComparison.Ordinal));
+                Console.WriteLine($"      {answer} | {cancel.Answer} | {view.Answer}");
+                return ok;
+            }
+            finally
+            {
+                PromptCatalog.ConfigureLanguage(language);
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
+        await Check("plan: kept, avoided and earlier study time are respected", () =>
+        {
             var now = new DateTime(2027, 3, 1, 10, 0, 0); // a Monday
             var tasks = new List<TaskItem>
             {
@@ -575,62 +923,19 @@ internal static class Program
             var kept = second.Blocks.Count == 3 && second.Blocks.Contains(keep[0])
                        && second.Blocks.All(b => avoid.All(a => a.Date != b.Date || a.End <= b.Start || b.End <= a.Start));
 
-            // a draft read back later says the same about what did not fit
-            var tight = new List<TaskItem> { new(3, "期末考试", "2027-03-02", false, "short") };
-            var drafted = StudyPlanner.Draft(now, tight, [], "每天最多 2 小时");
-            var same = drafted.Unplaced.Count == 1 && StudyPlanner.Shortfall(now, tight, [], drafted.Blocks)
-                .Select(u => (u.TaskId, u.MinutesLeft)).SequenceEqual(drafted.Unplaced.Select(u => (u.TaskId, u.MinutesLeft)));
+            // everything already has its time: nothing to place is Covered, not "nothing fits"
+            var full = new List<ScheduleBlock>(calendar)
+            {
+                new(2, "2027-02-27", "19:00", "20:30", "复习：SDLC 测验", 1),
+                new(3, "2027-02-28", "19:00", "20:30", "复习：SDLC 测验", 1),
+                new(4, "2027-03-02", "19:00", "20:30", "复习：SDLC 测验", 1),
+            };
+            var done = StudyPlanner.Draft(now, tasks, full, null);
+            var outcome = StudyPlanner.OutcomeOf(done) == PlanOutcome.Covered && done.Work.Sum(w => w.Coming.Count) == 1;
 
-            var ok = told && covered && kept && same;
-            if (!ok) Console.WriteLine($"      told={told} covered={covered} ({string.Join("; ", first.Blocks.Select(b => $"{b.TaskId} {b.Date:MM-dd} {b.Start:hh\\:mm}"))}) kept={kept} same={same}");
+            var ok = covered && kept && outcome;
+            if (!ok) Console.WriteLine($"      covered={covered} ({string.Join("; ", first.Blocks.Select(b => $"{b.TaskId} {b.Date:MM-dd} {b.Start:hh\\:mm}"))}) kept={kept} outcome={StudyPlanner.OutcomeOf(done)}");
             return Task.FromResult(ok);
-        });
-
-        await Check("plan: one draft waits at a time; confirming writes only the chosen blocks; asking again does not repeat them", async () =>
-        {
-            var own = Path.Combine(AppContext.BaseDirectory, "plan2-" + Guid.NewGuid().ToString("N")[..6]);
-            try
-            {
-                var runtime = CogniCustosRuntime.Create(own);
-                var now = new DateTime(2027, 3, 1, 10, 0, 0);
-                await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
-                await runtime.Tasks.AddPlannedAsync("读第 3 章", "2027-03-04", "short", null);
-
-                var made = await runtime.PlanStudyAsync(now);
-                var again = await runtime.PlanStudyAsync(now);
-                var chat = await runtime.ChatReplyAsync("帮我安排这周的复习");
-                var oneAtATime = made.ProposalId is { } id && !made.Reopened && again.Reopened && again.ProposalId == id
-                                 && chat.StudyPlan is { Reopened: true } c && c.ProposalId == id
-                                 && runtime.Gate.Pending().Count(p => p.Tag == StudyPlanner.Tag) == 1
-                                 && ((SandboxStore)runtime.Sandbox).Requests(1) is [{ } request]
-                                 && request.Model.StartsWith("program", StringComparison.Ordinal);
-
-                // keep block 0 and move the rest: the new draft replaces the old one
-                var moved = await runtime.ReplanStudyAsync(made.ProposalId!, now, [0]);
-                var replaced = moved.ProposalId is { } newId && newId != made.ProposalId
-                               && runtime.Gate.Get(made.ProposalId!)!.Status == ProposalStatus.Rejected
-                               && moved.Draft!.Blocks.Contains(made.Draft!.Blocks[0]);
-
-                // confirm two of the four blocks: only those two are written
-                var confirmed = runtime.ConfirmStudyPlan(moved.ProposalId!, [0, 1]);
-                var written = (await runtime.Schedule.ListRangeAsync("2027-02-01", "2027-03-31")).Count(b => b.TaskId is not null);
-                var proposal = runtime.Gate.Get(moved.ProposalId!)!;
-                var wroteTwo = confirmed.Ok && written == 2 && proposal.Status == ProposalStatus.Approved && proposal.Changes.Count == 2;
-
-                // asking again plans only what is still missing, and dropping it leaves nothing waiting
-                var next = await runtime.PlanStudyAsync(now);
-                var noRepeat = next.ProposalId is not null && next.Draft!.Blocks.Count == 2;
-                var dropped = runtime.DiscardStudyPlan(next.ProposalId!).Ok && runtime.PendingStudyPlan() is null;
-
-                var ok = oneAtATime && replaced && wroteTwo && noRepeat && dropped;
-                if (!ok) Console.WriteLine($"      once={oneAtATime} replaced={replaced} wroteTwo={wroteTwo} ({confirmed.Content}, written {written}) noRepeat={noRepeat} ({next.Draft?.Blocks.Count}) dropped={dropped}");
-                return ok;
-            }
-            finally
-            {
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
-            }
         });
 
         await Check("checker: a clip never cuts through a value", () =>
@@ -660,7 +965,8 @@ internal static class Program
                 [
                     // asked for a change and nothing staged: said, whatever the answer claims
                     ("周四下午帮我安排两小时复习，可以吗？", "可以，已经安排在周四下午了。", true),
-                    ("帮我安排周四复习", "好的。请问几点？", true),
+                    // a day with a part of it is one entry (R3), the model's; a day alone is a weekly plan the program drafts
+                    ("帮我安排周四晚上复习", "好的。请问几点？", true),
                     ("Add revision on Thursday", "Sure.", true),
                     ("帮我把周五的复习改到周六好吗？", "我帮你加上了。", true),
                     ("Can you move my revision to Friday?", "Done.", true),

@@ -395,9 +395,9 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public string? IncomingConfirmed(CardItem item)
     {
         if (string.IsNullOrEmpty(item.Ref)) return "this row has no proposal behind it";
-        // the study plan writes what the page would: the chosen blocks that are not over
+        // the study plan writes what the page would: the live blocks (chosen, not over)
         if (IsStudyPlan(item))
-            return StudyPlanDraft() is { } plan ? ConfirmStudyPlan(plan.ChosenBlocks.Select(b => b.Key).ToList()) : CogniCustos.Ui.Localization.Localizer.Get("Plan.Gone");
+            return StudyPlanDraft() is { } plan ? ConfirmStudyPlan(plan.LiveBlocks.Select(b => b.Key).ToList()) : CogniCustos.Ui.Localization.Localizer.Get("Plan.Gone");
 
         // after a restart the kept sign-in must be back before a material card downloads (TW, ad7a9ef)
         RestorePortalSession();
@@ -843,9 +843,14 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
         var reply = await _rt.ChatReplyAsync(instruction);
-        // a study plan: the program drafted (or reopened) it; the shell words the answer from the plan itself
-        if (reply.StudyPlan is { } answer && PlanOf(answer) is { } plan)
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan);
+        // a study plan: the program's own sentence and note (the same words as the AI notes' record), the picture
+        // when there is one, and the offer to plan when a view or cancel found no draft
+        if (reply.StudyPlan is { } answer)
+        {
+            var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan);
+        }
+
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
         return new AssistantReply(reply.Answer.Trim(), reply.Notes);
     }

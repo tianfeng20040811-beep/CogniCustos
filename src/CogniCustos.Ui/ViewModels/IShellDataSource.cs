@@ -20,7 +20,12 @@ public sealed record LocalModelOption(string Id, string Title, string Detail, bo
 /// study plan is answered with the drafted <paramref name="Plan"/>: the panel then writes the
 /// answer itself and shows the small week with "view plan".
 /// </summary>
-public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, StudyPlanSnapshot? Plan = null);
+/// <summary>
+/// An answer for the assistant panel and the notes shown above it. <paramref name="Plan"/>: the program answered a
+/// study-plan request with this picture; <paramref name="OfferPlan"/>: a view or cancel found no draft, so the
+/// answer offers 「排学习计划」.
+/// </summary>
+public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, StudyPlanSnapshot? Plan = null, bool OfferPlan = false);
 
 public interface IShellDataSource
 {
@@ -321,6 +326,19 @@ public interface IShellDataSource
     /// </summary>
     string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen) =>
         CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
+
+    /// <summary>
+    /// The same, saying which of the blocks were really written (the done toast counts them, R7). The default
+    /// trusts <see cref="ConfirmStudyPlan"/>: every chosen key on success, none on failure.
+    /// </summary>
+    (IReadOnlyList<string> Written, string? Failure) ConfirmStudyPlanBlocks(IReadOnlyCollection<string> chosen)
+    {
+        var failure = ConfirmStudyPlan(chosen);
+        return (failure is null ? chosen.ToList() : [], failure);
+    }
+
+    /// <summary>A one-time notice (a draft withdrawn because every block in it was over): taking it clears it.</summary>
+    string? TakeStudyPlanNotice() => null;
 
     /// <summary>Drop the waiting draft (the proposal is rejected). Null on success.</summary>
     string? DiscardStudyPlan() => CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
