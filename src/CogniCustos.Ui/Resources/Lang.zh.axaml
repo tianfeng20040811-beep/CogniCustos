@@ -571,7 +571,7 @@
   <x:String x:Key="Reader.Summary">概要</x:String>
   <x:String x:Key="Reader.Contents">页码目录</x:String>
   <x:String x:Key="Reader.Reading">正在通读整份文件…</x:String>
-  <x:String x:Key="Reader.Ask">询问 AI 教导</x:String>
+  <x:String x:Key="Reader.Ask">提问</x:String>
   <x:String x:Key="Reader.Thinking">正在想…</x:String>
   <x:String x:Key="Reader.AskPlaceholder">也可以接着问：这页想先讲哪里？</x:String>
   <x:String x:Key="Reader.ClearSelection">取消框选</x:String>
@@ -579,7 +579,7 @@
   <x:String x:Key="Reader.Selection">框选内容</x:String>
   <x:String x:Key="Reader.SelectionPicture">框选的是图片 / 图形，不是文字</x:String>
   <x:String x:Key="Reader.Log">讲评</x:String>
-  <x:String x:Key="Reader.LogEmpty">框选页面上的一段，再点"询问 AI 教导"；也可以直接在下面提问。讲解会出现在这里。</x:String>
+  <x:String x:Key="Reader.LogEmpty">框选页面上的一段，再点"提问"；也可以直接在下面提问。讲解会出现在这里。</x:String>
   <x:String x:Key="Reminder.Block">日程马上开始</x:String>
   <x:String x:Key="Reminder.Task">任务快到期</x:String>
   <x:String x:Key="Reminder.When.Block">{0} {1}</x:String>
