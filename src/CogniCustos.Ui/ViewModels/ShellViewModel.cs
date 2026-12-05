@@ -56,6 +56,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         _source = source ?? new DemoShellDataSource();
         Settings = new SettingsViewModel(includeDeveloperPreview: _source.IsSample);
         Settings.Privacy.Attach(() => _source.OutboundRecords(PrivacyViewModel.Shown));
+        Settings.Privacy.AttachModelCheck(() => Task.Run(_source.OutboundModelCheck), _source.SetOutboundModelCheck);
         Settings.Privacy.AttachPortal(() => _source.PortalAccessLog(PrivacyViewModel.PortalShown));
         Settings.Privacy.PortalClearRequested += AskClearPortalLog;
         WireModelSection();
@@ -471,6 +472,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Today.CloseList();
         StudyPlan.Close(); // plan mode ends with any move; the draft stays in the inbox
         if (page == NavPage.Calendar) Calendar.Open();
+        if (page != NavPage.Sandbox && _sandbox is not null) _sandbox.Left();
         if (page == NavPage.Sandbox) Sandbox.Refresh();
         if (page == NavPage.Tasks) Tasks.Arrive();
 
@@ -1118,7 +1120,13 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         MenuOpen = false;
         Today.CloseList();
         HelpOpen = !HelpOpen;
+        if (HelpOpen) Help.Refresh();
     }
+
+    /// <summary>The help panel: the guide's topics (design 05, 5.3).</summary>
+    public HelpViewModel Help => _help ??= new HelpViewModel(() => _source.GuideTopics(), id => _source.GuideTopic(id));
+
+    private HelpViewModel? _help;
 
     /// <summary>
     /// Single path for language changes: swap the resource dictionary, then let the
@@ -1178,7 +1186,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         foreach (var reminder in DueReminders) reminder.RefreshText();
         MailViewer.RefreshText();
         // who answered, reworded in the new language (design 04, T5)
-        foreach (var message in Chat.Where(m => m.StampInfo is not null)) message.Stamp = StampText(message.StampInfo);
+        foreach (var message in Chat.Where(m => m.StampInfo is not null)) message.RefreshStamp();
+        Help.RefreshText();
         RefreshMailStatus();
         foreach (var card in Cards) card.Refresh();
         RefreshTimeViews();
@@ -1259,7 +1268,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 if (offer) pending.PlanLink = ChatPlanLink.Offer;
                 // who really answered, under the answer (design 04, T5)
                 pending.StampInfo = reply?.Stamp;
-                pending.Stamp = StampText(reply?.Stamp);
+                pending.RouteInfo = reply?.Route;
+                pending.Stamp = RouteText.Line(reply?.Route, reply?.Stamp);
+                pending.StampTip = RouteText.Tip(reply?.Route);
                 ShowAnswer(pending, line, note);
                 _ = RefreshRolesAsync(false);
             }

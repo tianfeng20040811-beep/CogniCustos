@@ -801,11 +801,26 @@
 
           <!-- one card per request: asked, looked up, proposed, answered -->
           <Border Grid.Column="2" Name="SandboxRequestsCard" Classes="surface" Padding="0">
-            <Grid RowDefinitions="Auto,*">
-              <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Sandbox.Requests}" Margin="20,16,20,8" />
-              <TextBlock Grid.Row="1" Classes="caption" TextWrapping="Wrap" Margin="20,0,20,0"
+            <Grid RowDefinitions="Auto,Auto,*">
+              <!-- design 05, 5.7: the title, how many there are, and clearing in two presses -->
+              <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="20,16,16,4">
+                <TextBlock Grid.Column="0" Classes="sectionTitle" Text="{DynamicResource Sandbox.Requests}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Name="SandboxClearCancel" Classes="mini" Margin="0,0,6,0"
+                        Content="{DynamicResource Sandbox.Clear.Cancel}" IsVisible="{Binding Sandbox.ClearArmed}"
+                        Command="{Binding Sandbox.CancelClearCommand}" />
+                <Button Grid.Column="2" Name="SandboxClear" Classes="mini" Content="{Binding Sandbox.ClearLabel}"
+                        IsEnabled="{Binding Sandbox.CanClear}" Command="{Binding Sandbox.ClearCommand}"
+                        Classes.danger="{Binding Sandbox.ClearArmed}" />
+              </Grid>
+              <StackPanel Grid.Row="1" Spacing="4" Margin="20,0,20,6">
+                <TextBlock Name="SandboxCount" Classes="caption" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text3}"
+                           Text="{Binding Sandbox.CountText}" />
+                <TextBlock Name="SandboxClearWarn" Classes="caption" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}"
+                           Text="{Binding Sandbox.ClearWarn}" IsVisible="{Binding Sandbox.ClearArmed}" />
+              </StackPanel>
+              <TextBlock Grid.Row="2" Classes="caption" TextWrapping="Wrap" Margin="20,0,20,0"
                          Text="{DynamicResource Sandbox.Empty.Requests}" IsVisible="{Binding Sandbox.NoRequests}" />
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ItemsControl Name="SandboxRequests" ItemsSource="{Binding Sandbox.Requests}" Margin="20,0,16,12">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:SandboxRequestRow">
@@ -818,6 +833,10 @@
                                      IsVisible="{Binding HasRetrieved}" />
                           <TextBlock Classes="caption" FontSize="12" Text="{Binding ProposalText}" TextWrapping="Wrap"
                                      IsVisible="{Binding HasProposals}" />
+                          <TextBlock Name="SandboxRoute" Classes="caption" FontSize="12" Text="{Binding RouteLine}" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource Text2}" IsVisible="{Binding HasRoute}" />
+                          <TextBlock Classes="caption" FontSize="12" Text="{Binding BasisLine}" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource Text3}" IsVisible="{Binding HasRoute}" />
                           <SelectableTextBlock Text="{Binding Answer}" FontSize="13" TextWrapping="Wrap" MaxLines="6"
                                                TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}"
                                                ToolTip.Tip="{Binding Answer}" />
@@ -828,7 +847,8 @@
                             <TextBlock Grid.Column="0" Classes="caption" FontSize="12" Text="{DynamicResource Sandbox.Checked}"
                                        IsVisible="{Binding Checked}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1" Classes="caption" FontSize="12" Text="{Binding ModelLine}" Margin="8,0"
-                                       Foreground="{DynamicResource Text3}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                       Foreground="{DynamicResource Text3}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       IsVisible="{Binding NoRoute}" />
                             <Button Grid.Column="2" Classes="mini check" IsVisible="{Binding Unchecked}"
                                     Content="{DynamicResource Sandbox.Check}" Command="{Binding CheckCommand}" />
                           </Grid>
@@ -1204,8 +1224,9 @@
                                   CommandParameter="{Binding}" />
                         </StackPanel>
                         <!-- who really answered this one (design 04, T5) -->
+                        <!-- design 05: kind · who answered · what was done -->
                         <TextBlock Name="AnswerStamp" Text="{Binding Stamp}" IsVisible="{Binding HasStamp}" FontSize="12"
-                                   Foreground="{DynamicResource Text2}" ToolTip.Tip="{DynamicResource Assistant.Stamp.Tip}" />
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text2}" ToolTip.Tip="{Binding StampTip}" />
                       </StackPanel>
                     </Border>
                   </Panel>
@@ -1270,7 +1291,34 @@
           </Button>
         </Grid>
         <ScrollViewer Grid.Row="1" Margin="0,8,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Name="HelpContent" Spacing="10" Margin="0,0,8,0">
+          <StackPanel Spacing="10" Margin="0,0,8,0">
+          <!-- design 05, 5.3: the guide's topics, one topic, or the page notes when there is no guide -->
+          <StackPanel Name="HelpGuide" Spacing="8" IsVisible="{Binding Help.IsList}">
+            <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Intro}" />
+            <TextBlock Name="HelpGone" Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Help.Guide.Gone}"
+                       IsVisible="{Binding Help.ShowGone}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Help.Guide.Hint}" />
+            <ItemsControl Name="HelpTopics" ItemsSource="{Binding Help.Topics}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:GuideTopicInfo">
+                  <Button Classes="link" MinHeight="36" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Content="{Binding Title}" FontSize="15" AutomationProperties.Name="{Binding Title}"
+                          Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).Help.OpenCommand}"
+                          CommandParameter="{Binding Id}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Help.Keys}" />
+          </StackPanel>
+          <StackPanel Name="HelpTopic" Spacing="8" IsVisible="{Binding Help.IsTopic}">
+            <Button Name="HelpBack" Classes="link" MinHeight="36" HorizontalAlignment="Left"
+                    Content="{DynamicResource Help.Guide.Back}" Command="{Binding Help.BackCommand}" />
+            <TextBlock Classes="sectionTitle" FontSize="16" TextWrapping="Wrap" Text="{Binding Help.TopicTitle}" />
+            <SelectableTextBlock Name="HelpTopicBody" mvvm:MarkdownText.Source="{Binding Help.TopicBody}" TextWrapping="Wrap"
+                                 FontSize="14" Foreground="{DynamicResource Text1}" />
+          </StackPanel>
+          <StackPanel Name="HelpContent" Spacing="10" IsVisible="{Binding Help.IsFallback}">
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Help.Guide.Missing}" />
             <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Intro}" />
             <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Today}" />
             <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Calendar}" />
@@ -1279,6 +1327,7 @@
             <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Sandbox}" />
             <TextBlock Classes="body" FontSize="14" TextWrapping="Wrap" Text="{DynamicResource Help.Privacy}" />
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Help.Keys}" />
+          </StackPanel>
           </StackPanel>
         </ScrollViewer>
       </Grid>
@@ -1554,13 +1603,25 @@
               <TextBlock Classes="glyph" Text="&#xE72E;" FontSize="15" Foreground="{DynamicResource PendingInk}"
                          HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
-            <TextBlock Classes="sectionTitle" FontSize="18" Text="{DynamicResource Privacy.Title}"
-                       VerticalAlignment="Center" />
+            <TextBlock Name="OutboundTitle" Classes="sectionTitle" FontSize="18" Text="{Binding Outbound.TitleText}"
+                       VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="600" />
           </StackPanel>
-          <TextBlock Classes="body" TextWrapping="Wrap" Text="{Binding Outbound.Summary}" />
+          <TextBlock Name="OutboundSummary" Classes="body" TextWrapping="Wrap" Text="{Binding Outbound.Summary}" />
+
+          <!-- design 05, 5.4: the local model's two forms quote what the student typed -->
+          <StackPanel Name="OutboundFocus" Spacing="4" IsVisible="{Binding Outbound.ShowFocus}">
+            <TextBlock Classes="caption" Text="{DynamicResource Privacy.Model.Yours}" />
+            <Border Classes="quote">
+              <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <SelectableTextBlock Text="{Binding Outbound.FocusText}" FontSize="13" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource Text1}" />
+              </ScrollViewer>
+            </Border>
+          </StackPanel>
 
           <!-- each place: what it says now, and what the redacted version says instead -->
-          <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                        IsVisible="{Binding Outbound.ShowSpots}">
             <ItemsControl Name="OutboundSpots" ItemsSource="{Binding Outbound.Spots}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:OutboundSpotRow">
@@ -1598,7 +1659,7 @@
                 </ScrollViewer>
               </Border>
             </StackPanel>
-            <StackPanel Grid.Column="2" Spacing="4">
+            <StackPanel Grid.Column="2" Spacing="4" IsVisible="{Binding Outbound.ShowRedacted}">
               <TextBlock Classes="caption" Text="{DynamicResource Privacy.After}" />
               <Border Classes="quote">
                 <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -1609,14 +1670,14 @@
             </StackPanel>
           </Grid>
 
-          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Privacy.Note}" />
+          <TextBlock Name="OutboundNote" Classes="caption" TextWrapping="Wrap" Text="{Binding Outbound.NoteText}" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-            <Button Name="OutboundCancel" Classes="mini" Content="{DynamicResource Privacy.Cancel}"
-                    Command="{Binding Outbound.CancelCommand}" />
-            <Button Name="OutboundOriginal" Classes="mini" Content="{DynamicResource Privacy.SendOriginal}"
-                    Command="{Binding Outbound.SendOriginalCommand}" />
+            <Button Name="OutboundCancel" Classes="mini" Classes.filled="{Binding Outbound.CancelIsPrimary}"
+                    Content="{DynamicResource Privacy.Cancel}" Command="{Binding Outbound.CancelCommand}" />
+            <Button Name="OutboundOriginal" Classes="mini" Classes.filled="{Binding Outbound.OriginalIsPrimary}"
+                    Content="{Binding Outbound.OriginalLabel}" Command="{Binding Outbound.SendOriginalCommand}" />
             <Button Name="OutboundRedacted" Classes="mini filled" Content="{DynamicResource Privacy.SendRedacted}"
-                    Command="{Binding Outbound.SendRedactedCommand}" />
+                    IsVisible="{Binding Outbound.RedactedIsPrimary}" Command="{Binding Outbound.SendRedactedCommand}" />
           </StackPanel>
         </StackPanel>
       </Border>

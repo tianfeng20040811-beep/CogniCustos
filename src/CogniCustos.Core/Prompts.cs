@@ -44,7 +44,8 @@ public sealed record PromptSpec(
         or PromptKeys.LecturePersona
         or PromptKeys.LectureOutline
         or PromptKeys.LectureVision
-        or PromptKeys.LectureKeyPoint;
+        or PromptKeys.LectureKeyPoint
+        or PromptKeys.HelpAnswer;
 }
 
 /// <summary>Stable keys. Code refers to these; the UI never contains the prompt text.</summary>
@@ -60,6 +61,8 @@ public static class PromptKeys
     public const string LectureVision = "lecture.vision-describe";
     public const string LectureKeyPoint = "lecture.key-point";
     public const string ProviderChatTemplate = "provider.chat-template";
+    public const string RouteClassify = "route.classify";
+    public const string HelpAnswer = "help.answer";
 
     public const string GroupPrompt = "prompt";
     public const string GroupParameter = "parameter";
@@ -160,18 +163,56 @@ public static class PromptCatalog
             []),
 
         new(
+            PromptKeys.RouteClassify,
+            PromptKeys.GroupPrompt,
+            "Prompt.Route.Title",
+            "Prompt.Route.Purpose",
+            "RequestClassifier.ClassifyAsync",
+            [
+                new("system", "Prompt.Route.System", """
+                    你是请求分类器。读学生的一句话，只输出下面四个词中的一个，不要解释，不要加标点：
+                    plan：要新建、修改或删除日程、任务、提醒、学习安排。
+                    howto：在问这个学习助手程序本身怎么用、某个功能在哪里。
+                    materials：在问课程内容、讲义或资料里的知识。
+                    chat：其他的闲聊、感受、写作或一般问题。
+                    例：“记得带计算器”是 plan；“死锁的四个条件”是 materials；“讲个笑话”是 chat；“复习表在哪看”是 howto。
+                    """, PromptSegmentKind.Locked),
+            ],
+            []),
+
+        new(
+            PromptKeys.HelpAnswer,
+            PromptKeys.GroupPrompt,
+            "Prompt.Help.Title",
+            "Prompt.Help.Purpose",
+            "CogniCustosRuntime.HowToReplyAsync",
+            [
+                new("instruction", "Prompt.Help.Instruction", """
+                    你是 CogniCustos 的助手。学生在问这个程序怎么用。只根据下面“使用说明”里的内容回答：
+                    1. 按步骤写，每步一行；按钮和页面的名字照抄说明里的写法。
+                    2. 说明里没有写的，就说“使用说明里没有写这一点”，不要自己编步骤。
+                    3. 不要调用工具，不要替学生做任何改动；直接写出回答的文字，不要输出 JSON。
+                    """, PromptSegmentKind.Editable),
+            ],
+            []),
+
+        new(
             PromptKeys.GuardPrivacy,
             PromptKeys.GroupPrompt,
             "Prompt.Privacy.Title",
             "Prompt.Privacy.Purpose",
-            "SensitiveContentChecker.CheckAsync",
+            "SensitiveContentChecker.ScreenAsync",
             [
-                new("system", "Prompt.Privacy.System",
-                    "你是本地隐私检查器。只回答一行：YES 或 NO，后接不超过 12 个字的中文理由。",
-                    PromptSegmentKind.Locked),
-                new("question", "Prompt.Privacy.Question",
-                    "以下文本是否包含个人敏感信息（姓名之外的身份证、学号、电话、邮箱、密码、密钥、银行卡、住址）？",
-                    PromptSegmentKind.Locked),
+                new("system", "Prompt.Privacy.System", """
+                    你是本机的隐私检查器，检查学生准备发给云端模型的一段话。只输出一行，不要解释。
+                    这段话里写出了具体的敏感内容时，输出 YES:类别。类别只能是下面六个词之一：
+                    password（密码、口令、验证码、取款码、密钥）、id_number（身份证号、护照号、学号等证件号码）、
+                    contact（电话、邮箱、住址）、bank（银行卡号、账户）、health（病情、诊断等健康信息）、other（其他只属于个人的敏感内容）。
+                    数字写成汉字或英文单词也算，例如“六个八”“one two three four”。
+                    只是提到这些词、没有写出具体内容时，输出 NO，例如“怎么改密码”“帮我给老师写封邮件”。
+                    课程、作业、考试、日程这类学习内容，输出 NO。
+                    """, PromptSegmentKind.Locked),
+                new("question", "Prompt.Privacy.Question", "要检查的话：", PromptSegmentKind.Locked),
             ],
             []),
 

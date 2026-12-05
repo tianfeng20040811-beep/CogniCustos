@@ -393,7 +393,7 @@ public sealed class LocalModelService
 /// reports unavailable instead of pretending to answer. The desktop app injects the real
 /// Ollama adapter; tests inject their own.
 /// </summary>
-internal sealed class StandbyOllamaProvider : IModelProvider
+internal sealed class StandbyOllamaProvider : IModelProvider, INetworkModel
 {
     public StandbyOllamaProvider(string baseUrl, string model)
     {

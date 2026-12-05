@@ -109,6 +109,8 @@ public sealed class DocLecture
     /// </summary>
     public async Task<string> AskAsync(DocQuestion question, byte[]? regionPng, CancellationToken ct = default)
     {
+        // the question the student typed on the reader page is what the local model looks at (design 05, K2)
+        using var focus = OutboundFocus.Enter(question.Question);
         var hasText = !string.IsNullOrWhiteSpace(question.RegionText);
         var provider = _models.Resolve(ModelRole.Reasoning);
 

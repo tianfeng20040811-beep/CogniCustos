@@ -37,6 +37,13 @@ public static class ChatAsk
         // who really answered (design 04, T5): the engine and the name, or the program, or nobody
         if (reply?.Stamp is { } stamp)
             Console.WriteLine($"stamp    : {stamp.Engine switch { "builtin" => "内置 · " + stamp.Name, "ollama" => "Ollama · " + stamp.Name, "cloud" => "云端 · " + stamp.Name, "program" => "program", "none" => "no model", _ => stamp.Name }}{(stamp.FellBack ? " (fell back)" : "")}");
+        // how the request was sorted and what was done (design 05, F25), as the codes the interface words
+        if (reply?.Route is { } route)
+        {
+            Console.WriteLine($"route    : {route.Kind}{(route.Did.Length > 0 ? " · " + route.Did : "")}{(route.Count > 0 ? " " + route.Count : "")}");
+            Console.WriteLine($"sorted   : {route.Basis}{(route.ClassifierModel is { } by ? " (" + by + ")" : "")}");
+            if (route.Guide is { Count: > 0 } guide) Console.WriteLine($"guide    : {string.Join("、", guide.Select(g => g.Title))}");
+        }
 
         if (reply?.Plan is { } plan)
         {

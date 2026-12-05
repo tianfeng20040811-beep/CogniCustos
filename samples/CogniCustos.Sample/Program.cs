@@ -80,6 +80,8 @@ internal static class Program
 
         if (Array.IndexOf(args, "--ask") >= 0) return ChatAsk.Run(args.Skip(Array.IndexOf(args, "--ask")).ToArray());
 
+        if (args.Contains("--screen-table")) return ScreenTable.Run();
+
         var askIndex = Array.IndexOf(args, "--reader-ask");
         if (askIndex >= 0)
         {

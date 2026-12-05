@@ -30,11 +30,12 @@ public static class ObjectiveTools
         ISensitiveContentChecker checker,
         Func<CloudGateway?> cloudAccessor,
         IOutboundAudit audit,
-        string readRoot,
-        string? dataRoot = null)
+        SelfDocsLayout layout,
+        IReadOnlyList<string> closedRoots)
     {
+        var readRoot = layout.Base;
         yield return new DelegateTool(
-            new ToolDescriptor("fs.read", "Read a text file. Read-only and confined to the application root, except the data folder (settings, keys and the student's data are reached through their own tools); the AI can read code and documents but cannot write anything.",
+            new ToolDescriptor("fs.read", "Read a text file. Read-only and confined to the program's own guide, source and README, never the data or settings folders (settings, keys and the student's data are reached through their own tools); the AI can read code and documents but cannot write anything.",
                 new[] { new ToolParameter("path", "string", "Absolute path, or a path relative to the application root", true) },
                 ToolKind.Read),
             (args, ct) =>
@@ -43,13 +44,16 @@ public static class ObjectiveTools
                 if (string.IsNullOrWhiteSpace(raw)) return Task.FromResult(ToolResult.Fail("path is required"));
 
                 var full = Path.IsPathRooted(raw) ? Path.GetFullPath(raw) : Path.GetFullPath(Path.Combine(readRoot, raw));
-                if (!IsInside(full, readRoot))
-                    return Task.FromResult(ToolResult.Fail(PromptLanguage.L($"拒绝：路径在应用目录之外（{readRoot}）",
-                        $"Refused: the path is outside the application folder ({readRoot})")));
+                // only the program's own guide, source and README (design 05, U3); not the folder it sits in
+                var allowed = layout.ReadRoots.Any(r => IsInside(full, r))
+                              || (layout.Readme is { } readme && string.Equals(Path.GetFullPath(readme), full, StringComparison.OrdinalIgnoreCase));
+                if (!allowed)
+                    return Task.FromResult(ToolResult.Fail(PromptLanguage.L($"拒绝：只能读程序自带的使用说明、源码和 README（{readRoot}）",
+                        $"Refused: only the program's own guide, source and README can be read ({readRoot})")));
                 // The data folder holds the cloud key (state/settings.json), mail app passwords
                 // (state/secrets.json) and the student's data; the AI reaches data through tools,
                 // never as files (found 11-29: both files were readable here).
-                if (dataRoot is not null && IsInside(full, dataRoot))
+                if (closedRoots.Any(c => IsInside(full, c)))
                     return Task.FromResult(ToolResult.Fail(PromptLanguage.L(
                         "拒绝：这是程序的数据文件夹（里面有设置、密钥和学生的数据），只能通过对应的工具读取。",
                         "Refused: this is the application's data folder (settings, keys and the student's data); it is read only through its own tools.")));
@@ -73,7 +77,7 @@ public static class ObjectiveTools
             });
 
         yield return new DelegateTool(
-            new ToolDescriptor("doc.search", "Search this application's own README and source code to explain how the system works.",
+            new ToolDescriptor("doc.search", "Search this application's own user guide, README and source code to explain how to use it and how it works.",
                 new[] { new ToolParameter("query", "string", "What to look up", true) },
                 ToolKind.Read),
             (args, _) =>

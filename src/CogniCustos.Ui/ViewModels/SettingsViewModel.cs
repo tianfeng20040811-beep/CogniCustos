@@ -106,7 +106,11 @@ public sealed class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowPrivacy));
             OnPropertyChanged(nameof(ShowPlaceholder));
             // the outbound record is read when its section is opened, so it is current
-            if (ShowPrivacy) Privacy.Refresh();
+            if (ShowPrivacy)
+            {
+                Privacy.Refresh();
+                _ = Privacy.ReadModelCheckAsync();
+            }
             // the portal's sign-in state and last read likewise
             if (ShowPortal) Portal.RequestRefresh();
             // the roles table looks again on this computer when its section opens (design 04, T2)

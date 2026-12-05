@@ -1713,8 +1713,8 @@ internal static partial class Program
             Check(panel.IsEffectivelyVisible, "the help panel did not open");
             var texts = panel.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty).ToList();
             Check(!texts.Contains(Localizer.Get("Help.Placeholder")), "the help panel still shows the placeholder");
-            foreach (var key in new[] { "Help.Today", "Help.Calendar", "Help.Study", "Help.Inbox", "Help.Sandbox", "Help.Privacy", "Help.Keys" })
-                Check(texts.Contains(Localizer.Get(key)), $"the help panel misses {key}");
+            // design 05: the demo carries a guide, so the panel lists its topics (the page notes are the fallback)
+            Check(texts.Contains(Localizer.Get("Demo.Guide.T1.Title")) && texts.Contains(Localizer.Get("Help.Keys")), "the help panel does not list the guide");
             var close = panel.GetVisualDescendants().OfType<Button>().First();
             Check(close.Bounds.Height >= 36, "the close button is under 36 high");
             close.Command!.Execute(null);
@@ -5041,6 +5041,8 @@ internal static partial class Program
         CalendarTests();
         // ---- models (design 04): Program.Models.cs ----
         ModelTests();
+        // ---- request routes, the guide, the AI notes' records (design 05): Program.Routes.cs ----
+        RouteTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;

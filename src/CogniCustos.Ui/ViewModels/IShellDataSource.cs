@@ -32,6 +32,9 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
 {
     /// <summary>Who really answered (design 04, T5); null: no stamp (a failed call).</summary>
     public AnswerStamp? Stamp { get; init; }
+
+    /// <summary>How the request was sorted and what was done (design 05, L1); null: the stamp alone.</summary>
+    public AnswerRoute? Route { get; init; }
 }
 
 public interface IShellDataSource
@@ -300,6 +303,24 @@ public interface IShellDataSource
 
     /// <summary>The latest request records, newest first, at most <paramref name="limit"/>.</summary>
     IReadOnlyList<SandboxRequest> SandboxRequests(int limit) => [];
+
+    /// <summary>The local-model check before the cloud (design 05, K9); not on the UI thread.</summary>
+    OutboundCheckInfo OutboundModelCheck() => OutboundCheckInfo.Unsupported;
+
+    /// <summary>Switch it on or off; null on success, else why not.</summary>
+    string? SetOutboundModelCheck(bool on) => CogniCustos.Ui.Localization.Localizer.Get("Privacy.ModelCheck.Unsupported");
+
+    /// <summary>How many request records there are (design 05, L9).</summary>
+    int SandboxRequestCount() => 0;
+
+    /// <summary>Deletes every request record and the work log (L8): how many were removed, or why not.</summary>
+    (int Removed, string? Failure) SandboxClearRequests() => (0, CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Clear.Unsupported"));
+
+    /// <summary>The guide's topics in the interface language, in order (design 05, U8); empty: no guide.</summary>
+    IReadOnlyList<GuideTopicInfo> GuideTopics() => [];
+
+    /// <summary>One guide topic in the interface language; null when it cannot be read.</summary>
+    GuideTopicText? GuideTopic(string id) => null;
 
     /// <summary>The user marks something the AI wrote as checked. Null on success, else the reason.</summary>
     string? SandboxMarkChecked(int entryId) =>

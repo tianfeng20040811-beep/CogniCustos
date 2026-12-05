@@ -487,6 +487,17 @@
               <TextBlock Text="{DynamicResource Privacy.Section.How}" FontSize="13.5" LineHeight="20"
                          Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
 
+              <!-- design 05, 5.5: the local model's look at what was typed, switched here; it saves on click -->
+              <StackPanel Spacing="4" IsVisible="{Binding Settings.Privacy.ShowModelCheck}">
+                <CheckBox Name="PrivacyModelCheck" IsChecked="{Binding Settings.Privacy.ModelCheckOn}">
+                  <TextBlock Text="{DynamicResource Privacy.ModelCheck.Toggle}" FontSize="13.5" TextWrapping="Wrap" />
+                </CheckBox>
+                <TextBlock Name="PrivacyModelCheckState" Text="{Binding Settings.Privacy.ModelCheckState}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource Privacy.ModelCheck.Scope}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              </StackPanel>
+
               <!-- 数据目录与更新：大文件放哪，以及检查新版本 -->
               <StackPanel Spacing="6" Margin="0,6,0,0">
                 <TextBlock Text="{Binding Settings.Storage.Header}" FontSize="16" FontWeight="SemiBold"

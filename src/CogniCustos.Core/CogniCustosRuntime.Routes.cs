@@ -1,0 +1,215 @@
+using System.Text;
+using CogniCustos.Contracts;
+
+namespace CogniCustos.Core;
+
+/// <summary>"How do I use this?" answered from the guide (design 05, U6), and the record of unconfirmed lookups (L6).</summary>
+public sealed partial class CogniCustosRuntime
+{
+    private const int GuideClip = 700;
+    private const int GuideBudget = 1500;
+    private const int GuideVerbatimClip = 1200;
+    private const double SelfDocsThreshold = 0.6;
+
+    /// <summary>
+    /// U6's four endings: the guide found and a model words it; found but no model, so the guide text
+    /// itself; not in the guide, then README and source; nothing at all, said by the program.
+    /// </summary>
+    private async Task<ChatReply> HowToReplyAsync(string userMessage, RouteDecision decision, Trace trace, CancellationToken ct)
+    {
+        var guide = decision.Guide.Where(h => h.Score >= CogniCustos.Core.SelfDocs.GuideThreshold).Take(2).ToList();
+        var carried = Manual.TopicCount("zh") + Manual.TopicCount("en") > 0;
+
+        ChatReply ByProgram(string answer, string did)
+        {
+            trace.Model = "program:guide";
+            trace.Did = did;
+            return ChatReply.Of(answer) with { ByProgram = true };
+        }
+
+        if (!carried)
+            return ByProgram(PromptLanguage.L("这份程序没有带使用说明文件，所以这个问题我答不了。",
+                "This copy of the program has no guide files, so I cannot answer this."), "guide-none");
+
+        var provider = Models.Resolve(ModelRole.Reasoning);
+        var hasModel = provider is not StandbyModelProvider;
+
+        if (guide.Count == 0)
+        {
+            var notes = Manual.SearchNotes(userMessage, 3).Where(h => h.Score >= SelfDocsThreshold).ToList();
+            if (notes.Count > 0 && hasModel)
+            {
+                var block = string.Join("\n\n", notes.Select(n => $"[{n.Source}]\n{SensitiveContentChecker.ClipSafely(n.Snippet, GuideClip)}"));
+                var answer = await AskGuideModelAsync(provider, userMessage, block, trace, ct).ConfigureAwait(false);
+                if (answer is not null)
+                {
+                    trace.Did = "selfdocs";
+                    trace.Retrieved.AddRange(notes.Select(n => n.Source));
+                    var from = PromptLanguage.L("出自程序自带的说明和代码：", "From the app's own notes and code: ")
+                               + string.Join(PromptLanguage.L("；", "; "), notes.Select(n => n.Source));
+                    return new ChatReply(answer, [from]);
+                }
+            }
+
+            var shown = userMessage.Trim();
+            if (shown.Length > 60) shown = shown[..60] + "…";
+            return ByProgram(PromptLanguage.L(
+                $"使用说明里没有找到和“{shown}”有关的内容，所以我不编步骤。可以点左下角的“帮助”看全部篇目，或者换个说法再问。",
+                $"The guide has nothing on \"{shown}\", so I will not make up steps. Open Help at the bottom left for all topics, or ask in other words."),
+                "guide-none");
+        }
+
+        foreach (var hit in guide) trace.Guide.Add(new GuideRef(hit.Id, hit.Title));
+        trace.Retrieved.AddRange(guide.Select(h => PromptLanguage.L($"使用说明《{h.Title}》", $"Guide: {h.Title}")));
+
+        if (hasModel)
+        {
+            var parts = new List<string>();
+            var size = 0;
+            foreach (var hit in guide)
+            {
+                var body = SensitiveContentChecker.ClipSafely(hit.Body, GuideClip);
+                if (parts.Count > 0 && size + body.Length > GuideBudget) break;
+                parts.Add(PromptLanguage.L($"《{hit.Title}》", $"\"{hit.Title}\"") + "\n" + body);
+                size += body.Length;
+            }
+
+            var answer = await AskGuideModelAsync(provider, userMessage, string.Join("\n\n", parts), trace, ct).ConfigureAwait(false);
+            if (answer is not null)
+            {
+                trace.Did = "guide";
+                // the topics named above the answer (design 05, 5.2 when the chips are not built)
+                var from = PromptLanguage.L("出自使用说明：", "From the guide: ")
+                           + string.Join(PromptLanguage.L("、", ", "), trace.Guide.Select(g => PromptLanguage.L($"《{g.Title}》", $"\"{g.Title}\"")));
+                return new ChatReply(answer, [from]);
+            }
+        }
+
+        // no model, or the model gave nothing usable: the topic as written (ending ②)
+        var first = guide[0];
+        trace.Guide.RemoveAll(g => g.Id != first.Id);
+        var lead = hasModel
+            ? PromptLanguage.L($"模型这次没有答上来，下面是使用说明《{first.Title}》的原文：", $"The model could not answer this time; here is the guide topic \"{first.Title}\" as written:")
+            : PromptLanguage.L($"现在没有可用的模型，下面是使用说明《{first.Title}》的原文：", $"No model is available, so here is the guide topic \"{first.Title}\" as written:");
+        var text = first.Body.Length <= GuideVerbatimClip ? first.Body : first.Body[..GuideVerbatimClip] + "…";
+        return ByProgram(lead + "\n\n" + text, "guide-verbatim");
+    }
+
+    /// <summary>One model call, no tools; null when the reply is a tool call, empty, or the call failed.</summary>
+    private async Task<string?> AskGuideModelAsync(IModelProvider provider, string question, string guideBlock, Trace trace, CancellationToken ct)
+    {
+        var guidance = GuidanceBlock(forRequest: false, forCloud: true, trace);
+        var user = new StringBuilder();
+        if (guidance.Length > 0) user.Append(guidance).Append("\n\n");
+        // the guide first and the question last: with the question first, qwen2.5:3b answered from one part of the
+        // topic, or said the guide had nothing (12-06)
+        user.Append(PromptLanguage.L("--- 使用说明 ---", "--- The guide ---")).Append('\n').Append(guideBlock).Append("\n\n");
+        user.Append(PromptLanguage.L("学生的问题：", "The student's question: ")).Append(question.Trim());
+
+        try
+        {
+            var reply = await ModelCalls.CompleteAsync(provider, PromptCatalog.Render(PromptKeys.HelpAnswer), user.ToString(), ct,
+                Models as ModelRouter).ConfigureAwait(false);
+            trace.Model = reply.ServedBy.Id;
+            trace.FellBack |= reply.FellBack;
+            var raw = reply.Text ?? string.Empty;
+            // a model used to the chat protocol may still answer {"action":"answer",…}: take the text, run nothing
+            var call = AgentProtocol.Parse(raw, _ => false);
+            if (call is not null)
+            {
+                if (call.Kind != AgentProtocol.Kind.Answer) return null;
+                raw = call.Text;
+            }
+
+            var (text, _) = ToolSyntax.Remove(raw);
+            text = DropLanguageTalk(text.Trim());
+            return text.Length == 0 || text.StartsWith("(内置模型调用失败", StringComparison.Ordinal) ? null : text;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log?.Invoke("how-to answer: the model call failed: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// K9: the student's choice when they made one; otherwise on when a local reasoning model is registered
+    /// (registered, not "answering right now", so an Ollama that is closed leads to a question, not to no check).
+    /// </summary>
+    public bool ModelCheckOn()
+    {
+        bool? chosen = null;
+        if (SettingsPath.Length > 0)
+        {
+            try { chosen = SettingsStore.Load(SettingsPath).OutboundModelCheck; }
+            catch (Exception) { /* an unreadable file: follow the machine */ }
+        }
+
+        return chosen ?? OnDevice.Reasoning(Models, availableOnly: false) is not null;
+    }
+
+    /// <summary>For the privacy page: on or off, chosen or followed, which model, and whether it answers now. Not on the UI thread.</summary>
+    public (bool On, bool ChosenByStudent, string? ModelId, bool ModelAvailable) ModelCheckState()
+    {
+        bool? chosen = null;
+        if (SettingsPath.Length > 0)
+        {
+            try { chosen = SettingsStore.Load(SettingsPath).OutboundModelCheck; }
+            catch (Exception) { }
+        }
+
+        var registered = OnDevice.Reasoning(Models, availableOnly: false);
+        var available = OnDevice.Reasoning(Models);
+        return (chosen ?? registered is not null, chosen is not null, (available ?? registered)?.Id, available is not null);
+    }
+
+    /// <summary>Saves the student's choice, reading the file again first so nothing saved meanwhile is lost.</summary>
+    public (bool Ok, string Message) SetModelCheck(bool on)
+    {
+        if (SettingsPath.Length == 0) return (false, PromptLanguage.L("没有设置文件。", "There is no settings file."));
+        try
+        {
+            SettingsStore.Save(SettingsPath, SettingsStore.Load(SettingsPath) with { OutboundModelCheck = on });
+            return (true, string.Empty);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// A small model sometimes opens by repeating the answer-language rule ("The user's own language beats…",
+    /// measured with qwen2.5:3b on 12-06). That line is about the prompt, not the app: it is dropped when steps follow.
+    /// </summary>
+    internal static string DropLanguageTalk(string text)
+    {
+        var lines = text.Split('\n').ToList();
+        while (lines.Count > 1 && System.Text.RegularExpressions.Regex.IsMatch(lines[0],
+                   @"(?i)\b(?:language|interface language)\b|回答语言|界面语言|用户的语言|学生的语言")
+               && !System.Text.RegularExpressions.Regex.IsMatch(lines[0], @"^\s*\d+[.、]"))
+        {
+            lines.RemoveAt(0);
+            while (lines.Count > 1 && lines[0].Trim().Length == 0) lines.RemoveAt(0);
+        }
+
+        return string.Join("\n", lines).Trim();
+    }
+
+    /// <summary>Raw items by number ("raw #12, #15"); other unconfirmed lookups by tool name only (L6).</summary>
+    private static string RawIds(string tool, ToolResult result)
+    {
+        if (tool is "raw.list" or "raw.search")
+        {
+            var ids = System.Text.RegularExpressions.Regex.Matches(result.Content, @"#\s*([A-Za-z0-9\-]+)")
+                .Select(m => "#" + m.Groups[1].Value).Distinct().Take(12).ToList();
+            return ids.Count == 0 ? tool : $"{tool}: raw {string.Join(", ", ids)}";
+        }
+
+        return tool;
+    }
+}

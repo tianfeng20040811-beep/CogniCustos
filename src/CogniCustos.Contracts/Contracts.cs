@@ -51,6 +51,9 @@ public interface IModelProvider
     Task<float[]> EmbedAsync(string text, CancellationToken ct = default);
 }
 
+/// <summary>A model reached at a network address (Ollama, an OpenAI-compatible server).</summary>
+public interface INetworkModel { string BaseUrl { get; } }
+
 public interface IModelRouter
 {
     IReadOnlyList<IModelProvider> All { get; }
@@ -311,7 +314,9 @@ public sealed record OutboundRecord(
     int Length,
     bool Flagged,
     string Decision,
-    IReadOnlyList<string> Reasons);
+    IReadOnlyList<string> Reasons,
+    string? Check = null,
+    int? CheckMs = null);
 
 public interface IOutboundAudit
 {

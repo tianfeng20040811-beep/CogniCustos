@@ -38,4 +38,15 @@
     <ProjectReference Include="..\..\src\CogniCustos.Portal.Windows\CogniCustos.Portal.Windows.csproj" />
   </ItemGroup>
 
+  <!-- design 05 (U1, U2): the user guide sits beside the program; a published copy also carries the
+       Core and Ui source text and the README, so "how do I" and doc.search work without a checkout -->
+  <ItemGroup>
+    <None Include="..\..\docs\user-guide\**\*.md" Link="guide\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\src\CogniCustos.Core\**\*.cs" Exclude="..\..\src\CogniCustos.Core\bin\**;..\..\src\CogniCustos.Core\obj\**"
+          Link="source\src\CogniCustos.Core\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\src\CogniCustos.Ui\**\*.cs" Exclude="..\..\src\CogniCustos.Ui\bin\**;..\..\src\CogniCustos.Ui\obj\**"
+          Link="source\src\CogniCustos.Ui\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\README.md" Link="README.md" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -809,6 +809,26 @@ public sealed class ChatMessage : ObservableObject
     /// <summary>The structured stamp, kept so a language switch can reword it.</summary>
     public AnswerStamp? StampInfo { get; set; }
 
+    /// <summary>How the request was sorted (design 05); the line under the answer is made from it and the stamp.</summary>
+    public AnswerRoute? RouteInfo { get; set; }
+
+    private string _stampTip = string.Empty;
+
+    /// <summary>What the line under the answer says, and how the request was sorted.</summary>
+    public string StampTip
+    {
+        get => _stampTip.Length > 0 ? _stampTip : Localizer.Get("Assistant.Stamp.Tip");
+        set => Set(ref _stampTip, value ?? string.Empty);
+    }
+
+    /// <summary>Rewords the line and its tip (a language switch).</summary>
+    public void RefreshStamp()
+    {
+        if (StampInfo is null) return;
+        Stamp = RouteText.Line(RouteInfo, StampInfo);
+        StampTip = RouteText.Tip(RouteInfo);
+    }
+
     /// <summary>"已等 12 秒" / "云端已等 12 秒，最多等 45 秒".</summary>
     public string WaitText
     {

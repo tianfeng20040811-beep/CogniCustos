@@ -195,11 +195,13 @@ public sealed partial class DemoShellDataSource
         if (LooksLikePlanRequest(instruction))
         {
             var (plan, failure) = PlanStudy();
-            return plan is null ? new AssistantReply(failure ?? string.Empty, []) : new AssistantReply(string.Empty, [], plan);
+            var route = new AnswerRoute("study-plan", "", Basis: "plan-request");
+            return plan is null ? new AssistantReply(failure ?? string.Empty, []) { Route = route }
+                : new AssistantReply(string.Empty, [], plan) { Route = route };
         }
 
         var text = await AskAsync(instruction).ConfigureAwait(false);
-        return text is null ? null : new AssistantReply(text, []);
+        return text is null ? null : new AssistantReply(text, []) { Route = new AnswerRoute("chat", "", Basis: "question") };
     }
 
     /// <summary>The inbox row for the waiting draft, or null.</summary>

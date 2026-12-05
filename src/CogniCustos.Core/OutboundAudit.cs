@@ -94,7 +94,10 @@ public sealed class CloudGateway
 
     public async Task<CloudSendResult> SendAsync(string system, string text, CancellationToken ct = default)
     {
-        var check = await _checker.CheckAsync(system + "\n" + text, ct).ConfigureAwait(false);
+        // the rules only: the local model's look happens once, in the gate, on what the student typed
+        var check = SensitiveContentChecker.CheckRules(system + "\n" + text);
+        // /cloud and cloud.ask: this text is what goes out as typed; it covers an outer turn and restores it after
+        using var focus = OutboundFocus.Enter(text);
 
         try
         {

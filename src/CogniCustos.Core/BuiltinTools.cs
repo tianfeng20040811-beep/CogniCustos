@@ -108,7 +108,7 @@ public static class BuiltinTools
                 var p = gate.Propose(PromptLanguage.L($"完成任务 #{id}：{target.Title}", $"Complete task #{id}: {target.Title}"),
                     PromptLanguage.L("标记为完成", "Mark as done"), TargetTasksComplete, payload);
                 await sandbox.AppendThoughtAsync($"proposed completing #{id} -> {p.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.");
+                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.", p);
             });
 
         yield return new DelegateTool(
@@ -172,7 +172,7 @@ public static class BuiltinTools
                 var p = gate.Propose(PromptLanguage.L($"收录到知识库：{source}", $"Index into knowledge base: {source}"),
                     PromptLanguage.L($"{text!.Length} 字", $"{text!.Length} chars"), TargetKbIndex, payload);
                 await sandbox.AppendThoughtAsync($"proposed indexing '{source}' -> {p.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.");
+                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.", p);
             });
 
         yield return new DelegateTool(

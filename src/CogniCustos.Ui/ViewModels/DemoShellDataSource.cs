@@ -433,15 +433,24 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public IReadOnlyList<SandboxRequest> SandboxRequests(int limit)
     {
+        if (_requestsCleared) return [];
         var now = DateTime.Now;
         var plus2 = DateTime.Today.AddDays(2).ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture);
         return new List<SandboxRequest>
         {
             new(now.AddMinutes(-10), Localizer.Get("Demo.Sandbox.Q1"), "local:qwen2.5:3b", [],
-                [], Localizer.Get("Demo.Sandbox.A1"), 11, _checked.Contains(11)),
+                [], Localizer.Get("Demo.Sandbox.A1"), 11, _checked.Contains(11))
+            {
+                Stamp = new AnswerStamp("ollama", "qwen2.5:3b", false),
+                Route = new AnswerRoute("chat", "", Basis: "question"),
+            },
             new(now.AddDays(-1).AddMinutes(-30), Localizer.Get("Demo.Sandbox.Q2"), "local:qwen2.5:3b",
                 [Localizer.Get("Demo.Sandbox.R1")], [$"{plus2} 14:00–16:00 {Localizer.Get("Demo.Strip3")}", Localizer.Get("Demo.Sandbox.T1")],
-                Localizer.Get("Demo.Sandbox.A2"), 12, true),
+                Localizer.Get("Demo.Sandbox.A2"), 12, true)
+            {
+                Stamp = new AnswerStamp("ollama", "qwen2.5:3b", false),
+                Route = new AnswerRoute("planner", "proposals", 2, Basis: "change-request"),
+            },
         }.Take(Math.Max(0, limit)).ToList();
     }
 

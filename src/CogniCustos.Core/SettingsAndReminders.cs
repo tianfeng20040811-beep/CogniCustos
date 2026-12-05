@@ -62,6 +62,12 @@ public sealed record AppSettings
     public bool UseThunderbird { get; init; } = false;
 
     /// <summary>
+    /// Whether the local model looks at what the student typed before it goes to the cloud (design 05, K9).
+    /// Null follows the machine: on when a local reasoning model is registered.
+    /// </summary>
+    public bool? OutboundModelCheck { get; init; }
+
+    /// <summary>
     /// Thunderbird folders the user turned off ("account/folder"). Null or empty means
     /// "read everything that was found", so a fresh profile needs no configuration.
     /// </summary>

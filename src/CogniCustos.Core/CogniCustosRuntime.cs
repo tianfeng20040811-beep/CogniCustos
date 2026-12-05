@@ -35,6 +35,9 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>Another model answered than the one asked first.</summary>
     public bool FellBack { get; init; }
 
+    /// <summary>How the request was sorted and what the turn did (design 05, L1); null when no answer came (L3).</summary>
+    public RouteTrace? Route { get; init; }
+
     /// <summary>The answer as one text, notes first: what <see cref="CogniCustosRuntime.ChatAsync"/> has always returned.</summary>
     public string Combined => Notes.Count == 0 ? Answer : string.Join("\n\n", Notes) + "\n\n" + Answer;
 }
@@ -43,7 +46,7 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
 /// Wires the layers together. Everything below this class is replaceable through
 /// the interfaces in CogniCustos.Contracts; nothing here knows Avalonia exists.
 /// </summary>
-public sealed class CogniCustosRuntime
+public sealed partial class CogniCustosRuntime
 {
     /// <summary>How many tool calls one assistant turn may make before it must answer.</summary>
     public const int MaxToolSteps = 4;
@@ -445,6 +448,18 @@ public sealed class CogniCustosRuntime
     public IKnowledgeBase Knowledge { get; }
     public IModelRouter Models { get; }
     public ISelfDocs SelfDocs { get; }
+
+    /// <summary>The program's own guide, README and source (design 05, U1–U9).</summary>
+    public SelfDocs Manual => (SelfDocs)SelfDocs;
+
+    /// <summary>Whether a message the rules cannot sort asks the on-device model (A5); checks that are not about sorting turn it off.</summary>
+    public bool ClassifyByModel { get; set; } = true;
+
+    /// <summary>The newest records kept, the work log trimmed (L7); run at start-up and after each record.</summary>
+    public int PruneRequestRecords() => Sandbox is SandboxStore store ? store.PruneRequests(DateTimeOffset.Now) : 0;
+
+    /// <summary>Every request record and the work log, removed (L8).</summary>
+    public int ClearRequestRecords() => Sandbox is SandboxStore store ? store.ClearRequests() : 0;
     public ISensitiveContentChecker Checker { get; }
     public IOutboundAudit Audit { get; }
     public CloudGateway? Cloud { get; private set; }
@@ -509,8 +524,9 @@ public sealed class CogniCustosRuntime
         var poller = new InfoPoller(raw, gate, BuildSources(settingsPath, mailSource, webCookies, webFetcher), settingsPath, mail: mailLog);
         var emailAccounts = new EmailAccountsService(settingsPath);
         var webSources = new WebSourcesService(settingsPath);
-        var selfDocs = new SelfDocs(appRoot ?? CogniCustos.Core.SelfDocs.ResolveAppRoot());
-        var checker = new SensitiveContentChecker(models);
+        var selfDocs = new SelfDocs(appRoot is null ? SelfDocsLayout.Resolve() : SelfDocsLayout.ForRoot(appRoot));
+        CogniCustosRuntime? built = null;
+        var checker = new SensitiveContentChecker(models, () => built?.ModelCheckOn() == true);
         var audit = new OutboundAudit(Path.Combine(dataState, "outbound-audit.jsonl"));
         var outbound = new OutboundGuard(audit);
 
@@ -540,6 +556,12 @@ public sealed class CogniCustosRuntime
             MailSource = mailSource,
             Reminders = new ReminderLog(tasks.DbPath),
         };
+        built = rt;
+        // design 05, K1–K9: the local model looks at what the student typed when the rules find nothing
+        outbound.ModelCheckOn = rt.ModelCheckOn;
+        outbound.Screen = checker.ScreenAsync;
+        try { rt.PruneRequestRecords(); }
+        catch (Exception ex) { log?.Invoke("request record clean-up failed: " + ex.Message); }
         try { rt.Reminders.Forget(DateTime.Now.AddDays(-30)); }
         catch { /* an old ledger row left behind is harmless; start-up goes on */ }
         if (log is not null) rt.Log += log;
@@ -641,7 +663,7 @@ public sealed class CogniCustosRuntime
         foreach (var tool in PlannerTools.Create(sandbox, gate, tasks, schedule))
             registry.Register(tool);
 
-        foreach (var tool in ObjectiveTools.Create(selfDocs, checker, () => rt.Cloud, audit, selfDocs.Root, root))
+        foreach (var tool in ObjectiveTools.Create(selfDocs, checker, () => rt.Cloud, audit, selfDocs.Layout, [root, data]))
             registry.Register(tool);
 
         // Index the application's own docs/source once so doc.search works from the first turn.
@@ -689,20 +711,53 @@ public sealed class CogniCustosRuntime
     public async Task<ChatReply> ChatReplyAsync(string userMessage, ChatTurn? turn, CancellationToken ct = default)
     {
         using var entered = ChatTurn.Enter(turn);
+        if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
+        // sorted first (design 05, A2): rules, then the model on this computer, never the cloud
+        var decision = await RequestClassifier.ClassifyAsync(userMessage, q => Manual.SearchGuide(q),
+            ClassifyByModel ? () => OnDevice.Reasoning(Models) : null, ct: ct).ConfigureAwait(false);
         // a request for a study plan is drafted by the program, not answered by a model (UC09)
         var planAsk = StudyPlanner.Classify(userMessage);
         if (planAsk.Kind != PlanAskKind.None)
-            return (await StudyPlanReplyAsync(userMessage, planAsk, ct).ConfigureAwait(false)) with { ByProgram = true };
+        {
+            var planned = await StudyPlanReplyAsync(userMessage, planAsk, ct).ConfigureAwait(false);
+            return planned with
+            {
+                ByProgram = true,
+                Route = new RouteTrace("study-plan", "plan-request", null, "", 0, [], null, true, false, null, null),
+            };
+        }
 
-        var notice = MaterialNotice(userMessage);
+        // the answer to a command or a how-to question has nothing to do with the student's materials (A7 ④)
+        var notice = decision.Route is RequestRoute.Command or RequestRoute.HowTo ? null : MaterialNotice(userMessage);
         var trace = new Trace();
-        var pendingBefore = Gate.Pending().Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        var reply = await ChatCoreAsync(userMessage, trace, ct).ConfigureAwait(false);
+        var reply = await ChatCoreAsync(userMessage, decision, trace, ct).ConfigureAwait(false);
         // the stamp under the answer: who really answered, or the program, or nobody
         if (!reply.ByProgram && reply.ServedBy is null && trace.Model is { } model) reply = reply with { ServedBy = model, FellBack = trace.FellBack };
-        Remember(userMessage, reply.Answer, trace.OwnNotes);
-        RecordRequest(userMessage, trace, pendingBefore, reply.Answer);
+        if (!trace.Failed) reply = reply with { Route = RouteOf(decision, trace, reply) };
+        if (reply.Route is { } route && trace.Check is { } check) reply = reply with { Route = route with { Check = check, CheckMs = trace.CheckMs } };
+        Remember(userMessage, reply.Answer, trace.OwnNotes, unsent: !trace.Sent);
+        RecordRequest(userMessage, trace, reply.Answer, reply.Route);
         return notice is null ? reply : reply with { Notes = [notice, .. reply.Notes] };
+    }
+
+    /// <summary>L2: the kind, who answered and what was done, from facts the turn collected.</summary>
+    private static RouteTrace RouteOf(RouteDecision decision, Trace trace, ChatReply reply)
+    {
+        var route = decision.Route;
+        // the model looked passages up itself: it was a question about the materials after all
+        if (route is RequestRoute.Chat or RequestRoute.Other && trace.Passages.Count > 0) route = RequestRoute.Materials;
+        var staged = trace.Staged.Count;
+        var (did, count) = route switch
+        {
+            RequestRoute.HowTo => (trace.Did ?? "guide-none", trace.Did == "guide" ? trace.Guide.Count : 0),
+            RequestRoute.Materials => ("passages", trace.Passages.Count),
+            RequestRoute.Planner => staged > 0 ? ("proposals", staged) : ("no-proposal", 0),
+            RequestRoute.Chat => staged > 0 ? ("proposals", staged) : ("", 0),
+            RequestRoute.Other => staged > 0 ? ("proposals", staged) : ("unsorted", 0),
+            _ => ("", 0),
+        };
+        return new RouteTrace(RequestClassifier.Code(route), decision.Basis, decision.ClassifierModel, did, count,
+            trace.Guide, reply.ServedBy, reply.ByProgram, reply.FellBack, null, null);
     }
 
     /// <summary>
@@ -733,7 +788,7 @@ public sealed class CogniCustosRuntime
     private const int AnswerClip = 300;
 
     /// <summary>Private: the turn's prompt held the student's own notes, so a cloud model never sees it.</summary>
-    private readonly List<(string Question, string Answer, bool Private)> _turns = [];
+    private readonly List<(string Question, string Answer, bool Private, bool Unsent)> _turns = [];
 
     /// <summary>A new conversation: earlier turns are not sent any more.</summary>
     public void ResetConversation()
@@ -741,12 +796,12 @@ public sealed class CogniCustosRuntime
         lock (_turns) _turns.Clear();
     }
 
-    private void Remember(string question, string answer, bool withOwnNotes)
+    private void Remember(string question, string answer, bool withOwnNotes, bool unsent = false)
     {
         if (string.IsNullOrWhiteSpace(question) || question.TrimStart().StartsWith('/') || string.IsNullOrWhiteSpace(answer)) return;
         lock (_turns)
         {
-            _turns.Add((question.Trim(), answer.Trim(), withOwnNotes));
+            _turns.Add((question.Trim(), answer.Trim(), withOwnNotes, unsent));
             while (_turns.Count > TurnsKept) _turns.RemoveAt(0);
         }
     }
@@ -768,7 +823,8 @@ public sealed class CogniCustosRuntime
 
         lock (_turns)
         {
-            var turns = _turns.Where(t => !forCloud || !t.Private).ToList();
+            // a turn that never went to the cloud is not sent there later as background (design 05, K11)
+            var turns = _turns.Where(t => !forCloud || (!t.Private && !t.Unsent)).ToList();
             // an answer built on a private turn may repeat it: this turn is private too
             if (turns.Any(t => t.Private)) trace.OwnNotes = true;
             if (turns.Count == 0) return string.Empty;
@@ -866,7 +922,7 @@ public sealed class CogniCustosRuntime
     /// Whether a changing tool may run: every one only proposes, so only a message with no word of
     /// change at all ("几点？", "what is the input?") is held back.
     /// </summary>
-    private static bool MayChange(string text) =>
+    internal static bool MayChange(string text) =>
         IsChangeRequest(text) || (!AskingForm.IsMatch(text) && ChangeVerb.IsMatch(NounUses.Replace(text, " ")));
 
     private const string Done = "(安排|添加|加入|加到|加上|记下|记录|创建|删除|取消|设置|设好|排好|排到|放进|写入|改到|改成|改为|修改了|挪到)";
@@ -931,9 +987,9 @@ public sealed class CogniCustosRuntime
                || System.Text.RegularExpressions.Regex.IsMatch(t, @"\b(it|its|they|them)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
-    private async Task<(IReadOnlyList<KnowledgeHit> Used, bool Searched)> FindMaterialAsync(string question, CancellationToken ct)
+    private async Task<(IReadOnlyList<KnowledgeHit> Used, bool Searched)> FindMaterialAsync(string question, bool lookup, CancellationToken ct)
     {
-        if (!LooksLikeQuestion(question) || Knowledge.Documents().Count == 0) return ([], false);
+        if (!lookup || Knowledge.Documents().Count == 0) return ([], false);
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         // a follow-up ("那 extend 呢？", or a bare "几点？") is searched with the last question that had content
@@ -1420,8 +1476,11 @@ public sealed class CogniCustosRuntime
 
         var answer = plan.Sentence;
         var trace = new Trace { Model = "program:study-plan" };
-        Remember(userMessage, answer, true);
-        RecordRequest(userMessage, trace, pendingBefore, answer);
+        if (plan.ProposalId is { } staged && !pendingBefore.Contains(staged) && Gate.Pending().FirstOrDefault(p => p.Id == staged) is { } fresh)
+            trace.Staged.Add(fresh);
+        Remember(userMessage, answer, true, unsent: true);
+        RecordRequest(userMessage, trace, answer,
+            new RouteTrace("study-plan", "plan-request", null, "", trace.Staged.Count, [], null, true, false, null, null));
         var notes = PendingStudyPlan() is not null ? new[] { PlanSentences.Note() } : [];
         return new ChatReply(answer, notes) { StudyPlan = plan };
     }
@@ -1503,6 +1562,25 @@ public sealed class CogniCustosRuntime
 
         /// <summary>The prompt held paragraphs the student wrote in their notes (local models only).</summary>
         public bool OwnNotes { get; set; }
+
+        /// <summary>Proposals this turn's own tool calls staged (L5); not whatever else arrived meanwhile.</summary>
+        public List<Proposal> Staged { get; } = [];
+
+        /// <summary>Passages from the student's materials put in the prompt or looked up by the model.</summary>
+        public List<KnowledgeHit> Passages { get; set; } = [];
+
+        /// <summary>For a how-to answer: guide, guide-verbatim, guide-none or selfdocs.</summary>
+        public string? Did { get; set; }
+
+        public List<GuideRef> Guide { get; } = [];
+
+        /// <summary>No answer came (the model failed, or the student kept it from the cloud): no route line (L3).</summary>
+        public bool Failed { get; set; }
+
+        /// <summary>What the student typed went to the cloud this turn, and how it was checked before (K10, K11).</summary>
+        public bool Sent { get; set; }
+        public string? Check { get; set; }
+        public int? CheckMs { get; set; }
     }
 
     private static string Clipped(string text, int length)
@@ -1516,14 +1594,15 @@ public sealed class CogniCustosRuntime
         + Clipped(hit.Snippet, RecordedSnippet);
 
     /// <summary>Only requests a model handled; a failure to record never breaks the answer.</summary>
-    private void RecordRequest(string question, Trace trace, IReadOnlySet<string> pendingBefore, string answer)
+    private void RecordRequest(string question, Trace trace, string answer, RouteTrace? route)
     {
         if (trace.Model is not { } model || Sandbox is not SandboxStore store) return;
         try
         {
-            var proposals = Gate.Pending().Where(p => !pendingBefore.Contains(p.Id)).Select(p => p.Title).ToList();
+            var proposals = trace.Staged.Select(p => p.Title).ToList();
             store.RecordRequest(new RequestTrace(question.Trim(), model, trace.Retrieved.Distinct().ToList(), proposals,
-                answer.Length <= RecordedAnswer ? answer : answer[..RecordedAnswer] + "…"));
+                answer.Length <= RecordedAnswer ? answer : answer[..RecordedAnswer] + "…", route?.ToJson()));
+            store.PruneRequests(DateTimeOffset.Now);
         }
         catch (Exception ex)
         {
@@ -1571,13 +1650,33 @@ public sealed class CogniCustosRuntime
         return string.Join("\n\n", blocks);
     }
 
-    private async Task<ChatReply> ChatCoreAsync(string userMessage, Trace trace, CancellationToken ct)
+    private async Task<ChatReply> ChatCoreAsync(string userMessage, RouteDecision decision, Trace trace, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
         await Sandbox.AppendThoughtAsync("user: " + userMessage, ct).ConfigureAwait(false);
+        // what the student typed: the local model looks at this before anything goes to the cloud (K2)
+        using var focus = OutboundFocus.Enter(userMessage);
+        try
+        {
+            return await ChatTurnAsync(userMessage, decision, trace, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            trace.Sent = focus.Sent;
+            trace.Check = focus.Check;
+            trace.CheckMs = focus.CheckMs;
+        }
+    }
 
-        var direct = await TryDirectCommandAsync(userMessage, trace, ct).ConfigureAwait(false);
-        if (direct is not null) return ChatReply.Of(direct) with { ByProgram = true };
+    private async Task<ChatReply> ChatTurnAsync(string userMessage, RouteDecision decision, Trace trace, CancellationToken ct)
+    {
+        if (decision.Route == RequestRoute.Command)
+        {
+            var direct = await TryDirectCommandAsync(userMessage, trace, ct).ConfigureAwait(false);
+            if (direct is not null) return ChatReply.Of(direct) with { ByProgram = trace.Model is null, ServedBy = trace.Model };
+        }
+
+        if (decision.Route == RequestRoute.HowTo) return await HowToReplyAsync(userMessage, decision, trace, ct).ConfigureAwait(false);
 
         var provider = Models.Resolve(ModelRole.Reasoning);
         if (provider is StandbyModelProvider)
@@ -1585,7 +1684,6 @@ public sealed class CogniCustosRuntime
         trace.Model = provider.Id;
 
         var maxSteps = MaxToolSteps;
-        var pendingBefore = Gate.Pending().Count;
         var transcript = new StringBuilder();
         // small models get "周五" and "下午两点" wrong (F2): hand them the dates and times worked out in code
         var hints = new[] { RelativeDates.Hint(userMessage, DateTime.Today), SpokenTimes.Hint(userMessage) }
@@ -1595,20 +1693,21 @@ public sealed class CogniCustosRuntime
         // a question ("几点？") takes guidance placed after it as the request, so there it goes first
         // "周四帮我安排复习，可以吗？" asks for a change: it counts as a request
         var changing = IsChangeRequest(userMessage);
-        var mayChange = MayChange(userMessage);
-        var request = changing || !LooksLikeQuestion(userMessage);
+        // where the guidance goes and whether passages are looked up follow the route (design 05, A6)
+        var request = !decision.GuidanceFirst;
         var forCloud = provider is ICloudModelProvider || provider is FallbackModelProvider { CloudFirst: true };
         var guidance = GuidanceBlock(request, forCloud, trace);
         if (request && guidance.Length > 0) asked += "\n\n" + guidance;
         var background = string.Join("\n\n", new[] { request ? string.Empty : guidance, EarlierTurns(forCloud, trace) }.Where(part => part.Length > 0));
         if (background.Length > 0) asked = background + "\n" + PromptLanguage.L("--- 现在 ---", "--- Now ---") + "\n" + asked;
         // the student's own materials: code finds the passages, the model words the answer, code names the sources
-        var (used, searched) = await FindMaterialAsync(userMessage, ct).ConfigureAwait(false);
+        var (used, searched) = await FindMaterialAsync(userMessage, decision.Lookup, ct).ConfigureAwait(false);
         if (used.Count > 0) asked += "\n\n" + MaterialBlock(used);
         trace.Retrieved.AddRange(used.Select(RecordLine));
         // once someone else's text is in the context, nothing acts this turn without the student
         var tainted = used.Count > 0;
         var cited = used.ToList();
+        trace.Passages = cited;
         var notDone = new List<string>();
         var workingUser = asked;
         var made = new HashSet<string>(StringComparer.Ordinal);
@@ -1621,7 +1720,7 @@ public sealed class CogniCustosRuntime
             var notes = new List<string>();
             if (note is not null) notes.Add(note);
             // a small model may answer "done" for what is only staged: say what is still waiting
-            var waiting = Gate.Pending().Count - pendingBefore;
+            var waiting = trace.Staged.Count;
             if (notDone.Count > 0) notes.Add(RefusedNote(notDone));
             if (cited.Count > 0) notes.Add(SourcesNote(cited));
             else if (waiting == 0 && searched)
@@ -1665,6 +1764,7 @@ public sealed class CogniCustosRuntime
                 // nothing left the device: say so plainly instead of calling it a failure
                 if (answered) return Noted(refused.Message);
                 trace.Model = null;
+                trace.Failed = true;
                 return ChatReply.Of(refused.Message);
             }
             catch (Exception ex)
@@ -1672,6 +1772,7 @@ public sealed class CogniCustosRuntime
                 var failed = PromptLanguage.L($"模型调用失败（{provider.Id}）：{ex.Message}", $"The model call failed ({provider.Id}): {ex.Message}");
                 if (answered) return Noted(failed); // the note says what is already waiting in To confirm
                 trace.Model = null;
+                trace.Failed = true;
                 return ChatReply.Of(failed);
             }
 
@@ -1703,7 +1804,7 @@ public sealed class CogniCustosRuntime
                 outcome = PromptLanguage.L("这一轮带了资料、网页内容或学生的笔记，不会执行不经确认的操作。请直接回答问题，并告诉学生这一步没有做。",
                     "Materials, web text or the student's notes are in this turn, so nothing is done without confirmation. Answer the question and say this was not done.");
             }
-            else if (ChangingTools.Contains(call.ToolName) && LooksLikeQuestion(userMessage) && !mayChange)
+            else if (ChangingTools.Contains(call.ToolName) && decision.HoldChanges)
             {
                 heldBack = true;
                 // a bare "几点？" made 3B add a calendar entry (11-29): a question changes nothing
@@ -1716,6 +1817,7 @@ public sealed class CogniCustosRuntime
                 var result = await _registry.InvokeAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
                 Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
                 if (result.Ok && call.ToolName.Equals("sandbox.write", StringComparison.OrdinalIgnoreCase)) wroteNotes = true;
+                if (result.Ok && result.Data is Proposal proposal) trace.Staged.Add(proposal);
                 outcome = (result.Ok ? "" : PromptLanguage.L("错误：", "Error: ")) + result.Content;
                 if (result.Ok && OutsideText.Contains(call.ToolName)) tainted = true;
                 // passages the model looked up itself are named under the answer too
@@ -1726,7 +1828,8 @@ public sealed class CogniCustosRuntime
                 }
                 else if (result.Ok && OutsideText.Contains(call.ToolName))
                 {
-                    trace.Retrieved.Add(call.ToolName + ": " + Clipped(result.Content, RecordedSnippet));
+                    // unconfirmed material is not copied into the record: raw items by number, the rest by tool name (L6)
+                    trace.Retrieved.Add(RawIds(call.ToolName, result));
                 }
             }
             else
@@ -1745,7 +1848,7 @@ public sealed class CogniCustosRuntime
 
         // The model kept calling tools. What it proposed is waiting in To confirm, so say that instead of
         // showing the student the raw calls (small local models often stop only at the limit).
-        var staged = Gate.Pending().Count - pendingBefore;
+        var staged = trace.Staged.Count;
         if (staged > 0)
             return new ChatReply(PromptLanguage.L($"我生成了 {staged} 条提议，正在“待确认”里等你确认。",
                 $"I made {staged} proposals; they are waiting for you in To confirm."), note is null ? [] : [note]);

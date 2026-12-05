@@ -9,7 +9,15 @@ namespace CogniCustos.Ui.ViewModels;
 /// <param name="Decision">sent, sent-redacted, sent-after-consent, refused-by-user, refused-no-consent, send-failed (older files: refused, sent-overridden).</param>
 /// <param name="Reasons">What the local check found, already masked ("student_id: ******32"). A failed send adds
 /// "attempted: &lt;decision&gt;" and "error: &lt;message&gt;".</param>
-public sealed record OutboundLogRow(DateTime At, string Decision, string Provider, int Length, IReadOnlyList<string> Reasons);
+public sealed record OutboundLogRow(DateTime At, string Decision, string Provider, int Length, IReadOnlyList<string> Reasons,
+    string? Check = null, int? CheckMs = null);
+
+/// <summary>The local-model check before the cloud as the privacy section shows it (design 05, 5.5).</summary>
+public sealed record OutboundCheckInfo(bool Supported, bool On, bool ChosenByStudent, string? Model, bool ModelAvailable,
+    bool CloudInUse, int MaxChars)
+{
+    public static OutboundCheckInfo Unsupported { get; } = new(false, false, false, null, false, false, 0);
+}
 
 /// <summary>One record as the privacy section shows it, worded in the language current when it was built.</summary>
 public sealed class OutboundLogItem
@@ -26,7 +34,8 @@ public sealed class OutboundLogItem
 
         // what the check found, kept apart from what a failed send says about itself
         var findings = row.Reasons
-            .Where(r => !r.StartsWith(AttemptedPrefix, StringComparison.Ordinal) && !r.StartsWith(ErrorPrefix, StringComparison.Ordinal))
+            .Where(r => !r.StartsWith(AttemptedPrefix, StringComparison.Ordinal) && !r.StartsWith(ErrorPrefix, StringComparison.Ordinal)
+                        && !r.StartsWith(ModelPrefix, StringComparison.Ordinal))
             .Select(Finding)
             .ToList();
         var detail = findings.Count == 0
@@ -42,8 +51,22 @@ public sealed class OutboundLogItem
                 error ?? "?");
         }
 
-        Detail = detail;
+        // how the local model took part (design 05, 5.6); its flag is not one of the rules' findings
+        var check = row.Check switch
+        {
+            "model-clean" => string.Format(Localizer.Get("Privacy.Log.Check.model-clean"), Seconds(row.CheckMs)),
+            "model-flagged" => string.Format(Localizer.Get("Privacy.Log.Check.model-flagged"),
+                OutboundConsentViewModel.CategoryLabel(Tail(row.Reasons, ModelPrefix))),
+            "model-timeout" or "model-missing" or "model-error" => Localizer.Get("Privacy.Log.Check." + row.Check),
+            "model-partial" => string.Format(Localizer.Get("Privacy.Log.Check.model-partial"), 400),
+            _ => null,
+        };
+        Detail = check is null ? detail : string.Format(Localizer.Get("Privacy.Log.With"), detail, check);
     }
+
+    private const string ModelPrefix = "local-model: ";
+
+    private static string Seconds(int? ms) => ((ms ?? 0) / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
 
     public OutboundLogRow Row { get; }
 
@@ -62,7 +85,7 @@ public sealed class OutboundLogItem
     public bool WasRefused => Row.Decision.StartsWith("refused", StringComparison.Ordinal);
 
     /// <summary>Text left the device with the user's say-so, redacted or as written.</summary>
-    public bool WasSentAfterCheck => Row.Decision is "sent-redacted" or "sent-after-consent" or "sent-overridden";
+    public bool WasSentAfterCheck => Row.Decision is "sent-redacted" or "sent-after-consent" or "sent-overridden" or "sent-unscreened";
 
     public bool Failed => Row.Decision == "send-failed";
 
@@ -171,6 +194,85 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Set by the shell: reads the most recent records from the data source.</summary>
     public void Attach(Func<IReadOnlyList<OutboundLogRow>> load) => _load = load;
 
+    // ---------- the local-model check before the cloud (design 05, 5.5) ----------
+
+    private Func<Task<OutboundCheckInfo>>? _readCheck;
+    private Func<bool, string?>? _writeCheck;
+    private OutboundCheckInfo _check = OutboundCheckInfo.Unsupported;
+    private bool _applying;
+
+    public void AttachModelCheck(Func<Task<OutboundCheckInfo>> read, Func<bool, string?> write)
+    {
+        _readCheck = read;
+        _writeCheck = write;
+    }
+
+    public bool ShowModelCheck => _check.Supported;
+
+    /// <summary>The tick: clicking saves at once (no save button).</summary>
+    public bool ModelCheckOn
+    {
+        get => _check.On;
+        set
+        {
+            if (_applying || value == _check.On || _writeCheck is null) return;
+            var failure = _writeCheck(value);
+            if (failure is not null)
+            {
+                Message = failure;
+                OnPropertyChanged(nameof(ModelCheckOn)); // back to what it was
+                return;
+            }
+
+            Message = string.Empty;
+            ApplyModelCheck(_check with { On = value, ChosenByStudent = true });
+            _ = ReadModelCheckAsync();
+        }
+    }
+
+    public string ModelCheckState
+    {
+        get
+        {
+            var model = _check.Model is { } id && id.Contains(':') ? id[(id.IndexOf(':') + 1)..] : _check.Model ?? string.Empty;
+            var state = !_check.On
+                ? Localizer.Get(_check.ChosenByStudent ? "Privacy.ModelCheck.Off" : "Privacy.ModelCheck.AutoOff")
+                : _check.ModelAvailable
+                    ? string.Format(Localizer.Get("Privacy.ModelCheck.On"), model, _check.MaxChars)
+                    : Localizer.Get("Privacy.ModelCheck.OnNoModel");
+            return _check.CloudInUse ? state : state + " " + Localizer.Get("Privacy.ModelCheck.NoCloud");
+        }
+    }
+
+    /// <summary>Shows a state read in the background (tests call it directly).</summary>
+    public void ApplyModelCheck(OutboundCheckInfo info)
+    {
+        _applying = true;
+        try
+        {
+            _check = info;
+            OnPropertyChanged(nameof(ShowModelCheck));
+            OnPropertyChanged(nameof(ModelCheckOn));
+            OnPropertyChanged(nameof(ModelCheckState));
+        }
+        finally { _applying = false; }
+    }
+
+    /// <summary>Reading the state asks whether the local model answers, so it runs off the UI thread.</summary>
+    public async Task ReadModelCheckAsync()
+    {
+        if (_readCheck is null) return;
+        try
+        {
+            var info = await _readCheck().ConfigureAwait(true);
+            ApplyModelCheck(info);
+        }
+        catch (Exception)
+        {
+            // the tick keeps its last state
+        }
+    }
+
     // ---------- the portal access record (F8), the second block of the section ----------
 
     public ObservableCollection<PortalAccessItem> PortalRecords { get; } = [];
@@ -229,6 +331,7 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     {
         Rebuild();
         RebuildPortal();
+        OnPropertyChanged(nameof(ModelCheckState));
     }
 
     private void RebuildPortal()

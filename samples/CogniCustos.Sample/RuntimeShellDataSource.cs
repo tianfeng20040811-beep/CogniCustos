@@ -49,7 +49,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public IReadOnlyList<OutboundLogRow> OutboundRecords(int count) =>
         _rt.Audit.Recent(Math.Max(1, count))
-            .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons))
+            .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons, r.Check, r.CheckMs))
             .ToList();
 
     // ---------- the calendar and the reminders from one list (design 12): translation only, the rules are in Core ----------
@@ -118,8 +118,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public IReadOnlyList<SandboxRequest> SandboxRequests(int limit) =>
         Store is { } store
-            ? store.Requests(limit).Select(r => new SandboxRequest(r.At.LocalDateTime, r.Question, r.Model, r.Retrieved,
-                r.Proposals, r.Answer, r.AnswerId, r.Verified)).ToList()
+            ? store.Requests(limit).Select(RequestRow).ToList()
             : [];
 
     public string? SandboxMarkChecked(int entryId)
@@ -166,7 +165,9 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         {
             var prompt = new OutboundPrompt(question.Endpoint,
                 question.Findings.Select(f => new OutboundSpot(f.Kind, f.Before, f.After)).ToList(),
-                question.Original, question.Redacted);
+                question.Original, question.Redacted,
+                question.Kind switch { OutboundQuestionKind.ModelFlagged => "model", OutboundQuestionKind.Unscreened => "unscreened", _ => "rules" },
+                question.Category, question.ModelId, question.Why, question.Focus, question.Seconds, question.FocusLength, question.CheckedChars);
 
             var answer = await ask(prompt).WaitAsync(ct).ConfigureAwait(false);
             return answer switch
@@ -918,11 +919,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan);
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route) };
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes);
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route) };
     }
 
     // ---------- helpers ----------

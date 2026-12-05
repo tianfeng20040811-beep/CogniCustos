@@ -69,7 +69,7 @@ public static class PlannerTools
                 var proposal = gate.Propose(PromptLanguage.L($"新增计划：{title}", $"Plan: {title}"),
                     $"horizon={level}" + (due is null ? "" : $", due {due}"), TargetPlanAdd, payload);
                 await sandbox.AppendThoughtAsync($"proposed plan item '{title}' ({level}) -> {proposal.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {proposal.Id}. Waiting for confirmation.");
+                return ToolResult.Ok0($"staged as proposal {proposal.Id}. Waiting for confirmation.", proposal);
             });
 
         yield return new DelegateTool(
@@ -155,7 +155,7 @@ public static class PlannerTools
                 var shown = TitleWithPlace(title!, place);
                 var proposal = gate.Propose($"Block {date} {start}-{end}: {shown}", "calendar block" + note, TargetScheduleAdd, payload);
                 await sandbox.AppendThoughtAsync($"proposed block {date} {start}-{end} '{shown}' -> {proposal.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {proposal.Id}: {date} {start}-{end} {shown}. Waiting for confirmation.");
+                return ToolResult.Ok0($"staged as proposal {proposal.Id}: {date} {start}-{end} {shown}. Waiting for confirmation.", proposal);
             });
 
         yield return new DelegateTool(

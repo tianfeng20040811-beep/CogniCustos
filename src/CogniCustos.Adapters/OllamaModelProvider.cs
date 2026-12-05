@@ -10,7 +10,7 @@ namespace CogniCustos.Adapters;
 /// that dsh-plugin-ollama-bridge also speaks, so the two can coexist and either can
 /// be swapped: the design is reused, not the JavaScript.
 /// </summary>
-public sealed class OllamaModelProvider : IModelProvider
+public sealed class OllamaModelProvider : IModelProvider, INetworkModel
 {
     private readonly HttpClient _http;
     private readonly string _model;
