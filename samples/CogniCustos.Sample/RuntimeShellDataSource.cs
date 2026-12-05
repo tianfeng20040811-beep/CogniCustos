@@ -371,8 +371,35 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         if (string.IsNullOrEmpty(item.Ref)) return "this row has no proposal behind it";
 
+        // a material card downloads inside the apply, and that download needs the portal cookies:
+        // restore them first, or every confirmation after a restart fails as "a page, not a file"
+        RestorePortalSession();
+
+        // fetch the file before the gate opens its transaction: downloading inside it holds the
+        // database lock for the whole transfer, which is what made the window freeze
+        if (_rt.Gate.Pending().FirstOrDefault(p => p.Id == item.Ref) is { } proposal &&
+            proposal.Changes.FirstOrDefault(c => c.Target == PortalProposals.TargetFile) is { } file &&
+            UrlOf(file.Payload) is { Length: > 0 } url &&
+            _rt.Portal.PrefetchAsync(url).GetAwaiter().GetResult() is { } problem)
+        {
+            return problem;
+        }
+
         var result = _rt.Gate.Approve(item.Ref);
         return result.Ok ? null : result.Content;
+    }
+
+    private static string? UrlOf(string payload)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(payload);
+            return doc.RootElement.TryGetProperty("url", out var url) ? url.GetString() : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     public string? IncomingIgnored(CardItem item)

@@ -1,5 +1,5 @@
 > 开发、构建、自检与打包说明见 **[docs/README-CORE.md](docs/README-CORE.md)**（可运行骨架 + UI 沙箱 + 小样）。
-> 最新可运行版本：**[ver1.0.12_261201](../../releases/tag/ver1.0.12_261201)** — Windows x64，免安装，解压即可运行。
+> 最新可运行版本：**[ver1.0.13_261201](../../releases/tag/ver1.0.13_261201)** — Windows x64，免安装，解压即可运行。
 
 <div align="center">
 
@@ -183,7 +183,7 @@ flowchart TB
 
 ### 下载运行（推荐）
 
-1. 到 [Releases](../../releases/tag/ver1.0.12_261201) 下载 **CogniCustos-ver1.0.12_261201-win-x64.zip**；
+1. 到 [Releases](../../releases/tag/ver1.0.13_261201) 下载 **CogniCustos-ver1.0.13_261201-win-x64.zip**；
 2. 解压到任意目录（免安装，不需要另外装 .NET 运行时）；
 3. 双击 `CogniCustos.Sample.exe`。
 
@@ -206,9 +206,9 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 自包含发布、单文件、体积开销等细节见 [docs/README-CORE.md](docs/README-CORE.md)。
 
-### 这个版本里有什么（ver1.0.12_261201）
+### 这个版本里有什么（ver1.0.13_261201）
 
-> 相对 ver1.0.11：可移植性修复——Ollama 地址跟随设置、窗口在小屏/缩放下自动收进屏幕、更新检查的仓库可用环境变量覆盖；新增 docs/PORTABILITY-AUDIT.md（含换电脑测试清单）。
+> 相对 ver1.0.12：修复课件下载——确认前恢复门户会话、下载移出审批事务（不再卡死）、上限 32→128 MB，登录页响应会明确报错而不是存成文件。
 
 - 后端自检 **242 条**、界面测试 **202 条**全过；`Sample --check`（确认 → 落库全链路）通过
 - 任务 / 日历 / 待确认（可校对再确认）/ 知识库（按页导入、回答带来源）/ 点读（PDF 框选提问）
@@ -245,6 +245,6 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 <sub><b>CogniCustos</b> · Cognition × Custos · 认知的守护者</sub><br/>
 <sub>对齐 <b>SDG 4 优质教育</b> · MySTIE（AI · 数字技术 · 教育）· Madani（创新 · 可持续 · 信任 · 关怀）</sub><br/>
-<sub>项目处于早期阶段 · <b>ver1.0.12_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
+<sub>项目处于早期阶段 · <b>ver1.0.13_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
 
 </div>

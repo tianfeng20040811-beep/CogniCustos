@@ -4133,6 +4133,30 @@ internal static class Program
 
         await Check("portal: the diff says new / time-changed / unchanged for the same event", () => Task.FromResult(DiffCase()));
 
+        await Check("portal: a download that answers with a page is reported, not stored as a file", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-dl-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            rt.WebSources.Allow("localhost");
+
+            var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
+            {
+                ["/login/index.php"] = (200, "text/html; charset=utf-8",
+                    "<html><body>Please sign in</body></html>", null),
+            };
+
+            using var server = new RoutedStubServer(routes);
+            var problem = await rt.Portal.PrefetchAsync(server.Base + "/login/index.php");
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      problem={problem}");
+            return problem is { Length: > 0 }
+                   && (problem.Contains("登录", StringComparison.Ordinal)
+                       || problem.Contains("网页", StringComparison.Ordinal));
+        });
+
         await Check("portal: staging makes one card per event, and a second scan of the same pages makes none", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "portal-stage-" + Guid.NewGuid().ToString("N")[..6]);

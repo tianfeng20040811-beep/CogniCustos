@@ -56,7 +56,35 @@ public sealed record PortalScanOutcome(
 public sealed class PortalService
 {
     /// <summary>32 MiB: a planner PDF fits; a mislabelled recording does not.</summary>
-    private const long DownloadCap = 32L * 1024 * 1024;
+    private const long DownloadCap = 128L * 1024 * 1024;
+
+    // a file fetched just before the confirmation, so the approval transaction only imports it:
+    // downloading inside the transaction holds the database lock for the whole transfer
+    private readonly Dictionary<string, string> _prefetched = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Download the file a card is about and remember where it went. Called before the gate opens
+    /// its transaction; null on success, otherwise the reason the file could not be fetched.
+    /// </summary>
+    public async Task<string?> PrefetchAsync(string url, CancellationToken ct = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+
+        try
+        {
+            var (path, problem) = await DownloadAsync(url, timeout.Token).ConfigureAwait(false);
+            if (path is null)
+                return PromptLanguage.L("下载失败：" + problem, "Download failed: " + problem);
+
+            lock (_prefetched) _prefetched[url] = path;
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return PromptLanguage.L($"下载失败：{ex.Message}", $"Download failed: {ex.Message}");
+        }
+    }
 
     private readonly PortalSession _session;
     private readonly Func<IReadOnlyList<string>> _allowedDomains;
@@ -271,10 +299,23 @@ public sealed class PortalService
         var url = doc.RootElement.GetProperty("url").GetString() ?? string.Empty;
         var title = doc.RootElement.GetProperty("title").GetString() ?? url;
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var (path, problem) = await DownloadAsync(url, timeout.Token).ConfigureAwait(false);
-        if (path is null)
-            return ToolResult.Fail(PromptLanguage.L("下载失败：" + problem, "Download failed: " + problem));
+        // the card fetched the file before the transaction opened; import that copy when it is there
+        string? cached = null;
+        lock (_prefetched) _prefetched.TryGetValue(url, out cached);
+
+        string? path;
+        if (cached is not null && File.Exists(cached))
+        {
+            path = cached;
+        }
+        else
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var (downloaded, problem) = await DownloadAsync(url, timeout.Token).ConfigureAwait(false);
+            if (downloaded is null)
+                return ToolResult.Fail(PromptLanguage.L("下载失败：" + problem, "Download failed: " + problem));
+            path = downloaded;
+        }
 
         var material = MaterialReader.Read(path, _filesDir);
         if (!material.Ok)
