@@ -4662,6 +4662,37 @@ internal static partial class Program
             vm.StudyPlan.Legend[0].PickColorCommand.Execute(null);
             Check(vm.StudyPlan.Colors.IsOpen && !vm.StudyPlan.Looks.IsOpen, "both panels are open at once");
         });
+        Test("confirm_that_finishes_later_removes_the_card_it_confirmed", (_, _) =>
+        {
+            using var hold = new ManualResetEventSlim(false);
+            var source = new RecordingSource { HoldConfirm = hold };
+            source.ExtraRows.Add(new CardItem("Second item", "11/29 9am – 10am", "From example.org") { Ref = "p2" });
+            var shell = new ShellViewModel(source);
+            Pump();
+            var pending = shell.Cards[1];
+            var first = pending.Items.First(i => i.Ref == "p1");
+            var second = pending.Items.First(i => i.Ref == "p2");
+
+            shell.ConfirmIncomingCommand.Execute(first);
+            Pump();
+            // while the first is still being written, the student ignores the second
+            shell.IgnoreIncomingCommand.Execute(second);
+            Pump();
+            Check(shell.Dialog.Kind == DialogKind.IgnoreConfirm, "the ignore question did not open during a confirmation");
+            shell.Dialog.Buttons.First(b => b.Primary).Command.Execute(null);
+            Pump();
+            // a second confirm while one runs only says so
+            shell.ConfirmIncomingCommand.Execute(first);
+            Pump();
+            hold.Set();
+            PumpConfirmation(shell);
+
+            var left = pending.Items.Select(i => i.Ref).ToList();
+            Check(source.Confirmed.Count == 1 && source.Confirmed[0] == first, $"confirmed {source.Confirmed.Count} time(s)");
+            Check(source.Ignored.Contains(second), "the second card was not ignored");
+            Check(!left.Contains("p1") && !left.Contains("p2"), $"cards still pending: {string.Join(",", left)}");
+        });
+
         Test("plan_guards_a_snapshot_that_breaks_the_rules", (_, _) =>
         {
             var today = DateTime.Today;
@@ -4944,6 +4975,7 @@ internal sealed partial class RecordingSource : IShellDataSource
         [
             .. PortalRows,
             new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" },
+            .. ExtraRows,
         ]);
     }
 
@@ -4968,10 +5000,18 @@ internal sealed partial class RecordingSource : IShellDataSource
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) NoteCard() =>
         ("Notes", "", [new CardItem("A note")]);
 
+    /// <summary>Set by a test to hold a confirmation open until the test releases it.</summary>
+    public ManualResetEventSlim? HoldConfirm { get; set; }
+
+    /// <summary>More ordinary pending rows after the first one.</summary>
+    public List<CardItem> ExtraRows { get; } = [];
+
     public string? IncomingConfirmed(CardItem item)
     {
+        HoldConfirm?.Wait(TimeSpan.FromSeconds(10));
         Confirmed.Add(item);
         PortalRows.Remove(item); // a decided portal card is no longer pending
+        ExtraRows.Remove(item);
         return null;
     }
 
@@ -4979,6 +5019,7 @@ internal sealed partial class RecordingSource : IShellDataSource
     {
         Ignored.Add(item);
         PortalRows.Remove(item);
+        ExtraRows.Remove(item);
         return null;
     }
 

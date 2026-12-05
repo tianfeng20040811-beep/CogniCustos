@@ -257,6 +257,12 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 return;
             }
 
+            if (_confirming)
+            {
+                SetToast(Localizer.Get("Confirm.Working"));
+                return;
+            }
+
             _dialogItem = item;
             _dialogCard = Cards[1];
             _dialogOrigin = DialogOrigin.Pending;
@@ -1942,13 +1948,23 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
         // a portal material card downloads a file inside the apply: keep that off the UI thread,
         // and say so, or the window looks frozen until the download is done
-        if (_confirming) return;
+        if (_confirming)
+        {
+            SetToast(Localizer.Get("Confirm.Working"));
+            return;
+        }
+
         _confirming = true;
         SetToast(Localizer.Get("Confirm.Working"));
-        ConfirmationInFlight = ConfirmIncomingAsync(confirmed);
+        ConfirmationInFlight = ConfirmIncomingAsync(confirmed, _dialogCard);
     }
 
-    private async Task ConfirmIncomingAsync(CardItem confirmed)
+    /// <summary>
+    /// Runs off the UI thread. While it runs the student can open or decide another card, so the end
+    /// acts on the card it was given (<paramref name="confirmed"/>, <paramref name="card"/>), never on
+    /// the shared dialog fields, and closes the dialog only if it still shows this card.
+    /// </summary>
+    private async Task ConfirmIncomingAsync(CardItem confirmed, CardViewModel? card)
     {
         try
         {
@@ -1958,7 +1974,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             if (failure is { } reason)
             {
                 SetToast(reason);
-                FinishDialog();
+                CloseIfShowing(confirmed);
                 return;
             }
 
@@ -1966,7 +1982,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             // up here (a file or an archived item would land on the today line as if it were an event)
             if (confirmed.Portal is not null)
             {
-                FinishDialog(removeSource: true);
+                RemoveDecided(confirmed, card);
+                CloseIfShowing(confirmed);
                 ReloadBoards();
                 return;
             }
@@ -1974,7 +1991,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
             Cards[0].Items.Add(new CardItem(name, confirmed.When));
             Today.Add(name, urgent: false);
-            FinishDialog(removeSource: true);
+            RemoveDecided(confirmed, card);
+            CloseIfShowing(confirmed);
         }
         finally
         {
@@ -2089,22 +2107,30 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Ask(question);
     }
 
+    /// <summary>
+    /// A decided item leaves its card. One proposal can show as several rows (one per place it writes
+    /// to): once it is decided, all of them leave. Only the pending card: notes use the reference as an index.
+    /// </summary>
+    private void RemoveDecided(CardItem item, CardViewModel? card)
+    {
+        var reference = item.Ref;
+        card?.Remove(item);
+        if (card is not null && Cards.Count > 1 && ReferenceEquals(card, Cards[1]) && !string.IsNullOrEmpty(reference))
+        {
+            foreach (var sibling in card.Items.Where(i => i.Ref == reference).ToList()) card.Remove(sibling);
+        }
+    }
+
+    /// <summary>Close the dialog only when it still shows this item (the student may have moved on).</summary>
+    private void CloseIfShowing(CardItem item)
+    {
+        if (_dialogItem is null || ReferenceEquals(_dialogItem, item)) FinishDialog();
+    }
+
     /// <summary>The one way a dialog ends: forget the item, forget the origin, close the surface.</summary>
     private void FinishDialog(bool removeSource = false)
     {
-        if (removeSource && _dialogItem is not null)
-        {
-            var reference = _dialogItem.Ref;
-            var card = _dialogCard;
-            card?.Remove(_dialogItem);
-
-            // one proposal can show as several rows (one per place it writes to): once it is
-            // decided, all of them leave. Only the pending card: notes use the reference as an index.
-            if (card is not null && Cards.Count > 1 && ReferenceEquals(card, Cards[1]) && !string.IsNullOrEmpty(reference))
-            {
-                foreach (var sibling in card.Items.Where(i => i.Ref == reference).ToList()) card.Remove(sibling);
-            }
-        }
+        if (removeSource && _dialogItem is not null) RemoveDecided(_dialogItem, _dialogCard);
         _dialogItem = null;
         _dialogCard = null;
         _dialogOrigin = DialogOrigin.None;
