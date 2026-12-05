@@ -4004,6 +4004,8 @@ internal static class Program
                    && second.Cards.Count == 0 && second.Unchanged == 2;
         });
 
+        await PortalRoundChecks();
+
         await Check("web: reading a page with a keyword produces a pending proposal", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "webrun-" + Guid.NewGuid().ToString("N")[..6]);
@@ -4690,6 +4692,940 @@ internal static class Program
         return _failed == 0 ? 0 : 1;
     }
 
+    // ---------- the school portal, plan section 十.3 (F1-F11 Core side): made-up portal, loopback only ----------
+
+    /// <summary>
+    /// The portal round's checks: the read log and its retention, the throttle and the request ceiling,
+    /// the seed-host limit, structured outcomes, cancel and progress, sign-in state, the renderer lines,
+    /// and the course-file download outside the gate's transaction. Every page here is made up and served
+    /// by a loopback stub; nothing reaches a real portal.
+    /// </summary>
+    private static async Task PortalRoundChecks()
+    {
+        var language = PromptLanguage.Code;
+        PromptLanguage.Set("zh");
+        try
+        {
+            await PortalRoundChecksCore();
+        }
+        finally
+        {
+            PromptLanguage.Set(language);
+        }
+    }
+
+    private static async Task PortalRoundChecksCore()
+    {
+        await Check("schema: a v12 file upgrades to v13, keeps its rows, and upgrading again changes nothing", async () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "schema13-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var db = Path.Combine(dir, "old.db");
+            try
+            {
+                var now = new DateTimeOffset(2026, 11, 30, 14, 0, 0, TimeSpan.FromHours(8));
+                var tasks = new SqliteTaskStore(db);
+                await tasks.AddAsync("survives v13", "2026-12-01");
+                var store = new PortalEventStore(db);
+                var site = store.EnsureSite("https://portal.example.invalid/my/");
+                store.Record(site, [new PortalEvent("ABC101", PortalEventKind.Assignment, "Made-up Lab 1", Due: "2026-12-04")], now);
+
+                // what a v12 build left behind
+                ExecSql(db, "DROP TABLE portal_reads; DROP TABLE portal_requests; DROP TABLE portal_cards; PRAGMA user_version = 12;");
+                var before = (UserVersion(db), TableCount(db, "portal_reads"));
+
+                var log = new PortalReadLog(db);
+                var readId = log.BeginRead("portal.example.invalid", now, "https://portal.example.invalid/my/");
+                log.FinishRead(readId, now, 2, 3, 1, PortalReadCounts.Zero, PortalReadProblem.None);
+
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+                {
+                    conn.Open();
+                    SqliteSchema.EnsureUpgraded(conn);
+                }
+
+                _ = new PortalReadLog(db);
+                var version = UserVersion(db);
+                var survived = (await tasks.ListAsync()).Any(t => t.Title == "survives v13") && store.Active(site).Count == 1;
+                var reads = Scalar(db, "SELECT COUNT(*) FROM portal_reads;");
+                var siteLinked = Scalar(db, $"SELECT COUNT(*) FROM portal_reads WHERE id = {readId} AND site_id = {site};");
+                Console.WriteLine($"      before={before} after=v{version} survived={survived} reads={reads} siteLinked={siteLinked}");
+                return before == (12, -1) && version == 13 && survived && reads == 1 && siteLinked == 1
+                       && TableCount(db, "portal_requests") == 0 && TableCount(db, "portal_cards") == 0;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
+        await Check("portal log: rows read back newest first; 180 days are kept by instant, pending cards keep their facts", async () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "portallog-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var db = Path.Combine(dir, "log.db");
+            try
+            {
+                var now = new DateTimeOffset(2026, 11, 30, 14, 0, 0, TimeSpan.FromHours(8));
+                var gate = new ApprovalGate(db, Path.Combine(dir, "proposals.json"));
+                var log = new PortalReadLog(db);
+                const string host = "portal.example.invalid";
+
+                var old = log.BeginRead(host, now.AddDays(-200));
+                log.FinishRead(old, now.AddDays(-200), 3, 4, 2, new PortalReadCounts(1, 0, 0, 0, 0, 1, 0, 0), PortalReadProblem.None);
+                var expired = log.BeginRead(host, now.AddDays(-1));
+                log.FinishRead(expired, now.AddDays(-1), 0, 1, 0, PortalReadCounts.Zero, PortalReadProblem.Expired);
+                var recent = log.BeginRead(host, now.AddHours(-1));
+                log.FinishRead(recent, now.AddHours(-1), 5, 7, 3, new PortalReadCounts(2, 1, 1, 1, 1, 0, 1, 0), PortalReadProblem.Partial);
+
+                PortalRequestRecord Row(DateTimeOffset at, string path) => new(at, "read", host, path, null, 200, "ok", 10);
+                log.Write(old, Row(now.AddDays(-200), "/very/old"));
+                // just inside the keep period, written in UTC: as text it sorts before the cutoff, as an instant it is newer
+                log.Write(old, Row(now.AddDays(-PortalReadLog.KeepDays).AddHours(1).ToUniversalTime(), "/inside"));
+                // just outside, written at -05:00: as text it sorts after the cutoff, as an instant it is older
+                log.Write(old, Row(now.AddDays(-PortalReadLog.KeepDays).AddHours(-1).ToOffset(TimeSpan.FromHours(-5)), "/outside"));
+                log.Write(recent, Row(now.AddMinutes(-30), "/calendar/view.php?view=month"));
+                log.Write(null, new PortalRequestRecord(now.AddMinutes(-5), "sign-out", host, "", null, 0, "ok", 0));
+
+                // facts: one card still waiting (kept however old), one decided long ago (dropped)
+                var waiting = gate.Propose("made-up waiting card", "s", BuiltinTools.TargetTasksAdd, """{"title":"Made-up Quiz","level":"short"}""");
+                var decided = gate.Propose("made-up decided card", "s", BuiltinTools.TargetTasksAdd, """{"title":"Made-up Lab","level":"short"}""");
+                gate.Reject(decided.Id);
+                log.SaveCards(
+                [
+                    new PortalCardFacts(waiting.Id, old, PortalStagedKind.NewEvent, "ABC101", "Made-up Quiz", PortalEventKind.Test,
+                        "2026-12-04", "15:00", "17:00", null, null, "not-submitted", "https://portal.example.invalid/mod/quiz/view.php?id=1", now.AddDays(-300)),
+                    new PortalCardFacts(decided.Id, old, PortalStagedKind.TimeChanged, "ABC101", "Made-up Lab", PortalEventKind.Assignment,
+                        "2026-12-06", "23:59", null, "2026-12-04", null, null, null, now.AddDays(-300)),
+                ]);
+                log.SaveCards([new PortalCardFacts(waiting.Id, recent, PortalStagedKind.NewEvent, "ABC101", "Made-up Quiz 1", PortalEventKind.Test,
+                    "2026-12-04", "15:00", "17:00", null, null, "not-submitted", null, now.AddDays(-300))]);
+                var beforePrune = log.Cards([waiting.Id, decided.Id, "p-none"]);
+
+                var pruned = log.Prune(now);
+                var rows = log.Recent(10);
+                var cards = log.Cards([waiting.Id, decided.Id]);
+                var kept = cards.TryGetValue(waiting.Id, out var facts) ? facts : null;
+                var last = log.LastWithPages();
+
+                Console.WriteLine($"      pruned={pruned} rows={string.Join(",", rows.Select(r => r.Path.Length == 0 ? r.Action : r.Path))} " +
+                                  $"cards {beforePrune.Count}->{cards.Count} last={last?.Id} (recent={recent})");
+
+                return pruned == 4                                   // 2 request rows + the old read + the decided card's facts
+                       && rows.Select(r => r.Path).SequenceEqual(new[] { "", "/calendar/view.php?view=month", "/inside" })
+                       && rows[0].Action == "sign-out" && rows[0].ReadId is null && rows[1].ReadId == recent
+                       && rows.Zip(rows.Skip(1)).All(p => p.First.Id > p.Second.Id)
+                       && log.Read(old) is null
+                       && log.Read(expired)?.Problem == PortalReadProblem.Expired
+                       && last?.Id == recent && last.Counts.Gone == 1 && last.Counts.AlreadyPending == 1 && last.Problem == PortalReadProblem.Partial
+                       && beforePrune.Count == 2
+                       && cards.Count == 1 && kept is not null
+                       && kept.Title == "Made-up Quiz 1" && kept.ReadId == recent && kept.EndTime == "17:00"
+                       && kept.Activity == PortalEventKind.Test && kept.Status == "not-submitted" && kept.SourceUrl is null;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
+        await Check("portal: titles drop Moodle words for display; query values are masked except view", () =>
+        {
+            var titles = new[]
+            {
+                PortalDisplay.CleanTitle("Tutorial 2 Submission is due", "CMT221W") == "Tutorial 2 Submission",
+                PortalDisplay.CleanTitle("Reflection closes", "") == "Reflection",
+                PortalDisplay.CleanTitle("Quiz 1 opens", null) == "Quiz 1",
+                PortalDisplay.CleanTitle("CMT221W · Lab 5 Submission", "CMT221W") == "Lab 5 Submission",
+                PortalDisplay.CleanTitle("CMT221W Lab 5", "CMT221W") == "Lab 5",
+                PortalDisplay.CleanTitle("CMT221WX Lab", "CMT221W") == "CMT221WX Lab",
+                PortalDisplay.CleanTitle("closes", null) == "closes",
+                PortalDisplay.CleanDocumentTitle("Course Planner 2026/2027 File") == "Course Planner 2026/2027",
+                PortalDisplay.CleanDocumentTitle("Week 3 Folder") == "Week 3",
+                PortalDisplay.StatusCode("No submissions have been made yet") == "not-submitted",
+                PortalDisplay.StatusCode("Submitted for grading") == "submitted",
+                PortalDisplay.StatusCode("due") is null && PortalDisplay.StatusCode(null) is null,
+            };
+            var paths = new[]
+            {
+                PortalDisplay.MaskedPath(new Uri("https://portal.example.invalid/mod/assign/view.php?id=59819")) == "/mod/assign/view.php?id=…",
+                PortalDisplay.MaskedPath(new Uri("https://portal.example.invalid/calendar/view.php?view=upcoming&course=12#top")) == "/calendar/view.php?view=upcoming&course=…",
+                PortalDisplay.MaskedPath(new Uri("https://portal.example.invalid/x.php?sesskey")) == "/x.php?…",
+                PortalDisplay.MaskedPath(new Uri("https://portal.example.invalid/pluginfile.php/1/Course%20Planner.pdf")) == "/pluginfile.php/1/Course Planner.pdf",
+            };
+            Console.WriteLine($"      titles=[{string.Join(",", titles)}] paths=[{string.Join(",", paths)}]");
+            return Task.FromResult(titles.All(t => t) && paths.All(p => p));
+        });
+
+        await Check("throttle: one request at a time, each after a random 300-500 ms gap; a cancelled wait sends nothing", async () =>
+        {
+            var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.FromHours(8));
+            var waits = new List<TimeSpan>();
+            var throttle = new PortalThrottle(clock: () => now,
+                delay: (span, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    waits.Add(span);
+                    now += span;
+                    return Task.CompletedTask;
+                },
+                random: new Random(7));
+
+            for (var i = 0; i < 6; i++)
+            {
+                await using (await throttle.TurnAsync()) now += TimeSpan.FromMilliseconds(40);   // the request itself
+            }
+
+            // a second caller waits until the first one's turn ends
+            var first = await throttle.TurnAsync();
+            var second = throttle.TurnAsync();
+            await Task.Delay(50);
+            var heldBack = !second.IsCompleted;
+            await first.DisposeAsync();
+            await (await second.WaitAsync(TimeSpan.FromSeconds(2))).DisposeAsync();
+
+            // a cancel while waiting for the gap ends the wait; the next turn still comes
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var cancelled = false;
+            try { await throttle.TurnAsync(cts.Token); }
+            catch (OperationCanceledException) { cancelled = true; }
+            await (await throttle.TurnAsync().WaitAsync(TimeSpan.FromSeconds(2))).DisposeAsync();
+
+            Console.WriteLine($"      gaps(ms)={string.Join(",", waits.Select(w => (int)w.TotalMilliseconds))} heldBack={heldBack} cancelled={cancelled}");
+            return waits.Count >= 6
+                   && waits.All(w => w >= PortalThrottle.DefaultMin && w <= PortalThrottle.DefaultMax)
+                   && waits.Distinct().Count() > 1
+                   && heldBack && cancelled
+                   && PortalThrottle.None.Min == TimeSpan.Zero && PortalThrottle.None.Max == TimeSpan.Zero;
+        });
+
+        await Check("portal: requests are at least 300 ms apart, across a read and a download", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, """<html><body><a href="/course/view.php?id=3">ABC101</a></body></html>""", null),
+                ["/course/view.php"] = (200, Html, CoursePage("ABC101", ("resource", 25928, "Course Planner 2026/2027", "File")), null),
+                ["/mod/resource/view.php"] = (200, Html, """<html><body><a href="/pluginfile.php/7/mod_resource/content/1/planner.txt">planner.txt</a></body></html>""", null),
+                ["/pluginfile.php/7/mod_resource/content/1/planner.txt"] = (200, "text/plain; charset=utf-8", "Week 1: made-up planner text for the spacing check.", null),
+            });
+            using var rig = new PortalRig("portal-spacing", new PortalThrottle());
+
+            var read = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var card = rig.Gate.Pending().FirstOrDefault(p => p.Target == PortalProposals.TargetFile);
+            var download = card is null ? null : await rig.Portal.DownloadAndApproveAsync(card.Id);
+
+            var arrivals = server.Arrivals.Select(a => a.At).ToList();
+            var gaps = arrivals.Zip(arrivals.Skip(1), (a, b) => b - a).ToList();
+            Console.WriteLine($"      requests={arrivals.Count} gaps(ms)={string.Join(",", gaps.Select(g => (int)g.TotalMilliseconds))} " +
+                              $"read={read.Problem} files={read.Counts.Files} download={download?.Problem}");
+            return arrivals.Count == 4 && read.Counts.Files == 1 && download is { Ok: true }
+                   && gaps.All(g => g >= TimeSpan.FromMilliseconds(300));
+        });
+
+        await Check("portal: one read never sends more than 60 requests, failures included", async () =>
+        {
+            var links = string.Concat(Enumerable.Range(1, 80).Select(i => $"<a href=\"/mod/assign/view.php?id={1000 + i}\">Made-up {i}</a>"));
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, "<html><body>" + links + "</body></html>", null),
+                ["/mod/assign/view.php"] = (500, Html, "<html><body>made-up server error</body></html>", null),
+            });
+            using var rig = new PortalRig("portal-ceiling");
+
+            var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var rows = rig.Portal.Log!.Recent(500).Where(r => r.ReadId == outcome.ReadId).ToList();
+            Console.WriteLine($"      sent={server.Requests.Count} outcome.Requests={outcome.Requests} rows={rows.Count} " +
+                              $"pages={outcome.PagesRead} missed={outcome.PageNotes.Count} problem={outcome.Problem}");
+            return server.Requests.Count == PortalCrawler.MaxRequests
+                   && outcome.Requests == PortalCrawler.MaxRequests
+                   && rows.Count == PortalCrawler.MaxRequests
+                   && rows.Count(r => r.Result == "http-error") == PortalCrawler.MaxRequests - 1
+                   && outcome.PagesRead == 1 && outcome.Problem == PortalReadProblem.NothingRecognised;
+        });
+
+        await Check("portal: a read stays on the seed host even when another domain is allowed", async () =>
+        {
+            using var server = new RoutedStubServer(new());
+            server.Routes["/my/"] = (200, Html, $"""
+                <html><body>
+                <a href="http://localhost:{server.Port}/calendar/view.php?view=month">Calendar on another host</a>
+                <a href="/course/view.php?id=3">ABC101</a>
+                <a href="/mod/assign/index.php">Assignments</a>
+                </body></html>
+                """, null);
+            server.Routes["/course/view.php"] = (200, Html, CoursePage("ABC101"), null);
+            server.Routes["/mod/assign/index.php"] = (302, Html, "", $"http://localhost:{server.Port}/mod/assign/index.php?moved=1");
+            using var rig = new PortalRig("portal-seedhost", allowed: ["127.0.0.1", "localhost"]);
+
+            var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var rows = rig.Portal.Log!.Recent(50).Where(r => r.ReadId == outcome.ReadId).ToList();
+            Console.WriteLine($"      hosts asked={string.Join(",", server.Requests.Select(r => r.Host).Distinct())} " +
+                              $"rows={string.Join(" | ", rows.Select(r => $"{r.Host}{r.Path} {r.Status} {r.Result}"))}");
+            return server.Requests.Count == 3
+                   && server.Requests.All(r => r.Host == "127.0.0.1")
+                   && rows.Count == 4
+                   && rows.Any(r => r.Host == "localhost" && r.Status == 0 && r.Result == "not-allowed");
+        });
+
+        await Check("portal: every request is one log row with host, path and result, never page text", async () =>
+        {
+            const string marker = "MADE-UP-MARKER-7f3a";
+            using var server = new RoutedStubServer(new());
+            server.Routes["/my/"] = (200, Html, $"""
+                <html><body><p>{marker} dashboard</p>
+                <a href="/calendar/view.php?view=month">Calendar</a>
+                <a href="/course/view.php?id=59819">ABC101</a>
+                <a href="/mod/assign/index.php">Assignments</a>
+                </body></html>
+                """, null);
+            server.Routes["/course/view.php?id=59819"] = (302, Html, "", "/course/view.php?id=59819&section=2");
+            server.Routes["/course/view.php?id=59819&section=2"] = (200, Html, CoursePage("ABC101").Replace("<body>", $"<body><p>{marker}</p>"), null);
+            server.Routes["/calendar/view.php?view=month"] = (200, Html,
+                MonthPage(("2026-12-04", "mod_assign", "due", "/mod/assign/view.php?id=41", "Made-up Lab 1 is due")).Replace("<body>", $"<body><p>{marker}</p>"), null);
+            server.Routes["/calendar/view.php?view=upcoming"] = (200, Html, $"<html><body><p>{marker} upcoming</p></body></html>", null);
+            server.Routes["/mod/assign/index.php"] = (302, Html, "", $"http://localhost:{server.Port}/elsewhere?token=abc");
+            using var rig = new PortalRig("portal-log", allowed: ["127.0.0.1", "localhost"]);
+
+            var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var rows = rig.Portal.Log!.Recent(50).Where(r => r.ReadId == outcome.ReadId).Reverse().ToList();
+            var everything = AllText(rig.DbPath, "portal_requests") + AllText(rig.DbPath, "portal_reads") + AllText(rig.DbPath, "portal_cards");
+            var redirect = rows.FindIndex(r => r.Path == "/course/view.php?id=…" && r.Status == 302 && r.Result == "redirect");
+            Console.WriteLine($"      sent={server.Requests.Count} rows={rows.Count}: " +
+                              string.Join(" | ", rows.Select(r => $"{r.Host}{r.Path} {r.Status} {r.Result}")));
+
+            return rows.Count == server.Requests.Count + 1
+                   && rows.Count(r => r.Status != 0) == server.Requests.Count
+                   && !everything.Contains(marker, StringComparison.Ordinal)
+                   && !everything.Contains("59819", StringComparison.Ordinal)
+                   && !everything.Contains("token=abc", StringComparison.Ordinal)
+                   && redirect >= 0 && redirect + 1 < rows.Count
+                   && rows[redirect + 1].Path == "/course/view.php?id=…&section=…" && rows[redirect + 1].Result == "ok"
+                   && rows.Any(r => r.Path == "/calendar/view.php?view=upcoming" && r.Status == 200)
+                   && rows.Any(r => r.Host == "localhost" && r.Path == "/elsewhere?token=…" && r.Status == 0 && r.Result == "not-allowed")
+                   && rows.All(r => r.Action == "read" && r.Host.Length > 0)
+                   && rig.Portal.Log.Read(outcome.ReadId)?.Requests == server.Requests.Count;
+        });
+
+        await Check("portal: a read reports counts and one problem, and its texts carry no ids, URLs or exception text", async () =>
+        {
+            using var server = new RoutedStubServer(new());
+            server.Routes["/my/"] = (200, Html, """
+                <html><body><a href="/calendar/view.php?view=month">Calendar</a><a href="/course/view.php?id=3">ABC101</a></body></html>
+                """, null);
+            server.Routes["/calendar/view.php?view=month"] = (200, Html, MonthPage(
+                ("2026-12-04", "mod_assign", "due", "/mod/assign/view.php?id=41", "Tutorial 2 Submission is due"),
+                ("2026-12-08", "mod_assign", "due", "/mod/assign/view.php?id=42", "Lab 5 Submission is due")), null);
+            server.Routes["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>No upcoming events in this made-up calendar.</p></body></html>", null);
+            server.Routes["/course/view.php"] = (200, Html, CoursePage("ABC101",
+                ("assign", 41, "Tutorial 2 Submission", "Assignment"), ("assign", 42, "Lab 5 Submission", "Assignment")), null);
+            server.Routes["/mod/assign/view.php"] = (200, Html,
+                "<html><body><table><tr><td>Submission status</td><td>No submissions have been made yet</td></tr></table></body></html>", null);
+            using var rig = new PortalRig("portal-counts");
+
+            var first = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var pending = rig.Gate.Pending();
+            var tutorial = pending.FirstOrDefault(p => p.Payload.Contains("Tutorial 2", StringComparison.Ordinal));
+            var lab = pending.FirstOrDefault(p => p.Payload.Contains("Lab 5", StringComparison.Ordinal));
+            var approved = tutorial is not null && rig.Gate.Approve(tutorial.Id).Ok;
+            if (lab is not null) rig.Gate.Reject(lab.Id);
+
+            // the portal moves Tutorial 2, drops Lab 5, adds Quiz 1 and a planner file
+            server.Routes["/calendar/view.php?view=month"] = (200, Html, MonthPage(
+                ("2026-12-06", "mod_assign", "due", "/mod/assign/view.php?id=41", "Tutorial 2 Submission is due"),
+                ("2026-12-12", "mod_quiz", "close", "/mod/quiz/view.php?id=43", "Quiz 1 closes")), null);
+            server.Routes["/course/view.php"] = (200, Html, CoursePage("ABC101",
+                ("assign", 41, "Tutorial 2 Submission", "Assignment"), ("quiz", 43, "Quiz 1", "Quiz"),
+                ("resource", 25928, "Course Planner 2026/2027", "File")), null);
+
+            var second = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var facts = rig.Portal.CardFacts(rig.Gate.Pending().Select(p => p.Id));
+            var moved = facts.Values.FirstOrDefault(f => f.Kind == PortalStagedKind.TimeChanged);
+            var quiz = facts.Values.FirstOrDefault(f => f.Kind == PortalStagedKind.NewDeadline);
+            var file = facts.Values.FirstOrDefault(f => f.Kind == PortalStagedKind.File);
+            var gone = facts.Values.FirstOrDefault(f => f.Kind == PortalStagedKind.Gone);
+
+            rig.Portal.SignOut();
+            var refused = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var reason = PromptLanguage.L("还没有登录", "Not signed in");
+            var ids = new System.Text.RegularExpressions.Regex(@"p\d{13}-[0-9a-f]{4}");
+            var texts = new[] { first.Summary, second.Summary, refused.Summary }
+                .Concat(first.Plan.Notes).Concat(second.Plan.Notes).ToList();
+
+            Console.WriteLine($"      first={first.Counts} problem={first.Problem}");
+            Console.WriteLine($"      second={second.Counts} problem={second.Problem} facts={facts.Count}");
+            Console.WriteLine($"      summary='{second.Summary}'");
+            Console.WriteLine($"      refused='{refused.Summary}'");
+
+            return first.Counts.NewDeadlines == 2 && first.Problem == PortalReadProblem.None && approved
+                   && second.Counts == new PortalReadCounts(1, 0, 1, 1, 1, 0, 0, 0)
+                   && second.Problem == PortalReadProblem.None && second.ReadId > first.ReadId && second.PageNotes.Count == 0
+                   && facts.Count == 4
+                   && moved is { Title: "Tutorial 2 Submission", Course: "ABC101", Due: "2026-12-06", OldDue: "2026-12-04", Status: "not-submitted" }
+                   && quiz is { Title: "Quiz 1", Activity: PortalEventKind.Test, Due: "2026-12-12" }
+                   && file is { Title: "Course Planner 2026/2027", Course: "ABC101", Activity: null }
+                   && gone is { Title: "Lab 5 Submission", Course: "ABC101" }
+                   && facts.Values.All(f => f.ReadId == second.ReadId)
+                   && refused.Problem == PortalReadProblem.NotSignedIn && refused.ReadId == 0 && refused.Requests == 0
+                   && CountOf(refused.Summary, reason) == 1
+                   && texts.All(t => !ids.IsMatch(t) && !t.Contains("http", StringComparison.OrdinalIgnoreCase)
+                                     && !t.Contains("Exception", StringComparison.Ordinal));
+        });
+
+        await Check("portal: a page with no readable text does not stop the read", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, """<html><body><a href="/course/view.php?id=3">ABC101</a><a href="/calendar/view.php?view=month">Calendar</a></body></html>""", null),
+                ["/course/view.php"] = (200, Html, "<html><head><title></title></head><body><script>var made_up = 1;</script></body></html>", null),
+                ["/calendar/view.php?view=month"] = (200, Html, MonthPage(("2026-12-04", "mod_assign", "due", "/mod/assign/view.php?id=41", "Made-up Lab 1 is due")), null),
+                ["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>Nothing upcoming in this made-up calendar.</p></body></html>", null),
+            });
+            using var rig = new PortalRig("portal-blank");
+            var rawBefore = rig.Runtime.Raw.List(1000).Count;
+
+            var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var rawAfter = rig.Runtime.Raw.List(1000).Count;
+            Console.WriteLine($"      pages={outcome.PagesRead} problem={outcome.Problem} cards={outcome.Cards} raw {rawBefore}->{rawAfter}");
+            return outcome.PagesRead == 4 && outcome.Problem == PortalReadProblem.None && outcome.Cards == 1
+                   && rawAfter - rawBefore == 3;
+        });
+
+        await Check("portal: cancelling a read sends no further request and stages nothing", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, """<html><body><a href="/course/view.php?id=3">ABC101</a><a href="/calendar/view.php?view=month">Calendar</a></body></html>""", null),
+                ["/course/view.php"] = (200, Html, CoursePage("ABC101", ("assign", 41, "Made-up Lab 1", "Assignment")), null),
+                ["/calendar/view.php?view=month"] = (200, Html, MonthPage(("2026-12-04", "mod_assign", "due", "/mod/assign/view.php?id=41", "Made-up Lab 1 is due")), null),
+            });
+            server.Delays["/course/view.php"] = TimeSpan.FromSeconds(3);
+            using var rig = new PortalRig("portal-cancel");
+            var rawBefore = rig.Runtime.Raw.List(1000).Count;
+
+            using var cts = new CancellationTokenSource();
+            var progress = new SyncProgress<PortalCrawlProgress>(p =>
+            {
+                if (p.PagesRead == 1) cts.CancelAfter(TimeSpan.FromMilliseconds(300));   // page 2 is on its way then
+            });
+            var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/", new PortalScanOptions(progress), cts.Token);
+            var sentAtCancel = server.Requests.Count;
+            await Task.Delay(800);
+
+            var read = rig.Portal.Log!.Read(outcome.ReadId);
+            var rows = rig.Portal.Log.Recent(20).Where(r => r.ReadId == outcome.ReadId).ToList();
+            Console.WriteLine($"      problem={outcome.Problem} sent={sentAtCancel}->{server.Requests.Count} pending={rig.Gate.Pending().Count} " +
+                              $"events={Scalar(rig.DbPath, "SELECT COUNT(*) FROM portal_events;")} raw={rawBefore}->{rig.Runtime.Raw.List(1000).Count} " +
+                              $"row={read?.Problem}/{read?.PagesRead} results={string.Join(",", rows.Select(r => r.Result))}");
+            return outcome.Problem == PortalReadProblem.Cancelled
+                   && sentAtCancel == 2 && server.Requests.Count == 2 && outcome.Requests == 2
+                   && rig.Gate.Pending().Count == 0
+                   && Scalar(rig.DbPath, "SELECT COUNT(*) FROM portal_events;") == 0
+                   && rig.Runtime.Raw.List(1000).Count == rawBefore
+                   && read is { Problem: PortalReadProblem.Cancelled, PagesRead: 0 }
+                   && rows.Count == 2 && rows.Any(r => r.Result == "cancelled" && r.Status == 0)
+                   && !rig.Portal.IsBusy;
+        });
+
+        await Check("portal: a read reports its progress page by page", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, """<html><body><a href="/course/view.php?id=3">ABC101</a><a href="/calendar/view.php?view=month">Calendar</a><a href="/mod/assign/index.php">Assignments</a></body></html>""", null),
+                ["/course/view.php"] = (200, Html, CoursePage("ABC101"), null),
+                ["/calendar/view.php?view=month"] = (200, Html, MonthPage(("2026-12-04", "mod_assign", "due", "/mod/assign/view.php?id=41", "Made-up Lab 1 is due")), null),
+                ["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>Nothing upcoming in this made-up calendar.</p></body></html>", null),
+            });
+            using var rig = new PortalRig("portal-progress");
+            var reports = new List<PortalCrawlProgress>();
+
+            var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/", new PortalScanOptions(new SyncProgress<PortalCrawlProgress>(reports.Add)));
+            Console.WriteLine($"      reports={string.Join(" ", reports.Select(r => $"{r.PagesRead}/{r.Requests}"))} pages={outcome.PagesRead} missed={outcome.PageNotes.Count}");
+            return reports.Count >= 5
+                   && reports[0] == new PortalCrawlProgress(0, 0, PortalCrawler.DefaultMaxPages)
+                   && reports.Zip(reports.Skip(1)).All(p => p.Second.PagesRead - p.First.PagesRead is 0 or 1 && p.Second.Requests >= p.First.Requests)
+                   && reports.All(r => r.MaxPages == PortalCrawler.DefaultMaxPages)
+                   && reports[^1].PagesRead == outcome.PagesRead && reports[^1].Requests == outcome.Requests
+                   && outcome.PagesRead == 4 && outcome.PageNotes.Count == 1 && outcome.Problem == PortalReadProblem.Partial;
+        });
+
+        await Check("portal: a second read or a download while one runs is told Busy", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, "<html><body><p>Made-up dashboard with no links.</p></body></html>", null),
+            });
+            server.Delays["/my/"] = TimeSpan.FromSeconds(1);
+            using var rig = new PortalRig("portal-busy");
+
+            var running = rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            for (var i = 0; i < 40 && server.Requests.Count == 0; i++) await Task.Delay(25);
+            var busyDuring = rig.Portal.IsBusy;
+            var again = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var download = await rig.Portal.DownloadAndApproveAsync("p-made-up");
+            var done = await running;
+            Console.WriteLine($"      busy={busyDuring} again={again.Problem} download={download.Problem} first={done.Problem} after={rig.Portal.IsBusy}");
+            return busyDuring && again.Problem == PortalReadProblem.Busy && again.ReadId == 0
+                   && download.Problem == PortalFileProblem.Busy
+                   && done.Problem == PortalReadProblem.NothingRecognised && !rig.Portal.IsBusy
+                   && server.Requests.Count == 1;
+        });
+
+        await Check("portal: a sign-in page met during a read marks the login expired, and signing in again clears it", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, """<html><body><a href="/calendar/view.php?view=month">Calendar</a></body></html>""", null),
+                ["/calendar/view.php?view=month"] = (200, Html, MonthPage(("2026-12-04", "mod_assign", "due", "/mod/assign/view.php?id=41", "Made-up Lab 1 is due")), null),
+                ["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>Nothing upcoming in this made-up calendar.</p></body></html>", null),
+                ["/login/index.php"] = (200, Html, "<html><head><title>Log in</title></head><body>Please sign in with your username and password.</body></html>", null),
+            });
+            using var rig = new PortalRig("portal-expired");
+
+            var fine = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var before = rig.Portal.LoginStatus("127.0.0.1");
+            server.Routes["/calendar/view.php?view=month"] = (302, Html, "", "/login/index.php");
+            var stale = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var expired = rig.Portal.LoginStatus("127.0.0.1");
+            rig.Portal.SignedIn([new PortalCookie("sid", "made-up-again", "127.0.0.1", "/", Secure: false)]);
+            var again = rig.Portal.LoginStatus("127.0.0.1");
+            var elsewhere = rig.Portal.LoginStatus("portal.example.invalid");
+            var signIn = rig.Portal.Log!.Recent(50).FirstOrDefault(r => r.Action == "sign-in");
+
+            Console.WriteLine($"      fine={fine.Problem} before={before.State} stale={stale.Problem} expired={expired.State}@{expired.ExpiredAt:HH:mm:ss} " +
+                              $"again={again.State} elsewhere={elsewhere.State} signInRow={signIn?.Host}/{signIn?.Result}");
+            return fine.Problem == PortalReadProblem.None && before.State == PortalSessionState.SignedIn
+                   && stale.Problem == PortalReadProblem.Expired
+                   && expired.State == PortalSessionState.Expired && expired.ExpiredAt is not null
+                   && again.State == PortalSessionState.SignedIn && again.ExpiredAt is null && again.SignedInAt is not null
+                   && elsewhere.State == PortalSessionState.SignedOut
+                   && signIn is { Host: "127.0.0.1", Result: "ok", Status: 0, ReadId: null };
+        });
+
+        await Check("portal: signing out empties the session, writes one log row, and the next read says not signed in", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/my/"] = (200, Html, "<html><body><p>Made-up dashboard.</p></body></html>", null),
+            });
+            using var rig = new PortalRig("portal-signout");
+            rig.Portal.SignedIn([new PortalCookie("sid", "made-up", "127.0.0.1", "/", Secure: false)]);
+            var signedIn = rig.Portal.LoginStatus("127.0.0.1").State;
+
+            rig.Portal.SignOut();
+            var after = rig.Portal.LoginStatus("127.0.0.1");
+            var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
+            var rows = rig.Portal.Log!.Recent(50);
+            Console.WriteLine($"      signedIn={signedIn} after={after.State} empty={rig.Session.IsEmpty} read={outcome.Problem} " +
+                              $"rows={string.Join(",", rows.Select(r => r.Action + ":" + r.Host))} sent={server.Requests.Count}");
+            return signedIn == PortalSessionState.SignedIn
+                   && rig.Session.IsEmpty && after.State == PortalSessionState.SignedOut
+                   && rows.Count(r => r.Action == "sign-out") == 1 && rows.Count(r => r.Action == "sign-in") == 1
+                   && rows.First(r => r.Action == "sign-out").Host == "127.0.0.1"
+                   && outcome.Problem == PortalReadProblem.NotSignedIn && server.Requests.Count == 0
+                   && rows.Count == 2;
+        });
+
+        await Check("portal: every change the portal can stage has a rendering rule, in both languages, with no id", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "portal-render-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            try
+            {
+                var oldTask = new TaskItem(7, "ABC101 · Tutorial 2 Submission", "2026-12-04", false, "short", null);
+                var oldBlock = new ScheduleBlock(9, "2026-12-05", "09:00", "11:00", "ABC101 · Lab 5", null);
+                var matches = new[]
+                {
+                    new PortalMatch(new PortalEvent("ABC101", PortalEventKind.Test, "Quiz 1", Due: "2026-12-12"), PortalChange.New),
+                    new PortalMatch(new PortalEvent("ABC101", PortalEventKind.Class, "Lab 5", Date: "2026-12-05", Start: "14:00", End: "16:00"), PortalChange.New),
+                    new PortalMatch(new PortalEvent("ABC101", PortalEventKind.Assignment, "Tutorial 2 Submission", Due: "2026-12-06"),
+                        PortalChange.TimeChanged, Task: oldTask, OldWhen: "2026-12-04"),
+                    new PortalMatch(new PortalEvent("ABC101", PortalEventKind.Class, "Lab 5", Date: "2026-12-06", Start: "09:00", End: "11:00"),
+                        PortalChange.TimeChanged, Block: oldBlock, OldWhen: "2026-12-05 09:00-11:00"),
+                };
+
+                var changes = matches.Select(PortalProposals.Build).Where(b => b.Target is not null)
+                    .Select(b => new Change(b.Target!, b.Payload)).ToList();
+                var files = PortalProposals.StageDocuments(
+                    [("ABC101", new PortalActivity("resource", "Course Planner 2026/2027 File",
+                        new Uri("https://portal.example.invalid/mod/resource/view.php?id=25928"), "25928"))],
+                    rt.Knowledge, rt.Gate, "portal.example.invalid");
+                var gone = PortalProposals.StageGone(
+                    [new StoredPortalEvent("abc101|assignment|lab 4 submission", "ABC101", PortalEventKind.Assignment, "Lab 4 Submission", "2026-11-08", null)],
+                    rt.Gate);
+                changes.AddRange(files.Concat(gone).SelectMany(p => p.Changes));
+
+                var covered = changes.Select(c => c.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var everyTarget = PortalProposals.Targets.Count == 6
+                                  && PortalProposals.Targets.All(covered.Contains)
+                                  && covered.All(t => PortalProposals.Targets.Contains(t, StringComparer.OrdinalIgnoreCase));
+
+                var id = new System.Text.RegularExpressions.Regex(@"#\d|p\d{13}-[0-9a-f]{4}");
+                var lines = new List<string>();
+                var readable = true;
+                foreach (var code in new[] { "zh", "en" })
+                {
+                    PromptLanguage.Set(code);
+                    foreach (var change in changes)
+                    {
+                        var line = ChangeRenderer.Describe(change);
+                        lines.Add(line.Line);
+                        readable &= line.Ok && !id.IsMatch(line.Line)
+                                    && !line.Line.Contains("未知变更类型", StringComparison.Ordinal)
+                                    && !line.Line.Contains("Unknown change type", StringComparison.Ordinal);
+                    }
+                }
+
+                PromptLanguage.Set("zh");
+                string Zh(string target) => ChangeRenderer.Describe(changes.First(c => c.Target == target)).Line;
+                var wording = Zh(BuiltinTools.TargetTasksUpdate).Contains("截止改为 2026-12-06（周日）", StringComparison.Ordinal)
+                              && Zh(PlannerTools.TargetScheduleUpdate).Contains("改到 12/06（周日） 09:00–11:00", StringComparison.Ordinal)
+                              && Zh(PortalProposals.TargetFile).Contains("收进知识库（只下载这一个文件）", StringComparison.Ordinal)
+                              && Zh(PortalProposals.TargetArchive).Contains("（隐藏，不删除）", StringComparison.Ordinal)
+                              && Zh(BuiltinTools.TargetTasksUpdate).Contains("原来那条归档，不删除", StringComparison.Ordinal);
+                var english = lines.Skip(changes.Count).All(l => !PromptLanguage.LooksChinese(l.Replace("·", "")));
+                var broken = ChangeRenderer.Describe(new Change(BuiltinTools.TargetTasksUpdate, """{"title":"no id","due":"2026-12-06"}"""));
+
+                foreach (var p in rt.Gate.Pending().ToList()) rt.Gate.Reject(p.Id);
+                Console.WriteLine($"      targets={string.Join(",", covered)}");
+                foreach (var line in lines) Console.WriteLine($"      · {line}");
+                return everyTarget && readable && wording && english && !broken.Ok;
+            }
+            finally
+            {
+                PromptLanguage.Set("zh");
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        await Check("gate: a lone file-backed change runs with no transaction open", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "gate-lone-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            var db = Path.Combine(root, "state", "cognicustos.db");
+            try
+            {
+                // the applier writes through its own connection and gives up after one second if a lock is held
+                var own = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = db, DefaultTimeout = 1 }.ToString();
+                rt.Gate.RegisterApplier("test.lonefile", payload =>
+                {
+                    using var conn = new Microsoft.Data.Sqlite.SqliteConnection(own);
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS selftest_lone(x TEXT); INSERT INTO selftest_lone(x) VALUES ($x); COMMIT;";
+                    cmd.Parameters.AddWithValue("$x", payload);
+                    cmd.ExecuteNonQuery();
+                    return ToolResult.Ok0("written through its own connection");
+                });
+                rt.Gate.RegisterApplier("test.lonefail", _ => ToolResult.Fail("made-up failure"));
+
+                var lone = rt.Gate.ProposeSet("单独的文件型变更", "不在事务里", [new Change("test.lonefile", "made-up-row")]);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var approved = rt.Gate.Approve(lone.Id);
+                var took = watch.Elapsed;
+                var failing = rt.Gate.ProposeSet("会失败的文件型变更", "保持待确认", [new Change("test.lonefail", "{}")]);
+                var refused = rt.Gate.Approve(failing.Id);
+
+                Console.WriteLine($"      approved={approved.Ok} ({(int)took.TotalMilliseconds} ms) said='{approved.Content}' refused='{refused.Content}'");
+                return approved.Ok && took < TimeSpan.FromSeconds(1)
+                       && rt.Gate.Get(lone.Id)!.Status == ProposalStatus.Approved
+                       && Scalar(db, "SELECT COUNT(*) FROM selftest_lone WHERE x = 'made-up-row';") == 1
+                       && !refused.Ok && refused.Content.Contains("nothing was written", StringComparison.Ordinal)
+                       && rt.Gate.Get(failing.Id)!.Status == ProposalStatus.Pending;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        await Check("portal: confirming a course file downloads it off the caller's thread, imports it once and approves the card", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/mod/resource/view.php"] = (200, Html, """<html><body><a href="/pluginfile.php/7/mod_resource/content/1/planner.txt">planner.txt</a></body></html>""", null),
+                ["/pluginfile.php/7/mod_resource/content/1/planner.txt"] = (200, "text/plain; charset=utf-8",
+                    "Week 1: made-up course planner.\fWeek 2: made-up quiz on 2026-12-12.", null),
+            });
+            server.Delays["/pluginfile.php/7/mod_resource/content/1/planner.txt"] = TimeSpan.FromMilliseconds(400);
+            using var rig = new PortalRig("portal-download", watchKnowledge: true);
+            var url = server.BaseIp + "/mod/resource/view.php?id=25928";
+            var card = rig.FileCard(url, "ABC101 · Course Planner 2026/2027 File", "ABC101");
+
+            var stages = new List<string>();
+            var progress = new SyncProgress<PortalFileProgress>(p => { lock (stages) stages.Add(p.Stage); });
+            Task<PortalFileOutcome>? task = null;
+            var callerThread = 0;
+            var callTook = TimeSpan.Zero;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var caller = new Thread(() =>
+            {
+                callerThread = Environment.CurrentManagedThreadId;
+                var call = System.Diagnostics.Stopwatch.StartNew();
+                task = rig.Portal.DownloadAndApproveAsync(card.Id, progress);
+                callTook = call.Elapsed;
+            });
+            caller.Start();
+            caller.Join();
+            var outcome = await task!.WaitAsync(TimeSpan.FromSeconds(10));
+            var took = watch.Elapsed;
+
+            var order = stages.Where((s, i) => i == 0 || stages[i - 1] != s).ToList();
+            var saved = Path.Combine(rig.FilesDir, "ABC101", "planner.txt");
+            var rows = rig.Portal.Log!.Recent(10).Where(r => r.Action == "download").ToList();
+            Console.WriteLine($"      ok={outcome.Ok} name='{outcome.Name}' pages={outcome.Pages} passages={outcome.Passages} stages={string.Join(">", order)} " +
+                              $"call={(int)callTook.TotalMilliseconds}ms total={(int)took.TotalMilliseconds}ms importThread={rig.Watched!.ImportThread} " +
+                              $"pool={rig.Watched.ImportOnPool} caller={callerThread} rows={string.Join(",", rows.Select(r => r.FileName + ":" + r.Result))}");
+            return outcome is { Ok: true, Problem: PortalFileProblem.None, Name: "ABC101 · Course Planner 2026/2027", Pages: 2 }
+                   && rig.Gate.Get(card.Id)!.Status == ProposalStatus.Approved
+                   && Scalar(rig.DbPath, $"SELECT COUNT(*) FROM kb_documents WHERE source_ref = '{url}';") == 1
+                   && rig.Watched.Imports == 1 && rig.Watched.ImportOnPool && rig.Watched.ImportThread != callerThread
+                   && callTook < TimeSpan.FromMilliseconds(400) && took < TimeSpan.FromSeconds(10)
+                   && order.SequenceEqual(new[] { "download", "read", "import" })
+                   && File.Exists(saved)
+                   && rows.Count == 2 && rows.Any(r => r.FileName == "planner.txt" && r.Result == "ok") && rows.All(r => r.ReadId is null)
+                   && !rig.Portal.IsBusy;
+        });
+
+        await Check("portal: a download that fails leaves the knowledge base alone, the card pending and no partial file", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/mod/resource/view.php?id=1"] = (401, Html, "<html><body>made-up refusal</body></html>", null),
+                ["/mod/resource/view.php?id=2"] = (302, Html, "", "/login/index.php"),
+                ["/login/index.php"] = (200, Html, "<html><head><title>Log in</title></head><body>Please sign in with your username and password.</body></html>", null),
+                ["/mod/resource/view.php?id=3"] = (200, Html, "<html><body><p>Made-up page with no file on it.</p></body></html>", null),
+                ["/mod/resource/view.php?id=4"] = (302, Html, "", "/pluginfile.php/4/mod_resource/content/1/big.txt"),
+                ["/pluginfile.php/4/mod_resource/content/1/big.txt"] = (200, "text/plain; charset=utf-8", new string('x', 4096), null),
+                ["/mod/resource/view.php?id=5"] = (302, Html, "", "/pluginfile.php/5/mod_resource/content/1/blank.txt"),
+                ["/pluginfile.php/5/mod_resource/content/1/blank.txt"] = (200, "text/plain; charset=utf-8", "   \r\n\r\n   ", null),
+            });
+            using var rig = new PortalRig("portal-download-fail", maxBytes: 1024);
+            var expected = new[]
+            {
+                PortalFileProblem.Expired, PortalFileProblem.Expired, PortalFileProblem.NotAFile,
+                PortalFileProblem.TooLarge, PortalFileProblem.NoText,
+            };
+
+            var results = new List<(Proposal Card, PortalFileOutcome Outcome)>();
+            for (var i = 1; i <= expected.Length; i++)
+            {
+                var card = rig.FileCard($"{server.BaseIp}/mod/resource/view.php?id={i}", $"ABC101 · Made-up File {i} File", "ABC101");
+                results.Add((card, await rig.Portal.DownloadAndApproveAsync(card.Id)));
+            }
+
+            var leftovers = Directory.Exists(rig.FilesDir) ? Directory.EnumerateFiles(rig.FilesDir, "*", SearchOption.AllDirectories).Count() : 0;
+            var documents = rig.Runtime.Knowledge.Documents().Count;
+            Console.WriteLine($"      problems={string.Join(",", results.Select(r => r.Outcome.Problem))} kb={documents} files={leftovers} " +
+                              $"login={rig.Portal.LoginStatus("127.0.0.1").State}");
+            return results.Select(r => r.Outcome.Problem).SequenceEqual(expected)
+                   && results.All(r => !r.Outcome.Ok && rig.Gate.Get(r.Card.Id)!.Status == ProposalStatus.Pending)
+                   && documents == 0 && leftovers == 0
+                   && rig.Portal.LoginStatus("127.0.0.1").State == PortalSessionState.Expired;
+        });
+
+        await Check("portal: two courses' files with the same name stay two documents, and nothing is overwritten", async () =>
+        {
+            using var server = new RoutedStubServer(new()
+            {
+                ["/mod/resource/view.php?id=11"] = (302, Html, "", "/pluginfile.php/11/mod_resource/content/1/planner.txt"),
+                ["/mod/resource/view.php?id=12"] = (302, Html, "", "/pluginfile.php/12/mod_resource/content/1/planner.txt"),
+                ["/mod/resource/view.php?id=13"] = (302, Html, "", "/pluginfile.php/13/mod_resource/content/1/planner.txt"),
+                ["/pluginfile.php/11/mod_resource/content/1/planner.txt"] = (200, "text/plain; charset=utf-8", "ABC101 made-up planner: lab on 2026-12-04.", null),
+                ["/pluginfile.php/12/mod_resource/content/1/planner.txt"] = (200, "text/plain; charset=utf-8", "XYZ202 made-up planner: test on 2026-12-09.", null),
+                ["/pluginfile.php/13/mod_resource/content/1/planner.txt"] = (200, "text/plain; charset=utf-8", "ABC101 made-up planner, second version.", null),
+            });
+            using var rig = new PortalRig("portal-download-two");
+
+            var outcomes = new List<PortalFileOutcome>();
+            foreach (var (id, course, title) in new[] { (11, "ABC101", "Course Planner"), (12, "XYZ202", "Course Planner"), (13, "ABC101", "Course Planner v2") })
+            {
+                var card = rig.FileCard($"{server.BaseIp}/mod/resource/view.php?id={id}", $"{course} · {title} File", course);
+                outcomes.Add(await rig.Portal.DownloadAndApproveAsync(card.Id));
+            }
+
+            var files = Directory.EnumerateFiles(rig.FilesDir, "*", SearchOption.AllDirectories)
+                .Select(f => Path.GetRelativePath(rig.FilesDir, f).Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal).ToList();
+            var documents = rig.Runtime.Knowledge.Documents();
+            Console.WriteLine($"      ok={string.Join(",", outcomes.Select(o => o.Ok))} files={string.Join(" ", files)} kb={documents.Count}");
+            return outcomes.All(o => o.Ok)
+                   && files.SequenceEqual(new[] { "ABC101/planner (2).txt", "ABC101/planner.txt", "XYZ202/planner.txt" })
+                   && documents.Count == 3
+                   && documents.Select(d => d.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3
+                   && File.ReadAllText(Path.Combine(rig.FilesDir, "ABC101", "planner.txt")).Contains("lab on 2026-12-04", StringComparison.Ordinal);
+        });
+    }
+
+    private const string Html = "text/html; charset=utf-8";
+
+    /// <summary>A made-up Moodle course page: the "Course: …" title and one activity row per entry.</summary>
+    private static string CoursePage(string code, params (string Kind, int Id, string Title, string TypeWord)[] activities) =>
+        $"<html><head><title>Course: {code} MADE-UP COURSE | elearn</title></head><body><p>Made-up course page.</p>"
+        + string.Concat(activities.Select(a =>
+            $"<a href=\"/mod/{a.Kind}/view.php?id={a.Id}\" class=\" aalink stretched-link\" onclick=\"\"><span class=\"instancename\">{a.Title} <span class=\"accesshide \" > {a.TypeWord}</span></span></a>"))
+        + "</body></html>";
+
+    /// <summary>A made-up month calendar: a day anchor and one event item per entry.</summary>
+    private static string MonthPage(params (string Date, string Component, string Type, string Href, string Title)[] items)
+    {
+        var sb = new System.Text.StringBuilder("<html><body><p>Made-up month calendar.</p>");
+        foreach (var (date, component, type, href, title) in items)
+        {
+            var day = DateTime.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            sb.Append($"<a data-action=\"view-day-link\" data-year=\"{day.Year}\" data-month=\"{day.Month}\" data-day=\"{day.Day}\" data-timestamp=\"1\"></a>");
+            sb.Append($"<div data-region=\"day-content\"><ul><li data-region=\"event-item\" data-event-component=\"{component}\" data-event-eventtype=\"{type}\">");
+            sb.Append($"<a href=\"{href}\"><span class=\"eventname\">{title}</span></a></li></ul></div>");
+        }
+
+        return sb.Append("</body></html>").ToString();
+    }
+
+    private static int CountOf(string text, string part)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal))
+            count++;
+        return count;
+    }
+
+    private static void ExecSql(string db, string sql)
+    {
+        using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static long Scalar(string db, string sql)
+    {
+        using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    private static int UserVersion(string db)
+    {
+        using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}");
+        conn.Open();
+        return SqliteSchema.UserVersion(conn);
+    }
+
+    /// <summary>Rows in a table, or -1 when the table does not exist.</summary>
+    private static long TableCount(string db, string table) =>
+        Scalar(db, $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}';") == 0
+            ? -1
+            : Scalar(db, $"SELECT COUNT(*) FROM {table};");
+
+    /// <summary>Every value of every row of a table as one string, to look for what must never be stored.</summary>
+    private static string AllText(string db, string table)
+    {
+        using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT * FROM {table};";
+        var sb = new System.Text.StringBuilder();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            for (var i = 0; i < reader.FieldCount; i++)
+                sb.Append(reader.IsDBNull(i) ? "" : Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture)).Append('|');
+        return sb.ToString();
+    }
+
+    /// <summary>Reports at once, on the reporting thread (a <see cref="Progress{T}"/> would post it later).</summary>
+    private sealed class SyncProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
+    /// <summary>
+    /// A throwaway runtime for one portal check: its own data folder, a portal service signed in to the
+    /// loopback stub (127.0.0.1, with a made-up cookie) and, unless a check says otherwise, no spacing.
+    /// </summary>
+    private sealed class PortalRig : IDisposable
+    {
+        public PortalRig(string name, PortalThrottle? throttle = null, long? maxBytes = null,
+            IReadOnlyList<string>? allowed = null, bool watchKnowledge = false)
+        {
+            Root = Path.Combine(AppContext.BaseDirectory, name + "-" + Guid.NewGuid().ToString("N")[..6]);
+            Runtime = CogniCustosRuntime.Create(Root);
+            DbPath = Path.Combine(Root, "state", "cognicustos.db");
+            FilesDir = Path.Combine(Root, "portal-files");
+            Session.Replace([new PortalCookie("sid", "made-up-session", "127.0.0.1", "/", Secure: false)]);
+            Watched = watchKnowledge ? new WatchedKnowledge(Runtime.Knowledge) : null;
+            var domains = allowed ?? ["127.0.0.1"];
+            Portal = new PortalService(Session, () => domains, Runtime.Tasks, Runtime.Schedule, Gate,
+                (IKnowledgeBase?)Watched ?? Runtime.Knowledge, FilesDir, DbPath, Runtime.Raw,
+                throttle: throttle ?? PortalThrottle.None)
+            {
+                DownloadMaxBytes = maxBytes ?? PortalService.DefaultDownloadMaxBytes,
+            };
+        }
+
+        public string Root { get; }
+
+        public string DbPath { get; }
+
+        public string FilesDir { get; }
+
+        public CogniCustosRuntime Runtime { get; }
+
+        public ApprovalGate Gate => (ApprovalGate)Runtime.Gate;
+
+        public PortalSession Session { get; } = new();
+
+        public PortalService Portal { get; }
+
+        public WatchedKnowledge? Watched { get; }
+
+        /// <summary>A file card exactly as the portal stages one (same payload shape and tag).</summary>
+        public Proposal FileCard(string url, string title, string course) =>
+            Gate.ProposeSet("下载课件：" + title, "made-up file card",
+                [new Change(PortalProposals.TargetFile, System.Text.Json.JsonSerializer.Serialize(new { url, title, course }))],
+                PortalProposals.Tag);
+
+        public void Dispose()
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(Root, true); } catch { }
+        }
+    }
+
+    /// <summary>The real knowledge base, noting which thread each import ran on.</summary>
+    private sealed class WatchedKnowledge(IKnowledgeBase inner) : IKnowledgeBase
+    {
+        public int Imports { get; private set; }
+
+        public int? ImportThread { get; private set; }
+
+        public bool ImportOnPool { get; private set; }
+
+        public Task IndexAsync(string source, string text, CancellationToken ct = default) => inner.IndexAsync(source, text, ct);
+
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(string query, int topK = 5, CancellationToken ct = default) =>
+            inner.SearchAsync(query, topK, ct);
+
+        public ImportPreview Preview(MaterialImport material) => inner.Preview(material);
+
+        public KnowledgeDocument Import(MaterialImport material)
+        {
+            Imports++;
+            ImportThread = Environment.CurrentManagedThreadId;
+            ImportOnPool = Thread.CurrentThread.IsThreadPoolThread;
+            return inner.Import(material);
+        }
+
+        public IReadOnlyList<KnowledgeDocument> Documents() => inner.Documents();
+
+        public bool Delete(long documentId) => inner.Delete(documentId);
+    }
+
     /// <summary>A cloud that never leaves the machine: lets the outbound gate be tested offline.</summary>
     /// <summary>A cloud model that cannot be reached: every call fails the way a refused connection does.</summary>
     private sealed class FailingCloud : ICloudModelProvider
@@ -5058,13 +5994,19 @@ internal static class Program
     /// A small HTTP server on 127.0.0.1, written on raw sockets so that the client's real redirect
     /// handling runs. It records every request's Host and Cookie headers.
     /// </summary>
-    /// <summary>A loopback server with one canned answer per path, so a crawl can be checked end to end.</summary>
+    /// <summary>
+    /// A loopback server with one canned answer per path, so a crawl can be checked end to end. It also
+    /// keeps each request's arrival time (a separate list, so <see cref="Requests"/> keeps its shape) and
+    /// can hold a route back for a while before answering (<see cref="Delays"/>).
+    /// </summary>
     private sealed class RoutedStubServer : IDisposable
     {
+        private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
         private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _cts = new();
         private readonly Dictionary<string, (int Status, string ContentType, string Body, string? Location)> _routes;
         private readonly List<(string Host, string Path, string? Cookie)> _requests = [];
+        private readonly List<(string Target, TimeSpan At)> _arrivals = [];
 
         public RoutedStubServer(Dictionary<string, (int Status, string ContentType, string Body, string? Location)> routes)
         {
@@ -5078,9 +6020,24 @@ internal static class Program
 
         public string Base => $"http://localhost:{Port}";
 
+        /// <summary>The same server by its address: no name lookup, no IPv6 attempt before the IPv4 listener answers.</summary>
+        public string BaseIp => $"http://127.0.0.1:{Port}";
+
+        /// <summary>The answers, by request target or path; a check may change them between two reads.</summary>
+        public Dictionary<string, (int Status, string ContentType, string Body, string? Location)> Routes => _routes;
+
+        /// <summary>How long a route (by request target or path) waits before it answers.</summary>
+        public Dictionary<string, TimeSpan> Delays { get; } = new(StringComparer.Ordinal);
+
         public IReadOnlyList<(string Host, string Path, string? Cookie)> Requests
         {
             get { lock (_requests) return _requests.ToList(); }
+        }
+
+        /// <summary>When each request arrived (one monotonic clock for the whole run) and what it asked for.</summary>
+        public IReadOnlyList<(string Target, TimeSpan At)> Arrivals
+        {
+            get { lock (_requests) return _arrivals.ToList(); }
         }
 
         private async Task AcceptLoopAsync()
@@ -5120,7 +6077,14 @@ internal static class Program
                 var path = Uri.TryCreate("http://stub" + target, UriKind.Absolute, out var parsed)
                     ? parsed.AbsolutePath
                     : target;
-                lock (_requests) _requests.Add((host, path, Header("Cookie")));
+                lock (_requests)
+                {
+                    _requests.Add((host, path, Header("Cookie")));
+                    _arrivals.Add((target, Clock.Elapsed));
+                }
+
+                if (Delays.TryGetValue(target, out var delay) || Delays.TryGetValue(path, out delay))
+                    await Task.Delay(delay);
 
                 var route = _routes.TryGetValue(target, out var exact)
                     ? exact
@@ -5135,8 +6099,15 @@ internal static class Program
                 head2.Append("Content-Type: ").Append(route.ContentType).Append("\r\n");
                 head2.Append("Content-Length: ").Append(body.Length).Append("\r\n");
                 head2.Append("Connection: close\r\n\r\n");
-                await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(head2.ToString()));
-                await stream.WriteAsync(body);
+                try
+                {
+                    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(head2.ToString()));
+                    await stream.WriteAsync(body);
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
+                {
+                    // the client gave up on this request (a cancelled read): nothing left to answer
+                }
             }
         }
 

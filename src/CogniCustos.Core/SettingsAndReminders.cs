@@ -49,8 +49,14 @@ public sealed record AppSettings
     public string OllamaModel { get; init; } = "qwen2.5:7b";
     public string? PortalSidecarUrl { get; init; }
 
-    /// <summary>The course site's dashboard, e.g. https://elearning.usm.my/sidang2627/my/ (saved when the person signs in).</summary>
+    /// <summary>The course site's dashboard, e.g. https://elearning.usm.my/sidang2627/my/ (saved when the person saves the address).</summary>
     public string? PortalSeedUrl { get; init; }
+
+    /// <summary>
+    /// The sign-in window's browser folder (portal-profile) was in use at sign-out: it is deleted at the
+    /// next start, and this flag is then cleared.
+    /// </summary>
+    public bool PortalProfilePendingDelete { get; init; }
     public string AiName { get; init; } = "CogniCustos 助手";
 
     /// <summary>Study plan (UC09): the student's subject colours (a word in the task names and a colour number).</summary>

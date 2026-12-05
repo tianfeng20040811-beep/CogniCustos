@@ -476,6 +476,47 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+
+              <!-- the school portal's reading record (F8): every request to the portal, below the outbound record.
+                   "查看读取记录 ›" on the portal card brings it into view (SettingsPage.axaml.cs). -->
+              <StackPanel Name="PortalAccessBlock" Spacing="12" Margin="0,18,0,0">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0" Name="PortalAccessTitle" Text="{DynamicResource Privacy.Portal.Title}" FontSize="16"
+                             FontWeight="SemiBold" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Name="PortalAccessRefresh" Classes="mini" Content="{DynamicResource Privacy.Log.Refresh}"
+                          Command="{Binding Settings.Privacy.PortalRefreshCommand}" />
+                </Grid>
+                <TextBlock Text="{DynamicResource Privacy.Portal.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Settings.Privacy.PortalMessage}" IsVisible="{Binding Settings.Privacy.HasPortalMessage}"
+                           FontSize="13" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+                <TextBlock Name="PortalAccessEmpty" Text="{DynamicResource Privacy.Portal.Empty}"
+                           IsVisible="{Binding Settings.Privacy.PortalIsEmpty}"
+                           FontSize="13.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <ItemsControl Name="PortalAccessRecords" ItemsSource="{Binding Settings.Privacy.PortalRecords}" Grid.IsSharedSizeScope="True">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PortalAccessItem">
+                      <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1" Padding="0,8">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="PortalAccessResult" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                          <Border Grid.Column="1" Classes="accessChip" Classes.failed="{Binding Failed}"
+                                  Margin="0,0,12,0" VerticalAlignment="Top" HorizontalAlignment="Left">
+                            <TextBlock Text="{Binding ResultText}" />
+                          </Border>
+                          <StackPanel Grid.Column="2" Spacing="1">
+                            <TextBlock Text="{Binding ActionText}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                            <TextBlock Classes="accessWhere" Text="{Binding Where}" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 
@@ -553,33 +594,176 @@
             </StackPanel>
           </ScrollViewer>
 
-          <!-- 门户: sign in once, then a scan turns the course site into confirmation cards -->
-          <ScrollViewer Grid.Row="2" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+          <!-- 学校门户 (plan section 十.3): three steps joined by a line, one filled button at a time, the read's
+               progress and its result in numbers, one sentence for a problem, and what the reader can and cannot do.
+               The section's name is the card title above, so the card starts with its one-line lead. -->
+          <ScrollViewer Grid.Row="2" Name="PortalSection" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
                         IsVisible="{Binding Settings.ShowPortal}">
-            <StackPanel Spacing="12">
-              <TextBlock Text="{DynamicResource Settings.Portal.Header}" FontSize="16" FontWeight="SemiBold"
-                         Foreground="{DynamicResource Text1}" />
-              <TextBlock Text="{Binding Settings.Portal.Note}" FontSize="13"
+            <StackPanel Spacing="16">
+              <TextBlock Name="PortalLead" Text="{DynamicResource Settings.Portal.Note}" FontSize="13"
                          Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Name="PortalNotAvailable" Text="{DynamicResource Portal.Error.NotAvailable}" FontSize="13.5"
+                         Foreground="{DynamicResource Text1}" TextWrapping="Wrap" IsVisible="{Binding Settings.Portal.NotAvailable}" />
 
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBox Classes="field" Grid.Column="0" FontSize="13"
-                         PlaceholderText="{DynamicResource Settings.Portal.SeedWatermark}"
-                         Text="{Binding Settings.Portal.Seed, Mode=TwoWay}" />
-                <Button Grid.Column="1" Classes="mini" Content="{DynamicResource Settings.Portal.SaveSeed}"
-                        Command="{Binding Settings.Portal.SaveSeedCommand}" />
+              <Grid Name="PortalSteps" ColumnDefinitions="28,14,*" RowDefinitions="Auto,Auto,Auto">
+                <!-- the line joining the dots: from the first dot down to the third -->
+                <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Classes="stepLine" Margin="0,14,0,0" />
+
+                <!-- ① the portal address -->
+                <Border Grid.Row="0" Grid.Column="0" Name="PortalDot1" Classes="stepDot"
+                        Classes.done="{Binding Settings.Portal.Step1.IsDone}" Classes.now="{Binding Settings.Portal.Step1.IsNow}">
+                  <Panel>
+                    <TextBlock Classes="glyph" FontSize="12" Text="{StaticResource GlyphCheck}" IsVisible="{Binding Settings.Portal.Step1.IsDone}" />
+                    <TextBlock Text="{Binding Settings.Portal.Step1.Number}" IsVisible="{Binding !Settings.Portal.Step1.IsDone}" />
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Row="0" Grid.Column="2" Spacing="8" Margin="0,3,0,24">
+                  <TextBlock Classes="stepTitle" Text="{DynamicResource Portal.Step.Address}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                    <TextBox Grid.Column="0" Name="PortalSeedBox" Classes="field" FontSize="13"
+                             PlaceholderText="{DynamicResource Settings.Portal.SeedWatermark}"
+                             Text="{Binding Settings.Portal.Seed, Mode=TwoWay}" />
+                    <Button Grid.Column="1" Name="PortalSave" Classes="mini" Classes.filled="{Binding Settings.Portal.SaveIsPrimary}"
+                            Content="{DynamicResource Settings.Portal.SaveSeed}" IsEnabled="{Binding Settings.Portal.CanSave}"
+                            Command="{Binding Settings.Portal.SaveSeedCommand}" />
+                    <TextBlock Grid.Column="2" Name="PortalSaved" Classes="savedNote" Text="{DynamicResource Portal.Saved}"
+                               IsVisible="{Binding Settings.Portal.ShowSaved}" />
+                  </Grid>
+                  <TextBlock Name="PortalSeedMessage" Text="{Binding Settings.Portal.SeedMessage}"
+                             IsVisible="{Binding Settings.Portal.HasSeedMessage}"
+                             FontSize="13" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- ② signing in: the state, one button, and the way to forget the sign-in on this computer -->
+                <Border Grid.Row="1" Grid.Column="0" Name="PortalDot2" Classes="stepDot"
+                        Classes.done="{Binding Settings.Portal.Step2.IsDone}" Classes.now="{Binding Settings.Portal.Step2.IsNow}">
+                  <Panel>
+                    <TextBlock Classes="glyph" FontSize="12" Text="{StaticResource GlyphCheck}" IsVisible="{Binding Settings.Portal.Step2.IsDone}" />
+                    <TextBlock Text="{Binding Settings.Portal.Step2.Number}" IsVisible="{Binding !Settings.Portal.Step2.IsDone}" />
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Row="1" Grid.Column="2" Spacing="8" Margin="0,3,0,24">
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Classes="stepTitle" Text="{DynamicResource Portal.Step.SignIn}" />
+                    <Border Name="PortalLoginChip" Classes="loginChip" Classes.on="{Binding Settings.Portal.IsSignedIn}"
+                            Classes.expired="{Binding Settings.Portal.IsExpired}" IsVisible="{Binding Settings.Portal.Available}">
+                      <TextBlock Text="{Binding Settings.Portal.LoginText}" />
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button Name="PortalSignIn" Classes="mini" Classes.filled="{Binding Settings.Portal.SignInIsPrimary}"
+                            Content="{Binding Settings.Portal.SignInLabel}" IsEnabled="{Binding Settings.Portal.CanSignIn}"
+                            Command="{Binding Settings.Portal.SignInCommand}" />
+                    <Button Name="PortalSignOut" Classes="textLink muted" Content="{DynamicResource Portal.SignOut}"
+                            IsVisible="{Binding Settings.Portal.ShowSignOut}" IsEnabled="{Binding Settings.Portal.CanSignOut}"
+                            Command="{Binding Settings.Portal.SignOutCommand}" VerticalAlignment="Center" />
+                  </StackPanel>
+                  <TextBlock Name="PortalActionMessage" Text="{Binding Settings.Portal.ActionMessage}"
+                             IsVisible="{Binding Settings.Portal.HasActionMessage}"
+                             FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- ③ reading: the button, or the progress and 取消 while it runs; then what came of it -->
+                <Border Grid.Row="2" Grid.Column="0" Name="PortalDot3" Classes="stepDot"
+                        Classes.done="{Binding Settings.Portal.Step3.IsDone}" Classes.now="{Binding Settings.Portal.Step3.IsNow}">
+                  <Panel>
+                    <TextBlock Classes="glyph" FontSize="12" Text="{StaticResource GlyphCheck}" IsVisible="{Binding Settings.Portal.Step3.IsDone}" />
+                    <TextBlock Text="{Binding Settings.Portal.Step3.Number}" IsVisible="{Binding !Settings.Portal.Step3.IsDone}" />
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Row="2" Grid.Column="2" Spacing="10" Margin="0,3,0,0">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Classes="stepTitle" Text="{DynamicResource Portal.Step.Read}" />
+                    <TextBlock Grid.Column="1" Name="PortalLastRead" Text="{Binding Settings.Portal.LastReadText}" FontSize="12.5"
+                               Foreground="{DynamicResource Text2}" VerticalAlignment="Center"
+                               IsVisible="{Binding Settings.Portal.Available}" />
+                  </Grid>
+                  <Button Name="PortalRead" Classes="mini" Classes.filled="{Binding Settings.Portal.ReadIsPrimary}"
+                          HorizontalAlignment="Left" Content="{Binding Settings.Portal.ReadLabel}"
+                          IsEnabled="{Binding Settings.Portal.CanRead}" IsVisible="{Binding Settings.Portal.ShowReadButton}"
+                          Command="{Binding Settings.Portal.ReadCommand}" />
+                  <StackPanel Name="PortalProgress" Orientation="Horizontal" Spacing="12" IsVisible="{Binding Settings.Portal.IsReading}">
+                    <Border Width="150" Height="6" CornerRadius="3" Background="{DynamicResource CardAlt}" VerticalAlignment="Center">
+                      <Border Name="PortalProgressFill" HorizontalAlignment="Left" Width="{Binding Settings.Portal.ProgressWidth}"
+                              CornerRadius="3" Background="{DynamicResource Accent}" />
+                    </Border>
+                    <TextBlock Name="PortalProgressText" Text="{Binding Settings.Portal.ProgressText}" FontSize="13"
+                               Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                    <Button Name="PortalCancel" Classes="mini" Content="{DynamicResource Portal.Cancel}"
+                            Command="{Binding Settings.Portal.CancelCommand}" />
+                  </StackPanel>
+                  <TextBlock Name="PortalError" Text="{Binding Settings.Portal.ErrorText}" IsVisible="{Binding Settings.Portal.HasError}"
+                             FontSize="13.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                  <TextBlock Name="PortalNoChange" Text="{Binding Settings.Portal.NoChangeText}"
+                             IsVisible="{Binding Settings.Portal.ShowNoChange}"
+                             FontSize="13.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                  <WrapPanel Name="PortalResult" IsVisible="{Binding Settings.Portal.ShowResultRow}">
+                    <ItemsControl Name="PortalCounts" ItemsSource="{Binding Settings.Portal.Counts}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <WrapPanel />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PortalCountBlock">
+                          <Border Classes="countBlock">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                              <TextBlock Classes="countNumber" Text="{Binding Number}" />
+                              <TextBlock Classes="countLabel" Text="{Binding Label}" />
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Name="PortalSeeInbox" Classes="textLink" Content="{Binding Settings.Portal.SeeInboxText}"
+                            IsVisible="{Binding Settings.Portal.ShowSeeInbox}" Command="{Binding Settings.Portal.SeeInboxCommand}"
+                            Margin="2,1,0,8" VerticalAlignment="Top" />
+                  </WrapPanel>
+                  <TextBlock Name="PortalPartial" Text="{Binding Settings.Portal.PartialText}" IsVisible="{Binding Settings.Portal.ShowPartial}"
+                             FontSize="13" Foreground="{DynamicResource CloudBadgeInk}" TextWrapping="Wrap" />
+                </StackPanel>
               </Grid>
 
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Classes="mini filled" Content="{Binding Settings.Portal.SignInText}"
-                        Command="{Binding Settings.Portal.SignInCommand}" />
-                <Button Classes="mini filled" Content="{Binding Settings.Portal.ScanText}"
-                        Command="{Binding Settings.Portal.ScanCommand}" />
-              </StackPanel>
-
-              <TextBlock Text="{Binding Settings.Portal.Status}" FontSize="13"
-                         Foreground="{DynamicResource Text1}" TextWrapping="Wrap"
-                         IsVisible="{Binding Settings.Portal.HasStatus}" />
+              <!-- what the reader can and cannot do: six lines, each true today (decided 11-30) -->
+              <Border Height="1" Background="{DynamicResource Hairline}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Text="{DynamicResource Portal.Can.Title}" FontSize="15" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Name="PortalViewLog" Classes="textLink" Content="{DynamicResource Portal.ViewLog}"
+                        Command="{Binding Settings.Portal.ViewLogCommand}" />
+              </Grid>
+              <Grid Name="PortalClaims" ColumnDefinitions="*,24,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.1}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="0" Grid.Column="2" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.2}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="1" Grid.Column="0" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.3}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="1" Grid.Column="2" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.4}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="2" Grid.Column="0" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.5}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="2" Grid.Column="2" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.6}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+              </Grid>
             </StackPanel>
           </ScrollViewer>
 

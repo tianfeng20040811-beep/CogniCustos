@@ -41,21 +41,18 @@ internal static class PortalCapture
         var profileIndex = Array.IndexOf(args, "--portal-profile");
         var profile = profileIndex >= 0 && profileIndex + 1 < args.Length
             ? Path.GetFullPath(args[profileIndex + 1])
-            : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CogniCustos", "portal-profile");
+            : WebView2PortalLogin.DefaultProfileDirectory;
 
         Console.WriteLine("等一下会打开一个浏览器窗口：在里面登录，登录成功后点「完成登录」。");
         Console.WriteLine($"  种子地址：{seed}");
         Console.WriteLine($"  样本目录：{outDir}");
         Console.WriteLine($"  浏览器档案：{profile}（第二次运行通常不用再登录）");
 
-        var login = WebView2PortalLogin.RunAsync(new PortalLoginOptions(
-            seed,
-            profile,
-            "登录学校门户（登录后点「完成登录」）")).GetAwaiter().GetResult();
+        var login = WebView2PortalLogin.RunAsync(new PortalLoginOptions(seed, profile, PortalLoginTexts.Default))
+            .GetAwaiter().GetResult();
 
-        Console.WriteLine("登录：" + login.Message);
+        // the end and the cookie names (never values): this is the command line, where they help diagnose a sign-in
+        Console.WriteLine($"登录：{login.End} {login.Diagnostics}");
         if (!login.Ok) return 2;
 
         var session = new PortalSession();
@@ -67,7 +64,8 @@ internal static class PortalCapture
         var labels = seedHost.Split('.', StringSplitOptions.RemoveEmptyEntries);
         if (labels.Length >= 3) allowed.Add(string.Join('.', labels[^2..]));
 
-        var reader = new PortalReader(new PortalFetcher(), () => allowed, session);
+        // the same spacing as the app: one request at a time, 300-500 ms apart
+        var reader = new PortalReader(new PortalFetcher(), () => allowed, session, new PortalThrottle());
         var scan = new PortalCrawler(reader).ScanAsync(seed).GetAwaiter().GetResult();
         Console.WriteLine("抓取：" + scan.Summary);
         foreach (var note in scan.Notes) Console.WriteLine("  说明：" + note);
@@ -76,7 +74,7 @@ internal static class PortalCapture
         {
             Console.WriteLine("没有读到任何页面——Cookie 很可能没有被门户接受。");
             Console.WriteLine("  会话主机：" + (session.IsEmpty ? "(空)" : string.Join(", ", session.Hosts)));
-            Console.WriteLine("  已知 Cookie：" + login.Message);
+            Console.WriteLine("  已知 Cookie：" + login.Diagnostics);
             Console.WriteLine("  请把这几行发给我，我按 Cookie 的 domain/path 判断是被过滤了还是登录没生效。");
         }
 

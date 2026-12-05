@@ -281,8 +281,12 @@ public sealed partial class DemoShellDataSource : IShellDataSource
             item.Place = edit.Place.Length == 0 ? null : edit.Place;
         }
 
-        // a waiting study plan draft is the newest proposal, so it comes first
-        IReadOnlyList<CardItem> rows = PlanRow() is { } plan ? [plan, first, second] : [first, second];
+        // a waiting study plan draft is newer than the sample items, so it comes first; the school portal's
+        // cards come before it (there are none until the demo portal has been read: DemoShellDataSource.Portal.cs)
+        var rows = new List<CardItem>(PortalRows());
+        if (PlanRow() is { } plan) rows.Add(plan);
+        rows.Add(first);
+        rows.Add(second);
         return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), rows);
     }
 
@@ -394,13 +398,15 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         return null;
     }
 
-    // a plan confirmed through the generic path writes what is still chosen, like the plan page does
+    // a plan confirmed through the generic path writes what is still chosen, like the plan page does; a portal
+    // card leaves the demo's own list, so the reload after it does not bring it back
     public string? IncomingConfirmed(CardItem item) =>
         item.Ref == PlanReference
             ? ConfirmStudyPlan(_planBlocks?.Where(b => !_planLeftOut.Contains(b.Key)).Select(b => b.Key).ToList() ?? [])
-            : null;
+            : PortalDecided(item, confirmed: true);
 
-    public string? IncomingIgnored(CardItem item) => item.Ref == PlanReference ? DiscardStudyPlan() : null;
+    public string? IncomingIgnored(CardItem item) =>
+        item.Ref == PlanReference ? DiscardStudyPlan() : PortalDecided(item, confirmed: false);
 
     public void NoteEdited(CardItem item, string text)
     {

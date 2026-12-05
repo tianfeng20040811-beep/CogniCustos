@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -10,7 +11,39 @@ namespace CogniCustos.Ui.Views;
 
 public sealed partial class SettingsPage : UserControl
 {
-    public SettingsPage() => AvaloniaXamlLoader.Load(this);
+    private SettingsViewModel? _settings;
+
+    public SettingsPage()
+    {
+        AvaloniaXamlLoader.Load(this);
+        DataContextChanged += (_, _) => Attach((DataContext as ShellViewModel)?.Settings);
+    }
+
+    private void Attach(SettingsViewModel? settings)
+    {
+        if (ReferenceEquals(settings, _settings)) return;
+        if (_settings is not null) _settings.PortalLogRequested -= OnPortalLogRequested;
+        _settings = settings;
+        if (_settings is not null) _settings.PortalLogRequested += OnPortalLogRequested;
+    }
+
+    /// <summary>
+    /// "查看读取记录 ›" on the portal card: the privacy section is selected by then; once it is laid out,
+    /// its portal record (below the outbound record) is scrolled to the top of the section.
+    /// </summary>
+    private void OnPortalLogRequested() => Dispatcher.UIThread.Post(ScrollToPortalLog);
+
+    private void ScrollToPortalLog()
+    {
+        var scroll = this.FindControl<ScrollViewer>("PrivacySection");
+        var block = this.FindControl<Control>("PortalAccessBlock");
+        if (scroll is not { IsEffectivelyVisible: true } || block is null || scroll.Content is not Visual content) return;
+
+        scroll.UpdateLayout();
+        if (block.TranslatePoint(new Point(0, 0), content) is not { } at) return;
+        var last = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+        scroll.Offset = new Vector(scroll.Offset.X, Math.Clamp(at.Y, 0, last));
+    }
 
     private static ModelField? FieldOf(object? sender) => (sender as Control)?.DataContext as ModelField;
 

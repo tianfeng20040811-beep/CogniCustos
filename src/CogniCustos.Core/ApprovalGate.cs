@@ -25,7 +25,10 @@ public sealed class ApprovalGate : IApprovalGate
     private readonly Dictionary<string, Func<SqliteConnection, SqliteTransaction, string, ToolResult>> _dbAppliers =
         new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Applied outside a transaction (file-backed targets, e.g. the knowledge base).</summary>
+    /// <summary>
+    /// Applied outside a transaction (file-backed targets, e.g. the knowledge base): such a change is
+    /// always alone in its set, and it runs before the set's short "approved" transaction opens.
+    /// </summary>
     private readonly Dictionary<string, Func<string, ToolResult>> _appliers =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -155,6 +158,12 @@ public sealed class ApprovalGate : IApprovalGate
                 return ToolResult.Fail(
                     "a change set with a file-backed target cannot be applied atomically; propose it alone");
 
+            // A lone file-backed change runs before any transaction is open: it writes through its own
+            // connection (the knowledge base, for a course file), which would otherwise wait on this
+            // set's write lock. Only the decision itself is then recorded, in one short transaction.
+            if (proposal.Changes.Count == 1 && !_dbAppliers.ContainsKey(proposal.Changes[0].Target))
+                return ApproveFileBacked(proposal);
+
             using var conn = Open();
             using var tx = conn.BeginTransaction();
             try
@@ -192,6 +201,50 @@ public sealed class ApprovalGate : IApprovalGate
             Export();
             return ToolResult.Ok0($"approved {id} ({proposal.Changes.Count} change(s))");
         }
+    }
+
+    /// <summary>
+    /// The one file-backed change of a set, outside any transaction; on success the set is marked
+    /// Approved, on failure it stays Pending with the same failure text as before. Called under the lock.
+    /// </summary>
+    private ToolResult ApproveFileBacked(Proposal proposal)
+    {
+        var change = proposal.Changes[0];
+        ToolResult result;
+        try
+        {
+            result = _appliers[change.Target](change.Payload);
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Fail($"change set failed: {ex.Message}; nothing was written");
+        }
+
+        if (!result.Ok)
+            return ToolResult.Fail($"change '{change.Target}' failed: {result.Content}; nothing was written");
+
+        try
+        {
+            using var conn = Open();
+            using var tx = conn.BeginTransaction();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE proposals SET status = 'Approved', decided_at = $d WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$d", DateTimeOffset.Now.ToString("O"));
+                cmd.Parameters.AddWithValue("$id", proposal.Id);
+                cmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Fail($"change '{change.Target}' was carried out, but the decision could not be recorded: {ex.Message}");
+        }
+
+        Export();
+        return ToolResult.Ok0($"approved {proposal.Id} ({proposal.Changes.Count} change(s))");
     }
 
     public ToolResult Reject(string id)

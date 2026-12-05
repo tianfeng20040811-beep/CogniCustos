@@ -19,7 +19,7 @@ namespace CogniCustos.Ui.Tests;
 /// Headless regression suite. Every assertion here exists because it once broke
 /// or because a reviewer would reasonably expect it to hold.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private const string XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
     private static int _failures;
@@ -1045,6 +1045,9 @@ internal static class Program
                 ("reminder-zh", () => ShellScenarios.Apply(vm, "reminder-zh")),
                 ("privacy-zh", () => ShellScenarios.Apply(vm, "privacy-zh")),
             };
+            // the school portal's screens (plan section 十.3), in Chinese
+            steps = steps.Concat(ShellScenarios.PortalStates.Select(s => (s + "-zh", (Action)(() => ShellScenarios.Apply(vm, s + "-zh")))))
+                .ToArray();
 
             var looked = 0;
             var dead = new List<string>();
@@ -1667,6 +1670,8 @@ internal static class Program
                 ("reminder", () => vm.ShowReminder(new ReminderNotice("block:en", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
                     DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)))),
             };
+            // the school portal's screens (plan section 十.3): the settings card in every state, the cards, the record
+            steps = steps.Concat(ShellScenarios.PortalStates.Select(s => (s, (Action)(() => ShellScenarios.Apply(vm, s))))).ToArray();
 
             var leaks = new List<string>();
             foreach (var (state, apply) in steps)
@@ -4685,6 +4690,9 @@ internal static class Program
                 Pump();
             }
         });
+        // ---- the school portal (plan section 十.3): Program.Portal.cs ----
+        PortalTests();
+
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -4815,7 +4823,7 @@ internal static class Program
 }
 
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
-internal sealed class RecordingSource : IShellDataSource
+internal sealed partial class RecordingSource : IShellDataSource
 {
     // ---- a study plan draft handed in by the test, to check how the page treats it ----
 
@@ -4894,8 +4902,19 @@ internal sealed class RecordingSource : IShellDataSource
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard() =>
         ("plan", "", [new CardItem("Planned item", "11/27 3pm – 5pm")]);
 
-    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard() =>
-        ("Incoming", "", [new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" }]);
+    /// <summary>How often the pending card was read (a reload reads it again).</summary>
+    public int PendingReads { get; private set; }
+
+    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard()
+    {
+        PendingReads++;
+        // the school portal's staged cards (Program.Portal.cs) come first, as the newest proposals
+        return ("Incoming", "",
+        [
+            .. PortalRows,
+            new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" },
+        ]);
+    }
 
     /// <summary>What the edit form starts from; null: nothing in the item can be edited.</summary>
     public PendingDraft? Draft { get; set; } = new("Incoming item", DateTime.Today.AddDays(2), "15:00", "17:00", "Hall A",
@@ -4921,12 +4940,14 @@ internal sealed class RecordingSource : IShellDataSource
     public string? IncomingConfirmed(CardItem item)
     {
         Confirmed.Add(item);
+        PortalRows.Remove(item); // a decided portal card is no longer pending
         return null;
     }
 
     public string? IncomingIgnored(CardItem item)
     {
         Ignored.Add(item);
+        PortalRows.Remove(item);
         return null;
     }
 

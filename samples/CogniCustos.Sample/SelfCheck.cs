@@ -9,7 +9,7 @@ namespace CogniCustos.Sample;
 /// read what the shell would show, then confirm an incoming item the way the dialog
 /// does and verify the row really landed in SQLite. Run with <c>--check</c>.
 /// </summary>
-internal static class SelfCheck
+internal static partial class SelfCheck
 {
     /// <summary>A model that always gives the same four-line answer, longer than the old 120-character cut.</summary>
     private sealed class FixedAnswerModel : IModelProvider
@@ -287,7 +287,10 @@ internal static class SelfCheck
                          && planSource.DiscardStudyPlan() is null && planSource.StudyPlanDraft() is null;
             Console.WriteLine($"plan     : staged {staged}, inbox row {rowOk}, left out {leftOk}, colours kept {colourOk}, wrote {studyBlocks}/{chosenCount}, asked again {againOk}, ok {planOk}");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk;
+            // the school portal through the bridge, against a made-up Moodle on 127.0.0.1 (SelfCheck.Portal.cs)
+            var portalOk = PortalChecks(root);
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

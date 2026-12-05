@@ -26,6 +26,10 @@ public static class ChangeRenderer
                 PlannerTools.TargetScheduleAdd => ScheduleAdd(change),
                 BuiltinTools.TargetTasksComplete => TasksComplete(change),
                 BuiltinTools.TargetKbIndex => KbIndex(change),
+                BuiltinTools.TargetTasksUpdate => TasksUpdate(change),
+                PlannerTools.TargetScheduleUpdate => ScheduleUpdate(change),
+                PortalProposals.TargetFile => PortalFile(change),
+                PortalProposals.TargetArchive => PortalArchive(change),
                 _ => new ChangeNarrative(change.Target, change.Target,
                     PromptLanguage.L($"未知变更类型 {change.Target}", $"Unknown change type {change.Target}"),
                     PromptLanguage.L("目标没有对应的渲染规则", "No rendering rule for this target")),
@@ -105,6 +109,59 @@ public static class ChangeRenderer
                 $"Add \"{name}\" to the knowledge base ({text.Length} characters, written by the AI): {start}"), null);
     }
 
+    // ---------- the school portal's changes (F2): the fields that will be written, no internal id ----------
+
+    /// <summary>A deadline the portal moved: a new row with the new date, the old row archived.</summary>
+    private static ChangeNarrative TasksUpdate(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        RequiredNumber(doc, "id");
+        var title = Required(doc, "title");
+        var due = Optional(doc, "due");
+        var line = due is null
+            ? PromptLanguage.L($"把任务「{title}」改为没有截止日期；原来那条归档，不删除",
+                $"Change the task \"{title}\" to have no due date; the old one is archived, not deleted")
+            : PromptLanguage.L($"把任务「{title}」的截止改为 {WithWeekday(due, due)}；原来那条归档，不删除",
+                $"Move the task \"{title}\" to due {WithWeekday(due, due)}; the old one is archived, not deleted");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("任务", "Task"), line, null);
+    }
+
+    /// <summary>A calendar entry the portal moved: a new block at the new time, the old block archived.</summary>
+    private static ChangeNarrative ScheduleUpdate(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        RequiredNumber(doc, "id");
+        var date = Required(doc, "date");
+        var start = Required(doc, "start");
+        var end = Required(doc, "end");
+        var title = Required(doc, "title");
+        var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
+        var line = PromptLanguage.L(
+            $"把日程「{title}」改到 {day} {start}–{end}；原来那条归档，不删除",
+            $"Move the calendar entry \"{title}\" to {day} {start}–{end}; the old one is archived, not deleted");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("日程", "Calendar entry"), line, null);
+    }
+
+    /// <summary>A course file: downloaded once, into the knowledge base under the name shown here.</summary>
+    private static ChangeNarrative PortalFile(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        Required(doc, "url");
+        var title = Required(doc, "title");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
+            PromptLanguage.L($"从门户下载「{title}」并收进知识库（只下载这一个文件）",
+                $"Download \"{title}\" from the portal into the knowledge base (only this one file)"), null);
+    }
+
+    /// <summary>Something the portal no longer lists: hidden, never deleted.</summary>
+    private static ChangeNarrative PortalArchive(Change change)
+    {
+        using var doc = JsonDocument.Parse(change.Payload);
+        var title = Required(doc, "title");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("归档", "Archive"),
+            PromptLanguage.L($"归档「{title}」（隐藏，不删除）", $"Archive \"{title}\" (hidden, not deleted)"), null);
+    }
+
     /// <summary>An AI summary is named as one, so it can never pass for the student's own file.</summary>
     public static string SummaryName(string source)
     {
@@ -131,6 +188,13 @@ public static class ChangeRenderer
         var text = value.GetString();
         if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException(PromptLanguage.L($"字段 '{name}' 为空", $"Field '{name}' is empty"));
         return text;
+    }
+
+    /// <summary>A row id the applier needs: checked here so a broken card is reported before confirming, never shown.</summary>
+    private static void RequiredNumber(JsonDocument doc, string name)
+    {
+        if (!doc.RootElement.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number)
+            throw new ArgumentException(PromptLanguage.L($"缺少字段 '{name}'", $"Missing field '{name}'"));
     }
 
     private static string? Optional(JsonDocument doc, string name) =>

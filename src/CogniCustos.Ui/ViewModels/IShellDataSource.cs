@@ -387,17 +387,44 @@ public interface IShellDataSource
     /// <summary>Whether a session cookie is currently held for that domain.</summary>
     bool WebCookieSet(string host);
 
-    /// <summary>The course-site dashboard the portal reads (empty until set).</summary>
+    // ---------- the school portal (plan section 十.3) ----------
+    // Every portal problem comes back as a value (PortalProblem); the UI words it from Lang keys.
+
+    /// <summary>The saved portal address, or the suggested default when none is saved (pre-fills the box).</summary>
     string PortalSeedUrl() => string.Empty;
 
-    /// <summary>Remember a new seed address. Null on success, else the reason it was refused.</summary>
-    string? SetPortalSeedUrl(string url) => "portal not wired";
+    /// <summary>Remember a new portal address. Null on success, else one sentence.</summary>
+    string? SetPortalSeedUrl(string url) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Error.NotAvailable");
 
-    /// <summary>Open the sign-in window once and keep the session in memory; returns a status line.</summary>
-    Task<string> PortalSignInAsync() => Task.FromResult("portal not wired");
+    /// <summary>What the settings card shows.</summary>
+    PortalStatusInfo PortalStatus() => PortalStatusInfo.NotWired;
 
-    /// <summary>Read the portal, extract the dated events, and stage one confirmation card per event.</summary>
-    Task<string> PortalScanAsync() => Task.FromResult("portal not wired");
+    /// <summary>Open the sign-in window; the session stays in memory. Cancelling the token closes the window.</summary>
+    Task<PortalSignInResult> PortalSignInAsync(CancellationToken ct) =>
+        Task.FromResult(new PortalSignInResult(PortalSignInOutcome.Unsupported));
+
+    /// <summary>
+    /// Forget the session and delete the sign-in window's browser folder (only a folder named
+    /// portal-profile). Refused while the sign-in window is open; a folder in use is deleted at the next start.
+    /// </summary>
+    Task<PortalSignOutResult> PortalSignOutAsync() =>
+        Task.FromResult(new PortalSignOutResult(PortalSignOutOutcome.NotAvailable));
+
+    /// <summary>
+    /// Read the portal once and stage the cards, off the UI thread: only the portal's own site, at most
+    /// 24 pages and 60 requests. A portal problem is in the result, never thrown; a cancelled read
+    /// stages nothing.
+    /// </summary>
+    Task<PortalReadResult> PortalReadAsync(IProgress<PortalReadProgress>? progress = null,
+        CancellationToken ct = default) => Task.FromResult(PortalReadResult.NotWired);
+
+    /// <summary>"下载并收录" on a file card: download, read and import off the UI thread, then approve the card.</summary>
+    Task<PortalDownloadResult> PortalDownloadAsync(CardItem item, IProgress<PortalDownloadProgress>? progress = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(new PortalDownloadResult(false, null, 0, PortalProblem.NotAvailable));
+
+    /// <summary>The newest portal access-log rows, at most <paramref name="count"/>, any order (the privacy section sorts them).</summary>
+    IReadOnlyList<PortalAccessRow> PortalAccessLog(int count) => [];
 
     /// <summary>Which speech recogniser the microphone button would use, and why not when not.</summary>
     VoiceInfo SpeechStatus();

@@ -1053,4 +1053,252 @@
     <Setter Property="Padding" Value="2.5,3.5,2.5,0" />
   </Style>
 
+  <!-- ===== school portal (plan section 十.3) ===== -->
+  <!-- its tag is blue like the study plan's: a look, not an alarm (red stays for urgent mail) -->
+  <Style Selector="Border.tagChip.portal">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+  </Style>
+  <Style Selector="Border.tagChip.portal TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- what kind of change a portal card is: grey, amber when a time moved -->
+  <Style Selector="Border.kindChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.kindChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Border.kindChip.warn">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.kindChip.warn TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+
+  <!-- the course code after a portal card's title: outlined, quieter than the tags -->
+  <Style Selector="Border.courseChip">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="6,1" />
+  </Style>
+  <Style Selector="Border.courseChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+
+  <!-- submitted or not, as the portal says: amber "not yet", green "submitted" -->
+  <Style Selector="Border.statusChip">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="9,3" />
+  </Style>
+  <Style Selector="Border.statusChip TextBlock">
+    <Setter Property="FontSize" Value="12.5" />
+  </Style>
+  <Style Selector="Border.statusChip.warn">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.statusChip.warn TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+  <Style Selector="Border.statusChip.ok">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.statusChip.ok TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+
+  <!-- a time change: the old date struck through and faint, an arrow, then the new one (class fact) -->
+  <Style Selector="Border.factStrip TextBlock.factOld">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="TextDecorations" Value="Strikethrough" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.factStrip TextBlock.factArrow">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- "任务里只记日期" after the portal's time of day -->
+  <Style Selector="Border.factStrip TextBlock.factNote">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- the line under a portal card: what confirming does; amber when it cannot be confirmed now -->
+  <Style Selector="TextBlock.portalLine">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="TextBlock.portalLine.blocked">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+
+  <!-- above the first card of one portal read: "学校门户 · 今天 14:05 读取 · 5 条" -->
+  <Style Selector="TextBlock.batchHeader">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="Margin" Value="4,0,0,0" />
+  </Style>
+
+  <!-- the three steps of the portal card: a dot per step (ticked, current, still to come) joined by a line -->
+  <Style Selector="Border.stepDot">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.stepDot TextBlock">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.stepDot.done">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.stepDot.done TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+  <Style Selector="Border.stepDot.now">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Border.stepDot.now TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Border.stepLine">
+    <Setter Property="Width" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource Hairline}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.stepTitle">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- the sign-in state: grey not signed in, green signed in, amber expired -->
+  <Style Selector="Border.loginChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="9,3" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.loginChip TextBlock">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Border.loginChip.on">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.loginChip.on TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+  <Style Selector="Border.loginChip.expired">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.loginChip.expired TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+
+  <!-- "已保存" after the portal address -->
+  <Style Selector="TextBlock.savedNote">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- one number of a read's result: "2 新的截止" -->
+  <Style Selector="Border.countBlock">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Margin" Value="0,0,8,8" />
+  </Style>
+  <Style Selector="Border.countBlock TextBlock.countNumber">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.countBlock TextBlock.countLabel">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- a link that reads as part of the text ("去待确认看看（5）›", "查看读取记录 ›"); muted for sign-out -->
+  <Style Selector="Button.textLink">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4,0" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.textLink /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="Button.textLink:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <Style Selector="Button.textLink:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+  </Style>
+  <Style Selector="Button.textLink.muted">
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+
+  <!-- what the portal reader can and cannot do: a green tick before each line -->
+  <Style Selector="TextBlock.tickGlyph">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+    <Setter Property="Margin" Value="0,4,8,0" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+  </Style>
+
+  <!-- the result of one portal request in the privacy section; a request that got nothing is outlined -->
+  <Style Selector="Border.accessChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.accessChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Border.accessChip.failed">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Text3}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="7,1" />
+  </Style>
+  <Style Selector="Border.accessChip.failed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="TextBlock.accessWhere">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
 </Styles>

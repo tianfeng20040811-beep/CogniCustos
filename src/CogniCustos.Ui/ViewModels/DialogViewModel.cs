@@ -16,6 +16,9 @@ public enum DialogKind
     NoteChoice,
     NoteEdit,
     PendingEdit,
+
+    /// <summary>The school portal's "sign out and clear": asked once, because it deletes the browser folder.</summary>
+    PortalSignOut,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>
@@ -38,6 +41,7 @@ public sealed class DialogViewModel : ObservableObject
     private bool _showEditor;
     private string _editorText = string.Empty;
     private string _composerText = string.Empty;
+    private bool _bodyWithEntry;
     private InboxEntry? _entry;
     private PendingEditViewModel? _form;
 
@@ -76,7 +80,11 @@ public sealed class DialogViewModel : ObservableObject
 
     public bool HasForm => _form is not null;
 
-    public bool ShowBody => _entry is null && !string.IsNullOrWhiteSpace(_body);
+    /// <summary>
+    /// The body line. Next to an item it is left out (the item says it all), unless the question needs it
+    /// (a portal card: "it may appear again the next time the portal is read").
+    /// </summary>
+    public bool ShowBody => (_entry is null || _bodyWithEntry) && !string.IsNullOrWhiteSpace(_body);
 
     public bool ShowComposer
     {
@@ -104,13 +112,15 @@ public sealed class DialogViewModel : ObservableObject
 
     public void Open(DialogKind kind, string title, string body,
         IEnumerable<DialogButton> buttons, bool composer = false, bool editor = false,
-        string editorText = "", string composerText = "", InboxEntry? entry = null, PendingEditViewModel? form = null)
+        string editorText = "", string composerText = "", InboxEntry? entry = null, PendingEditViewModel? form = null,
+        bool bodyWithEntry = false)
     {
         _kind = kind;
         _form = form;
         _title = title;
         _body = body;
         _entry = entry;
+        _bodyWithEntry = bodyWithEntry;
         ShowComposer = composer;
         ShowEditor = editor;
         EditorText = editorText;
@@ -135,6 +145,7 @@ public sealed class DialogViewModel : ObservableObject
         _kind = DialogKind.None;
         _entry = null;
         _form = null;
+        _bodyWithEntry = false;
         Buttons.Clear();
         ShowComposer = false;
         ShowEditor = false;

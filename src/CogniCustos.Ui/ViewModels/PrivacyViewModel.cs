@@ -83,6 +83,38 @@ public sealed class OutboundLogItem
         Localizer.HasKey(prefix + value) ? Localizer.Get(prefix + value) : value;
 }
 
+/// <summary>One portal request as the privacy section shows it (F8): when, what, where, and how it ended; never page content.</summary>
+public sealed class PortalAccessItem
+{
+    public PortalAccessItem(PortalAccessRow row)
+    {
+        Row = row;
+        Time = row.At.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        var action = "Privacy.Portal.Action." + row.Action;
+        ActionText = Localizer.HasKey(action)
+            ? string.Format(Localizer.Get(action), row.FileName ?? string.Empty)
+            : row.Action;
+        Where = row.Host + row.Path;
+        var result = "Privacy.Portal.Result." + row.Result;
+        ResultText = Localizer.HasKey(result) ? Localizer.Get(result) : row.Result;
+    }
+
+    public PortalAccessRow Row { get; }
+
+    public string Time { get; }
+
+    /// <summary>"读取页面", "下载 a.pdf（你确认的）", "登录（在登录窗口里）", "退出并清除登录信息".</summary>
+    public string ActionText { get; }
+
+    /// <summary>The host and the path, query values masked.</summary>
+    public string Where { get; }
+
+    public string ResultText { get; }
+
+    /// <summary>Nothing came back that the app could use (anything but read or redirected).</summary>
+    public bool Failed => Row.Result is not ("ok" or "redirect");
+}
+
 /// <summary>
 /// The privacy section of the settings page: how text is checked before it may go to a cloud
 /// model, and the outbound record — every request, including the ones refused (plan C9; demo
@@ -92,12 +124,23 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
 {
     public const int Shown = 50;
 
+    /// <summary>The portal access record shows the newest 100 requests (F8).</summary>
+    public const int PortalShown = 100;
+
     private Func<IReadOnlyList<OutboundLogRow>>? _load;
     private IReadOnlyList<OutboundLogRow> _rows = [];
     private string? _loadError;
     private string _message = string.Empty;
 
-    public PrivacyViewModel() => RefreshCommand = new RelayCommand(Refresh);
+    private Func<IReadOnlyList<PortalAccessRow>>? _loadPortal;
+    private IReadOnlyList<PortalAccessRow> _portalRows = [];
+    private bool _portalLoadFailed;
+
+    public PrivacyViewModel()
+    {
+        RefreshCommand = new RelayCommand(Refresh);
+        PortalRefreshCommand = new RelayCommand(RefreshPortal);
+    }
 
     public ObservableCollection<OutboundLogItem> Records { get; } = [];
 
@@ -122,7 +165,25 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Set by the shell: reads the most recent records from the data source.</summary>
     public void Attach(Func<IReadOnlyList<OutboundLogRow>> load) => _load = load;
 
-    /// <summary>Reads the records again, newest first.</summary>
+    // ---------- the portal access record (F8), the second block of the section ----------
+
+    public ObservableCollection<PortalAccessItem> PortalRecords { get; } = [];
+
+    public bool PortalIsEmpty => PortalRecords.Count == 0 && !_portalLoadFailed;
+
+    public bool HasPortalRecords => PortalRecords.Count > 0;
+
+    /// <summary>"读不到门户读取记录。" when reading the record failed (no exception text on screen).</summary>
+    public string PortalMessage => _portalLoadFailed ? Localizer.Get("Privacy.Portal.LoadFailed") : string.Empty;
+
+    public bool HasPortalMessage => _portalLoadFailed;
+
+    public RelayCommand PortalRefreshCommand { get; }
+
+    /// <summary>Set by the shell: reads the newest portal access rows from the data source.</summary>
+    public void AttachPortal(Func<IReadOnlyList<PortalAccessRow>> load) => _loadPortal = load;
+
+    /// <summary>Reads both records again, newest first.</summary>
     public void Refresh()
     {
         try
@@ -137,10 +198,42 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
         }
 
         Rebuild();
+        RefreshPortal();
+    }
+
+    /// <summary>Reads the portal access record again, newest first.</summary>
+    public void RefreshPortal()
+    {
+        try
+        {
+            _portalRows = (_loadPortal?.Invoke() ?? []).OrderByDescending(r => r.At).Take(PortalShown).ToList();
+            _portalLoadFailed = false;
+        }
+        catch (Exception)
+        {
+            _portalRows = [];
+            _portalLoadFailed = true;
+        }
+
+        RebuildPortal();
     }
 
     /// <summary>The language changed: the same records, worded again (nothing is read again).</summary>
-    public void RefreshText() => Rebuild();
+    public void RefreshText()
+    {
+        Rebuild();
+        RebuildPortal();
+    }
+
+    private void RebuildPortal()
+    {
+        PortalRecords.Clear();
+        foreach (var row in _portalRows) PortalRecords.Add(new PortalAccessItem(row));
+        OnPropertyChanged(nameof(PortalIsEmpty));
+        OnPropertyChanged(nameof(HasPortalRecords));
+        OnPropertyChanged(nameof(PortalMessage));
+        OnPropertyChanged(nameof(HasPortalMessage));
+    }
 
     private void Rebuild()
     {

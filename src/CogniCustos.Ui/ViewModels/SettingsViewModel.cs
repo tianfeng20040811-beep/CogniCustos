@@ -66,8 +66,17 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>The content of 网页浏览配置.</summary>
     public WebBrowsingViewModel WebBrowsing { get; }
 
-    /// <summary>The content of 门户: sign in once, scan, and let the cards land in To confirm.</summary>
+    /// <summary>The content of 学校门户: address, sign-in and reading, and what the reader can and cannot do.</summary>
     public PortalViewModel Portal { get; }
+
+    /// <summary>
+    /// Raised by "查看读取记录 ›" after the privacy section is selected: the page brings the portal's
+    /// reading record into view (it sits below the outbound record).
+    /// </summary>
+    public event Action? PortalLogRequested;
+
+    /// <summary>Asks the page to bring the portal's reading record into view.</summary>
+    public void ShowPortalLog() => PortalLogRequested?.Invoke();
 
     /// <summary>The content of the Model Configuration section.</summary>
     public ModelConfigurationViewModel Model { get; }
@@ -94,6 +103,8 @@ public sealed class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowPlaceholder));
             // the outbound record is read when its section is opened, so it is current
             if (ShowPrivacy) Privacy.Refresh();
+            // the portal's sign-in state and last read likewise
+            if (ShowPortal) Portal.RequestRefresh();
         }
     }
 
@@ -111,7 +122,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>网页浏览配置 owns the page list.</summary>
     public bool ShowWebBrowsing => _selected?.Key == "Section.WebsiteBrowsing";
 
-    /// <summary>门户 owns the seed address, the sign-in and the scan button.</summary>
+    /// <summary>学校门户 owns the address, the sign-in and the read.</summary>
     public bool ShowPortal => _selected?.Key == "Section.Portal";
 
     /// <summary>隐私设置 owns the outbound record.</summary>

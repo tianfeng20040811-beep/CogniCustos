@@ -12,7 +12,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// through <see cref="IShellDataSource"/>, which the demo fills and the sample binds to
 /// the runtime; nothing here touches storage directly.
 /// </summary>
-public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
+public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewModel
 {
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(6) };
@@ -39,6 +39,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         _source = source ?? new DemoShellDataSource();
         Settings = new SettingsViewModel(includeDeveloperPreview: _source.IsSample);
         Settings.Privacy.Attach(() => _source.OutboundRecords(PrivacyViewModel.Shown));
+        Settings.Privacy.AttachPortal(() => _source.PortalAccessLog(PrivacyViewModel.PortalShown));
         WireModelSection();
         Today = new TodayViewModel();
         Calendar = new CalendarViewModel();
@@ -128,6 +129,7 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         MicCommand = new RelayCommand(ToggleListening);   // press to start, press again to stop
         CheckMailCommand = new RelayCommand(() => _ = CheckMailAsync());
         CheckWebCommand = new RelayCommand(() => _ = CheckWebAsync());
+        ReadPortalCommand = new RelayCommand(ReadPortalFromInbox);
 
         Cards =
         [
@@ -238,6 +240,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             if (item.Plan is not null)
             {
                 ConfirmPlanFromInbox();
+                return;
+            }
+
+            // a portal card: 确认, 归档, or 下载并收录 (which runs off the UI thread with its stage on the card)
+            if (item.Portal is not null)
+            {
+                ConfirmPortal(item);
                 return;
             }
 
@@ -565,10 +574,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         if (PendingPreview is null || Cards is null || Cards.Count < 2) return;
 
         Inbox.Clear();
-        foreach (var entry in InboxEntry.Group(Cards[1].Items))
+        var entries = InboxEntry.Group(Cards[1].Items);
+        DecoratePortalEntries(entries);
+        foreach (var entry in entries)
         {
-            // a study plan is corrected on its own page, never in the one-event edit form
-            entry.CanRevise = !entry.IsPlan && _source.PendingDraftOf(entry.Head) is not null;
+            // a study plan is corrected on its own page, never in the one-event edit form; a portal card is
+            // not corrected at all (the next read would stage the portal's own version again)
+            entry.CanRevise = !entry.IsPlan && !entry.IsPortal && _source.PendingDraftOf(entry.Head) is not null;
             Inbox.Add(entry);
         }
 
@@ -1025,6 +1037,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         HelpOpen = false;
         Today.CloseList();
         SettingsOpen = !SettingsOpen;
+        // reopened on the portal section: its sign-in state and last read may have changed meanwhile
+        if (SettingsOpen && Settings.ShowPortal) RefreshPortalStatus();
     }
 
     private void ToggleHelp()
@@ -1545,20 +1559,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         };
         Settings.WebBrowsing.RemoveRequested += RemoveWebSource;
 
-        // 门户: one sign-in, then a scan turns the course site into confirmation cards
-        Settings.Portal.SetSeed(_source.PortalSeedUrl());
-        Settings.Portal.SaveSeedRequested += url =>
-        {
-            var failure = _source.SetPortalSeedUrl(url);
-            Settings.Portal.ShowStatus(failure ?? Localizer.Get("Settings.Portal.SeedSaved"));
-        };
-        Settings.Portal.SignInRequestedAsync = () => _source.PortalSignInAsync();
-        Settings.Portal.ScanRequestedAsync = async () =>
-        {
-            var summary = await _source.PortalScanAsync();
-            RefreshPendingPreview();   // the scan may have staged cards
-            return summary;
-        };
+        // 学校门户 (plan section 十.3): address, sign-in and read; the shell answers in ShellViewModel.Portal.cs
+        WirePortalSection();
     }
 
     /// <summary>
@@ -1747,14 +1749,15 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     }
 
     private void OpenDialog(DialogKind kind, string title, string body, bool composer = false,
-        bool editor = false, string editorText = "", string composerText = "")
+        bool editor = false, string editorText = "", string composerText = "", bool bodyWithEntry = false)
     {
         // a decision about a pending item shows the item the way its row does
         var entry = _dialogOrigin == DialogOrigin.Pending
                     && kind is DialogKind.IncomingDecision or DialogKind.IgnoreConfirm or DialogKind.Composer
             ? EntryFor(_dialogItem)
             : null;
-        Dialog.Open(kind, title, body, BuildDialogButtons(kind), composer, editor, editorText, composerText, entry);
+        Dialog.Open(kind, title, body, BuildDialogButtons(kind), composer, editor, editorText, composerText, entry,
+            bodyWithEntry: bodyWithEntry);
     }
 
     /// <summary>The inbox entry a pending row belongs to (all rows of one proposal), or the row alone.</summary>
@@ -1773,9 +1776,10 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             new(Localizer.Get("Revise.Save"), new RelayCommand(SaveRevision), true),
             new(Localizer.Get("Revise.Back"), new RelayCommand(BackToDecision)),
         ],
-        DialogKind.IgnoreConfirm =>
+        DialogKind.IgnoreConfirm => IgnoreButtons(),
+        DialogKind.PortalSignOut =>
         [
-            new(Localizer.Get("Dialog.IgnoreYes"), new RelayCommand(ConfirmIgnore), true, Danger: true),
+            new(Localizer.Get("Portal.SignOut.Yes"), new RelayCommand(() => _ = SignOutPortalAsync()), true, Danger: true),
             new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
         ],
         DialogKind.Composer =>
@@ -1809,6 +1813,8 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Confirm, ignore, and edit when the source can correct this item (proposal UC10).</summary>
     private IEnumerable<DialogButton> IncomingButtons()
     {
+        if (_dialogItem is { Portal: not null } portalItem) return PortalIncomingButtons(portalItem);
+
         var buttons = new List<DialogButton>
         {
             new(Localizer.Get("Dialog.Confirm"), new RelayCommand(ConfirmIncoming), true),
@@ -1904,6 +1910,15 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
             return;
         }
 
+        // a portal card: what was written shows when the boards are read again (F1), never as a line made up
+        // here (a file or an archived item would land on the today line as if it were an event)
+        if (confirmed.Portal is not null)
+        {
+            FinishDialog(removeSource: true);
+            ReloadBoards();
+            return;
+        }
+
         var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
         Cards[0].Items.Add(new CardItem(name, confirmed.When));
         Today.Add(name, urgent: false);
@@ -1950,12 +1965,17 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
     }
 
     // a plan's card in the dialog already says what it is; its one-line summary would only repeat it
-    private void AskIgnore() =>
+    private void AskIgnore()
+    {
+        // a portal card asks with its own words (保留 on a gone card; "it may appear again" on the others)
+        if (AskPortalIgnore()) return;
         OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"),
             _dialogItem is { Plan: not null } ? string.Empty : _dialogItem?.Summary ?? string.Empty);
+    }
 
     private void ConfirmIgnore()
     {
+        var reload = false;
         if (_dialogItem is { } ignored)
         {
             if (_source.IncomingIgnored(ignored) is { } failure)
@@ -1967,9 +1987,13 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
 
             // an ignored plan is gone: the plan page keeps nothing of it
             if (ignored.Plan is not null && StudyPlan.Plan?.Reference == ignored.Ref) StudyPlan.Forget();
+
+            // a portal card: the inbox is read again from the source, as after confirming one (F1)
+            reload = ignored.Portal is not null;
         }
 
         FinishDialog(removeSource: true);
+        if (reload) ReloadBoards();
     }
 
     private void ComposeFromNote() =>

@@ -38,6 +38,9 @@ public sealed record PortalScan(
     IReadOnlyList<PortalTarget> Skipped,
     IReadOnlyList<string> Notes)
 {
+    /// <summary>The pages that were not read, as values (the app counts them; <see cref="Notes"/> stays for the command line).</summary>
+    public IReadOnlyList<PortalPageNote> PageNotes { get; init; } = [];
+
     public string? PageOf(PortalPageKind kind) =>
         Pages.FirstOrDefault(p => PortalCrawler.KindOf(p.Url) == kind)?.Url;
 
@@ -67,97 +70,162 @@ public sealed class PortalCrawler
     /// <summary>Enough for a dashboard plus every course's calendar/assignment page; a guard, not a target.</summary>
     public const int DefaultMaxPages = 24;
 
+    /// <summary>
+    /// A ceiling on requests in one read, failures and redirect hops included (checked against
+    /// <see cref="PortalReader.RequestsSent"/>), so a read of at most 24 pages never sends more than 60.
+    /// </summary>
+    public const int MaxRequests = 60;
+
     private readonly PortalReader _reader;
     private readonly int _maxPages;
 
-    public PortalCrawler(PortalReader reader, int maxPages = DefaultMaxPages)
+    /// <param name="progress">Pages read and requests sent, reported after each page.</param>
+    public PortalCrawler(PortalReader reader, int maxPages = DefaultMaxPages, IProgress<PortalCrawlProgress>? progress = null)
     {
         _reader = reader;
         _maxPages = Math.Max(1, maxPages);
+        Progress = progress;
     }
 
-    /// <summary>Fetches the seed, then the calendar/assignment/course pages it links to.</summary>
+    private IProgress<PortalCrawlProgress>? Progress { get; }
+
+    /// <summary>
+    /// Fetches the seed, then the calendar/assignment/course pages it links to. Stops at the page cap and at
+    /// <see cref="MaxRequests"/> requests (failures and redirect hops count), checks the token before every
+    /// read, and reports its progress after every read. A cancel ends the scan with
+    /// <see cref="OperationCanceledException"/>; nothing more is requested after it.
+    /// </summary>
     public async Task<PortalScan> ScanAsync(string seedUrl, CancellationToken ct = default)
     {
         var pages = new List<PortalResponse>();
         var documents = new List<PortalTarget>();
         var skipped = new List<PortalTarget>();
         var notes = new List<string>();
+        var pageNotes = new List<PortalPageNote>();
         var seenDocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var seed = await _reader.ReadAsync(seedUrl, ct: ct).ConfigureAwait(false);
-        if (!seed.Ok)
+        // the ceiling holds for this scan whatever the reader sent before; the reader itself refuses the
+        // hop that would pass it, so a redirect chain cannot carry the scan over
+        var first = _reader.RequestsSent;
+        var previousLimit = _reader.RequestLimit;
+        _reader.RequestLimit = Math.Min(previousLimit ?? int.MaxValue, first + MaxRequests);
+        var ceilingNoted = false;
+
+        void Report() => Progress?.Report(new PortalCrawlProgress(pages.Count, _reader.RequestsSent - first, _maxPages));
+
+        bool OutOfRequests()
         {
-            notes.Add(seed.Detail);
-            return new PortalScan(seedUrl, pages, documents, skipped, notes);
+            if (_reader.RequestsSent - first < MaxRequests) return false;
+            if (!ceilingNoted)
+            {
+                ceilingNoted = true;
+                notes.Add(PromptLanguage.L($"已经发了 {MaxRequests} 个请求，到了上限，后面的页面没有读。",
+                    $"{MaxRequests} requests sent, the ceiling; the remaining pages were not read."));
+            }
+
+            return true;
         }
 
-        pages.Add(seed);
-
-        // the calendar/assignments may live on the seed page or one hop from it (course pages)
-        var queue = new List<PortalTarget>();
-        foreach (var link in PortalLinks.Extract(seed.Html, seed.Url))
+        void Missed(string url, PortalResponse page)
         {
-            var kind = KindOf(link.Url.ToString());
-            if (kind == PortalPageKind.Document && PortalLinks.LooksLikeDocument(link.Url.ToString(), link.Text, out var why))
-            {
-                if (seenDocs.Add(link.Url.ToString())) documents.Add(new PortalTarget(link.Url, link.Text, kind, why));
-                continue;
-            }
-
-            if (kind is PortalPageKind.Calendar or PortalPageKind.Assignments or PortalPageKind.Quiz or PortalPageKind.Course)
-                queue.Add(new PortalTarget(link.Url, link.Text, kind, "page"));
-            else
-                skipped.Add(new PortalTarget(link.Url, link.Text, kind, "not-followed"));
+            notes.Add(url + " → " + page.Detail);
+            pageNotes.Add(new PortalPageNote(url, KindOf(url), page.Verdict, page.Problem, page.Detail));
         }
 
-        // course pages first: their calendar/assignment links are the ones that carry dates
-        foreach (var target in queue.OrderBy(t => t.Kind == PortalPageKind.Course ? 0 : 1))
+        try
         {
-            if (pages.Count >= _maxPages) break;
-            if (!_reader.IsAllowed(target.Url.ToString()))
+            Report();
+            ct.ThrowIfCancellationRequested();
+            var seed = await _reader.ReadAsync(seedUrl, ct: ct).ConfigureAwait(false);
+            if (!seed.Ok)
             {
-                skipped.Add(target with { Why = "not-allowed" });
-                continue;
+                notes.Add(seed.Detail);
+                pageNotes.Add(new PortalPageNote(seedUrl, KindOf(seedUrl), seed.Verdict, seed.Problem, seed.Detail));
+                Report();
+                return new PortalScan(seedUrl, pages, documents, skipped, notes) { PageNotes = pageNotes };
             }
 
-            var page = await _reader.ReadAsync(target.Url.ToString(), ct: ct).ConfigureAwait(false);
-            if (!page.Ok)
-            {
-                notes.Add(target.Url + " → " + page.Detail);
-                continue;
-            }
+            pages.Add(seed);
+            Report();
 
-            pages.Add(page);
-            foreach (var link in PortalLinks.Extract(page.Html, page.Url))
+            // the calendar/assignments may live on the seed page or one hop from it (course pages)
+            var queue = new List<PortalTarget>();
+            foreach (var link in PortalLinks.Extract(seed.Html, seed.Url))
             {
                 var kind = KindOf(link.Url.ToString());
                 if (kind == PortalPageKind.Document && PortalLinks.LooksLikeDocument(link.Url.ToString(), link.Text, out var why))
                 {
                     if (seenDocs.Add(link.Url.ToString())) documents.Add(new PortalTarget(link.Url, link.Text, kind, why));
+                    continue;
+                }
+
+                if (kind is PortalPageKind.Calendar or PortalPageKind.Assignments or PortalPageKind.Quiz or PortalPageKind.Course)
+                    queue.Add(new PortalTarget(link.Url, link.Text, kind, "page"));
+                else
+                    skipped.Add(new PortalTarget(link.Url, link.Text, kind, "not-followed"));
+            }
+
+            // course pages first: their calendar/assignment links are the ones that carry dates
+            foreach (var target in queue.OrderBy(t => t.Kind == PortalPageKind.Course ? 0 : 1))
+            {
+                if (pages.Count >= _maxPages) break;
+                if (!_reader.IsAllowed(target.Url.ToString()))
+                {
+                    skipped.Add(target with { Why = "not-allowed" });
+                    continue;
+                }
+
+                if (OutOfRequests()) break;
+                ct.ThrowIfCancellationRequested();
+
+                var page = await _reader.ReadAsync(target.Url.ToString(), ct: ct).ConfigureAwait(false);
+                if (!page.Ok)
+                {
+                    Missed(target.Url.ToString(), page);
+                    Report();
+                    continue;
+                }
+
+                pages.Add(page);
+                Report();
+                foreach (var link in PortalLinks.Extract(page.Html, page.Url))
+                {
+                    var kind = KindOf(link.Url.ToString());
+                    if (kind == PortalPageKind.Document && PortalLinks.LooksLikeDocument(link.Url.ToString(), link.Text, out var why))
+                    {
+                        if (seenDocs.Add(link.Url.ToString())) documents.Add(new PortalTarget(link.Url, link.Text, kind, why));
+                    }
                 }
             }
-        }
 
-        // Two more page kinds carry what a card needs and the seed page does not link to directly:
-        // the upcoming calendar (it has times) and each assignment page (due time + submission status).
-        foreach (var url in FollowUps(pages))
-        {
-            if (pages.Count >= _maxPages) break;
-            if (!_reader.IsAllowed(url)) continue;
-            if (pages.Any(p => p.Url.Equals(url, StringComparison.OrdinalIgnoreCase))) continue;
-
-            var page = await _reader.ReadAsync(url, ct: ct).ConfigureAwait(false);
-            if (!page.Ok)
+            // Two more page kinds carry what a card needs and the seed page does not link to directly:
+            // the upcoming calendar (it has times) and each assignment page (due time + submission status).
+            foreach (var url in FollowUps(pages))
             {
-                notes.Add(url + " → " + page.Detail);
-                continue;
+                if (pages.Count >= _maxPages) break;
+                if (!_reader.IsAllowed(url)) continue;
+                if (pages.Any(p => p.Url.Equals(url, StringComparison.OrdinalIgnoreCase))) continue;
+                if (OutOfRequests()) break;
+                ct.ThrowIfCancellationRequested();
+
+                var page = await _reader.ReadAsync(url, ct: ct).ConfigureAwait(false);
+                if (!page.Ok)
+                {
+                    Missed(url, page);
+                    Report();
+                    continue;
+                }
+
+                pages.Add(page);
+                Report();
             }
 
-            pages.Add(page);
+            return new PortalScan(seedUrl, pages, documents, skipped, notes) { PageNotes = pageNotes };
         }
-
-        return new PortalScan(seedUrl, pages, documents, skipped, notes);
+        finally
+        {
+            _reader.RequestLimit = previousLimit;
+        }
     }
 
     /// <summary>How many assignment pages one scan reads; a course list has ten or twenty, not hundreds.</summary>

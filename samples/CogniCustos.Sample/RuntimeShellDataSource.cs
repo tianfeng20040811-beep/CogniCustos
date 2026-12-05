@@ -21,12 +21,24 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     private readonly CogniCustos.Contracts.IVisionModel? _vision;
     private RuntimeReaderService? _reader;
 
-    public RuntimeShellDataSource(CogniCustosRuntime runtime, CogniCustos.Contracts.IVisionModel? vision = null)
+    /// <param name="portalProfileDirectory">
+    /// The school portal's sign-in window folder; null is %LOCALAPPDATA%\CogniCustos\portal-profile. A check
+    /// passes a folder of its own, which must be named portal-profile as well (the only name ever deleted).
+    /// </param>
+    public RuntimeShellDataSource(CogniCustosRuntime runtime, CogniCustos.Contracts.IVisionModel? vision = null,
+        string? portalProfileDirectory = null)
     {
         _rt = runtime;
         _vision = vision;
+        PortalProfileDirectory = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(portalProfileDirectory ?? WebView2PortalLogin.DefaultProfileDirectory));
+        if (!string.Equals(Path.GetFileName(PortalProfileDirectory), WebView2PortalLogin.ProfileFolderName,
+                StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("the sign-in window's folder must be named portal-profile", nameof(portalProfileDirectory));
+
         SeedOnce();
         LoadNotes();
+        ClearPendingPortalProfile();
     }
 
     public string DataRoot => _rt.Root;
@@ -287,10 +299,18 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         var planRow = PlanRow();
         if (planRow is not null) items.Add(planRow);
 
-        foreach (var proposal in _rt.Gate.Pending())
+        // the school portal's cards: their facts read once, each read's cards kept together (the batch header)
+        var pending = _rt.Gate.Pending().Where(p => p.Id != planRow?.Ref).ToList();
+        var portal = PortalCardInfos(pending);
+
+        foreach (var proposal in InboxOrder(pending, portal))
         {
-            if (proposal.Id == planRow?.Ref) continue;
             var preview = _rt.Gate.Preview(proposal.Id);
+            if (portal.TryGetValue(proposal.Id, out var portalCard))
+            {
+                items.AddRange(PortalRows(proposal, preview, portalCard));
+                continue;
+            }
 
             var count = preview.Changes.Count;
             for (var i = 0; i < count; i++)
@@ -378,8 +398,14 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (IsStudyPlan(item))
             return StudyPlanDraft() is { } plan ? ConfirmStudyPlan(plan.ChosenBlocks.Select(b => b.Key).ToList()) : CogniCustos.Ui.Localization.Localizer.Get("Plan.Gone");
 
+        var portal = IsPortalItem(item);
         var result = _rt.Gate.Approve(item.Ref);
-        return result.Ok ? null : result.Content;
+        if (result.Ok) return null;
+        if (!portal) return result.Content;
+
+        // a portal card says it in one sentence; the gate's own words go to the developer trace
+        Note("confirm", result.Content);
+        return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
     }
 
     public string? IncomingIgnored(CardItem item)
@@ -387,8 +413,13 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (string.IsNullOrEmpty(item.Ref)) return "this row has no proposal behind it";
         if (IsStudyPlan(item)) return DiscardStudyPlan();
 
+        var portal = IsPortalItem(item);
         var result = _rt.Gate.Reject(item.Ref);
-        return result.Ok ? null : result.Content;
+        if (result.Ok) return null;
+        if (!portal) return result.Content;
+
+        Note("ignore", result.Content);
+        return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
     }
 
     // ---------- correcting a pending item (proposal UC10) ----------
@@ -421,7 +452,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     private Proposal? StillPending(CardItem item) =>
         !string.IsNullOrEmpty(item.Ref) && _rt.Gate.Get(item.Ref) is { Status: ProposalStatus.Pending } proposal ? proposal : null;
 
-    public PendingDraft? PendingDraftOf(CardItem item) => StillPending(item) is { } proposal ? DraftOf(proposal) : null;
+    /// <summary>
+    /// The form for 修改. None for a school portal card: the next read would stage the portal's version again,
+    /// so an edited card would only come back (plan section 十.3, UI-18).
+    /// </summary>
+    public PendingDraft? PendingDraftOf(CardItem item) =>
+        StillPending(item) is { } proposal && !IsPortalProposal(proposal) ? DraftOf(proposal) : null;
 
     /// <summary>One calendar entry and/or one task can be edited; anything else has no form.</summary>
     private static PendingDraft? DraftOf(Proposal proposal)
@@ -454,7 +490,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public string? RevisePending(CardItem item, PendingDraft draft)
     {
         if (StillPending(item) is not { } proposal) return PromptLanguage.L("这一条已经处理过了。", "This item has already been decided.");
-        if (DraftOf(proposal) is not { } before) return PromptLanguage.L("这一条没有可以修改的内容。", "There is nothing to edit in this item.");
+        if (IsPortalProposal(proposal) || DraftOf(proposal) is not { } before)
+            return PromptLanguage.L("这一条没有可以修改的内容。", "There is nothing to edit in this item.");
 
         var title = draft.Title.Trim();
         if (title.Length == 0) return PromptLanguage.L("请写标题。", "Write a title.");
@@ -990,54 +1027,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public bool WebCookieSet(string host) => _rt.WebCookies.Has(host);
 
-    // ---------- the portal: sign in once, then a scan stages the confirmation cards ----------
-
-    private const string DefaultPortalSeed = "https://elearning.usm.my/sidang2627/my/";
-
-    public string PortalSeedUrl() =>
-        SettingsStore.Load(_rt.SettingsPath).PortalSeedUrl ?? DefaultPortalSeed;
-
-    public string? SetPortalSeedUrl(string url)
-    {
-        if (!Uri.TryCreate((url ?? string.Empty).Trim(), UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return PromptLanguage.L("请填写 http(s) 开头的网址。", "Enter an address that starts with http(s).");
-
-        var settings = SettingsStore.Load(_rt.SettingsPath);
-        SettingsStore.Save(_rt.SettingsPath, settings with { PortalSeedUrl = uri.ToString() });
-        return null;
-    }
-
-    public async Task<string> PortalSignInAsync()
-    {
-        if (!OperatingSystem.IsWindows())
-            return PromptLanguage.L("登录窗口只在 Windows 上可用。", "The sign-in window is Windows-only.");
-
-        var seed = PortalSeedUrl();
-        if (!Uri.TryCreate(seed, UriKind.Absolute, out var uri))
-            return PromptLanguage.L("种子地址不是有效的网址。", "The seed address is not a valid URL.");
-
-        var profile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "CogniCustos", "portal-profile");
-
-        var result = await WebView2PortalLogin.RunAsync(new PortalLoginOptions(
-            seed, profile,
-            PromptLanguage.L("登录学校门户（登录后点「完成登录」）", "Sign in to the university portal, then press Done")));
-
-        if (!result.Ok) return result.Message;
-
-        _rt.Portal.Session.Replace(result.Cookies);
-        // signing in is this site's approval: the reader never fetches a host that is not allowed
-        _rt.WebSources.Allow(uri.Host);
-        return result.Message;
-    }
-
-    public async Task<string> PortalScanAsync()
-    {
-        var outcome = await _rt.Portal.ScanAsync(PortalSeedUrl());
-        return outcome.Summary;
-    }
+    // the school portal (address, sign-in, read, download, record) is in RuntimeShellDataSource.Portal.cs
 
     /// <summary>Read one page now and report the verdict in one line.</summary>
     public async Task<string> ReadWebOnceAsync(string url)

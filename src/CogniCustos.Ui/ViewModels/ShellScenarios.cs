@@ -14,6 +14,9 @@ public static class ShellScenarios
         // Every state starts from home with no status line.
         vm.GoHomeCommand.Execute(null);
 
+        // the school portal's states have their own setup (they share the demo portal's hooks)
+        if (ApplyPortal(vm, state)) return;
+
         switch (state)
         {
             case "home":
@@ -357,6 +360,143 @@ public static class ShellScenarios
                 vm.StudyPlan.BackCommand.Execute(null);
                 break;
         }
+    }
+
+    // ---- the school portal (plan section 十.3) ----
+
+    /// <summary>
+    /// The school portal's states. Each is shown in Chinese with "-zh", in English with "-en" or no suffix.
+    /// The settings card: no address, signed out, signed in, reading, the results and the problems, the
+    /// sign-out question; the portal cards in To confirm, a download under way, the details dialog of a
+    /// file card, the keep question, the today page; and the reading record in the privacy section.
+    /// </summary>
+    public static IReadOnlyList<string> PortalStates { get; } =
+    [
+        "portal-noseed", "portal-signedout", "portal-signedin", "portal-reading", "portal-done", "portal-nochange",
+        "portal-partial", "portal-expired", "portal-offline", "portal-unrecognised", "portal-signout",
+        "inbox-portal", "inbox-portal-download", "dialog-portal-file", "dialog-portal-keep", "home-portal",
+        "privacy-portal-log",
+    ];
+
+    private static bool ApplyPortal(ShellViewModel vm, string state)
+    {
+        var name = state;
+        string? language = null;
+        if (state.EndsWith("-zh", StringComparison.Ordinal))
+        {
+            name = state[..^3];
+            language = Localizer.Chinese;
+        }
+        else if (state.EndsWith("-en", StringComparison.Ordinal))
+        {
+            name = state[..^3];
+            language = Localizer.English;
+        }
+
+        if (!PortalStates.Contains(name)) return false;
+
+        if (language is not null) vm.SetLanguageCommand.Execute(language);
+        if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
+
+        // the demo portal starts each state from the same place: made-up site, read yesterday, at once
+        var demo = vm.Source as DemoShellDataSource;
+        switch (name)
+        {
+            case "portal-noseed":
+                demo?.PortalDemoFresh();
+                break;
+            case "portal-signedout":
+                demo?.PortalDemoReturning();
+                break;
+            default:
+                demo?.PortalDemoSignedIn();
+                break;
+        }
+
+        vm.ResetPortal();
+        vm.ReloadBoards(); // the cards of an earlier state leave with the demo's list
+
+        switch (name)
+        {
+            case "portal-noseed":
+            case "portal-signedout":
+            case "portal-signedin":
+                OpenSettingsAt(vm, "Section.Portal");
+                break;
+            case "portal-reading":
+                // a read that waits after its fifth page: the bar, "已读 5 页（最多 24 页）" and 取消
+                if (demo is not null) demo.PortalHoldAtPage = 5;
+                OpenSettingsAt(vm, "Section.Portal");
+                _ = vm.ReadPortalAsync();
+                break;
+            case "portal-done":
+            case "portal-nochange":
+            case "portal-partial":
+            case "portal-expired":
+            case "portal-offline":
+            case "portal-unrecognised":
+                if (demo is not null)
+                {
+                    demo.PortalNextRead = name switch
+                    {
+                        "portal-nochange" => DemoShellDataSource.PortalDemoRead.NoChange,
+                        "portal-partial" => DemoShellDataSource.PortalDemoRead.Partial,
+                        "portal-expired" => DemoShellDataSource.PortalDemoRead.Expired,
+                        "portal-offline" => DemoShellDataSource.PortalDemoRead.Offline,
+                        "portal-unrecognised" => DemoShellDataSource.PortalDemoRead.NotRecognised,
+                        _ => DemoShellDataSource.PortalDemoRead.News,
+                    };
+                }
+
+                OpenSettingsAt(vm, "Section.Portal");
+                _ = vm.ReadPortalAsync();
+                break;
+            case "portal-signout":
+                OpenSettingsAt(vm, "Section.Portal");
+                vm.Settings.Portal.SignOutCommand.Execute(null);
+                break;
+            case "inbox-portal":
+                _ = vm.ReadPortalAsync();
+                vm.Navigate(NavPage.Inbox);
+                break;
+            case "inbox-portal-download":
+                // "下载并收录" pressed on the file card; the download waits on its fourth page
+                _ = vm.ReadPortalAsync();
+                if (demo is not null) demo.PortalHoldDownload = true;
+                vm.Navigate(NavPage.Inbox);
+                if (vm.Inbox.FirstOrDefault(e => e.Portal?.Kind == PortalCardKind.File) is { } file)
+                    vm.ConfirmIncomingCommand.Execute(file);
+                break;
+            case "dialog-portal-file":
+                _ = vm.ReadPortalAsync();
+                vm.Navigate(NavPage.Inbox);
+                OpenPortalRow(vm, PortalCardKind.File);
+                break;
+            case "dialog-portal-keep":
+                _ = vm.ReadPortalAsync();
+                vm.Navigate(NavPage.Inbox);
+                if (vm.Inbox.FirstOrDefault(e => e.Portal?.Kind == PortalCardKind.Gone) is { } gone)
+                    vm.IgnoreIncomingCommand.Execute(gone);
+                break;
+            case "home-portal":
+                _ = vm.ReadPortalAsync();
+                break;
+            case "privacy-portal-log":
+                // after a read, "查看读取记录 ›" from the portal card
+                _ = vm.ReadPortalAsync();
+                OpenSettingsAt(vm, "Section.Portal");
+                vm.Settings.Portal.ViewLogCommand.Execute(null);
+                break;
+        }
+
+        return true;
+    }
+
+    /// <summary>Click the portal card of this kind, as the student would, to open its details.</summary>
+    private static void OpenPortalRow(ShellViewModel vm, PortalCardKind kind)
+    {
+        var item = vm.Cards[1].Items.FirstOrDefault(i => i.Portal?.Kind == kind);
+        item?.Command?.Execute(item);
     }
 
     /// <summary>Click the last suggested block, as the student would, to leave it out.</summary>

@@ -25,7 +25,16 @@ internal static class Program
         "toast", "settings-zh", "settings-deep", "appearance", "calendar", "dialog-incoming", "dialog-note", "dialog-compose", "dialog-revise-zh", "sandbox", "sandbox-zh", "sandbox-edit-zh", "settings-privacy-zh", "help-zh", "cards-full", "settings-model", "settings-model-zh", "settings-ollama", "settings-email", "settings-web", "today-list", "today-list-long", "language-menu", "reader", "reader-ask", "advanced",
         "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
         "inbox", "study", "chat", "home-zh", "assistant", "assistant-zh", "calendar-zh", "calendar-assistant", "inbox-zh", "study-zh", "study-assistant", "study-empty", "review-zh", "review-cover-zh", "review-open", "reader-review-zh", "privacy-zh", "reminder-zh", "ask-multiline-zh", "chat-note-zh", "chat-markdown-zh", "tasks", "tasks-zh", "tasks-edit-zh", "tasks-delete-zh", "tasks-assistant-zh",
+        // the school portal (plan section 十.3): the settings card in each state, the cards in To confirm, the record
+        "portal-noseed-zh", "portal-signedout-zh", "portal-signedin-zh", "portal-reading-zh", "portal-done-zh", "portal-nochange-zh",
+        "portal-partial-zh", "portal-expired-zh", "portal-offline-zh", "portal-unrecognised-zh", "portal-signout-zh", "portal-done-en",
+        "inbox-portal-zh", "inbox-portal-en", "inbox-portal-download-zh", "dialog-portal-file-zh", "dialog-portal-keep-zh",
+        "home-portal-zh", "privacy-portal-log-zh",
     ];
+
+    /// <summary>Only the states whose names start with one of these (CC_SHOTS_ONLY, comma-separated), for a quick look at one area.</summary>
+    private static readonly string[] Only =
+        (Environment.GetEnvironmentVariable("CC_SHOTS_ONLY") ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     [STAThread]
     public static int Main(string[] args)
@@ -49,6 +58,7 @@ internal static class Program
 
         foreach (var state in States)
         {
+            if (Only.Length > 0 && !Only.Any(prefix => state.StartsWith(prefix, StringComparison.Ordinal))) continue;
             failures += Snap(outDir, state, width, height) ? 0 : 1;
         }
 

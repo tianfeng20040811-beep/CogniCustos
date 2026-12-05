@@ -63,6 +63,12 @@ public sealed class CardItem
     /// </summary>
     public StudyPlanSnapshot? Plan { get; set; }
 
+    /// <summary>
+    /// Incoming items from the school portal: what the portal card draws (kind, cleaned title, course,
+    /// dates, submission, the read it came from). Null on every other row.
+    /// </summary>
+    public PortalCardInfo? Portal { get; set; }
+
     /// <summary>The one-line form used in dialogs and tooltips.</summary>
     public string Summary => HasWhen ? $"{When} · {Title}" : Title;
 }

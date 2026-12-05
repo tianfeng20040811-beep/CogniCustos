@@ -42,6 +42,12 @@ internal static class Program
             return PortalCapture.Run(["--portal-capture", Path.Combine(AppContext.BaseDirectory, "portal-fixtures")]);
         }
 
+        // development only: a made-up Moodle on 127.0.0.1, to try the portal in the app without the school's site
+        if (args.Contains("--portal-fake"))
+        {
+            return PortalFakeSite.Run(args);
+        }
+
         var readerIndex = Array.IndexOf(args, "--reader-check");
         if (readerIndex >= 0)
         {
