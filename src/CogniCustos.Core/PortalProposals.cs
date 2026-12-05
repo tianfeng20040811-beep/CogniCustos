@@ -128,11 +128,14 @@ public static class PortalProposals
                 continue;
             }
 
-            var (target, payload, action) = Build(match);
-            if (target is null) continue;
+            var (changes, _) = Build(match);
+            if (changes is null || changes.Count == 0) continue;
 
-            // a card that is already waiting for this exact change is not staged twice
-            if (BuiltinTools.WaitingAlready(gate, target, payload) is { } existing)
+            // a card that is already waiting for one of these changes is not staged twice
+            var waiting = changes
+                .Select(change => BuiltinTools.WaitingAlready(gate, change.Target, change.Payload))
+                .FirstOrDefault(existing => existing is not null);
+            if (waiting is { } existing)
             {
                 notes.Add(PromptLanguage.L($"「{e.Title}」已在待确认（{existing.Id}）", $"\"{e.Title}\" is already pending ({existing.Id})"));
                 continue;
@@ -141,15 +144,18 @@ public static class PortalProposals
             var summary = match.CardSummary;
             if (!string.IsNullOrWhiteSpace(sourceLabel)) summary += PromptLanguage.L($"（来源：{sourceLabel}）", $" (from {sourceLabel})");
 
-            cards.Add(gate.ProposeSet(match.CardTitle, summary, [new Change(target, payload)], Tag));
+            cards.Add(gate.ProposeSet(match.CardTitle, summary, changes, Tag));
             await Task.Yield();
         }
 
         return new PortalPlanResult(cards, notes, unchanged, undated);
     }
 
-    /// <summary>The change a match turns into: a task deadline, or a calendar block when it has a time range.</summary>
-    public static (string? Target, string Payload, string Action) Build(PortalMatch match)
+    /// <summary>
+    /// What a match turns into. A dated event always goes on the calendar; a deadline also becomes
+    /// a task, so confirming once fills both places rather than only one of them.
+    /// </summary>
+    public static (IReadOnlyList<Change>? Changes, string Action) Build(PortalMatch match)
     {
         var e = match.Event;
         var timed = e.IsTimed && !string.IsNullOrWhiteSpace(e.End);
@@ -166,7 +172,7 @@ public static class PortalProposals
                     end = e.End,
                     title = e.StoredTitle
                 });
-                return (PlannerTools.TargetScheduleUpdate, payload, "update-block");
+                return ([new Change(PlannerTools.TargetScheduleUpdate, payload)], "update-block");
             }
 
             if (!timed && match.Task is { } task)
@@ -178,29 +184,37 @@ public static class PortalProposals
                     due = e.Due,
                     level = task.Level
                 });
-                return (BuiltinTools.TargetTasksUpdate, payload, "update-task");
+                return ([new Change(BuiltinTools.TargetTasksUpdate, payload)], "update-task");
             }
         }
 
-        if (timed)
+        // the calendar entry is the part that was missing: a dated event always gets one, even
+        // when the page gives no clock time (it then shows as "all day")
+        var blockPayload = JsonSerializer.Serialize(new
         {
-            var payload = JsonSerializer.Serialize(new
+            date = e.Date,
+            start = timed ? e.Start : string.Empty,
+            end = timed ? e.End : string.Empty,
+            title = e.StoredTitle
+        });
+
+        var changes = new List<Change> { new(PlannerTools.TargetScheduleAdd, blockPayload) };
+
+        // a deadline (or anything without a clock time) is also a task, so it shows in the task
+        // list as well; a pure timed event stays on the calendar only
+        if (!timed)
+        {
+            var due = string.IsNullOrWhiteSpace(e.Due) ? e.Date : e.Due;
+            var taskPayload = JsonSerializer.Serialize(new
             {
-                date = e.Date,
-                start = e.Start,
-                end = e.End,
-                title = e.StoredTitle
+                title = e.StoredTitle,
+                due,
+                level = LevelFor(due)
             });
-            return (PlannerTools.TargetScheduleAdd, payload, "add-block");
+            changes.Add(new Change(BuiltinTools.TargetTasksAdd, taskPayload));
         }
 
-        var addPayload = JsonSerializer.Serialize(new
-        {
-            title = e.StoredTitle,
-            due = e.Due,
-            level = LevelFor(e.Due)
-        });
-        return (BuiltinTools.TargetTasksAdd, addPayload, "add-task");
+        return (changes, timed ? "add-block" : "add-all-day");
     }
 
     /// <summary>

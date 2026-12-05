@@ -18,6 +18,7 @@
   <x:String x:Key="Appearance.Help">Help panel</x:String>
   <x:String x:Key="Appearance.Settings">Settings page</x:String>
   <x:String x:Key="Calendar.Title">Calendar</x:String>
+  <x:String x:Key="Calendar.AllDay">All day</x:String>
   <x:String x:Key="Calendar.Year">Year:</x:String>
   <x:String x:Key="Calendar.Month">Month:</x:String>
   <x:String x:Key="Calendar.Open">Open the calendar</x:String>

@@ -18,6 +18,7 @@
   <x:String x:Key="Appearance.Help">帮助面板</x:String>
   <x:String x:Key="Appearance.Settings">设置页</x:String>
   <x:String x:Key="Calendar.Title">日历</x:String>
+  <x:String x:Key="Calendar.AllDay">全天</x:String>
   <x:String x:Key="Calendar.Year">年：</x:String>
   <x:String x:Key="Calendar.Month">月：</x:String>
   <x:String x:Key="Calendar.Open">打开日历</x:String>

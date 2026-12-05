@@ -4029,7 +4029,7 @@ internal static class Program
             return outcome.PagesRead >= 2
                    && outcome.EventsFound == 1
                    && outcome.Cards >= 1
-                   && pending.Any(p => p.Target == BuiltinTools.TargetTasksAdd)
+                   && pending.Any(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksAdd))
                    && raw.Any(a => a.Source.Contains("localhost", StringComparison.OrdinalIgnoreCase));
         });
 
@@ -4086,8 +4086,9 @@ internal static class Program
             };
 
             var first = await PortalProposals.StageAsync(events, rt.Tasks, rt.Schedule, rt.Gate, "portal");
-            var updateCard = rt.Gate.Pending().FirstOrDefault(p => p.Target == BuiltinTools.TargetTasksUpdate);
-            var addCard = rt.Gate.Pending().FirstOrDefault(p => p.Target == BuiltinTools.TargetTasksAdd);
+            // one card can now carry both a calendar entry and a task, so look at its changes
+            var updateCard = rt.Gate.Pending().FirstOrDefault(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksUpdate));
+            var addCard = rt.Gate.Pending().FirstOrDefault(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksAdd));
 
             var updateApproved = updateCard is not null && rt.Gate.Approve(updateCard.Id).Ok;
             var addApproved = addCard is not null && rt.Gate.Approve(addCard.Id).Ok;

@@ -82,9 +82,13 @@ public static class ChangeRenderer
         var title = Required(doc, "title");
         var place = Optional(doc, "place");
         var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
+        // a dated portal event without a clock time fills the day; it is not an empty time range
+        var clock = string.IsNullOrWhiteSpace(start) && string.IsNullOrWhiteSpace(end)
+            ? PromptLanguage.L("全天", "all day")
+            : $"{start}–{end}";
         var line = PromptLanguage.L(
-            $"日程 {day} {start}–{end}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
-            $"Calendar entry {day} {start}–{end} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
+            $"日程 {day} {clock}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
+            $"Calendar entry {day} {clock} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
         return new ChangeNarrative(change.Target, PromptLanguage.L("日程", "Calendar entry"), line, null);
     }
 
