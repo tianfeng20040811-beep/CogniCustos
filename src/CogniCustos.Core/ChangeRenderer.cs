@@ -144,15 +144,20 @@ public static class ChangeRenderer
         using var doc = JsonDocument.Parse(change.Payload);
         RequiredNumber(doc, "id");
         var date = Required(doc, "date");
-        var start = Required(doc, "start");
-        var end = Required(doc, "end");
+        // both times empty is an all-day entry (design 12, F11); one of them empty is still a broken card
+        var allDay = Optional(doc, "start") is { } from && from.Trim().Length == 0
+                     && Optional(doc, "end") is { } to && to.Trim().Length == 0;
+        var start = allDay ? string.Empty : Required(doc, "start");
+        var end = allDay ? string.Empty : Required(doc, "end");
         var title = Required(doc, "title");
         var place = Optional(doc, "place");
         var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
+        var clockZh = allDay ? "全天" : $"{start}–{end}";
+        var clockEn = allDay ? "all day" : $"{start}–{end}";
         var line = PromptLanguage.L(
-            $"把日程「{title}」改到 {day} {start}–{end}" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}")
+            $"把日程「{title}」改到 {day} {clockZh}" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}")
             + "；原来那条归档，不删除",
-            $"Move the calendar entry \"{title}\" to {day} {start}–{end}" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}")
+            $"Move the calendar entry \"{title}\" to {day} {clockEn}" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}")
             + "; the old one is archived, not deleted");
         return new ChangeNarrative(change.Target, PromptLanguage.L("更新日程", "Update calendar entry"), line, null);
     }

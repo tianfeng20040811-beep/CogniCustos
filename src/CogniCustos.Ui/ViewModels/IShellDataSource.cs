@@ -29,8 +29,6 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
 
 public interface IShellDataSource
 {
-    IReadOnlyList<ReminderItem> Today();
-
     (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard();
 
     // ---------- calendar: the user's own entries ----------
@@ -496,9 +494,15 @@ public interface IShellDataSource
     /// </summary>
     string? UseModelSpeech(bool useModel);
 
-    /// <summary>
-    /// What should remind the student at <paramref name="now"/> (plan B5): asked every half
-    /// minute; the shell shows each one once per run, until it is dismissed.
-    /// </summary>
-    IReadOnlyList<ReminderNotice> DueReminders(DateTime now) => [];
+    // ---------- the calendar and the reminders from one list (design 12, R1) ----------
+
+    /// <summary>Everything the calendar shows from <paramref name="from"/> to <paramref name="to"/> (both inclusive), in display order.</summary>
+    IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to) =>
+        CalendarItemView.Ordered(CalendarEntries(from, to).Select(CalendarItemView.FromEntry));
+
+    /// <summary>The Today list at <paramref name="now"/>, in order; rows with Reminding are the reminder cards.</summary>
+    IReadOnlyList<ReminderNotice> Attention(DateTime now) => [];
+
+    /// <summary>The student pressed 知道了 or 去日历 on this reminder. Null on success.</summary>
+    string? DismissReminder(string key, DateTime now) => null;
 }

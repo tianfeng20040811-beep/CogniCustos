@@ -75,10 +75,12 @@ public sealed class NavItem : ObservableObject
 }
 
 /// <summary>One entry shown in a day column of the 7-day strip.</summary>
-public sealed record StripEntry(string Time, string Title)
+public sealed record StripEntry(string Time, string Title, bool IsDeadline = false, bool IsWaiting = false)
 {
     /// <summary>The whole entry when the pointer rests on it (the title may be cut on screen).</summary>
-    public string Tip => $"{Time}  {Title}";
+    public string Tip { get; init; } = string.Empty;
+
+    public string FullTip => Tip.Length > 0 ? Tip : $"{Time}  {Title}";
 }
 
 /// <summary>
@@ -90,15 +92,26 @@ public sealed class StripDay
 {
     public const int MaxShown = 2;
 
-    public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarEntry> entries, RelayCommand open)
+    public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarItemView> items, RelayCommand open, DateTime? today = null)
     {
         Date = date.Date;
         Weekday = weekday;
-        IsToday = Date == DateTime.Today;
-        Count = entries.Count;
-        Entries = entries.Take(MaxShown).Select(e => new StripEntry(e.Start, e.Title)).ToList();
+        IsToday = Date == (today ?? DateTime.Today).Date;
+        Count = items.Count;
+        EntryCount = items.Count(i => !i.IsDeadline && !i.Waiting);
+        // the short time of 3.5 on the strip; the whole sentence when the pointer rests on it
+        Entries = items.Take(MaxShown).Select(i => new StripEntry(WhenText.Short(i), i.Title, i.IsDeadline, i.Waiting)
+        {
+            Tip = (i.IsDeadline ? WhenText.InDay(i) : WhenText.Standalone(
+                new ReminderNotice(i.Ref, ReminderCard.BlockKind, i.Title, i.Day + (i.Start ?? TimeSpan.Zero),
+                    i.End is { } e ? i.Day + e : null, Timed: !i.AllDay && i.Start is not null), today ?? DateTime.Today))
+                  + "  " + i.Title,
+        }).ToList();
         OpenCommand = open;
     }
+
+    /// <summary>The calendar entries alone (deadlines not counted): the Today summary's "N entries today".</summary>
+    public int EntryCount { get; }
 
     public DateTime Date { get; }
 
@@ -110,7 +123,7 @@ public sealed class StripDay
 
     public bool IsOtherDay => !IsToday;
 
-    /// <summary>All entries of the day, not only the ones shown.</summary>
+    /// <summary>All calendar items of the day (entries and deadlines), not only the ones shown.</summary>
     public int Count { get; }
 
     public IReadOnlyList<StripEntry> Entries { get; }

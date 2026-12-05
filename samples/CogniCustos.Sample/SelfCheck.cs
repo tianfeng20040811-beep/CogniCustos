@@ -50,7 +50,7 @@ internal static partial class SelfCheck
             var runtime = CogniCustosRuntime.Create(root);
             var source = new RuntimeShellDataSource(runtime);
 
-            var line = source.Today();
+            var line = source.Attention(DateTime.Now);
             var plan = source.CalendarCard();
             var pending = source.PendingCard();
             var notes = source.NoteCard();
@@ -137,19 +137,65 @@ internal static partial class SelfCheck
                                              && r.Reasons.Contains("student_id: ******32"));
             Console.WriteLine($"privacy  : outbound records {records.Count}, ok {privacyOk}");
 
-            // reminders (plan B5): a block starting in ten minutes is due, one in three hours is not
-            var clock = DateTime.Now;
-            var soon = clock.AddMinutes(10);
-            var later = clock.AddHours(3);
+            // the calendar and the reminders from one list (design 12, 8.4), at a fixed noon so nothing straddles midnight
+            var clock = DateTime.Today.AddHours(12);
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            runtime.Schedule.AddAsync(soon.ToString("yyyy-MM-dd", inv), soon.ToString("HH:mm", inv), soon.AddMinutes(50).ToString("HH:mm", inv),
-                "check: starts soon", null).GetAwaiter().GetResult();
-            runtime.Schedule.AddAsync(later.ToString("yyyy-MM-dd", inv), later.ToString("HH:mm", inv), later.AddMinutes(50).ToString("HH:mm", inv),
-                "check: starts later", null).GetAwaiter().GetResult();
-            var reminders = source.DueReminders(clock);
-            var reminderOk = reminders.Any(r => r.Kind == "block" && r.Title == "check: starts soon")
-                             && reminders.All(r => r.Title != "check: starts later");
-            Console.WriteLine($"reminder : due now {reminders.Count} ({string.Join("; ", reminders.Select(r => $"{r.Kind} {r.At:HH:mm} {r.Title}"))}), ok {reminderOk}");
+            var todayText = clock.ToString("yyyy-MM-dd", inv);
+            var soonId = runtime.Schedule.AddAsync(todayText, "12:10", "13:00", "check: starts soon", null).GetAwaiter().GetResult();
+            runtime.Schedule.AddAsync(todayText, "15:00", "15:50", "check: starts later", null).GetAwaiter().GetResult();
+            runtime.Schedule.AddAsync(todayText, "18:00", "19:00", "check: exam", null).GetAwaiter().GetResult();
+            runtime.Tasks.AddAsync("check: exam", todayText).GetAwaiter().GetResult();
+            source.AddTask("check: due today", clock.Date);
+            var dueTask = source.Tasks().Single(t => t.Title == "check: due today");
+
+            // 2. what reminds and what is only listed
+            var list = source.Attention(clock);
+            var soonRow = list.SingleOrDefault(r => r.Title == "check: starts soon");
+            var laterRow = list.SingleOrDefault(r => r.Title == "check: starts later");
+            var dueRow = list.SingleOrDefault(r => r.Title == "check: due today");
+            var windowsOk = soonRow is { Reminding: true, Phase: ReminderNotice.Soon } && laterRow is { Reminding: false }
+                            && dueRow is { Phase: ReminderNotice.DueToday, Reminding: true };
+
+            // 3. the list and the calendar say the same (I1, I2); the pair is one item
+            var items = source.CalendarItems(clock.Date, clock.Date);
+            var sameNames = list.Where(r => r.ItemRef.Length > 0 && r.At.Date == clock.Date).All(r => items.Any(i => i.Ref == r.ItemRef && i.Title == r.Title));
+            var notOver = items.Where(i => !(i.Start is { } s && clock.Date + (i.End ?? s) <= clock))
+                .All(i => list.Any(r => r.ItemRef == i.Ref));
+            var exams = items.Where(i => i.Title == "check: exam").ToList();
+            var pairs = items.Count(i => i.PairedRef is not null);
+            var calendarOk = sameNames && notOver && exams.Count == 1 && exams[0].PairedRef is not null;
+            Console.WriteLine($"calendar : items today {items.Count}, deadlines {items.Count(i => i.IsDeadline)}, pairs {pairs}, ok {calendarOk}");
+
+            // 4. a dismissal is kept in the database: a second source on the same folder agrees
+            var dismissedOk = soonRow is not null && source.DismissReminder(soonRow.Key, clock) is null;
+            var again = new RuntimeShellDataSource(runtime).Attention(clock);
+            var afterRestart = again.Count(r => r.Reminding);
+            var restartOk = again.Single(r => r.Title == "check: starts soon").Reminding == false
+                            && again.Single(r => r.Title == "check: due today").Reminding;
+
+            // 5. deleted and done: gone from both
+            source.DeleteCalendarEntry(soonId.ToString(inv));
+            source.SetTaskDone(dueTask.Id, true);
+            var afterWrites = source.Attention(clock);
+            var itemsAfter = source.CalendarItems(clock.Date, clock.Date);
+            var followsOk = afterWrites.All(r => r.Title is not ("check: starts soon" or "check: due today"))
+                            && itemsAfter.All(i => i.Title is not ("check: starts soon" or "check: due today"));
+
+            // 6. nothing unconfirmed reminds; once confirmed it does
+            var waitingSet = runtime.Gate.ProposeSet("check: waiting", "made up", new[]
+            {
+                new Change("schedule.add", $$"""{"date":"{{todayText}}","start":"{{DateTime.Now.AddMinutes(20).ToString("HH:mm", inv)}}","end":"23:59","title":"check: waiting"}"""),
+            });
+            var hiddenWhileWaiting = source.Attention(DateTime.Now).All(r => r.Title != "check: waiting")
+                                     && source.CalendarItems(clock.Date, clock.Date).All(i => i.Title != "check: waiting");
+            var waitingCard = source.PendingCard().Items.First(i => i.Ref == waitingSet.Id);
+            var confirmedWaiting = source.IncomingConfirmed(waitingCard) is null;
+            var shownOnceConfirmed = source.CalendarItems(clock.Date, clock.Date).Any(i => i.Title == "check: waiting")
+                                     && (DateTime.Now.Date != clock.Date || source.Attention(DateTime.Now).Any(r => r.Title == "check: waiting"));
+            var reminderOk = windowsOk && calendarOk && dismissedOk && restartOk && followsOk && hiddenWhileWaiting && confirmedWaiting && shownOnceConfirmed;
+            Console.WriteLine($"reminder : listed {list.Count}, reminding {list.Count(r => r.Reminding)}, after dismiss {source.Attention(clock).Count(r => r.Reminding)}, after restart {afterRestart}, ok {reminderOk}");
+            if (!reminderOk)
+                Console.WriteLine($"           windows {windowsOk}, calendar {calendarOk}, dismissed {dismissedOk}, restart {restartOk}, follows {followsOk}, hidden {hiddenWhileWaiting}, confirmed {confirmedWaiting && shownOnceConfirmed}");
 
             // tasks (proposal UC06) through the demo data source
             var addedTask = source.AddTask("check: write the report", DateTime.Today.AddDays(2)) is null;
@@ -239,7 +285,7 @@ internal static partial class SelfCheck
             PromptCatalog.ConfigureLanguage("en-US");
             var englishSource = new RuntimeShellDataSource(CogniCustosRuntime.Create(Path.Combine(root, "english")));
             var english = new List<string>();
-            english.AddRange(englishSource.Today().Select(r => r.Text));
+            english.AddRange(englishSource.Attention(DateTime.Now).Select(r => r.Title));
             foreach (var card in new[] { englishSource.CalendarCard(), englishSource.PendingCard(), englishSource.NoteCard() })
             {
                 english.Add(card.Title);

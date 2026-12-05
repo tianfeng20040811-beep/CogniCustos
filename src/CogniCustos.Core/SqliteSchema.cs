@@ -26,7 +26,7 @@ public sealed class DatabaseTooNewException(int found, int supported)
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 14;
+    public const int Version = 15;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -51,6 +51,7 @@ public static class SqliteSchema
         if (version < 12) Step12Portal(conn);
         if (version < 13) Step13PortalLog(conn);
         if (version < 14) Step14PortalFlow(conn);
+        if (version < 15) Step15ReminderLog(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -496,6 +497,14 @@ public static class SqliteSchema
             """);
         Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_cards_read ON portal_cards(read_id);");
     }
+
+    /// <summary>Design 12 (R6): the reminders the student closed, by key only; a ledger like ingested_messages.</summary>
+    private static void Step15ReminderLog(SqliteConnection conn) => Exec(conn, """
+        CREATE TABLE IF NOT EXISTS reminder_log (
+            key           TEXT PRIMARY KEY,
+            dismissed_at  TEXT NOT NULL
+        );
+        """);
 
     /// <summary>
     /// Design 03 (F3, F4): each portal event keeps its own identity, the portal's last date and time, the

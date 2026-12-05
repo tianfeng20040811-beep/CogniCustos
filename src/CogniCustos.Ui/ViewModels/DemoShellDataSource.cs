@@ -8,13 +8,75 @@ namespace CogniCustos.Ui.ViewModels;
 /// </summary>
 public sealed partial class DemoShellDataSource : IShellDataSource
 {
-    public IReadOnlyList<ReminderItem> Today() =>
-    [
-        new(Localizer.Get("Demo.TodayUrgent1"), true),
-        new(Localizer.Get("Demo.TodayNormal"), false),
-        new(Localizer.Get("Demo.TodayUrgent2"), true),
-        new(Localizer.Get("Demo.TodayUrgent3"), true),
-    ];
+    // ---------- the calendar and the Today list, derived from the sample's own entries and tasks (design 12, F12) ----------
+
+    /// <summary>Reminders a screenshot state or a test puts on screen as they are; appended to the Today list.</summary>
+    public List<ReminderNotice> Pinned { get; } = [];
+
+    public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to)
+    {
+        var entries = CalendarEntries(from, to).Select(CalendarItemView.FromEntry);
+        var deadlines = Tasks()
+            .Where(t => !t.Done && t.Due is { } d && d.Date >= from.Date && d.Date <= to.Date)
+            .Select(t => new CalendarItemView(CalendarItemView.Deadline + ":" + t.Id, CalendarItemView.Deadline, t.Due!.Value.Date,
+                t.Due.Value.TimeOfDay == TimeSpan.Zero ? null : t.Due.Value.TimeOfDay, null, t.Title));
+        return CalendarItemView.Ordered(entries.Concat(deadlines));
+    }
+
+    /// <summary>
+    /// A small version of the real list (no cards of its own: the sample never interrupts): overdue deadlines, today's
+    /// entries not over yet and today's deadlines, tomorrow's deadlines; then <see cref="Pinned"/>.
+    /// </summary>
+    public IReadOnlyList<ReminderNotice> Attention(DateTime now)
+    {
+        var today = now.Date;
+        var rows = new List<ReminderNotice>();
+        var open = Tasks().Where(t => !t.Done && t.Due is not null).ToList();
+        foreach (var t in open.Where(t => t.Due!.Value.Date < today).OrderBy(t => t.Due))
+            rows.Add(Deadline(t, ReminderNotice.Overdue, (today - t.Due!.Value.Date).Days));
+        foreach (var item in CalendarItems(today, today))
+        {
+            if (item.IsDeadline)
+            {
+                if (open.FirstOrDefault(t => CalendarItemView.Deadline + ":" + t.Id == item.Ref) is { } task) rows.Add(Deadline(task, ReminderNotice.DueToday, 0));
+                continue;
+            }
+            var end = item.End is { } e ? today + e : (DateTime?)null;
+            if (item.Start is { } s && (end ?? today + s + TimeSpan.FromMinutes(5)) <= now) continue;
+            rows.Add(new ReminderNotice($"{item.Ref}:{today:yyyy-MM-dd}", ReminderCard.BlockKind, item.Title, today + (item.Start ?? TimeSpan.Zero), end,
+                item.AllDay ? ReminderNotice.AllDayToday : ReminderNotice.Later, item.Ref, Reminding: false, Timed: !item.AllDay && item.Start is not null));
+        }
+        foreach (var t in open.Where(t => t.Due!.Value.Date == today.AddDays(1)))
+            rows.Add(Deadline(t, ReminderNotice.DueTomorrow, 0));
+        // a pinned reminder stands for its item: the item's own row is not listed twice
+        rows.RemoveAll(r => Pinned.Any(p => p.ItemRef == r.ItemRef));
+        rows.AddRange(Pinned);
+        return rows;
+    }
+
+    private static ReminderNotice Deadline(TaskEntry task, string phase, int overdueDays) =>
+        new($"deadline:{task.Id}:{phase}", ReminderCard.TaskKind, task.Title, task.Due!.Value, null, phase,
+            CalendarItemView.Deadline + ":" + task.Id, Reminding: false, Timed: task.Due.Value.TimeOfDay != TimeSpan.Zero, OverdueDays: overdueDays);
+
+    /// <summary>Keys the student closed in this sample session.</summary>
+    public HashSet<string> Dismissed { get; } = new(StringComparer.Ordinal);
+
+    public string? DismissReminder(string key, DateTime now)
+    {
+        Dismissed.Add(key);
+        var at = Pinned.FindIndex(n => n.Key == key);
+        if (at >= 0) Pinned[at] = Pinned[at] with { Reminding = false };
+        return null;
+    }
+
+    /// <summary>Sample cards confirmed or ignored: the reload after it does not bring them back.</summary>
+    private readonly HashSet<string> _demoDecided = new(StringComparer.Ordinal);
+
+    /// <summary>Puts made-up tasks due today in the list (the long-list screenshot).</summary>
+    public void AddSampleTasksDueToday(int count, string title)
+    {
+        for (var i = 1; i <= count; i++) DemoTasks.Add(new($"t{_nextTask++}", $"{i:00}  {title}", DateTime.Today, false, "short"));
+    }
 
     // In-memory calendar entries, so the calendar window can be exercised without a database.
     private readonly List<CalendarEntry> _entries = [];
@@ -269,24 +331,27 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard()
     {
-        var first = new CardItem(Localizer.Get("Demo.Plan1.Title"), Localizer.Get("Demo.Plan1.When"),
+        var first = new CardItem(Localizer.Get("Demo.Plan1.Title"), string.Empty,
             Localizer.Get("Demo.Incoming.Source"), Localizer.Get("Demo.Incoming.File"),
             tag: Localizer.Get("Card.Tag.Mail")) { Place = Localizer.Get("Demo.Incoming.Place"), Ref = "demo-1" };
-        var second = new CardItem(Localizer.Get("Demo.Plan2.Title"), Localizer.Get("Demo.Plan2.When")) { Ref = "demo-2" };
+        var second = new CardItem(Localizer.Get("Demo.Plan2.Title"), string.Empty) { Ref = "demo-2" };
         foreach (var item in new[] { first, second })
         {
-            if (!_demoEdits.TryGetValue(item.Ref!, out var edit)) continue;
-            item.Title = edit.Title;
-            item.When = $"{edit.Date:MM/dd} {edit.Start}–{edit.End}";
-            item.Place = edit.Place.Length == 0 ? null : edit.Place;
+            // the dates are relative to today (+3, +6: free days on the sample calendar)
+            var draft = PendingDraftOf(item)!;
+            item.Title = draft.Title;
+            item.When = WhenText.Range(CalendarItemView.ReadClock(draft.Start), CalendarItemView.ReadClock(draft.End),
+                draft.Start.Length == 0 && draft.End.Length == 0) is var span && span.Length > 0
+                ? $"{draft.Date:MM/dd} {span}" : $"{draft.Date:MM/dd}";
+            if (_demoEdits.ContainsKey(item.Ref!)) item.Place = draft.Place.Length == 0 ? null : draft.Place;
         }
 
         // a waiting study plan draft is newer than the sample items, so it comes first; the school portal's
         // cards come before it (there are none until the demo portal has been read: DemoShellDataSource.Portal.cs)
         var rows = new List<CardItem>(PortalRows());
         if (PlanRow() is { } plan) rows.Add(plan);
-        rows.Add(first);
-        rows.Add(second);
+        if (!_demoDecided.Contains("demo-1")) rows.Add(first);
+        if (!_demoDecided.Contains("demo-2")) rows.Add(second);
         return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), rows);
     }
 
@@ -294,7 +359,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     {
         if (item.Ref is not ("demo-1" or "demo-2")) return null; // only the sample items can be edited
         if (_demoEdits.TryGetValue(item.Ref, out var edit)) return edit;
-        var day = new DateTime(DateTime.Today.Year, 11, item.Ref == "demo-1" ? 27 : 28); // the dates the demo cards show
+        var day = DateTime.Today.AddDays(item.Ref == "demo-1" ? 3 : 6);
         var (start, end) = item.Ref == "demo-1" ? ("15:00", "17:00") : ("09:00", "11:00");
         return new PendingDraft(item.Title, day, start, end, item.Place ?? string.Empty, day, HasEvent: true, HasTask: true);
     }
@@ -400,13 +465,32 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     // a plan confirmed through the generic path writes what is still chosen, like the plan page does; a portal
     // card leaves the demo's own list, so the reload after it does not bring it back
-    public string? IncomingConfirmed(CardItem item) =>
-        item.Ref == PlanReference
+    public string? IncomingConfirmed(CardItem item)
+    {
+        if (item.Ref is "demo-1" or "demo-2")
+        {
+            // a sample card confirmed really lands on the sample calendar (design 12, F12)
+            var draft = PendingDraftOf(item)!;
+            _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), (draft.Date ?? DateTime.Today).Date, draft.Start, draft.End, draft.Title));
+            _demoDecided.Add(item.Ref);
+            return null;
+        }
+
+        return item.Ref == PlanReference
             ? ConfirmStudyPlan(_planBlocks?.Where(b => !_planLeftOut.Contains(b.Key)).Select(b => b.Key).ToList() ?? [])
             : PortalDecided(item, confirmed: true);
+    }
 
-    public string? IncomingIgnored(CardItem item) =>
-        item.Ref == PlanReference ? DiscardStudyPlan() : PortalDecided(item, confirmed: false);
+    public string? IncomingIgnored(CardItem item)
+    {
+        if (item.Ref is "demo-1" or "demo-2")
+        {
+            _demoDecided.Add(item.Ref);
+            return null;
+        }
+
+        return item.Ref == PlanReference ? DiscardStudyPlan() : PortalDecided(item, confirmed: false);
+    }
 
     public void NoteEdited(CardItem item, string text)
     {

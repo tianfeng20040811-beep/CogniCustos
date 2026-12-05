@@ -17,8 +17,13 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(30) };
-    private DateTime _seenDay = DateTime.Today;
-    private readonly HashSet<string> _remindedKeys = new(StringComparer.Ordinal);
+    private DateTime _seenDay;
+
+    /// <summary>The one clock (design 12, R15): the calendar, the strip, the tasks page and the reminders read it.</summary>
+    private readonly Func<DateTime> _clock;
+
+    /// <summary>Reminders closed in this run: they stay away even when the record could not be written (R6).</summary>
+    private readonly HashSet<string> _dismissedThisRun = new(StringComparer.Ordinal);
 
     private bool _menuOpen;
     private bool _futureOpen;
@@ -44,8 +49,10 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     /// <summary>Where the open dialog came from: it decides what "confirm" means.</summary>
     private enum DialogOrigin { None, Pending, Note }
 
-    public ShellViewModel(IShellDataSource? source = null)
+    public ShellViewModel(IShellDataSource? source = null, Func<DateTime>? clock = null)
     {
+        _clock = clock ?? (() => DateTime.Now);
+        _seenDay = _clock().Date;
         _source = source ?? new DemoShellDataSource();
         Settings = new SettingsViewModel(includeDeveloperPreview: _source.IsSample);
         Settings.Privacy.Attach(() => _source.OutboundRecords(PrivacyViewModel.Shown));
@@ -53,7 +60,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings.Privacy.PortalClearRequested += AskClearPortalLog;
         WireModelSection();
         Today = new TodayViewModel();
-        Calendar = new CalendarViewModel();
+        Calendar = new CalendarViewModel(() => _clock().Date);
         Dialog = new DialogViewModel();
         Reader = new ReaderViewModel(() => _source.CreateReader());
 
@@ -158,7 +165,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 onAdd: () =>
                 {
                     Navigate(NavPage.Calendar);
-                    Calendar.OpenForAdd(DateTime.Today);
+                    Calendar.OpenForAdd(_clock().Date);
                 }),
             // 2: pending items — pink, no "+" in the sketch.
             new CardViewModel(CardKind.Pending, "\uE9D5", BuildPending, () => Localizer.Get("Card.Row.New"),
@@ -172,8 +179,13 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Calendar.Attach(_source, () =>
         {
             Cards[0].Refresh();
-            RefreshOverview();
+            RefreshTimeViews();
         });
+        Calendar.TasksRequested += id =>
+        {
+            Navigate(NavPage.Tasks);
+            Tasks.Reveal(id);
+        };
 
         // Re-layout v2 (plan A8): the calendar is a page, not a floating window.
         Calendar.SetEmbedded(true);
@@ -199,13 +211,14 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         {
             Cards[1].Refresh();
             Cards[0].Refresh();
-            RefreshOverview();
+            RefreshTimeViews();
             // the draft keeps its id when it is planned again: the assistant's small weeks follow it
             RefreshPlanPictures();
         };
         StudyPlan.Written += (day, count) =>
         {
             var done = StudyPlanText.Counted("Plan.Done", count, count);
+            RefreshTimeViews();
             Calendar.ShowDay(day, done);
             SetToast(done);
         };
@@ -218,21 +231,21 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         StudyPlan.CalendarRequested += next =>
         {
             Navigate(NavPage.Calendar);
-            Calendar.ShowDay((next ?? DateTime.Today).Date, string.Empty);
+            Calendar.ShowDay((next ?? _clock()).Date, string.Empty);
         };
         GoCalendarFromPlanCommand = new RelayCommand(parameter =>
         {
             Navigate(NavPage.Calendar);
-            Calendar.ShowDay(parameter is ChatMessage { PlanNext: { } next } ? next.Date : DateTime.Today, string.Empty);
+            Calendar.ShowDay(parameter is ChatMessage { PlanNext: { } next } ? next.Date : _clock().Date, string.Empty);
         });
         PlanStudyCommand = new RelayCommand(StartStudyPlan);
         OpenStudyPlanCommand = new RelayCommand(OpenStudyPlan);
 
         // proposal UC06: the tasks page writes the student's own tasks
-        Tasks = new TasksViewModel(_source);
+        Tasks = new TasksViewModel(_source, () => _clock().Date);
         Tasks.Changed += () =>
         {
-            RefreshOverview();
+            RefreshTimeViews();
             UpdateTaskBadge();
         };
         NavigateCommand = new RelayCommand(parameter =>
@@ -324,7 +337,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         AddEntryTodayCommand = new RelayCommand(() =>
         {
             Navigate(NavPage.Calendar);
-            Calendar.OpenForAdd(DateTime.Today);
+            Calendar.OpenForAdd(_clock().Date);
         });
         // The calendar's "ask the assistant": start the sentence with the selected day and
         // hand over to the assistant. What it proposes still waits in the inbox for a yes.
@@ -355,9 +368,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         };
 
         // plan B5 / proposal T9: what is due is asked every half minute and shown until dismissed
-        _reminderTimer.Tick += (_, _) => CheckReminders(DateTime.Now);
+        _reminderTimer.Tick += (_, _) => CheckReminders(_clock());
         _reminderTimer.Start();
-        CheckReminders(DateTime.Now);
+        CheckReminders(_clock());
 
         RefreshText();
 
@@ -422,7 +435,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         get
         {
             var culture = System.Globalization.CultureInfo.GetCultureInfo(Localizer.Current);
-            return DateTime.Today.ToString(Localizer.Get("Today.DateFormat"), culture);
+            return _clock().Date.ToString(Localizer.Get("Today.DateFormat"), culture);
         }
     }
 
@@ -567,13 +580,21 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         get
         {
-            var line = string.Format(Localizer.Get("Today.Summary"), Strip.Count > 0 ? Strip[0].Count : 0, PendingCount);
-            var due = Tasks is null ? 0 : Tasks.OverdueCount + Tasks.DueTodayCount;
-            return due == 0 ? line : line + " · " + string.Format(Localizer.Get("Today.Summary.Tasks"), due);
+            // {0}: today's entries (deadlines are not entries); {2}: the list's deadlines due today or overdue (design 12, 5.2)
+            var line = string.Format(Localizer.Get("Today.Summary"), Strip.Count > 0 ? Strip[0].EntryCount : 0, PendingCount);
+            var due = _attention.Count(n => n.Kind == ReminderCard.TaskKind && n.Phase is ReminderNotice.DueToday or ReminderNotice.Overdue);
+            return due == 0 ? line
+                : line + " · " + (due == 1 ? Localizer.Get("Today.Summary.Tasks.One") : string.Format(Localizer.Get("Today.Summary.Tasks"), due));
         }
     }
 
-    public string RemindersText => string.Format(Localizer.Get("Today.Reminders"), Today.Items.Count);
+    /// <summary>The reminder button: the number of rows in the list (R10).</summary>
+    public string RemindersText => Today.Items.Count switch
+    {
+        0 => Localizer.Get("Today.Reminders.None"),
+        1 => Localizer.Get("Today.Reminders.One"),
+        var n => string.Format(Localizer.Get("Today.Reminders"), n),
+    };
 
     public IReadOnlyList<string> Suggestions =>
     [
@@ -593,11 +614,11 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         }
         if (Strip is null || Calendar is null) return;
 
-        var today = DateTime.Today;
-        IReadOnlyList<CalendarEntry> week;
+        var today = _clock().Date;
+        IReadOnlyList<CalendarItemView> week;
         try
         {
-            week = _source.CalendarEntries(today, today.AddDays(6));
+            week = _source.CalendarItems(today, today.AddDays(6));
         }
         catch (Exception)
         {
@@ -606,9 +627,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             week = [];
         }
 
-        var byDay = week
-            .GroupBy(e => e.Date.Date)
-            .ToDictionary(g => g.Key, g => (IReadOnlyList<CalendarEntry>)g.OrderBy(e => e.Start, StringComparer.Ordinal).ToList());
+        var byDay = week.Where(i => !i.Waiting)
+            .GroupBy(i => i.Day.Date)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<CalendarItemView>)g.ToList());
         var weekdays = Calendar.WeekdayHeaders;
 
         Strip.Clear();
@@ -621,7 +642,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 {
                     Navigate(NavPage.Calendar);
                     Calendar.OpenForAdd(date);
-                })));
+                }), today));
         }
 
         OnPropertyChanged(nameof(TodaySummary));
@@ -1164,7 +1185,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Advanced.RefreshText();
         foreach (var reminder in DueReminders) reminder.RefreshText();
         foreach (var card in Cards) card.Refresh();
-        Today.ResetSeeds(BuildTodaySeeds());
+        RefreshTimeViews();
         RebuildLanguageMenu();
         OnAllPropertiesChanged();
     }
@@ -1492,8 +1513,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         foreach (var card in Cards) card.Refresh();
 
-        // the reminder line is a seed list, so it is replaced wholesale
-        Today.ResetSeeds(_source.Today());
+        // the calendar, the strip, the Today list and the cards read the data again (design 12, R7, F9)
+        RefreshTimeViews();
 
         // a draft withdrawn because every block in it was over says so once (R11)
         string? notice = null;
@@ -1726,62 +1747,153 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         if (HasToast) _toastTimer.Start();
     }
 
-    // ---------- reminders (plan B5) ----------
+    // ---------- reminders (plan B5; design 12) ----------
 
-    /// <summary>At most this many reminders are on screen; the newest is on top.</summary>
+    /// <summary>At most this many reminder cards are on screen; the rest are counted (R9).</summary>
     public const int RemindersShown = 3;
 
-    /// <summary>The reminders on screen, newest first.</summary>
+    /// <summary>The Today list as last read (R10); the cards are its reminding rows.</summary>
+    private IReadOnlyList<ReminderNotice> _attention = [];
+
+    /// <summary>The reminder cards on screen, most urgent first.</summary>
     public ObservableCollection<ReminderCard> DueReminders { get; } = [];
 
     public bool HasDueReminders => DueReminders.Count > 0;
 
+    private int _reminderOverflow;
+
+    /// <summary>How many reminding rows did not fit on the three cards.</summary>
+    public int ReminderOverflow
+    {
+        get => _reminderOverflow;
+        private set
+        {
+            if (!Set(ref _reminderOverflow, value)) return;
+            OnPropertyChanged(nameof(HasReminderOverflow));
+            OnPropertyChanged(nameof(ReminderOverflowText));
+        }
+    }
+
+    public bool HasReminderOverflow => _reminderOverflow > 0;
+
+    /// <summary>"还有 2 条提醒"; a click opens the Today list.</summary>
+    public string ReminderOverflowText => _reminderOverflow == 1
+        ? Localizer.Get("Reminder.More.One")
+        : string.Format(Localizer.Get("Reminder.More"), _reminderOverflow);
+
+    private RelayCommand? _openReminderList;
+
+    public RelayCommand OpenReminderListCommand => _openReminderList ??= new RelayCommand(() =>
+    {
+        Navigate(NavPage.Today);
+        Today.OpenList();
+    });
+
     /// <summary>
-    /// Ask the data source what is due at <paramref name="now"/> and show what this run has not
-    /// shown yet. A reminder must never break the app, so a failing source shows nothing.
+    /// After any write (calendar, tasks, a confirmation, the study plan, a read): the calendar, the 7-day strip,
+    /// the Today list and the cards all read the data again (design 12, R7, F9).
+    /// </summary>
+    public void RefreshTimeViews()
+    {
+        if (Calendar is null || Today is null) return;
+        Calendar.Reload();
+        RefreshOverview();
+        CheckReminders(_clock());
+    }
+
+    /// <summary>
+    /// Ask the data source for the Today list at <paramref name="now"/>, rebuild the list, and reconcile the cards
+    /// with it (R7): a card no longer due goes, one still due is updated in place, a new one comes in. A reminder
+    /// must never break the app, so a failing source leaves the screen as it was (R16).
     /// </summary>
     public void CheckReminders(DateTime now)
     {
-        // a window left open past midnight: today, overdue and the badge move to the new day
+        // a window left open past midnight: the title, the strip, the calendar's today and the texts move together (R15)
         if (now.Date != _seenDay)
         {
             _seenDay = now.Date;
+            Calendar.Reload();
             RefreshOverview();
+            OnPropertyChanged(nameof(TodayTitle));
         }
 
-        IReadOnlyList<ReminderNotice> due;
+        IReadOnlyList<ReminderNotice> list;
         try
         {
-            due = _source.DueReminders(now);
+            list = _source.Attention(now);
         }
         catch
         {
             return;
         }
 
-        foreach (var notice in due) ShowReminder(notice);
-    }
+        _attention = list;
+        var today = now.Date;
+        Today.SetRows(list.Select(n => new ReminderItem(n.Title, n.IsOverdue)
+        {
+            When = WhenText.Standalone(n, today),
+            Notice = n,
+            OpenCommand = new RelayCommand(() => OpenItem(n)),
+        }).ToList());
 
-    /// <summary>Show one reminder unless this run showed it already (a dismissed one does not come back).</summary>
-    public void ShowReminder(ReminderNotice notice)
-    {
-        if (!_remindedKeys.Add(notice.Key)) return;
-        DueReminders.Insert(0, new ReminderCard(notice, DismissReminder, OpenReminder));
-        while (DueReminders.Count > RemindersShown) DueReminders.RemoveAt(DueReminders.Count - 1);
+        var due = list.Where(n => n.Reminding && !_dismissedThisRun.Contains(n.Key))
+            .OrderBy(n => n.Priority).ThenBy(n => n.At).ThenBy(n => n.Key, StringComparer.Ordinal)
+            .ToList();
+        var shown = due.Take(RemindersShown).ToList();
+        var keys = shown.Select(n => n.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var gone in DueReminders.Where(c => !keys.Contains(c.Key)).ToList()) DueReminders.Remove(gone);
+        for (var i = 0; i < shown.Count; i++)
+        {
+            var existing = DueReminders.FirstOrDefault(c => c.Key == shown[i].Key);
+            if (existing is null)
+            {
+                DueReminders.Insert(i, new ReminderCard(shown[i], DismissReminder, OpenReminder, () => _clock().Date));
+                continue;
+            }
+
+            existing.Update(shown[i]);
+            var at = DueReminders.IndexOf(existing);
+            if (at != i) DueReminders.Move(at, i);
+        }
+
+        ReminderOverflow = Math.Max(0, due.Count - RemindersShown);
         OnPropertyChanged(nameof(HasDueReminders));
+        OnPropertyChanged(nameof(RemindersText));
+        OnPropertyChanged(nameof(TodaySummary));
     }
 
+    /// <summary>知道了: this reminder (this key) does not come back, also after a restart (R6); the next one moves up.</summary>
     private void DismissReminder(ReminderCard card)
     {
+        _dismissedThisRun.Add(card.Key);
+        try
+        {
+            _source.DismissReminder(card.Key, _clock());
+        }
+        catch
+        {
+            // the run still remembers it; a restart may show it once more (R6)
+        }
+
         DueReminders.Remove(card);
         OnPropertyChanged(nameof(HasDueReminders));
+        CheckReminders(_clock());
     }
 
-    /// <summary>A block leads to the calendar, a task to the tasks page.</summary>
+    /// <summary>去日历 counts as seen too, then opens the item's day with its row marked (R8).</summary>
     private void OpenReminder(ReminderCard card)
     {
+        var notice = card.Notice;
         DismissReminder(card);
-        Navigate(card.IsBlock ? NavPage.Calendar : NavPage.Tasks);
+        OpenItem(notice);
+    }
+
+    /// <summary>A row of the reminder list, or a card: its day on the calendar, its row marked. Not "got it".</summary>
+    private void OpenItem(ReminderNotice notice)
+    {
+        Today.CloseList();
+        Navigate(NavPage.Calendar);
+        Calendar.Reveal(notice.At.Date, notice.ItemRef);
     }
 
     /// <summary>The dialog shown before flagged text goes to the cloud.</summary>
@@ -1853,8 +1965,6 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     }
 
     // ---------- mock data (localised through the resources) ----------
-
-    private IReadOnlyList<ReminderItem> BuildTodaySeeds() => _source.Today();
 
     private (string, string, IReadOnlyList<CardItem>) BuildCalendar() => _source.CalendarCard();
 
@@ -2089,11 +2199,10 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 return;
             }
 
-            var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
-            Cards[0].Items.Add(new CardItem(name, confirmed.When));
-            Today.Add(name, urgent: false);
+            // what was written shows when the data is read again (design 12, F9): no row made up by hand
             RemoveDecided(confirmed, card);
             CloseIfShowing(confirmed);
+            ReloadBoards();
         }
         finally
         {

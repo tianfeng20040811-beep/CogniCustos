@@ -461,12 +461,17 @@ public sealed class InfoPoller
                 var due = _keywords.FindDate(haystack, today);
                 var time = _keywords.FindTime(item.Text);
                 var place = _keywords.FindPlace(item.Text);
+                // design 12, R13: no date or clock time the source did not state; one name for the task and its entry;
+                // an entry only for a dated, timed exam, event or notice (a deadline shows on its day already)
+                var bucket = _keywords.Bucket(item.Title, item.Text);
+                var name = SensitiveContentChecker.ClipSafely(_keywords.Headline(item.Title, item.Text), 60);
+                var isEvent = due is not null && time is not null && bucket is not ("作业" or "行政");
                 var changes = new List<Change>
                 {
                     new(BuiltinTools.TargetTasksAdd, System.Text.Json.JsonSerializer.Serialize(new
                     {
-                        title = SensitiveContentChecker.ClipSafely(item.Title, 60),
-                        due = (due ?? today.AddDays(7)).ToString("yyyy-MM-dd"),
+                        title = name,
+                        due = due?.ToString("yyyy-MM-dd"),
                         level = "mid",
                         note = PromptLanguage.L(
                             $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
@@ -474,15 +479,15 @@ public sealed class InfoPoller
                     })),
                 };
 
-                if (due is not null)
+                if (isEvent)
                 {
                     changes.Add(new Change(PlannerTools.TargetScheduleAdd,
                         System.Text.Json.JsonSerializer.Serialize(new
                         {
-                            date = due.Value.ToString("yyyy-MM-dd"),
-                            start = time?.Start ?? "09:00",
-                            end = time?.End ?? "10:00",
-                            title = _keywords.Headline(item.Title, item.Text),
+                            date = due!.Value.ToString("yyyy-MM-dd"),
+                            start = time!.Value.Start,
+                            end = time.Value.End,
+                            title = name,
                             place,
                         })));
                 }

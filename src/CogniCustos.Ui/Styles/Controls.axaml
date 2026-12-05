@@ -659,6 +659,13 @@
   <Style Selector="Button.dayColumn.today Border.stripChip">
     <Setter Property="Background" Value="{DynamicResource TodayChip}" />
   </Style>
+  <!-- a deadline on the 7-day strip (design 12, 5.2) -->
+  <Style Selector="Border.stripChip.deadline">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+  </Style>
+  <Style Selector="Button.dayColumn.today Border.stripChip.deadline">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+  </Style>
   <Style Selector="Border.surface.note">
     <Setter Property="Background" Value="{DynamicResource NoteBg}" />
     <Setter Property="BorderThickness" Value="0" />
@@ -694,6 +701,15 @@
     <Setter Property="Padding" Value="6,1" />
     <Setter Property="Margin" Value="0,0,0,2" />
   </Style>
+  <Style Selector="Border.dayChip TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Border.dayChip.deadline">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+  </Style>
+  <Style Selector="Border.dayChip.deadline TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
   <Style Selector="TextBlock.dayMore">
     <Setter Property="FontSize" Value="11" />
     <Setter Property="Foreground" Value="{DynamicResource Text3}" />
@@ -720,7 +736,21 @@
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Padding" Value="12,8,4,8" />
+  </Style>
+  <!-- a deadline row: a 3-wide red bar on the left -->
+  <Style Selector="Border.entryRow.deadline">
+    <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+  </Style>
+  <!-- the frame around a day row: transparent until a reminder marks it, so nothing jumps -->
+  <Style Selector="Border.rowFrame">
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1.5" />
+    <Setter Property="CornerRadius" Value="11" />
     <Setter Property="Margin" Value="0,0,0,8" />
+  </Style>
+  <Style Selector="Border.rowFrame.highlight">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
 
   <!-- the destructive second press -->

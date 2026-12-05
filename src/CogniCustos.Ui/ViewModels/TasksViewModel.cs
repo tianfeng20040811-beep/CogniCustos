@@ -357,6 +357,9 @@ public sealed class TasksViewModel : ObservableObject
 
     private void Focus(TaskFocusTarget target, string id = "") => FocusRequested?.Invoke(new TaskFocus(target, id));
 
+    /// <summary>Scroll one task into view (去任务页 on a calendar deadline row, design 12, 5.3).</summary>
+    public void Reveal(string id) => Focus(TaskFocusTarget.Reveal, id);
+
     /// <summary>Show the reason when a write was refused; otherwise read again and tell the shell.</summary>
     private bool Write(string? failure)
     {

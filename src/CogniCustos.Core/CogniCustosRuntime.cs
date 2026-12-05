@@ -245,6 +245,9 @@ public sealed class CogniCustosRuntime
     /// <summary>The portal (course site): sign-in session, scan, and the confirmation cards it stages.</summary>
     public PortalService Portal { get; private init; } = null!;
 
+    /// <summary>The reminders the student closed (design 12, R6); same database file as the tasks.</summary>
+    public ReminderLog Reminders { get; private init; } = null!;
+
     /// <summary>
     /// How a page is fetched. Swappable so the whole web → pending chain can be tested without
     /// the network, and so a cookie-bearing or sidecar fetcher can be dropped in later.
@@ -392,7 +395,10 @@ public sealed class CogniCustosRuntime
             MailFolders = ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles()),
             SettingsPath = settingsPath,
             MailSource = mailSource,
+            Reminders = new ReminderLog(tasks.DbPath),
         };
+        try { rt.Reminders.Forget(DateTime.Now.AddDays(-30)); }
+        catch { /* an old ledger row left behind is harmless; start-up goes on */ }
         if (log is not null) rt.Log += log;
 
         // The confirmation handler owns the only path from a proposal to the real stores.

@@ -25,6 +25,21 @@ public static class PlannerTools
     public static string TitleWithPlace(string title, string? place) =>
         string.IsNullOrWhiteSpace(place) ? title : PromptLanguage.L($"{title}（地点：{place.Trim()}）", $"{title} (place: {place.Trim()})");
 
+    /// <summary>The reverse of <see cref="TitleWithPlace"/>: reads "（地点：X）" and " (place: X)" off the end.</summary>
+    public static (string Title, string? Place) SplitPlace(string title)
+    {
+        var text = (title ?? "").TrimEnd();
+        foreach (var (open, close) in new[] { ("（地点：", "）"), (" (place: ", ")") })
+        {
+            if (!text.EndsWith(close, StringComparison.Ordinal)) continue;
+            var at = text.LastIndexOf(open, StringComparison.Ordinal);
+            if (at <= 0) continue;
+            var place = text[(at + open.Length)..^close.Length].Trim();
+            return (text[..at].TrimEnd(), place.Length == 0 ? null : place);
+        }
+        return (text, null);
+    }
+
     public static IEnumerable<ITool> Create(ISandbox sandbox, IApprovalGate gate, ITaskStore tasks, IScheduleStore schedule)
     {
         yield return new DelegateTool(

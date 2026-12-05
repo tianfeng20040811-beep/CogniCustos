@@ -52,15 +52,53 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons))
             .ToList();
 
-    /// <summary>Reminders (plan B5): calendar blocks around now and open tasks, through ReminderRules.</summary>
-    public IReadOnlyList<ReminderNotice> DueReminders(DateTime now)
+    // ---------- the calendar and the reminders from one list (design 12): translation only, the rules are in Core ----------
+
+    public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to)
     {
-        var blocks = _rt.Schedule.ListRangeAsync(now.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        var blocks = _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
+        var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
+        return CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+            .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), i.Title,
+                AllDay: i.Clock == CalendarItem.AllDay && i.Kind == CalendarItem.Entry, RawTime: i.RawTime,
+                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null))
+            .ToList();
+    }
+
+    /// <summary>The Today list (R10): today's and tomorrow's blocks and all tasks, through ReminderRules.Attention.</summary>
+    public IReadOnlyList<ReminderNotice> Attention(DateTime now)
+    {
+        var blocks = _rt.Schedule.ListRangeAsync(now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             now.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
         var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
-        return ReminderRules.Due(tasks, blocks, new DateTimeOffset(now))
-            .Select(r => new ReminderNotice(r.Key, r.Kind, r.Title, r.At.LocalDateTime, r.End?.LocalDateTime))
+        IReadOnlySet<string> dismissed;
+        try
+        {
+            dismissed = _rt.Reminders.Dismissed();
+        }
+        catch
+        {
+            dismissed = new HashSet<string>();
+        }
+
+        return ReminderRules.Attention(tasks, blocks, now, dismissed)
+            .Select(a => new ReminderNotice(a.Key, a.Kind, a.Title, a.At, a.End, a.Phase, a.ItemRef, a.Reminding, a.Timed,
+                a.Priority, a.OverdueDays))
             .ToList();
+    }
+
+    public string? DismissReminder(string key, DateTime now)
+    {
+        try
+        {
+            _rt.Reminders.Dismiss(key, now);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex.GetType().Name;
+        }
     }
 
     // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
@@ -202,27 +240,6 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         r.Id.ToString(CultureInfo.InvariantCulture), r.Path, r.DocumentTitle, r.Page, r.Question, r.KeyPoint,
         r.KeyPointKind, r.Excerpt, r.Answer, r.CreatedAt.LocalDateTime);
 
-    // ---------- reminder line ----------
-
-    public IReadOnlyList<ReminderItem> Today()
-    {
-        var today = DateTime.Today;
-        var items = new List<ReminderItem>();
-
-        foreach (var task in _rt.Tasks.ListAsync().GetAwaiter().GetResult().Where(t => !t.Done))
-        {
-            var urgent = IsTodayOrOverdue(task.Due, today);
-            items.Add(new ReminderItem(Describe(task), urgent));
-        }
-
-        if (items.Count == 0)
-        {
-            items.Add(new ReminderItem(PromptLanguage.L("还没有未完成的计划——先在“待确认”里确认一条。", "No open plan items yet — confirm one in To confirm first."), false));
-        }
-
-        return items;
-    }
-
     // ---------- plan card ----------
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
@@ -247,9 +264,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
         _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd"))
             .GetAwaiter().GetResult()
-            .Select(b => new CalendarEntry(b.Id.ToString(),
-                DateTime.ParseExact(b.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-                b.Start, b.End, b.Title))
+            // a row whose date cannot be read is skipped, not thrown on (design 12, R16)
+            .Select(b => DateTime.TryParseExact(b.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                ? new CalendarEntry(b.Id.ToString(), day, b.Start, b.End, b.Title)
+                : null)
+            .OfType<CalendarEntry>()
             .ToList();
 
     public string? AddCalendarEntry(DateTime date, string start, string end, string title)
@@ -520,7 +539,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
         var start = string.Empty;
         var end = string.Empty;
-        if (before.HasEvent)
+        // both times empty is an all-day entry (design 12, F11); one of them empty is not saved
+        var allDay = string.IsNullOrWhiteSpace(draft.Start) && string.IsNullOrWhiteSpace(draft.End);
+        if (before.HasEvent && !allDay && (string.IsNullOrWhiteSpace(draft.Start) || string.IsNullOrWhiteSpace(draft.End)))
+            return PromptLanguage.L("开始和结束要么都写，要么都留空。", "Fill in both times, or leave both empty.");
+        if (before.HasEvent && allDay && draft.Date is null) return PromptLanguage.L("请选日期。", "Pick a date.");
+        if (before.HasEvent && !allDay)
         {
             if (draft.Date is null) return PromptLanguage.L("请选日期。", "Pick a date.");
             if (ClockTime(draft.Start) is not { } from || ClockTime(draft.End) is not { } to)
@@ -880,21 +904,6 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     }
 
     // ---------- helpers ----------
-
-    private static bool IsTodayOrOverdue(string? due, DateTime today)
-    {
-        if (string.IsNullOrWhiteSpace(due)) return false;
-        if (!DateTime.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return false;
-        return date.Date <= today;
-    }
-
-    private static string Describe(TaskItem task)
-    {
-        if (string.IsNullOrWhiteSpace(task.Due)) return task.Title;
-        return DateTime.TryParse(task.Due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var due)
-            ? $"{task.Title} — due {due:MM/dd}"
-            : task.Title;
-    }
 
     private static string FormatWhen(string date, string start, string end)
     {

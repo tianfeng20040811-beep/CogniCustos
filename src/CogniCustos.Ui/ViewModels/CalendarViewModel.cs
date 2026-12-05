@@ -70,8 +70,8 @@ public sealed class CalendarDay : ObservableObject
     /// <summary>How many entry titles a month cell shows before it says "+N".</summary>
     public const int MaxChips = 2;
 
-    /// <summary>The first titles of the day, in time order (the calendar page shows them in the cell).</summary>
-    public IReadOnlyList<string> Chips { get; init; } = [];
+    /// <summary>The first items of the day in the order of R4 (deadlines first); the calendar page shows them in the cell.</summary>
+    public IReadOnlyList<DayChip> Chips { get; init; } = [];
 
     public bool HasMore => _entryCount > Chips.Count && Chips.Count > 0;
 
@@ -109,9 +109,7 @@ public sealed class CalendarEntryRow : ObservableObject
 
     // a portal event may carry a date but no clock time; it is a real calendar entry that
     // happens to fill the day, not an entry with a broken "– –" time range
-    public string TimeText => string.IsNullOrWhiteSpace(Entry.Start) && string.IsNullOrWhiteSpace(Entry.End)
-        ? Localizer.Get("Calendar.AllDay")
-        : $"{Entry.Start}–{Entry.End}";
+    public string TimeText => WhenText.InDay(CalendarItemView.FromEntry(Entry));
 
     public RelayCommand EditCommand { get; }
 
@@ -134,6 +132,54 @@ public sealed class CalendarEntryRow : ObservableObject
     public string DeleteText => Localizer.Get(_deleteArmed ? "Calendar.Row.ConfirmDelete" : "Calendar.Row.Delete");
 
     public string EditText => Localizer.Get("Calendar.Row.Edit");
+}
+
+/// <summary>
+/// One row of the selected day's list (design 12, 5.3): a calendar entry (its own row inside, unchanged) or an
+/// open task's deadline with 完成 and 去任务页. A reminder brings the student here and marks its row.
+/// </summary>
+public sealed class CalendarDayRow : ObservableObject
+{
+    private bool _highlighted;
+
+    public CalendarDayRow(CalendarItemView item, CalendarEntryRow? entry, RelayCommand? done, RelayCommand? openTasks)
+    {
+        Item = item;
+        Entry = entry;
+        DoneCommand = done;
+        OpenTasksCommand = openTasks;
+    }
+
+    public CalendarItemView Item { get; }
+
+    public string Ref => Item.Ref;
+
+    public bool IsEntry => !Item.IsDeadline;
+
+    public bool IsDeadline => Item.IsDeadline;
+
+    public bool IsWaiting => Item.Waiting;
+
+    /// <summary>The entry's own row (edit, two-step delete); null for a deadline.</summary>
+    public CalendarEntryRow? Entry { get; }
+
+    public string Title => Item.Title;
+
+    public string When => WhenText.InDay(Item);
+
+    public bool IsHighlighted
+    {
+        get => _highlighted;
+        set => Set(ref _highlighted, value);
+    }
+
+    public RelayCommand? DoneCommand { get; }
+
+    public RelayCommand? OpenTasksCommand { get; }
+
+    public string DoneName => Localizer.Get("Tasks.MarkDone");
+
+    public string OpenTasksName => Localizer.Get("Reminder.OpenTasks");
 }
 
 /// <summary>One week row (always seven cells, so the grid never reflows).</summary>
@@ -164,11 +210,16 @@ public sealed class CalendarViewModel : ObservableObject
     private double _x = 120;
     private double _y = 52;
 
-    public CalendarViewModel()
+    private readonly Func<DateTime> _today;
+
+    /// <param name="today">The clock's day (design 12, R15); tests fix it.</param>
+    public CalendarViewModel(Func<DateTime>? today = null)
     {
-        var today = DateTime.Today;
-        _year = today.Year;
-        _month = today.Month;
+        _today = today ?? (() => DateTime.Today);
+        var now = _today().Date;
+        _selectedDate = now;
+        _year = now.Year;
+        _month = now.Month;
 
         CloseCommand = new RelayCommand(Close);
         ToggleMinimizeCommand = new RelayCommand(() => IsMinimized = !_minimized);
@@ -186,7 +237,8 @@ public sealed class CalendarViewModel : ObservableObject
 
     private IShellDataSource? _source;
     private Action? _changed;
-    private DateTime _selectedDate = DateTime.Today;
+    private DateTime _selectedDate;
+    private string? _highlightRef;
     private string? _editingId;
     private string _formTitle = string.Empty;
     private string _formStart = "09:00";
@@ -210,9 +262,16 @@ public sealed class CalendarViewModel : ObservableObject
 
     public RelayCommand CancelEditCommand { get; }
 
+    /// <summary>The selected day's entries alone (the floating window and older tests read it).</summary>
     public ObservableCollection<CalendarEntryRow> DayEntries { get; } = [];
 
-    public bool DayIsEmpty => DayEntries.Count == 0;
+    /// <summary>The selected day's calendar items in the order of R4: deadlines, then entries.</summary>
+    public ObservableCollection<CalendarDayRow> DayRows { get; } = [];
+
+    public bool DayIsEmpty => DayRows.Count == 0;
+
+    /// <summary>The tasks page should open on this task (去任务页 on a deadline row).</summary>
+    public event Action<string>? TasksRequested;
 
     public DateTime SelectedDate => _selectedDate;
 
@@ -228,7 +287,7 @@ public sealed class CalendarViewModel : ObservableObject
     /// <summary>Back to the current month with today selected.</summary>
     public RelayCommand GoTodayCommand => _goToday ??= new RelayCommand(() =>
     {
-        var today = DateTime.Today;
+        var today = _today().Date;
         _year = today.Year;
         _month = today.Month;
         NotifyMonth();
@@ -368,6 +427,7 @@ public sealed class CalendarViewModel : ObservableObject
 
     public void SelectDay(DateTime date)
     {
+        _highlightRef = null;
         _selectedDate = date.Date;
         ResetForm();
         foreach (var week in Weeks)
@@ -379,10 +439,39 @@ public sealed class CalendarViewModel : ObservableObject
     private void LoadSelectedDay()
     {
         DayEntries.Clear();
+        DayRows.Clear();
         if (_source is not null)
         {
-            foreach (var entry in _source.CalendarEntries(_selectedDate, _selectedDate))
-                DayEntries.Add(new CalendarEntryRow(entry, BeginEdit, Delete));
+            IReadOnlyList<CalendarEntry> entries;
+            IReadOnlyList<CalendarItemView> items;
+            try
+            {
+                entries = _source.CalendarEntries(_selectedDate, _selectedDate);
+                items = _source.CalendarItems(_selectedDate, _selectedDate);
+            }
+            catch
+            {
+                // R16: a source that cannot answer leaves the day empty; the next check tries again
+                entries = [];
+                items = [];
+            }
+
+            var rows = entries.ToDictionary(e => CalendarItemView.Entry + ":" + e.Id, e => new CalendarEntryRow(e, BeginEdit, Delete));
+            foreach (var row in rows.Values) DayEntries.Add(row);
+            foreach (var item in items.Where(i => !i.Waiting))
+            {
+                if (item.IsDeadline)
+                {
+                    var id = item.Id;
+                    DayRows.Add(new CalendarDayRow(item, null, new RelayCommand(() => MarkDone(id)),
+                        new RelayCommand(() => TasksRequested?.Invoke(id))) { IsHighlighted = item.Ref == _highlightRef });
+                }
+                else
+                {
+                    DayRows.Add(new CalendarDayRow(item, rows.GetValueOrDefault(item.Ref), null, null)
+                        { IsHighlighted = item.Ref == _highlightRef });
+                }
+            }
         }
 
         OnPropertyChanged(nameof(DayIsEmpty));
@@ -429,20 +518,37 @@ public sealed class CalendarViewModel : ObservableObject
             return;
         }
 
-        if (!TryParseTime(_formStart, out var start) || !TryParseTime(_formEnd, out var end))
+        // both times empty is an all-day entry; one of them empty is not saved (design 12, 5.3)
+        var startEmpty = string.IsNullOrWhiteSpace(_formStart);
+        var endEmpty = string.IsNullOrWhiteSpace(_formEnd);
+        string startText, endText;
+        if (startEmpty && endEmpty)
         {
-            ShowError("Calendar.Error.Time");
+            startText = string.Empty;
+            endText = string.Empty;
+        }
+        else if (startEmpty || endEmpty)
+        {
+            ShowError("Calendar.Error.OneTime");
             return;
         }
-
-        if (end <= start)
+        else
         {
-            ShowError("Calendar.Error.Order");
-            return;
-        }
+            if (!TryParseTime(_formStart, out var start) || !TryParseTime(_formEnd, out var end))
+            {
+                ShowError("Calendar.Error.Time");
+                return;
+            }
 
-        var startText = start.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
-        var endText = end.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+            if (end <= start)
+            {
+                ShowError("Calendar.Error.Order");
+                return;
+            }
+
+            startText = start.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+            endText = end.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+        }
         var wasEditing = IsEditing;
         var refused = wasEditing
             ? _source.UpdateCalendarEntry(_editingId!, _selectedDate, startText, endText, title)
@@ -478,9 +584,54 @@ public sealed class CalendarViewModel : ObservableObject
 
     private void AfterWrite()
     {
+        _highlightRef = null;
         BuildGrid();
         LoadSelectedDay();
         _changed?.Invoke();
+    }
+
+    /// <summary>完成 on a deadline row: the task is ticked off and the row goes; a refusal is said in red.</summary>
+    private void MarkDone(string taskId)
+    {
+        if (_source is null) return;
+        var refused = _source.SetTaskDone(taskId, true);
+        if (refused is not null)
+        {
+            Message = refused;
+            MessageIsError = true;
+            return;
+        }
+
+        ShowDone("Calendar.Done.Task");
+        AfterWrite();
+    }
+
+    /// <summary>Re-read the grid and the selected day without touching the form (after any write elsewhere, R7).</summary>
+    public void Reload()
+    {
+        BuildGrid();
+        LoadSelectedDay();
+    }
+
+    /// <summary>
+    /// A reminder (or a row of the reminder list) brings the student here (R8): its month, its day selected, its
+    /// row marked. An overdue task paired with an entry marks that entry; an item no longer there says so.
+    /// </summary>
+    public void Reveal(DateTime day, string itemRef)
+    {
+        _highlightRef = null;
+        ShowDay(day, string.Empty);
+        var row = DayRows.FirstOrDefault(r => r.Ref == itemRef)
+                  ?? DayRows.FirstOrDefault(r => r.Item.PairedRef == itemRef);
+        if (row is null)
+        {
+            Message = Localizer.Get("Calendar.Gone");
+            MessageIsError = false;
+            return;
+        }
+
+        _highlightRef = row.Ref;
+        row.IsHighlighted = true;
     }
 
     private void ShowError(string key)
@@ -662,14 +813,22 @@ public sealed class CalendarViewModel : ObservableObject
         // Monday-first grid, like the mock.
         var offset = ((int)first.DayOfWeek + 6) % 7;
         var start = first.AddDays(-offset);
-        var today = DateTime.Today;
+        var today = _today().Date;
 
-        // one query for the whole visible grid, then per day: the count and the first titles
-        var byDay = _source is null
-            ? new Dictionary<DateTime, List<CalendarEntry>>()
-            : _source.CalendarEntries(start, start.AddDays(WeeksShown * 7 - 1))
-                .GroupBy(e => e.Date.Date)
-                .ToDictionary(g => g.Key, g => g.OrderBy(e => e.Start, StringComparer.Ordinal).ToList());
+        // one query for the whole visible grid, then per day: the count and the first items (R4 order)
+        IReadOnlyList<CalendarItemView> all;
+        try
+        {
+            all = _source is null ? [] : _source.CalendarItems(start, start.AddDays(WeeksShown * 7 - 1));
+        }
+        catch
+        {
+            all = [];
+        }
+
+        var byDay = all.Where(i => !i.Waiting)
+            .GroupBy(i => i.Day.Date)
+            .ToDictionary(g => g.Key, g => g.ToList());
 
         Weeks.Clear();
         for (var week = 0; week < WeeksShown; week++)
@@ -686,7 +845,7 @@ public sealed class CalendarViewModel : ObservableObject
                     InMonth = date.Month == _month,
                     IsToday = date.Date == today,
                     IsSelected = date.Date == _selectedDate,
-                    Chips = entries.Take(CalendarDay.MaxChips).Select(e => e.Title).ToList(),
+                    Chips = entries.Take(CalendarDay.MaxChips).Select(e => new DayChip(e.Title, e.IsDeadline, e.Waiting)).ToList(),
                     EntryCount = entries.Count,
                 };
                 cell.SelectCommand = new RelayCommand(() => SelectDay(cell.Date));

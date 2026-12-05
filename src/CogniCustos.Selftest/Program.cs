@@ -2803,13 +2803,14 @@ internal static class Program
             if (!approval.Ok) return false;
 
             var tasks = rt.Tasks.ListAsync().Result;
-            var added = tasks.FirstOrDefault(t => t.Title.Contains("教务通知"));
+            var added = tasks.FirstOrDefault(t => t.Title.Contains("通知") && t.Due == "2027-04-06");
             var blocks = rt.Schedule.ListRangeAsync("2027-04-06", "2027-04-06").Result;
 
             Console.WriteLine($"      plan: task={added?.Title} due={added?.Due} blocks={blocks.Count}");
+            // a date without a clock time is a deadline only: no calendar entry is made up (design 12, R13)
             return added is not null
                    && added.Due == "2027-04-06"
-                   && blocks.Count > 0;
+                   && blocks.Count == 0;
         });
 
         await Check("fetch: the daily gate runs at most once per day", async () =>
@@ -4974,9 +4975,9 @@ internal static class Program
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(own, true); } catch { }
 
-            return blocks.Count == 2
-                   && blocks.Count(b => b.Line.Contains("地点：Dewan Kuliah A")) == 1
-                   && blocks.Count(b => !b.Line.Contains("地点")) == 1;
+            // the homework notice is a deadline: no calendar entry of its own (design 12, R13)
+            return blocks.Count == 1
+                   && blocks.Count(b => b.Line.Contains("地点：Dewan Kuliah A")) == 1;
         });
 
         await Check("sandbox: a user's edit is recorded as theirs and becomes the section's text", async () =>
@@ -5448,46 +5449,221 @@ internal static class Program
             }
         });
 
-        await Check("reminder: a block reminds from 15 minutes before it starts until 5 minutes after", () =>
+        // ---------- design 12: the calendar and the reminders from one list (made-up data, fixed clock 2026-12-10 14:50) ----------
+
+        static (TaskItem[] Tasks, ScheduleBlock[] Blocks) CalendarFixture() => (
+            [
+                new TaskItem(7, "交 SDLC 报告", "2026-12-10", false),
+                new TaskItem(8, "数据库作业", "2026-12-10 23:59", false),
+                new TaskItem(9, "组织行为学小测", "2026-12-09", false),
+                new TaskItem(10, "读 SAD 第 5 讲", "2026-12-11", false),
+                new TaskItem(11, "已完成的", "2026-12-10", true),
+                new TaskItem(12, "没有截止日期", null, false),
+                new TaskItem(13, "考试：期中测验", "2026-12-11", false),
+                new TaskItem(14, "ABC101 · Essay 1", "2026-12-12 23:59", false),
+            ],
+            [
+                new ScheduleBlock(1, "2026-12-10", "15:00", "17:00", "SAD 讲座", null),
+                new ScheduleBlock(2, "2026-12-10", "", "", "社团招新", null),
+                new ScheduleBlock(3, "2026-12-10", "later", "15:00", "时间写坏了", null),
+                new ScheduleBlock(4, "2026-12-10", "9:00", "10:00", "晨读", null),
+                new ScheduleBlock(5, "2026-12-11", "09:00", "10:00", "考试：期中测验（地点：DK A）", null),
+                new ScheduleBlock(6, "2026-12-12", "", "", "ABC101 · Essay 1", 14),
+                new ScheduleBlock(20, "2026-13-45", "09:00", "10:00", "日期写坏了", null),
+            ]);
+
+        await Check("calendar: entries and open deadlines of a day come out as one list in one order", () =>
         {
-            var local = new DateTime(2026, 11, 30, 13, 50, 0, DateTimeKind.Local);
-            var now = new DateTimeOffset(local);
-            var blocks = new[]
-            {
-                new ScheduleBlock(1, "2026-11-30", "14:00", "16:00", "starts in 10 minutes", null),
-                new ScheduleBlock(2, "2026-11-30", "14:10", "15:00", "starts in 20 minutes", null),
-                new ScheduleBlock(3, "2026-11-30", "13:44", "15:00", "started 6 minutes ago", null),
-                new ScheduleBlock(4, "2026-11-30", "13:46", "15:00", "started 4 minutes ago", null),
-                new ScheduleBlock(5, "2026-11-30", "later", "15:00", "no start time", null),
-                new ScheduleBlock(6, "2026-12-01", "14:00", "16:00", "tomorrow", null),
-            };
-            var due = ReminderRules.Due([], blocks, now);
-            Console.WriteLine($"      due: {string.Join(", ", due.Select(d => $"#{d.Id} {d.At:HH:mm}"))}");
-            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 4, 1 })
-                                   && due[1].End is { Hour: 16 }
-                                   && due.All(d => d.Kind == DueReminder.BlockKind));
+            var (tasks, blocks) = CalendarFixture();
+            var day = new DateOnly(2026, 12, 10);
+            var items = CalendarItems.Build(tasks, blocks, day, day);
+            Console.WriteLine($"      12-10: {string.Join(", ", items.Select(i => i.Ref))}");
+            return Task.FromResult(items.Select(i => i.Ref).SequenceEqual(new[] { "deadline:7", "deadline:8", "entry:2", "entry:4", "entry:1", "entry:3" })
+                                   && items.Single(i => i.Id == 3).Clock == CalendarItem.Unclear && items.Single(i => i.Id == 3).RawTime == "later–15:00"
+                                   && items.Single(i => i.Ref == "deadline:8").Start == new TimeOnly(23, 59));
         });
 
-        await Check("reminder: a task reminds within a day of its due time and at most 12 hours late; a moved item gets a new key", () =>
+        await Check("calendar: an entry and a task that are one thing show once", () =>
         {
-            var now = new DateTimeOffset(new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Local));
-            var tasks = new[]
+            var (tasks, blocks) = CalendarFixture();
+            var a = CalendarItems.Build(tasks, blocks, new DateOnly(2026, 12, 11), new DateOnly(2026, 12, 11));
+            var b = CalendarItems.Build(tasks, blocks, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12));
+            var done = tasks.Select(t => t.Id == 14 ? t with { Done = true } : t).ToArray();
+            var bDone = CalendarItems.Build(done, blocks, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12));
+            var deleted = tasks.Where(t => t.Id != 14).ToArray();
+            var unlinked = blocks.Select(x => x.Id == 6 ? x with { TaskId = null } : x).ToArray();
+            var bDeleted = CalendarItems.Build(deleted, unlinked, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12));
+            var renamed = tasks.Select(t => t.Id == 13 ? t with { Title = "考试：期中测验（改）" } : t).ToArray();
+            var aRenamed = CalendarItems.Build(renamed, blocks, new DateOnly(2026, 12, 11), new DateOnly(2026, 12, 11));
+            var study = CalendarItems.Build([new TaskItem(30, "复习：SAD", "2026-12-11", false)],
+                [new ScheduleBlock(31, "2026-12-11", "09:00", "10:00", "复习：SAD", 30)], new DateOnly(2026, 12, 11), new DateOnly(2026, 12, 11));
+            return Task.FromResult(
+                a.Count(i => i.Title.StartsWith("考试", StringComparison.Ordinal)) == 1 && a.Single(i => i.Ref == "entry:5").PairedTaskId == 13
+                && b.Select(i => i.Ref).SequenceEqual(new[] { "deadline:14" }) && bDone.Count == 0
+                && bDeleted.Select(i => i.Ref).SequenceEqual(new[] { "entry:6" })
+                && aRenamed.Any(i => i.Ref == "entry:5") && aRenamed.Any(i => i.Ref == "deadline:13")
+                && study.Count == 2);
+        });
+
+        await Check("reminder: a timed entry reminds from 15 minutes before its start until it ends", () =>
+        {
+            var (tasks, blocks) = CalendarFixture();
+            var d = new DateTime(2026, 12, 10);
+            AttentionItem? E1(DateTime now) => ReminderRules.Attention([], blocks, now).SingleOrDefault(a => a.ItemRef == "entry:1");
+            var noEnd = new[] { new ScheduleBlock(40, "2026-12-10", "15:00", "", "no end", null) };
+            AttentionItem? NoEnd(DateTime now) => ReminderRules.Attention([], noEnd, now).SingleOrDefault();
+            var moved = new[] { blocks[0] with { Start = "15:10" } };
+            var key = E1(d.AddHours(15))?.Key;
+            var movedKey = ReminderRules.Attention([], moved, d.AddHours(15)).Single(a => a.ItemRef == "entry:1").Key;
+            return Task.FromResult(
+                E1(d.Add(new TimeSpan(14, 44, 59))) is { Phase: ReminderRules.Later, Reminding: false }
+                && E1(d.Add(new TimeSpan(14, 45, 0))) is { Phase: ReminderRules.Soon, Reminding: true }
+                && E1(d.AddHours(15)) is { Phase: ReminderRules.Started, Reminding: true }
+                && E1(d.Add(new TimeSpan(16, 59, 59))) is { Reminding: true }
+                && E1(d.AddHours(17)) is null
+                && NoEnd(d.Add(new TimeSpan(15, 4, 59))) is { Reminding: true } && NoEnd(d.Add(new TimeSpan(15, 5, 0))) is null
+                && key == "entry:1:2026-12-10T15:00" && movedKey != key);
+        });
+
+        await Check("reminder: a deadline reminds the day before, on the day and once after it passed", () =>
+        {
+            var (tasks, _) = CalendarFixture();
+            AttentionItem? Of(int id, DateTime now) => ReminderRules.Attention(tasks, [], now).SingleOrDefault(a => a.ItemRef == $"deadline:{id}");
+            var d = new DateTime(2026, 12, 10);
+            var neverListed = new[] { d.AddDays(-1), d, d.AddDays(1), d.AddDays(3) }
+                .All(now => ReminderRules.Attention(tasks, [], now).All(a => a.ItemRef is not ("deadline:11" or "deadline:12")));
+            return Task.FromResult(
+                Of(7, d.AddDays(-1).AddSeconds(-1)) is null
+                && Of(7, d.AddDays(-1)) is { Phase: ReminderRules.DueTomorrow, Reminding: true } k1 && k1.Key.EndsWith(":before", StringComparison.Ordinal)
+                && Of(7, d) is { Phase: ReminderRules.DueToday, Reminding: true } k2 && k2.Key == "deadline:7:2026-12-10:day"
+                && Of(7, d.AddDays(1)) is { Phase: ReminderRules.Overdue, Reminding: true, OverdueDays: 1 } k3 && k3.Key.EndsWith(":over", StringComparison.Ordinal)
+                && Of(7, d.AddDays(2)) is { Phase: ReminderRules.Overdue, Reminding: false, OverdueDays: 2 }
+                && Of(8, d.Add(new TimeSpan(23, 58, 59))) is { Phase: ReminderRules.DueToday }
+                && Of(8, d.Add(new TimeSpan(23, 59, 0))) is { Phase: ReminderRules.Overdue, Reminding: true } k4 && k4.Key == "deadline:8:2026-12-10T23:59:over"
+                && Of(8, d.AddDays(1).Add(new TimeSpan(23, 59, 0))) is { Reminding: false }
+                && neverListed);
+        });
+
+        await Check("reminder: a dismissed reminder stays in the list and the next phase reminds again", () =>
+        {
+            var (tasks, _) = CalendarFixture();
+            var d = new DateTime(2026, 12, 10);
+            var before = ReminderRules.Attention(tasks, [], d.AddDays(-1).AddHours(9)).Single(a => a.ItemRef == "deadline:7");
+            var dismissed = new HashSet<string> { before.Key };
+            var again = ReminderRules.Attention(tasks, [], d.AddDays(-1).AddHours(10), dismissed).Single(a => a.ItemRef == "deadline:7");
+            var next = ReminderRules.Attention(tasks, [], d.AddHours(9), dismissed).Single(a => a.ItemRef == "deadline:7");
+            return Task.FromResult(!again.Reminding && again.Key == before.Key && next.Reminding && next.Key.EndsWith(":day", StringComparison.Ordinal));
+        });
+
+        await Check("reminder: a pair reminds as one", () =>
+        {
+            var (tasks, blocks) = CalendarFixture();
+            var d = new DateTime(2026, 12, 10);
+            var pairRows = (DateTime now) => ReminderRules.Attention(tasks, blocks, now).Where(a => a.ItemRef is "entry:5" or "deadline:13").ToList();
+            var dayBefore = pairRows(d.AddHours(12));
+            var soon = pairRows(d.AddDays(1).Add(new TimeSpan(8, 45, 0)));
+            var after = pairRows(d.AddDays(1).AddHours(12));
+            var nextDay = pairRows(d.AddDays(2));
+            return Task.FromResult(
+                dayBefore.Count == 1 && dayBefore[0] is { ItemRef: "entry:5", Phase: ReminderRules.Before, Reminding: true }
+                && soon.Count == 1 && soon[0] is { ItemRef: "entry:5", Phase: ReminderRules.Soon }
+                && after.Count == 0
+                && nextDay.Count == 1 && nextDay[0] is { ItemRef: "deadline:13", Phase: ReminderRules.Overdue });
+        });
+
+        await Check("reminder: the list and the cards come in a fixed order; the old Due is the reminding rows", () =>
+        {
+            var (tasks, blocks) = CalendarFixture();
+            var t0 = new DateTime(2026, 12, 10, 14, 50, 0);
+            var list = ReminderRules.Attention(tasks, blocks, t0);
+            var cards = ReminderRules.Cards(list);
+            var due = ReminderRules.Due(tasks, blocks, new DateTimeOffset(t0));
+            Console.WriteLine($"      list: {string.Join(", ", list.Select(a => a.ItemRef))}; cards: {string.Join(", ", cards.Select(a => a.ItemRef))}");
+            return Task.FromResult(
+                list.Select(a => a.ItemRef).SequenceEqual(new[] { "deadline:9", "deadline:7", "deadline:8", "entry:2", "entry:1", "entry:3", "entry:5", "deadline:10" })
+                && cards.Select(a => a.ItemRef).SequenceEqual(new[] { "entry:1", "deadline:7", "deadline:8", "deadline:9", "entry:2", "entry:5", "deadline:10" })
+                && due.Select(r => r.Key).OrderBy(k => k).SequenceEqual(cards.Select(a => a.Key).OrderBy(k => k)));
+        });
+
+        await Check("reminder log: a dismissal survives reopening and old ones are forgotten; v14 upgrades to v15", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "remlog-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var db = Path.Combine(dir, "old.db");
+            try
             {
-                new TaskItem(1, "due tomorrow 10:00", "2026-12-01T10:00", false),
-                new TaskItem(2, "due in two days", "2026-12-02T12:00", false),
-                new TaskItem(3, "done already", "2026-11-30T18:00", true),
-                new TaskItem(4, "13 hours overdue", "2026-11-29T23:00", false),
-                new TaskItem(5, "date only, tomorrow", "2026-12-01", false),
-                new TaskItem(6, "no date", null, false),
-                new TaskItem(7, "date only, today", "2026-11-30", false),
-            };
-            var due = ReminderRules.Due(tasks, [], now);
-            // due today by date only: still reminding in the afternoon of that day
-            var afternoon = ReminderRules.Due([new TaskItem(8, "date only, today", "2026-11-30", false)], [], now.AddHours(5)).Count;
-            var moved = new DueReminder(DueReminder.BlockKind, 7, "t", now, null).Key
-                        != new DueReminder(DueReminder.BlockKind, 7, "t", now.AddHours(1), null).Key;
-            Console.WriteLine($"      due: {string.Join(", ", due.Select(d => $"#{d.Id}"))}");
-            return Task.FromResult(due.Select(d => d.Id).SequenceEqual(new[] { 7, 5, 1 }) && moved && afternoon == 1);
+                var tasks = new SqliteTaskStore(db);
+                tasks.AddAsync("survives v15", "2026-12-01").GetAwaiter().GetResult();
+                ExecSql(db, "DROP TABLE reminder_log; PRAGMA user_version = 14;");
+                var before = (UserVersion(db), TableCount(db, "reminder_log"));
+                var log = new ReminderLog(db);
+                log.Dismiss("deadline:7:2026-12-10:day", DateTime.Now);
+                log.Dismiss("entry:1:2026-10-01T09:00", DateTime.Now.AddDays(-31));
+                var reopened = new ReminderLog(db);
+                var both = reopened.Dismissed().Count;
+                var forgotten = reopened.Forget(DateTime.Now.AddDays(-30));
+                var left = new ReminderLog(db).Dismissed();
+                var survived = tasks.ListAsync().GetAwaiter().GetResult().Any(t => t.Title == "survives v15");
+                return Task.FromResult(before == (14, -1) && UserVersion(db) == SqliteSchema.Version && both == 2 && forgotten == 1
+                                       && left.SetEquals(new[] { "deadline:7:2026-12-10:day" }) && survived);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
+        await Check("mail: a notice writes one thing and nothing the text did not state", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "mail12-" + Guid.NewGuid().ToString("N")[..6]);
+            var runtime = CogniCustosRuntime.Create(own);
+            var inbox = Path.Combine(own, "inbox");
+            Directory.CreateDirectory(inbox);
+            File.WriteAllText(Path.Combine(inbox, "a.txt"), "期中考试通知\n考试时间 2026-12-15 15:00-17:00，考试地点：Dewan Kuliah A。");
+            File.WriteAllText(Path.Combine(inbox, "b.txt"), "作业截止通知\n作业截止 2026-12-16 23:00-23:59，请提交。");
+            File.WriteAllText(Path.Combine(inbox, "c.txt"), "重要通知\n2026-12-18 系统维护，请提前保存。截止前完成。");
+            File.WriteAllText(Path.Combine(inbox, "d.txt"), "重要考试通知\n考试安排另行通知，请留意。");
+            var poller = new InfoPoller(runtime.Raw, runtime.Gate, new IInfoSource[] { new InboxInfoSource(inbox) },
+                Path.Combine(own, "state", "settings.json"));
+            await poller.RunAsync(new DateTime(2026, 12, 5));
+            var sets = runtime.Gate.Pending().Select(p => p.Changes).ToList();
+            static string? Field(Change c, string name)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(c.Payload);
+                return doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+            }
+            var exam = sets.SingleOrDefault(s => s.Any(c => c.Target == PlannerTools.TargetScheduleAdd));
+            var tasksOnly = sets.Where(s => s.All(c => c.Target == BuiltinTools.TargetTasksAdd)).ToList();
+            var dues = tasksOnly.Select(s => Field(s[0], "due")).ToList();
+            var all = string.Join("\n", sets.SelectMany(s => s).Select(c => c.Payload));
+            Console.WriteLine($"      sets {sets.Count}; dues {string.Join(",", dues.Select(d => d ?? "null"))}");
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(own, true); } catch { }
+            return sets.Count == 4 && exam is { Count: 2 }
+                   && Field(exam[0], "title") == Field(exam[1], "title")
+                   && Field(exam.Single(c => c.Target == PlannerTools.TargetScheduleAdd), "start") == "15:00"
+                   && tasksOnly.Count == 3 && dues.Contains("2026-12-16") && dues.Contains("2026-12-18") && dues.Contains(null)
+                   && !all.Contains("09:00") && !all.Contains("2026-12-12");
+        });
+
+        await Check("card: an all-day calendar entry can be read and confirmed", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "allday-" + Guid.NewGuid().ToString("N")[..6]);
+            var runtime = CogniCustosRuntime.Create(own);
+            var add = new Change(PlannerTools.TargetScheduleAdd, """{"date":"2026-12-14","start":"","end":"","title":"Club day"}""");
+            var update = new Change(PlannerTools.TargetScheduleUpdate, """{"id":5,"date":"2026-12-14","start":"","end":"","title":"Club day"}""");
+            var addLine = ChangeRenderer.Describe(add);
+            var updateLine = ChangeRenderer.Describe(update);
+            var set = runtime.Gate.ProposeSet("Club day", "made up", new[] { add });
+            var preview = runtime.Gate.Preview(set.Id);
+            var approved = runtime.Gate.Approve(set.Id);
+            var rows = await runtime.Schedule.ListRangeAsync("2026-12-14", "2026-12-14");
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(own, true); } catch { }
+            return addLine.Ok && addLine.Line.Contains("全天") || addLine.Line.Contains("all day")
+                   ? updateLine.Ok && preview.Changes.All(c => c.Ok) && approved.Ok && rows.Count == 1 && rows[0] is { Start: "", End: "" }
+                   : false;
         });
 
         await Check("speech: no recogniser for the language means saying so, not using another language", () =>

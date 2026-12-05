@@ -245,7 +245,7 @@
                       <ItemsControl ItemsSource="{Binding Entries}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:StripEntry">
-                            <Border Classes="stripChip" ToolTip.Tip="{Binding Tip}">
+                            <Border Classes="stripChip" Classes.deadline="{Binding IsDeadline}" ToolTip.Tip="{Binding FullTip}">
                               <StackPanel>
                                 <TextBlock Text="{Binding Time}" FontSize="13"
                                            Foreground="{DynamicResource Text2}" />
@@ -1061,8 +1061,15 @@
             </ListBox.ItemsPanel>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:ReminderItem">
-                <TextBlock Text="{Binding Text}" FontSize="15" TextWrapping="Wrap"
-                           Classes="ticker" Classes.urgent="{Binding Urgent}" Margin="16,12" />
+                <!-- the name, and word for word the card's time sentence; a click opens its day (design 12, 5.2) -->
+                <Button Classes="plainRow" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" Padding="16,10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Text}" FontSize="15" TextWrapping="Wrap"
+                               Classes="ticker" Classes.urgent="{Binding Urgent}" />
+                    <TextBlock Classes="caption" Text="{Binding When}" IsVisible="{Binding HasWhen}" />
+                  </StackPanel>
+                </Button>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
@@ -1246,8 +1253,10 @@
     <!-- what is due (plan B5): over every page, the reader and settings included, below the dialogs;
          each card stays until it is dismissed or opened. Over the page column only, so it never
          covers the assistant panel and an answer's note (plan defect 31) -->
-    <ItemsControl Name="ReminderStack" Grid.Column="1" ZIndex="24" Width="360"
-                  HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,24,0"
+    <!-- one layer: the reminder cards, then "还有 N 条提醒" (design 12, 5.1) -->
+    <StackPanel Name="ReminderLayer" Grid.Column="1" ZIndex="24" Width="360" Spacing="6"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,24,0">
+    <ItemsControl Name="ReminderStack" ZIndex="24" Width="360"
                   ItemsSource="{Binding DueReminders}" IsVisible="{Binding HasDueReminders}">
       <ItemsControl.ItemsPanel>
         <ItemsPanelTemplate>
@@ -1265,7 +1274,7 @@
               </Border>
               <TextBlock Grid.Column="1" Grid.Row="0" Classes="caption" FontWeight="SemiBold" Text="{Binding Heading}"
                          Foreground="{DynamicResource Accent}" />
-              <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding Notice.Title}" FontSize="15" FontWeight="SemiBold"
+              <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding Title}" FontSize="15" FontWeight="SemiBold"
                          Foreground="{DynamicResource Text1}" TextWrapping="Wrap" Margin="0,2,0,0" />
               <TextBlock Grid.Column="1" Grid.Row="2" Classes="caption" Text="{Binding When}" Margin="0,2,0,0" />
               <StackPanel Grid.Column="1" Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
@@ -1278,6 +1287,10 @@
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
+    <Button Name="ReminderMore" Classes="link" HorizontalAlignment="Right" MinHeight="36" FontSize="13"
+            Content="{Binding ReminderOverflowText}" Command="{Binding OpenReminderListCommand}"
+            IsVisible="{Binding HasReminderOverflow}" />
+    </StackPanel>
 
     <!-- ============================ DIALOG ============================ -->
     <!-- one surface for: incoming decision, ignore confirm, composer, note edit -->

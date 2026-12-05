@@ -179,68 +179,136 @@ public static class SettingsMigrations
 /// <param name="Kind"><see cref="BlockKind"/> or <see cref="TaskKind"/>.</param>
 /// <param name="At">When the block starts, or when the task is due (local time).</param>
 /// <param name="End">When the block ends; null for a task or a block without a usable end.</param>
-public sealed record DueReminder(string Kind, int Id, string Title, DateTimeOffset At, DateTimeOffset? End)
+/// <param name="ReminderKey">The key of design 12, 3.3, when the reminder came from <see cref="ReminderRules.Attention"/>.</param>
+public sealed record DueReminder(string Kind, int Id, string Title, DateTimeOffset At, DateTimeOffset? End, string? ReminderKey = null)
 {
     public const string BlockKind = "block";
     public const string TaskKind = "task";
 
     /// <summary>One key per item and time: a block moved to another time reminds again.</summary>
-    public string Key => $"{Kind}:{Id}:{At.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture)}";
+    public string Key => ReminderKey ?? $"{Kind}:{Id}:{At.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture)}";
 }
 
+/// <summary>One row of the Today list (design 12, R10); rows with <see cref="Reminding"/> are the reminder cards.</summary>
+/// <param name="Key">The key of 3.3; a row in no window uses <see cref="ItemRef"/>.</param>
+/// <param name="Kind">"block" or "task".</param>
+/// <param name="Phase">One of the phase constants on <see cref="ReminderRules"/>.</param>
+/// <param name="ItemRef">The <see cref="CalendarItem.Ref"/> it comes from.</param>
+/// <param name="At">A block's start (an all-day block: its day at 00:00); a deadline's time, or its day at 00:00.</param>
+/// <param name="Timed">The block or deadline has a clock time.</param>
+/// <param name="Reminding">In its window now and not dismissed.</param>
+/// <param name="Priority">Card order, smaller first.</param>
+/// <param name="OverdueDays">Today minus the due day; 0 when not overdue.</param>
+public sealed record AttentionItem(
+    string Key, string Kind, string Phase, string ItemRef, string Title, DateTime At, DateTime? End,
+    bool Timed, bool Reminding, int Priority, int OverdueDays);
+
 /// <summary>
-/// When something reminds the student (plan B5, proposal case T9). Pure: the caller gives the
-/// clock and remembers what it already showed, so the timer below and the demo application
-/// share one rule.
+/// When something reminds the student (design 12, 3.3; proposal case T9). Pure: the caller gives the
+/// clock and the dismissed keys, so the timer below, the demo application and the tests share one rule.
 /// </summary>
 public static class ReminderRules
 {
     /// <summary>A calendar block reminds from this long before it starts …</summary>
     public static readonly TimeSpan BlockLead = TimeSpan.FromMinutes(15);
 
-    /// <summary>… until this long after it started; later than that it is no reminder any more.</summary>
+    /// <summary>… until it ends; a block without a usable end ends this long after its start.</summary>
     public static readonly TimeSpan BlockGrace = TimeSpan.FromMinutes(5);
 
-    /// <summary>A task reminds while it is due within this long …</summary>
-    public static readonly TimeSpan TaskLead = TimeSpan.FromHours(24);
+    /// <summary>A deadline that passed still reminds for this long (O6).</summary>
+    public static readonly TimeSpan OverdueWindow = TimeSpan.FromHours(24);
 
-    /// <summary>… or at most this long overdue.</summary>
-    public static readonly TimeSpan TaskOverdue = TimeSpan.FromHours(12);
+    public const string Later = "later", Soon = "soon", Started = "started", AllDayToday = "allday-today", Before = "before",
+        DueTomorrow = "due-tomorrow", DueToday = "due-today", Overdue = "overdue";
 
-    /// <summary>Everything that should remind at <paramref name="now"/>, soonest first.</summary>
-    public static IReadOnlyList<DueReminder> Due(IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateTimeOffset now)
+    /// <summary>Everything that should remind at <paramref name="now"/>, soonest first (the old shell's view of <see cref="Attention"/>).</summary>
+    public static IReadOnlyList<DueReminder> Due(IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateTimeOffset now) =>
+        Attention(tasks, blocks, now.LocalDateTime)
+            .Where(a => a.Reminding)
+            .OrderBy(a => a.At)
+            .Select(a => new DueReminder(a.Kind, int.Parse(a.ItemRef[(a.ItemRef.IndexOf(':') + 1)..], CultureInfo.InvariantCulture), a.Title,
+                new DateTimeOffset(a.At), a.End is { } end ? new DateTimeOffset(end) : null, a.Key))
+            .ToList();
+
+    /// <summary>The Today list at <paramref name="now"/> (local time), in order. Only blocks dated today or tomorrow are looked at.</summary>
+    public static IReadOnlyList<AttentionItem> Attention(
+        IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateTime now, IReadOnlySet<string>? dismissed = null)
     {
-        var due = new List<DueReminder>();
-        foreach (var block in blocks)
+        var today = DateOnly.FromDateTime(now);
+        var tomorrow = today.AddDays(1);
+        var near = blocks.Where(b => DateOnly.TryParseExact(b.Date?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                                     && (d == today || d == tomorrow));
+        var items = CalendarItems.Build(tasks, near, DateOnly.MinValue, tomorrow);
+
+        var overdue = new List<(AttentionItem Row, DateTime Order)>();
+        var todays = new List<AttentionItem>();
+        var tomorrows = new List<(AttentionItem Row, int Group, DateTime Order)>();
+
+        AttentionItem Row(CalendarItem item, string kind, string phase, string? key, DateTime at, DateTime? end, bool inWindow, int priority, int overdueDays = 0)
         {
-            if (!TryParseLocal(block.Date, block.Start, out var start)) continue;
-            if (now < start - BlockLead || now > start + BlockGrace) continue;
-            DateTimeOffset? end = TryParseLocal(block.Date, block.End, out var e) && e > start ? e : null;
-            due.Add(new DueReminder(DueReminder.BlockKind, block.Id, block.Title, start, end));
+            var k = key ?? item.Ref;
+            var reminding = key is not null && inWindow && dismissed?.Contains(k) != true;
+            return new AttentionItem(k, kind, phase, item.Ref, item.Title, at, end, item.Clock == CalendarItem.Timed, reminding, priority, overdueDays);
         }
 
-        foreach (var task in tasks)
+        foreach (var item in items)
         {
-            if (task.Done || string.IsNullOrWhiteSpace(task.Due)) continue;
-            if (!DateTimeOffset.TryParse(task.Due, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var at)) continue;
-            // a deadline written as a date only is due through that day, not at its first minute
-            var last = task.Due.Trim().Length == 10 && at.TimeOfDay == TimeSpan.Zero ? at.AddDays(1) : at;
-            if (at - now > TaskLead || now - last > TaskOverdue) continue;
-            due.Add(new DueReminder(DueReminder.TaskKind, task.Id, task.Title, at, null));
+            var dayStart = item.Day.ToDateTime(TimeOnly.MinValue);
+            var date = item.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (item.Kind == CalendarItem.Entry)
+            {
+                if (item.Clock == CalendarItem.Timed)
+                {
+                    var s = item.Day.ToDateTime(item.Start!.Value);
+                    var e = item.End is { } en ? item.Day.ToDateTime(en) : s + BlockGrace;
+                    var stamp = $"entry:{item.Id}:{date}T{item.Start.Value.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+                    AttentionItem? row = null;
+                    if (now >= e) continue;
+                    if (now >= s - BlockLead)
+                        row = Row(item, DueReminder.BlockKind, now < s ? Soon : Started, stamp, s, item.End is null ? null : e, true, 10);
+                    else if (item.Day == tomorrow && item.PairedTaskId is not null)
+                        row = Row(item, DueReminder.BlockKind, Before, stamp + ":before", s, item.End is null ? null : e, true, 50);
+                    else if (item.Day == today)
+                        row = Row(item, DueReminder.BlockKind, Later, null, s, item.End is null ? null : e, false, 0);
+                    if (row is null) continue;
+                    if (item.Day == today) todays.Add(row);
+                    else tomorrows.Add((row, 0, s));
+                }
+                else if (item.Day == today)
+                {
+                    todays.Add(item.Clock == CalendarItem.AllDay
+                        ? Row(item, DueReminder.BlockKind, AllDayToday, $"entry:{item.Id}:{date}:allday", dayStart, null, true, 40)
+                        : Row(item, DueReminder.BlockKind, Later, null, dayStart, null, false, 0));
+                }
+                continue;
+            }
+
+            // a deadline: T is its time, or the end of its day
+            var due = item.Start is { } time
+                ? $"{date}T{time.ToString("HH:mm", CultureInfo.InvariantCulture)}"
+                : date;
+            var at = item.Start is { } t2 ? item.Day.ToDateTime(t2) : dayStart;
+            var limit = item.Start is { } t3 ? item.Day.ToDateTime(t3) : dayStart.AddDays(1);
+            if (now >= limit)
+            {
+                var days = today.DayNumber - item.Day.DayNumber;
+                overdue.Add((Row(item, DueReminder.TaskKind, Overdue, $"deadline:{item.Id}:{due}:over", at, null, now < limit + OverdueWindow, 30, days), limit));
+            }
+            else if (item.Day == today)
+                todays.Add(Row(item, DueReminder.TaskKind, DueToday, $"deadline:{item.Id}:{due}:day", at, null, true, 20));
+            else if (item.Day == tomorrow)
+                tomorrows.Add((Row(item, DueReminder.TaskKind, DueTomorrow, $"deadline:{item.Id}:{due}:before", at, null, true, 60), 1, limit));
         }
 
-        return due.OrderBy(r => r.At).ToList();
+        return overdue.OrderBy(o => o.Order).ThenBy(o => o.Row.Key, StringComparer.Ordinal).Select(o => o.Row)
+            .Concat(todays)
+            .Concat(tomorrows.OrderBy(t => t.Group).ThenBy(t => t.Order).ThenBy(t => t.Row.Key, StringComparer.Ordinal).Select(t => t.Row))
+            .ToList();
     }
 
-    private static bool TryParseLocal(string date, string time, out DateTimeOffset at)
-    {
-        at = default;
-        if (!DateTime.TryParseExact(date + " " + time, ["yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm"], CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeLocal, out var local))
-            return false;
-        at = new DateTimeOffset(local);
-        return true;
-    }
+    /// <summary>The cards: reminding rows by priority, then time, then key.</summary>
+    public static IReadOnlyList<AttentionItem> Cards(IEnumerable<AttentionItem> list) =>
+        list.Where(a => a.Reminding).OrderBy(a => a.Priority).ThenBy(a => a.At).ThenBy(a => a.Key, StringComparer.Ordinal).ToList();
 }
 
 /// <summary>
@@ -251,7 +319,7 @@ public sealed class ReminderService : IDisposable
 {
     private readonly ITaskStore _tasks;
     private readonly System.Threading.Timer _timer;
-    private readonly HashSet<int> _fired = new();
+    private readonly HashSet<string> _fired = new();
     private readonly object _sync = new();
 
     public ReminderService(ITaskStore tasks, TimeSpan? interval = null)
@@ -273,7 +341,7 @@ public sealed class ReminderService : IDisposable
             {
                 lock (_sync)
                 {
-                    if (!_fired.Add(reminder.Id)) continue;
+                    if (!_fired.Add(reminder.Key)) continue;
                 }
                 ReminderRaised?.Invoke($"提醒：#{reminder.Id} {reminder.Title}（{reminder.At:MM-dd HH:mm}）");
             }

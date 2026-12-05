@@ -450,7 +450,8 @@ internal static partial class Program
             Check(Math.Abs(drawer.MaxHeight - 274) < 0.1, $"drawer cap should be 274, got {drawer.MaxHeight}");
             Check(drawer.Bounds.Height <= 274.5, $"drawer taller than its cap: {drawer.Bounds.Height}");
             Check(list.ItemsPanelRoot is VirtualizingStackPanel, "the reminder list must virtualise");
-            Check(vm.Today.Items.Count == 12, "the long fixture should have 12 rows");
+            // the list is the sample's own list now (design 12, R10): the twelve tasks and what else is due
+            Check(vm.Today.Items.Count >= 12, "the long fixture should have at least 12 rows");
             // Virtualised: the panel must be the virtualising one (how many rows are
             // realised depends on when the scroll host measures, so that is not asserted).
             var realised = list.GetVisualDescendants().OfType<ListBoxItem>().Count();
@@ -507,7 +508,8 @@ internal static partial class Program
             }
 
             // the demo data: today 1, tomorrow 2, a free day, and one day with more than fits
-            Check(vm.Strip[0].Count == 1 && vm.Strip[1].Count == 2 && vm.Strip[2].Count == 0,
+            Check(vm.Strip[0].EntryCount == 1 && vm.Strip[1].Count == 2 && vm.Strip[2].Count == 0, // entries only: today also has a deadline (design 12, R4)
+                
                 "the strip does not show the demo entries on their days");
             var busy = vm.Strip[5];
             Check(busy.Count == 3 && busy.Entries.Count == StripDay.MaxShown && busy.HasMore && busy.MoreText == "+1",
@@ -541,7 +543,7 @@ internal static partial class Program
             cal.FormEnd = "21:00";
             cal.SaveCommand.Execute(null);
             Pump();
-            Check(vm.Strip[0].Count == 2, "today's column did not count the new entry");
+            Check(vm.Strip[0].EntryCount == 2, "today's column did not count the new entry");
             Check(vm.TodaySummary != summaryBefore, "today's summary did not follow the new entry");
         });
 
@@ -629,10 +631,15 @@ internal static partial class Program
             Check(vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                 "the reminders button does not show the count");
             Check(pill.Bounds.Height >= 36, "the reminders button is under 36 high");
-            vm.Today.Add("one more", urgent: false);
+            // the list is the data's list (design 12, R10): a made-up task due today adds a row, and the count follows
+            var before = vm.Today.Items.Count;
+            vm.Tasks.NewTitle = "one more";
+            vm.Tasks.NewDue = DateTime.Today;
+            vm.Tasks.AddCommand.Execute(null);
             Pump();
-            Check(vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                "the count did not follow a new reminder");
+            Check(vm.Today.Items.Count == before + 1
+                  && vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                "the count did not follow the list");
             pill.Command!.Execute(pill.CommandParameter);
             Pump();
             Check(vm.Today.IsListOpen, "the reminders button did not open the list");
@@ -678,8 +685,7 @@ internal static partial class Program
         // ---- regression C: user rows ----
         Test("language_switch_keeps_user_rows", (vm, w) =>
         {
-            // a reminder the user added, and a conversation line: both must survive the switch
-            vm.Today.Add("kept row");
+            // a conversation line must survive the switch (the reminder list is the data's, read again: design 12)
             var input = InputBox(w);
             input.Focus();
             input.Text = "kept question";
@@ -692,7 +698,6 @@ internal static partial class Program
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
             Check(vm.Today.Items.Count == before, $"rows lost: {before} -> {vm.Today.Items.Count}");
-            Check(vm.Today.Items.Any(i => i.Text == "kept row"), "user reminder disappeared");
             Check(vm.Chat.Count == chatBefore && vm.Chat.Any(m => m.Text == "kept question"),
                 "the conversation was lost on a language switch");
         });
@@ -1563,10 +1568,10 @@ internal static partial class Program
         Test("reminders_due_now_show_once_and_stay_until_dismissed", (_, _) =>
         {
             var source = new RecordingSource();
-            var shell = new ShellViewModel(source);
             var now = DateTime.Today.AddHours(14).AddMinutes(50);
-            source.Due.Add(new ReminderNotice("block:1:x", ReminderCard.BlockKind, "Exam (Dewan Kuliah A)",
-                DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)));
+            var shell = new ShellViewModel(source, () => now);
+            source.Due.Add(new ReminderNotice("entry:1:x", ReminderCard.BlockKind, "Exam (Dewan Kuliah A)",
+                DateTime.Today.AddHours(15), DateTime.Today.AddHours(17), ReminderNotice.Soon, "entry:1", Priority: 10));
             shell.CheckReminders(now);
             Check(shell.DueReminders.Count == 1 && shell.HasDueReminders, "a due reminder was not shown");
             var card = shell.DueReminders[0];
@@ -1577,30 +1582,37 @@ internal static partial class Program
             Check(shell.DueReminders.Count == 1, "the same reminder was shown twice");
             card.DismissCommand.Execute(null);
             Check(shell.DueReminders.Count == 0 && !shell.HasDueReminders, "dismissing did not remove the card");
+            Check(source.Dismissed.Contains("entry:1:x"), "the dismissal was not recorded (R6)");
             shell.CheckReminders(now.AddMinutes(1));
             Check(shell.DueReminders.Count == 0, "a dismissed reminder came back");
 
-            source.Due.Add(new ReminderNotice("task:2:y", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null));
+            // a task reminder also opens the calendar on its day (R8)
+            source.Due.Add(new ReminderNotice("deadline:2:d:before", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null,
+                ReminderNotice.DueTomorrow, "deadline:2", Timed: false, Priority: 60));
             shell.CheckReminders(now.AddMinutes(2));
             var task = shell.DueReminders.Single();
             Check(task.When == string.Format(Localizer.Get("Reminder.When.Task"), Localizer.Get("Reminder.Tomorrow")),
                 $"a task due tomorrow reads wrong: {task.When}");
             shell.Navigate(NavPage.Study);
             task.OpenCommand.Execute(null);
-            Check(shell.DueReminders.Count == 0 && shell.IsTasksPage, "opening a task reminder must lead to the tasks page");
+            Check(shell.DueReminders.Count == 0 && shell.IsCalendarPage && shell.Calendar.SelectedDate == DateTime.Today.AddDays(1),
+                "opening a task reminder must lead to its day on the calendar");
 
+            // the most urgent first, at most three (R9)
             for (var i = 0; i < 5; i++)
-                shell.ShowReminder(new ReminderNotice($"task:{10 + i}", ReminderCard.TaskKind, $"t{i}", DateTime.Today.AddDays(1), null));
-            Check(shell.DueReminders.Count == ShellViewModel.RemindersShown && shell.DueReminders[0].Notice.Title == "t4",
-                "the newest reminders must be on top, at most three on screen");
+                source.Due.Add(new ReminderNotice($"deadline:{10 + i}:x", ReminderCard.TaskKind, $"t{i}", DateTime.Today.AddDays(1), null,
+                    ReminderNotice.DueTomorrow, $"deadline:{10 + i}", Timed: false, Priority: 60 - i));
+            shell.CheckReminders(now.AddMinutes(3));
+            Check(shell.DueReminders.Count == ShellViewModel.RemindersShown && shell.DueReminders[0].Title == "t4" && shell.ReminderOverflow == 2,
+                "the most urgent reminders must be on top, at most three on screen");
 
             // something already due when the app starts is shown at once, not after the first tick
             var early = new RecordingSource();
-            early.Due.Add(new ReminderNotice("block:9:z", ReminderCard.BlockKind, "Lecture", DateTime.Now.AddMinutes(10), null));
+            early.Due.Add(new ReminderNotice("entry:9:z", ReminderCard.BlockKind, "Lecture", DateTime.Now.AddMinutes(10), null, ReminderNotice.Soon, "entry:9"));
             Check(new ShellViewModel(early).DueReminders.Count == 1, "a reminder due at start-up waits for the timer");
 
             source.DueFails = true;
-            shell.CheckReminders(now.AddMinutes(3)); // must not throw
+            shell.CheckReminders(now.AddMinutes(4)); // must not throw
             Check(shell.DueReminders.Count == ShellViewModel.RemindersShown, "a failing source changed what is on screen");
         });
 
@@ -1616,7 +1628,7 @@ internal static partial class Program
             Check(vm.DueReminders.Count == 2 && vm.DueReminders[0].IsBlock, "the test that starts soon must be on top");
             var texts = stack.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty).ToList();
             Check(texts.Contains(Localizer.Get("Reminder.Block")) && texts.Contains(vm.DueReminders[0].When)
-                  && texts.Contains(Localizer.Get("Demo.Reminder.Block")), "the reminder is not on screen in words");
+                  && texts.Contains(Localizer.Get("Demo.Plan1.Title")), "the reminder is not on screen in words");
 
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
@@ -1668,8 +1680,7 @@ internal static partial class Program
                     vm.Dialog.Buttons.First(b => b.Text == Localizer.Get("Dialog.Revise")).Command.Execute(null);
                 }),
                 ("reader-ask", () => ShellScenarios.Apply(vm, "reader-ask")),
-                ("reminder", () => vm.ShowReminder(new ReminderNotice("block:en", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
-                    DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)))),
+                ("reminder", () => ShellScenarios.Apply(vm, "reminder")),
             };
             // the school portal's screens (plan section 十.3): the settings card in every state, the cards, the record
             steps = steps.Concat(ShellScenarios.PortalStates.Select(s => (s, (Action)(() => ShellScenarios.Apply(vm, s))))).ToArray();
@@ -2333,10 +2344,13 @@ internal static partial class Program
 
             Check(!vm.Dialog.IsOpen, "the dialog stayed open after confirming");
             Check(!pending.Items.Contains(item), "the confirmed item stayed in the pending card");
-            Check(vm.Cards[0].Items.Count == planBefore + 1, "the plan card did not receive the item");
-            Check(vm.Cards[0].Items[^1].Title == item.Title, "the plan entry has the wrong title");
-            Check(vm.Cards[0].Items[^1].When == item.When, "the plan entry lost its date/time line");
-            Check(vm.Today.Items.Count == lineBefore + 1, "the reminder line did not receive the item");
+            // design 12 (F9, F12): nothing is added by hand; the sample calendar has it on its day (today + 3),
+            // read again; the reminder list changes only for today or tomorrow, so not here
+            Check(vm.Cards[0].Items.Count == planBefore + 1 && vm.Cards[0].Items.Any(i => i.Title == item.Title),
+                "the plan card does not show the confirmed item from the data");
+            vm.Calendar.ShowDay(DateTime.Today.AddDays(3), string.Empty);
+            Check(vm.Calendar.DayRows.Any(r => r.Title == item.Title), "the confirmed item is not on its calendar day");
+            Check(vm.Today.Items.Count == lineBefore, "the reminder list grew by a row made up by hand");
         });
 
         Test("incoming_item_ignore_asks_first", (vm, _) =>
@@ -2651,7 +2665,8 @@ internal static partial class Program
             var days = cal.Weeks.SelectMany(week => week.Days).ToList();
 
             var today = days.First(d => d.IsToday);
-            Check(today.Chips.Count == 1 && today.EntryCount == 1, "today's cell does not show its entry");
+            // today has the sample entry and the sample task due today: the deadline first (design 12, R4)
+            Check(today.Chips.Count == 2 && today.EntryCount == 2 && today.Chips[0].IsDeadline, "today's cell does not show its entry and deadline");
             var busy = days.First(d => d.Date.Date == DateTime.Today.AddDays(5));
             Check(busy.EntryCount == 3 && busy.Chips.Count == CalendarDay.MaxChips && busy.HasMore && busy.MoreText == "+1",
                 "a day with more entries than fit must show the first titles and a +N");
@@ -2723,7 +2738,7 @@ internal static partial class Program
 
             Check(cal.DayEntries.Count == 1 && cal.DayEntries[0].Title == "Tutorial", "the form did not add the entry");
             var cell = cal.Weeks.SelectMany(week => week.Days).First(d => d.Date.Date == day);
-            Check(cell.Chips.Count == 1 && cell.Chips[0] == "Tutorial", "the month cell does not show the new entry");
+            Check(cell.Chips.Count == 1 && cell.Chips[0].Title == "Tutorial", "the month cell does not show the new entry");
             Check(vm.Strip[2].Count == 1, "the today page's strip did not follow");
 
             // delete: the first press arms and says so in words, the second deletes
@@ -5017,6 +5032,8 @@ internal static partial class Program
         });
         // ---- the school portal (plan section 十.3): Program.Portal.cs ----
         PortalTests();
+        // ---- the calendar and the reminders from one list (design 12): Program.Calendar.cs ----
+        CalendarTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
@@ -5283,14 +5300,44 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public Task<AssistantReply?> AskReplyAsync(string instruction) => Task.FromResult(NextReply);
 
-    /// <summary>What DueReminders answers, whatever the time; DueFails makes it throw.</summary>
+    /// <summary>What Attention answers, whatever the time; DueFails makes it throw. A dismissed key comes back not reminding.</summary>
     public List<ReminderNotice> Due { get; } = [];
 
     public bool DueFails { get; set; }
 
-    public IReadOnlyList<ReminderNotice> DueReminders(DateTime now) =>
-        DueFails ? throw new InvalidOperationException("the store went away") : Due.ToList();
+    /// <summary>The keys DismissReminder was given (design 12, R6).</summary>
+    public List<string> Dismissed { get; } = [];
+
+    public IReadOnlyList<ReminderNotice> Attention(DateTime now)
+    {
+        if (DueFails) throw new InvalidOperationException("the store went away");
+        // without set rows, the open tasks due today or before are the list (like a real source, not reminding)
+        var rows = Due.Count > 0 ? Due.ToList()
+            : TaskList.Where(t => !t.Done && t.Due is { } d && d.Date <= now.Date).OrderBy(t => t.Due)
+                .Select(t => new ReminderNotice($"deadline:{t.Id}", ReminderCard.TaskKind, t.Title, t.Due!.Value, null,
+                    t.Due.Value.Date < now.Date ? ReminderNotice.Overdue : ReminderNotice.DueToday, $"deadline:{t.Id}", Reminding: false, Timed: false))
+                .ToList();
+        return rows.Select(n => Dismissed.Contains(n.Key) ? n with { Reminding = false } : n).ToList();
+    }
+
+    public string? DismissReminder(string key, DateTime now)
+    {
+        Dismissed.Add(key);
+        return null;
+    }
+
+    /// <summary>What CalendarItems answers (the days in range); empty: what the calendar entries give.</summary>
+    public List<CalendarItemView> Items { get; } = [];
+
+    public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to) =>
+        CalendarItemView.Ordered(Items
+            .Where(i => i.Day.Date >= from.Date && i.Day.Date <= to.Date)
+            .Where(i => !(i.IsDeadline && TaskList.Any(t => t.Id == i.Id && t.Done)))
+            .Concat(((IShellDataSource)this).CalendarEntries(from, to).Select(CalendarItemView.FromEntry)));
     public List<CardItem> Confirmed { get; } = [];
+
+    private bool Decided(string? reference) =>
+        reference is not null && Confirmed.Concat(Ignored).Any(c => c.Ref == reference);
     public List<CardItem> Ignored { get; } = [];
     public List<(CardItem Item, string Text)> Edited { get; } = [];
 
@@ -5309,8 +5356,9 @@ internal sealed partial class RecordingSource : IShellDataSource
         return ("Incoming", "",
         [
             .. PortalRows,
-            new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" },
-            .. ExtraRows,
+            // a decided card leaves the source's list, as in the real one (the shell reads it again after a decision)
+            .. new[] { new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" } }
+                .Concat(ExtraRows).Where(r => !Decided(r.Ref)),
         ]);
     }
 

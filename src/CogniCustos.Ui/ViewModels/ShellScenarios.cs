@@ -97,7 +97,12 @@ public static class ShellScenarios
                 vm.Today.ToggleList();
                 break;
             case "today-list-long":
-                vm.Today.ResetSeeds(LongSeeds());
+                // twelve made-up tasks due today: the list comes from the sample's own data (design 12, F12)
+                (vm.Source as DemoShellDataSource)?.AddSampleTasksDueToday(12, Localizer.Get("Demo.Task.2"));
+                vm.ReloadBoards();
+                vm.Today.ToggleList();
+                break;
+            case "today-list-en":
                 vm.Today.ToggleList();
                 break;
             case "language-menu":
@@ -233,10 +238,21 @@ public static class ShellScenarios
             case "reminder-zh":
                 // what the student sees at 14:50 with a test at 15:00 and a draft due tomorrow
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
-                vm.ShowReminder(new ReminderNotice("task:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Reminder.Task"),
-                    DateTime.Today.AddDays(1), null));
-                vm.ShowReminder(new ReminderNotice("block:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
-                    DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)));
+                PinReminders(vm, 2);
+                break;
+            case "reminder":
+                PinReminders(vm, 2);
+                break;
+            case "reminder-more-zh":
+                // five reminders: three cards and "还有 2 条提醒" (design 12, R9)
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                PinReminders(vm, 5);
+                break;
+            case "calendar-deadline-zh":
+                // a reminder brought the student to today: the deadline row first, marked (design 12, R8)
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Calendar);
+                vm.Calendar.Reveal(DateTime.Today, "deadline:t2");
                 break;
             case "sandbox":
                 vm.Navigate(NavPage.Sandbox);
@@ -570,14 +586,29 @@ public static class ShellScenarios
         button?.Command.Execute(null);
     }
 
-    private static IReadOnlyList<ReminderItem> LongSeeds()
+    /// <summary>
+    /// Reminders that match the sample calendar: the entry today 15:00–17:00 (as at 14:50) and the sample task due today;
+    /// more than two adds made-up ones so the "还有 N 条" line shows.
+    /// </summary>
+    private static void PinReminders(ShellViewModel vm, int count)
     {
-        var items = new List<ReminderItem>(12);
-        for (var i = 1; i <= 12; i++)
+        if (vm.Source is not DemoShellDataSource demo) return;
+        var today = DateTime.Today;
+        var all = new List<ReminderNotice>
         {
-            items.Add(new ReminderItem($"{i:00}  {Localizer.Get("Demo.TodayNormal")}", i % 4 == 0));
-        }
-
-        return items;
+            new("entry:1:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Plan1.Title"), today.AddHours(15), today.AddHours(17),
+                ReminderNotice.Soon, "entry:1", Priority: 10),
+            new("deadline:t2:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Task.2"), today, null,
+                ReminderNotice.DueToday, "deadline:t2", Timed: false, Priority: 20),
+            new("deadline:t1:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Task.1"), today.AddDays(-1), null,
+                ReminderNotice.Overdue, "deadline:t1", Timed: false, Priority: 30, OverdueDays: 1),
+            new("entry:2:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Strip1"), today.AddDays(1).AddHours(10), today.AddDays(1).AddHours(12),
+                ReminderNotice.Before, "entry:2", Priority: 50),
+            new("deadline:t3:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Task.3"), today.AddDays(3), null,
+                ReminderNotice.DueTomorrow, "deadline:t3", Timed: false, Priority: 60),
+        };
+        demo.Pinned.Clear();
+        demo.Pinned.AddRange(all.Take(count));
+        vm.CheckReminders(DateTime.Now);
     }
 }
