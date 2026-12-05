@@ -1,0 +1,22 @@
+model    : Ollama · qwen2.5:3b
+asked    : 把这张通知加进日历
+vision   : qwen3-vl:2b Ready
+read     : 50 chars in 1.7 s
+time     : 4.2s
+answer   : I made 1 proposals; they are waiting for you in To confirm.
+note     : The picture was read on this computer by qwen3-vl:2b (50 characters, 2 s); it did not leave this computer.
+note     : Staged one calendar entry from the picture under To confirm: 12/16（Wednesday）14:00–16:00 "S D L C 期中测验". You can edit it before confirming.
+waiting  : S D L C 期中测验 12/16 14:00–16:00
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/12 15:00–17:00
+---
+model    : Ollama · qwen2.5:3b
+asked    : 把这张通知加进日历
+vision   : qwen3-vl:2b Ready
+read     : 50 chars in 6.0 s
+time     : 7.7s
+answer   : Please add the S D L C midterm exam to the calendar. It is scheduled from 2:00 PM to 4:00 PM on December 16th at D K A. No further action is needed from the program. Please proceed with the next step.
+note     : The picture was read on this computer by qwen3-vl:2b (50 characters, 6 s); it did not leave this computer.
+note     : This item is already waiting under To confirm.
+waiting  : S D L C 期中测验 12/16 14:00–16:00
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/12 15:00–17:00
+---
