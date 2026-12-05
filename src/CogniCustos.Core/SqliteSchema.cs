@@ -26,7 +26,7 @@ public sealed class DatabaseTooNewException(int found, int supported)
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 16;
+    public const int Version = 17;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -53,6 +53,7 @@ public static class SqliteSchema
         if (version < 14) Step14PortalFlow(conn);
         if (version < 15) Step15ReminderLog(conn);
         if (version < 16) Step16MailLog(conn);
+        if (version < 17) Step17KnowledgeIndex(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -500,6 +501,31 @@ public static class SqliteSchema
     }
 
     /// <summary>Design 11 (F3): one row per mail read and one per mail read in it; the body stays in the raw zone.</summary>
+    /// <summary>
+    /// Design 06, 6.4: a review point has exactly one passage (review_item_id), the vector table for search by
+    /// meaning (empty until an embedding model exists), and the link from raw material to its proposal. Old rows stay.
+    /// </summary>
+    private static void Step17KnowledgeIndex(SqliteConnection conn)
+    {
+        if (!Columns(conn, "kb_passages").Contains("review_item_id"))
+            Exec(conn, "ALTER TABLE kb_passages ADD COLUMN review_item_id INTEGER NULL;");
+        Exec(conn, "CREATE UNIQUE INDEX IF NOT EXISTS idx_kb_passages_review ON kb_passages(review_item_id) WHERE review_item_id IS NOT NULL;");
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS kb_vectors (
+                passage_id INTEGER PRIMARY KEY REFERENCES kb_passages(id),
+                model      TEXT NOT NULL,
+                dim        INTEGER NOT NULL,
+                vector     BLOB NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_kb_vectors_model ON kb_vectors(model);");
+        if (!Columns(conn, "raw_artifacts").Contains("proposal_id"))
+            Exec(conn, "ALTER TABLE raw_artifacts ADD COLUMN proposal_id TEXT NULL;");
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_raw_proposal ON raw_artifacts(proposal_id);");
+        Exec(conn, "UPDATE kb_documents SET source_ref = name WHERE source_ref IS NULL AND name LIKE 'raw:%';");
+    }
+
     private static void Step16MailLog(SqliteConnection conn) => Exec(conn, """
         CREATE TABLE IF NOT EXISTS mail_reads (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,

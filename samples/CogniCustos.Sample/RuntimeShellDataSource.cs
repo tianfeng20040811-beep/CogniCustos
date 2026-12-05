@@ -215,6 +215,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             // refused, not defaulted (docs §6.3): say why instead of writing something else
             return (null, ex.Message);
         }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // the sheet and the knowledge base change together; this time neither changed (design 06, R10)
+            return (null, CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Knowledge"));
+        }
     }
 
     public string? ReviewUpdateKeyPoint(string id, string keyPoint)
@@ -224,9 +229,16 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (string.IsNullOrWhiteSpace(keyPoint))
             return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.EmptyPoint");
 
-        return _rt.Study.ReviewUpdateKeyPoint(key, keyPoint)
-            ? null
-            : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        try
+        {
+            return _rt.Study.ReviewUpdateKeyPoint(key, keyPoint)
+                ? null
+                : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Knowledge");
+        }
     }
 
     public string? ReviewRemove(string id)
@@ -234,7 +246,14 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var key))
             return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
 
-        return _rt.Study.ReviewRemove(key) ? null : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        try
+        {
+            return _rt.Study.ReviewRemove(key) ? null : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Knowledge");
+        }
     }
 
     private static ReviewItem ToReviewItem(ReviewItemRecord r) => new(
@@ -919,11 +938,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route) };
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply) };
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route) };
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply) };
     }
 
     // ---------- helpers ----------

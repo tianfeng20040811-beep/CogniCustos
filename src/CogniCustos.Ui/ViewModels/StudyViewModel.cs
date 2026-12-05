@@ -150,7 +150,8 @@ public sealed class StudyViewModel : ObservableObject
     private int _documentCount;
     private int _questionCount;
     private string _message = string.Empty;
-    private bool _showReview;
+    /// <summary>0 documents, 1 review sheet, 2 knowledge base (design 06, R33).</summary>
+    private int _tab;
 
     /// <param name="open">Opens a file in the reader at a page; returns null or why it failed.</param>
     public StudyViewModel(IShellDataSource source, Func<string, int, Task<string?>> open)
@@ -167,6 +168,46 @@ public sealed class StudyViewModel : ObservableObject
 
         ShowDocumentsCommand = new RelayCommand(() => ShowReview = false);
         ShowReviewCommand = new RelayCommand(() => ShowReview = true);
+
+        Knowledge = new KnowledgeViewModel(source,
+            (info, page) => info.Path is { } path ? open(path, page) : Task.FromResult<string?>(null),
+            () => ShowReview = true);
+        ShowKnowledgeCommand = new RelayCommand(() => ShowKnowledge = true);
+    }
+
+    // ---------- the knowledge base tab (design 06, F2) ----------
+
+    public KnowledgeViewModel Knowledge { get; }
+
+    public bool ShowKnowledge
+    {
+        get => _tab == 2;
+        set
+        {
+            if (value == (_tab == 2)) return;
+            _tab = value ? 2 : 0;
+            if (value) Knowledge.Refresh();
+            NotifyView();
+        }
+    }
+
+    public RelayCommand ShowKnowledgeCommand { get; }
+
+    /// <summary>"Knowledge base 6".</summary>
+    public string KnowledgeTabText => string.Format(Localizer.Get("Study.Tab.Knowledge"), Knowledge.Count);
+
+    public bool ShowKnowledgeEmpty => _tab == 2 && Knowledge.IsEmpty;
+
+    public bool ShowKnowledgeList => _tab == 2 && !Knowledge.IsEmpty;
+
+    public bool ShowKnowledgeImport => _tab == 2 && Knowledge.HasRows;
+
+    /// <summary>Goes to the knowledge base tab with one material selected (a source tag without a file to open, R29 b, c).</summary>
+    public void OpenKnowledge(string documentId, string? message)
+    {
+        _tab = 2;
+        Knowledge.Show(documentId, message);
+        NotifyView();
     }
 
     // ---------- the page's two views ----------
@@ -177,15 +218,16 @@ public sealed class StudyViewModel : ObservableObject
     /// <summary>The review sheet is the view on screen (otherwise: documents and the map).</summary>
     public bool ShowReview
     {
-        get => _showReview;
+        get => _tab == 1;
         set
         {
-            if (!Set(ref _showReview, value)) return;
+            if (value == (_tab == 1)) return;
+            _tab = value ? 1 : 0;
             NotifyView();
         }
     }
 
-    public bool ShowDocuments => !_showReview;
+    public bool ShowDocuments => _tab == 0;
 
     public RelayCommand ShowDocumentsCommand { get; }
 
@@ -196,22 +238,28 @@ public sealed class StudyViewModel : ObservableObject
     /// <summary>"Review sheet 5".</summary>
     public string ReviewTabText => string.Format(Localizer.Get("Study.Tab.Review"), Review.Count);
 
-    public bool ShowDocumentsEmpty => !_showReview && IsEmpty;
+    public bool ShowDocumentsEmpty => _tab == 0 && IsEmpty;
 
-    public bool ShowDocumentCards => !_showReview && HasDocuments;
+    public bool ShowDocumentCards => _tab == 0 && HasDocuments;
 
-    public bool ShowReviewEmpty => _showReview && Review.IsEmpty;
+    public bool ShowReviewEmpty => _tab == 1 && Review.IsEmpty;
 
-    public bool ShowReviewSheet => _showReview && Review.HasItems;
+    public bool ShowReviewSheet => _tab == 1 && Review.HasItems;
 
     /// <summary>The line under the page title: what the view on screen holds.</summary>
-    public string HeaderSummary => _showReview ? Review.Summary : Summary;
+    public string HeaderSummary => _tab == 1 ? Review.Summary : _tab == 2 ? Knowledge.Summary : Summary;
 
-    public bool HasHeaderSummary => _showReview ? Review.HasItems : HasDocuments;
+    public bool HasHeaderSummary => _tab == 1 ? Review.HasItems : _tab == 2 ? Knowledge.HasRows : HasDocuments;
 
     private void NotifyView()
     {
         OnPropertyChanged(nameof(ShowDocuments));
+        OnPropertyChanged(nameof(ShowReview));
+        OnPropertyChanged(nameof(ShowKnowledge));
+        OnPropertyChanged(nameof(KnowledgeTabText));
+        OnPropertyChanged(nameof(ShowKnowledgeEmpty));
+        OnPropertyChanged(nameof(ShowKnowledgeList));
+        OnPropertyChanged(nameof(ShowKnowledgeImport));
         OnPropertyChanged(nameof(ReviewTabText));
         OnPropertyChanged(nameof(ShowDocumentsEmpty));
         OnPropertyChanged(nameof(ShowDocumentCards));
@@ -293,6 +341,8 @@ public sealed class StudyViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasDocuments));
         OnPropertyChanged(nameof(Summary));
+        // the tab's count reads the list too (a portal file or a summary confirmed elsewhere adds one)
+        Knowledge.Refresh();
         NotifyView();
     }
 

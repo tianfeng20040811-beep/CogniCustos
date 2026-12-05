@@ -45,6 +45,10 @@ public static class ChatAsk
             if (route.Guide is { Count: > 0 } guide) Console.WriteLine($"guide    : {string.Join("、", guide.Select(g => g.Title))}");
         }
 
+        // where the answer came from (design 06, F3)
+        foreach (var cited in reply?.Sources ?? [])
+            Console.WriteLine($"source   : {cited.Name}{(cited.Page is { } page ? " p." + page : "")} ({(cited.ByMeaning ? "vector" : "keyword")})");
+
         if (reply?.Plan is { } plan)
         {
             Console.WriteLine($"plan     : {plan.Blocks.Count} block(s), staged {plan.IsStaged}, not fitted {plan.Unplaced.Count}, guidance {plan.Guidance.Count}");

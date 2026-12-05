@@ -132,7 +132,8 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
     {
         var name = material.Name.Trim();
         var path = material.Path is null ? null : Path.GetFullPath(material.Path);
-        var stored = Stored(conn, tx);
+        // the review sheet's material carries the lecture's path but is never what an import replaces
+        var stored = Stored(conn, tx).Where(d => !ReviewIds(conn, tx).Contains(d.Id)).ToList();
 
         if (path is not null && stored.FirstOrDefault(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase)) is { Id: > 0 } same)
             return (same.Id, same.Name);
@@ -161,6 +162,188 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         return list;
     }
 
+    private static HashSet<long> ReviewIds(SqliteConnection conn, SqliteTransaction? tx)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT id FROM kb_documents WHERE kind = 'review';";
+        var ids = new HashSet<long>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) ids.Add(reader.GetInt64(0));
+        return ids;
+    }
+
+    // ---------- the review sheet in the knowledge base (design 06, R9-R12) ----------
+
+    /// <summary>"问题\n要点", or the key point alone when no question was asked (R9).</summary>
+    private static string ReviewText(ReviewItemRecord item) =>
+        string.IsNullOrWhiteSpace(item.Question) ? item.KeyPoint.Trim() : item.Question.Trim() + "\n" + item.KeyPoint.Trim();
+
+    /// <summary>The one material per lecture that holds its review points; made when the first point arrives.</summary>
+    private long ReviewDocument(SqliteConnection conn, SqliteTransaction tx, string path, string title)
+    {
+        using (var find = conn.CreateCommand())
+        {
+            find.Transaction = tx;
+            find.CommandText = "SELECT id FROM kb_documents WHERE kind = 'review' AND path = $p COLLATE NOCASE LIMIT 1;";
+            find.Parameters.AddWithValue("$p", path);
+            if (find.ExecuteScalar() is long id) return id;
+        }
+
+        var name = FreeName(conn, tx, PromptLanguage.L($"{title}（复习表）", $"{title} (review sheet)"));
+        using var insert = conn.CreateCommand();
+        insert.Transaction = tx;
+        insert.CommandText = """
+            INSERT INTO kb_documents(name, kind, path, pages, empty_pages, imported_at, author, source_ref, representation, visibility)
+            VALUES ($name, 'review', $path, 0, '', $at, 'model', $ref, 'summary', 'K');
+            SELECT last_insert_rowid();
+            """;
+        insert.Parameters.AddWithValue("$name", name);
+        insert.Parameters.AddWithValue("$path", path);
+        insert.Parameters.AddWithValue("$at", DateTimeOffset.Now.ToString("O"));
+        insert.Parameters.AddWithValue("$ref", "review:" + path);
+        return Convert.ToInt64(insert.ExecuteScalar());
+    }
+
+    /// <summary>
+    /// Inside the review sheet's own transaction (R10): the point's one passage is written or rewritten, with its
+    /// search row. No lock, no commit, no second connection. Returns whether anything changed.
+    /// </summary>
+    internal bool MirrorReviewItem(SqliteConnection conn, SqliteTransaction tx, ReviewItemRecord item)
+    {
+        var text = ReviewText(item);
+        var docId = ReviewDocument(conn, tx, item.Path, item.DocumentTitle);
+        string docName;
+        using (var name = conn.CreateCommand())
+        {
+            name.Transaction = tx;
+            name.CommandText = "SELECT name FROM kb_documents WHERE id = $d;";
+            name.Parameters.AddWithValue("$d", docId);
+            docName = (string)name.ExecuteScalar()!;
+        }
+
+        long? passage = null;
+        string? oldText = null;
+        long oldDoc = 0;
+        int oldPage = 0;
+        using (var find = conn.CreateCommand())
+        {
+            find.Transaction = tx;
+            find.CommandText = "SELECT id, text, doc_id, page FROM kb_passages WHERE review_item_id = $r;";
+            find.Parameters.AddWithValue("$r", item.Id);
+            using var reader = find.ExecuteReader();
+            if (reader.Read())
+            {
+                passage = reader.GetInt64(0);
+                oldText = reader.GetString(1);
+                oldDoc = reader.GetInt64(2);
+                oldPage = reader.GetInt32(3);
+            }
+        }
+
+        if (passage is { } same && oldText == text && oldDoc == docId && oldPage == item.Page) return false;
+
+        using var write = conn.CreateCommand();
+        write.Transaction = tx;
+        if (passage is { } existing)
+        {
+            write.CommandText = """
+                DELETE FROM kb_search WHERE rowid = $id;
+                DELETE FROM kb_vectors WHERE passage_id = $id;
+                UPDATE kb_passages SET text = $t, doc_id = $d, page = $p WHERE id = $id;
+                INSERT INTO kb_search(rowid, terms) VALUES ($id, $terms);
+                """;
+            write.Parameters.AddWithValue("$id", existing);
+        }
+        else
+        {
+            write.CommandText = """
+                INSERT INTO kb_passages(doc_id, page, ord, text, review_item_id) VALUES ($d, $p, $r, $t, $r);
+                INSERT INTO kb_search(rowid, terms) VALUES (last_insert_rowid(), $terms);
+                """;
+            write.Parameters.AddWithValue("$r", item.Id);
+        }
+
+        write.Parameters.AddWithValue("$t", text);
+        write.Parameters.AddWithValue("$d", docId);
+        write.Parameters.AddWithValue("$p", item.Page);
+        write.Parameters.AddWithValue("$terms", IndexTerms(text, docName));
+        write.ExecuteNonQuery();
+        if (passage is not null && oldDoc != docId) DropEmptyReviewDocument(conn, tx, oldDoc);
+        return true;
+    }
+
+    /// <summary>The point was deleted from the sheet: its passage goes, and the lecture's material when it was the last.</summary>
+    internal bool RemoveReviewItem(SqliteConnection conn, SqliteTransaction tx, long reviewItemId)
+    {
+        long docId;
+        long id;
+        using (var find = conn.CreateCommand())
+        {
+            find.Transaction = tx;
+            find.CommandText = "SELECT id, doc_id FROM kb_passages WHERE review_item_id = $r;";
+            find.Parameters.AddWithValue("$r", reviewItemId);
+            using var reader = find.ExecuteReader();
+            if (!reader.Read()) return false;
+            id = reader.GetInt64(0);
+            docId = reader.GetInt64(1);
+        }
+
+        using (var delete = conn.CreateCommand())
+        {
+            delete.Transaction = tx;
+            delete.CommandText = """
+                DELETE FROM kb_vectors WHERE passage_id = $id;
+                DELETE FROM kb_search WHERE rowid = $id;
+                DELETE FROM kb_passages WHERE id = $id;
+                """;
+            delete.Parameters.AddWithValue("$id", id);
+            delete.ExecuteNonQuery();
+        }
+
+        DropEmptyReviewDocument(conn, tx, docId);
+        return true;
+    }
+
+    private static void DropEmptyReviewDocument(SqliteConnection conn, SqliteTransaction tx, long docId)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            DELETE FROM kb_documents WHERE id = $d AND kind = 'review'
+                AND NOT EXISTS (SELECT 1 FROM kb_passages WHERE doc_id = $d);
+            """;
+        cmd.Parameters.AddWithValue("$d", docId);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// R11, once at start-up: points missing from the knowledge base are added, changed text follows the sheet, and
+    /// passages of points no longer on the sheet are removed. Returns how many places changed.
+    /// </summary>
+    public int ReconcileReview(IReadOnlyList<ReviewItemRecord> items)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var tx = conn.BeginTransaction();
+            var changed = items.Count(item => MirrorReviewItem(conn, tx, item));
+            var kept = items.Select(i => i.Id).ToHashSet();
+            var strays = new List<long>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT review_item_id FROM kb_passages WHERE review_item_id IS NOT NULL;";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) if (!kept.Contains(reader.GetInt64(0))) strays.Add(reader.GetInt64(0));
+            }
+
+            changed += strays.Count(id => RemoveReviewItem(conn, tx, id));
+            tx.Commit();
+            return changed;
+        }
+    }
+
     public Task IndexAsync(string source, string text, CancellationToken ct = default)
     {
         Import(new MaterialImport(source, "material", null, [text]));
@@ -187,26 +370,52 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         {
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                SELECT d.id, d.name, d.kind, d.path, d.pages, d.empty_pages, d.imported_at,
-                       (SELECT COUNT(*) FROM kb_passages p WHERE p.doc_id = d.id)
-                FROM kb_documents d ORDER BY d.imported_at DESC, d.id DESC;
-                """;
-            var list = new List<KnowledgeDocument>();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                list.Add(new KnowledgeDocument(
-                    reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetInt32(4),
-                    reader.GetString(5).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList(),
-                    reader.GetInt32(7),
-                    DateTimeOffset.TryParse(reader.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : DateTimeOffset.MinValue));
-            }
-
-            return list;
+            cmd.CommandText = DocumentSelect + " ORDER BY d.imported_at DESC, d.id DESC;";
+            return ReadDocuments(cmd);
         }
     }
+
+    private const string DocumentSelect = """
+        SELECT d.id, d.name, d.kind, d.path, d.pages, d.empty_pages, d.imported_at,
+               (SELECT COUNT(*) FROM kb_passages p WHERE p.doc_id = d.id), d.author, d.source_ref, d.representation
+        FROM kb_documents d
+        """;
+
+    private static List<KnowledgeDocument> ReadDocuments(SqliteCommand cmd)
+    {
+        var list = new List<KnowledgeDocument>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new KnowledgeDocument(
+                reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetInt32(4),
+                reader.GetString(5).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList(),
+                reader.GetInt32(7),
+                DateTimeOffset.TryParse(reader.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : DateTimeOffset.MinValue,
+                reader.IsDBNull(8) ? "user" : reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? "original" : reader.GetString(10)));
+        }
+
+        return list;
+    }
+
+    /// <summary>One material as it is now; null when it is no longer stored (a source tag clicked later, design 06 R29).</summary>
+    public KnowledgeDocument? Document(long id)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = DocumentSelect + " WHERE d.id = $id;";
+            cmd.Parameters.AddWithValue("$id", id);
+            return ReadDocuments(cmd).FirstOrDefault();
+        }
+    }
+
+    /// <summary>Which search is in steady use: keyword only until a local embedding model exists (design 06, F9).</summary>
+    public string RetrievalMode => "keyword";
 
     /// <summary>
     /// The passages closest to the question, best first: enough of the question's words must be in
@@ -222,7 +431,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             using var conn = Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank
+                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank, p.id
                 FROM kb_search
                 JOIN kb_passages p ON p.id = kb_search.rowid
                 JOIN kb_documents d ON d.id = p.doc_id
@@ -241,7 +450,8 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
                 var name = reader.GetString(1);
                 var (matched, coverage) = Match(terms, text, name);
                 if (matched.Count == 0 || coverage < SearchTerms.Enough) continue;
-                found.Add((new KnowledgeHit(name, Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text), reader.GetDouble(5)));
+                found.Add((new KnowledgeHit(name, Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
+                    reader.GetInt64(6), "keyword"), reader.GetDouble(5)));
             }
 
             IReadOnlyList<KnowledgeHit> hits = found
@@ -375,6 +585,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
+            DELETE FROM kb_vectors WHERE passage_id IN (SELECT id FROM kb_passages WHERE doc_id = $id);
             DELETE FROM kb_search WHERE rowid IN (SELECT id FROM kb_passages WHERE doc_id = $id);
             DELETE FROM kb_passages WHERE doc_id = $id;
             DELETE FROM kb_documents WHERE id = $id;

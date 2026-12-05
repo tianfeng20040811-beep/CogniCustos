@@ -38,8 +38,35 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>How the request was sorted and what the turn did (design 05, L1); null when no answer came (L3).</summary>
     public RouteTrace? Route { get; init; }
 
-    /// <summary>The answer as one text, notes first: what <see cref="CogniCustosRuntime.ChatAsync"/> has always returned.</summary>
-    public string Combined => Notes.Count == 0 ? Answer : string.Join("\n\n", Notes) + "\n\n" + Answer;
+    /// <summary>The materials and pages this answer was given (design 06, R28), in the order used; the program writes them, not the model.</summary>
+    public IReadOnlyList<AnswerSource> Sources { get; init; } = [];
+
+    /// <summary>The answer as one text, notes first, then where it came from: what <see cref="CogniCustosRuntime.ChatAsync"/> has always returned.</summary>
+    public string Combined
+    {
+        get
+        {
+            var parts = Notes.ToList();
+            if (Sources.Count > 0) parts.Add(AnswerSource.Line(Sources));
+            return parts.Count == 0 ? Answer : string.Join("\n\n", parts) + "\n\n" + Answer;
+        }
+    }
+}
+
+/// <summary>One source under an answer: which material, which page, which passage (design 06, 6.3).</summary>
+public sealed record AnswerSource(long DocumentId, string Name, string Kind, string? SourceRef, int? Page, long? PassageId, string Via)
+{
+    /// <summary>"参考资料：SAD 3.pdf 第 1、3 页": the same line the answer used to carry, for text-only callers.</summary>
+    public static string Line(IReadOnlyList<AnswerSource> sources)
+    {
+        var named = sources.GroupBy(s => s.Name).Select(group =>
+        {
+            var pages = group.Where(s => s.Page is not null).Select(s => s.Page!.Value).Distinct().Order().ToList();
+            return pages.Count == 0 ? group.Key
+                : PromptLanguage.L($"{group.Key} 第 {string.Join("、", pages)} 页", $"{group.Key} p.{string.Join(", ", pages)}");
+        });
+        return PromptLanguage.L("参考资料：", "From your materials: ") + string.Join(PromptLanguage.L("；", "; "), named);
+    }
 }
 
 /// <summary>
@@ -446,6 +473,9 @@ public sealed partial class CogniCustosRuntime
         return (ok, message);
     }
     public IKnowledgeBase Knowledge { get; }
+
+    /// <summary>The same store with what the knowledge-base page needs (design 06, 6.3).</summary>
+    public SqliteKnowledgeBase? KnowledgeStore => Knowledge as SqliteKnowledgeBase;
     public IModelRouter Models { get; }
     public ISelfDocs SelfDocs { get; }
 
@@ -538,7 +568,7 @@ public sealed partial class CogniCustosRuntime
         {
             LocalModels = localModels,
             CloudModels = cloudModels,
-            Study = new SqliteStudyLog(tasks.DbPath),
+            Study = new SqliteStudyLog(tasks.DbPath, knowledge),
             Outbound = outbound,
             Poller = poller,
             EmailAccounts = emailAccounts,
@@ -557,6 +587,13 @@ public sealed partial class CogniCustosRuntime
             Reminders = new ReminderLog(tasks.DbPath),
         };
         built = rt;
+        // review points brought into the knowledge base once at start-up (design 06, R11); a failure only goes to the log
+        try
+        {
+            var reconciled = knowledge.ReconcileReview(rt.Study.ReviewItems());
+            if (reconciled > 0) log?.Invoke($"review sheet and knowledge base reconciled: {reconciled}");
+        }
+        catch (Exception ex) { log?.Invoke("review sheet reconcile failed: " + ex.Message); }
         // design 05, K1–K9: the local model looks at what the student typed when the rules find nothing
         outbound.ModelCheckOn = rt.ModelCheckOn;
         outbound.Screen = checker.ScreenAsync;
@@ -1054,6 +1091,39 @@ public sealed partial class CogniCustosRuntime
             $"This turn held materials, web text or your notes, so for safety it did not {string.Join(" or ", what)}; ask in a separate message (cloud: start with /cloud).");
     }
 
+    /// <summary>R32: one wording; the second sentence only while the knowledge base is searched by keywords (R23).</summary>
+    private string NothingFound()
+    {
+        var first = PromptLanguage.L("知识库里没有找到相关内容，这个回答来自模型本身。",
+            "Nothing about this was found in your knowledge base; the answer is the model's own.");
+        return KnowledgeStore?.RetrievalMode == "keyword"
+            ? first + PromptLanguage.L("知识库是按关键词查找的，换成资料里出现过的词再问一次，可能就找得到。",
+                " The knowledge base is searched by keywords; asking again with words from your materials may find it.")
+            : first;
+    }
+
+    /// <summary>R28: one tag per material and page, in the order used; a material no longer stored is left out.</summary>
+    private IReadOnlyList<AnswerSource> SourcesOf(IReadOnlyList<KnowledgeHit> cited)
+    {
+        var list = new List<AnswerSource>();
+        var seen = new HashSet<(long, int?)>();
+        foreach (var hit in cited)
+        {
+            if (hit.DocumentId is not { } id) continue;
+            var document = KnowledgeStore?.Document(id);
+            if (document is null) continue;
+            // R30: a page only where there is a real page: a document file, or a review point (its lecture's page)
+            var paged = document.Kind == "review"
+                        || (document.Kind == "material" && document.Path is { } path
+                            && Path.GetExtension(path).ToLowerInvariant() is ".pdf" or ".doc" or ".docx" or ".ppt" or ".pptx");
+            var page = paged ? hit.Page : null;
+            if (!seen.Add((id, page))) continue;
+            list.Add(new AnswerSource(id, document.Name, document.Kind, document.SourceRef, page, hit.PassageId, hit.Via ?? "keyword"));
+        }
+
+        return list;
+    }
+
     private string? MaterialNotice(string question)
     {
         if (string.IsNullOrWhiteSpace(question) || Raw.List(1).Count == 0) return null;
@@ -1072,8 +1142,9 @@ public sealed partial class CogniCustosRuntime
 
         var handles = string.Join(PromptLanguage.L("；", "; "), hits.Select(h => PromptLanguage.L(
             $"#{h.ArtifactId}「{h.Title}」{h.Category}", $"#{h.ArtifactId} \"{h.Title}\" ({h.Category})")));
-        return PromptLanguage.L($"（未确认材料，未进入上下文）{handles} —— 要确认后我再用吗？",
-            $"(Unconfirmed material, not in the context) {handles} — should I use it once you confirm it?");
+        // there is no place yet to answer "should I use it?" (design 06, F6 is P2): say it plainly instead
+        return PromptLanguage.L($"（有还没确认的材料可能相关：{handles}。它没有进入这次回答。）",
+            $"(Unconfirmed material that may be relevant: {handles}. It was not used for this answer.)");
     }
 
     // ---------- a study plan on request (proposal UC09; design 02) ----------
@@ -1722,10 +1793,9 @@ public sealed partial class CogniCustosRuntime
             // a small model may answer "done" for what is only staged: say what is still waiting
             var waiting = trace.Staged.Count;
             if (notDone.Count > 0) notes.Add(RefusedNote(notDone));
-            if (cited.Count > 0) notes.Add(SourcesNote(cited));
-            else if (waiting == 0 && searched)
-                notes.Add(PromptLanguage.L("资料库里没有找到相关内容，这个回答来自模型本身。",
-                    "Nothing about this was found in your materials; the answer is the model's own."));
+            // where the answer came from is a list of sources now (design 06, F3), not a line among the notes
+            if (cited.Count == 0 && waiting == 0 && searched)
+                notes.Add(NothingFound());
             if (removed && waiting == 0)
                 notes.Add(PromptLanguage.L("回答里有没执行的工具指令，已去掉；什么都没有写入。",
                     "The answer held tool commands that were not run; they were removed and nothing was written."));
@@ -1742,7 +1812,7 @@ public sealed partial class CogniCustosRuntime
             else if (!removed && !wroteNotes && ((changing && PlannerObject.IsMatch(userMessage)) || ClaimsDoneByIt.IsMatch(answer)))
                 notes.Add(PromptLanguage.L("这次没有生成新的提议，什么都没有写入（以前的提议在“待确认”里）。",
                     "No new proposal was made this time, so nothing was written (earlier ones are under To confirm)."));
-            return new ChatReply(answer, notes);
+            return new ChatReply(answer, notes) { Sources = SourcesOf(cited) };
         }
 
         // once a model has answered a step, what happened stays on record even if a later step fails

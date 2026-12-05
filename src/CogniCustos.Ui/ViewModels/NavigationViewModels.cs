@@ -812,6 +812,43 @@ public sealed class ChatMessage : ObservableObject
     /// <summary>How the request was sorted (design 05); the line under the answer is made from it and the stamp.</summary>
     public AnswerRoute? RouteInfo { get; set; }
 
+    // ---- where the answer came from (design 06, 5.5) ----
+
+    public const int SourcesShown = 4;
+
+    private bool _allSources;
+
+    public System.Collections.ObjectModel.ObservableCollection<SourceChip> Sources { get; } = [];
+
+    public bool HasSources => Sources.Count > 0;
+
+    /// <summary>The first four, and the rest after 「还有 N 处」.</summary>
+    public IEnumerable<SourceChip> ShownSources => _allSources ? Sources : Sources.Where(s => !s.IsExtra);
+
+    public bool HasMoreSources => !_allSources && Sources.Count > SourcesShown;
+
+    public string MoreSourcesText => string.Format(Localizer.Get("Source.More"), Sources.Count - SourcesShown);
+
+    public Mvvm.RelayCommand ShowAllSourcesCommand => _showAll ??= new Mvvm.RelayCommand(() =>
+    {
+        _allSources = true;
+        OnPropertyChanged(nameof(ShownSources));
+        OnPropertyChanged(nameof(HasMoreSources));
+    });
+
+    private Mvvm.RelayCommand? _showAll;
+
+    public void SetSources(IReadOnlyList<AnswerSourceInfo> sources, Func<SourceChip, Task> open)
+    {
+        Sources.Clear();
+        for (var i = 0; i < sources.Count; i++) Sources.Add(new SourceChip(sources[i], i >= SourcesShown, open));
+        _allSources = false;
+        OnPropertyChanged(nameof(HasSources));
+        OnPropertyChanged(nameof(ShownSources));
+        OnPropertyChanged(nameof(HasMoreSources));
+        OnPropertyChanged(nameof(MoreSourcesText));
+    }
+
     private string _stampTip = string.Empty;
 
     /// <summary>What the line under the answer says, and how the request was sorted.</summary>

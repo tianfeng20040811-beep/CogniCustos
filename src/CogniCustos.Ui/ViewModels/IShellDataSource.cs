@@ -35,6 +35,9 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
 
     /// <summary>How the request was sorted and what was done (design 05, L1); null: the stamp alone.</summary>
     public AnswerRoute? Route { get; init; }
+
+    /// <summary>The materials and pages this answer used (design 06, F3), shown as tags under it.</summary>
+    public IReadOnlyList<AnswerSourceInfo> Sources { get; init; } = [];
 }
 
 public interface IShellDataSource
@@ -303,6 +306,28 @@ public interface IShellDataSource
 
     /// <summary>The latest request records, newest first, at most <paramref name="limit"/>.</summary>
     IReadOnlyList<SandboxRequest> SandboxRequests(int limit) => [];
+
+    // ---------- knowledge base (proposal UC04, UC05; design 06 F1-F3) ----------
+
+    /// <summary>Every material, newest first.</summary>
+    IReadOnlyList<KnowledgeDocumentInfo> KnowledgeDocuments() => [];
+
+    /// <summary>One material as it is now; null when it is no longer stored (a source tag clicked later).</summary>
+    KnowledgeDocumentInfo? KnowledgeDocument(string documentId) => null;
+
+    /// <summary>Reads files off the UI thread and writes nothing; the source keeps what it read until confirm or discard.</summary>
+    Task<KnowledgeImportPreview> KnowledgeReadAsync(IReadOnlyList<string> paths,
+        IProgress<KnowledgeReadProgress>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult(KnowledgeImportPreview.NotAvailable);
+
+    /// <summary>The student pressed confirm: everything this preview read successfully goes into the knowledge base.</summary>
+    Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, CancellationToken ct = default) =>
+        Task.FromResult(new KnowledgeImportResult([], [], CogniCustos.Ui.Localization.Localizer.Get("Knowledge.Error.Unsupported")));
+
+    void KnowledgeDiscard(string previewId) { }
+
+    /// <summary>Null on success, else why not.</summary>
+    string? KnowledgeDelete(string documentId) => CogniCustos.Ui.Localization.Localizer.Get("Knowledge.Error.Unsupported");
 
     /// <summary>The local-model check before the cloud (design 05, K9); not on the UI thread.</summary>
     OutboundCheckInfo OutboundModelCheck() => OutboundCheckInfo.Unsupported;

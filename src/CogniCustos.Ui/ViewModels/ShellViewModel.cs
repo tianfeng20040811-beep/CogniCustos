@@ -1269,6 +1269,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 // who really answered, under the answer (design 04, T5)
                 pending.StampInfo = reply?.Stamp;
                 pending.RouteInfo = reply?.Route;
+                pending.SetSources(reply?.Sources ?? [], OpenSourceAsync);
                 pending.Stamp = RouteText.Line(reply?.Route, reply?.Stamp);
                 pending.StampTip = RouteText.Tip(reply?.Route);
                 ShowAnswer(pending, line, note);

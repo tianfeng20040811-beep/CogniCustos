@@ -225,6 +225,31 @@
     <Setter Property="Background" Value="#FFF0F4F3" />
   </Style>
 
+  <!-- a source under an answer (design 06, 5.5): white, a hairline edge, one line, 32 high -->
+  <Style Selector="Button.sourceChip">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="MaxWidth" Value="276" />
+    <Setter Property="Padding" Value="10,4" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.sourceChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.sourceChip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <!-- a material in the knowledge-base list (design 06, 5.1); the selected one is tinted -->
+  <Style Selector="Border.kbRow.selected">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+
   <!-- a text-only action (show more, import, only this one): the link colour, 32 high to hit -->
   <Style Selector="Button.chipGhost">
     <Setter Property="Background" Value="Transparent" />

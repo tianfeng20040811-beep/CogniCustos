@@ -260,11 +260,15 @@ public interface IRawStore
 /// One match. <paramref name="Page"/> and <paramref name="DocumentId"/> say where it came from, for
 /// the source line under an answer; <paramref name="Text"/> is the whole passage, for the model.
 /// </summary>
-public sealed record KnowledgeHit(string Source, string Snippet, double Score, int? Page = null, long? DocumentId = null, string? Text = null);
+/// <param name="PassageId">The stored passage (design 06, F3); null for hits that are not passages (the app's own docs).</param>
+/// <param name="Via">keyword, vector or both: which search found it.</param>
+public sealed record KnowledgeHit(string Source, string Snippet, double Score, int? Page = null, long? DocumentId = null, string? Text = null,
+    long? PassageId = null, string? Via = null);
 
 /// <summary>One stored material. <paramref name="Kind"/>: material, textbook, summary or web.</summary>
 public sealed record KnowledgeDocument(
-    long Id, string Name, string Kind, string? Path, int Pages, IReadOnlyList<int> EmptyPages, int Passages, DateTimeOffset ImportedAt);
+    long Id, string Name, string Kind, string? Path, int Pages, IReadOnlyList<int> EmptyPages, int Passages, DateTimeOffset ImportedAt,
+    string Author = "user", string? SourceRef = null, string Representation = "original", int Vectors = 0);
 
 /// <summary>Material to store: its pages' text, and the provenance every stored row carries.</summary>
 public sealed record MaterialImport(

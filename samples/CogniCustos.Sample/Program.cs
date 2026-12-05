@@ -82,6 +82,8 @@ internal static class Program
 
         if (args.Contains("--screen-table")) return ScreenTable.Run();
 
+        if (Array.IndexOf(args, "--kb-import") >= 0) return KbImport.Run(args.Skip(Array.IndexOf(args, "--kb-import")).ToArray());
+
         var askIndex = Array.IndexOf(args, "--reader-ask");
         if (askIndex >= 0)
         {

@@ -155,4 +155,12 @@ public sealed partial class ShellView : UserControl
         if (DataContext is ShellViewModel vm)
             _ = DocumentPicker.OpenIntoReaderAsync(vm, TopLevel.GetTopLevel(this));
     }
+
+    /// <summary>Design 06, F1: choose a material, then the dialog reads it and shows the preview.</summary>
+    private async void OnImportClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        var path = await DocumentPicker.PickMaterialAsync(TopLevel.GetTopLevel(this));
+        if (path is not null) await vm.ImportMaterialsAsync([path]);
+    }
 }

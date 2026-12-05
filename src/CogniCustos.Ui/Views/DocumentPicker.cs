@@ -28,6 +28,27 @@ public static class DocumentPicker
         shell.ClosePanels();
     }
 
+    /// <summary>One material for the knowledge base (design 06, 5.3): PDF, text, Markdown, Word, PowerPoint.</summary>
+    public static async Task<string?> PickMaterialAsync(TopLevel? top)
+    {
+        if (top?.StorageProvider is not { CanOpen: true } storage) return null;
+
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = Localizer.Get("Import.PickTitle"),
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType(Localizer.Get("Import.FileTypes"))
+                {
+                    Patterns = ["*.pdf", "*.txt", "*.md", "*.doc", "*.docx", "*.ppt", "*.pptx"],
+                },
+            ],
+        });
+
+        return files.Count == 0 ? null : files[0].TryGetLocalPath();
+    }
+
     public static async Task<string?> PickAsync(TopLevel? top)
     {
         if (top?.StorageProvider is not { CanOpen: true } storage) return null;

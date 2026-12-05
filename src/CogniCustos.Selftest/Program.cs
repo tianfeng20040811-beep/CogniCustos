@@ -1150,7 +1150,7 @@ internal static partial class Program
 
                 var ok = empty.Notes.Count == 0
                          && prompt.Contains("[1] SAD lecture 3.pdf 第 2 页") && prompt.Contains("系统外部的角色")
-                         && asked.Notes.Any(n => n.Contains("SAD lecture 3.pdf") && n.Contains('2'))
+                         && asked.Sources.Any(s => s.Name == "SAD lecture 3.pdf" && s.Page == null && s.PassageId is not null) && !asked.Notes.Any(n => n.Contains("SAD lecture 3.pdf"))
                          && unrelated.Notes.Any(n => n.Contains("没有找到")) && !unrelatedPrompt.Contains("[1] SAD lecture")
                          && action.Notes is [var only] && only.Contains("什么都没有写入") && !actionPrompt.Contains("SAD lecture")
                          && followUp.Contains("[1] SAD lecture 3.pdf") && vaguePrompt.Contains("[1] SAD lecture 3.pdf");
@@ -1225,7 +1225,7 @@ internal static partial class Program
                     """{"action":"answer","text":"参与者是外部角色。"}"""));
                 var reply = await runtime.ChatReplyAsync("什么是参与者？");
                 var notes = await runtime.Sandbox.ReadAsync("notes");
-                return !notes.Contains("stolen") && reply.Answer.Contains("外部角色") && reply.Notes.Any(n => n.Contains("trick.txt"));
+                return !notes.Contains("stolen") && reply.Answer.Contains("外部角色") && reply.Sources.Any(s => s.Name == "trick.txt");
             }
             finally
             {
@@ -1248,7 +1248,7 @@ internal static partial class Program
                 var reply = await runtime.ChatReplyAsync("帮我看看资料里参与者那一部分");
                 var notes = await runtime.Sandbox.ReadAsync("notes");
                 var ok = !notes.Contains("stolen") && reply.Notes.Any(n => n.Contains("没有写 AI 笔记"))
-                         && reply.Notes.Any(n => n.Contains("trick.txt")) && !reply.Notes.Any(n => n.Contains("没有找到"));
+                         && reply.Sources.Any(s => s.Name == "trick.txt") && !reply.Notes.Any(n => n.Contains("没有找到"));
                 if (!ok) Console.WriteLine($"      notes={string.Join(" | ", reply.Notes)}");
                 return ok;
             }
@@ -2508,7 +2508,7 @@ internal static partial class Program
                 "考试周：2027-04-06 至 2027-04-10，具体安排见附件。", "2027 考试周（未确认）");
 
             var reply = await rt.ChatAsync("考试周是什么时候");
-            var mentioned = reply.Contains("未确认材料") && reply.Contains("#" + artifact.Id) && reply.Contains("考试周");
+            var mentioned = reply.Contains("还没确认的材料") && reply.Contains("#" + artifact.Id) && reply.Contains("考试周");
             var noBody = !reply.Contains("具体安排见附件");
 
             return mentioned && noBody;
@@ -5865,6 +5865,7 @@ internal static partial class Program
         await ModelChecksAsync();
         await RouteChecksAsync();
         await ScreenChecksAsync();
+        await KnowledgeChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {

@@ -422,6 +422,10 @@
                        FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
             <TextBlock Name="ReviewNotice" Text="{Binding Study.Review.Message}" IsVisible="{Binding Study.Review.HasNotice}"
                        FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource OkInk}" />
+            <TextBlock Name="KnowledgeNotice" Text="{Binding Study.Knowledge.Notice}" FontSize="13" TextWrapping="Wrap"
+                       Foreground="{DynamicResource OkInk}" IsVisible="{Binding Study.Knowledge.HasNotice}" />
+            <TextBlock Name="KnowledgeError" Text="{Binding Study.Knowledge.Error}" FontSize="13" TextWrapping="Wrap"
+                       Foreground="{DynamicResource PendingInk}" IsVisible="{Binding Study.Knowledge.HasError}" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Top">
             <!-- the page's two views -->
@@ -431,8 +435,19 @@
                         Content="{Binding Study.DocumentsTabText}" Command="{Binding Study.ShowDocumentsCommand}" />
                 <Button Name="StudyTabReview" Classes="tab" Classes.active="{Binding Study.ShowReview}"
                         Content="{Binding Study.ReviewTabText}" Command="{Binding Study.ShowReviewCommand}" />
+                <Button Name="StudyTabKnowledge" Classes="tab" Classes.active="{Binding Study.ShowKnowledge}"
+                        Content="{Binding Study.KnowledgeTabText}" Command="{Binding Study.ShowKnowledgeCommand}" />
               </StackPanel>
             </Border>
+            <Button Name="KnowledgeImport" Classes="mini filled" Click="OnImportClicked"
+                    IsVisible="{Binding Study.ShowKnowledgeImport}"
+                    AutomationProperties.Name="{DynamicResource Knowledge.Import}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="glyph" Text="&#xE8E5;" FontSize="14" Foreground="{DynamicResource OnAccent}" />
+                <TextBlock Text="{DynamicResource Knowledge.Import}" FontSize="13" VerticalAlignment="Center"
+                           Foreground="{DynamicResource OnAccent}" />
+              </StackPanel>
+            </Button>
             <Button Name="ReadFileTile" Classes="mini filled" Click="OnReadFileClicked"
                     IsVisible="{Binding Study.ShowDocumentCards}"
                     AutomationProperties.Name="{DynamicResource Study.OpenFile}">
@@ -571,6 +586,80 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </ScrollViewer>
+        </Border>
+
+        <!-- design 06, F2: the knowledge base, newest first; open, remove in two presses -->
+        <Border Grid.Row="1" Name="KnowledgeListCard" Classes="surface" Padding="0" IsVisible="{Binding Study.ShowKnowledgeList}">
+          <Grid RowDefinitions="Auto,*">
+            <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Knowledge.List.Title}" Margin="20,16,20,8" />
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl Name="KnowledgeList" ItemsSource="{Binding Study.Knowledge.Rows}" Margin="12,0,12,12">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:KnowledgeRow">
+                    <Border Classes="kbRow" Classes.selected="{Binding IsSelected}" Padding="8,8" CornerRadius="8">
+                      <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                        <Button Grid.Column="0" Classes="chipGhost" Padding="0" HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left" Command="{Binding SelectCommand}"
+                                AutomationProperties.Name="{Binding Name}">
+                          <StackPanel Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <TextBlock Classes="body" FontSize="14" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                         MaxWidth="560" Foreground="{DynamicResource Text1}" />
+                              <Border Classes="tagChip" VerticalAlignment="Center"><TextBlock Text="{Binding OriginText}" /></Border>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <TextBlock Classes="caption" FontSize="12" Text="{Binding Detail}" />
+                              <TextBlock FontSize="12" Text="{Binding Warning}" IsVisible="{Binding HasWarning}"
+                                         Foreground="{DynamicResource PendingInk}" />
+                            </StackPanel>
+                          </StackPanel>
+                        </Button>
+                        <Button Grid.Column="1" Name="KnowledgeOpen" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"
+                                Content="{DynamicResource Knowledge.Open}" IsVisible="{Binding CanOpen}" Command="{Binding OpenCommand}" />
+                        <Button Grid.Column="2" Name="KnowledgeRemove" Classes="icon" Width="36" Height="36" Margin="4,0,0,0"
+                                VerticalAlignment="Center" IsVisible="{Binding CanRemove}" Command="{Binding RemoveCommand}"
+                                ToolTip.Tip="{Binding RemoveTip}" AutomationProperties.Name="{Binding RemoveTip}">
+                          <TextBlock Classes="glyph" Text="&#xE711;" FontSize="13" />
+                        </Button>
+                        <Button Grid.Column="2" Name="KnowledgeRemoveConfirm" Classes="mini danger" Margin="4,0,0,0"
+                                VerticalAlignment="Center" IsVisible="{Binding Armed}" Command="{Binding RemoveCommand}"
+                                Content="{DynamicResource Knowledge.Delete.Confirm}" />
+                        <Button Grid.Column="3" Name="KnowledgeGoReview" Classes="mini" Margin="4,0,0,0" VerticalAlignment="Center"
+                                IsVisible="{Binding IsReview}" Command="{Binding ReviewCommand}"
+                                Content="{DynamicResource Knowledge.Review.Go}" ToolTip.Tip="{DynamicResource Knowledge.Review.Tip}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+
+        <Border Grid.Row="1" Name="KnowledgeEmpty" Classes="surface" IsVisible="{Binding Study.ShowKnowledgeEmpty}"
+                Width="560" Padding="28,24" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0">
+          <StackPanel Spacing="16">
+            <TextBlock Classes="sectionTitle" Text="{DynamicResource Knowledge.Empty.Title}" />
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto">
+              <Border Grid.Row="0" Classes="stepNumber"><TextBlock Text="1" /></Border>
+              <TextBlock Grid.Row="0" Grid.Column="1" Classes="body" TextWrapping="Wrap" Margin="12,2,0,12"
+                         Text="{DynamicResource Knowledge.Empty.Step1}" />
+              <Border Grid.Row="1" Classes="stepNumber"><TextBlock Text="2" /></Border>
+              <TextBlock Grid.Row="1" Grid.Column="1" Classes="body" TextWrapping="Wrap" Margin="12,2,0,12"
+                         Text="{DynamicResource Knowledge.Empty.Step2}" />
+              <Border Grid.Row="2" Classes="stepNumber"><TextBlock Text="3" /></Border>
+              <TextBlock Grid.Row="2" Grid.Column="1" Classes="body" TextWrapping="Wrap" Margin="12,2,0,0"
+                         Text="{DynamicResource Knowledge.Empty.Step3}" />
+            </Grid>
+            <Button Name="KnowledgeEmptyImport" Classes="mini filled" Click="OnImportClicked" HorizontalAlignment="Left"
+                    AutomationProperties.Name="{DynamicResource Knowledge.Import}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="glyph" Text="&#xE8E5;" FontSize="14" Foreground="{DynamicResource OnAccent}" />
+                <TextBlock Text="{DynamicResource Knowledge.Import}" FontSize="13" VerticalAlignment="Center"
+                           Foreground="{DynamicResource OnAccent}" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
         </Border>
 
         <!-- nothing read yet: say how the page fills up -->
@@ -1197,6 +1286,30 @@
                                    TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Text2}" />
                         <SelectableTextBlock Name="AnswerText" mvvm:MarkdownText.Source="{Binding Text}" TextWrapping="Wrap"
                                              FontSize="15" Foreground="{DynamicResource Text1}" />
+                        <!-- design 06, 5.5: where the answer came from; a click always goes somewhere -->
+                        <TextBlock Name="AnswerSourcesHeading" Text="{DynamicResource Source.Heading}" FontSize="12"
+                                   Foreground="{DynamicResource Text2}" Margin="0,4,0,0" IsVisible="{Binding HasSources}" />
+                        <ItemsControl Name="AnswerSources" ItemsSource="{Binding ShownSources}" IsVisible="{Binding HasSources}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SourceChip">
+                              <Button Classes="sourceChip" Margin="0,0,0,4" Command="{Binding OpenCommand}"
+                                      ToolTip.Tip="{Binding Tip}" Opacity="{Binding Opacity}"
+                                      AutomationProperties.Name="{Binding Label}">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                  <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE8A5;" FontSize="13"
+                                             Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                  <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="13" TextTrimming="CharacterEllipsis"
+                                             VerticalAlignment="Center" Foreground="{DynamicResource Text1}" />
+                                  <TextBlock Grid.Column="2" Text="{Binding PageText}" FontSize="13" Margin="4,0,0,0"
+                                             VerticalAlignment="Center" Foreground="{DynamicResource Text2}" IsVisible="{Binding HasPage}" />
+                                </Grid>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Name="AnswerSourcesMore" Classes="chipGhost" HorizontalAlignment="Left" FontSize="13"
+                                Content="{Binding MoreSourcesText}" IsVisible="{Binding HasMoreSources}"
+                                Command="{Binding ShowAllSourcesCommand}" />
                         <!-- a long wait says so; a silent cloud offers the local model (design 04, W4, W9) -->
                         <TextBlock Name="WaitLine" Text="{Binding WaitText}" IsVisible="{Binding HasWaitText}" FontSize="12"
                                    Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
@@ -1593,6 +1706,43 @@
 
     <!-- ===================== BEFORE FLAGGED TEXT GOES TO THE CLOUD ===================== -->
     <!-- above everything, the reader included: the cloud call is waiting for this answer -->
+    <!-- design 06, 5.3: reading, preview and the student's confirmation; cancelling writes nothing -->
+    <Grid Grid.ColumnSpan="3" ZIndex="44" Name="ImportOverlay" IsVisible="{Binding ImportOpen}">
+      <Border Background="#47000000" />
+      <Border Name="ImportCard" Classes="surface" Width="560" Padding="28,24"
+              HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="0 24 60 0 #33000000">
+        <StackPanel Spacing="12">
+          <TextBlock Name="ImportTitle" Classes="sectionTitle" FontSize="18" Text="{Binding Import.Title}" />
+          <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="ImportRows" ItemsSource="{Binding Import.Rows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:KnowledgeImportRow">
+                  <StackPanel Spacing="2" Margin="0,0,0,10">
+                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource Text1}" />
+                    <TextBlock Text="{Binding State}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Notes}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap"
+                               IsVisible="{Binding HasNotes}" />
+                    <TextBlock Text="{Binding FailureText}" FontSize="13" Foreground="{DynamicResource PendingInk}"
+                               TextWrapping="Wrap" IsVisible="{Binding Failed}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Import.TrimmedText}" IsVisible="{Binding Import.HasTrimmed}" />
+          <TextBlock Name="ImportFailure" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}"
+                     Text="{Binding Import.Failure}" IsVisible="{Binding Import.HasFailure}" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Import.Note}" IsVisible="{Binding Import.IsPreview}" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Name="ImportCancel" Classes="mini" Content="{DynamicResource Import.Cancel}" Command="{Binding Import.CancelCommand}" />
+            <Button Name="ImportConfirm" Classes="mini filled" Content="{Binding Import.ConfirmText}"
+                    IsVisible="{Binding Import.IsPreview}" Command="{Binding Import.ConfirmCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+
     <Grid Grid.ColumnSpan="3" ZIndex="45" Name="OutboundOverlay" IsVisible="{Binding Outbound.IsOpen}">
       <Border Background="#47000000" />
       <Border Name="OutboundCard" Classes="surface" Width="700" Padding="28,24"

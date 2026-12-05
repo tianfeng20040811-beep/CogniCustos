@@ -67,8 +67,12 @@ public sealed class SqliteStudyLog
 
     private readonly string _connectionString;
 
-    public SqliteStudyLog(string dbPath)
+    private readonly SqliteKnowledgeBase? _knowledge;
+
+    /// <param name="knowledge">When given, each review point is mirrored into the knowledge base in the same transaction (design 06, R10).</param>
+    public SqliteStudyLog(string dbPath, SqliteKnowledgeBase? knowledge = null)
     {
+        _knowledge = knowledge;
         var path = System.IO.Path.GetFullPath(dbPath);
         var dir = System.IO.Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -257,20 +261,29 @@ public sealed class SqliteStudyLog
         var cleanAnswer = Clip(answer ?? string.Empty, MaxAnswerChars);
 
         using var conn = Open();
+        using var tx = conn.BeginTransaction();
 
         using (var find = conn.CreateCommand())
         {
+            find.Transaction = tx;
             find.CommandText = $"{SelectReview} WHERE path = $path AND page = $page AND question = $q AND answer = $a LIMIT 1;";
             find.Parameters.AddWithValue("$path", path);
             find.Parameters.AddWithValue("$page", page);
             find.Parameters.AddWithValue("$q", cleanQuestion);
             find.Parameters.AddWithValue("$a", cleanAnswer);
-            if (ReadReview(find).FirstOrDefault() is { } existing) return existing;
+            if (ReadReview(find).FirstOrDefault() is { } existing)
+            {
+                // the same explanation again: nothing new, but a point missing from the knowledge base is filled in
+                _knowledge?.MirrorReviewItem(conn, tx, existing);
+                tx.Commit();
+                return existing;
+            }
         }
 
         long id;
         using (var insert = conn.CreateCommand())
         {
+            insert.Transaction = tx;
             insert.CommandText = """
                 INSERT INTO review_items(path, doc_title, page, question, key_point, key_point_kind,
                                          excerpt, answer, created_at, source_ref)
@@ -290,7 +303,19 @@ public sealed class SqliteStudyLog
             id = Convert.ToInt64(insert.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
 
-        return ReviewItem(id)!;
+        // the sheet and the knowledge base change together or not at all (R10)
+        ReviewItemRecord added;
+        using (var read = conn.CreateCommand())
+        {
+            read.Transaction = tx;
+            read.CommandText = $"{SelectReview} WHERE id = $id;";
+            read.Parameters.AddWithValue("$id", id);
+            added = ReadReview(read).First();
+        }
+
+        _knowledge?.MirrorReviewItem(conn, tx, added);
+        tx.Commit();
+        return added;
     }
 
     /// <summary>The user rewrote the key point: it is theirs from now on.</summary>
@@ -299,21 +324,39 @@ public sealed class SqliteStudyLog
         if (string.IsNullOrWhiteSpace(keyPoint)) throw new ArgumentException("a review item needs a key point", nameof(keyPoint));
 
         using var conn = Open();
+        using var tx = conn.BeginTransaction();
         using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "UPDATE review_items SET key_point = $kp, key_point_kind = $kind WHERE id = $id;";
         cmd.Parameters.AddWithValue("$kp", Clip(keyPoint.Trim(), MaxKeyPointChars));
         cmd.Parameters.AddWithValue("$kind", KeyPointKinds.User);
         cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteNonQuery() > 0;
+        if (cmd.ExecuteNonQuery() == 0) return false;
+        if (_knowledge is not null)
+        {
+            using var read = conn.CreateCommand();
+            read.Transaction = tx;
+            read.CommandText = $"{SelectReview} WHERE id = $id;";
+            read.Parameters.AddWithValue("$id", id);
+            _knowledge.MirrorReviewItem(conn, tx, ReadReview(read).First());
+        }
+
+        tx.Commit();
+        return true;
     }
 
     public bool ReviewRemove(long id)
     {
         using var conn = Open();
+        using var tx = conn.BeginTransaction();
         using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "DELETE FROM review_items WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteNonQuery() > 0;
+        var removed = cmd.ExecuteNonQuery() > 0;
+        _knowledge?.RemoveReviewItem(conn, tx, id);
+        tx.Commit();
+        return removed;
     }
 
     // ---------- helpers ----------

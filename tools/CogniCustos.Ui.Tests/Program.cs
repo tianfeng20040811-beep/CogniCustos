@@ -5043,6 +5043,8 @@ internal static partial class Program
         ModelTests();
         // ---- request routes, the guide, the AI notes' records (design 05): Program.Routes.cs ----
         RouteTests();
+        // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
+        KnowledgeTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
