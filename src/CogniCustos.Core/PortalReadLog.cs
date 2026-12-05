@@ -13,7 +13,7 @@ namespace CogniCustos.Core;
 ///   or matching rule changes.
 /// Request and read rows are kept for <see cref="KeepDays"/> days (decided 11-30); the student can clear the requests at any time.
 /// </summary>
-public sealed class PortalReadLog
+public sealed partial class PortalReadLog
 {
     /// <summary>How long request and read rows are kept; older ones are deleted at start-up, without asking.</summary>
     public const int KeepDays = 90;
@@ -36,20 +36,22 @@ public sealed class PortalReadLog
     // ---------- reads ----------
 
     /// <summary>Opens a read row and returns its id. <paramref name="seedUrl"/> goes to source_ref.</summary>
-    public long BeginRead(string seedHost, DateTimeOffset at, string? seedUrl = null)
+    /// <param name="trigger">"manual" or "auto" (design 03, DR-8): the record marks a daily read.</param>
+    public long BeginRead(string seedHost, DateTimeOffset at, string? seedUrl = null, string trigger = "manual")
     {
         lock (_sync)
         {
             using var conn = Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO portal_reads(site_id, seed_host, started_at, source_ref)
-                VALUES ((SELECT id FROM portal_sites WHERE seed_url = $u LIMIT 1), $h, $at, $u);
+                INSERT INTO portal_reads(site_id, seed_host, started_at, source_ref, trigger)
+                VALUES ((SELECT id FROM portal_sites WHERE seed_url = $u LIMIT 1), $h, $at, $u, $trigger);
                 SELECT last_insert_rowid();
                 """;
             cmd.Parameters.AddWithValue("$h", seedHost ?? string.Empty);
             cmd.Parameters.AddWithValue("$at", at.ToString("O", CultureInfo.InvariantCulture));
             cmd.Parameters.AddWithValue("$u", (object?)seedUrl ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$trigger", trigger == "auto" ? "auto" : "manual");
             return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
     }

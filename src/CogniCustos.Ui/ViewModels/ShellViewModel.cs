@@ -374,6 +374,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         {
             if (e.PropertyName is nameof(HasToast) or nameof(SettingsOpen) or nameof(AssistantOpen) or nameof(IsInboxPage))
                 OnPropertyChanged(nameof(ShowNoticeBar));
+            // design 03, PC-4: walking to To confirm closes the prompt card
+            if (e.PropertyName == nameof(IsInboxPage) && IsInboxPage && HasPortalPrompt) ClosePortalPrompt();
         };
         Reader.PropertyChanged += (_, e) =>
         {
@@ -1557,6 +1559,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         foreach (var card in Cards) card.Refresh();
         RefreshPortalBin();
+        RefreshPortalDaily();
 
         // the calendar, the strip, the Today list and the cards read the data again (design 12, R7, F9)
         RefreshTimeViews();

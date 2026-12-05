@@ -5872,6 +5872,7 @@ internal static partial class Program
         await ImageChecksAsync();
         await MeasureChecksAsync();
         await PortalBinChecksAsync();
+        await PortalDailyChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {

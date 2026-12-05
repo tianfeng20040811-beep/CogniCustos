@@ -24,6 +24,9 @@ public sealed record AppSettings
     /// <summary>The interface language last chosen ("zh" / "en"); null means "use the default".</summary>
     public string? UiLanguage { get; init; }
 
+    /// <summary>Design 03, F15: read the portal once a day while the app is open. Off by default; only the student turns it on.</summary>
+    public bool PortalDailyRead { get; init; }
+
     /// <summary>
     /// Folder for the big things (database, knowledge base, models, downloaded material). Null
     /// means "inside the per-user folder"; the settings themselves never follow this.

@@ -928,6 +928,17 @@
                 </Grid>
               </Grid>
 
+              <!-- design 03, 5.3: the daily read; ticking needs a session, unticking is always possible -->
+              <StackPanel Name="PortalDailyBlock" Spacing="4" Margin="0,4,0,0">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                  <CheckBox Grid.Column="0" Name="PortalDaily" IsChecked="{Binding PortalDailyOn, Mode=TwoWay}" IsEnabled="{Binding PortalDailyEnabled}"
+                            Content="{DynamicResource Portal.Daily.Check}" FontSize="13.5" />
+                  <TextBlock Grid.Column="1" Name="PortalDailyState" Text="{Binding PortalDailyStateText}" FontSize="12.5" VerticalAlignment="Center"
+                             TextWrapping="Wrap" Classes="mailStatus" Classes.warn="{Binding PortalDailyStateIsWarn}" />
+                </Grid>
+                <TextBlock Name="PortalDailyNote" Text="{DynamicResource Portal.Daily.Note}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              </StackPanel>
+
               <!-- design 03, 5.4: what is kept on this computer, the recycle bin, and clearing everything read from the portal -->
               <StackPanel Name="PortalStored" Spacing="6" Margin="0,8,0,0">
                 <TextBlock Text="{DynamicResource Portal.Stored.Title}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />

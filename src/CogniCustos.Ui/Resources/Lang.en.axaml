@@ -1530,4 +1530,26 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Portal.Clear.Yes">Delete for good</x:String>
   <x:String x:Key="Portal.Clear.Done">Cleared.</x:String>
   <x:String x:Key="Privacy.Portal.Action.clear">Cleared what was read from the portal: {0} item(s) (you asked)</x:String>
+  <x:String x:Key="Portal.Daily.Check">Read once a day automatically</x:String>
+  <x:String x:Key="Portal.Daily.Note">When ticked, the app reads once a day after 8:00 while it is open, by the same rules as "Read once"; if you already read that day, it does not read again. The portal's sign-in ends after a while. The app never signs in for you; it reminds you once that day (three times at most).</x:String>
+  <x:String x:Key="Portal.Daily.NeedSignIn">Sign in to the portal first to turn this on.</x:String>
+  <x:String x:Key="Portal.Daily.State.WaitingTime">Reads today after 8:00</x:String>
+  <x:String x:Key="Portal.Daily.State.Done">Read today · {0}</x:String>
+  <x:String x:Key="Portal.Daily.State.WaitingSignIn">Waiting for you to sign in again</x:String>
+  <x:String x:Key="Portal.Daily.State.Retrying">Not read yet today; it will try again later ({0} attempt(s) so far)</x:String>
+  <x:String x:Key="Portal.Daily.State.GaveUp">Could not read today (3 attempts). You can click "Read once".</x:String>
+  <x:String x:Key="Portal.Daily.State.Cancelled">Today's automatic read was cancelled. You can click "Read once".</x:String>
+  <x:String x:Key="Portal.Prompt.Heading">School portal</x:String>
+  <x:String x:Key="Portal.Prompt.Title">{0} item(s) need your decision</x:String>
+  <x:String x:Key="Portal.Prompt.Part.New">{0} new deadline(s)</x:String>
+  <x:String x:Key="Portal.Prompt.Part.Changed">{0} time change(s)</x:String>
+  <x:String x:Key="Portal.Prompt.Part.Files">{0} course file(s)</x:String>
+  <x:String x:Key="Portal.Prompt.Part.Gone">{0} gone</x:String>
+  <x:String x:Key="Portal.Prompt.Line">Nothing changes in your tasks, calendar or knowledge base until you confirm.</x:String>
+  <x:String x:Key="Portal.Prompt.Open">Decide one by one</x:String>
+  <x:String x:Key="Portal.Prompt.Later">Not now</x:String>
+  <x:String x:Key="Portal.Prompt.SignIn.Title">Sign-in needed</x:String>
+  <x:String x:Key="Portal.Prompt.SignIn.Line">Today's automatic read has not run. The app never signs in for you.</x:String>
+  <x:String x:Key="Portal.Prompt.SignIn.Open">Sign in again</x:String>
+  <x:String x:Key="Privacy.Portal.Auto">Automatic</x:String>
 </ResourceDictionary>

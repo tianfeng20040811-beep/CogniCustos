@@ -1529,4 +1529,26 @@
   <x:String x:Key="Portal.Clear.Yes">永久删除</x:String>
   <x:String x:Key="Portal.Clear.Done">已清除。</x:String>
   <x:String x:Key="Privacy.Portal.Action.clear">清除读到的门户内容：{0} 项（你点的）</x:String>
+  <x:String x:Key="Portal.Daily.Check">每天自动读取一次</x:String>
+  <x:String x:Key="Portal.Daily.Note">勾选后，程序开着时每天 8:00 以后读一次，规则和「读取一次」一样；当天你自己读过就不再读。门户的登录过一段时间会失效，失效后程序不会替你登录，只在当天提醒你一次（最多连提 3 次）。</x:String>
+  <x:String x:Key="Portal.Daily.NeedSignIn">先登录门户，才能打开每天自动读取。</x:String>
+  <x:String x:Key="Portal.Daily.State.WaitingTime">今天 8:00 以后读</x:String>
+  <x:String x:Key="Portal.Daily.State.Done">今天已经读过 · {0}</x:String>
+  <x:String x:Key="Portal.Daily.State.WaitingSignIn">等你重新登录</x:String>
+  <x:String x:Key="Portal.Daily.State.Retrying">今天还没读成，过一会儿再试（已试 {0} 次）</x:String>
+  <x:String x:Key="Portal.Daily.State.GaveUp">今天没读成（试了 3 次）。可以点「读取一次」。</x:String>
+  <x:String x:Key="Portal.Daily.State.Cancelled">今天的自动读取已取消。可以点「读取一次」。</x:String>
+  <x:String x:Key="Portal.Prompt.Heading">学校门户</x:String>
+  <x:String x:Key="Portal.Prompt.Title">有 {0} 项要你决定</x:String>
+  <x:String x:Key="Portal.Prompt.Part.New">{0} 个新的截止</x:String>
+  <x:String x:Key="Portal.Prompt.Part.Changed">{0} 个时间变了</x:String>
+  <x:String x:Key="Portal.Prompt.Part.Files">{0} 个课件</x:String>
+  <x:String x:Key="Portal.Prompt.Part.Gone">{0} 个不见了</x:String>
+  <x:String x:Key="Portal.Prompt.Line">你确认之后才会改动任务、日历和知识库。</x:String>
+  <x:String x:Key="Portal.Prompt.Open">逐条决定</x:String>
+  <x:String x:Key="Portal.Prompt.Later">先不看</x:String>
+  <x:String x:Key="Portal.Prompt.SignIn.Title">需要重新登录</x:String>
+  <x:String x:Key="Portal.Prompt.SignIn.Line">今天还没有自动读取。程序不会替你登录。</x:String>
+  <x:String x:Key="Portal.Prompt.SignIn.Open">重新登录</x:String>
+  <x:String x:Key="Privacy.Portal.Auto">自动</x:String>
 </ResourceDictionary>

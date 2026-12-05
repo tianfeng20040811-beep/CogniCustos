@@ -109,7 +109,8 @@ public sealed partial class ShellViewModel
     }
 
     /// <param name="toast">Started from the Inbox: the status line there says how far it got and how it ended.</param>
-    private async Task<PortalReadResult> ReadPortalCoreAsync(bool toast)
+    /// <param name="auto">The daily read (design 03, F15): marked automatic; its result may raise the prompt card (F12).</param>
+    private async Task<PortalReadResult> ReadPortalCoreAsync(bool toast, bool auto = false)
     {
         if (_portalReadCts is not null)
         {
@@ -135,7 +136,9 @@ public sealed partial class ShellViewModel
         PortalReadResult result;
         try
         {
-            result = await _source.PortalReadAsync(progress, cts.Token).ConfigureAwait(true);
+            result = auto
+                ? await _source.PortalAutoReadAsync(progress, cts.Token).ConfigureAwait(true)
+                : await _source.PortalReadAsync(progress, cts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -165,6 +168,8 @@ public sealed partial class ShellViewModel
             SetToast(PortalText.ReadDone(result));
         }
 
+        PromptAfterRead(result, auto);
+        RefreshPortalDaily();
         return result;
     }
 
@@ -221,6 +226,8 @@ public sealed partial class ShellViewModel
         }
 
         Settings.Portal.EndSignIn(result, ReadPortalStatus());
+        if (result.Outcome == PortalSignInOutcome.SignedIn) SetSignInCard(false);   // DR-6: a sign-in that worked closes the card
+        RefreshPortalDaily();
     }
 
     /// <summary>清空记录 asks once more: the request rows cannot be brought back.</summary>

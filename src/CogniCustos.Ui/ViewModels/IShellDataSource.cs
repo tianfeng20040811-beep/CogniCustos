@@ -605,6 +605,21 @@ public interface IShellDataSource
     /// <summary>The 30-day question was answered (any answer); it is asked again 30 days later.</summary>
     void PortalBinAnswered(DateTime now) { }
 
+    // ---------- design 03, F15: the daily read ----------
+
+    /// <summary>Turns the daily read on or off. Null on success, else why not.</summary>
+    string? SetPortalDailyRead(bool on) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Error.NotAvailable");
+
+    /// <summary>Whether the daily read is on, whether it can be turned on, and what it is doing today.</summary>
+    PortalDailyInfo PortalDaily() => PortalDailyInfo.NotAvailable;
+
+    /// <summary>The sign-in card was shown (once a day, three times at most until a sign-in works).</summary>
+    void PortalSignInReminded(DateTime now) { }
+
+    /// <summary>The daily read: the same read as 读取一次, marked automatic in the record.</summary>
+    Task<PortalReadResult> PortalAutoReadAsync(IProgress<PortalReadProgress>? progress = null, CancellationToken ct = default)
+        => PortalReadAsync(progress, ct);
+
     /// <summary>Which speech recogniser the microphone button would use, and why not when not.</summary>
     VoiceInfo SpeechStatus();
 

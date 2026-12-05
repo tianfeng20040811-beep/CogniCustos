@@ -240,6 +240,9 @@ public sealed partial class RuntimeShellDataSource
             _rt.WebSources.Allow(seed.Host);
 
             var at = _rt.Portal.LoginStatus(seed.Host).SignedInAt?.LocalDateTime ?? DateTime.Now;
+            // design 03, DR-4 and DR-6: a sign-in that worked starts the reminders over and lets today's daily read run now
+            _portalJustSignedIn = true;
+            _rt.Portal.DailySignedIn(DateTimeOffset.Now);
             return new PortalSignInResult(PortalSignInOutcome.SignedIn, at);
         }
         finally
@@ -272,7 +275,9 @@ public sealed partial class RuntimeShellDataSource
             // the kept sign-in goes too, at once: it is a plain file, never held by the browser
             ForgetKeptSignIn();
 
-            var settings = SettingsStore.Load(_rt.SettingsPath);
+            // DR-2: signing out and clearing turns the daily read off too
+            var settings = SettingsStore.Load(_rt.SettingsPath) with { PortalDailyRead = false };
+            SettingsStore.Save(_rt.SettingsPath, settings);
             if (clear == PortalProfileClear.InUse)
             {
                 SettingsStore.Save(_rt.SettingsPath, settings with { PortalProfilePendingDelete = true });
@@ -318,8 +323,14 @@ public sealed partial class RuntimeShellDataSource
     /// requests, 300-500 ms between requests. Pages read are reported as they come. Every problem comes back
     /// in the result; a cancelled read stages nothing.
     /// </summary>
-    public async Task<PortalReadResult> PortalReadAsync(IProgress<PortalReadProgress>? progress = null,
-        CancellationToken ct = default)
+    public Task<PortalReadResult> PortalReadAsync(IProgress<PortalReadProgress>? progress = null,
+        CancellationToken ct = default) => ReadPortalAsync(progress, ct, auto: false);
+
+    /// <summary>The daily read (design 03, F15): the same read, marked automatic in the record (DR-8).</summary>
+    public Task<PortalReadResult> PortalAutoReadAsync(IProgress<PortalReadProgress>? progress = null,
+        CancellationToken ct = default) => ReadPortalAsync(progress, ct, auto: true);
+
+    private async Task<PortalReadResult> ReadPortalAsync(IProgress<PortalReadProgress>? progress, CancellationToken ct, bool auto)
     {
         var started = DateTime.Now;
         var seed = SavedPortalSeed();
@@ -336,7 +347,7 @@ public sealed partial class RuntimeShellDataSource
         PortalScanOutcome outcome;
         try
         {
-            outcome = await Task.Run(() => _rt.Portal.ScanAsync(seed, new PortalScanOptions(pages), ct), CancellationToken.None);
+            outcome = await Task.Run(() => _rt.Portal.ScanAsync(seed, new PortalScanOptions(pages, Auto: auto), ct), CancellationToken.None);
         }
         catch (OperationCanceledException)
         {

@@ -53,7 +53,8 @@ public enum PortalFileProblem
 /// <summary>How one read runs. Whatever is asked, a read stays on the seed's site and stops at 24 pages and 60 requests.</summary>
 public sealed record PortalScanOptions(
     IProgress<PortalCrawlProgress>? Progress = null,
-    int MaxPages = PortalCrawler.DefaultMaxPages);
+    int MaxPages = PortalCrawler.DefaultMaxPages,
+    bool Auto = false);
 
 /// <summary>Pages read and requests sent so far in one read.</summary>
 public sealed record PortalCrawlProgress(int PagesRead, int Requests, int MaxPages);

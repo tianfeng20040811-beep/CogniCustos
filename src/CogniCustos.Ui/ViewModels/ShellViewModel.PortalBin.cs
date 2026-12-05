@@ -191,6 +191,7 @@ public sealed partial class ShellViewModel
         }
 
         if (info.Changed) ReloadBoards();
+        ActOnPortalTick(info, now);
         if (info.BinAsk is { } ask && !Dialog.IsOpen && !Reader.IsOpen && ask.Ids.Count > 0)
             AskBinPurge(ask.Ids, withLook: true, ask.Oldest);
     }

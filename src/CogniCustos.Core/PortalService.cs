@@ -493,7 +493,7 @@ public sealed partial class PortalService
         PortalReader? reader = null;
         try
         {
-            readId = Log?.BeginRead(seed.Host, at, seed.ToString()) ?? 0;
+            readId = Log?.BeginRead(seed.Host, at, seed.ToString(), options.Auto ? "auto" : "manual") ?? 0;
             reader = ScanReader(seed.Host, readId);
             var maxPages = Math.Clamp(options.MaxPages, 1, PortalCrawler.DefaultMaxPages);
 

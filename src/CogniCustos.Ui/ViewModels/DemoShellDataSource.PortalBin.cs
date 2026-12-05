@@ -63,8 +63,31 @@ public sealed partial class DemoShellDataSource
     {
         var ask = DemoBinAsk;
         DemoBinAsk = null;
-        return ask is null ? PortalTickInfo.Nothing : new PortalTickInfo(false, false, ask, false);
+        var info = new PortalTickInfo(DemoAutoReadDue, DemoSignInDue, ask, false);
+        DemoAutoReadDue = DemoSignInDue = false;
+        return info;
     }
 
     public void PortalBinAnswered(DateTime now) => DemoBinAnswers++;
+
+    // ---------- design 03, F15 in the sandbox ----------
+
+    private bool _demoDaily;
+
+    /// <summary>Tests set these to make the next check ask for a daily read or the sign-in card.</summary>
+    public bool DemoAutoReadDue { get; set; }
+
+    public bool DemoSignInDue { get; set; }
+
+    public int DemoReminded { get; private set; }
+
+    public string? SetPortalDailyRead(bool on)
+    {
+        _demoDaily = on;
+        return null;
+    }
+
+    public PortalDailyInfo PortalDaily() => new(_demoDaily, true, _demoDaily ? PortalDailyState.WaitingTime : PortalDailyState.Off, null, 0);
+
+    public void PortalSignInReminded(DateTime now) => DemoReminded++;
 }
