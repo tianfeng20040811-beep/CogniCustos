@@ -1,0 +1,15 @@
+CogniCustos release check
+version: 1.0.14 (ver1.0.14_261201)
+commit: 656bdf5
+checked: 2026-12-06 06:04 +08:00
+zip: CogniCustos-ver1.0.14_261201-dev-656bdf5-win-x64.zip
+zip bytes: 196282881
+zip sha256: 0b3f579806b30294a656dd25e95f4248883b0d1f172a1a13852d09706d459aef
+files: 834
+runtime: included (DOTNET_ROLL_FORWARD cleared)
+guide: present
+check: PASS (exit 0: OK: confirm wrote through the approval gate)
+model-status: PASS (exit 0)
+measure-machine: PASS (exit 0, machine.csv written)
+user-folder-untouched: COGNICUSTOS_HOME pointed at a new empty folder
+command: scripts\publish-release.ps1 -ExtraSource <local feed>

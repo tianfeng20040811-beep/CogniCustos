@@ -1,0 +1,13 @@
+﻿model_id,backend,state,sentence,samples_ok,samples_failed,ttft_median_ms,ttft_p90_ms,ttft_min_ms,ttft_max_ms,total_median_ms,total_p90_ms,note
+ollama:qwen2.5:3b,ollama,cold,S1,10,0,1968,1998,1935,2008,,,
+ollama:qwen2.5:3b,ollama,cold,S2,10,0,2109,2588,1933,2876,,,
+ollama:qwen2.5:3b,ollama,cold,S3,10,0,1977,1989,1944,2033,,,
+ollama:qwen2.5:3b,ollama,cold,S4,10,0,1950,1968,1939,2192,,,
+ollama:qwen2.5:3b,ollama,cold,S5,10,0,1955,1961,1935,1979,,,
+ollama:qwen2.5:3b,ollama,cold,ALL,50,0,1961,2192,1933,2876,,,
+ollama:qwen2.5:3b,ollama,warm,S1,10,0,26,32,24,34,271,282,
+ollama:qwen2.5:3b,ollama,warm,S2,10,0,27,28,24,40,533,569,
+ollama:qwen2.5:3b,ollama,warm,S3,10,0,27,39,24,39,420,442,
+ollama:qwen2.5:3b,ollama,warm,S4,10,0,26,27,24,45,3093,4175,
+ollama:qwen2.5:3b,ollama,warm,S5,10,0,25,33,24,34,330,434,
+ollama:qwen2.5:3b,ollama,warm,ALL,50,0,27,34,24,45,422,2951,

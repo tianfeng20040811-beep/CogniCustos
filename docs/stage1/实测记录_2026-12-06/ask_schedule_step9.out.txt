@@ -1,0 +1,9 @@
+model    : Ollama · qwen2.5:3b
+asked    : 帮我把周五下午三点到四点的小组讨论加进日程
+time     : 4.2s
+answer   : I made 1 proposals; they are waiting for you in To confirm.
+stamp    : Ollama · qwen2.5:3b
+route    : planner · proposals 1
+sorted   : change-request
+waiting  : 小组讨论 12/11 15:00–16:00
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/12 15:00–17:00
