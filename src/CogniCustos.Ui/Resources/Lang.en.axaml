@@ -17,6 +17,8 @@
   <x:String x:Key="Settings.Storage.CheckUpdate">Check for updates</x:String>
   <x:String x:Key="Settings.Storage.Checking">Checking…</x:String>
   <x:String x:Key="Settings.Storage.Version">Version: {0}</x:String>
+  <x:String x:Key="Settings.Storage.Available">Available: {0}</x:String>
+  <x:String x:Key="Settings.Storage.OpenUpdates">Open updates folder</x:String>
   <x:String x:Key="Appearance.Hint">A developer preview: each button opens one interface state, for checking the layout. Shown only with the demo data.</x:String>
   <x:String x:Key="Appearance.Home">Home</x:String>
   <x:String x:Key="Appearance.Reminder">Reminder drawer</x:String>
