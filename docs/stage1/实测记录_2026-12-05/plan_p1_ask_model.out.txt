@@ -1,0 +1,7 @@
+model    : Ollama · qwen2.5:3b
+asked    : 明天下午三点到五点安排复习
+time     : 8.7s
+answer   : 我生成了 1 条提议，正在“待确认”里等你确认。
+waiting  : !Plan.Inbox.Title!
+waiting  : 复习 12/06 15:00–17:00
+waiting  : 示例：AKP202w Organizational Behavior Test 1 12/11 15:00–17:00

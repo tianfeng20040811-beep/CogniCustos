@@ -1,0 +1,10 @@
+model    : Ollama · qwen2.5:3b
+asked    : 帮我安排下周的复习，周末不要排
+time     : 0.1s
+answer   : 排了 12/5–12/11，1 项任务：示例：写小组项目大纲；2 个时间段，共 3 小时。有 1 项排不下，计划页上写着还差多少。学习计划从今天排 7 天，没有单独按“下周”排。“周末不要排”这次没有照做：排时间只按 AI 笔记里的指导。每周都这样就写进指导；只是这一次，就在计划页把那几段点掉。
+note     : 还没有写入：这份计划在“待确认”里，确认后才生效。
+plan     : 2 block(s), staged True, not fitted 1, guidance 0
+  12-06 09:00-10:30 示例：写小组项目大纲
+  12-07 09:00-10:30 示例：写小组项目大纲
+waiting  : !Plan.Inbox.Title!
+waiting  : 示例：AKP202w Organizational Behavior Test 1 12/11 15:00–17:00
