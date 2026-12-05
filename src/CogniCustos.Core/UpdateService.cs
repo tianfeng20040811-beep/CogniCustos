@@ -18,8 +18,10 @@ public sealed record UpdateCheckResult(
 /// </summary>
 public static class UpdateService
 {
-    public const string Owner = "wth373737";
-    public const string Repo = "CogniCustos";
+    /// <summary>The repository the update check reads; an environment variable lets a fork point it elsewhere.</summary>
+    public static string Owner => Environment.GetEnvironmentVariable("COGNICUSTOS_UPDATE_OWNER") ?? "wth373737";
+
+    public static string Repo => Environment.GetEnvironmentVariable("COGNICUSTOS_UPDATE_REPO") ?? "CogniCustos";
 
     /// <summary>The running build's version, as "major.minor.build".</summary>
     public static string CurrentVersion()

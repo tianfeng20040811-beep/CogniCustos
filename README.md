@@ -1,5 +1,5 @@
 > 开发、构建、自检与打包说明见 **[docs/README-CORE.md](docs/README-CORE.md)**（可运行骨架 + UI 沙箱 + 小样）。
-> 最新可运行版本：**[ver1.0.11_261201](../../releases/tag/ver1.0.11_261201)** — Windows x64，免安装，解压即可运行。
+> 最新可运行版本：**[ver1.0.12_261201](../../releases/tag/ver1.0.12_261201)** — Windows x64，免安装，解压即可运行。
 
 <div align="center">
 
@@ -183,7 +183,7 @@ flowchart TB
 
 ### 下载运行（推荐）
 
-1. 到 [Releases](../../releases/tag/ver1.0.11_261201) 下载 **CogniCustos-ver1.0.11_261201-win-x64.zip**；
+1. 到 [Releases](../../releases/tag/ver1.0.12_261201) 下载 **CogniCustos-ver1.0.12_261201-win-x64.zip**；
 2. 解压到任意目录（免安装，不需要另外装 .NET 运行时）；
 3. 双击 `CogniCustos.Sample.exe`。
 
@@ -206,9 +206,9 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 自包含发布、单文件、体积开销等细节见 [docs/README-CORE.md](docs/README-CORE.md)。
 
-### 这个版本里有什么（ver1.0.11_261201）
+### 这个版本里有什么（ver1.0.12_261201）
 
-> 相对 ver1.0.10：确认一张门户卡会同时写入任务与日历（无时间显示为全天）；邮件卡片带发件人、时间和完整正文；时间解析支持 AM/PM 与「点 半」。
+> 相对 ver1.0.11：可移植性修复——Ollama 地址跟随设置、窗口在小屏/缩放下自动收进屏幕、更新检查的仓库可用环境变量覆盖；新增 docs/PORTABILITY-AUDIT.md（含换电脑测试清单）。
 
 - 后端自检 **242 条**、界面测试 **202 条**全过；`Sample --check`（确认 → 落库全链路）通过
 - 任务 / 日历 / 待确认（可校对再确认）/ 知识库（按页导入、回答带来源）/ 点读（PDF 框选提问）
@@ -245,6 +245,6 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 <sub><b>CogniCustos</b> · Cognition × Custos · 认知的守护者</sub><br/>
 <sub>对齐 <b>SDG 4 优质教育</b> · MySTIE（AI · 数字技术 · 教育）· Madani（创新 · 可持续 · 信任 · 关怀）</sub><br/>
-<sub>项目处于早期阶段 · <b>ver1.0.11_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
+<sub>项目处于早期阶段 · <b>ver1.0.12_261201</b> 可运行版本已发布 · 欢迎 Issue / Discussion / PR · License 待定</sub>
 
 </div>

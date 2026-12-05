@@ -3693,6 +3693,23 @@ internal static class Program
             return ok;
         });
 
+        await Check("settings: a custom Ollama address is used, the local default otherwise", () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "ollama-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(Path.Combine(root, "state"));
+            var settingsPath = Path.Combine(root, "state", "settings.json");
+            var models = new ModelRouter();
+
+            var byDefault = new LocalModelService(models, settingsPath, Path.Combine(root, "models")).OllamaBaseUrl;
+            SettingsStore.Save(settingsPath, new AppSettings { OllamaBaseUrl = "http://192.168.1.9:11434" });
+            var custom = new LocalModelService(models, settingsPath, Path.Combine(root, "models")).OllamaBaseUrl;
+
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      default={byDefault} custom={custom}");
+            return Task.FromResult(byDefault == "http://127.0.0.1:11434" && custom == "http://192.168.1.9:11434");
+        });
+
         await Check("local models: the recommendation follows the machine's memory", () =>
         {
             var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);

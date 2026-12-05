@@ -28,6 +28,9 @@ public sealed partial class SampleWindow : Window
         // what it proposed shows on To confirm when it ends
         if (runtime.Poller.IsDue(DateTime.Today))
             Opened += async (_, _) => await FetchTodayAsync(runtime, shell);
+
+        // a fixed 1280x720 window does not fit a small laptop screen; clamp it to the working area
+        CogniCustos.Ui.WindowSizing.FitToScreen(this);
     }
 
     private static async Task FetchTodayAsync(CogniCustosRuntime runtime, ShellViewModel shell)

@@ -136,8 +136,10 @@ public sealed class LocalModelService
 
     public LocalModelSource Source { get; private set; }
 
-    /// <summary>Fixed by design; shown read-only in the configuration window.</summary>
-    public string OllamaBaseUrl => "http://127.0.0.1:11434";
+    /// <summary>The address the settings name; the local default when they are empty.</summary>
+    public string OllamaBaseUrl => string.IsNullOrWhiteSpace(Settings.OllamaBaseUrl)
+        ? "http://127.0.0.1:11434"
+        : Settings.OllamaBaseUrl;
 
     public string OllamaModel => Settings.OllamaModel;
 
