@@ -10,6 +10,8 @@
   <x:String x:Key="Settings.Storage.CheckUpdate">检查更新</x:String>
   <x:String x:Key="Settings.Storage.Checking">检查中…</x:String>
   <x:String x:Key="Settings.Storage.Version">当前版本：{0}</x:String>
+  <x:String x:Key="Settings.Storage.Available">可用版本：{0}</x:String>
+  <x:String x:Key="Settings.Storage.OpenUpdates">打开更新文件夹</x:String>
   <x:String x:Key="Appearance.Hint">开发用的预览：点一个按钮就打开对应的界面状态，方便检查布局。只在演示数据下显示。</x:String>
   <x:String x:Key="Appearance.Home">主页</x:String>
   <x:String x:Key="Appearance.Reminder">提醒抽屉</x:String>

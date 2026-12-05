@@ -52,6 +52,29 @@ public static class UpdateService
     }
 
     /// <summary>
+    /// Makes an unpacked release one shape: a single "CogniCustos" folder. Current packages already
+    /// carry it; older ones have the files at the root and are moved under it. Returns that folder.
+    /// </summary>
+    public static string NormalizePackage(string folder)
+    {
+        var program = Path.Combine(folder, "CogniCustos");
+        if (Directory.Exists(program)) return program;
+
+        Directory.CreateDirectory(program);
+        foreach (var entry in Directory.GetFileSystemEntries(folder))
+        {
+            var name = Path.GetFileName(entry);
+            if (name is "package.zip" or "ready.json" or "CogniCustos") continue;
+
+            var destination = Path.Combine(program, name);
+            if (Directory.Exists(entry)) Directory.Move(entry, destination);
+            else File.Move(entry, destination);
+        }
+
+        return program;
+    }
+
+    /// <summary>
     /// Asks GitHub for the latest release and, when it is newer, downloads its zip into
     /// <paramref name="updatesRoot"/>&lt;tag&gt;\ and unpacks it into <c>app\</c>.
     /// </summary>
@@ -104,9 +127,8 @@ public static class UpdateService
                         $"A newer release ({latest}) exists but it has no zip asset."));
 
             var folder = Path.Combine(Path.GetFullPath(updatesRoot), tag);
-            var appFolder = Path.Combine(folder, "app");
-            Directory.CreateDirectory(folder);
             var zipPath = Path.Combine(folder, "package.zip");
+            Directory.CreateDirectory(folder);
 
             await using (var source = await http.GetStreamAsync(url, ct).ConfigureAwait(false))
             await using (var target = File.Create(zipPath))
@@ -123,15 +145,24 @@ public static class UpdateService
                 }
             }
 
-            if (Directory.Exists(appFolder)) Directory.Delete(appFolder, recursive: true);
-            ZipFile.ExtractToDirectory(zipPath, appFolder);
+            // the package carries its own "CogniCustos/" top level, so unpacking it anywhere gives
+            // one complete program folder; the tag folder above it is the version, not a wrapper
+            var program = Path.Combine(folder, "CogniCustos");
+            if (Directory.Exists(program)) Directory.Delete(program, recursive: true);
+
+            ZipFile.ExtractToDirectory(zipPath, folder);
+
+            // an older package has files at the root instead; move them under the same name so the
+            // result is one shape either way
+            program = NormalizePackage(folder);
 
             await File.WriteAllTextAsync(Path.Combine(folder, "ready.json"),
-                $$"""{"tag":"{{tag}}","downloaded":"{{DateTimeOffset.Now:O}}"}""", ct).ConfigureAwait(false);
+                $$"""{"tag":"{{tag}}","app":"CogniCustos","downloaded":"{{DateTimeOffset.Now:O}}"}""", ct)
+                .ConfigureAwait(false);
 
-            return new UpdateCheckResult(true, current, latest, appFolder,
-                PromptLanguage.L($"已下载 {latest}，解压在 {appFolder}；替换程序是下一步。",
-                    $"Downloaded {latest} into {appFolder}; replacing the program is the next step."));
+            return new UpdateCheckResult(true, current, latest, program,
+                PromptLanguage.L($"已下载 {latest}，程序在 {program}；替换是下一步。",
+                    $"Downloaded {latest} into {program}; replacing the program is the next step."));
         }
         catch (Exception ex)
         {

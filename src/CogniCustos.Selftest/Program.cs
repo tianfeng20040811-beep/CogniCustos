@@ -3710,6 +3710,36 @@ internal static class Program
             return Task.FromResult(byDefault == "http://127.0.0.1:11434" && custom == "http://192.168.1.9:11434");
         });
 
+        await Check("updates: an unpacked release ends up as one CogniCustos folder", () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "pkg-" + Guid.NewGuid().ToString("N")[..6]);
+
+            // a current package already carries the folder
+            var current = Path.Combine(root, "current");
+            Directory.CreateDirectory(Path.Combine(current, "CogniCustos"));
+            File.WriteAllText(Path.Combine(current, "CogniCustos", "app.exe"), "exe");
+            var currentProgram = UpdateService.NormalizePackage(current);
+
+            // an older package has the files at the root; package.zip must stay where it is
+            var older = Path.Combine(root, "older");
+            Directory.CreateDirectory(older);
+            File.WriteAllText(Path.Combine(older, "app.exe"), "exe");
+            File.WriteAllText(Path.Combine(older, "package.zip"), "zip");
+            var olderProgram = UpdateService.NormalizePackage(older);
+
+            var ok = Path.GetFileName(currentProgram) == "CogniCustos"
+                     && File.Exists(Path.Combine(currentProgram, "app.exe"))
+                     && Path.GetFileName(olderProgram) == "CogniCustos"
+                     && File.Exists(Path.Combine(olderProgram, "app.exe"))
+                     && !File.Exists(Path.Combine(older, "app.exe"))
+                     && File.Exists(Path.Combine(older, "package.zip"));
+
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      current={Path.GetFileName(currentProgram)} older={Path.GetFileName(olderProgram)}");
+            return Task.FromResult(ok);
+        });
+
         await Check("local models: the recommendation follows the machine's memory", () =>
         {
             var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);

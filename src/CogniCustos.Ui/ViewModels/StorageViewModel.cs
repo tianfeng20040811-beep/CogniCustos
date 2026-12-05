@@ -1,3 +1,4 @@
+using System.IO;
 using CogniCustos.Ui.Localization;
 using CogniCustos.Ui.Mvvm;
 
@@ -14,21 +15,33 @@ public sealed class StorageViewModel : ObservableObject
     private string _version = string.Empty;
     private string _status = string.Empty;
     private bool _busy;
+    private string _available = string.Empty;
+    private string _updatesFolder = string.Empty;
 
     public StorageViewModel()
     {
         ApplyDataRootCommand = new RelayCommand(() => DataRootRequested?.Invoke(DataRootText.Trim()));
         CheckUpdateCommand = new RelayCommand(() => UpdateRequested?.Invoke(), () => !Busy);
+        OpenUpdatesCommand = new RelayCommand(() =>
+        {
+            if (UpdatesFolder.Length > 0) OpenUpdatesRequested?.Invoke(UpdatesFolder);
+        });
     }
 
     public RelayCommand ApplyDataRootCommand { get; }
     public RelayCommand CheckUpdateCommand { get; }
+
+    /// <summary>Opens the folder the newest build was unpacked into.</summary>
+    public RelayCommand OpenUpdatesCommand { get; }
 
     /// <summary>Raised with the folder the person typed (it is created and the data copied there).</summary>
     public event Action<string>? DataRootRequested;
 
     /// <summary>Raised when "check for updates" is pressed; the host does the network work.</summary>
     public event Action? UpdateRequested;
+
+    /// <summary>Raised with the folder to open (the updates folder that holds the new build).</summary>
+    public event Action<string>? OpenUpdatesRequested;
 
     public string DataRootText
     {
@@ -87,6 +100,37 @@ public sealed class StorageViewModel : ObservableObject
 
     public string VersionLine => string.Format(Localizer.Get("Settings.Storage.Version"), VersionText);
 
+    /// <summary>The version the last check found, empty when the check found nothing newer.</summary>
+    public string AvailableVersion
+    {
+        get => _available;
+        private set
+        {
+            if (!Set(ref _available, value)) return;
+            OnPropertyChanged(nameof(HasAvailableVersion));
+            OnPropertyChanged(nameof(AvailableLine));
+        }
+    }
+
+    public bool HasAvailableVersion => _available.Length > 0;
+
+    public string AvailableLine => string.Format(Localizer.Get("Settings.Storage.Available"), AvailableVersion);
+
+    /// <summary>The updates folder holding the downloaded build (empty until a check succeeds).</summary>
+    public string UpdatesFolder
+    {
+        get => _updatesFolder;
+        private set
+        {
+            if (!Set(ref _updatesFolder, value)) return;
+            OnPropertyChanged(nameof(HasUpdatesFolder));
+        }
+    }
+
+    public bool HasUpdatesFolder => _updatesFolder.Length > 0;
+
+    public string OpenUpdatesLabel => Localizer.Get("Settings.Storage.OpenUpdates");
+
     /// <summary>Called once at startup with what is actually in use.</summary>
     public void SetCurrent(string dataRoot, string version)
     {
@@ -106,6 +150,17 @@ public sealed class StorageViewModel : ObservableObject
     {
         Busy = false;
         ShowStatus(message);
+    }
+
+    /// <summary>Shows what the check found: the available version, the folder, and the message.</summary>
+    public void EndUpdate(UpdateOutcome outcome)
+    {
+        Busy = false;
+        AvailableVersion = outcome.HasUpdate ? outcome.Latest : string.Empty;
+        UpdatesFolder = outcome.Folder is { Length: > 0 } folder
+            ? Path.GetDirectoryName(folder.TrimEnd(Path.DirectorySeparatorChar)) ?? string.Empty
+            : string.Empty;
+        ShowStatus(outcome.Message);
     }
 
     public void ShowStatus(string text) => Status = text ?? string.Empty;

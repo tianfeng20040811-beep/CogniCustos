@@ -1576,17 +1576,30 @@ public sealed class ShellViewModel : ObservableObject, ILocalizedViewModel
         Settings.Storage.UpdateRequested += async () =>
         {
             Settings.Storage.BeginUpdate();
-            string message;
             try
             {
-                message = await Task.Run(() => _source.CheckForUpdatesAsync());
+                var outcome = await Task.Run(() => _source.CheckForUpdatesAsync());
+                Settings.Storage.EndUpdate(outcome);
             }
             catch (Exception ex)
             {
-                message = ex.Message;
+                Settings.Storage.EndUpdate(ex.Message);
             }
-
-            Settings.Storage.EndUpdate(message);
+        };
+        Settings.Storage.OpenUpdatesRequested += folder =>
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = folder,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                Settings.Storage.ShowStatus(ex.Message);
+            }
         };
 
         Settings.Portal.SignInRequestedAsync = () => _source.PortalSignInAsync();

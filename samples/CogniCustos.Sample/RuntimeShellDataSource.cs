@@ -626,12 +626,12 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     }
 
     /// <summary>Asks GitHub for the latest release and unpacks it under the data folder.</summary>
-    public async Task<string> CheckForUpdatesAsync()
+    public async Task<UpdateOutcome> CheckForUpdatesAsync()
     {
         var result = await UpdateService
             .CheckAndDownloadAsync(Path.Combine(_rt.ConfigRoot, "updates"))
             .ConfigureAwait(false);
-        return result.Message;
+        return new UpdateOutcome(result.HasUpdate, result.Current, result.Latest, result.Folder, result.Message);
     }
 
     public string? DeleteBuiltIn(out string message)
