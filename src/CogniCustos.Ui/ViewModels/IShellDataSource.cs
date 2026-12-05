@@ -10,7 +10,10 @@ public sealed record EmailAccountInfo(string Address, string Host, int Port, int
 
 /// <summary>One mailbox folder as the settings page shows it.</summary>
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
-    double Megabytes, bool Enabled);
+    double Megabytes, bool Enabled, string Newest = "");
+
+/// <summary>One entry of the local model picker.</summary>
+public sealed record LocalModelOption(string Id, string Title, string Detail, bool Recommended, bool Installed);
 
 /// <summary>
 /// An assistant answer and the notes that go with it but are not part of it. A request for a
@@ -111,6 +114,27 @@ public interface IShellDataSource
 
     /// <summary>Download the bundled model if missing. Null on success, else the reason.</summary>
     string? InstallBuiltIn(IProgress<double> progress);
+
+    /// <summary>The models the local-model picker offers (empty when the host cannot download any).</summary>
+    IReadOnlyList<LocalModelOption> LocalModelOptions() => [];
+
+    /// <summary>The model id the picker should mark as "recommended for this machine".</summary>
+    string? RecommendedLocalModelId() => null;
+
+    /// <summary>Download one chosen model. Null on success, else the reason.</summary>
+    string? InstallLocalModel(string id, IProgress<double> progress) => InstallBuiltIn(progress);
+
+    /// <summary>The data folder in use now (database, models, downloaded files).</summary>
+    string DataRootPath() => string.Empty;
+
+    /// <summary>Saves a new data folder and copies the existing data there. Null on success.</summary>
+    string? ChangeDataRoot(string path) => null;
+
+    /// <summary>The running build's version, as "major.minor.build".</summary>
+    string AppVersion() => string.Empty;
+
+    /// <summary>Checks the project's releases and downloads a newer build. Returns the outcome text.</summary>
+    Task<string> CheckForUpdatesAsync() => Task.FromResult(string.Empty);
 
     /// <summary>Delete the bundled model's files. Null on success, else the reason.</summary>
     string? DeleteBuiltIn(out string message);

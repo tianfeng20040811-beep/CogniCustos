@@ -5,7 +5,7 @@ namespace CogniCustos.Core;
 
 /// <summary>One mail folder found in a Thunderbird profile.</summary>
 /// <param name="Account">The directory name (stable key for the mute list).</param>
-/// <param name="Address">The mailbox it belongs to, e.g. wutianhao@student.usm.my.</param>
+/// <param name="Address">The mailbox it belongs to, e.g. student@example.edu.</param>
 public sealed record ThunderbirdFolder(string Account, string Folder, string Path, long Bytes,
     string Address = "", string Hostname = "")
 {
@@ -474,7 +474,7 @@ public sealed class ThunderbirdMailSource : IInfoSource
                     : $"mail:{folder.Account}/{folder.Folder}|{message.Date:O}|{message.Subject}";
 
                 items.Add(new FetchedItem("email", $"Thunderbird · {folder.Label}/{folder.Folder}",
-                    message.Subject, message.Body, null, key));
+                    message.Subject, message.Body, null, key, message.From, message.Date));
             }
         }
 

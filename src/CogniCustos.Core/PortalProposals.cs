@@ -160,12 +160,12 @@ public static class PortalProposals
                 continue;
             }
 
-            var (target, payload, action) = Build(match);
-            if (target is null) continue;
+            var (changes, action) = Build(match);
+            if (changes is null || changes.Count == 0) continue;
 
-            // a card that is already waiting for this exact change is not staged twice (no id in the
+            // a card that is already waiting for one of these changes is not staged twice (no id in the
             // note: it is read by people, and the app writes its own sentences from the counts)
-            if (BuiltinTools.WaitingAlready(gate, target, payload) is { } existing)
+            if (WaitingFor(gate, changes) is { } existing)
             {
                 alreadyPending++;
                 staged.Add(EventCard(existing, match, action, alreadyPending: true));
@@ -176,7 +176,7 @@ public static class PortalProposals
             var summary = match.CardSummary;
             if (!string.IsNullOrWhiteSpace(sourceLabel)) summary += PromptLanguage.L($"（来源：{sourceLabel}）", $" (from {sourceLabel})");
 
-            var card = gate.ProposeSet(match.CardTitle, summary, [new Change(target, payload)], Tag);
+            var card = gate.ProposeSet(match.CardTitle, summary, changes, Tag);
             cards.Add(card);
             staged.Add(EventCard(card, match, action, alreadyPending: false));
             await Task.Yield();
@@ -185,8 +185,22 @@ public static class PortalProposals
         return new PortalPlanResult(cards, notes, unchanged, undated) { Staged = staged, AlreadyPending = alreadyPending };
     }
 
-    /// <summary>The change a match turns into: a task deadline, or a calendar block when it has a time range.</summary>
-    public static (string? Target, string Payload, string Action) Build(PortalMatch match)
+    /// <summary>
+    /// A waiting card that already carries one of these changes (same target, same payload). Unlike
+    /// <see cref="BuiltinTools.WaitingAlready"/>, which only sees one-change proposals, a card with several
+    /// changes counts: a deadline card carries its calendar entry and its task, and a read that missed it
+    /// staged the same card again on every read. A one-change card from before that (the task alone) still
+    /// counts for the two-change card of the same event.
+    /// </summary>
+    private static Proposal? WaitingFor(IApprovalGate gate, IReadOnlyList<Change> changes) =>
+        gate.Pending().FirstOrDefault(pending => pending.Changes.Any(have => changes.Any(want =>
+            string.Equals(have.Target, want.Target, StringComparison.OrdinalIgnoreCase) && have.Payload == want.Payload)));
+
+    /// <summary>
+    /// What a match turns into. A dated event always goes on the calendar; a deadline also becomes
+    /// a task, so confirming once fills both places rather than only one of them.
+    /// </summary>
+    public static (IReadOnlyList<Change>? Changes, string Action) Build(PortalMatch match)
     {
         var e = match.Event;
         var timed = e.IsTimed && !string.IsNullOrWhiteSpace(e.End);
@@ -203,7 +217,7 @@ public static class PortalProposals
                     end = e.End,
                     title = e.StoredTitle
                 });
-                return (PlannerTools.TargetScheduleUpdate, payload, "update-block");
+                return ([new Change(PlannerTools.TargetScheduleUpdate, payload)], "update-block");
             }
 
             if (!timed && match.Task is { } task)
@@ -215,29 +229,38 @@ public static class PortalProposals
                     due = e.Due,
                     level = task.Level
                 });
-                return (BuiltinTools.TargetTasksUpdate, payload, "update-task");
+                return ([new Change(BuiltinTools.TargetTasksUpdate, payload)], "update-task");
             }
         }
 
-        if (timed)
+        // the calendar entry is the part that was missing: a dated event always gets one, even
+        // when the page gives no clock time (it then shows as "all day"). A deadline that only
+        // carries a due date goes on that day; a null date would write a calendar row with no day.
+        var blockPayload = JsonSerializer.Serialize(new
         {
-            var payload = JsonSerializer.Serialize(new
+            date = string.IsNullOrWhiteSpace(e.Date) ? e.Due : e.Date,
+            start = timed ? e.Start : string.Empty,
+            end = timed ? e.End : string.Empty,
+            title = e.StoredTitle
+        });
+
+        var changes = new List<Change> { new(PlannerTools.TargetScheduleAdd, blockPayload) };
+
+        // a deadline (or anything without a clock time) is also a task, so it shows in the task
+        // list as well; a pure timed event stays on the calendar only
+        if (!timed)
+        {
+            var due = string.IsNullOrWhiteSpace(e.Due) ? e.Date : e.Due;
+            var taskPayload = JsonSerializer.Serialize(new
             {
-                date = e.Date,
-                start = e.Start,
-                end = e.End,
-                title = e.StoredTitle
+                title = e.StoredTitle,
+                due,
+                level = LevelFor(due)
             });
-            return (PlannerTools.TargetScheduleAdd, payload, "add-block");
+            changes.Add(new Change(BuiltinTools.TargetTasksAdd, taskPayload));
         }
 
-        var addPayload = JsonSerializer.Serialize(new
-        {
-            title = e.StoredTitle,
-            due = e.Due,
-            level = LevelFor(e.Due)
-        });
-        return (BuiltinTools.TargetTasksAdd, addPayload, "add-task");
+        return (changes, timed ? "add-block" : "add-all-day");
     }
 
     /// <summary>

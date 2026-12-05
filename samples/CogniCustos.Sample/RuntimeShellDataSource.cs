@@ -39,6 +39,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         SeedOnce();
         LoadNotes();
         ClearPendingPortalProfile();
+        RestorePortalSession();   // a saved sign-in is reused without asking again
     }
 
     public string DataRoot => _rt.Root;
@@ -582,6 +583,76 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    /// <summary>The sizes the picker offers, with the one this machine's memory suggests.</summary>
+    public IReadOnlyList<LocalModelOption> LocalModelOptions()
+    {
+        var recommended = LocalModelCatalog.Recommend(LocalModelCatalog.AvailableRamBytes());
+        var activeFile = SettingsStore.Load(_rt.SettingsPath).LocalModelFile;
+
+        return LocalModelCatalog.All
+            .Select(choice => new LocalModelOption(
+                choice.Id,
+                choice.Name,
+                PromptLanguage.L(
+                    $"{choice.SizeGb:0.0} GB · 需要约 {choice.MinRamGb} GB 内存",
+                    $"{choice.SizeGb:0.0} GB · needs about {choice.MinRamGb} GB RAM"),
+                string.Equals(choice.Id, recommended.Id, StringComparison.OrdinalIgnoreCase),
+                string.Equals(choice.FileName, activeFile, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    public string? RecommendedLocalModelId() =>
+        LocalModelCatalog.Recommend(LocalModelCatalog.AvailableRamBytes()).Id;
+
+    public string? InstallLocalModel(string id, IProgress<double> progress)
+    {
+        var choice = LocalModelCatalog.ById(id) ?? LocalModelCatalog.Default;
+        var (ok, message) = _rt.LocalModels.InstallModelAsync(choice, progress).GetAwaiter().GetResult();
+        return ok ? null : message;
+    }
+
+    public string DataRootPath() => _rt.Root;
+
+    public string AppVersion() => UpdateService.CurrentVersion();
+
+    /// <summary>Moves the big files to another folder; the setting takes effect on the next start.</summary>
+    public string? ChangeDataRoot(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return PromptLanguage.L("请填写一个目录。", "Enter a folder.");
+        if (!Path.IsPathRooted(path))
+            return PromptLanguage.L("请填写完整的路径（例如 D:\\CogniCustos-data）。",
+                "Enter a full path (for example D:\\CogniCustos-data).");
+
+        path = Path.GetFullPath(path);
+        try
+        {
+            Directory.CreateDirectory(path);
+        }
+        catch (Exception ex)
+        {
+            return PromptLanguage.L($"这个目录不能用：{ex.Message}", $"That folder cannot be used: {ex.Message}");
+        }
+
+        if (!string.Equals(Path.GetFullPath(_rt.Root), path, StringComparison.OrdinalIgnoreCase))
+        {
+            var moved = DataHome.MoveData(_rt.Root, path);
+            if (moved.Warning is not null) return moved.Warning;
+        }
+
+        var settings = SettingsStore.Load(_rt.SettingsPath);
+        SettingsStore.Save(_rt.SettingsPath, settings with { DataRoot = path });
+        return null;
+    }
+
+    /// <summary>Asks GitHub for the latest release and unpacks it under the data folder.</summary>
+    public async Task<string> CheckForUpdatesAsync()
+    {
+        var result = await UpdateService
+            .CheckAndDownloadAsync(Path.Combine(_rt.ConfigRoot, "updates"))
+            .ConfigureAwait(false);
+        return result.Message;
+    }
+
     public string? DeleteBuiltIn(out string message)
     {
         var ok = _rt.LocalModels.DeleteBuiltIn(out message);
@@ -674,7 +745,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public IReadOnlyList<MailFolderInfo> MailFolders() =>
         _rt.MailFolderViews()
-            .Select(f => new MailFolderInfo(f.Account, f.Folder, f.Mailbox, f.Server, f.Megabytes, f.Enabled))
+            .Select(f => new MailFolderInfo(f.Account, f.Folder, f.Mailbox, f.Server, f.Megabytes, f.Enabled, f.Newest))
             .ToList();
 
     public bool SetMailFolderEnabled(string account, string folder, bool enabled) =>
@@ -989,7 +1060,15 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     /// so a saved key does not have to be retyped to test a changed URL or model.
     /// </summary>
     /// <summary>The UI language decides the language the model answers in.</summary>
-    public void LanguageChanged(string culture) => PromptCatalog.ConfigureLanguage(culture);
+    public void LanguageChanged(string culture)
+    {
+        PromptCatalog.ConfigureLanguage(culture);
+
+        // remembering it is what makes the choice survive a restart
+        var settings = SettingsStore.Load(_rt.SettingsPath);
+        if (!string.Equals(settings.UiLanguage, culture, StringComparison.OrdinalIgnoreCase))
+            SettingsStore.Save(_rt.SettingsPath, settings with { UiLanguage = culture });
+    }
 
     // ---------- web reading ----------
 
@@ -1027,7 +1106,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public bool WebCookieSet(string host) => _rt.WebCookies.Has(host);
 
-    // the school portal (address, sign-in, read, download, record) is in RuntimeShellDataSource.Portal.cs
+    // the school portal (address, sign-in kept between runs, read, download, record) is in
+    // RuntimeShellDataSource.Portal.cs
 
     /// <summary>Read one page now and report the verdict in one line.</summary>
     public async Task<string> ReadWebOnceAsync(string url)

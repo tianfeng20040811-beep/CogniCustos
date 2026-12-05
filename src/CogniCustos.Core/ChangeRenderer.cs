@@ -77,14 +77,19 @@ public static class ChangeRenderer
     {
         using var doc = JsonDocument.Parse(change.Payload);
         var date = Required(doc, "date");
-        var start = Required(doc, "start");
-        var end = Required(doc, "end");
+        // a dated portal event without a clock time fills the day; it is not an empty time range. Both
+        // times empty is that all-day entry (TW 886f9fc); one of them empty is still a broken card.
+        var allDay = Optional(doc, "start") is { } from && from.Trim().Length == 0
+                     && Optional(doc, "end") is { } to && to.Trim().Length == 0;
+        var start = allDay ? string.Empty : Required(doc, "start");
+        var end = allDay ? string.Empty : Required(doc, "end");
         var title = Required(doc, "title");
         var place = Optional(doc, "place");
         var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
+        var clock = allDay ? PromptLanguage.L("全天", "all day") : $"{start}–{end}";
         var line = PromptLanguage.L(
-            $"日程 {day} {start}–{end}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
-            $"Calendar entry {day} {start}–{end} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
+            $"日程 {day} {clock}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
+            $"Calendar entry {day} {clock} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
         return new ChangeNarrative(change.Target, PromptLanguage.L("日程", "Calendar entry"), line, null);
     }
 
@@ -110,6 +115,8 @@ public static class ChangeRenderer
     }
 
     // ---------- the school portal's changes (F2): the fields that will be written, no internal id ----------
+    // One implementation for both branches: the wording and the id rule are ours (a card never shows a
+    // row number), the place, the course and the "proposed again" note come from TW's version.
 
     /// <summary>A deadline the portal moved: a new row with the new date, the old row archived.</summary>
     private static ChangeNarrative TasksUpdate(Change change)
@@ -123,7 +130,7 @@ public static class ChangeRenderer
                 $"Change the task \"{title}\" to have no due date; the old one is archived, not deleted")
             : PromptLanguage.L($"把任务「{title}」的截止改为 {WithWeekday(due, due)}；原来那条归档，不删除",
                 $"Move the task \"{title}\" to due {WithWeekday(due, due)}; the old one is archived, not deleted");
-        return new ChangeNarrative(change.Target, PromptLanguage.L("任务", "Task"), line, null);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("更新任务", "Update task"), line, null);
     }
 
     /// <summary>A calendar entry the portal moved: a new block at the new time, the old block archived.</summary>
@@ -135,31 +142,40 @@ public static class ChangeRenderer
         var start = Required(doc, "start");
         var end = Required(doc, "end");
         var title = Required(doc, "title");
+        var place = Optional(doc, "place");
         var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
         var line = PromptLanguage.L(
-            $"把日程「{title}」改到 {day} {start}–{end}；原来那条归档，不删除",
-            $"Move the calendar entry \"{title}\" to {day} {start}–{end}; the old one is archived, not deleted");
-        return new ChangeNarrative(change.Target, PromptLanguage.L("日程", "Calendar entry"), line, null);
+            $"把日程「{title}」改到 {day} {start}–{end}" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}")
+            + "；原来那条归档，不删除",
+            $"Move the calendar entry \"{title}\" to {day} {start}–{end}" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}")
+            + "; the old one is archived, not deleted");
+        return new ChangeNarrative(change.Target, PromptLanguage.L("更新日程", "Update calendar entry"), line, null);
     }
 
-    /// <summary>A course file: downloaded once, into the knowledge base under the name shown here.</summary>
+    /// <summary>A course file: downloaded once, into the knowledge base under the name shown here (citable).</summary>
     private static ChangeNarrative PortalFile(Change change)
     {
         using var doc = JsonDocument.Parse(change.Payload);
-        Required(doc, "url");
-        var title = Required(doc, "title");
-        return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
-            PromptLanguage.L($"从门户下载「{title}」并收进知识库（只下载这一个文件）",
-                $"Download \"{title}\" from the portal into the knowledge base (only this one file)"), null);
+        var url = Required(doc, "url");
+        var title = Optional(doc, "title") ?? url;
+        var course = Optional(doc, "course");
+        // the staged title already starts with the course ("ABC101 · Course Planner"); say it once
+        var shown = string.IsNullOrWhiteSpace(course) || title.StartsWith(course, StringComparison.OrdinalIgnoreCase)
+            ? title
+            : $"{course} · {title}";
+        return new ChangeNarrative(change.Target, PromptLanguage.L("下载课件", "Download material"),
+            PromptLanguage.L($"从门户下载「{shown}」并收进知识库（只下载这一个文件）",
+                $"Download \"{shown}\" from the portal into the knowledge base (only this one file)"), null);
     }
 
-    /// <summary>Something the portal no longer lists: hidden, never deleted.</summary>
+    /// <summary>Something the portal no longer lists: hidden, never deleted, proposed again if it returns.</summary>
     private static ChangeNarrative PortalArchive(Change change)
     {
         using var doc = JsonDocument.Parse(change.Payload);
         var title = Required(doc, "title");
-        return new ChangeNarrative(change.Target, PromptLanguage.L("归档", "Archive"),
-            PromptLanguage.L($"归档「{title}」（隐藏，不删除）", $"Archive \"{title}\" (hidden, not deleted)"), null);
+        return new ChangeNarrative(change.Target, PromptLanguage.L("门户上消失", "Gone from the portal"),
+            PromptLanguage.L($"归档「{title}」（隐藏，不删除）；它在门户上再出现会重新提议",
+                $"Archive \"{title}\" (hidden, not deleted); if it is back on the portal, it is proposed again"), null);
     }
 
     /// <summary>An AI summary is named as one, so it can never pass for the student's own file.</summary>

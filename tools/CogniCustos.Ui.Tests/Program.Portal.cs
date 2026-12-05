@@ -257,6 +257,7 @@ internal static partial class Program
                 // confirm: written by the source, then everything is read again; nothing is made up on the today line
                 shell.ConfirmIncomingCommand.Execute(shell.Inbox.Single(e => e.Head.Ref == "pc-new"));
                 Pump();
+                PumpConfirmation(shell);   // the confirmation runs off the UI thread (TW 3afe9fc)
                 Check(source.Confirmed.Any(i => i.Ref == "pc-new"), "the confirmation did not reach the source");
                 Check(source.PendingReads > reads, "the boards were not read again after the decision");
                 Check(shell.Inbox.All(e => e.Head.Ref != "pc-new"), "the confirmed card is still listed");
@@ -268,6 +269,7 @@ internal static partial class Program
                 reads = source.PendingReads;
                 shell.ConfirmIncomingCommand.Execute(shell.Inbox.Single(e => e.Head.Ref == "pc-gone"));
                 Pump();
+                PumpConfirmation(shell);
                 Check(!shell.Dialog.IsOpen && source.Confirmed.Any(i => i.Ref == "pc-gone") && source.PendingReads > reads,
                     "archiving did not go straight to the source and reload");
                 Check(shell.Today.Items.All(i => !i.Text.Contains("Reading Log 1", StringComparison.Ordinal)), "an archived item reached the today line");
@@ -918,6 +920,7 @@ internal static partial class Program
                 // one card of the newer read decided: its line counts what is left
                 shell.ConfirmIncomingCommand.Execute(shell.Inbox.Single(e => e.Head.Ref == "pc-a"));
                 Pump();
+                PumpConfirmation(shell);
                 Check(shell.Inbox[0].Head.Ref == "pc-b" && shell.Inbox[0].BatchHeader == PortalText.Batch(newer, 1), $"the line did not follow: {shell.Inbox[0].BatchHeader}");
             }
             finally
@@ -1026,6 +1029,7 @@ internal static partial class Program
             var essay = vm.Inbox.Single(e => e.Head.Ref == "demo-portal-1");
             vm.ConfirmIncomingCommand.Execute(essay);
             Pump();
+            PumpConfirmation(vm);
             Check(vm.Tasks.Groups.SelectMany(g => g.Rows).Any(r => r.Title == "ABC101 · Essay 1"), "the confirmed deadline is not a task");
             Check(vm.Inbox.All(e => e.Head.Ref != "demo-portal-1"), "the confirmed card came back with the reload");
         });

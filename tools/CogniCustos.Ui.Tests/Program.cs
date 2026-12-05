@@ -571,6 +571,7 @@ internal static partial class Program
             var countBefore = pending.Items.Count;
             buttons[0].Command!.Execute(buttons[0].CommandParameter);
             Pump();
+            PumpConfirmation(vm);
             Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
                 "confirm did not take the item out of pending");
             Check(vm.Cards[0].Items.Any(i => i.Title == first.Title), "the confirmed item did not reach the calendar card");
@@ -1811,6 +1812,7 @@ internal static partial class Program
 
             vm.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(vm);
             Check(!vm.Dialog.IsOpen, "the dialog stayed open after deleting");
             Check(vm.Settings.Model.LocalStatus.Length > 0, "the row lost its status after deleting");
             Check(vm.Toast.Length > 0, "deleting did not report anything");
@@ -1875,13 +1877,20 @@ internal static partial class Program
             Pump();
 
             shell.Settings.Model.CheckCommand.Execute(null);
+            Pump();
+            Check(shell.Settings.Model.IsModelPickerOpen, "Check did not open the model picker");
+
+            // choosing a model is what starts the download
+            shell.Settings.Model.PickModelCommand.Execute(
+                new LocalModelOption("rec-0.5b", "Qwen2.5 0.5B", "0.4 GB", true, false));
             for (var i = 0; i < 12; i++)
             {
                 Dispatcher.UIThread.RunJobs();
                 System.Threading.Thread.Sleep(16);
             }
 
-            Check(source.InstallCalls == 1, $"Check did not ask the store to install (calls={source.InstallCalls})");
+            Check(!shell.Settings.Model.IsModelPickerOpen, "the picker stayed open after choosing");
+            Check(source.InstallCalls == 1, $"choosing a model did not ask the store to install (calls={source.InstallCalls})");
             Check(!shell.Settings.Model.IsBusy, "the row stayed busy after installing");
             Check(!shell.Settings.Model.HasInstallNote,
                 $"progress text was left behind: '{shell.Settings.Model.InstallNote}'");
@@ -2222,6 +2231,7 @@ internal static partial class Program
             shell.Dialog.ComposerText = "turn this into a plan";
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
 
             Check(source.Confirmed.Count == 0, "a note flow was reported as an incoming confirmation");
             Check(source.Edited.Count == 0 && shell.Cards[2].Items[0].Title == "A note", "asking the AI must leave the note as it is");
@@ -2255,6 +2265,7 @@ internal static partial class Program
             Pump();
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
 
             Check(!shell.Dialog.IsOpen, "the dialog stayed open after a refused write");
             Check(shell.Cards[0].Items.Count == planBefore, "a refused write still created a plan row");
@@ -2277,6 +2288,7 @@ internal static partial class Program
             Pump();
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
             Check(source.Confirmed.Count == 1, "confirm did not reach the data source");
             Check(source.Confirmed[0].Ref == "p1", "the wrong item was confirmed");
 
@@ -2289,6 +2301,7 @@ internal static partial class Program
             shell.Dialog.EditorText = "edited";
             shell.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(shell);
             Check(source.Edited.Count == 1 && source.Edited[0].Text == "edited",
                 "editing did not reach the data source");
         });
@@ -2316,6 +2329,7 @@ internal static partial class Program
             var confirm = vm.Dialog.Buttons.First(button => button.Primary);
             confirm.Command.Execute(null);
             Pump();
+            PumpConfirmation(vm);
 
             Check(!vm.Dialog.IsOpen, "the dialog stayed open after confirming");
             Check(!pending.Items.Contains(item), "the confirmed item stayed in the pending card");
@@ -2390,6 +2404,7 @@ internal static partial class Program
                 Check(shell.Dialog.Kind == DialogKind.IncomingDecision && shell.Cards[1].Items[0].Title == "Moved test",
                     "the decision is not shown again with the corrected values");
                 Press(shell, "Dialog.Confirm");
+                PumpConfirmation(shell);
                 Check(source.Confirmed.Count == 1 && !shell.Dialog.IsOpen, "confirm after the edit did not go through");
             }
             finally
@@ -2509,6 +2524,7 @@ internal static partial class Program
             vm.Dialog.EditorText = "rewritten note";
             vm.Dialog.Buttons.First(button => button.Primary).Command.Execute(null);
             Pump();
+            PumpConfirmation(vm);
             Check(!vm.Dialog.IsOpen, "the editor stayed open after saving");
             Check(item.Title == "rewritten note", "the note text was not updated");
         });
@@ -2760,7 +2776,10 @@ internal static partial class Program
             Check(study.Summary == string.Format(Localizer.Get("Study.Summary"), 3, 9), $"wrong summary '{study.Summary}'");
 
             var first = study.Documents[0];
-            Check(first.Detail == string.Format(Localizer.Get("Study.Doc.Detail"), 24, 12, Localizer.Get("Study.Today"), 7),
+            // the demo's newest document is "now - 40 minutes": just after midnight that is yesterday
+            var detailToday = string.Format(Localizer.Get("Study.Doc.Detail"), 24, 12, Localizer.Get("Study.Today"), 7);
+            var detailYesterday = string.Format(Localizer.Get("Study.Doc.Detail"), 24, 12, Localizer.Get("Study.Yesterday"), 7);
+            Check(first.Detail == detailToday || first.Detail == detailYesterday,
                 $"wrong detail line '{first.Detail}'");
             Check(first.IsSelected && study.Selected == first, "the newest document is selected at first");
 
@@ -3480,6 +3499,7 @@ internal static partial class Program
             var countBefore = pending.Items.Count;
             decide[0].Command!.Execute(decide[0].CommandParameter);
             Pump();
+            PumpConfirmation(vm);
             Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
                 "confirm on the row did not take the item out of the inbox");
         });
@@ -4790,6 +4810,17 @@ internal static partial class Program
             : block.Text ?? "";
 
     private static void Pump() => Dispatcher.UIThread.RunJobs();
+
+    /// <summary>Waits for a confirmation that is running in the background (a portal download).</summary>
+    private static void PumpConfirmation(ShellViewModel vm)
+    {
+        for (var i = 0; i < 600; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (vm.ConfirmationInFlight is not { IsCompleted: false }) { Dispatcher.UIThread.RunJobs(); return; }
+            Thread.Sleep(5);
+        }
+    }
 
     // ---------- study plan helpers ----------
 

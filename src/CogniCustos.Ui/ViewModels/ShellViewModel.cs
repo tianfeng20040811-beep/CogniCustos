@@ -24,6 +24,13 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     private bool _futureOpen;
     private bool _settingsOpen;
     private bool _helpOpen;
+    private bool _confirming;
+
+    /// <summary>
+    /// The confirmation that is running right now. A portal material card downloads a file, so the
+    /// work is not instant; the UI shows "working" and tests wait on this.
+    /// </summary>
+    public Task? ConfirmationInFlight { get; private set; }
     private string _inputText = string.Empty;
     private string _toast = string.Empty;
     private bool _languageMenuOpen;
@@ -1508,7 +1515,14 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     private void WireModelSection()
     {
         Settings.Model.AdvancedRequested += OpenAdvanced;
-        Settings.Model.CheckRequested += () => _ = CheckLocalModelAsync();
+        // Check opens the picker (the list of sizes plus the hardware recommendation); the download
+        // only starts once a model is chosen
+        Settings.Model.CheckRequested += () =>
+        {
+            Settings.Model.RefreshModelChoices(_source.LocalModelOptions(), _source.RecommendedLocalModelId());
+            Settings.Model.OpenModelPicker();
+        };
+        Settings.Model.ModelInstallRequested += id => _ = InstallChosenModelAsync(id);
         Settings.Model.AddRequested += () =>
             ShowInfoDialog("Settings.Model.AddTitle", "Settings.Model.AddPending");
         Settings.Model.DeleteRequested += AskRemoveLocalModel;
@@ -1559,8 +1573,33 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         };
         Settings.WebBrowsing.RemoveRequested += RemoveWebSource;
 
-        // 学校门户 (plan section 十.3): address, sign-in and read; the shell answers in ShellViewModel.Portal.cs
+        // 学校门户 (plan section 十.3): address, sign-in and read; the shell answers in ShellViewModel.Portal.cs.
+        // It replaces the older scan hook: the read runs off the UI thread in the source and every read ends
+        // with ReloadBoards() (TW a84e0b2 / ccb1e40 made the same two fixes on the old hook).
         WirePortalSection();
+
+        // storage: where the big files live, and the update check
+        Settings.Storage.SetCurrent(_source.DataRootPath(), _source.AppVersion());
+        Settings.Storage.DataRootRequested += path =>
+        {
+            var failure = _source.ChangeDataRoot(path);
+            Settings.Storage.ShowStatus(failure ?? Localizer.Get("Settings.Storage.Restart"));
+        };
+        Settings.Storage.UpdateRequested += async () =>
+        {
+            Settings.Storage.BeginUpdate();
+            string message;
+            try
+            {
+                message = await Task.Run(() => _source.CheckForUpdatesAsync());
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+            }
+
+            Settings.Storage.EndUpdate(message);
+        };
     }
 
     /// <summary>
@@ -1849,11 +1888,11 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     }
 
     /// <summary>
-    /// Check: install the bundled model when it is missing (with progress), then switch to
-    /// it. Downloading is I/O, so it runs off the UI thread; every completion comes back
-    /// through the dispatcher.
+    /// Installs the model the person picked in the list (with progress), then switches to it.
+    /// Downloading is I/O, so it runs off the UI thread; every completion comes back through the
+    /// dispatcher.
     /// </summary>
-    private async Task CheckLocalModelAsync()
+    private async Task InstallChosenModelAsync(string id)
     {
         Settings.Model.BeginInstall();
 
@@ -1863,7 +1902,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         string? failure;
         try
         {
-            failure = await Task.Run(() => _source.InstallBuiltIn(progress));
+            failure = await Task.Run(() => _source.InstallLocalModel(id, progress));
         }
         catch (Exception ex)
         {
@@ -1901,28 +1940,46 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             return;
         }
 
-        // The write can be refused by the backing store (a change set that does
-        // not apply). In that case nothing is added and the item stays in place.
-        if (_source.IncomingConfirmed(confirmed) is { } failure)
-        {
-            SetToast(failure);
-            FinishDialog();
-            return;
-        }
+        // a portal material card downloads a file inside the apply: keep that off the UI thread,
+        // and say so, or the window looks frozen until the download is done
+        if (_confirming) return;
+        _confirming = true;
+        SetToast(Localizer.Get("Confirm.Working"));
+        ConfirmationInFlight = ConfirmIncomingAsync(confirmed);
+    }
 
-        // a portal card: what was written shows when the boards are read again (F1), never as a line made up
-        // here (a file or an archived item would land on the today line as if it were an event)
-        if (confirmed.Portal is not null)
+    private async Task ConfirmIncomingAsync(CardItem confirmed)
+    {
+        try
         {
+            // The write can be refused by the backing store (a change set that does not apply).
+            // In that case nothing is added and the item stays in place.
+            var failure = await Task.Run(() => _source.IncomingConfirmed(confirmed));
+            if (failure is { } reason)
+            {
+                SetToast(reason);
+                FinishDialog();
+                return;
+            }
+
+            // a portal card: what was written shows when the boards are read again (F1), never as a line made
+            // up here (a file or an archived item would land on the today line as if it were an event)
+            if (confirmed.Portal is not null)
+            {
+                FinishDialog(removeSource: true);
+                ReloadBoards();
+                return;
+            }
+
+            var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
+            Cards[0].Items.Add(new CardItem(name, confirmed.When));
+            Today.Add(name, urgent: false);
             FinishDialog(removeSource: true);
-            ReloadBoards();
-            return;
         }
-
-        var name = string.IsNullOrWhiteSpace(confirmed.Heading) ? confirmed.Title : confirmed.Heading!;
-        Cards[0].Items.Add(new CardItem(name, confirmed.When));
-        Today.Add(name, urgent: false);
-        FinishDialog(removeSource: true);
+        finally
+        {
+            _confirming = false;
+        }
     }
 
     // ---------- correcting a pending item ----------

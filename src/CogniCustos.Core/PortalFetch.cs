@@ -201,7 +201,7 @@ public sealed class PortalFetcher
 
         var extended = disposition.Parameters.FirstOrDefault(p =>
             p.Name.Equals("filename*", StringComparison.OrdinalIgnoreCase));
-        if (extended.Name is not null && extended.Value is { } value)
+        if (extended is { Name: not null, Value: { } value })
         {
             var decoded = Uri.UnescapeDataString(value.Trim('"'));
             var quote = decoded.IndexOf("''", StringComparison.Ordinal);

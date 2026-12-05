@@ -107,7 +107,11 @@ public sealed class CalendarEntryRow : ObservableObject
 
     public string Title => Entry.Title;
 
-    public string TimeText => $"{Entry.Start}–{Entry.End}";
+    // a portal event may carry a date but no clock time; it is a real calendar entry that
+    // happens to fill the day, not an entry with a broken "– –" time range
+    public string TimeText => string.IsNullOrWhiteSpace(Entry.Start) && string.IsNullOrWhiteSpace(Entry.End)
+        ? Localizer.Get("Calendar.AllDay")
+        : $"{Entry.Start}–{Entry.End}";
 
     public RelayCommand EditCommand { get; }
 

@@ -37,6 +37,11 @@ internal static class Program
             return PortalEvents.Run(args);
         }
 
+        if (args.Contains("--portal-cookies-check"))
+        {
+            return PortalCookiesCheck.Run();
+        }
+
         if (args.Contains("--portal-login"))
         {
             return PortalCapture.Run(["--portal-capture", Path.Combine(AppContext.BaseDirectory, "portal-fixtures")]);

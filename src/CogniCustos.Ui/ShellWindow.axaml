@@ -5,6 +5,7 @@
         x:Class="CogniCustos.Ui.ShellWindow"
         x:DataType="vm:ShellViewModel"
         Title="CogniCustos — UI Sandbox"
+        Icon="avares://CogniCustos.Ui/Assets/app.ico"
         Width="1280" Height="720"
         MinWidth="1024" MinHeight="576"
         WindowStartupLocation="CenterScreen"

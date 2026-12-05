@@ -44,8 +44,38 @@ public sealed class LocalModelService
         Installer = new BuiltInModelInstaller(_modelsRoot);
     }
 
-    /// <summary>Manages the bundled model's file (download / verify / path).</summary>
-    public BuiltInModelInstaller Installer { get; }
+    /// <summary>
+    /// Manages the installed model's file (download / verify / path). Which model that is comes
+    /// from the settings: the picker records the file name it downloaded.
+    /// </summary>
+    public BuiltInModelInstaller Installer
+    {
+        get => new(_modelsRoot,
+            LocalModelCatalog.ByFileName(Settings.LocalModelFile) ?? LocalModelCatalog.Default);
+        private init { }
+    }
+
+    /// <summary>The model the settings currently point at (the default when nothing was picked yet).</summary>
+    public LocalModelChoice ActiveChoice =>
+        LocalModelCatalog.ByFileName(Settings.LocalModelFile) ?? LocalModelCatalog.Default;
+
+    /// <summary>
+    /// Downloads the chosen model and remembers it. The previous file is left on disk (it may be
+    /// the one a running provider opened); the next start simply uses the new one.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> InstallModelAsync(LocalModelChoice choice,
+        IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        var installer = new BuiltInModelInstaller(_modelsRoot, choice);
+        var (ok, message) = await installer.InstallAsync(progress, ct).ConfigureAwait(false);
+        if (ok)
+        {
+            Settings = Settings with { LocalModelFile = choice.FileName, BuiltInInstalled = true };
+            SettingsStore.Save(_settingsPath, Settings);
+        }
+
+        return (ok, message);
+    }
 
     /// <summary>
     /// Creates the provider for a built-in model file. The desktop app sets this to the
@@ -106,8 +136,10 @@ public sealed class LocalModelService
 
     public LocalModelSource Source { get; private set; }
 
-    /// <summary>Fixed by design; shown read-only in the configuration window.</summary>
-    public string OllamaBaseUrl => "http://127.0.0.1:11434";
+    /// <summary>The address the settings name; the local default when they are empty.</summary>
+    public string OllamaBaseUrl => string.IsNullOrWhiteSpace(Settings.OllamaBaseUrl)
+        ? "http://127.0.0.1:11434"
+        : Settings.OllamaBaseUrl;
 
     public string OllamaModel => Settings.OllamaModel;
 

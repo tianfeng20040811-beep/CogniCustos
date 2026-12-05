@@ -11,12 +11,14 @@ public sealed partial class ShellWindow : LocalizedWindow
     {
         InitializeComponent();
         DataContext = new ShellViewModel();
+        WindowSizing.FitToScreen(this);
     }
 
     public ShellWindow(ShellViewModel vm)
     {
         InitializeComponent();
         DataContext = vm;
+        WindowSizing.FitToScreen(this);
     }
 
     private void InitializeComponent() => AvaloniaXamlLoader.Load(this);

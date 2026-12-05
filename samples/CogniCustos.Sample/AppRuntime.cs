@@ -18,17 +18,35 @@ internal static class AppRuntime
 
     public static string Home(string? overrideRoot = null)
     {
-        var root = overrideRoot ?? Environment.GetEnvironmentVariable("COGNICUSTOS_HOME");
-        root ??= Path.Combine(AppContext.BaseDirectory, "data");
-        Directory.CreateDirectory(root);
-        return root;
+        // an explicit folder (argument or COGNICUSTOS_HOME) is never migrated into: it is the home
+        var explicitHome = !string.IsNullOrWhiteSpace(overrideRoot)
+                           || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataHome.RootVariable));
+
+        var root = DataHome.Resolve(overrideRoot);
+
+        // the pre-1.0.5 layout kept the data next to the exe; copy it over on first start, and also
+        // look in a sibling folder of an earlier version (a new release is unzipped elsewhere)
+        var legacy = explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory);
+        var prepared = DataHome.Prepare(root, legacy, message => Console.WriteLine("[data] " + message));
+
+        if (prepared.Warning is not null) Console.Error.WriteLine(prepared.Warning);
+        if (prepared.Migrated) Console.WriteLine($"[data] moved from {prepared.MovedFrom} to {prepared.Root}");
+
+        return prepared.Root;
     }
 
     /// <summary>Runtime + the vision adapter the reader uses for boxes without a text layer.</summary>
     public static (CogniCustosRuntime Runtime, OllamaVisionModel Vision) Build(string root,
         bool borrowLocalModel = true, Action<string>? log = null)
     {
-        var runtime = log is null ? CogniCustosRuntime.Create(root) : CogniCustosRuntime.Create(root, log);
+        // the data folder is a setting: the database, models and downloaded files may live on
+        // another drive while the settings stay in the per-user folder
+        var settingsPath = Path.Combine(root, "state", "settings.json");
+        var dataRoot = SettingsStore.Load(settingsPath).DataRoot;
+
+        var runtime = log is null
+            ? CogniCustosRuntime.Create(root, dataRoot)
+            : CogniCustosRuntime.Create(root, dataRoot, log);
 
         // the desktop app injects the real HTTP and llama.cpp adapters after construction
         runtime.CloudModels.SetFactory((url, model, key) => new OpenAiCompatibleProvider(url, model, key));
@@ -41,9 +59,15 @@ internal static class AppRuntime
         var saved = runtime.LocalModels.RegisterSaved();
         if (saved is not null) log?.Invoke($"local model registered: {saved.Id}");
 
-        // prompts answer in whatever language the UI is in (the localiser restores the last one);
-        // COGNI_LANG lets the CLI checks exercise the other language without a window
-        var language = Environment.GetEnvironmentVariable("COGNI_LANG") ?? CogniCustos.Ui.Localization.Localizer.Current;
+        // the language is part of the settings: opening the app again keeps the one chosen last time.
+        // COGNI_LANG still wins, so the CLI checks can exercise the other language without a window
+        var savedLanguage = SettingsStore.Load(runtime.SettingsPath).UiLanguage;
+        var language = Environment.GetEnvironmentVariable("COGNI_LANG")
+                       ?? savedLanguage
+                       ?? CogniCustos.Ui.Localization.Localizer.Current;
+        // without a window (--ask, --model-status ...) there is no Avalonia application to load the
+        // interface dictionary from; only the prompt language applies then
+        if (Avalonia.Application.Current is not null) CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
         PromptCatalog.ConfigureLanguage(language);
 
         var vision = new OllamaVisionModel(OllamaUrl, VisionModel);

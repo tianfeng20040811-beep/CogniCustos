@@ -33,11 +33,12 @@ public sealed class CogniCustosRuntime
 
     private readonly ToolRegistry _registry;
 
-    private CogniCustosRuntime(string root, SandboxStore sandbox, ApprovalGate gate, SqliteTaskStore tasks,
+    private CogniCustosRuntime(string root, string configRoot, SandboxStore sandbox, ApprovalGate gate, SqliteTaskStore tasks,
         SqliteScheduleStore schedule, IRawStore raw, IKnowledgeBase knowledge, ToolRegistry registry,
         ModelRouter models, SelfDocs selfDocs, ISensitiveContentChecker checker, IOutboundAudit audit)
     {
         Root = root;
+        ConfigRoot = configRoot;
         Sandbox = sandbox;
         Gate = gate;
         Tasks = tasks;
@@ -51,7 +52,11 @@ public sealed class CogniCustosRuntime
         Audit = audit;
     }
 
+    /// <summary>Where the data lives: database, knowledge base, models, downloaded material.</summary>
     public string Root { get; }
+
+    /// <summary>Where the settings and the saved login session live (small, per user).</summary>
+    public string ConfigRoot { get; }
     public ISandbox Sandbox { get; }
     public IApprovalGate Gate { get; }
     public ITaskStore Tasks { get; }
@@ -132,13 +137,29 @@ public sealed class CogniCustosRuntime
     public ThunderbirdMailSource MailSource { get; private set; } = null!;
 
     /// <summary>Folders with their on/off state, for the settings page.</summary>
-    public IReadOnlyList<(string Account, string Folder, double Megabytes, bool Enabled, string Mailbox, string Server)> MailFolderViews()
+    public IReadOnlyList<(string Account, string Folder, double Megabytes, bool Enabled, string Mailbox, string Server, string Newest)> MailFolderViews()
     {
         var muted = SettingsStore.Load(SettingsPath).MutedMailFolders ?? [];
         return MailFolders
             .Select(f => (f.Account, f.Folder, Math.Round(f.Bytes / 1024d / 1024d, 1),
-                !muted.Contains($"{f.Account}/{f.Folder}"), f.Label, f.Hostname))
+                !muted.Contains($"{f.Account}/{f.Folder}"), f.Label, f.Hostname, NewestOf(f.Path)))
             .ToList();
+
+        // the settings page says when a folder last changed; an unreadable path simply has no date
+        static string NewestOf(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) return File.GetLastWriteTime(path).ToString("yyyy-MM-dd");
+                if (Directory.Exists(path)) return Directory.GetLastWriteTime(path).ToString("yyyy-MM-dd");
+            }
+            catch (Exception)
+            {
+                // unknown is better than a wrong date
+            }
+
+            return "";
+        }
     }
 
     /// <summary>Turn one mailbox folder on or off; the next fetch only reads the kept ones.</summary>
@@ -287,9 +308,24 @@ public sealed class CogniCustosRuntime
     public event Action<string>? Log;
 
     public static CogniCustosRuntime Create(string root, Action<string>? log = null, string? appRoot = null)
+        => Create(root, dataRoot: root, log, appRoot);
+
+    /// <summary>
+    /// <paramref name="root"/> holds the settings, prompts and login session (small, per user);
+    /// <paramref name="dataRoot"/> holds the database, knowledge base, models and downloaded
+    /// material (can be large, and may live on another drive). Null means "inside root".
+    /// </summary>
+    public static CogniCustosRuntime Create(string root, string? dataRoot, Action<string>? log = null,
+        string? appRoot = null)
     {
         root = Path.GetFullPath(root);
         Directory.CreateDirectory(root);
+
+        var data = Path.GetFullPath(dataRoot ?? root);
+        Directory.CreateDirectory(data);
+        var dataState = Path.Combine(data, "state");
+        Directory.CreateDirectory(dataState);
+
         var state = Path.Combine(root, "state");
         Directory.CreateDirectory(state);
 
@@ -297,19 +333,21 @@ public sealed class CogniCustosRuntime
         PromptCatalog.Configure(PromptOverrides.Load(Path.Combine(state, PromptOverrides.FileName)));
 
         // itemised storage lives in the same database as the main tables
-        var sandbox = new SandboxStore(Path.Combine(root, "sandbox"), Path.Combine(state, "cognicustos.db"));
+        var sandbox = new SandboxStore(Path.Combine(data, "sandbox"), Path.Combine(dataState, "cognicustos.db"));
         // proposals live in the database; proposals.json is only its export
-        var gate = new ApprovalGate(Path.Combine(state, "cognicustos.db"));
-        var tasks = new SqliteTaskStore(Path.Combine(state, "cognicustos.db"));
+        var gate = new ApprovalGate(Path.Combine(dataState, "cognicustos.db"));
+        var tasks = new SqliteTaskStore(Path.Combine(dataState, "cognicustos.db"));
         var schedule = new SqliteScheduleStore(tasks.DbPath);
-        var raw = new SqliteRawStore(state);
+        var raw = new SqliteRawStore(dataState);
         // the knowledge base lives in the same database; the earlier file-backed store moves in once
         var knowledge = new SqliteKnowledgeBase(tasks.DbPath);
-        var moved = knowledge.MigrateFrom(Path.Combine(state, "knowledge.json"), log);
+        var legacyKnowledge = Path.Combine(state, "knowledge.json");
+        var moved = knowledge.MigrateFrom(
+            File.Exists(legacyKnowledge) ? legacyKnowledge : Path.Combine(dataState, "knowledge.json"), log);
         if (moved > 0) log?.Invoke($"knowledge.json moved into the database: {moved}");
         var registry = new ToolRegistry();
         var models = new ModelRouter();
-        var localModels = new LocalModelService(models, Path.Combine(state, "settings.json"), Path.Combine(root, "models"));
+        var localModels = new LocalModelService(models, Path.Combine(state, "settings.json"), Path.Combine(data, "models"));
         var cloudModels = new CloudModelService(models, Path.Combine(state, "settings.json"));
         var settingsPath = Path.Combine(state, "settings.json");
         var mailSource = new ThunderbirdMailSource();
@@ -322,14 +360,14 @@ public sealed class CogniCustosRuntime
         var webSources = new WebSourcesService(settingsPath);
         var selfDocs = new SelfDocs(appRoot ?? CogniCustos.Core.SelfDocs.ResolveAppRoot());
         var checker = new SensitiveContentChecker(models);
-        var audit = new OutboundAudit(Path.Combine(state, "outbound-audit.jsonl"));
+        var audit = new OutboundAudit(Path.Combine(dataState, "outbound-audit.jsonl"));
         var outbound = new OutboundGuard(audit);
 
         // the primary cloud model is only ever registered behind the guard: chat, the reader and
         // the review sheet cannot reach the cloud around the local check
         cloudModels.SetGuard(provider => new GuardedModelProvider(provider, outbound));
 
-        var rt = new CogniCustosRuntime(root, sandbox, gate, tasks, schedule, raw, knowledge, registry, models, selfDocs, checker, audit)
+        var rt = new CogniCustosRuntime(data, root, sandbox, gate, tasks, schedule, raw, knowledge, registry, models, selfDocs, checker, audit)
         {
             LocalModels = localModels,
             CloudModels = cloudModels,
@@ -342,7 +380,7 @@ public sealed class CogniCustosRuntime
         WebFetcher = webFetcher,
             Portal = new PortalService(new PortalSession(),
                 () => SettingsStore.Load(settingsPath).WebAllowedDomains ?? [], tasks, schedule, gate,
-                knowledge, Path.Combine(root, "portal-files"), tasks.DbPath, raw),
+                knowledge, Path.Combine(data, "portal-files"), tasks.DbPath, raw),
             MailFolders = ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles()),
             SettingsPath = settingsPath,
             MailSource = mailSource,

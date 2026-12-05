@@ -43,8 +43,11 @@ public sealed class MainWindow : Window
 
     public MainWindow()
     {
-        var home = Environment.GetEnvironmentVariable("COGNICUSTOS_HOME");
-        home ??= Path.Combine(AppContext.BaseDirectory, "data");
+        // fixed per-user data folder; an old folder next to the exe is copied over on first start
+        var explicitHome = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataHome.RootVariable));
+        var home = DataHome.Resolve();
+        home = DataHome.Prepare(home, explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory))
+            .Root;
         Directory.CreateDirectory(home);
         _statePath = Path.Combine(home, "state");
         Directory.CreateDirectory(_statePath);
@@ -56,7 +59,7 @@ public sealed class MainWindow : Window
         Height = 820;
         Background = new SolidColorBrush(Color.Parse("#F7F7F9"));
 
-        _rt = CogniCustosRuntime.Create(home, msg => AppendLine("[log] " + msg));
+        _rt = CogniCustosRuntime.Create(home, _settings.DataRoot, msg => AppendLine("[log] " + msg));
         TryWireOllama();
         TryWireCloud();
         _rt.AddTool(new PortalSidecarTool(_settings.PortalSidecarUrl, _rt.Raw));

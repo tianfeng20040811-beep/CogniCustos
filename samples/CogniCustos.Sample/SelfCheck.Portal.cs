@@ -106,6 +106,15 @@ internal static partial class SelfCheck
         var language = Localizer.Current;
         try
         {
+            // the interface texts are compiled Avalonia resources: the localiser loads them through the
+            // platform's asset loader, so this windowless check sets the platform up once (nothing is shown).
+            // No UI loop runs here, so the check keeps no synchronisation context: its blocking waits would
+            // otherwise wait for continuations posted to a thread that is the one waiting.
+            if (Avalonia.Application.Current is null)
+            {
+                Program.BuildAvaloniaApp().SetupWithoutStarting();
+                SynchronizationContext.SetSynchronizationContext(null);
+            }
             Localizer.SetLanguage(Localizer.Chinese);
         }
         catch (Exception ex)
@@ -168,6 +177,24 @@ internal static partial class SelfCheck
                 && shell.PortalAccessLog(10).Any(r => r is { Action: "sign-in", Result: "ok" }),
                 $"window texts '{opened?.Texts?.Title}' / '{opened?.Texts?.Done}'");
 
+            // 2b. the sign-in is kept between runs (TW ccb1e40): sealed on disk, and a new start with an empty
+            // session uses it without opening the window and without a "sign-in" row
+            var keptPath = PortalCookieStore.PathFor(rt.Root);
+            var keptBytes = File.Exists(keptPath) ? File.ReadAllBytes(keptPath) : [];
+            var keptText = System.Text.Encoding.UTF8.GetString(keptBytes);
+            var windowsBefore = window.Opened.Count;
+            var restartRt = CogniCustosRuntime.Create(Path.Combine(root, "portal"));
+            IShellDataSource restarted = new RuntimeShellDataSource(restartRt, portalProfileDirectory: profile);
+            var restartedStatus = restarted.PortalStatus();
+            Check("sign-in kept between runs",
+                keptBytes.Length > 0 && window.LastCookieValue is { Length: > 0 } cookieValue
+                && !keptText.Contains(cookieValue, StringComparison.Ordinal)
+                && !keptText.Contains(PortalFakeSite.SessionCookie, StringComparison.Ordinal)
+                && restartedStatus is { Login: PortalLoginState.SignedIn, HasBrowserData: true }
+                && window.Opened.Count == windowsBefore
+                && restarted.PortalAccessLog(10).Count(r => r.Action == "sign-in") == 1,
+                $"kept {keptBytes.Length} bytes, after a restart {restartedStatus.Login}");
+
             // 3. one read with progress: the portal's own site only, although another name for it is allowed and linked
             shell.AllowWebDomain("localhost");
             site.LinkOtherHost = true;
@@ -194,8 +221,9 @@ internal static partial class SelfCheck
             var quiz = portalRows.FirstOrDefault(r => r.Heading == "Quiz 2");
             var planner = portalRows.FirstOrDefault(r => r.Portal!.Kind == PortalCardKind.File);
             var ids = new Regex(@"#\d|p\d{13}-[0-9a-f]{4}");
+            // one card per thing; a deadline card carries two rows now (its calendar entry and its task, TW 886f9fc)
             Check("cards draw from the read's facts",
-                portalRows.Count == 4
+                portalRows.Select(r => r.Ref).Distinct().Count() == 4
                 && essay?.Portal is { Kind: PortalCardKind.NewDeadline, Course: PortalFakeSite.CourseCode, Activity: "assignment", DueTime: "23:59", Submission: PortalSubmission.NotSubmitted, CanConfirm: true, ReadAt: not null }
                 && essay.Portal.Due == today.AddDays(4) && essay.Portal.ReadId == first.ReadId
                 && lab?.Portal is { Submission: PortalSubmission.Submitted, DueTime: "17:00" }
@@ -240,7 +268,7 @@ internal static partial class SelfCheck
                 && File.Exists(plannerFile) && rt.Gate.Get(planner!.Ref!)?.Status == ProposalStatus.Approved
                 && steps.SequenceEqual([PortalDownloadStage.Downloading, PortalDownloadStage.Reading, PortalDownloadStage.Adding])
                 && shell.PortalAccessLog(50).Any(r => r is { Action: "download", Result: "ok", FileName.Length: > 0 }),
-                $"{download.Name}, stages {string.Join(">", steps)}");
+                $"{download.Name}, {download.Problem}, stages {string.Join(">", steps)}");
 
             // 8. the portal moves Essay 1 and drops Lab Report 3: a time-changed card and a gone card, each read together
             site.EssayMoved = true;
@@ -254,7 +282,8 @@ internal static partial class SelfCheck
                 && moved?.Portal is { Title: "Essay 1", CanConfirm: true } && moved.Portal.Due == today.AddDays(6) && moved.Portal.OldDue == today.AddDays(4)
                 && gone?.Portal is { Title: "Lab Report 3" } && gone.Portal.ReadId == second.ReadId
                 && Together(rows, second.ReadId) && Together(rows, first.ReadId),
-                $"cards {second.NewDeadlines}/{second.TimeChanged}/{second.Files}/{second.Gone}, waiting {second.AlreadyPending}");
+                $"cards {second.NewDeadlines}/{second.TimeChanged}/{second.Files}/{second.Gone}, waiting {second.AlreadyPending}; " +
+                string.Join(" | ", rows.Where(r => r.Portal is not null && r.Heading is not null).Select(r => $"{r.Portal!.Kind} {r.Heading} read {r.Portal.ReadId}")));
 
             // 9. one read at a time: a second one meanwhile is told so, and the card says busy
             site.CourseDelay = TimeSpan.FromMilliseconds(1500);
@@ -305,12 +334,15 @@ internal static partial class SelfCheck
             site.ExpireSessions();
             var expired = shell.PortalReadAsync().GetAwaiter().GetResult();
             var expiredStatus = shell.PortalStatus();
+            var keptAfterExpiry = File.Exists(keptPath);
             var again = shell.PortalSignInAsync(CancellationToken.None).GetAwaiter().GetResult();
             Check("expired sign-in",
                 expired is { Problem: PortalProblem.Expired, Next: PortalNextStep.SignIn }
                 && expiredStatus.Login == PortalLoginState.Expired
                 && again.Outcome == PortalSignInOutcome.SignedIn && shell.PortalStatus().Login == PortalLoginState.SignedIn
-                && shell.PortalAccessLog(50).Any(r => r.Result == "needs-login"));
+                && shell.PortalAccessLog(50).Any(r => r.Result == "needs-login")
+                && !keptAfterExpiry && File.Exists(keptPath),
+                $"kept file after the expired read {keptAfterExpiry}, after signing in again {File.Exists(keptPath)}");
 
             // 13. a window that ends any other way changes nothing; a cookie for another site is no sign-in
             var ends = new List<(PortalLoginEnd End, PortalSignInOutcome Expected)>
@@ -356,7 +388,7 @@ internal static partial class SelfCheck
             Check("sign-out clears the session and the browser folder",
                 whileOpen.Outcome == PortalSignOutOutcome.WindowOpen && busyWhileOpen && closedByApp.Outcome == PortalSignInOutcome.Cancelled
                 && beforeOut is { Login: PortalLoginState.SignedIn, HasBrowserData: true }
-                && signOut.Outcome == PortalSignOutOutcome.Cleared && !Directory.Exists(profile)
+                && signOut.Outcome == PortalSignOutOutcome.Cleared && !Directory.Exists(profile) && !File.Exists(keptPath)
                 && outStatus is { Login: PortalLoginState.SignedOut, HasBrowserData: false, SignedInAt: null }
                 && readAfterOut.Problem == PortalProblem.NotSignedIn && rt.Portal.Session.IsEmpty
                 && shell.PortalAccessLog(50).Any(r => r.Action == "sign-out")
@@ -403,6 +435,20 @@ internal static partial class SelfCheck
                 && !WebView2PortalLogin.CanFinishAt(new Uri("https://elearning.example.edu.other.example/my/"), host)
                 && !WebView2PortalLogin.CanFinishAt(new Uri("https://elearning.example.edu/sidang/login/index.php"), host));
 
+            // 16b. moving the data folder (TW 15fc2e5) copies the data, never the sign-in window's folder
+            var moveFrom = Path.Combine(root, "move-from");
+            var moveTo = Path.Combine(root, "move-to");
+            Directory.CreateDirectory(Path.Combine(moveFrom, "state"));
+            Directory.CreateDirectory(Path.Combine(moveFrom, WebView2PortalLogin.ProfileFolderName, "Default"));
+            File.WriteAllText(Path.Combine(moveFrom, "state", "settings.json"), "{}");
+            File.WriteAllText(Path.Combine(moveFrom, WebView2PortalLogin.ProfileFolderName, "Default", "Cookies"), "made up");
+            var dataMove = DataHome.MoveData(moveFrom, moveTo);
+            Check("a data move leaves the sign-in window's folder behind",
+                dataMove.Migrated && File.Exists(Path.Combine(moveTo, "state", "settings.json"))
+                && !Directory.Exists(Path.Combine(moveTo, WebView2PortalLogin.ProfileFolderName))
+                && DataHome.NotDataFolders.Contains(WebView2PortalLogin.ProfileFolderName, StringComparer.OrdinalIgnoreCase),
+                dataMove.Warning ?? string.Empty);
+
             // 17. an English data folder: every portal text the bridge produces is English
             Localizer.SetLanguage(Localizer.English);
             PromptCatalog.ConfigureLanguage("en-US");
@@ -433,7 +479,7 @@ internal static partial class SelfCheck
             var chinese = texts.Where(HasChinese).Distinct().ToList();
             Check("english folder has no Chinese portal text",
                 enSignIn.Outcome == PortalSignInOutcome.SignedIn && enOpened == LangLoginTexts() && enOpened.Done == "Done"
-                && enRead.Problem == PortalProblem.None && enRows.Count == 4 && enRows.All(r => r.Tag == "Portal")
+                && enRead.Problem == PortalProblem.None && enRows.Select(r => r.Ref).Distinct().Count() == 4 && enRows.All(r => r.Tag == "Portal")
                 && enConfirm is null && enRefused == Localizer.Get("Portal.Confirm.Failed") && chinese.Count == 0,
                 $"{texts.Count} texts, with Chinese {chinese.Count}{(chinese.Count == 0 ? "" : ": " + string.Join(" | ", chinese.Take(3)))}");
         }

@@ -440,6 +440,34 @@
                          Foreground="{DynamicResource Text1}" />
               <TextBlock Text="{DynamicResource Privacy.Section.How}" FontSize="13.5" LineHeight="20"
                          Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+
+              <!-- 数据目录与更新：大文件放哪，以及检查新版本 -->
+              <StackPanel Spacing="6" Margin="0,6,0,0">
+                <TextBlock Text="{Binding Settings.Storage.Header}" FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Text1}" />
+                <TextBlock Text="{Binding Settings.Storage.Note}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Grid.Column="0" Classes="field" FontSize="13"
+                           Text="{Binding Settings.Storage.DataRootText, Mode=TwoWay}" />
+                  <Button Grid.Column="1" Name="DataRootApply" Classes="mini"
+                          Content="{Binding Settings.Storage.ApplyLabel}"
+                          Command="{Binding Settings.Storage.ApplyDataRootCommand}" />
+                </Grid>
+                <TextBlock Text="{Binding Settings.Storage.DataRootCurrent}" FontSize="12" Opacity="0.7"
+                           TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Settings.Storage.VersionLine}" FontSize="13" Margin="0,6,0,0"
+                           Foreground="{DynamicResource Text1}" />
+                <TextBlock Text="{Binding Settings.Storage.UpdateNote}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <Button Name="CheckUpdate" Classes="mini filled" HorizontalAlignment="Left"
+                        Content="{Binding Settings.Storage.CheckUpdateLabel}"
+                        IsEnabled="{Binding Settings.Storage.IsIdle}"
+                        Command="{Binding Settings.Storage.CheckUpdateCommand}" />
+                <TextBlock Text="{Binding Settings.Storage.Status}" FontSize="13" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Text1}"
+                           IsVisible="{Binding Settings.Storage.HasStatus}" />
+              </StackPanel>
               <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
                 <TextBlock Grid.Column="0" Text="{DynamicResource Privacy.Log.Title}" FontSize="16" FontWeight="SemiBold"
                            Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
@@ -844,6 +872,31 @@
                 </StackPanel>
                 <TextBlock Text="{Binding Settings.Model.LocalModelNote}" FontSize="13"
                            TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+
+                <!-- the picker: a size is chosen first, and only then downloaded -->
+                <StackPanel Spacing="4" Margin="0,4,0,0" x:CompileBindings="False"
+                            IsVisible="{Binding Settings.Model.IsModelPickerOpen}">
+                  <TextBlock Text="{Binding Settings.Model.PickerHeader}" FontSize="13"
+                             FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                  <Button Classes="mini" HorizontalAlignment="Left"
+                          Content="{Binding Settings.Model.RecommendLabel}"
+                          Command="{Binding Settings.Model.UseRecommendedCommand}" />
+                  <ItemsControl ItemsSource="{Binding Settings.Model.ModelChoices}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Button Classes="mini" HorizontalAlignment="Stretch" Margin="0,2,0,0"
+                                Command="{Binding $parent[ItemsControl].DataContext.Settings.Model.PickModelCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Detail}" Opacity="0.7" />
+                            <TextBlock Text="✓" IsVisible="{Binding Installed}" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
               </StackPanel>
 
               <Grid ColumnDefinitions="*,Auto" Margin="0,10,0,0">

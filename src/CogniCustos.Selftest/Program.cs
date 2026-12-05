@@ -3590,6 +3590,256 @@ internal static class Program
             return page.Verdict == WebVerdict.NeedsLogin && page.Length == 0;
         });
 
+        await Check("data home: a data folder next to the program is copied once, into the fixed home", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datahome-" + Guid.NewGuid().ToString("N")[..6]);
+            var legacy = Path.Combine(baseDir, "legacy");
+            var target = Path.Combine(baseDir, "home");
+            Directory.CreateDirectory(Path.Combine(legacy, "state"));
+            File.WriteAllText(Path.Combine(legacy, "state", "settings.json"),
+                """{"PortalSeedUrl":"https://elearning.usm.my/sidang2627/my/"}""");
+            File.WriteAllText(Path.Combine(legacy, "state", "cognicustos.db"), "db-bytes");
+
+            var first = DataHome.Prepare(target, legacy);
+            var second = DataHome.Prepare(target, legacy);
+
+            var copiedSettings = File.Exists(Path.Combine(target, "state", "settings.json"));
+            var copiedDb = File.Exists(Path.Combine(target, "state", "cognicustos.db"));
+            var marker = File.Exists(Path.Combine(target, DataHome.MarkerFileName));
+
+            try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      migrated={first.Migrated} again={second.Migrated} " +
+                              $"settings={copiedSettings} db={copiedDb} marker={marker}");
+            return Task.FromResult(first.Migrated && !second.Migrated && copiedSettings && copiedDb && marker);
+        });
+
+        await Check("data home: an earlier version's folder beside the program is found and copied", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datahome-sibling-" + Guid.NewGuid().ToString("N")[..6]);
+            var oldProgram = Path.Combine(baseDir, "CogniCustos-ver1.0.4-win-x64");
+            var newProgram = Path.Combine(baseDir, "CogniCustos-ver1.0.6-win-x64");
+            Directory.CreateDirectory(Path.Combine(oldProgram, "data", "state"));
+            Directory.CreateDirectory(newProgram);
+            File.WriteAllText(Path.Combine(oldProgram, "data", "state", "settings.json"),
+                """{"PortalSeedUrl":"from-the-old-version"}""");
+
+            var found = DataHome.FindLegacyData(newProgram);
+            var target = Path.Combine(baseDir, "home");
+            var prepared = DataHome.Prepare(target, found);
+
+            var copiedFile = Path.Combine(target, "state", "settings.json");
+            var copied = File.Exists(copiedFile)
+                         && File.ReadAllText(copiedFile).Contains("from-the-old-version", StringComparison.Ordinal);
+
+            try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      found='{found}' migrated={prepared.Migrated} copied={copied}");
+            return Task.FromResult(found is not null && prepared.Migrated && copied);
+        });
+
+        await Check("settings: an old file keeps its values and gains a version", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path,
+                """{"PortalSeedUrl":"https://elearning.usm.my/sidang2627/my/","WebAllowedDomains":["elearning.usm.my"]}""");
+
+            var loaded = SettingsStore.Load(path);
+            SettingsStore.Save(path, loaded);
+            var text = File.ReadAllText(path);
+
+            try { Directory.Delete(dir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      version={loaded.SchemaVersion} seed='{loaded.PortalSeedUrl}' " +
+                              $"domains={loaded.WebAllowedDomains?.Count} written={text.Contains("\"SchemaVersion\"")}");
+            return Task.FromResult(loaded.SchemaVersion == SettingsStore.CurrentVersion
+                                   && loaded.PortalSeedUrl == "https://elearning.usm.my/sidang2627/my/"
+                                   && loaded.WebAllowedDomains is { Count: 1 }
+                                   && text.Contains("\"SchemaVersion\"", StringComparison.Ordinal));
+        });
+
+        await Check("settings: a key this build does not know survives a round trip", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-unknown-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, """{"PortalSeedUrl":"x","futureSetting":42}""");
+
+            var loaded = SettingsStore.Load(path);
+            SettingsStore.Save(path, loaded);
+            var text = File.ReadAllText(path);
+
+            try { Directory.Delete(dir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      kept={text.Contains("futureSetting")}");
+            return Task.FromResult(text.Contains("futureSetting", StringComparison.Ordinal));
+        });
+
+        await Check("settings: an unreadable file is kept beside the new one, not thrown away", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-broken-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, "{ this is not json");
+
+            var loaded = SettingsStore.Load(path);
+            var backups = Directory.GetFiles(dir, "settings.broken-*.json");
+
+            try { Directory.Delete(dir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      backups={backups.Length} defaults={loaded.SchemaVersion == SettingsStore.CurrentVersion}");
+            return Task.FromResult(backups.Length == 1 && loaded.SchemaVersion == SettingsStore.CurrentVersion);
+        });
+
+        await Check("data home: the data can be moved to another folder, and the old one survives", () =>
+        {
+            var baseDir = Path.Combine(AppContext.BaseDirectory, "datamove-" + Guid.NewGuid().ToString("N")[..6]);
+            var from = Path.Combine(baseDir, "from");
+            var to = Path.Combine(baseDir, "to");
+            Directory.CreateDirectory(Path.Combine(from, "state"));
+            Directory.CreateDirectory(Path.Combine(from, "models", "builtin"));
+            File.WriteAllText(Path.Combine(from, "state", "cognicustos.db"), "db-bytes");
+            File.WriteAllText(Path.Combine(from, "models", "builtin", "m.gguf"), "gguf");
+
+            var moved = DataHome.MoveData(from, to);
+            var copiedDb = File.ReadAllText(Path.Combine(to, "state", "cognicustos.db"));
+            var copiedModel = File.Exists(Path.Combine(to, "models", "builtin", "m.gguf"));
+            var oldStillThere = File.Exists(Path.Combine(from, "state", "cognicustos.db"));
+
+            try { Directory.Delete(baseDir, true); } catch { /* temp */ }
+
+            Console.WriteLine($"      moved={moved.Migrated} db={copiedDb} model={copiedModel} old={oldStillThere}");
+            return Task.FromResult(moved.Migrated && copiedDb == "db-bytes" && copiedModel && oldStillThere);
+        });
+
+        await Check("updates: release tags compare the way versions do", () =>
+        {
+            var parsed = UpdateService.ParseTag("ver1.0.9_261201");
+            var newer = UpdateService.Compare(UpdateService.ParseTag("ver1.0.10_261201"),
+                UpdateService.ParseTag("ver1.0.9_261201"));
+            var same = UpdateService.Compare(UpdateService.ParseTag("ver1.0.9_261201"),
+                UpdateService.ParseTag("ver1.0.9_261202"));
+            var junk = UpdateService.ParseTag("nonsense");
+
+            Console.WriteLine($"      1.0.9=({parsed.Major},{parsed.Minor},{parsed.Build}) newer={newer} same={same} junk=({junk.Major},{junk.Minor},{junk.Build})");
+            return Task.FromResult(
+                parsed == (1, 0, 9) && newer > 0 && same == 0
+                && junk == (0, 0, 0)
+                && UpdateService.CurrentVersion().Split('.').Length == 3);
+        });
+
+        await Check("parsing: clock times follow the way the text writes them", () =>
+        {
+            var keywords = new InfoKeywords();
+            var cases = new (string Text, string? Start, string? End)[]
+            {
+                ("Due 11:59 PM", "23:59", "23:59"),
+                ("Starts 12:00 AM", "00:00", "01:00"),
+                ("Tutorial 09:00-10:30", "09:00", "10:30"),
+                ("活动 下午 3 点", "15:00", "16:00"),
+                ("9 点半见", "09:30", "10:30"),
+                ("no time here", null, null),
+            };
+
+            var ok = true;
+            foreach (var (text, start, end) in cases)
+            {
+                var got = keywords.FindTime(text);
+                if (got?.Start != start || got?.End != end)
+                {
+                    ok = false;
+                    Console.WriteLine($"      '{text}' -> ({got?.Start}, {got?.End}); expected ({start}, {end})");
+                }
+            }
+
+            Console.WriteLine($"      checked {cases.Length} clock strings");
+            return Task.FromResult(ok);
+        });
+
+        await Check("mail: the sender and the time reach the card", async () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "mail-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "m1.eml"),
+                "From: Prof Lim <lim@usm.my>\nSubject: Lab 5\nDate: 2026-12-04\n\nLab 5 is due next Friday.\n");
+
+            var items = await new InboxInfoSource(dir).FetchAsync(CancellationToken.None);
+            var item = items.Single();
+            var ok = item.From == "Prof Lim <lim@usm.my>" && item.When is not null;
+
+            try { Directory.Delete(dir, true); } catch { }
+
+            Console.WriteLine($"      from={item.From} when={item.When:yyyy-MM-dd HH:mm}");
+            return ok;
+        });
+
+        await Check("settings: a custom Ollama address is used, the local default otherwise", () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "ollama-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(Path.Combine(root, "state"));
+            var settingsPath = Path.Combine(root, "state", "settings.json");
+            var models = new ModelRouter();
+
+            var byDefault = new LocalModelService(models, settingsPath, Path.Combine(root, "models")).OllamaBaseUrl;
+            SettingsStore.Save(settingsPath, new AppSettings { OllamaBaseUrl = "http://192.168.1.9:11434" });
+            var custom = new LocalModelService(models, settingsPath, Path.Combine(root, "models")).OllamaBaseUrl;
+
+            try { Directory.Delete(root, true); } catch { }
+
+            Console.WriteLine($"      default={byDefault} custom={custom}");
+            return Task.FromResult(byDefault == "http://127.0.0.1:11434" && custom == "http://192.168.1.9:11434");
+        });
+
+        await Check("local models: the recommendation follows the machine's memory", () =>
+        {
+            var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);
+            var mid = LocalModelCatalog.Recommend(16L * 1024 * 1024 * 1024);
+            var large = LocalModelCatalog.Recommend(64L * 1024 * 1024 * 1024);
+
+            Console.WriteLine($"      4GB->{small.Id} 16GB->{mid.Id} 64GB->{large.Id}");
+            return Task.FromResult(
+                small.Id == "qwen2.5-0.5b"
+                && mid.Id == "qwen2.5-3b"
+                && large.Id == "qwen2.5-7b"
+                && LocalModelCatalog.ByFileName(LocalModelCatalog.Default.FileName)?.Id == LocalModelCatalog.DefaultId
+                && LocalModelCatalog.ById("no-such-model") is null);
+        });
+
+        await Check("changes: every target the app registers has a rendering rule", () =>
+        {
+            var samples = new (string Target, string Payload)[]
+            {
+                (BuiltinTools.TargetTasksAdd, """{"title":"T","due":"2026-12-04","level":"short"}"""),
+                (PlannerTools.TargetPlanAdd, """{"title":"P","level":"mid","due":"2026-12-04"}"""),
+                (PlannerTools.TargetScheduleAdd, """{"date":"2026-12-04","start":"15:00","end":"17:00","title":"S"}"""),
+                (BuiltinTools.TargetTasksComplete, """{"id":1}"""),
+                (BuiltinTools.TargetKbIndex, """{"source":"s","text":"t"}"""),
+                (BuiltinTools.TargetTasksUpdate, """{"id":1,"title":"T","due":"2026-12-05","level":"short"}"""),
+                (PlannerTools.TargetScheduleUpdate, """{"id":1,"date":"2026-12-04","start":"16:00","end":"18:00","title":"S"}"""),
+                (PortalProposals.TargetFile, """{"url":"https://elearning.usm.my/x/y.pdf","title":"Course Planner","course":"CMT221W"}"""),
+                (PortalProposals.TargetArchive, """{"title":"CMT221W · Lab 5"}""")
+            };
+
+            var unrendered = new List<string>();
+            foreach (var (target, payload) in samples)
+            {
+                var narrative = ChangeRenderer.Describe(new Change(target, payload));
+                var line = narrative.Line ?? string.Empty;
+                var unknown = line.Contains("没有对应的渲染规则", StringComparison.Ordinal)
+                              || line.Contains("No rendering rule", StringComparison.Ordinal)
+                              || line.StartsWith("未知变更类型", StringComparison.Ordinal)
+                              || line.StartsWith("Unknown change type", StringComparison.Ordinal);
+                if (unknown || !string.IsNullOrEmpty(narrative.Problem))
+                    unrendered.Add($"{target} line='{line}' problem='{narrative.Problem}'");
+            }
+
+            Console.WriteLine($"      targets={samples.Length} unrendered={unrendered.Count}" +
+                              (unrendered.Count == 0 ? string.Empty : " " + string.Join(",", unrendered)));
+            return Task.FromResult(unrendered.Count == 0);
+        });
+
         await Check("portal: an event the portal dropped becomes an archive card, and confirming archives the row", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "portal-gone-" + Guid.NewGuid().ToString("N")[..6]);
@@ -3923,7 +4173,7 @@ internal static class Program
             return outcome.PagesRead >= 2
                    && outcome.EventsFound == 1
                    && outcome.Cards >= 1
-                   && pending.Any(p => p.Target == BuiltinTools.TargetTasksAdd)
+                   && pending.Any(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksAdd))
                    && raw.Any(a => a.Source.Contains("localhost", StringComparison.OrdinalIgnoreCase));
         });
 
@@ -3980,8 +4230,9 @@ internal static class Program
             };
 
             var first = await PortalProposals.StageAsync(events, rt.Tasks, rt.Schedule, rt.Gate, "portal");
-            var updateCard = rt.Gate.Pending().FirstOrDefault(p => p.Target == BuiltinTools.TargetTasksUpdate);
-            var addCard = rt.Gate.Pending().FirstOrDefault(p => p.Target == BuiltinTools.TargetTasksAdd);
+            // one card can now carry both a calendar entry and a task, so look at its changes
+            var updateCard = rt.Gate.Pending().FirstOrDefault(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksUpdate));
+            var addCard = rt.Gate.Pending().FirstOrDefault(p => p.Changes.Any(c => c.Target == BuiltinTools.TargetTasksAdd));
 
             var updateApproved = updateCard is not null && rt.Gate.Approve(updateCard.Id).Ok;
             var addApproved = addCard is not null && rt.Gate.Approve(addCard.Id).Ok;
@@ -4760,6 +5011,49 @@ internal static class Program
             }
         });
 
+        await Check("upgrade path: an old data folder moves into the home, its settings gain a version and keep every field, its v12 database opens at v13", async () =>
+        {
+            // TW's steps (data folder found beside the program and copied, settings stamped with a version)
+            // and ours (schema 13) run one after the other on one made-up folder of an earlier version
+            var dir = Path.Combine(AppContext.BaseDirectory, "upgrade-" + Guid.NewGuid().ToString("N")[..6]);
+            var program = Path.Combine(dir, "CogniCustos-ver1.0.4-win-x64");
+            var legacy = Path.Combine(program, "data");
+            var legacyDb = Path.Combine(legacy, "state", "cognicustos.db");
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(legacy, "state"));
+                var oldTasks = new SqliteTaskStore(legacyDb);
+                await oldTasks.AddAsync("made-up task from 1.0.4", "2026-12-01");
+                ExecSql(legacyDb, "DROP TABLE portal_reads; DROP TABLE portal_requests; DROP TABLE portal_cards; PRAGMA user_version = 12;");
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                File.WriteAllText(Path.Combine(legacy, "state", "settings.json"), """
+                    { "PortalSeedUrl": "https://portal.example.invalid/my/", "PortalProfilePendingDelete": true,
+                      "StudyPlanLook": "navy", "StudyPlanColors": [ { "Subject": "ABC101", "Hue": 3 } ] }
+                    """);
+
+                var home = Path.Combine(dir, "home");
+                var prepared = DataHome.Prepare(home, DataHome.FindLegacyData(program));
+                var rt = CogniCustosRuntime.Create(prepared.Root);
+                var db = Path.Combine(prepared.Root, "state", "cognicustos.db");
+                var settings = SettingsStore.Load(rt.SettingsPath);
+                var kept = (await rt.Tasks.ListAsync()).Any(t => t.Title == "made-up task from 1.0.4");
+
+                Console.WriteLine($"      migrated={prepared.Migrated} schema=v{UserVersion(db)} portal_reads={TableCount(db, "portal_reads")} " +
+                                  $"settings=v{settings.SchemaVersion} look={settings.StudyPlanLook} colours={settings.StudyPlanColors?.Count} " +
+                                  $"seed={settings.PortalSeedUrl is not null} pending={settings.PortalProfilePendingDelete} task={kept}");
+                return prepared.Migrated && UserVersion(db) == SqliteSchema.Version && TableCount(db, "portal_reads") == 0
+                       && kept && settings.SchemaVersion == SettingsStore.CurrentVersion
+                       && settings.StudyPlanLook == "navy" && settings.StudyPlanColors is [{ Subject: "ABC101", Hue: 3 }]
+                       && settings.PortalSeedUrl == "https://portal.example.invalid/my/" && settings.PortalProfilePendingDelete
+                       && string.Equals(rt.SettingsPath, Path.Combine(prepared.Root, "state", "settings.json"), StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
         await Check("portal log: rows read back newest first; 180 days are kept by instant, pending cards keep their facts", async () =>
         {
             var dir = Path.Combine(AppContext.BaseDirectory, "portallog-" + Guid.NewGuid().ToString("N")[..6]);
@@ -5246,8 +5540,9 @@ internal static class Program
                         PortalChange.TimeChanged, Block: oldBlock, OldWhen: "2026-12-05 09:00-11:00"),
                 };
 
-                var changes = matches.Select(PortalProposals.Build).Where(b => b.Target is not null)
-                    .Select(b => new Change(b.Target!, b.Payload)).ToList();
+                // one event can turn into two changes now (a calendar entry and a task, TW 886f9fc)
+                var changes = matches.Select(PortalProposals.Build).Where(b => b.Changes is not null)
+                    .SelectMany(b => b.Changes!).ToList();
                 var files = PortalProposals.StageDocuments(
                     [("ABC101", new PortalActivity("resource", "Course Planner 2026/2027 File",
                         new Uri("https://portal.example.invalid/mod/resource/view.php?id=25928"), "25928"))],

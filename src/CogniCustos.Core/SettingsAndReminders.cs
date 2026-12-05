@@ -7,8 +7,34 @@ namespace CogniCustos.Core;
 /// <summary>Everything the user can change about wiring. Stored next to the state, never in the workspace root.</summary>
 public sealed record AppSettings
 {
+    /// <summary>
+    /// Which layout this file has. 0 means "written before 1.0.5, no version field"; the loader
+    /// migrates older layouts up to <see cref="SettingsStore.CurrentVersion"/> and never mistakes
+    /// an old file for a current one.
+    /// </summary>
+    public int SchemaVersion { get; init; }
+
+    /// <summary>
+    /// Keys this build does not know. They are written back unchanged, so a newer version's
+    /// settings survive a round trip through an older build (and the reverse).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement>? Unknown { get; init; }
+
+    /// <summary>The interface language last chosen ("zh" / "en"); null means "use the default".</summary>
+    public string? UiLanguage { get; init; }
+
+    /// <summary>
+    /// Folder for the big things (database, knowledge base, models, downloaded material). Null
+    /// means "inside the per-user folder"; the settings themselves never follow this.
+    /// </summary>
+    public string? DataRoot { get; init; }
+
     /// <summary>Which local inference the app should use: the bundled one or the user's Ollama.</summary>
     public string LocalModelSource { get; init; } = "builtin";
+
+    /// <summary>File name of the bundled model last installed (which size the person picked).</summary>
+    public string? LocalModelFile { get; init; }
 
     /// <summary>False after the bundled model has been removed (or before it was ever installed).</summary>
     public bool BuiltInInstalled { get; init; } = true;
@@ -82,23 +108,76 @@ public sealed record PlanLeftOut(string ProposalId, System.Collections.Generic.L
 
 public static class SettingsStore
 {
+    /// <summary>Bump this when a setting is renamed or reshaped; add the step to <see cref="SettingsMigrations"/>.</summary>
+    public const int CurrentVersion = 1;
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
     public static AppSettings Load(string path)
     {
+        if (!File.Exists(path)) return new AppSettings { SchemaVersion = CurrentVersion };
+
         try
         {
-            if (File.Exists(path))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? new AppSettings();
+            var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Options)
+                           ?? new AppSettings();
+            return SettingsMigrations.Apply(settings) with { SchemaVersion = CurrentVersion };
         }
-        catch { /* fall back to defaults rather than refusing to start */ }
-        return new AppSettings();
+        catch (Exception)
+        {
+            // an unreadable file must not be silently thrown away: keep a copy, then start clean
+            TryKeepBroken(path);
+            return new AppSettings { SchemaVersion = CurrentVersion };
+        }
     }
 
     public static void Save(string path, AppSettings settings)
     {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(path, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(path,
+            JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion }, Options));
     }
+
+    private static void TryKeepBroken(string path)
+    {
+        try
+        {
+            var backup = Path.Combine(Path.GetDirectoryName(path)!,
+                $"{Path.GetFileNameWithoutExtension(path)}.broken-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            File.Copy(path, backup, overwrite: false);
+        }
+        catch (Exception)
+        {
+            // a backup that cannot be written must not stop the app from starting
+        }
+    }
+}
+
+/// <summary>
+/// The upgrades one settings layout needs. Only renames/reshapes belong here; a setting that is
+/// merely added needs nothing, because a missing key already means "use the default".
+/// </summary>
+public static class SettingsMigrations
+{
+    public static AppSettings Apply(AppSettings settings)
+    {
+        var version = settings.SchemaVersion;
+
+        // 0 = before 1.0.5. Nothing was renamed in the first release that carries a version, so this
+        // step only stamps the file; it exists as the place where the next rename goes.
+        if (version < 1) settings = FromZeroToOne(settings);
+
+        return settings;
+    }
+
+    private static AppSettings FromZeroToOne(AppSettings settings) => settings with { SchemaVersion = 1 };
 }
 
 /// <summary>Something that should remind the student now: a calendar block about to start, or a task due soon.</summary>

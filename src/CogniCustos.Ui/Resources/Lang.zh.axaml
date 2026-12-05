@@ -2,6 +2,15 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <x:String x:Key="Section.Appearance">界面配置</x:String>
+  <x:String x:Key="Settings.Storage.Header">数据目录与更新</x:String>
+  <x:String x:Key="Settings.Storage.Note">数据库、知识库、本地模型和下载的课件都在数据目录；设置与登录档案留在本机的用户目录。换到别的盘可以释放系统盘空间。</x:String>
+  <x:String x:Key="Settings.Storage.Apply">应用并复制</x:String>
+  <x:String x:Key="Settings.Storage.DataLabel">数据文件夹</x:String>
+  <x:String x:Key="Settings.Storage.Restart">已保存；重启后使用新的数据目录。</x:String>
+  <x:String x:Key="Settings.Storage.UpdateNote">检查 GitHub 上的最新发布；有新版会下载并解压到更新目录，不会自动替换正在运行的程序。</x:String>
+  <x:String x:Key="Settings.Storage.CheckUpdate">检查更新</x:String>
+  <x:String x:Key="Settings.Storage.Checking">检查中…</x:String>
+  <x:String x:Key="Settings.Storage.Version">当前版本：{0}</x:String>
   <x:String x:Key="Appearance.Hint">开发用的预览：点一个按钮就打开对应的界面状态，方便检查布局。只在演示数据下显示。</x:String>
   <x:String x:Key="Appearance.Home">主页</x:String>
   <x:String x:Key="Appearance.Reminder">提醒抽屉</x:String>
@@ -10,6 +19,7 @@
   <x:String x:Key="Appearance.Help">帮助面板</x:String>
   <x:String x:Key="Appearance.Settings">设置页</x:String>
   <x:String x:Key="Calendar.Title">日历</x:String>
+  <x:String x:Key="Calendar.AllDay">全天</x:String>
   <x:String x:Key="Calendar.Year">年：</x:String>
   <x:String x:Key="Calendar.Month">月：</x:String>
   <x:String x:Key="Calendar.Open">打开日历</x:String>
@@ -388,6 +398,8 @@
   <x:String x:Key="Settings.Model.LocalModelNone">未安装本地模型</x:String>
   <x:String x:Key="Settings.Model.LocalModelNote">本软件的部分功能与隐私控制依赖本地模型。卸载本地模型可以释放硬件资源，但不建议这样做。如果本机硬件与已安装的模型不匹配，可点「Check」获取针对本机的推荐。</x:String>
   <x:String x:Key="Settings.Model.Check">检查</x:String>
+  <x:String x:Key="Settings.Model.PickHeader">选择本地模型（先选，再下载）</x:String>
+  <x:String x:Key="Settings.Model.Recommend">根据硬件配置选择推荐项目：{0}</x:String>
   <x:String x:Key="Settings.Model.CheckTitle">检查</x:String>
   <x:String x:Key="Settings.Model.CheckPending">硬件检测与模型推荐尚未实现。</x:String>
   <x:String x:Key="Settings.Model.Delete">删除</x:String>
@@ -424,6 +436,7 @@
   <x:String x:Key="Settings.Email.Header">邮件抓取配置</x:String>
   <x:String x:Key="Settings.Email.Note">默认由每日抓取读取 Thunderbird 保存在本机的邮件副本。下面的手动账号是进阶选项，只用于 Thunderbird 处理不了的情况。</x:String>
   <x:String x:Key="Settings.Email.Add">添加账号</x:String>
+  <x:String x:Key="Settings.Email.OnlyOneHint">只读这一个邮箱：保留它，其他邮箱不再读取。</x:String>
   <x:String x:Key="Settings.Email.Address">邮箱地址</x:String>
   <x:String x:Key="Settings.Email.Server">IMAP 服务器 / 端口</x:String>
   <x:String x:Key="Settings.Email.Secret">应用密码</x:String>
@@ -564,6 +577,7 @@
   <x:String x:Key="Demo.Portal.Render.File">从门户下载「{0}」并收进知识库（只下载这一个文件）</x:String>
   <x:String x:Key="Demo.Portal.Render.Archive">归档「{0}」（隐藏，不删除）</x:String>
   <x:String x:Key="Demo.Portal.Render.Date">{0}（{1}）</x:String>
+  <x:String x:Key="Confirm.Working">正在处理…（下载课件可能需要几秒）</x:String>
   <x:String x:Key="Settings.Web.Add">添加网页</x:String>
   <x:String x:Key="Settings.Web.Remove">删除</x:String>
   <x:String x:Key="Settings.Web.Watermark">https://…</x:String>
@@ -682,7 +696,7 @@
   <x:String x:Key="Reader.Summary">概要</x:String>
   <x:String x:Key="Reader.Contents">页码目录</x:String>
   <x:String x:Key="Reader.Reading">正在通读整份文件…</x:String>
-  <x:String x:Key="Reader.Ask">询问 AI 教导</x:String>
+  <x:String x:Key="Reader.Ask">提问</x:String>
   <x:String x:Key="Reader.Thinking">正在想…</x:String>
   <x:String x:Key="Reader.AskPlaceholder">也可以接着问：这页想先讲哪里？</x:String>
   <x:String x:Key="Reader.ClearSelection">取消框选</x:String>
@@ -690,7 +704,7 @@
   <x:String x:Key="Reader.Selection">框选内容</x:String>
   <x:String x:Key="Reader.SelectionPicture">框选的是图片 / 图形，不是文字</x:String>
   <x:String x:Key="Reader.Log">讲评</x:String>
-  <x:String x:Key="Reader.LogEmpty">框选页面上的一段，再点"询问 AI 教导"；也可以直接在下面提问。讲解会出现在这里。</x:String>
+  <x:String x:Key="Reader.LogEmpty">框选页面上的一段，再点"提问"；也可以直接在下面提问。讲解会出现在这里。</x:String>
   <x:String x:Key="Reminder.Block">日程马上开始</x:String>
   <x:String x:Key="Reminder.Task">任务快到期</x:String>
   <x:String x:Key="Reminder.When.Block">{0} {1}</x:String>

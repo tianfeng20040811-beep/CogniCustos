@@ -55,6 +55,7 @@ public sealed class SettingsViewModel : ObservableObject
         EmailRetrieval = new EmailRetrievalViewModel();
         WebBrowsing = new WebBrowsingViewModel();
         Portal = new PortalViewModel();
+        Storage = new StorageViewModel();
     }
 
     /// <summary>The content of 隐私设置: how the cloud check works, and the outbound record.</summary>
@@ -68,6 +69,9 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>The content of 学校门户: address, sign-in and reading, and what the reader can and cannot do.</summary>
     public PortalViewModel Portal { get; }
+
+    /// <summary>Where the big files live, and the update check.</summary>
+    public StorageViewModel Storage { get; }
 
     /// <summary>
     /// Raised by "查看读取记录 ›" after the privacy section is selected: the page brings the portal's

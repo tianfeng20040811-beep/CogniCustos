@@ -89,7 +89,7 @@ public sealed partial class RuntimeShellDataSource
                 _ => PortalLoginState.SignedOut,
             },
             SignedInAt: login.State == PortalSessionState.SignedOut ? null : login.SignedInAt?.LocalDateTime,
-            HasBrowserData: Directory.Exists(PortalProfileDirectory),
+            HasBrowserData: Directory.Exists(PortalProfileDirectory) || KeptSignInFiles().Any(File.Exists),
             LastReadAt: last?.StartedAt.LocalDateTime,
             LastReadPages: last?.PagesRead ?? 0,
             Busy: _rt.Portal.IsBusy || Volatile.Read(ref _portalSigningIn) != 0 || Volatile.Read(ref _portalSigningOut) != 0);
@@ -98,9 +98,69 @@ public sealed partial class RuntimeShellDataSource
     // ---------- signing in and out ----------
 
     /// <summary>
+    /// Where the kept sign-in lives (TW ccb1e40): the data folder, sealed with DPAPI for this Windows user. Written
+    /// at 完成登录; deleted by 退出并清除 and when a read or a download meets the portal's sign-in page.
+    /// </summary>
+    // the settings folder, not the data folder: a data-folder move copies the data folder, and a copy of
+    // the sign-in there would survive a sign-out (the data folder's old file is still read and cleared)
+    private string PortalCookiePath => PortalCookieStore.PathFor(_rt.ConfigRoot);
+
+    private string OldPortalCookiePath => PortalCookieStore.PathFor(_rt.Root);
+
+    /// <summary>
+    /// Puts the kept sign-in back into memory when the jar is empty (at start-up and before a read), so signing
+    /// in is needed only when the site rejects it. It is not a sign-in: no row in the record, and the time the
+    /// card shows is when those cookies were saved.
+    /// </summary>
+    private void RestorePortalSession()
+    {
+        if (!_rt.Portal.Session.IsEmpty) return;
+
+        var saved = PortalCookieStore.Load(PortalCookiePath);
+        if (saved.Count == 0 && File.Exists(OldPortalCookiePath))
+        {
+            // kept by an earlier build in the data folder: move it to the settings folder once
+            saved = PortalCookieStore.Load(OldPortalCookiePath);
+            if (saved.Count > 0) PortalCookieStore.Save(PortalCookiePath, saved);
+            PortalCookieStore.Clear(OldPortalCookiePath);
+            if (saved.Count == 0) return;
+        }
+        else if (saved.Count == 0)
+        {
+            return;
+        }
+
+        DateTimeOffset savedAt;
+        try
+        {
+            savedAt = new DateTimeOffset(File.GetLastWriteTime(PortalCookiePath));
+        }
+        catch (Exception)
+        {
+            savedAt = DateTimeOffset.Now;
+        }
+
+        _rt.Portal.Session.Replace(saved, savedAt);
+    }
+
+    /// <summary>
+    /// Every place a kept sign-in can be: the data folder it is written to, and the settings folder, where a copy
+    /// stays when the data folder is moved away from its default place (DataHome.MoveData leaves the old folder).
+    /// </summary>
+    private IEnumerable<string> KeptSignInFiles() =>
+        new[] { PortalCookiePath, OldPortalCookiePath }.Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Deletes the kept sign-in: at 退出并清除, and when the site answered with its sign-in page (the cookies are dead).</summary>
+    private void ForgetKeptSignIn()
+    {
+        foreach (var path in KeptSignInFiles()) PortalCookieStore.Clear(path);
+    }
+
+    /// <summary>
     /// Opens the sign-in window on the saved address, in the interface language. On 完成登录 the cookies go into
-    /// the in-memory session (one "sign-in" row in the record) and the portal's site is allowed for reading;
-    /// a window that ends any other way changes nothing. Cancelling <paramref name="ct"/> closes the window.
+    /// the session (one "sign-in" row in the record) and are kept between runs, and the portal's site is allowed
+    /// for reading; a window that ends any other way changes nothing. Cancelling <paramref name="ct"/> closes the
+    /// window.
     /// </summary>
     public async Task<PortalSignInResult> PortalSignInAsync(CancellationToken ct)
     {
@@ -152,6 +212,8 @@ public sealed partial class RuntimeShellDataSource
             if (!probe.Covers(seed.Host)) return new PortalSignInResult(PortalSignInOutcome.NoCookies);
 
             _rt.Portal.SignedIn(login.Cookies);
+            // kept between runs (TW ccb1e40): DPAPI, this Windows user only; 退出并清除 deletes it again
+            PortalCookieStore.Save(PortalCookiePath, login.Cookies);
             // signing in is this site's approval: the reader never requests a site that is not allowed
             _rt.WebSources.Allow(seed.Host);
 
@@ -165,7 +227,7 @@ public sealed partial class RuntimeShellDataSource
     }
 
     /// <summary>
-    /// Forgets the session (one "sign-out" row) and deletes the sign-in window's browser folder. Refused while
+    /// Forgets the session (one "sign-out" row), deletes the kept sign-in and the sign-in window's browser folder. Refused while
     /// the window is open. A folder the browser still holds is deleted at the next start
     /// (<see cref="AppSettings.PortalProfilePendingDelete"/>). The allow-list keeps the site: web reading
     /// shares it.
@@ -185,6 +247,8 @@ public sealed partial class RuntimeShellDataSource
                 throw new InvalidOperationException("the browser folder is not one this app may delete");
 
             _rt.Portal.SignOut();
+            // the kept sign-in goes too, at once: it is a plain file, never held by the browser
+            ForgetKeptSignIn();
 
             var settings = SettingsStore.Load(_rt.SettingsPath);
             if (clear == PortalProfileClear.InUse)
@@ -241,6 +305,8 @@ public sealed partial class RuntimeShellDataSource
         if (Volatile.Read(ref _portalSigningIn) != 0 || Volatile.Read(ref _portalSigningOut) != 0)
             return ReadEnded(started, PortalProblem.Busy, PortalNextStep.None);
 
+        RestorePortalSession();
+
         var pages = progress is null
             ? null
             : new PortalRelay<PortalCrawlProgress>(p => progress.Report(new PortalReadProgress(p.PagesRead, p.MaxPages)));
@@ -260,6 +326,8 @@ public sealed partial class RuntimeShellDataSource
             Note("read", ex.GetType().Name);
             return ReadEnded(started, PortalProblem.Failed, PortalNextStep.Retry);
         }
+
+        if (outcome.Problem == PortalReadProblem.Expired) ForgetKeptSignIn();
 
         var (problem, next) = Mapped(outcome.Problem);
         var counts = outcome.Counts;
@@ -333,6 +401,7 @@ public sealed partial class RuntimeShellDataSource
         if (outcome.Ok) return new PortalDownloadResult(true, outcome.Name, outcome.Pages, PortalProblem.None);
 
         Note("download", outcome.Problem + " " + outcome.Detail);
+        if (outcome.Problem == PortalFileProblem.Expired) ForgetKeptSignIn();
         return new PortalDownloadResult(false, null, 0, outcome.Problem switch
         {
             PortalFileProblem.Expired => PortalProblem.Expired,
@@ -486,7 +555,11 @@ public sealed partial class RuntimeShellDataSource
     /// <summary>A card with no facts row: the kind from its target, the title and dates from its payload; no course, no read.</summary>
     private static PortalCardInfo FallbackCardInfo(Proposal proposal)
     {
-        var change = proposal.Changes.FirstOrDefault();
+        // a deadline card carries its calendar entry first and its task second (TW 886f9fc): the task says
+        // what the card is, so a card staged without facts is still drawn as a deadline, not as a class
+        var change = proposal.Changes.FirstOrDefault(c =>
+                         string.Equals(c.Target, BuiltinTools.TargetTasksAdd, StringComparison.OrdinalIgnoreCase))
+                     ?? proposal.Changes.FirstOrDefault();
         var target = (change?.Target ?? string.Empty).ToLowerInvariant();
         var kind = target switch
         {

@@ -24,4 +24,10 @@
     <PackageReference Include="Avalonia.Fonts.Inter" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- the app icon: shown in the window/taskbar (ico) and used by the host as the exe icon -->
+    <AvaloniaResource Include="Assets\app.ico" />
+    <AvaloniaResource Include="Assets\app.png" />
+  </ItemGroup>
+
 </Project>

@@ -846,10 +846,25 @@ public sealed class PortalService
     /// <summary>
     /// Imports one course document into the knowledge base (citable). The app downloads and reads the file
     /// first (<see cref="DownloadAndApproveAsync"/>), so this only imports what was prepared; the gate runs it
-    /// with no transaction open. A caller that approves the card directly (the command line) gets the same
-    /// download here, synchronously.
+    /// with no transaction open. A caller that approves the card directly (the ordinary confirm, the command
+    /// line) gets the download here: on the thread pool, 90 seconds at most (TW 3afe9fc).
     /// </summary>
     private ToolResult ApplyDownload(string payload)
+    {
+        // the applier can run on the UI thread (a confirm click): the download and the PDF parse must
+        // not run there, or the whole window freezes until the file is in
+        try
+        {
+            return Task.Run(() => ApplyDownloadAsync(payload)).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Fail(PromptLanguage.L(
+                "下载课件时出错：" + ex.Message, "The material could not be downloaded: " + ex.Message));
+        }
+    }
+
+    private async Task<ToolResult> ApplyDownloadAsync(string payload)
     {
         if (_knowledge is null || _filesDir is null)
             return ToolResult.Fail(PromptLanguage.L("知识库没有接上，无法下载课件。", "The knowledge base is not attached; the file cannot be imported."));
@@ -859,7 +874,9 @@ public sealed class PortalService
         if (ReadFilePayload(payload, null) is not { } file)
             return ToolResult.Fail(PromptLanguage.L("卡片里没有文件地址。", "The card has no file address."));
 
-        var fetched = FetchFileAsync(file, null, CancellationToken.None).GetAwaiter().GetResult();
+        // through the same throttled, logged reader as "download and add"; a stuck download gives up
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var fetched = await FetchFileAsync(file, null, timeout.Token).ConfigureAwait(false);
         if (fetched.Path is null)
             return ToolResult.Fail(PromptLanguage.L("下载失败：" + fetched.Detail, "Download failed: " + fetched.Detail));
 

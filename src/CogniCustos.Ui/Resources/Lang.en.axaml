@@ -2,6 +2,15 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <x:String x:Key="Section.Appearance">Appearance</x:String>
+  <x:String x:Key="Settings.Storage.Header">Data folder and updates</x:String>
+  <x:String x:Key="Settings.Storage.Note">The database, knowledge base, local models and downloaded material live in the data folder; the settings and the saved login stay in your user folder. Moving the data to another drive frees space on the system one.</x:String>
+  <x:String x:Key="Settings.Storage.Apply">Apply and copy</x:String>
+  <x:String x:Key="Settings.Storage.DataLabel">Data folder</x:String>
+  <x:String x:Key="Settings.Storage.Restart">Saved; the new data folder is used after a restart.</x:String>
+  <x:String x:Key="Settings.Storage.UpdateNote">Checks the latest release on GitHub; a newer build is downloaded and unpacked into the updates folder. The running program is not replaced.</x:String>
+  <x:String x:Key="Settings.Storage.CheckUpdate">Check for updates</x:String>
+  <x:String x:Key="Settings.Storage.Checking">Checking…</x:String>
+  <x:String x:Key="Settings.Storage.Version">Version: {0}</x:String>
   <x:String x:Key="Appearance.Hint">A developer preview: each button opens one interface state, for checking the layout. Shown only with the demo data.</x:String>
   <x:String x:Key="Appearance.Home">Home</x:String>
   <x:String x:Key="Appearance.Reminder">Reminder drawer</x:String>
@@ -10,6 +19,7 @@
   <x:String x:Key="Appearance.Help">Help panel</x:String>
   <x:String x:Key="Appearance.Settings">Settings page</x:String>
   <x:String x:Key="Calendar.Title">Calendar</x:String>
+  <x:String x:Key="Calendar.AllDay">All day</x:String>
   <x:String x:Key="Calendar.Year">Year:</x:String>
   <x:String x:Key="Calendar.Month">Month:</x:String>
   <x:String x:Key="Calendar.Open">Open the calendar</x:String>
@@ -388,6 +398,8 @@
   <x:String x:Key="Settings.Model.LocalModelNone">No local model installed</x:String>
   <x:String x:Key="Settings.Model.LocalModelNote">This software includes various features and privacy controls that rely on local models. Uninstalling them frees up hardware resources, which is not recommended. If your hardware is not well suited to the installed model, run Check to get a recommendation for this machine.</x:String>
   <x:String x:Key="Settings.Model.Check">Check</x:String>
+  <x:String x:Key="Settings.Model.PickHeader">Choose a local model (pick first, then download)</x:String>
+  <x:String x:Key="Settings.Model.Recommend">Recommended for this machine: {0}</x:String>
   <x:String x:Key="Settings.Model.CheckTitle">Check</x:String>
   <x:String x:Key="Settings.Model.CheckPending">Hardware detection and model recommendation are not implemented yet.</x:String>
   <x:String x:Key="Settings.Model.Delete">Delete</x:String>
@@ -424,6 +436,7 @@
   <x:String x:Key="Settings.Email.Header">Email retrieval</x:String>
   <x:String x:Key="Settings.Email.Note">By default the daily fetch reads the copy Thunderbird keeps on this machine. Manual accounts (below) are an advanced option for setups Thunderbird cannot handle.</x:String>
   <x:String x:Key="Settings.Email.Add">Add an account</x:String>
+  <x:String x:Key="Settings.Email.OnlyOneHint">Read only this mailbox: keep it and stop reading the others.</x:String>
   <x:String x:Key="Settings.Email.Address">Address</x:String>
   <x:String x:Key="Settings.Email.Server">IMAP server / port</x:String>
   <x:String x:Key="Settings.Email.Secret">App password</x:String>
@@ -564,6 +577,7 @@
   <x:String x:Key="Demo.Portal.Render.File">Download "{0}" from the portal into your knowledge base (only this one file)</x:String>
   <x:String x:Key="Demo.Portal.Render.Archive">Archive "{0}" (hidden, not deleted)</x:String>
   <x:String x:Key="Demo.Portal.Render.Date">{0} ({1})</x:String>
+  <x:String x:Key="Confirm.Working">Working… (a material download can take a few seconds)</x:String>
   <x:String x:Key="Settings.Web.Add">Add page</x:String>
   <x:String x:Key="Settings.Web.Remove">Remove</x:String>
   <x:String x:Key="Settings.Web.Watermark">https://…</x:String>
@@ -683,7 +697,7 @@
   <x:String x:Key="Reader.Summary">Summary</x:String>
   <x:String x:Key="Reader.Contents">Page index</x:String>
   <x:String x:Key="Reader.Reading">Reading the whole file…</x:String>
-  <x:String x:Key="Reader.Ask">Ask the senior</x:String>
+  <x:String x:Key="Reader.Ask">Ask</x:String>
   <x:String x:Key="Reader.Thinking">Thinking…</x:String>
   <x:String x:Key="Reader.AskPlaceholder">Or ask about this page</x:String>
   <x:String x:Key="Reader.ClearSelection">Clear box</x:String>
@@ -691,7 +705,7 @@
   <x:String x:Key="Reader.Selection">In the box</x:String>
   <x:String x:Key="Reader.SelectionPicture">The box covers a picture, not text</x:String>
   <x:String x:Key="Reader.Log">Commentary</x:String>
-  <x:String x:Key="Reader.LogEmpty">Box a part of the page and press Ask the senior, or just type a question below. The explanation appears here.</x:String>
+  <x:String x:Key="Reader.LogEmpty">Box a part of the page and press Ask, or just type a question below. The explanation appears here.</x:String>
   <x:String x:Key="Reminder.Block">Starting soon</x:String>
   <x:String x:Key="Reminder.Task">Due soon</x:String>
   <x:String x:Key="Reminder.When.Block">{0} {1}</x:String>
