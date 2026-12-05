@@ -10,13 +10,14 @@ public sealed class MailFolderRow : ObservableObject
     private bool _enabled;
 
     public MailFolderRow(string account, string folder, string mailbox, string server,
-        double megabytes, bool enabled)
+        double megabytes, bool enabled, string newest = "")
     {
         Account = account;
         Folder = folder;
         Mailbox = mailbox.Length > 0 ? mailbox : account;
         Server = server;
         SizeText = megabytes >= 1 ? $"{megabytes:0.#} MB" : "< 1 MB";
+        Newest = newest;
         _enabled = enabled;
     }
 
@@ -28,6 +29,9 @@ public sealed class MailFolderRow : ObservableObject
 
     public string Server { get; }
     public string SizeText { get; }
+
+    /// <summary>When this folder last changed ("2026-12-04"), empty when unknown.</summary>
+    public string Newest { get; }
 
     /// <summary>Mailbox + folder: what the person recognises.</summary>
     public string Display => $"{Mailbox} / {Folder}";
@@ -56,11 +60,12 @@ public sealed class MailboxRow : ObservableObject
 {
     private bool _enabled;
 
-    public MailboxRow(string mailbox, string server, bool enabled, int folderCount)
+    public MailboxRow(string mailbox, string server, bool enabled, int folderCount, string newest = "")
     {
         Mailbox = mailbox;
         Server = server;
         FolderCount = folderCount;
+        Newest = newest;
         _enabled = enabled;
 
         OnlyCommand = new RelayCommand(() => OnlyRequested?.Invoke(Mailbox));
@@ -69,7 +74,16 @@ public sealed class MailboxRow : ObservableObject
     public string Mailbox { get; }
     public string Server { get; }
     public int FolderCount { get; }
-    public string FolderSummary => $"{FolderCount} " + Localizer.Get("Settings.Email.FolderUnit");
+    public string Newest { get; }
+
+    public string FolderSummary
+    {
+        get
+        {
+            var text = $"{FolderCount} " + Localizer.Get("Settings.Email.FolderUnit");
+            return Newest.Length > 0 ? $"{text} · {Newest}" : text;
+        }
+    }
 
     public void RefreshText() => OnPropertyChanged(nameof(FolderSummary));
 
@@ -237,7 +251,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         foreach (var folder in folders)
         {
             var row = new MailFolderRow(folder.Account, folder.Folder, folder.Mailbox, folder.Server,
-                folder.Megabytes, folder.Enabled);
+                folder.Megabytes, folder.Enabled, folder.Newest);
             row.Toggled += (r, enabled) => MailFolderToggleRequested?.Invoke(r.Account, r.Folder, enabled);
             MailFolders.Add(row);
         }
@@ -258,10 +272,12 @@ public sealed class EmailRetrievalViewModel : ObservableObject
 
         foreach (var group in MailFolders.GroupBy(f => f.Mailbox))
         {
+            var newest = group.Select(f => f.Newest).Where(n => n.Length > 0).DefaultIfEmpty("").Max() ?? "";
             var row = new MailboxRow(group.Key,
                 group.Select(f => f.Server).Distinct().FirstOrDefault() ?? "",
                 group.All(f => f.Enabled),
-                group.Count(f => f.Enabled));
+                group.Count(f => f.Enabled),
+                newest);
 
             row.Toggled += (_, enabled) => MailboxToggleRequested?.Invoke(row.Mailbox, enabled);
             row.OnlyRequested += mailbox => OnlyMailboxRequested?.Invoke(mailbox);

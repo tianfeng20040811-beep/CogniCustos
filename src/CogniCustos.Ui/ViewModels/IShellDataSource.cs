@@ -10,7 +10,7 @@ public sealed record EmailAccountInfo(string Address, string Host, int Port, int
 
 /// <summary>One mailbox folder as the settings page shows it.</summary>
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
-    double Megabytes, bool Enabled);
+    double Megabytes, bool Enabled, string Newest = "");
 
 /// <summary>One entry of the local model picker.</summary>
 public sealed record LocalModelOption(string Id, string Title, string Detail, bool Recommended, bool Installed);

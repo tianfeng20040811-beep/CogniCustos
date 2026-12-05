@@ -699,7 +699,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     public IReadOnlyList<MailFolderInfo> MailFolders() =>
         _rt.MailFolderViews()
-            .Select(f => new MailFolderInfo(f.Account, f.Folder, f.Mailbox, f.Server, f.Megabytes, f.Enabled))
+            .Select(f => new MailFolderInfo(f.Account, f.Folder, f.Mailbox, f.Server, f.Megabytes, f.Enabled, f.Newest))
             .ToList();
 
     public bool SetMailFolderEnabled(string account, string folder, bool enabled) =>

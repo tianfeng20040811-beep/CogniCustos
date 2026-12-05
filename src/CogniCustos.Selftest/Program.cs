@@ -3676,6 +3676,23 @@ internal static class Program
             return Task.FromResult(ok);
         });
 
+        await Check("mail: the sender and the time reach the card", async () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "mail-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "m1.eml"),
+                "From: Prof Lim <lim@usm.my>\nSubject: Lab 5\nDate: 2026-12-04\n\nLab 5 is due next Friday.\n");
+
+            var items = await new InboxInfoSource(dir).FetchAsync(CancellationToken.None);
+            var item = items.Single();
+            var ok = item.From == "Prof Lim <lim@usm.my>" && item.When is not null;
+
+            try { Directory.Delete(dir, true); } catch { }
+
+            Console.WriteLine($"      from={item.From} when={item.When:yyyy-MM-dd HH:mm}");
+            return ok;
+        });
+
         await Check("local models: the recommendation follows the machine's memory", () =>
         {
             var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);

@@ -474,7 +474,7 @@ public sealed class ThunderbirdMailSource : IInfoSource
                     : $"mail:{folder.Account}/{folder.Folder}|{message.Date:O}|{message.Subject}";
 
                 items.Add(new FetchedItem("email", $"Thunderbird · {folder.Label}/{folder.Folder}",
-                    message.Subject, message.Body, null, key));
+                    message.Subject, message.Body, null, key, message.From, message.Date));
             }
         }
 

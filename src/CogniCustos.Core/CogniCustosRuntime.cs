@@ -128,13 +128,29 @@ public sealed class CogniCustosRuntime
     public ThunderbirdMailSource MailSource { get; private set; } = null!;
 
     /// <summary>Folders with their on/off state, for the settings page.</summary>
-    public IReadOnlyList<(string Account, string Folder, double Megabytes, bool Enabled, string Mailbox, string Server)> MailFolderViews()
+    public IReadOnlyList<(string Account, string Folder, double Megabytes, bool Enabled, string Mailbox, string Server, string Newest)> MailFolderViews()
     {
         var muted = SettingsStore.Load(SettingsPath).MutedMailFolders ?? [];
         return MailFolders
             .Select(f => (f.Account, f.Folder, Math.Round(f.Bytes / 1024d / 1024d, 1),
-                !muted.Contains($"{f.Account}/{f.Folder}"), f.Label, f.Hostname))
+                !muted.Contains($"{f.Account}/{f.Folder}"), f.Label, f.Hostname, NewestOf(f.Path)))
             .ToList();
+
+        // the settings page says when a folder last changed; an unreadable path simply has no date
+        static string NewestOf(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) return File.GetLastWriteTime(path).ToString("yyyy-MM-dd");
+                if (Directory.Exists(path)) return Directory.GetLastWriteTime(path).ToString("yyyy-MM-dd");
+            }
+            catch (Exception)
+            {
+                // unknown is better than a wrong date
+            }
+
+            return "";
+        }
     }
 
     /// <summary>Turn one mailbox folder on or off; the next fetch only reads the kept ones.</summary>

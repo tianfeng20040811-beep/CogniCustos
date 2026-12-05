@@ -571,6 +571,7 @@ internal static class Program
             var countBefore = pending.Items.Count;
             buttons[0].Command!.Execute(buttons[0].CommandParameter);
             Pump();
+            PumpConfirmation(vm);
             Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
                 "confirm did not take the item out of pending");
             Check(vm.Cards[0].Items.Any(i => i.Title == first.Title), "the confirmed item did not reach the calendar card");
@@ -3493,6 +3494,7 @@ internal static class Program
             var countBefore = pending.Items.Count;
             decide[0].Command!.Execute(decide[0].CommandParameter);
             Pump();
+            PumpConfirmation(vm);
             Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
                 "confirm on the row did not take the item out of the inbox");
         });

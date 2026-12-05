@@ -6,8 +6,10 @@ namespace CogniCustos.Core;
 
 /// <summary>One item pulled from outside (a web page or an inbox file).</summary>
 /// <param name="Key">A stable identity for dedupe (Message-ID for mail; URL for a page).</param>
+/// <param name="From">Who sent it, when the source knows (mail only).</param>
+/// <param name="When">When it arrived, when the source knows.</param>
 public sealed record FetchedItem(string Kind, string Source, string Title, string Text, string? Url = null,
-    string Key = "");
+    string Key = "", string? From = null, DateTime? When = null);
 
 /// <summary>A place the poller reads from. Web pages and an inbox folder are enough for v1.</summary>
 public interface IInfoSource
@@ -316,8 +318,9 @@ public sealed class InboxInfoSource : IInfoSource
                 var text = File.ReadAllText(file, Encoding.UTF8);
                 var firstLine = text.Split('\n').FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? Path.GetFileName(file);
                 var stamp = File.GetLastWriteTimeUtc(file).Ticks;
+                var from = extension == ".eml" ? Header(text, "From") : null;
                 items.Add(new FetchedItem("email", Path.GetFileName(_folder), firstLine, text, file,
-                    $"inbox:{file}|{stamp}"));
+                    $"inbox:{file}|{stamp}", from, File.GetLastWriteTime(file)));
             }
             catch
             {
@@ -326,6 +329,19 @@ public sealed class InboxInfoSource : IInfoSource
         }
 
         return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
+    }
+
+    /// <summary>The first "From:" style header in the top lines of a mail file, if any.</summary>
+    private static string? Header(string text, string name)
+    {
+        foreach (var line in text.Split('\n').Take(40))
+        {
+            if (!line.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)) continue;
+            var value = line[(name.Length + 1)..].Trim();
+            return value.Length == 0 ? null : value;
+        }
+
+        return null;
     }
 }
 
@@ -477,11 +493,18 @@ public sealed class InfoPoller
                 var tag = item.Kind == "web"
                     ? PromptLanguage.L("重要通知", "Important notice")
                     : PromptLanguage.L("重要邮件", "Important mail");
+                var fromLine = string.IsNullOrWhiteSpace(item.From)
+                    ? ""
+                    : PromptLanguage.L($"发件人：{item.From}\n", $"From: {item.From}\n");
+                var whenLine = item.When is { } when
+                    ? PromptLanguage.L($"时间：{when:yyyy-MM-dd HH:mm}\n", $"Received: {when:yyyy-MM-dd HH:mm}\n")
+                    : "";
                 var description = PromptLanguage.L(
                                       $"{tag} · {_keywords.Bucket(item.Title, item.Text)}\n来源：{item.Source}\n",
                                       $"{tag} · {InfoKeywords.BucketLabel(_keywords.Bucket(item.Title, item.Text))}\nSource: {item.Source}\n") +
+                                  fromLine + whenLine +
                                   (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
-                                  (item.Text.Length > 240 ? item.Text[..240] + "…" : item.Text);
+                                  (item.Text.Length > 2000 ? item.Text[..2000] + "…" : item.Text);
 
                 var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
                 proposalIds.Add(proposal.Id);
