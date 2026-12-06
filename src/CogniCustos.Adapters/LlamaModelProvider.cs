@@ -83,6 +83,11 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The bundled model file does not exist"), _modelPath);
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
+        // 12-06: the first GPU run of a process may compile the Vulkan shaders (58 s the first time on the test laptop,
+        // 1.8-6 s once the driver has them cached, also after a restart and from another folder). Until the first
+        // token comes back the screen may say why it is slow; once one came, it never says it again in this run.
+        var watchGpu = _preferVulkan && _gpuLayers > 0 && !_gpuAnswered;
+        if (watchGpu) GpuPreparing = true;
         try
         {
             var executor = EnsureExecutor();
@@ -102,6 +107,12 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             await foreach (var token in executor.InferAsync(prompt, parameters, ct).ConfigureAwait(false))
             {
                 builder.Append(token);
+                if (watchGpu && !_gpuAnswered)
+                {
+                    _gpuAnswered = true;
+                    GpuPreparing = false;
+                }
+
                 if (!string.IsNullOrEmpty(token)) onText(token);
             }
 
@@ -109,9 +120,15 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         }
         finally
         {
+            if (watchGpu) GpuPreparing = false;
             _gate.Release();
         }
     }
+
+    /// <summary>12-06: true while the first GPU answer of this run is loading and has no token yet (it may be compiling shaders).</summary>
+    public static bool GpuPreparing { get; private set; }
+
+    private bool _gpuAnswered;
 
     public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
         => Task.FromResult(Array.Empty<float>());

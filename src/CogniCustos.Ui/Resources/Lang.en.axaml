@@ -1872,4 +1872,5 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Voice.End.MaxTime">It has listened for a minute and stopped here. Press the microphone again to go on.</x:String>
   <x:String x:Key="Mail.Recheck">Check the last two weeks again</x:String>
   <x:String x:Key="Settings.Model.GpuDevice">Running on: {0}</x:String>
+  <x:String x:Key="Assistant.Wait.GpuFirst">Using the graphics card for the first time needs some preparation, about a minute; it is much faster after that</x:String>
 </ResourceDictionary>

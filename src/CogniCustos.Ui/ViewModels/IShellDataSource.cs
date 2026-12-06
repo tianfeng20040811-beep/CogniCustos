@@ -270,6 +270,9 @@ public interface IShellDataSource
     /// <summary>User test 12-06 (#22): the graphics card the built-in model ran on; empty until it ran on one.</summary>
     string GpuDevice() => string.Empty;
 
+    /// <summary>12-06: the built-in model is getting the graphics card ready for its first answer (may take about a minute once per computer).</summary>
+    bool GpuPreparing() => false;
+
     /// <summary>Turn hardware acceleration on/off. Null on success, else the reason.</summary>
     string? SetGpu(bool enabled);
 

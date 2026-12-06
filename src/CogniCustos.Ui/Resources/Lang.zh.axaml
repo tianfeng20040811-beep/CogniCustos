@@ -1871,4 +1871,5 @@
   <x:String x:Key="Voice.End.MaxTime">已经听了 1 分钟，先停在这里。要接着说就再点一次麦克风。</x:String>
   <x:String x:Key="Mail.Recheck">重新检查最近两周的邮件</x:String>
   <x:String x:Key="Settings.Model.GpuDevice">用的是：{0}</x:String>
+  <x:String x:Key="Assistant.Wait.GpuFirst">第一次用显卡要先准备，大约一分钟，之后会快很多</x:String>
 </ResourceDictionary>

@@ -113,6 +113,26 @@ internal static partial class Program
             Check(!pending.HasWaitText && !pending.CanUseLocal, "the wait line stayed after the answer");
         });
 
+        Test("first_gpu_wait_says_the_card_is_getting_ready_only_while_it_is", (_, _) =>
+        {
+            var source = new RecordingSource { AskGate = new TaskCompletionSource<AssistantReply?>(), Preparing = true };
+            var shell = new ShellViewModel(source);
+            shell.AskSuggestionCommand.Execute("first question on the GPU");
+            PumpUntil(() => source.LastProgress is not null);
+            var pending = shell.Chat.Last(m => m.IsPending);
+            var asked = pending.AskedAt;
+            shell.TickWaiting(asked.AddSeconds(5));
+            Check(!pending.HasWaitText, "the hint showed before 10 s");
+            shell.TickWaiting(asked.AddSeconds(15));
+            Check(pending.WaitText == Localizer.Get("Assistant.Wait.GpuFirst"), $"while preparing: '{pending.WaitText}'");
+            source.Preparing = false; // the first token came: an ordinary wait from here on
+            shell.TickWaiting(asked.AddSeconds(20));
+            Check(pending.WaitText == string.Format(Localizer.Get("Assistant.Wait.Elapsed"), 20), $"after preparing: '{pending.WaitText}'");
+            source.AskGate.SetResult(new AssistantReply("answer", []));
+            PumpUntil(() => !pending.IsPending);
+            Check(!pending.HasWaitText, "the wait line stayed after the answer");
+        });
+
         Test("model_badge_says_no_model_when_nothing_can_answer", (_, _) =>
         {
             var source = new RecordingSource();

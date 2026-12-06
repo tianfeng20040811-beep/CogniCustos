@@ -206,7 +206,10 @@ public sealed partial class ShellViewModel
             {
                 var seconds = (int)(now - message.AskedAt).TotalSeconds;
                 message.CanUseLocal = false;
-                message.WaitText = seconds >= WaitShownAfter.TotalSeconds ? string.Format(Localizer.Get("Assistant.Wait.Elapsed"), seconds) : string.Empty;
+                // 12-06: a long first wait on the graphics card says why (only while it is really getting ready)
+                message.WaitText = seconds < WaitShownAfter.TotalSeconds ? string.Empty
+                    : _source.GpuPreparing() ? Localizer.Get("Assistant.Wait.GpuFirst")
+                    : string.Format(Localizer.Get("Assistant.Wait.Elapsed"), seconds);
             }
         }
     }

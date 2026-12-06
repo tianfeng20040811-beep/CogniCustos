@@ -5671,6 +5671,10 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public bool GpuEnabled() => Gpu;
 
+    public bool Preparing { get; set; }
+
+    public bool GpuPreparing() => Preparing;
+
     public string? SetGpu(bool enabled)
     {
         Gpu = enabled;

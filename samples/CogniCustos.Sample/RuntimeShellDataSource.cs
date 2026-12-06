@@ -967,6 +967,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public string GpuDevice() => CogniCustos.Adapters.LlamaModelProvider.LastDevice ?? string.Empty;
 
+    public bool GpuPreparing() => CogniCustos.Adapters.LlamaModelProvider.GpuPreparing;
+
     public string? SetGpu(bool enabled)
     {
         _rt.LocalModels.UseGpu = enabled;
