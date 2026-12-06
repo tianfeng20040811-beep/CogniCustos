@@ -219,6 +219,48 @@ internal static partial class Program
             }
         });
 
+        await Check("review 3 #16: the vision row asks the settings' Ollama address, agrees with the picture path's choice, and says NotLocal for another machine", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "roles-v-" + Guid.NewGuid().ToString("N")[..6]);
+            var settings = Path.Combine(root, "state", "settings.json");
+            try
+            {
+                SettingsStore.Save(settings, new AppSettings() with { LocalModelSource = "ollama", OllamaModel = "qwen2.5:3b", OllamaBaseUrl = "http://127.0.0.1:11500" });
+                var router = new ModelRouter();
+                var local = new LocalModelService(router, settings, Path.Combine(root, "models"), (u, m) => new LocalStub("x", "ollama:" + m), Path.Combine(root, "app"));
+                var roles = new ModelRoleService(router, local, new CloudModelService(router, settings), settings);
+                var asked = new List<string>();
+                string[] installed = ["qwen2.5:3b", "llava:latest"];
+                roles.OllamaList = (url, _) => { asked.Add(url); return Task.FromResult(new OllamaTags(true, installed)); };
+                roles.SpeechStatus = () => new SpeechInfo(true, "windows", "ok");
+                roles.VisionTest = (_, _) => Task.FromResult(new RoleTestResult(true, 1, "square"));
+                var llavaOnly = (await roles.SnapshotAsync(probe: true))[3];
+                installed = ["qwen2.5:3b", "llava:latest", "qwen3-vl:4b-instruct", "qwen3-vl:2b"];
+                var otherSize = (await roles.SnapshotAsync(probe: true))[3];
+                var pick = ModelRoleService.PickVisionTag(ModelRoleService.RecommendedVision, installed);
+                var askedLocal = asked.Distinct().ToList();
+                SettingsStore.Save(settings, SettingsStore.Load(settings) with { OllamaBaseUrl = "http://192.0.2.10:11434" });
+                asked.Clear();
+                var local2 = new LocalModelService(router, settings, Path.Combine(root, "models"), (u, m) => new LocalStub("x", "ollama:" + m), Path.Combine(root, "app"));
+                var roles2 = new ModelRoleService(router, local2, new CloudModelService(router, settings), settings)
+                {
+                    OllamaList = roles.OllamaList, SpeechStatus = roles.SpeechStatus, VisionTest = roles.VisionTest,
+                };
+                var remote = (await roles2.SnapshotAsync(probe: true))[3];
+                var test = await roles2.TestAsync(ModelRole.Vision, false);
+                Console.WriteLine($"      asked [{string.Join(",", askedLocal)}]; llava only {llavaOnly.State}; sizes {otherSize.State} {otherSize.Name} (pick {pick}); "
+                                  + $"remote {remote.State} {remote.Detail}, asked {asked.Count}, test {test.Ok}");
+                return askedLocal.SequenceEqual(["http://127.0.0.1:11500"])
+                       && llavaOnly.State == ModelState.NotInstalled && llavaOnly.Install is null
+                       && otherSize is { State: ModelState.Ready, Name: "qwen3-vl:2b" } && pick == "qwen3-vl:2b"
+                       && remote is { State: ModelState.NotLocal, Detail: "http://192.0.2.10:11434", Install: null } && asked.Count == 0 && !test.Ok;
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
         await Check("roles: a choice is saved, deletes no file and survives a restart; cloud off is saved and not asked; a test is the row's evidence", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "roles2-" + Guid.NewGuid().ToString("N")[..6]);

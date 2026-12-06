@@ -934,6 +934,7 @@
   <x:String x:Key="Settings.Roles.State.not-configured">Not set up</x:String>
   <x:String x:Key="Settings.Roles.State.untested">Not tried yet</x:String>
   <x:String x:Key="Settings.Roles.State.failed">Failed last time</x:String>
+  <x:String x:Key="Settings.Roles.State.not-local">Not on this computer</x:String>
   <x:String x:Key="Settings.Roles.Engine.builtin">Built-in · {0}</x:String>
   <x:String x:Key="Settings.Roles.Engine.ollama">Ollama · {0}</x:String>
   <x:String x:Key="Settings.Roles.Engine.cloud">Cloud · {0}</x:String>
@@ -953,6 +954,7 @@
   <x:String x:Key="Settings.Roles.Next.NoBuiltIn">The built-in model is not installed. Once installed, it answers without a network.</x:String>
   <x:String x:Key="Settings.Roles.Next.NoVision">Ollama has no vision model. {0} is recommended.</x:String>
   <x:String x:Key="Settings.Roles.Next.VisionCommand">You can run this in a terminal: ollama pull {0}</x:String>
+  <x:String x:Key="Settings.Roles.Next.VisionNotLocal">Pictures are only read on this computer. The Ollama address in Settings ({0}) is another machine, so pictures are not read and are not sent anywhere.</x:String>
   <x:String x:Key="Settings.Roles.Next.VisionNeedsOllama">The vision model runs through Ollama. Start Ollama, then press Check again.</x:String>
   <x:String x:Key="Settings.Roles.Next.Failed">Failed at {0}: {1}</x:String>
   <x:String x:Key="Settings.Roles.Next.Elsewhere">This address is not on this computer; what is sent to it leaves this device. It is not checked automatically; Test connects to it.</x:String>

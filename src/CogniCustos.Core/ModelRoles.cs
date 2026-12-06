@@ -5,7 +5,7 @@ namespace CogniCustos.Core;
 public enum ModelEngine { None, BuiltIn, Ollama, OllamaElsewhere, Cloud, WindowsSpeech }
 
 /// <summary>The six state words (design 04, M7).</summary>
-public enum ModelState { Ready, NotRunning, NotInstalled, NotConfigured, Untested, Failed }
+public enum ModelState { Ready, NotRunning, NotInstalled, NotConfigured, Untested, Failed, NotLocal }
 
 public sealed record ModelOption(string Key, ModelEngine Engine, string Name, bool Enabled, string? DisabledWhy);
 
@@ -38,7 +38,6 @@ public sealed record RoleTestResult(bool Ok, long ElapsedMs, string Message);
 /// </summary>
 public sealed class ModelRoleService
 {
-    public const string VisionUrl = "http://127.0.0.1:11434";
     public const string RecommendedVision = "qwen3-vl:2b-instruct";
 
     /// <summary>A vision tag that thinks before it answers: qwen3-vl without "instruct" in its tag (user test 12-06, #18).</summary>
@@ -101,9 +100,8 @@ public sealed class ModelRoleService
         {
             var reasoningUrl = _local.OllamaBaseUrl;
             var tags = _local.OllamaIsLocal ? SafeList(reasoningUrl, ct) : Task.FromResult<OllamaTags?>(null);
-            var vision = string.Equals(reasoningUrl.TrimEnd('/'), VisionUrl, StringComparison.OrdinalIgnoreCase) && _local.OllamaIsLocal
-                ? tags
-                : SafeList(VisionUrl, ct);
+            // review 3 #16b: pictures go to the same Ollama address as the picture path (the one in the settings), only when it is this computer
+            var vision = tags;
             _speech = SafeSpeech();
             _tags = await tags.ConfigureAwait(false);
             _visionTags = await vision.ConfigureAwait(false);
@@ -308,40 +306,49 @@ public sealed class ModelRoleService
     private ModelRoleStatus Vision()
     {
         var saved = SettingsStore.Load(_settingsPath).VisionModel;
+        var configured = string.IsNullOrWhiteSpace(saved) ? RecommendedVision : saved;
         var options = new List<ModelOption>();
         if (_visionTags is { Running: true })
             foreach (var name in _visionTags.Models.Where(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))))
                 options.Add(new ModelOption("ollama:" + name, ModelEngine.Ollama, name, true, null));
-        var model = saved ?? ResolveVisionModel(_visionTags ?? new OllamaTags(false, [])) ?? RecommendedVision;
+        // review 3 #16c: the same choice the picture path makes (PickVisionTag), so a Ready row is a model pictures really use
+        var notLocal = !_local.OllamaIsLocal || LocalModelService.IsHostedModel(configured);
+        var picked = !notLocal && _visionTags is { Running: true } ? PickVisionTag(configured, _visionTags.Models) : null;
+        var model = picked ?? configured;
         var key = "ollama:" + model;
         if (options.All(o => o.Key != key)) options.Insert(0, new ModelOption(key, ModelEngine.Ollama, model, true, "not-installed"));
 
         ModelState state;
         string basis;
         var detail = model;
-        if (_visionTags is not { Running: true }) { state = ModelState.NotRunning; basis = "none"; }
-        else if (!Has(_visionTags, model)) { state = ModelState.NotInstalled; basis = "none"; detail = RecommendedVision; }
+        // review 3 #16d: another computer's Ollama is refused by the picture path; the row says the same
+        if (notLocal) { state = ModelState.NotLocal; basis = "none"; detail = _local.OllamaBaseUrl; }
+        else if (_visionTags is not { Running: true }) { state = ModelState.NotRunning; basis = "none"; }
+        else if (picked is null) { state = ModelState.NotInstalled; basis = "none"; detail = RecommendedVision; }
         else { state = ModelState.Ready; basis = "tags"; }
         var at = _probedAt;
-        (state, basis, at, detail) = WithEvidence("vision:" + model, state, basis, at, detail);
+        if (!notLocal) (state, basis, at, detail) = WithEvidence("vision:" + model, state, basis, at, detail);
         // G14: with Ollama running here and the recommended model missing, offer to pull it
         // #18: only a thinking model is in use: it still works, but the row says so and offers the instruct one
         var thinking = state == ModelState.Ready && IsThinkingVision(model);
-        var offer = OllamaPull is not null && _visionTags is { Running: true } && !Has(_visionTags, RecommendedVision) && (state == ModelState.NotInstalled || thinking)
+        var offer = !notLocal && OllamaPull is not null && _visionTags is { Running: true } && !Has(_visionTags, RecommendedVision) && (state == ModelState.NotInstalled || thinking)
             ? new RoleInstallOffer("ollama:" + RecommendedVision, RecommendedVision, RecommendedVisionGb, "ollama.com", "ollama") { Reason = thinking ? "thinking" : null }
             : null;
         return new ModelRoleStatus(ModelRole.Vision, key, ModelEngine.Ollama, model, state, basis, at, detail, options, [], null, false, true, offer, null);
     }
 
-    /// <summary>M11: the saved one, else an installed qwen3-vl:2b, then qwen3-vl:4b, then any other vision model; null: none.</summary>
-    public string? ResolveVisionModel(OllamaTags tags)
+    /// <summary>
+    /// Review 3 #16c: the vision tag that runs for <paramref name="wanted"/> (the saved one, else the recommended one): the tag
+    /// itself when installed, else an installed size of the same name (design 07, R6), not a hosted one; null: none. The Settings
+    /// row and OllamaVisionModel.Probe both use this, so they never disagree.
+    /// </summary>
+    public static string? PickVisionTag(string wanted, IEnumerable<string> installed)
     {
-        var saved = SettingsStore.Load(_settingsPath).VisionModel;
-        if (!string.IsNullOrWhiteSpace(saved)) return saved;
-        if (!tags.Running) return null;
-        foreach (var wanted in new[] { RecommendedVision, "qwen3-vl:4b-instruct", "qwen3-vl:2b", "qwen3-vl:4b" })
-            if (Has(tags, wanted)) return wanted;
-        return tags.Models.FirstOrDefault(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase)));
+        var names = installed.ToList();
+        if (names.Any(n => string.Equals(Full(n), Full(wanted), StringComparison.OrdinalIgnoreCase))) return wanted;
+        var stem = wanted.Split(':')[0];
+        return names.Where(n => n.Split(':')[0].Equals(stem, StringComparison.OrdinalIgnoreCase) && !LocalModelService.IsHostedModel(n))
+            .Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault();
     }
 
     // ---------- choosing, the cloud switch, tests, installing ----------
@@ -423,6 +430,9 @@ public sealed class ModelRoleService
                     _speech = speech;
                     result = new RoleTestResult(speech.Available, 0, speech.Detail);
                     break;
+                case ModelRole.Vision when !_local.OllamaIsLocal:
+                    // review 3 #16d: no test picture goes to another computer either
+                    return new RoleTestResult(false, 0, PromptLanguage.L("识图只在这台电脑上做，设置里的 Ollama 地址不是本机。", "Pictures are only read on this computer, and the Ollama address in Settings is another machine."));
                 case ModelRole.Vision when VisionTest is not null:
                     var vision = Last?.FirstOrDefault(r => r.Role == ModelRole.Vision)?.Name ?? RecommendedVision;
                     evidenceId = "vision:" + vision;

@@ -74,8 +74,7 @@ public sealed class OllamaVisionModel : IVisionModel
             return VisionAvailability.Ready;
         }
 
-        // another size of the same model, not a hosted one: the first by name
-        var stem = _model.Split(':')[0];
+        // another size of the same model, not a hosted one: the first by name (the same choice as the Settings row, review 3 #16c)
         var names = new List<string>();
         try
         {
@@ -86,9 +85,7 @@ public sealed class OllamaVisionModel : IVisionModel
         }
         catch (JsonException) { }
 
-        var other = names.Where(n => n.Split(':')[0].Equals(stem, StringComparison.OrdinalIgnoreCase)
-                                     && !CogniCustos.Core.LocalModelService.IsHostedModel(n))
-            .Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        var other = CogniCustos.Core.ModelRoleService.PickVisionTag(_model, names);
         _active = other;
         _available = other is not null;
         return other is null ? VisionAvailability.NotInstalled : VisionAvailability.Ready;

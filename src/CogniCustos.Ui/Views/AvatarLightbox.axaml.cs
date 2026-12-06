@@ -30,6 +30,26 @@ public sealed partial class AvatarLightbox : UserControl
         };
     }
 
+    private TopLevel? _scaled;
+
+    /// <summary>Review 3 #15: the 2x cap depends on the screen's scaling, so a move to another monitor re-fits.</summary>
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _scaled = TopLevel.GetTopLevel(this);
+        if (_scaled is not null) _scaled.ScalingChanged += OnScalingChanged;
+        Fit(Bounds.Size);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_scaled is not null) _scaled.ScalingChanged -= OnScalingChanged;
+        _scaled = null;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnScalingChanged(object? sender, EventArgs e) => Fit(Bounds.Size);
+
     private void OnAvatarChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AvatarViewModel.Image) or nameof(AvatarViewModel.IsViewOpen)) Fit(Bounds.Size);

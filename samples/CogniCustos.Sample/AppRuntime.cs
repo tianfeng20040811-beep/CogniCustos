@@ -15,7 +15,7 @@ internal static class AppRuntime
 {
     public const string OllamaUrl = "http://127.0.0.1:11434";
     /// <summary>The default vision tag (design 07, R6); the settings' VisionModel overrides it.</summary>
-    public const string VisionModel = "qwen3-vl:2b-instruct"; // user test 12-06 (#18): the thinking 2b wrote no answer
+    public const string VisionModel = ModelRoleService.RecommendedVision; // user test 12-06 (#18): the thinking 2b wrote no answer
 
     /// <summary>
     /// What happened at start-up that the student should know (a copy of old data that failed, a data
@@ -162,8 +162,13 @@ internal static class AppRuntime
         };
         var voice = new VoiceInput(new SystemSpeechRecognizer(), new ModelSpeechRecognizer());
         roles.SpeechStatus = () => voice.Status();
-        // design 04, G14: the vision model is pulled only through the Ollama on this computer
-        roles.OllamaPull = (model, progress, ct) => OllamaPull.PullAsync(ModelRoleService.VisionUrl, model, progress, ct);
+        // design 04, G14: the vision model is pulled only through the Ollama on this computer; review 3 #16b: the same address
+        // the picture path uses (the settings' one), and nothing when that address is another machine
+        roles.OllamaPull = (model, progress, ct) => runtime.LocalModels.OllamaIsLocal
+            ? OllamaPull.PullAsync(runtime.LocalModels.OllamaBaseUrl, model, progress, ct)
+            : Task.FromResult((false, PromptLanguage.L("识图只在这台电脑上做，设置里的 Ollama 地址不是本机。", "Pictures are only read on this computer, and the Ollama address in Settings is another machine.")));
+        // review 3 #16a: a vision model chosen (or pulled) in Settings is used at once by the picture path and the reader
+        roles.VisionChanged = model => runtime.Vision = new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, model);
         roles.CloudTest = async (url, model, key, ct) => await new OpenAiCompatibleProvider(url, model, key).TestAsync(ct).ConfigureAwait(false);
         roles.VisionTest = async (model, ct) =>
         {
@@ -178,7 +183,7 @@ internal static class AppRuntime
                     bgra[i + 3] = 255;
                 }
             var started = DateTimeOffset.Now;
-            var answer = await new OllamaVisionModel(ModelRoleService.VisionUrl, model)
+            var answer = await new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, model)
                 .DescribeAsync("图里是什么形状？用一个词回答。", CogniCustos.Documents.PngEncoder.FromBgra(96, 96, bgra), ct).ConfigureAwait(false);
             var ms = (long)(DateTimeOffset.Now - started).TotalMilliseconds;
             return string.IsNullOrWhiteSpace(answer) ? new RoleTestResult(false, ms, "the answer was empty") : new RoleTestResult(true, ms, answer.Trim());

@@ -933,6 +933,7 @@
   <x:String x:Key="Settings.Roles.State.not-configured">没配置</x:String>
   <x:String x:Key="Settings.Roles.State.untested">还没试过</x:String>
   <x:String x:Key="Settings.Roles.State.failed">上次失败</x:String>
+  <x:String x:Key="Settings.Roles.State.not-local">不在本机</x:String>
   <x:String x:Key="Settings.Roles.Engine.builtin">内置 · {0}</x:String>
   <x:String x:Key="Settings.Roles.Engine.ollama">Ollama · {0}</x:String>
   <x:String x:Key="Settings.Roles.Engine.cloud">云端 · {0}</x:String>
@@ -952,6 +953,7 @@
   <x:String x:Key="Settings.Roles.Next.NoBuiltIn">内置模型还没装。装好以后不联网也能回答。</x:String>
   <x:String x:Key="Settings.Roles.Next.NoVision">Ollama 里没有识图模型。推荐 {0}。</x:String>
   <x:String x:Key="Settings.Roles.Next.VisionCommand">可以在命令行里运行：ollama pull {0}</x:String>
+  <x:String x:Key="Settings.Roles.Next.VisionNotLocal">识图只在这台电脑上做。设置里的 Ollama 地址（{0}）不是本机，所以图片不会被识别，也不会发出去。</x:String>
   <x:String x:Key="Settings.Roles.Next.VisionNeedsOllama">识图模型通过 Ollama 运行。先打开 Ollama，再点「重新检查」。</x:String>
   <x:String x:Key="Settings.Roles.Next.Failed">{0} 没有成功：{1}</x:String>
   <x:String x:Key="Settings.Roles.Next.Elsewhere">这个地址不在这台电脑上，发给它的内容会离开本机。不会自动检查它，点「测试」才连接。</x:String>

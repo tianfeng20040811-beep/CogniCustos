@@ -114,6 +114,7 @@ public sealed partial class RuntimeShellDataSource
         ModelState.NotInstalled => "not-installed",
         ModelState.NotConfigured => "not-configured",
         ModelState.Untested => "untested",
+        ModelState.NotLocal => "not-local",
         _ => "failed",
     };
 

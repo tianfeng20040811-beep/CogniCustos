@@ -18,8 +18,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 {
     private readonly CogniCustosRuntime _rt;
     private readonly List<string> _notes = [];
-    private readonly CogniCustos.Contracts.IVisionModel? _vision;
+    private readonly CogniCustos.Contracts.IVisionModel? _givenVision;
     private RuntimeReaderService? _reader;
+
+    /// <summary>Review 3 #16a: the runtime's vision model, which Settings can replace while the app runs; else the one given.</summary>
+    private CogniCustos.Contracts.IVisionModel? _vision => _rt.Vision ?? _givenVision;
 
     /// <param name="portalProfileDirectory">
     /// The school portal's sign-in window folder; null is %LOCALAPPDATA%\CogniCustos\portal-profile. A check
@@ -29,7 +32,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         string? portalProfileDirectory = null)
     {
         _rt = runtime;
-        _vision = vision;
+        _givenVision = vision;
         PortalProfileDirectory = Path.TrimEndingDirectorySeparator(
             Path.GetFullPath(portalProfileDirectory ?? WebView2PortalLogin.DefaultProfileDirectory));
         if (!string.Equals(Path.GetFileName(PortalProfileDirectory), WebView2PortalLogin.ProfileFolderName,
@@ -51,7 +54,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public string DataRoot => _rt.Root;
 
     /// <summary>The point-read window's backing store: real pages, real words, real models.</summary>
-    public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, _vision);
+    public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, new CurrentVision(_rt, _givenVision));
 
     public IReadOnlyList<OutboundLogRow> OutboundRecords(int count) =>
         _rt.Audit.Recent(Math.Max(1, count))

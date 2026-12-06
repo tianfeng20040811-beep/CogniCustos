@@ -14,7 +14,7 @@ internal static partial class SelfCheck
             var runtime = CogniCustosRuntime.Create(data);
             var source = new RuntimeShellDataSource(runtime);
             var rows = source.ModelRolesAsync(probe: true).GetAwaiter().GetResult();
-            string[] states = ["ready", "not-running", "not-installed", "not-configured", "untested", "failed"];
+            string[] states = ["ready", "not-running", "not-installed", "not-configured", "untested", "failed", "not-local"];
             var statesOk = rows.Select(r => r.Role).SequenceEqual(new[] { "reasoning", "embedding", "speech", "vision" })
                            && rows.All(r => states.Contains(r.State)) && rows[1].State == "not-installed";
 
@@ -28,8 +28,19 @@ internal static partial class SelfCheck
 
             var stamp = source.AskReplyAsync("/tasks", new AskProgress()).GetAwaiter().GetResult()?.Stamp;
             var stampOk = stamp is { Engine: "program" };
-            var ok = statesOk && refused is null && kept && stampOk;
-            Console.WriteLine($"models   : rows {rows.Count}, states {statesOk}, choice kept after restart {kept}, stamp {stampOk}, ok {ok}");
+            // review 3 #16a: a vision model chosen in Settings is the one pictures use at once, not after a restart
+            var (built, startVision) = AppRuntime.Build(Path.Combine(root, "models-vision"), borrowLocalModel: false);
+            built.ModelRoles.OllamaList = (_, _) => Task.FromResult(new OllamaTags(true, ["qwen2.5:3b", "llava:7b"]));
+            var visionSource = new RuntimeShellDataSource(built, startVision);
+            _ = visionSource.CreateReader();
+            var before = visionSource.ModelRolesAsync(probe: true).GetAwaiter().GetResult()[3];
+            var chose = visionSource.SetModelChoiceAsync("vision", "ollama:llava:7b").GetAwaiter().GetResult();
+            var afterRow = visionSource.ModelRolesAsync(probe: false).GetAwaiter().GetResult()[3];
+            var switched = chose is null && built.Vision is CogniCustos.Adapters.OllamaVisionModel { ConfiguredModel: "llava:7b" } && !ReferenceEquals(built.Vision, startVision)
+                           && before.State == "not-installed" && afterRow is { State: "ready", Name: "llava:7b" };
+            var ok = statesOk && refused is null && kept && stampOk && switched;
+            Console.WriteLine($"models   : rows {rows.Count}, states {statesOk}, choice kept after restart {kept}, stamp {stampOk}, "
+                              + $"vision before {before.State} {before.Name}, after {afterRow.State} {afterRow.Name}, adapter switched {switched}, ok {ok}");
             return ok;
         }
         catch (Exception ex)

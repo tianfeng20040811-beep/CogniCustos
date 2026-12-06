@@ -243,7 +243,7 @@ public sealed class DocLecture
     /// </summary>
     public static string OutlineLanguageLine() => PromptLanguage.L(
         "summary 和每一个 title 都用简体中文写，不管材料本身是什么语言（这是界面语言，学生选的）。"
-        + "材料是英文时，专业名词写成中文后在括号里保留英文原词，例如：群体动力（Group Dynamics）；这种括号不算中英混排。",
+        + "材料是英文时，专业名词写成中文后在括号里保留英文原词，格式是：中文术语（English Term）；这种括号不算中英混排。",
         "Write the summary and every title in English, the interface language the student chose, whatever language the material is in.");
 
     public async Task<LectureOutline> OutlineAsync(string title, IReadOnlyList<string> pageTexts,
@@ -604,9 +604,10 @@ public sealed class DocLecture
         return new LectureOutline(summary, sections, "model");
     }
 
-    /// <summary>The prompt's own example title copied back by a small model ("这一页讲什么的短标题").</summary>
+    /// <summary>The prompt's own example titles copied back by a small model ("这一页讲什么的短标题", "中文术语（English Term）").</summary>
     private static bool IsExampleTitle(string title) =>
-        title.Contains("这一页讲什么", StringComparison.Ordinal) || title.Contains("短标题", StringComparison.Ordinal);
+        title.Contains("这一页讲什么", StringComparison.Ordinal) || title.Contains("短标题", StringComparison.Ordinal)
+        || title.Contains("中文术语", StringComparison.Ordinal) || title.Contains("English Term", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Every top-level {…} in the text, in order (braces inside strings do not count).</summary>
     internal static IEnumerable<string> TopLevelObjects(string raw)

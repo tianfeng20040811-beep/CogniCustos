@@ -42,7 +42,7 @@ public sealed record AppSettings
     /// <summary>False: the saved cloud model is kept but not asked. True by default, so older files behave as before (design 04, M13).</summary>
     public bool CloudEnabled { get; init; } = true;
 
-    /// <summary>The Ollama model the Vision role uses; null picks an installed one (ModelRoleService.ResolveVisionModel).</summary>
+    /// <summary>The Ollama model the Vision role uses; null is the recommended one, or an installed size of it (ModelRoleService.PickVisionTag).</summary>
     public string? VisionModel { get; init; }
 
     /// <summary>False after the bundled model has been removed (or before it was ever installed).</summary>

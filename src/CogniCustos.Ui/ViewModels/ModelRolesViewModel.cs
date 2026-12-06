@@ -184,7 +184,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
 
     public bool StateOk => State == "ready";
 
-    public bool StateWarn => State is "not-running" or "failed";
+    public bool StateWarn => State is "not-running" or "failed" or "not-local";
 
     public bool StateOff => State is "not-installed" or "not-configured" or "untested";
 
@@ -216,7 +216,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
     public string TestText => Localizer.Get(_testing ? "Settings.Roles.Testing" : "Settings.Roles.Test");
 
     public bool CanTest => _row is not null && !_owner.IsChecking && !_testing && !IsInstalling
-                           && Role != "embedding" && State is not ("not-installed" or "not-configured");
+                           && Role != "embedding" && State is not ("not-installed" or "not-configured" or "not-local");
 
     /// <summary>The basis and the next step (5.5), or the last test's result, or a refusal.</summary>
     public string Detail
@@ -491,6 +491,8 @@ public sealed class ModelRoleRowViewModel : ObservableObject
                 _ => row.Detail,
             },
             "untested" => Localizer.Get("Settings.Roles.Next.Elsewhere"),
+            // review 3 #16d: the picture path's own refusal, in the same words; Detail carries the Ollama address
+            "not-local" => string.Format(Localizer.Get("Settings.Roles.Next.VisionNotLocal"), row.Detail),
             "failed" when row.BasisAt is { } at => string.Format(Localizer.Get("Settings.Roles.Next.Failed"), Clock(at), row.Detail),
             _ => row.Detail,
         };

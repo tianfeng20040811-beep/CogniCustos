@@ -284,8 +284,12 @@ internal static partial class Program
                 var zh = DocLecture.OutlineLanguageLine();
                 PromptLanguage.Set("en");
                 var en = DocLecture.OutlineLanguageLine();
-                return Task.FromResult(zh.Contains("简体中文") && zh.Contains("Group Dynamics") && zh.Contains("不管材料")
-                                       && en.Contains("in English") && en.Contains("whatever language"));
+                // review 3 #14: the bracket example is a placeholder that ParseOutline drops when the 1.5B copies it
+                var copied = DocLecture.ParseOutline("{\"summary\":\"讲义。\",\"sections\":[{\"page\":1,\"title\":\"中文术语（English Term）\"},{\"page\":2,\"title\":\"群体动力（Group Dynamics）\"}]}", 3);
+                Console.WriteLine($"      sections {string.Join(" | ", copied?.Sections.Select(s => $"p{s.Page} {s.Title}") ?? [])}");
+                return Task.FromResult(zh.Contains("简体中文") && zh.Contains("（English Term）") && zh.Contains("不管材料")
+                                       && en.Contains("in English") && en.Contains("whatever language")
+                                       && copied is { Sections.Count: 1 } && copied.Sections[0] is { Page: 2, Title: "群体动力（Group Dynamics）" });
             }
             finally { PromptLanguage.Set(was); }
         });
