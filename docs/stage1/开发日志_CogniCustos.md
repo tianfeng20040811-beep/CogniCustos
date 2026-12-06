@@ -76,6 +76,30 @@ CogniCustos 是一个本地优先的个人 AI 学习助手，Windows 桌面程�
 
 ## 二、记录
 
+### 2026-12-06｜老师 12-03 会议和交付形式：第 23、24、25、21、22 条
+
+提交：`fd9cebc`，补一个 `9b075b6`（第 22 条用显卡时缺 CPU 底层库；本地分支 `tf/stage1`，没有推送）。依据：`最新\会议记录_2026-12-03_老师补充要点.txt`、00 第 1 节第 8 条（交付是解压就能用的压缩包）、主会话转来的要点。
+
+- 23 VC++ 运行库：
+  - `publish-release.ps1` 新参数 `-RedistDir`（默认 `D:\CogniCustos-redist\x64`），把 msvcp140.dll、vcruntime140.dll、vcruntime140_1.dll、vcomp140.dll（微软官方可再发行文件 14.52.37029.0，来源和校验值在 00 第 6 节）拷到程序文件夹。
+  - 打包时解析包里每个 .dll、.exe 的导入表（脚本里一段小 C#），导入的 msvcp/vcruntime/vcomp/concrt 文件程序文件夹里缺一个就打包失败。这次打包这一项通过。
+  - 内置模型的底层库加载不了时（缺运行库这一类），不再崩溃或报英文原文，回一句中文/英文说明：可能缺 Microsoft Visual C++ 运行库、包里本来带着、请确认解压没漏，或改用 Ollama/云端。
+  - Whisper.net 的原生库：程序现在没有带 Whisper.net，等以后接上时用同一个检查。
+- 24 完整包：
+  - 新参数 `-ModelFile`（08 号稿 F-R4），把 1.5B 内置模型放进包里 `models\builtin`；程序本来就会读程序文件夹下的 `models`。
+  - 打包时删掉 `runtimes` 下 win-x64 以外的文件夹（linux、osx、win-arm64 等）。
+  - 新参数 `-ReadmeFile`：包里的 README-run.txt 换成给同学的使用说明（这次用的是主会话的草稿 `最新\发布包_给同学的使用说明_草稿_2026-12-06.md`，原样放入）。
+  - 结果：`D:\CogniCustos-release\full\CogniCustos-ver1.0.14_261201-dev-e7e54a1-dirty-win-x64.zip`，1,237,763,861 字节，828 个文件，SHA-256 2aedf503df176e5c58afc00b1156d1b224d0462f5e177d7c1e3291471be6bc81。脚本自带的新文件夹检查（--check、--model-status、--measure）全部通过。（这个包打在第 25、21、22 条之前，名字里的 dirty 是因为当时工作区有没提交的改动；交付前要用提交后的代码重新打一次。）
+  - 实测：解压到空文件夹 `D:\cc_pkg_test`，新的数据文件夹，设置里指定内置模型、关掉云端，`--ask "用一句话介绍你自己"`：内置 · Qwen2.5 1.5B 回答，5.8 秒；程序文件夹里有那四个运行库文件，`runtimes` 下只剩 win-x64。没有断网（要用户在场），Ollama 当时开着但设置没用它。
+- 25 邮件「重新检查最近两周」：待确认页邮件状态行多一个链接「重新检查最近两周的邮件」。点了以后照常读一遍，但最近 14 天里读过、当时没出卡的邮件再判断一次；当时出过卡的（不管待确认还是已确认，按邮件编号查邮件记录里的提议）不再出；14 天以前的不重来；其余照现有的规则（过期、像广告、重复）。报告照现在的样子（重新判断的算在"新邮件"里）。自检用合成的邮件来源，没有碰真实邮件，也没有跑 --mail-peek、--fetch-now。
+- 21 门户测验：课程页上的测验链接（`/mod/quiz/view.php`）也读，和作业页共用上限 20 页。测验页取关闭时间（Moodle 4 活动日期 "Closes:"/"Due:"，老主题 "This quiz will close on …"；"Opens:"/"Opened:" 不当截止）和有没有做完（"Finished" 算已交）。只在测验页上出现的，自己出一张"测验"截止卡（事件类型 close），按活动编号和日历事件去重；做完的、过期的照作业页的规矩跳过。自检用合成的测验页。
+- 22 内置模型用哪张显卡：实测这台笔记本开 GPU 后，llama.cpp 列出 Vulkan0 = Intel RaptorLake-S 集成显卡、Vulkan1 = NVIDIA GeForce RTX 4060 Laptop GPU，原来写死的 `Devices = ["Vulkan0"]` 让所有层都放在集成显卡上（`D:\cc_pkg_test\gpu.txt`）。改成：用 LLamaSharp 的 `ggml_backend_dev_count/get/name` 列出设备，再用 ggml 的 `ggml_backend_dev_description` 取名字，独立显卡（NVIDIA/GeForce/RTX/Quadro/Radeon RX/Pro/Arc）优先，集成显卡（Intel/UHD/Iris/Radeon(TM) Graphics/Vega）最后，分不出时用 Vulkan0。设置 › 模型配置的"硬件加速"下面多一行"用的是：……"（模型跑过一次之后才有）。实测（`最新\实测记录_2026-12-06\显卡选择_22.txt`）：改之前所有层都在 Intel 集成显卡上（Vulkan0）；改之后 `using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU)`，29/29 层放上显卡，第二次问答 1.8 秒（第一次 58.4 秒，Vulkan 第一次要编译着色器）。
+  - 实测时发现一个老问题：用显卡时程序只把 `runtimes\win-x64\native\vulkan` 里的文件拷到程序旁边，那里没有 `ggml-cpu.dll`，llama.dll 载不进来（"The native library cannot be correctly loaded"）。以前没出事，是因为先用 CPU 跑过一次，留下了这个文件；新解压、一开始就开显卡的电脑会失败。补的提交：用显卡时从 avx2（没有就 native）把 `ggml-cpu.dll` 一起拷过去。
+
+检查：编译通过；自检 441/441（新增：最近两周重新检查、测验页截止）；示例检查 通过；界面测试 386/386。
+
+没做、要注意的：断网实测、别的电脑上解压运行、SmartScreen 那一步（都要用户在场）；包要用提交后的代码重打一次；独立显卡的规则只按名字判断，没有用 ggml 的设备类型（不同版本编号不一样）；第一次用显卡要等将近一分钟（编译着色器），界面上没有提示，记进了待定。
+
 ### 2026-12-06｜用户第一轮实测之二：第 4 条原文缩放、第 11 条滚轮翻页、第 13 条提问框麦克风、第 17 条连续听写
 
 提交：`552c88a`（本地分支 `tf/stage1`，没有推送）。没有专门的设计稿，照主会话定的做法（照搬 14 号稿 P2 导图画布的缩放样式）。
