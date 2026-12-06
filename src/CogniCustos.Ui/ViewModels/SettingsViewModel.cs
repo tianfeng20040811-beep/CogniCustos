@@ -14,7 +14,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>Resource keys, in the order of the sketch. Also asserted by the tests.</summary>
     private static readonly string[] SectionKeys =
     [
-        "Section.General", "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.ChatRetrieval",
+        "Section.General", "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.ChatRetrieval",
         "Section.WebsiteBrowsing", "Section.Portal", "Section.StudentNetwork", "Section.Prompt", "Section.Hotkeys",
         "Section.Privacy", "Section.KnowledgeBase", "Section.Database", "Section.Sandbox",
         "Section.Storage", "Section.Software", "Section.Notifications", "Section.Offline",
@@ -27,7 +27,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// </summary>
     private static readonly HashSet<string> Implemented =
     [
-        "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing",
+        "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing",
         "Section.Portal", "Section.Privacy",
     ];
 
@@ -56,7 +56,13 @@ public sealed class SettingsViewModel : ObservableObject
         WebBrowsing = new WebBrowsingViewModel();
         Portal = new PortalViewModel();
         Storage = new StorageViewModel();
+        Reader = new ReaderSettingsViewModel();
     }
+
+    /// <summary>Design 14: the content of 点读 (quick actions and reading preferences).</summary>
+    public ReaderSettingsViewModel Reader { get; }
+
+    public bool ShowReader => _selected?.Key == "Section.Reader";
 
     /// <summary>The content of 隐私设置: how the cloud check works, and the outbound record.</summary>
     public PrivacyViewModel Privacy { get; }
@@ -104,7 +110,9 @@ public sealed class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowWebBrowsing));
             OnPropertyChanged(nameof(ShowPortal));
             OnPropertyChanged(nameof(ShowPrivacy));
+            OnPropertyChanged(nameof(ShowReader));
             OnPropertyChanged(nameof(ShowPlaceholder));
+            if (ShowReader) Reader.Refresh();
             // the outbound record is read when its section is opened, so it is current
             if (ShowPrivacy)
             {
@@ -140,7 +148,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>The generic placeholder only shows for sections with no form at all.</summary>
     public bool ShowPlaceholder =>
-        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy;
+        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy && !ShowReader;
 
     public void RefreshTitles()
     {
@@ -152,8 +160,10 @@ public sealed class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowWebBrowsing));
         OnPropertyChanged(nameof(ShowPortal));
         OnPropertyChanged(nameof(ShowPrivacy));
+        OnPropertyChanged(nameof(ShowReader));
         OnPropertyChanged(nameof(ShowPlaceholder));
         Model.RefreshText();
+        Reader.RefreshText();
         EmailRetrieval.RefreshText();
         WebBrowsing.RefreshText();
         Portal.RefreshText();

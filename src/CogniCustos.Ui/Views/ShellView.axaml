@@ -146,13 +146,38 @@
             BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,1,0">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" Margin="0,14,0,12">
 
-        <!-- brand mark -->
-        <Border Grid.Row="0" Width="38" Height="38" CornerRadius="11" Margin="0,0,0,14"
-                Background="{DynamicResource AccentSoft}" HorizontalAlignment="Center"
-                ToolTip.Tip="CogniCustos">
-          <TextBlock Text="C" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
-                     HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Border>
+        <!-- design 08, 5.1: the profile picture, kept only on this computer; a small menu to choose or remove it -->
+        <Panel Grid.Row="0" Margin="0,-3,0,11" HorizontalAlignment="Center">
+          <Button Name="AvatarButton" Classes="icon" Width="44" Height="44" Padding="0" Command="{Binding Avatar.ToggleMenuCommand}"
+                  ToolTip.Tip="{Binding Avatar.Tip}" AutomationProperties.Name="{Binding Avatar.Tip}">
+            <Panel Width="38" Height="38">
+              <Ellipse Width="38" Height="38" Fill="{DynamicResource AccentSoft}" IsVisible="{Binding Avatar.NoImage}" />
+              <TextBlock Classes="glyph" Text="{StaticResource GlyphPerson}" FontSize="18" Foreground="{DynamicResource Accent}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding Avatar.NoImage}" />
+              <Ellipse Name="AvatarPicture" Width="38" Height="38" IsVisible="{Binding Avatar.HasImage}">
+                <Ellipse.Fill>
+                  <ImageBrush Source="{Binding Avatar.Image}" Stretch="UniformToFill" />
+                </Ellipse.Fill>
+              </Ellipse>
+            </Panel>
+          </Button>
+          <Popup IsOpen="{Binding Avatar.IsMenuOpen, Mode=TwoWay}" IsLightDismissEnabled="True" Placement="RightEdgeAlignedTop">
+            <Border Name="AvatarMenu" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
+                    CornerRadius="10" Padding="6" BoxShadow="0 10 30 0 #1A000000">
+              <StackPanel Width="220" Spacing="2">
+                <TextBlock Text="{Binding Avatar.Note}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" Margin="8,4,8,4" />
+                <TextBlock Text="{Binding Avatar.BrokenText}" IsVisible="{Binding Avatar.IsBroken}" FontSize="12"
+                           Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" Margin="8,0,8,4" />
+                <Button Name="AvatarChoose" Classes="menuItem" Click="OnAvatarChooseClicked">
+                  <TextBlock Text="{Binding Avatar.ChooseLabel}" FontSize="14" />
+                </Button>
+                <Button Name="AvatarRemove" Classes="menuItem" Command="{Binding Avatar.RemoveCommand}" IsVisible="{Binding Avatar.HasStoredFile}">
+                  <TextBlock Text="{Binding Avatar.RemoveLabel}" FontSize="14" />
+                </Button>
+              </StackPanel>
+            </Border>
+          </Popup>
+        </Panel>
 
         <!-- group 1: learning -->
         <ItemsControl Grid.Row="1" ItemsSource="{Binding NavLearning}"

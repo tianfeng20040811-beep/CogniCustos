@@ -126,6 +126,16 @@ public sealed partial class ShellView : UserControl
         e.Handled = true;
     }
 
+    /// <summary>Design 08, 5.1: 选择图片… → the file window → the picture made ready and kept.</summary>
+    private async void OnAvatarChooseClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        vm.Avatar.IsMenuOpen = false;
+        var (path, noPicker) = await AvatarPicker.PickAsync(TopLevel.GetTopLevel(this));
+        if (noPicker) vm.Avatar.SayNoPicker();
+        else if (path is not null) vm.Avatar.SetFromFile(path);
+    }
+
     private void OnMailReportBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
         if (DataContext is ShellViewModel vm) vm.MailReport.Close();

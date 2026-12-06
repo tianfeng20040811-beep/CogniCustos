@@ -29,6 +29,8 @@ public sealed class RuntimeReaderService : IReaderService
         _vision = vision;
         _log = log;
         _lecture = new DocLecture(runtime.Models, vision);
+        // design 14, R22: quick actions carry the AI-notes guidance box; typed questions do not read it
+        _lecture.Guidance = () => (runtime.Sandbox as SandboxStore)?.Latest(SandboxStore.GuidanceSection)?.Text ?? string.Empty;
     }
 
     public string Title => _title;
@@ -103,6 +105,49 @@ public sealed class RuntimeReaderService : IReaderService
         var ask = new DocQuestion(_title, page, _book.Text(page), regionText, question, hasBox);
         return await _lecture.AskAsync(ask, regionPng, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Design 14, 6.9: one quick action on the boxed text. The action, its form and the reading preferences are read
+    /// from the settings file here; the reader hands over only the id.
+    /// </summary>
+    public async Task<ReaderActionResult> RunActionAsync(int page, double x0, double y0, double x1, double y1,
+        string actionId, CancellationToken ct = default)
+    {
+        if (_book is null)
+            return new ReaderActionResult(ReaderActionStatus.Failed, string.Empty,
+                PromptLanguage.L("没有打开的文件。", "No file is open."), string.Empty, 0, 0);
+        var settings = SettingsStore.Load(_runtime.SettingsPath).Reader;
+        if (ReaderActionRules.Find(settings, actionId) is not { } action)
+            return new ReaderActionResult(ReaderActionStatus.Missing, string.Empty, string.Empty, string.Empty, 0, 0);
+
+        var region = _book.TextIn(page, x0, y0, x1, y1);
+        var pageText = _book.Text(page);
+        var request = new DocActionRequest(_title, page, pageText, region, action.Id, action.CustomInstruction, action.Form,
+            ReadingPrefs.From(settings));
+        var started = DateTimeOffset.Now;
+        var result = await _lecture.RunActionAsync(request, ct).ConfigureAwait(false);
+        var withPage = action.Form != ReaderActionCatalog.FormMap
+                       && (ReaderActionCatalog.Find(action.Id)?.PageContext ?? true)
+                       && region.Trim().Length < DocLecture.ActionPageContextBelow;
+        LastActionTrace = new ActionTrace(page, result.SelectionChars, result.UsedChars, withPage ? Math.Min(pageText.Length, DocLecture.ActionPageChars) : 0,
+            action.Form, result.ModelId, (long)(DateTimeOffset.Now - started).TotalMilliseconds);
+        var status = result.Status switch
+        {
+            DocActionStatus.Ok => ReaderActionStatus.Ok,
+            DocActionStatus.Empty => ReaderActionStatus.Empty,
+            DocActionStatus.NoModel => ReaderActionStatus.NoModel,
+            DocActionStatus.Refused => ReaderActionStatus.Refused,
+            DocActionStatus.TooShort => ReaderActionStatus.TooShort,
+            DocActionStatus.NoText => ReaderActionStatus.NoText,
+            _ => ReaderActionStatus.Failed,
+        };
+        return new ReaderActionResult(status, result.Text, result.Message, result.Note, result.SelectionChars, result.UsedChars);
+    }
+
+    /// <summary>The last quick action, for the command line.</summary>
+    public ActionTrace? LastActionTrace { get; private set; }
+
+    public sealed record ActionTrace(int Page, int SelectionChars, int UsedChars, int PageChars, string Form, string ModelId, long Milliseconds);
 
     /// <summary>One review key point from the explanation, or null when no model can write one.</summary>
     public Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default) =>

@@ -338,6 +338,19 @@ public static class ShellScenarios
             case "reader":
                 OpenReader(vm);
                 break;
+            // design 08, U20: the profile picture and its menu
+            case "avatar-menu-zh":
+            case "avatar-set-zh":
+            case "avatar-set-menu":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                if (state.StartsWith("avatar-set", StringComparison.Ordinal) && vm.Source is DemoShellDataSource avatarDemo)
+                {
+                    avatarDemo.UseDemoAvatar();
+                    vm.Avatar.Reload();
+                }
+
+                if (state.EndsWith("menu", StringComparison.Ordinal) || state == "avatar-menu-zh") vm.Avatar.IsMenuOpen = true;
+                break;
             // design 14, 5.7: the quick bar and Settings › Point read
             case "reader-quick":
             case "reader-quick-zh":

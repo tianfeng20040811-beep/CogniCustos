@@ -59,7 +59,7 @@ internal static partial class Program
             }
 
             // 17 from the sketch + "门户" (the portal section added with the WebView2 sign-in work)
-            Check(SettingsViewModel.Keys.Count == 18, $"expected 18 sections, got {SettingsViewModel.Keys.Count}");
+            Check(SettingsViewModel.Keys.Count == 19, $"expected 19 sections, got {SettingsViewModel.Keys.Count}");
         });
 
         Test("every_key_resolves_in_both_languages", (_, _) =>
@@ -912,7 +912,7 @@ internal static partial class Program
         Test("settings_lists_only_sections_that_do_something", (vm, _) =>
         {
             var listed = vm.Settings.Sections.Select(section => section.Key).ToList();
-            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
+            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
                 $"unexpected sections: {string.Join(", ", listed)}");
             Check(vm.Settings.Selected?.Key == "Section.Model", "settings must open on a section with content");
             foreach (var section in vm.Settings.Sections)
@@ -1043,6 +1043,12 @@ internal static partial class Program
                 ("settings-email", () => ShellScenarios.Apply(vm, "settings-email")),
                 ("settings-web", () => ShellScenarios.Apply(vm, "settings-web")),
                 ("settings-privacy-zh", () => ShellScenarios.Apply(vm, "settings-privacy-zh")),
+                ("reader-quick", () => ShellScenarios.Apply(vm, "reader-quick")),
+                ("reader-map-zh", () => ShellScenarios.Apply(vm, "reader-map-zh")),
+                ("settings-reader-zh", () => ShellScenarios.Apply(vm, "settings-reader-zh")),
+                ("settings-reader-edit-zh", () => ShellScenarios.Apply(vm, "settings-reader-edit-zh")),
+                ("avatar-menu-zh", () => ShellScenarios.Apply(vm, "avatar-menu-zh")),
+                ("avatar-set-menu", () => ShellScenarios.Apply(vm, "avatar-set-menu")),
                 ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
                 ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
                 ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
@@ -1672,6 +1678,9 @@ internal static partial class Program
                 ("settings-email", () => ShellScenarios.Apply(vm, "settings-email")),
                 ("settings-web", () => ShellScenarios.Apply(vm, "settings-web")),
                 ("settings-privacy", () => { ShellScenarios.Apply(vm, "settings"); vm.Settings.Selected = vm.Settings.Sections.First(x => x.Key == "Section.Privacy"); }),
+                ("reader-quick", () => ShellScenarios.Apply(vm, "reader-quick")),
+                ("settings-reader", () => ShellScenarios.Apply(vm, "settings-reader")),
+                ("avatar-set-menu", () => ShellScenarios.Apply(vm, "avatar-set-menu")),
                 ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
                 ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
                 ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
@@ -5051,6 +5060,11 @@ internal static partial class Program
         // ---- request routes, the guide, the AI notes' records (design 05): Program.Routes.cs ----
         RouteTests();
         GuideChipTests();
+        MailTodayTests();
+        MailReportTests();
+        ReminderDoneTests();
+        ReaderQuickTests();
+        AvatarTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
         // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----
@@ -5115,7 +5129,7 @@ internal static partial class Program
     private static void Test(string name, Action<ShellViewModel, ShellWindow> body,
         int width = 1280, int height = 720)
     {
-        if (!string.IsNullOrEmpty(Only) && !name.StartsWith(Only, StringComparison.Ordinal)) return;
+        if (!string.IsNullOrEmpty(Only) && !Only.Split(',').Any(o => name.StartsWith(o.Trim(), StringComparison.Ordinal))) return;
 
         // Every test starts from English so the order of tests cannot matter.
         Localizer.SetLanguage(Localizer.English);
@@ -5658,7 +5672,7 @@ internal sealed partial class RecordingSource : IShellDataSource
         return null;
     }
 
-    public IReaderService CreateReader() => Reader;
+    public IReaderService CreateReader() => ReaderOverride ?? Reader;
 
     public PromptEditResult SavePromptOverride(string promptKey, string segmentId, string text) =>
         new(null, text, true);

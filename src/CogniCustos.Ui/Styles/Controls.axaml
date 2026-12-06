@@ -1130,6 +1130,27 @@
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
   </Style>
 
+  <!-- design 14, 5.1: the reader's quick bar; six fit one row at 1280x720 -->
+  <Style Selector="Button.mini.quick">
+    <Setter Property="Padding" Value="10,0" />
+  </Style>
+  <Style Selector="Button.mini.quick:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+  </Style>
+  <Style Selector="Button.mini.quick.running:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <Style Selector="TextBlock.counter">
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+  </Style>
+  <Style Selector="TextBlock.counter.over">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+
   <!-- the small week: a cell per day, grey on white cards and white in grey bubbles -->
   <Style Selector="Border.thumbCell">
     <Setter Property="Width" Value="28" />

@@ -110,6 +110,25 @@ public sealed partial class SettingsPage : UserControl
     private static ModelField? FieldOf(object? sender) => (sender as Control)?.DataContext as ModelField;
 
     /// <summary>Double-clicking a value row starts editing it and focuses the box.</summary>
+    /// <summary>
+    /// Design 14, 5.6: in the quick-action form, Esc cancels the form and stops there (it must not close the whole
+    /// settings page); Enter in the name box saves.
+    /// </summary>
+    private void OnReaderFormKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        if (e.Key == Key.Escape)
+        {
+            vm.Settings.Reader.CancelEditCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && sender is TextBox { Name: "ReaderActionName" })
+        {
+            vm.Settings.Reader.SaveEditCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
     private void OnFieldDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (FieldOf(sender) is not { } field) return;

@@ -8,6 +8,7 @@ namespace CogniCustos.Sample;
 /// The reader's question path, run headlessly with the exact prompt printed.
 ///
 ///   CogniCustos.Sample.exe --reader-ask "file.pdf" 1 0.1 0.2 0.5 0.4 "这块是什么意思？"
+///   … --action explain|mindmap|c-xxxxxxxx  run a quick action (design 14) instead of the question
 ///   … --consent redact|original|cancel    answer the "before sending to the cloud" question
 ///                                         the way the dialog would (testing only; without it
 ///                                         nobody is asked, so flagged text is never sent)
@@ -29,6 +30,15 @@ public static class ReaderAsk
         {
             consentArg = consentAt + 1 < args.Length ? args[consentAt + 1] : string.Empty;
             args = args.Where((_, i) => i != consentAt && i != consentAt + 1).ToArray();
+        }
+
+        // design 14, F12: a quick action by id instead of a typed question
+        string? actionId = null;
+        var actionAt = Array.IndexOf(args, "--action");
+        if (actionAt >= 0)
+        {
+            actionId = actionAt + 1 < args.Length ? args[actionAt + 1] : string.Empty;
+            args = args.Where((_, i) => i != actionAt && i != actionAt + 1).ToArray();
         }
 
         if (args.Length < 2)
@@ -90,6 +100,8 @@ public static class ReaderAsk
         Console.WriteLine($"open: {reader.Title} · {reader.PageCount} pages · page {page}");
         Console.WriteLine($"rect: {rect[0]},{rect[1]} → {rect[2]},{rect[3]}   question: {(question.Length == 0 ? "(default)" : question)}");
 
+        if (actionId is not null) return RunAction(reader, runtime, page, rect, actionId);
+
         var sw = Stopwatch.StartNew();
         var answer = reader.AskAsync(page, rect[0], rect[1], rect[2], rect[3], question)
             .GetAwaiter().GetResult();
@@ -113,6 +125,38 @@ public static class ReaderAsk
 
         reader.Close();
         return answer.Length == 0 ? 2 : 0;
+    }
+
+    /// <summary>Design 14: one quick action, its status, trace and text; a map is also read into an outline.</summary>
+    private static int RunAction(RuntimeReaderService reader, CogniCustosRuntime runtime, int page, double[] rect, string actionId)
+    {
+        var sw = Stopwatch.StartNew();
+        var result = reader.RunActionAsync(page, rect[0], rect[1], rect[2], rect[3], actionId).GetAwaiter().GetResult();
+        Console.WriteLine($"action : {actionId}");
+        Console.WriteLine($"status : {result.Status}");
+        if (result.Message.Length > 0) Console.WriteLine($"message: {result.Message}");
+        if (result.Note.Length > 0) Console.WriteLine($"note   : {result.Note}");
+        if (reader.LastActionTrace is { } t)
+            Console.WriteLine($"trace  : page {t.Page}, selection {t.SelectionChars} chars, used {t.UsedChars}, page text {t.PageChars}, form {t.Form}, model {t.ModelId}, {t.Milliseconds} ms");
+        Console.WriteLine($"text ({sw.ElapsedMilliseconds} ms, {result.Text.Length} chars):");
+        Console.WriteLine(result.Text);
+
+        var form = ReaderActionRules.Find(SettingsStore.Load(runtime.SettingsPath).Reader, actionId)?.Form;
+        if (result.IsOk && form == ReaderActionCatalog.FormMap)
+        {
+            var map = CogniCustos.Ui.ViewModels.MindMapOutline.Parse(result.Text, reader.Title + " · p" + page);
+            if (map is null) Console.WriteLine("PARSE FAILED");
+            else
+            {
+                Console.WriteLine($"outline: {map.NodeCount} nodes, root added {map.RootAdded}, trimmed {map.Trimmed}");
+                Console.WriteLine(CogniCustos.Ui.ViewModels.MindMapOutline.ToMarkdown(map.Root));
+            }
+        }
+
+        foreach (var record in runtime.Audit.Recent(5))
+            Console.WriteLine($"outbound: {record.Decision,-20} flagged={record.Flagged} {record.Length,5} chars  {record.Provider}  [{string.Join("; ", record.Reasons)}]");
+        reader.Close();
+        return result.IsOk ? 0 : 2;
     }
 
     /// <summary>Answers every outbound question the same way.</summary>

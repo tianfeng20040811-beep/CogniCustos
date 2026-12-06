@@ -618,6 +618,144 @@
             </StackPanel>
           </ScrollViewer>
 
+          <!-- 点读 (design 14, 5.6): the quick actions and the reading preferences -->
+          <ScrollViewer Grid.Row="2" Name="SettingsReader" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+                        IsVisible="{Binding Settings.ShowReader}">
+            <StackPanel Spacing="10">
+              <TextBlock Text="{Binding Settings.Reader.Header}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+              <TextBlock Text="{Binding Settings.Reader.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.Message}" IsVisible="{Binding Settings.Reader.HasMessage}" FontSize="13"
+                         Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+
+              <!-- tools: count, add, restore -->
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Name="ReaderActionCount" Text="{Binding Settings.Reader.CountText}" FontSize="13" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                <Button Name="ReaderActionAdd" Classes="mini filled" Content="{Binding Settings.Reader.AddText}" Command="{Binding Settings.Reader.AddCommand}" />
+                <Button Name="ReaderActionReset" Classes="mini" Content="{Binding Settings.Reader.ResetText}" Command="{Binding Settings.Reader.ResetCommand}"
+                        IsVisible="{Binding Settings.Reader.ResetNotArmed}" />
+                <Button Name="ReaderActionResetConfirm" Classes="mini danger" Content="{Binding Settings.Reader.ResetConfirmText}" Command="{Binding Settings.Reader.ResetCommand}"
+                        IsVisible="{Binding Settings.Reader.ResetArmed}" />
+              </StackPanel>
+              <TextBlock Text="{Binding Settings.Reader.AddFullText}" IsVisible="{Binding Settings.Reader.IsFull}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.ResetWarn}" IsVisible="{Binding Settings.Reader.ResetArmed}" FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+
+              <!-- the form for adding or editing -->
+              <Border Name="ReaderActionForm" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,14" IsVisible="{Binding Settings.Reader.IsEditing}">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="{Binding Settings.Reader.FormTitle}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding Settings.Reader.NameLabel}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Settings.Reader.NameCounter}" FontSize="12" Classes="counter"
+                               Classes.over="{Binding Settings.Reader.NameOver}" />
+                  </Grid>
+                  <TextBox Name="ReaderActionName" Classes="field" Text="{Binding Settings.Reader.EditName, Mode=TwoWay}" KeyDown="OnReaderFormKeyDown" />
+                  <TextBlock Text="{Binding Settings.Reader.NameHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding Settings.Reader.InstructionLabel}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Settings.Reader.InstructionCounter}" FontSize="12" Classes="counter"
+                               Classes.over="{Binding Settings.Reader.InstructionOver}" />
+                  </Grid>
+                  <TextBox Name="ReaderActionInstruction" Classes="field" Height="96" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                           Text="{Binding Settings.Reader.EditInstruction, Mode=TwoWay}" KeyDown="OnReaderFormKeyDown" />
+                  <TextBlock Text="{Binding Settings.Reader.InstructionHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Settings.Reader.FormLabel}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                  <Border Classes="tabStrip" HorizontalAlignment="Left">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                      <Button Name="ReaderActionFormText" Classes="tab" Classes.active="{Binding Settings.Reader.EditFormIsText}" Content="{Binding Settings.Reader.TextFormText}"
+                              Command="{Binding Settings.Reader.SetFormCommand}" CommandParameter="text" IsEnabled="{Binding Settings.Reader.CanChangeForm}" />
+                      <Button Name="ReaderActionFormMap" Classes="tab" Classes.active="{Binding Settings.Reader.EditFormIsMap}" Content="{Binding Settings.Reader.MapFormText}"
+                              Command="{Binding Settings.Reader.SetFormCommand}" CommandParameter="map" IsEnabled="{Binding Settings.Reader.CanChangeForm}" />
+                    </StackPanel>
+                  </Border>
+                  <TextBlock Text="{Binding Settings.Reader.FormFixedText}" IsVisible="{Binding Settings.Reader.FormFixed}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Settings.Reader.MapNoteText}" IsVisible="{Binding Settings.Reader.EditFormIsMap}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Settings.Reader.Error}" IsVisible="{Binding Settings.Reader.HasError}" FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Name="ReaderActionSave" Classes="mini filled" Content="{Binding Settings.Reader.SaveText}" Command="{Binding Settings.Reader.SaveEditCommand}" />
+                    <Button Name="ReaderActionCancel" Classes="mini" Content="{Binding Settings.Reader.CancelText}" Command="{Binding Settings.Reader.CancelEditCommand}" />
+                    <Button Name="ReaderActionRestore" Classes="mini" Content="{Binding Settings.Reader.RestoreText}" Command="{Binding Settings.Reader.RestoreBuiltInCommand}"
+                            IsVisible="{Binding Settings.Reader.CanRestoreBuiltIn}" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+
+              <!-- the list -->
+              <ItemsControl Name="ReaderActionList" ItemsSource="{Binding Settings.Reader.Rows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ReaderActionRow">
+                    <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="52" Margin="0,2,0,2">
+                      <CheckBox Grid.Column="0" Name="ReaderActionShown" IsChecked="{Binding IsShown, Mode=TwoWay}" IsEnabled="{Binding CanToggle}"
+                                ToolTip.Tip="{Binding ShownTip}" AutomationProperties.Name="{Binding ShownTip}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                          <Border Classes="fallbackTag"><TextBlock Text="{Binding FormLabel}" /></Border>
+                          <Border Classes="fallbackTag" IsVisible="{Binding BuiltIn}"><TextBlock Text="{Binding BuiltInText}" /></Border>
+                          <Border Classes="fallbackTag" IsVisible="{Binding Edited}"><TextBlock Text="{Binding EditedText}" /></Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Preview}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Name="ReaderActionUp" Classes="icon" Width="36" Height="36" Command="{Binding MoveUpCommand}" IsEnabled="{Binding CanMoveUp}"
+                                ToolTip.Tip="{Binding MoveUpTip}" AutomationProperties.Name="{Binding MoveUpTip}">
+                          <TextBlock Classes="glyph" Text="{StaticResource GlyphChevronUp}" FontSize="12" />
+                        </Button>
+                        <Button Name="ReaderActionDown" Classes="icon" Width="36" Height="36" Command="{Binding MoveDownCommand}" IsEnabled="{Binding CanMoveDown}"
+                                ToolTip.Tip="{Binding MoveDownTip}" AutomationProperties.Name="{Binding MoveDownTip}">
+                          <TextBlock Classes="glyph" Text="{StaticResource GlyphChevronDown}" FontSize="12" />
+                        </Button>
+                        <Button Name="ReaderActionEdit" Classes="icon" Width="36" Height="36" Command="{Binding EditCommand}"
+                                ToolTip.Tip="{Binding EditTip}" AutomationProperties.Name="{Binding EditTip}">
+                          <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="13" />
+                        </Button>
+                        <Panel IsVisible="{Binding CanDelete}">
+                          <Button Name="ReaderActionDelete" Classes="icon" Width="36" Height="36" Command="{Binding DeleteCommand}" IsVisible="{Binding DeleteNotArmed}"
+                                  ToolTip.Tip="{Binding DeleteTip}" AutomationProperties.Name="{Binding DeleteTip}">
+                            <TextBlock Classes="glyph" Text="&#xE711;" FontSize="13" />
+                          </Button>
+                          <Button Name="ReaderActionDeleteConfirm" Classes="mini danger" Content="{Binding DeleteConfirmText}" Command="{Binding DeleteCommand}" IsVisible="{Binding DeleteArmed}" />
+                        </Panel>
+                      </StackPanel>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,8,0,8" />
+
+              <!-- reading preferences -->
+              <TextBlock Text="{Binding Settings.Reader.PrefsHeader}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+              <TextBlock Text="{Binding Settings.Reader.PrefsNote}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.LanguageLabel}" FontSize="13" Foreground="{DynamicResource Text1}" Margin="0,4,0,0" />
+              <Border Classes="tabStrip" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button Name="ReaderPrefLangAuto" Classes="tab" Classes.active="{Binding Settings.Reader.LanguageIsAuto}" Content="{Binding Settings.Reader.LanguageAutoText}"
+                          Command="{Binding Settings.Reader.SetLanguageCommand}" CommandParameter="auto" />
+                  <Button Name="ReaderPrefLangZh" Classes="tab" Classes.active="{Binding Settings.Reader.LanguageIsChinese}" Content="{Binding Settings.Reader.LanguageChineseText}"
+                          Command="{Binding Settings.Reader.SetLanguageCommand}" CommandParameter="zh" />
+                  <Button Name="ReaderPrefLangEn" Classes="tab" Classes.active="{Binding Settings.Reader.LanguageIsEnglish}" Content="{Binding Settings.Reader.LanguageEnglishText}"
+                          Command="{Binding Settings.Reader.SetLanguageCommand}" CommandParameter="en" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="{Binding Settings.Reader.LanguageHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.DepthLabel}" FontSize="13" Foreground="{DynamicResource Text1}" Margin="0,4,0,0" />
+              <Border Classes="tabStrip" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button Name="ReaderPrefDepthBrief" Classes="tab" Classes.active="{Binding Settings.Reader.DepthIsBrief}" Content="{Binding Settings.Reader.DepthBriefText}"
+                          Command="{Binding Settings.Reader.SetDepthCommand}" CommandParameter="brief" />
+                  <Button Name="ReaderPrefDepthStandard" Classes="tab" Classes.active="{Binding Settings.Reader.DepthIsStandard}" Content="{Binding Settings.Reader.DepthStandardText}"
+                          Command="{Binding Settings.Reader.SetDepthCommand}" CommandParameter="standard" />
+                  <Button Name="ReaderPrefDepthDetailed" Classes="tab" Classes.active="{Binding Settings.Reader.DepthIsDetailed}" Content="{Binding Settings.Reader.DepthDetailedText}"
+                          Command="{Binding Settings.Reader.SetDepthCommand}" CommandParameter="detailed" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="{Binding Settings.Reader.DepthHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <CheckBox Name="ReaderPrefKeepTerms" IsChecked="{Binding Settings.Reader.KeepTerms, Mode=TwoWay}" Margin="0,4,0,0">
+                <TextBlock Text="{Binding Settings.Reader.KeepTermsText}" FontSize="13" TextWrapping="Wrap" />
+              </CheckBox>
+            </StackPanel>
+          </ScrollViewer>
+
           <!-- 网页浏览配置: the pages the daily fetch reads -->
           <ScrollViewer Grid.Row="2" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
                         IsVisible="{Binding Settings.ShowWebBrowsing}">

@@ -687,6 +687,17 @@ public interface IShellDataSource
     /// <summary>The student pressed 知道了 or 去日历 on this reminder. Null on success.</summary>
     string? DismissReminder(string key, DateTime now) => null;
 
+    // ---------- the profile picture (design 08, 6.1) ----------
+
+    /// <summary>The stored profile picture as PNG bytes, or null when there is none.</summary>
+    byte[]? AvatarPng() => null;
+
+    /// <summary>Store a new picture (a 256x256 PNG the UI already cropped). Null on success, else the reason.</summary>
+    string? SaveAvatar(byte[] png) => CogniCustos.Ui.Localization.Localizer.Get("Avatar.Error.Unsupported");
+
+    /// <summary>Delete the stored picture file. Null on success, else the reason.</summary>
+    string? RemoveAvatar() => CogniCustos.Ui.Localization.Localizer.Get("Avatar.Error.Unsupported");
+
     // ---------- reader quick actions and reading preferences (design 14) ----------
     // The student's own configuration, kept in the settings file on this computer.
 

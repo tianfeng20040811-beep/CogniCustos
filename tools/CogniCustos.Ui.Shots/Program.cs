@@ -36,6 +36,7 @@ internal static class Program
         "notice-zh", "notice-settings-zh",
         // design 14, 5.7
         "reader-quick", "reader-quick-zh", "reader-map-zh", "settings-reader-zh", "settings-reader-edit-zh",
+        "avatar-menu-zh", "avatar-set-zh", "avatar-set-menu",
     ];
 
     /// <summary>Only the states whose names start with one of these (CC_SHOTS_ONLY, comma-separated), for a quick look at one area.</summary>

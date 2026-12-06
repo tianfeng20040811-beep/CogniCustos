@@ -43,10 +43,80 @@ public partial class ReaderPage : UserControl
     /// <summary>Watch the view-model so a page change (which clears the box) also hides the band.</summary>
     private void WatchReader()
     {
-        if (_watched is not null) _watched.PropertyChanged -= OnReaderPropertyChanged;
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged -= OnReaderPropertyChanged;
+            _watched.ExchangeAdded -= OnExchangeAdded;
+        }
 
         _watched = Reader;
-        if (_watched is not null) _watched.PropertyChanged += OnReaderPropertyChanged;
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged += OnReaderPropertyChanged;
+            _watched.ExchangeAdded += OnExchangeAdded;
+        }
+    }
+
+    // ---------- design 14: results in the log ----------
+
+    /// <summary>A new result: scroll the log so its first line is in view.</summary>
+    private void OnExchangeAdded(object? sender, ReaderExchange exchange)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (this.FindControl<ItemsControl>("ReaderLogList") is not { } list) return;
+            var index = list.Items.IndexOf(exchange);
+            if (index < 0 || list.ContainerFromIndex(index) is not Control row) return;
+            row.BringIntoView(new Rect(0, 0, row.Bounds.Width, Math.Min(row.Bounds.Height, 40)));
+        }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    /// <summary>复制: a text result as it is; a map as the outline plus the "not checked" line.</summary>
+    private async void OnResultCopyClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is not ReaderExchange exchange || Reader is not { } reader) return;
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, exchange.CopyText);
+            reader.SayNotice(CogniCustos.Ui.Localization.Localizer.Get("Reader.Result.Copied"));
+        }
+        catch (Exception ex)
+        {
+            reader.SayProblem(ex.Message);
+        }
+    }
+
+    /// <summary>导出: the outline as a Markdown file the student places (UTF-8 with BOM, like the review sheet).</summary>
+    private async void OnMapExportClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is not ReaderExchange { Map: { } map } exchange || Reader is not { } reader) return;
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
+        var bare = System.IO.Path.GetFileNameWithoutExtension(exchange.DocumentTitle);
+        var name = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.FileName") + "_" + bare + "_p" + exchange.Page;
+        foreach (var c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        try
+        {
+            var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+            {
+                Title = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.PickTitle"),
+                SuggestedFileName = name + ".md",
+                DefaultExtension = "md",
+                FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] }],
+            });
+            if (file is null) return;
+            await using (var stream = await file.OpenWriteAsync())
+            await using (var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(true)))
+            {
+                await writer.WriteAsync(MindMapOutline.BuildExport(map.Root, exchange.DocumentTitle, exchange.Page, DateTime.Today));
+            }
+
+            reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Done"), file.Name));
+        }
+        catch (Exception ex)
+        {
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Failed") + " " + ex.Message);
+        }
     }
 
     private void OnReaderPropertyChanged(object? sender, PropertyChangedEventArgs e)

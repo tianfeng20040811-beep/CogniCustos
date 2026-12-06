@@ -13,7 +13,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// One question and the answer the lecture gave, kept in the reader's log. The answer can be
 /// kept on the review sheet; the button under it says whether it already is.
 /// </summary>
-public sealed class ReaderExchange : ObservableObject
+public sealed partial class ReaderExchange : ObservableObject
 {
     private bool _isSaving;
     private bool _inReview;
@@ -93,7 +93,7 @@ public sealed class ReaderSectionRow
 /// against a drawn demo document and the sample runs it against PDFium plus the models.
 /// Rendering and the outline call are slow, so they never block the UI thread.
 /// </summary>
-public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
+public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewModel
 {
     private readonly Func<IReaderService> _factory;
 
@@ -135,7 +135,11 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     public bool IsOpen
     {
         get => _isOpen;
-        private set => Set(ref _isOpen, value);
+        private set
+        {
+            if (!Set(ref _isOpen, value)) return;
+            QuickStateChanged();
+        }
     }
 
     // ---------- what the shell records for the study page ----------
@@ -182,7 +186,9 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         var point = string.Empty;
         try
         {
-            if (service is not null)
+            // design 14, R40b: a mind map's key point is its topic and second level, without another model call
+            if (exchange.Map is { } map) point = MindMapOutline.KeyPoint(map);
+            else if (service is not null)
                 point = (await service.KeyPointAsync(exchange.Question, exchange.Answer).ConfigureAwait(true))?.Trim() ?? string.Empty;
         }
         catch (Exception)
@@ -287,6 +293,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
             if (!Set(ref _isAsking, value)) return;
             AskCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(AskLabel));
+            QuickStateChanged();
         }
     }
 
@@ -341,6 +348,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
             if (!Set(ref _hasSelection, value)) return;
             ClearSelectionCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(SelectionLabel));
+            QuickStateChanged();
         }
     }
 
@@ -349,7 +357,11 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     public string SelectionText
     {
         get => _selectionText;
-        private set => Set(ref _selectionText, value);
+        private set
+        {
+            if (!Set(ref _selectionText, value)) return;
+            QuickStateChanged();
+        }
     }
 
     /// <summary>What the box currently covers, in words, for the row above the button.</summary>
@@ -411,6 +423,9 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
             return failure;
         }
 
+        _session++;
+        ManageArmed = false;
+        Notice = string.Empty;
         Title = _service.Title;
         PageCount = _service.PageCount;
         var first = Math.Clamp(startPage, 1, Math.Max(1, PageCount));
@@ -425,6 +440,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         IsOpen = true;
 
         ShowPage(first);
+        ReloadQuickActions();
         DocumentOpened?.Invoke(this, EventArgs.Empty);
         return null;
     }
@@ -497,6 +513,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         if (target == _currentPage && _pageBitmap is not null) return;
 
         CurrentPage = target;
+        ManageArmed = false;
         ClearSelection();
         ShowPage(target);
         PageShown?.Invoke(this, target);
@@ -536,6 +553,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         }
 
         _selection = (left, top, right, bottom);
+        ManageArmed = false;
         HasSelection = true;
 
         try
@@ -561,6 +579,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     {
         if (_service is null || !IsOpen || IsAsking) return;
 
+        ManageArmed = false;
         IsAsking = true;
         var page = _currentPage;
         var question = Question.Trim();
@@ -595,6 +614,16 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         _outlineCts?.Dispose();
         _outlineCts = null;
 
+        // design 14, R3: closing gives up a quick action in progress; its result is dropped
+        _session++;
+        _actionCts?.Cancel();
+        _actionCts?.Dispose();
+        _actionCts = null;
+        BusyText = string.Empty;
+        Notice = string.Empty;
+        ManageArmed = false;
+        foreach (var button in QuickButtons) button.IsRunning = false;
+
         _service?.Close();
         _service = null;
 
@@ -620,6 +649,8 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         OnPropertyChanged(nameof(AskLabel));
         OnPropertyChanged(nameof(SelectionLabel));
         OnPropertyChanged(nameof(OutlineHint));
+        if (_isOpen) ReloadQuickActions(); // built-in names follow the language
+        foreach (var exchange in Exchanges) exchange.RefreshText();
         OnAllPropertiesChanged();
     }
 

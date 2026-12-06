@@ -356,6 +356,7 @@ internal static partial class SelfCheck
             var routesOk = RouteChecks(root);
             var knowledgeOk = KnowledgeChecks(root);
             var imageOk = ImageChecks(root);
+            var readerOk = ReaderActionChecks(root); // design 14, 8.3
             // design 08, 8.3: the measuring pipeline with a made-up streaming model and a small corpus
             var measureOk = Measure.DryRun(Path.Combine(root, "measure"), out var measureSummary);
             Console.WriteLine($"measure  : {measureSummary}, ok {measureOk}");
@@ -367,7 +368,7 @@ internal static partial class SelfCheck
                             && (!PortalCapture.InsideGitWorkTree(Path.Combine(root, "capture-plain")) || PortalCapture.InsideGitWorkTree(root));
             Console.WriteLine($"capture  : refuses a folder in a repository {captureOk}");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && measureOk && captureOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && measureOk && captureOk && readerOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

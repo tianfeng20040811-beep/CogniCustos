@@ -96,6 +96,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         };
         Study.Refresh();
 
+        WireReaderActions(); // design 14
 
         // "add to review sheet" in the reader: the press is the user's consent; the shell carries it
         Reader.SaveToReview = draft =>
@@ -1249,6 +1250,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         foreach (var reminder in DueReminders) reminder.RefreshText();
         MailViewer.RefreshText();
         MailReport.RefreshText();
+        Avatar.RefreshText();
         // who answered, reworded in the new language (design 04, T5)
         foreach (var message in Chat.Where(m => m.StampInfo is not null)) message.RefreshStamp();
         Help.RefreshText();
@@ -1842,6 +1844,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     public void CloseTopmost()
     {
         if (IsLanguageMenuOpen) IsLanguageMenuOpen = false;
+        else if (Avatar.IsMenuOpen) Avatar.IsMenuOpen = false;
         else if (Outbound.IsOpen) Outbound.CancelCommand.Execute(null);
         else if (MailViewer.IsOpen) MailViewer.Close();
         else if (MailReport.IsOpen) MailReport.Close();
