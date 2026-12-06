@@ -1599,4 +1599,10 @@
   <x:String x:Key="Demo.Raw.Kind">邮件</x:String>
   <x:String x:Key="Demo.Raw.Text">各位同学：本周四下午 3 点在 DK A 开组会，讨论期末项目的分工。请带上各自的进度。</x:String>
   <x:String x:Key="Demo.Raw.Answer">知识库里没有找到组会的安排。有一份还没确认的邮件可能相关，可以点下面看看。</x:String>
+  <x:String x:Key="Portal.Skipped">另有 {0}，这次没有提。</x:String>
+  <x:String x:Key="Portal.Skipped.Declined">{0} 项你没采用</x:String>
+  <x:String x:Key="Portal.Skipped.Overdue">{0} 项过了截止</x:String>
+  <x:String x:Key="Portal.Skipped.Submitted">{0} 项已提交</x:String>
+  <x:String x:Key="Portal.Skipped.Join">、</x:String>
+  <x:String x:Key="Portal.GoneHeld">有 {0} 项这次没在门户上出现，数量不寻常，先没有提议归档；下次读取还没有再问你。</x:String>
 </ResourceDictionary>

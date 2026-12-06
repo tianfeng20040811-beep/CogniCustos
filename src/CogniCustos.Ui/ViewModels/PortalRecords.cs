@@ -90,6 +90,14 @@ public sealed record PortalReadResult(
 
     public DateTime? DatesTo { get; init; }
 
+    /// <summary>Design 03, C2 (PO3): what this read did not bring up: decided before, past the deadline, already submitted.</summary>
+    public int Declined { get; init; }
+    public int SkippedOverdue { get; init; }
+    public int SkippedSubmitted { get; init; }
+
+    /// <summary>"Gone" cards held back because a page lost several at once (GN-5).</summary>
+    public int GoneHeld { get; init; }
+
     public static PortalReadResult NotWired { get; } = new("", DateTime.MinValue, 0, 24, 0, 0,
         0, 0, 0, 0, 0, 0, PortalProblem.NotAvailable, PortalNextStep.None);
 }

@@ -166,3 +166,34 @@ internal sealed partial class RecordingSource
         return null;
     }
 }
+
+/// <summary>Design 03 (C2): the read's result says what it did not bring up, and gone items held back.</summary>
+internal static partial class Program
+{
+    private static void PortalReadLinesTests()
+    {
+        Test("portal_result_says_what_was_not_brought_up", (_, _) =>
+        {
+            var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedIn) };
+            var (shell, window) = PortalShell(source);
+            try
+            {
+                shell.OpenSettingsSection("Section.Portal");
+                Pump();
+                source.NextRead = PortalRead(fresh: 1) with { Declined = 2, SkippedOverdue = 1, SkippedSubmitted = 0, GoneHeld = 3 };
+                window.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PortalRead").Command!.Execute(null);
+                PumpUntil(() => !shell.PortalReading && shell.Settings.Portal.Result is not null, "the read");
+                var p = shell.Settings.Portal;
+                var expected = string.Format(Localizer.Get("Portal.Skipped"),
+                    string.Format(Localizer.Get("Portal.Skipped.Declined"), 2) + ", " + string.Format(Localizer.Get("Portal.Skipped.Overdue"), 1));
+                Check(p.ShowSkipped && p.SkippedText == expected, $"skipped: {p.SkippedText}");
+                Check(p.ShowGoneHeld && p.GoneHeldText == string.Format(Localizer.Get("Portal.GoneHeld"), 3), "the held-back line is missing");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+    }
+}

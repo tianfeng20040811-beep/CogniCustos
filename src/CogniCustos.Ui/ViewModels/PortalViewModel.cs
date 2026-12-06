@@ -349,6 +349,26 @@ public sealed class PortalViewModel : ObservableObject
         ? string.Format(Localizer.Get("Portal.Range"), from.ToString("MM/dd", CultureInfo.InvariantCulture), to.ToString("MM/dd", CultureInfo.InvariantCulture))
         : string.Empty;
 
+    /// <summary>Design 03, C2: "另有 2 项你没采用、1 项过了截止，这次没有提。" (only the parts that are not 0).</summary>
+    public string SkippedText
+    {
+        get
+        {
+            if (_result is not { } r) return string.Empty;
+            var parts = new List<string>();
+            if (r.Declined > 0) parts.Add(string.Format(Localizer.Get("Portal.Skipped.Declined"), r.Declined));
+            if (r.SkippedOverdue > 0) parts.Add(string.Format(Localizer.Get("Portal.Skipped.Overdue"), r.SkippedOverdue));
+            if (r.SkippedSubmitted > 0) parts.Add(string.Format(Localizer.Get("Portal.Skipped.Submitted"), r.SkippedSubmitted));
+            return parts.Count == 0 ? string.Empty : string.Format(Localizer.Get("Portal.Skipped"), string.Join(Localizer.Get("Portal.Skipped.Join") is "," ? ", " : Localizer.Get("Portal.Skipped.Join"), parts));
+        }
+    }
+
+    public bool ShowSkipped => !_reading && SkippedText.Length > 0;
+
+    public string GoneHeldText => _result is { GoneHeld: > 0 } r ? string.Format(Localizer.Get("Portal.GoneHeld"), r.GoneHeld) : string.Empty;
+
+    public bool ShowGoneHeld => !_reading && GoneHeldText.Length > 0;
+
     /// <summary>"有 2 页没读到，结果可能不全。" next to the numbers.</summary>
     public string PartialText => string.Format(Localizer.Get("Portal.Partial"), Math.Max(1, _result?.PagesMissed ?? 0));
 

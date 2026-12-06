@@ -374,6 +374,10 @@ public sealed partial class RuntimeShellDataSource
         {
             DatesFrom = outcome.DatesFrom?.ToDateTime(TimeOnly.MinValue),
             DatesTo = outcome.DatesTo?.ToDateTime(TimeOnly.MinValue),
+            Declined = counts.Declined,
+            SkippedOverdue = counts.SkippedOverdue,
+            SkippedSubmitted = counts.SkippedSubmitted,
+            GoneHeld = counts.GoneHeld,
         };
     }
 

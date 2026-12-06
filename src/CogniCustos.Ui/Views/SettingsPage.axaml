@@ -823,6 +823,11 @@
                              FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
                   <TextBlock Name="PortalRange" Text="{Binding Settings.Portal.RangeText}" IsVisible="{Binding Settings.Portal.ShowRange}"
                              FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <!-- design 03, C2: what this read did not bring up, and gone items held back -->
+                  <TextBlock Name="PortalSkipped" Text="{Binding Settings.Portal.SkippedText}" IsVisible="{Binding Settings.Portal.ShowSkipped}"
+                             FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Name="PortalGoneHeld" Text="{Binding Settings.Portal.GoneHeldText}" IsVisible="{Binding Settings.Portal.ShowGoneHeld}"
+                             FontSize="12.5" Foreground="{DynamicResource CloudBadgeInk}" TextWrapping="Wrap" />
                 </StackPanel>
               </Grid>
 

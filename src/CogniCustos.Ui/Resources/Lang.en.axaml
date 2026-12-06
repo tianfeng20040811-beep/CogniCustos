@@ -1600,4 +1600,10 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Demo.Raw.Kind">Mail</x:String>
   <x:String x:Key="Demo.Raw.Text">Dear all: the group meets on Thursday at 3 pm in DK A to split the final project work. Please bring your progress.</x:String>
   <x:String x:Key="Demo.Raw.Answer">The knowledge base has nothing about the group meeting. An unconfirmed mail may be relevant; you can look at it below.</x:String>
+  <x:String x:Key="Portal.Skipped">Also {0}; not brought up this time.</x:String>
+  <x:String x:Key="Portal.Skipped.Declined">{0} you did not take</x:String>
+  <x:String x:Key="Portal.Skipped.Overdue">{0} past the deadline</x:String>
+  <x:String x:Key="Portal.Skipped.Submitted">{0} already submitted</x:String>
+  <x:String x:Key="Portal.Skipped.Join">,</x:String>
+  <x:String x:Key="Portal.GoneHeld">{0} item(s) were missing from the portal this time, which is unusual, so archiving was not proposed. You are asked if they are still missing at the next read.</x:String>
 </ResourceDictionary>
