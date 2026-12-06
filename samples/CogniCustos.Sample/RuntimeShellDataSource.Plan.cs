@@ -158,7 +158,9 @@ public sealed partial class RuntimeShellDataSource
         var blocks = review.Blocks
             .Where(b => known.Contains(TaskKey(b.Block.TaskId)))
             .Select(b => new PlanBlock(KeyOf(b.Block), TaskKey(b.Block.TaskId), ToDate(b.Block.Date), b.Block.Start, b.Block.End,
-                b.Issue == BlockIssue.Calendar ? b.IssueText ?? string.Empty : null, !b.LeftOut))
+                b.Issue == BlockIssue.Calendar ? b.IssueText ?? string.Empty : null, !b.LeftOut,
+                // design 02, F2-1: against the guidance or after the deadline, as the review found now
+                b.Issue == BlockIssue.Guidance ? PlanIssues.Guidance : b.Issue == BlockIssue.AfterDue ? PlanIssues.AfterDue : null))
             .ToList();
         return Picture(review.Now, review.Preferences, tasks, blocks, review.Busy, review.Unplaced, review.ProposalId) with
         {

@@ -341,6 +341,9 @@
       <!-- a draft from an earlier day says so (R11) -->
       <TextBlock Name="PlanStale" Text="{Binding StudyPlan.StaleText}" IsVisible="{Binding StudyPlan.HasStale}"
                  FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource NoteInk}" />
+      <!-- design 02, F2-1 (5.3): why the draft cannot be confirmed yet, each kind counted -->
+      <TextBlock Name="PlanCannot" Text="{Binding StudyPlan.CannotText}" IsVisible="{Binding StudyPlan.HasCannot}"
+                 FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
       <!-- an error is red; the source's notice (a draft kept as it was, a top-up) is grey -->
       <TextBlock Name="PlanMessage" Classes="planMessage" Classes.notice="{Binding StudyPlan.MessageIsNotice}"
                  Text="{Binding StudyPlan.Message}" IsVisible="{Binding StudyPlan.HasMessage}"
@@ -554,7 +557,7 @@
                 <DataTemplate x:DataType="vm:PlanHourMark">
                   <TextBlock Text="{Binding Label}" IsVisible="{Binding ShowLabel}" Margin="{Binding LabelMargin}"
                              Width="36" HorizontalAlignment="Left" VerticalAlignment="Top" TextAlignment="Right"
-                             FontSize="11" Foreground="{DynamicResource Text3}" />
+                             FontSize="12" Foreground="{DynamicResource Text3}" />
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -660,7 +663,7 @@
                           <Grid ColumnDefinitions="*,*" VerticalAlignment="Top" Margin="{Binding Margin}"
                                 Height="{Binding Height}">
                             <Button Name="PlanBlock" Classes="planBlock" Classes.removed="{Binding IsRemoved}"
-                                    Classes.conflict="{Binding IsConflict}" Classes.compact="{Binding Compact}"
+                                    Classes.conflict="{Binding IsProblem}" Classes.compact="{Binding Compact}"
                                     Grid.Column="{Binding Column}" Grid.ColumnSpan="{Binding ColumnSpan}"
                                     Command="{Binding ToggleCommand}"
                                     AutomationProperties.Name="{Binding AccessibleName}">
@@ -686,7 +689,7 @@
                                              Classes.removed="{Binding IsRemoved}" Classes.wraps="{Binding TitleWraps}"
                                              Text="{Binding Title}" MaxLines="{Binding TitleLines}" />
                                   <TextBlock Classes="blockTime" Classes.removed="{Binding IsRemoved}"
-                                             Classes.conflict="{Binding IsConflict}" Text="{Binding SecondLine}"
+                                             Classes.conflict="{Binding IsProblem}" Text="{Binding SecondLine}"
                                              IsVisible="{Binding ShowSecondLine}" />
                                 </StackPanel>
                                 <Border IsVisible="{Binding ShowCheck}" Width="15" Height="15" CornerRadius="8"
@@ -697,7 +700,7 @@
                                         StrokeLineCap="Round" StrokeJoin="Round"
                                         HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
-                                <Border IsVisible="{Binding IsConflict}" CornerRadius="8" BorderThickness="1.5"
+                                <Border IsVisible="{Binding IsProblem}" CornerRadius="8" BorderThickness="1.5"
                                         BorderBrush="{DynamicResource PendingInk}" />
                                 <Border Classes="hoverRing" CornerRadius="8" BorderThickness="1.5"
                                         BorderBrush="{Binding Hue, Converter={x:Static mvvm:ResourceBrush.Instance}}" />

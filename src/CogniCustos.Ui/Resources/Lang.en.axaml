@@ -1762,4 +1762,20 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Map.SaveImage.FileName">mind-map</x:String>
   <x:String x:Key="Reader.Map.SaveImage.Done">Saved to {0}.</x:String>
   <x:String x:Key="Reader.Map.SaveImage.Failed">Could not save:</x:String>
+  <x:String x:Key="Plan.State.Guidance">against your guidance</x:String>
+  <x:String x:Key="Plan.State.AfterDue">after the deadline</x:String>
+  <x:String x:Key="Plan.Issues.Guidance">{0} blocks go against your guidance as it is now. Click one to leave it out, or use “{1}” to plan by it.</x:String>
+  <x:String x:Key="Plan.Issues.Guidance.One">{0} block goes against your guidance as it is now. Click it to leave it out, or use “{1}” to plan by it.</x:String>
+  <x:String x:Key="Plan.Issues.AfterDue">{0} blocks are after their deadline. Click one to leave it out, or use “{1}” to move them before it.</x:String>
+  <x:String x:Key="Plan.Issues.AfterDue.One">{0} block is after its deadline. Click it to leave it out, or use “{1}” to move it before it.</x:String>
+  <x:String x:Key="Plan.Cannot.Lead" xml:space="preserve">Cannot confirm yet: </x:String>
+  <x:String x:Key="Plan.Cannot.Join" xml:space="preserve">; </x:String>
+  <x:String x:Key="Plan.Cannot.End">.</x:String>
+  <x:String x:Key="Plan.Cannot.None">no block is chosen</x:String>
+  <x:String x:Key="Plan.Cannot.Conflicts">{0} blocks overlap the calendar</x:String>
+  <x:String x:Key="Plan.Cannot.Conflicts.One">{0} block overlaps the calendar</x:String>
+  <x:String x:Key="Plan.Cannot.Guidance">{0} blocks go against your guidance</x:String>
+  <x:String x:Key="Plan.Cannot.Guidance.One">{0} block goes against your guidance</x:String>
+  <x:String x:Key="Plan.Cannot.AfterDue">{0} blocks are after their deadline</x:String>
+  <x:String x:Key="Plan.Cannot.AfterDue.One">{0} block is after its deadline</x:String>
 </ResourceDictionary>

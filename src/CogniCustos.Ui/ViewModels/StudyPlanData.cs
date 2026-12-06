@@ -26,7 +26,7 @@ public sealed record PlanCovered(IReadOnlyList<string> Tasks, int Coming, DateTi
 /// choice with the draft, so a restart or a confirmation from the inbox respects it too.
 /// </summary>
 public sealed record PlanBlock(string Key, string TaskKey, DateTime Date, TimeSpan Start, TimeSpan End,
-    string? ConflictWith = null, bool Chosen = true)
+    string? ConflictWith = null, bool Chosen = true, string? Issue = null)
 {
     public int Minutes => (int)Math.Round((End - Start).TotalMinutes);
 }
@@ -359,4 +359,11 @@ public sealed class PlanThumb
 
     /// <summary>Screen-reader name: "7 days, 8 blocks".</summary>
     public string AccessibleName => StudyPlanText.Counted("Plan.Thumb.Name", _blocks, Days.Count, _blocks);
+}
+
+/// <summary>Design 02, F2-1: the two block problems besides a calendar overlap.</summary>
+public static class PlanIssues
+{
+    public const string Guidance = "guidance";
+    public const string AfterDue = "after-due";
 }

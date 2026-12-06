@@ -12,6 +12,26 @@ internal static partial class Program
         var monday = DateTime.Today.AddDays(((int)DayOfWeek.Monday - (int)DateTime.Today.DayOfWeek + 7) % 7).AddHours(8);
         string D(int days) => monday.AddDays(days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
+        await Check("plan F2-1: a waiting draft is read against today's guidance and deadlines, block by block", () =>
+        {
+            // the guidance now says "每天最多 1 小时"; one block starts before 9:00, one comes after the task's deadline
+            var tasks = new List<TaskItem> { new(1, "SDLC 测验", D(3) + " 10:00", false), new(2, "ABC101 · Essay 1", D(6), false) };
+            var drafted = DateOnly.FromDateTime(monday);
+            var blocks = new[]
+            {
+                new PlannedBlock(drafted.AddDays(1), TimeSpan.FromHours(10), TimeSpan.FromHours(11), 1, "复习：SDLC 测验", drafted),     // fine
+                new PlannedBlock(drafted.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), 2, "做：Essay 1", drafted),          // day total over 1 h
+                new PlannedBlock(drafted.AddDays(2), TimeSpan.FromHours(7), TimeSpan.FromHours(8), 2, "做：Essay 1", drafted),            // before 9:00
+                new PlannedBlock(drafted.AddDays(3), TimeSpan.FromHours(10), TimeSpan.FromHours(11), 1, "复习：SDLC 测验", drafted),     // at the deadline
+            };
+            var proposal = new CogniCustos.Contracts.Proposal("draft", "plan", "s", blocks.Select(b => StudyPlanner.ChangeOf(b, drafted, false, false)).ToList(),
+                CogniCustos.Contracts.ProposalStatus.Pending, DateTimeOffset.Now);
+            var review = StudyPlanner.Review(monday, proposal, tasks, [], "每天最多 1 小时");
+            var issues = review.Blocks.Select(b => $"{b.Issue}:{b.IssueText}").ToList();
+            Console.WriteLine("      " + string.Join(" | ", issues));
+            return Task.FromResult(issues.SequenceEqual(new[] { "None:", "Guidance:day", "Guidance:hours", "AfterDue:after-due" }));
+        });
+
         await Check("plan F2-5: a deadline after this week gets one share now, the rest is for next week, not 'could not be placed'", () =>
         {
             // an exam needs 270 minutes; its last workable day is day 12 (no clock time: the day before day 13), 13 days away:

@@ -598,6 +598,35 @@ public static partial class StudyPlanner
             reviewed.Add(new ReviewedBlock(i, b, p.LeftOut, over, clash is null ? BlockIssue.None : BlockIssue.Calendar, clash?.Title));
         }
 
+        // design 02, R19 (F2-1): against the guidance as it is now (③), then the task's deadline as it is now (④);
+        // limits add up by start time, so the blocks that take the total over are the ones that do not fit
+        var preferences = ReadPreferences(guidance);
+        var perDay = new Dictionary<DateOnly, int>();
+        var week = 0;
+        foreach (var r in reviewed.Where(r => !r.LeftOut && !r.Over).OrderBy(r => r.Block.Date).ThenBy(r => r.Block.Start).ToList())
+        {
+            var b = r.Block;
+            var minutes = (int)(b.End - b.Start).TotalMinutes;
+            perDay[b.Date] = perDay.GetValueOrDefault(b.Date) + minutes;
+            week += minutes;
+            if (r.Issue != BlockIssue.None) continue;
+            string? why = null;
+            if (preferences.Excluded.Any(x => x.Day == b.Date.DayOfWeek && x.From < b.End && b.Start < x.To)) why = "excluded";
+            else if (b.Start < preferences.Earliest || b.End > preferences.Latest) why = "hours";
+            else if (preferences.MaxMinutesPerSession is { } session && minutes > session) why = "session";
+            else if (perDay[b.Date] > preferences.CapOn(b.Date.DayOfWeek)) why = "day";
+            else if (preferences.MaxMinutesPerWeek is { } cap && week > cap) why = "week";
+            var issue = why is null ? BlockIssue.None : BlockIssue.Guidance;
+            if (why is null && tasks.FirstOrDefault(t => t.Id == b.TaskId) is { } task && TaskDue.TryParse(task.Due, out var dueDay, out var dueTime)
+                && !Deadlines.IsPast(dueDay, dueTime, now) && b.Date.ToDateTime(TimeOnly.FromTimeSpan(b.Start)) >= Deadlines.Moment(dueDay, dueTime))
+            {
+                issue = BlockIssue.AfterDue;
+                why = "after-due";
+            }
+
+            if (issue != BlockIssue.None) reviewed[reviewed.IndexOf(r)] = r with { Issue = issue, IssueText = why };
+        }
+
         var live = reviewed.Where(r => !r.LeftOut && !r.Over).ToList();
         var unplaced = work
             .Select(w => (w, missing: Missing(w, live.Where(r => r.Block.TaskId == w.Task.Id).Sum(r => (int)(r.Block.End - r.Block.Start).TotalMinutes))))

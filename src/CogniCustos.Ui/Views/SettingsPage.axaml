@@ -152,12 +152,12 @@
                                      Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
                           <Border IsVisible="{Binding ShowLockedBadge}" Background="#FFF4E7D6"
                                   CornerRadius="4" Padding="5,0">
-                            <TextBlock Text="{DynamicResource Advanced.Locked}" FontSize="11"
+                            <TextBlock Text="{DynamicResource Advanced.Locked}" FontSize="12"
                                        Foreground="#FF8A5A1E" />
                           </Border>
                           <Border IsVisible="{Binding ShowOverrideBadge}" Background="#FFDDEBE6"
                                   CornerRadius="4" Padding="5,0">
-                            <TextBlock Text="{DynamicResource Advanced.Overridden}" FontSize="11"
+                            <TextBlock Text="{DynamicResource Advanced.Overridden}" FontSize="12"
                                        Foreground="#FF2E6B5A" />
                           </Border>
                         </StackPanel>
@@ -782,7 +782,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="6">
                           <TextBlock Text="{Binding Host}" FontSize="13" Foreground="{DynamicResource Text1}" />
                           <Border Background="{DynamicResource CardAlt}" CornerRadius="4" Padding="5,0">
-                            <TextBlock Text="{Binding ApprovedLabel}" FontSize="11"
+                            <TextBlock Text="{Binding ApprovedLabel}" FontSize="12"
                                        Foreground="{Binding ApprovedBrush}" />
                           </Border>
                         </StackPanel>

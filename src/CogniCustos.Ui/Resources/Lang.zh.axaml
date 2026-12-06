@@ -1761,4 +1761,20 @@
   <x:String x:Key="Reader.Map.SaveImage.FileName">导图</x:String>
   <x:String x:Key="Reader.Map.SaveImage.Done">已保存到 {0}。</x:String>
   <x:String x:Key="Reader.Map.SaveImage.Failed">保存失败：</x:String>
+  <x:String x:Key="Plan.State.Guidance">和指导不符</x:String>
+  <x:String x:Key="Plan.State.AfterDue">在截止之后</x:String>
+  <x:String x:Key="Plan.Issues.Guidance">有 {0} 段和你现在的指导不符。点它取消，或点“{1}”按现在的指导排。</x:String>
+  <x:String x:Key="Plan.Issues.Guidance.One">有 {0} 段和你现在的指导不符。点它取消，或点“{1}”按现在的指导排。</x:String>
+  <x:String x:Key="Plan.Issues.AfterDue">有 {0} 段排在截止之后。点它取消，或点“{1}”换到截止之前。</x:String>
+  <x:String x:Key="Plan.Issues.AfterDue.One">有 {0} 段排在截止之后。点它取消，或点“{1}”换到截止之前。</x:String>
+  <x:String x:Key="Plan.Cannot.Lead">还不能确认：</x:String>
+  <x:String x:Key="Plan.Cannot.Join">；</x:String>
+  <x:String x:Key="Plan.Cannot.End">。</x:String>
+  <x:String x:Key="Plan.Cannot.None">没有选中的时段</x:String>
+  <x:String x:Key="Plan.Cannot.Conflicts">有 {0} 段和日历重叠</x:String>
+  <x:String x:Key="Plan.Cannot.Conflicts.One">有 {0} 段和日历重叠</x:String>
+  <x:String x:Key="Plan.Cannot.Guidance">有 {0} 段和指导不符</x:String>
+  <x:String x:Key="Plan.Cannot.Guidance.One">有 {0} 段和指导不符</x:String>
+  <x:String x:Key="Plan.Cannot.AfterDue">有 {0} 段排在截止之后</x:String>
+  <x:String x:Key="Plan.Cannot.AfterDue.One">有 {0} 段排在截止之后</x:String>
 </ResourceDictionary>

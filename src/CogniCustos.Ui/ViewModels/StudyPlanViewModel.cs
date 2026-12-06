@@ -196,7 +196,7 @@ public sealed class StudyPlanViewModel : ObservableObject
 
         if (draft is null) return (false, Localizer.Get("Plan.Gone"));
         Show(draft);
-        if (ChosenConflicts > 0 || Chosen.Count == 0) return (false, null);
+        if (ChosenBlocking > 0 || Chosen.Count == 0) return (false, null);
 
         var failure = Confirm();
         return (failure is null, failure);
@@ -222,6 +222,28 @@ public sealed class StudyPlanViewModel : ObservableObject
     private List<PlanBlock> Chosen => _plan is null ? [] : _plan.Blocks.Where(b => b.Chosen && !IsOver(b)).ToList();
 
     private int ChosenConflicts => Chosen.Count(b => b.ConflictWith is not null);
+
+    // design 02, F2-1: the other two kinds that stop a confirm
+    private int ChosenGuidance => Chosen.Count(b => b.ConflictWith is null && b.Issue == PlanIssues.Guidance);
+    private int ChosenAfterDue => Chosen.Count(b => b.ConflictWith is null && b.Issue == PlanIssues.AfterDue);
+    private int ChosenBlocking => ChosenConflicts + ChosenGuidance + ChosenAfterDue;
+
+    /// <summary>F2-1, 5.3: "还不能确认：有 2 段和日历重叠；有 1 段和指导不符。"</summary>
+    public string CannotText
+    {
+        get
+        {
+            if (_plan is not { IsStaged: true } || CanConfirm) return string.Empty;
+            var parts = new List<string>();
+            if (Chosen.Count == 0) parts.Add(Localizer.Get("Plan.Cannot.None"));
+            if (ChosenConflicts > 0) parts.Add(StudyPlanText.Counted("Plan.Cannot.Conflicts", ChosenConflicts, ChosenConflicts));
+            if (ChosenGuidance > 0) parts.Add(StudyPlanText.Counted("Plan.Cannot.Guidance", ChosenGuidance, ChosenGuidance));
+            if (ChosenAfterDue > 0) parts.Add(StudyPlanText.Counted("Plan.Cannot.AfterDue", ChosenAfterDue, ChosenAfterDue));
+            return Localizer.Get("Plan.Cannot.Lead") + string.Join(Localizer.Get("Plan.Cannot.Join"), parts) + Localizer.Get("Plan.Cannot.End");
+        }
+    }
+
+    public bool HasCannot => CannotText.Length > 0;
 
     /// <summary>
     /// Draw a snapshot as it is: its busy time is the calendar only (the source never hands back the draft's own
@@ -316,7 +338,7 @@ public sealed class StudyPlanViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    public bool CanConfirm => _plan is { IsStaged: true } && Chosen.Count > 0 && ChosenConflicts == 0;
+    public bool CanConfirm => _plan is { IsStaged: true } && Chosen.Count > 0 && ChosenBlocking == 0;
 
     /// <summary>Write the chosen blocks. Null on success, else the reason (also shown on the page).</summary>
     private string? Confirm()
@@ -324,7 +346,7 @@ public sealed class StudyPlanViewModel : ObservableObject
         DiscardArmed = false;
         if (_plan is not { IsStaged: true }) return Localizer.Get("Plan.Gone");
         var chosen = Chosen;
-        if (chosen.Count == 0 || ChosenConflicts > 0) return Localizer.Get("Plan.CannotConfirm");
+        if (chosen.Count == 0 || ChosenBlocking > 0) return CannotText.Length > 0 ? CannotText : Localizer.Get("Plan.CannotConfirm");
 
         IReadOnlyList<string> written;
         string? failure;
@@ -520,6 +542,10 @@ public sealed class StudyPlanViewModel : ObservableObject
         {
             var list = new List<(string, string)>();
             if (ChosenConflicts > 0) list.Add(("conflicts", ConflictText));
+            if (ChosenGuidance > 0)
+                list.Add(("guidance", StudyPlanText.Counted("Plan.Issues.Guidance", ChosenGuidance, ChosenGuidance, Localizer.Get("Plan.Replan"))));
+            if (ChosenAfterDue > 0)
+                list.Add(("afterdue", StudyPlanText.Counted("Plan.Issues.AfterDue", ChosenAfterDue, ChosenAfterDue, Localizer.Get("Plan.Replan"))));
             if (_plan is { Unplaced.Count: > 0 }) list.Add(("unplaced", UnplacedText));
             if (_plan is { Unread.Count: > 0 }) list.Add(("unread", UnreadText));
             if (TooLateText.Length > 0) list.Add(("toolate", TooLateText));
@@ -796,6 +822,8 @@ public sealed class StudyPlanViewModel : ObservableObject
         OnPropertyChanged(nameof(CanConfirm));
         OnPropertyChanged(nameof(ConflictText));
         OnPropertyChanged(nameof(HasConflicts));
+        OnPropertyChanged(nameof(CannotText));
+        OnPropertyChanged(nameof(HasCannot));
         OnPropertyChanged(nameof(HasProblems));
         OnPropertyChanged(nameof(HasUnplaced));
         OnPropertyChanged(nameof(HasUnread));
@@ -1217,6 +1245,7 @@ public sealed class PlanBlockItem : PlanBox
         Hue = hue;
         Tint = tint;
         Conflict = block.ConflictWith;
+        Issue = block.ConflictWith is null ? block.Issue : null;
         IsOver = isOver;
         TipTitle = $"{title} · {StudyPlanText.Weekday(Date)} {TimeText}";
         _tipDue = string.Format(Localizer.Get("Plan.Tip.Due"), dueText, of, ordinal);
@@ -1272,14 +1301,25 @@ public sealed class PlanBlockItem : PlanBox
     /// <summary>Only a chosen block's overlap matters: a removed one is not written.</summary>
     public bool IsConflict => _chosen && Conflict is not null;
 
+    /// <summary>Design 02, F2-1: against the guidance, or after the deadline (<see cref="PlanIssues"/>).</summary>
+    public string? Issue { get; }
+
+    public bool IsIssue => _chosen && Issue is not null;
+
+    /// <summary>Anything that stops a confirm looks the same: light red, the reason on the second line.</summary>
+    public bool IsProblem => IsConflict || IsIssue;
+
+    private string IssueStateKey => Issue == PlanIssues.AfterDue ? "Plan.State.AfterDue" : "Plan.State.Guidance";
+
     /// <summary>Resource name of the fill: the task tint, white when removed, light red on a conflict.</summary>
-    public string Fill => IsRemoved ? "Card" : IsConflict ? "PlanClash" : Tint;
+    public string Fill => IsRemoved ? "Card" : IsProblem ? "PlanClash" : Tint;
 
     public bool ShowBar => !IsRemoved;
 
-    public bool ShowCheck => !_compact && _chosen && !IsConflict;
+    public bool ShowCheck => !_compact && _chosen && !IsProblem;
 
-    public string SecondLine => IsConflict ? string.Format(Localizer.Get("Plan.Overlap"), Conflict) : TimeText;
+    public string SecondLine => IsConflict ? string.Format(Localizer.Get("Plan.Overlap"), Conflict)
+        : IsIssue ? Localizer.Get(IssueStateKey) : TimeText;
 
     public bool ShowSecondLine => Height >= 36 && !_compact;
 
@@ -1296,7 +1336,7 @@ public sealed class PlanBlockItem : PlanBox
         get
         {
             var lines = new List<string> { _tipDue };
-            if (IsConflict) lines.Add(SecondLine);
+            if (IsProblem) lines.Add(SecondLine);
             if (IsOver) lines.Add(Localizer.Get("Plan.Tip.Over"));
             else if (IsRemoved) lines.Add(Localizer.Get("Plan.Tip.Removed"));
             return string.Join(Environment.NewLine, lines);
@@ -1309,7 +1349,8 @@ public sealed class PlanBlockItem : PlanBox
         {
             TipTitle,
             TipBody.Replace(Environment.NewLine, Localizer.Get("Plan.Separator")),
-            Localizer.Get(IsOver ? "Plan.State.Over" : IsRemoved ? "Plan.State.Removed" : IsConflict ? "Plan.State.Conflict" : "Plan.State.Chosen"),
+            Localizer.Get(IsOver ? "Plan.State.Over" : IsRemoved ? "Plan.State.Removed" : IsConflict ? "Plan.State.Conflict"
+                : IsIssue ? IssueStateKey : "Plan.State.Chosen"),
         });
 
     protected override void HeightChanged()

@@ -75,7 +75,7 @@
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:PlanThumbDay">
             <StackPanel Width="28" Spacing="2">
-              <TextBlock Text="{Binding Weekday}" FontSize="11" Foreground="{DynamicResource Text3}"
+              <TextBlock Text="{Binding Weekday}" FontSize="12" Foreground="{DynamicResource Text3}"
                          HorizontalAlignment="Center" />
               <Border Classes="thumbCell" Classes.today="{Binding IsToday}"
                       Classes.onGrey="{Binding $parent[ItemsControl].((vm:PlanThumb)DataContext).OnGrey}">
@@ -1443,7 +1443,7 @@
 
       <!-- microphone status under the pill's edge -->
       <TextBlock ZIndex="4" Text="{Binding VoiceHint}" IsVisible="{Binding HasVoiceHint}"
-                 FontSize="11" Foreground="{DynamicResource Text2}" MaxWidth="520" TextWrapping="Wrap"
+                 FontSize="12" Foreground="{DynamicResource Text2}" MaxWidth="520" TextWrapping="Wrap"
                  TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                  Margin="0,0,0,3" />
 
