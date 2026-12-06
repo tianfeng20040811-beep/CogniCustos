@@ -1060,6 +1060,7 @@ public sealed partial class PortalService
         var upcoming = new List<PortalEvent>();
         var grids = new List<PortalMonthGrid>();
         var statuses = new Dictionary<string, (string? Date, string? Time, string? Status)>(StringComparer.Ordinal);
+        var quizzes = new HashSet<string>(StringComparer.Ordinal); // user test 12-06 (#21)
 
         foreach (var page in crawl.Pages)
         {
@@ -1084,6 +1085,17 @@ public sealed partial class PortalService
                     // an assignment page carries the exact due time and the submission status
                     var assignmentId = ActivityId(page.Url);
                     if (assignmentId is not null) statuses[assignmentId] = Moodle.AssignmentStatus(page.Html);
+                    break;
+
+                case PortalPageKind.Quiz when page.Url.Contains("/mod/quiz/view.php", StringComparison.OrdinalIgnoreCase):
+                    // user test 12-06 (#21): a quiz page carries when it closes and whether an attempt is finished
+                    var quizId = ActivityId(page.Url);
+                    if (quizId is not null)
+                    {
+                        statuses[quizId] = Moodle.QuizStatus(page.Html);
+                        quizzes.Add(quizId);
+                    }
+
                     break;
             }
         }
@@ -1140,10 +1152,11 @@ public sealed partial class PortalService
         {
             if (seenIds.Contains(assignment) || status.Date is null || !courseByActivity.TryGetValue(assignment, out var owner)) continue;
             var url = crawl.Pages.Select(p => p.Url).FirstOrDefault(u => PortalIdentity.ActivityIdOf(u) == assignment);
-            enriched.Add(new PortalEvent(owner.Course, PortalEventKind.Assignment, Moodle.CleanTitle(owner.Title), status.Date, status.Date,
+            var isQuiz = quizzes.Contains(assignment);
+            enriched.Add(new PortalEvent(owner.Course, isQuiz ? PortalEventKind.Test : PortalEventKind.Assignment, Moodle.CleanTitle(owner.Title), status.Date, status.Date,
                 Status: status.Status, Url: url, DueTime: status.Time)
             {
-                EventType = "due",
+                EventType = isQuiz ? "close" : "due",
                 CourseRef = owner.Ref,
                 PageOnly = true,
             });

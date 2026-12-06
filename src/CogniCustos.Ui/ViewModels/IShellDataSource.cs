@@ -267,6 +267,9 @@ public interface IShellDataSource
     /// <summary>Is the bundled model running on the GPU?</summary>
     bool GpuEnabled();
 
+    /// <summary>User test 12-06 (#22): the graphics card the built-in model ran on; empty until it ran on one.</summary>
+    string GpuDevice() => string.Empty;
+
     /// <summary>Turn hardware acceleration on/off. Null on success, else the reason.</summary>
     string? SetGpu(bool enabled);
 
@@ -699,6 +702,9 @@ public interface IShellDataSource
     MailStatusInfo MailStatus() => MailStatusInfo.NotWired;
 
     /// <summary>Reads the mail sources once (not the web, not the daily marker).</summary>
+    /// <summary>User test 12-06 (#25): read again, judging the last 14 days' mails that never made a card. Default: an ordinary read.</summary>
+    Task<MailReadResult> MailRecheckAsync(CancellationToken ct = default) => MailReadAsync(ct);
+
     Task<MailReadResult> MailReadAsync(CancellationToken ct = default) => Task.FromResult(MailReadResult.NotWired);
 
     /// <summary>Saves (or clears, with null) the mail folder; None: saved. Does not read.</summary>

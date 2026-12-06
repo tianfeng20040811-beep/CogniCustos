@@ -131,7 +131,19 @@ public sealed partial class ShellViewModel
     }
 
     /// <summary>The one read path for both buttons (R5): a second press while it runs only says so.</summary>
-    public async Task<MailReadResult> ReadMailCoreAsync()
+    /// <summary>User test 12-06 (#25): 「重新检查最近两周的邮件」.</summary>
+    public RelayCommand RecheckMailCommand => _recheckMail ??= new RelayCommand(() =>
+    {
+        RefreshMailStatus();
+        if (!_mailStatus.Available || !_mailStatus.IsSetUp) { CheckMail(); return; }
+        _ = ReadMailCoreAsync(recheck: true);
+    });
+
+    private RelayCommand? _recheckMail;
+
+    public string RecheckMailText => Localizer.Get("Mail.Recheck");
+
+    public async Task<MailReadResult> ReadMailCoreAsync(bool recheck = false)
     {
         if (_mailReading)
         {
@@ -143,7 +155,7 @@ public sealed partial class ShellViewModel
         MailReadResult result;
         try
         {
-            result = await _source.MailReadAsync();
+            result = recheck ? await _source.MailRecheckAsync() : await _source.MailReadAsync();
         }
         catch (Exception)
         {

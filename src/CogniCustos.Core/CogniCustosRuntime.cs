@@ -196,7 +196,7 @@ public sealed partial class CogniCustosRuntime
     }
 
     /// <summary>「检查邮件」 and 「现在读取」: the mail sources only, not the web, not the daily marker (R4, R5).</summary>
-    public async Task<MailReadOutcome> RunMailReadAsync(CancellationToken ct = default)
+    public async Task<MailReadOutcome> RunMailReadAsync(CancellationToken ct = default, bool recheckRecent = false)
     {
         var none = new MailReadOutcome(0, DateTimeOffset.Now, "manual", 0, 0, 0, 0, 0, 0, 0, MailTrouble.None, []);
         if (!_mailGate.Wait(0)) return none with { Trouble = MailTrouble.Busy };
@@ -206,7 +206,7 @@ public sealed partial class CogniCustosRuntime
             if (mail.Count == 0) return none with { Trouble = MailTrouble.NotSetUp };
             try
             {
-                var result = await Poller.RunSourcesAsync(mail, DateTime.Today, ct, "manual").ConfigureAwait(false);
+                var result = await Poller.RunSourcesAsync(mail, DateTime.Today, ct, recheckRecent ? "recheck" : "manual", recheckRecent).ConfigureAwait(false);
                 return result.Mail ?? none with { Trouble = MailTrouble.Failed };
             }
             catch (OperationCanceledException)

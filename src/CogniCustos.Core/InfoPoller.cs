@@ -572,6 +572,9 @@ public sealed class InfoPoller
         return result;
     }
 
+    /// <summary>User test 12-06 (#25): how far back "check again" goes.</summary>
+    public const int RecheckDays = 14;
+
     /// <summary>The sources the scheduled run reads (the runtime picks the mail ones out of them).</summary>
     public IReadOnlyList<IInfoSource> Sources => _sources;
 
@@ -580,7 +583,7 @@ public sealed class InfoPoller
     /// daily marker. Mail sources are recorded in the mail ledger as one read (design 11, F3).
     /// </summary>
     public async Task<PollResult> RunSourcesAsync(IReadOnlyList<IInfoSource> sources, DateTime today,
-        CancellationToken ct = default, string trigger = "manual")
+        CancellationToken ct = default, string trigger = "manual", bool recheckRecent = false)
     {
         var fetched = 0;
         var important = 0;
@@ -624,7 +627,12 @@ public sealed class InfoPoller
                     var key = item.Key.Length > 0 ? item.Key : item.Source + "|" + item.Title;
                     var readUnderOldKey = !_raw.WasIngested(key) && item.AltKey is { Length: > 0 } alt && _raw.WasIngested(alt);
                     if (readUnderOldKey) _raw.MarkIngested(key, item.Source); // remembered under the new key too: a copy is not new
-                    if (readUnderOldKey || _raw.WasIngested(key))
+                    // user test 12-06 (#25): "check the last two weeks again": a mail read before, sent in the last 14 days, that never
+                    // made a card is judged again; one that made a card (waiting or confirmed) is not
+                    var again = recheckRecent && isMail && (readUnderOldKey || _raw.WasIngested(key))
+                                && item.When is { } sent && sent.Date >= today.Date.AddDays(-RecheckDays)
+                                && _mail?.ByKey(key) is not { ProposalId: { Length: > 0 } };
+                    if (!again && (readUnderOldKey || _raw.WasIngested(key)))
                     {
                         skipped++;
                         if (isMail) alreadyRead++;

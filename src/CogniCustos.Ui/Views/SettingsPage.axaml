@@ -1353,6 +1353,9 @@
                   <TextBlock Text="{Binding Settings.Model.GpuLabel}" FontSize="13" Foreground="{DynamicResource Text1}" />
                   <TextBlock Text="{Binding Settings.Model.GpuNoteText}" FontSize="13"
                              Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <!-- user test 12-06 (#22): which card the built-in model ran on -->
+                  <TextBlock Name="GpuDeviceLine" Text="{Binding Settings.Model.GpuNote}" IsVisible="{Binding Settings.Model.GpuNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                             FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
                 </StackPanel>
                 <Button Grid.Column="1" Classes="mini" VerticalAlignment="Center"
                         Command="{Binding Settings.Model.ToggleGpuCommand}">

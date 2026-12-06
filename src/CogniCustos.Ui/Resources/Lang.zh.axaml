@@ -1869,4 +1869,6 @@
   <x:String x:Key="Voice.End.NoSound">没有听到声音，已停止。检查麦克风后再点一次。</x:String>
   <x:String x:Key="Voice.End.NoText">听到了声音，但没认出文字，请再说一次。</x:String>
   <x:String x:Key="Voice.End.MaxTime">已经听了 1 分钟，先停在这里。要接着说就再点一次麦克风。</x:String>
+  <x:String x:Key="Mail.Recheck">重新检查最近两周的邮件</x:String>
+  <x:String x:Key="Settings.Model.GpuDevice">用的是：{0}</x:String>
 </ResourceDictionary>

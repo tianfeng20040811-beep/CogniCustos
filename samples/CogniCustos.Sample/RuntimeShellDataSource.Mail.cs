@@ -40,6 +40,12 @@ public sealed partial class RuntimeShellDataSource
         }
     }
 
+    public async Task<MailReadResult> MailRecheckAsync(CancellationToken ct = default)
+    {
+        var outcome = await Task.Run(() => _rt.RunMailReadAsync(ct, recheckRecent: true), ct).ConfigureAwait(false);
+        return ToResult(outcome);
+    }
+
     public async Task<MailReadResult> MailReadAsync(CancellationToken ct = default)
     {
         var outcome = await Task.Run(() => _rt.RunMailReadAsync(ct), ct).ConfigureAwait(false);

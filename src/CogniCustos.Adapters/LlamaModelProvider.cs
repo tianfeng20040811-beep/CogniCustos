@@ -220,13 +220,86 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         if (_preferVulkan && _gpuLayers > 0)
         {
             // 0.30 hands device selection to llama.cpp via these names; without it the
-            // Vulkan build loads but keeps every layer on the CPU
-            parameters.Devices = ["Vulkan0"];
+            // Vulkan build loads but keeps every layer on the CPU. User test 12-06 (#22): Vulkan0 is often the
+            // integrated GPU (on the test laptop: Intel, with the RTX 4060 as Vulkan1), so the discrete one is chosen
+            var (device, description) = PickVulkanDevice();
+            parameters.Devices = [device];
+            LastDevice = description;
         }
 
-        _weights = LLamaWeights.LoadFromFile(parameters);
+        try
+        {
+            _weights = LLamaWeights.LoadFromFile(parameters);
+        }
+        catch (Exception ex) when (IsNativeLoadFailure(ex))
+        {
+            // user test 12-06 (#23): a computer without the VC++ runtime (or with a broken copy) cannot load llama.dll;
+            // say what it means in the student's words instead of a crash or an English loader message
+            throw new InvalidOperationException(CogniCustos.Core.PromptLanguage.L(
+                "内置模型的底层程序库加载不了，这台电脑可能缺少 Microsoft Visual C++ 运行库。发布包里本来带着这几个文件（msvcp140.dll、vcruntime140.dll 等），请确认解压时没有漏掉；也可以改用 Ollama 或云端模型。",
+                "The built-in model's native library could not be loaded; this computer may be missing the Microsoft Visual C++ runtime. The package carries those files (msvcp140.dll, vcruntime140.dll and others), so check nothing was left out when unzipping; or use Ollama or a cloud model instead."), ex);
+        }
+
         _executor = new StatelessExecutor(_weights, parameters);
         return _executor;
+    }
+
+    /// <summary>#22: the GPU the built-in model last ran on ("NVIDIA GeForce RTX 4060 Laptop GPU"); null until it ran on one.</summary>
+    public static string? LastDevice { get; private set; }
+
+    [System.Runtime.InteropServices.DllImport("ggml-base", CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    private static extern IntPtr ggml_backend_dev_description(IntPtr device);
+
+    /// <summary>#22: the Vulkan device to use: a discrete GPU before an integrated one; Vulkan0 when nothing can be told apart.</summary>
+    private static (string Name, string Description) PickVulkanDevice()
+    {
+        var found = new List<(string Name, string Description)>();
+        try
+        {
+            var count = (int)LLama.Native.NativeApi.ggml_backend_dev_count();
+            for (var i = 0; i < count; i++)
+            {
+                var dev = LLama.Native.NativeApi.ggml_backend_dev_get((nuint)i);
+                var name = System.Runtime.InteropServices.Marshal.PtrToStringAnsi(LLama.Native.NativeApi.ggml_backend_dev_name(dev)) ?? string.Empty;
+                if (!name.StartsWith("Vulkan", StringComparison.OrdinalIgnoreCase)) continue;
+                string description;
+                try { description = System.Runtime.InteropServices.Marshal.PtrToStringAnsi(ggml_backend_dev_description(dev)) ?? name; }
+                catch (Exception) { description = name; }
+                found.Add((name, description));
+            }
+        }
+        catch (Exception)
+        {
+            // the device list cannot be read: the first Vulkan device, as before
+        }
+
+        return ChooseDevice(found);
+    }
+
+    /// <summary>#22: the rule, apart from the native calls so it can be tested.</summary>
+    public static (string Name, string Description) ChooseDevice(IReadOnlyList<(string Name, string Description)> devices)
+    {
+        if (devices.Count == 0) return ("Vulkan0", "Vulkan0");
+        static int Score(string d)
+        {
+            if (System.Text.RegularExpressions.Regex.IsMatch(d, @"NVIDIA|GeForce|RTX|Quadro|Radeon\s*(RX|Pro)|\bArc\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 2;
+            if (System.Text.RegularExpressions.Regex.IsMatch(d, @"Intel|UHD|Iris|Graphics Controller|Radeon\(TM\) Graphics|Vega|llvmpipe|Basic Render", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 0;
+            return 1;
+        }
+
+        return devices.Select((d, i) => (d, i)).OrderByDescending(x => Score(x.d.Description)).ThenBy(x => x.i).First().d;
+    }
+
+    /// <summary>The native llama library (or one it needs) could not be loaded, as opposed to a bad model file.</summary>
+    internal static bool IsNativeLoadFailure(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or TypeInitializationException) return true;
+            if (e.GetType().Name == "RuntimeError" && e.Message.Contains("native library", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        return false;
     }
 
     public void Dispose()

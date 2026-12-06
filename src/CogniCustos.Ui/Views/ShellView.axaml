@@ -1237,6 +1237,9 @@
           <!-- design 11, F10 -->
           <Button Name="MailReportLink" Classes="link" FontSize="13" Content="{Binding MailReportLinkText}"
                   Command="{Binding OpenMailReportCommand}" IsVisible="{Binding HasMailReportLink}" VerticalAlignment="Center" />
+          <!-- user test 12-06 (#25): judge the last two weeks' mails again (those that never made a card) -->
+          <Button Name="MailRecheckLink" Classes="link" FontSize="13" Content="{Binding RecheckMailText}"
+                  Command="{Binding RecheckMailCommand}" IsVisible="{Binding CanCheckMail}" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock Grid.Row="3" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
                    TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,6,0,0" />

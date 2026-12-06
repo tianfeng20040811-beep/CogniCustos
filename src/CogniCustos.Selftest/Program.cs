@@ -5900,6 +5900,8 @@ internal static partial class Program
         await ItemLogicChecksAsync();
         await OutlineSummaryChecksAsync();
         await DictationChecksAsync();
+        await MailRecheckChecksAsync();
+        await PortalQuizChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();
@@ -6388,6 +6390,9 @@ internal static partial class Program
             server.Routes["/course/view.php"] = (200, Html, CoursePage("ABC101",
                 ("assign", 41, "Tutorial 2 Submission", "Assignment"), ("quiz", 43, "Quiz 1", "Quiz"),
                 ("resource", 25928, "Course Planner 2026/2027", "File")), null);
+            // the quiz page is read too since user test 12-06 (#21): its closing time agrees with the calendar
+            server.Routes["/mod/quiz/view.php"] = (200, Html,
+                "<html><body><div><strong>Closes:</strong> Saturday, 12 December 2026, 11:59 PM</div><p>No attempts have been made yet</p></body></html>", null);
 
             var second = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
             var facts = rig.Portal.CardFacts(rig.Gate.Pending().Select(p => p.Id));

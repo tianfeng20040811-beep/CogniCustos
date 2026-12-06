@@ -1267,7 +1267,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings.RefreshTitles();
         PortalBin.RefreshText();
         Settings.Model.SetLocalStatus(_source.LocalModelStatus());
-        Settings.Model.SetGpuState(_source.GpuEnabled(), string.Empty);
+        Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22)
 
         Settings.EmailRetrieval.SetMailFolders(_source.MailFolders());
         Settings.EmailRetrieval.BuildMailboxes();
@@ -1724,7 +1724,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             return;
         }
 
-        Settings.Model.SetGpuState(_source.GpuEnabled(), string.Empty);
+        Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22)
         SetToast(Settings.Model.GpuStateLabel);
     }
 

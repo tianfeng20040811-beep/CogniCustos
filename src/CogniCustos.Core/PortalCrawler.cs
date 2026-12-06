@@ -284,7 +284,9 @@ public sealed class PortalCrawler
         var assignments = pages
             .Where(p => KindOf(p.Url) == PortalPageKind.Course)
             .SelectMany(p => PortalLinks.Extract(p.Html, p.Url))
-            .Where(l => l.Url.AbsolutePath.Contains("/mod/assign/view.php", StringComparison.OrdinalIgnoreCase))
+            // user test 12-06 (#21): a quiz page carries its closing time too ("Test 1"), read like an assignment page
+            .Where(l => l.Url.AbsolutePath.Contains("/mod/assign/view.php", StringComparison.OrdinalIgnoreCase)
+                        || l.Url.AbsolutePath.Contains("/mod/quiz/view.php", StringComparison.OrdinalIgnoreCase))
             .Select(l => l.Url.ToString())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(MaxAssignmentPages);

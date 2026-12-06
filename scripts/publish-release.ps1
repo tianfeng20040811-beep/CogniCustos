@@ -21,7 +21,13 @@ param(
     [switch]$Flat,
     [switch]$FrameworkDependent,
     [switch]$AllowRuntimeDownload,
-    [string]$VerifyOnly
+    [string]$VerifyOnly,
+    # user test 12-06 (#23): the VC++ runtime files the native libraries import, copied next to the program (app-local)
+    [string]$RedistDir = "D:\CogniCustos-redist\x64",
+    # design 08, F-R4 / user test 12-06 (#24): the built-in model put into models\builtin, so the package answers with nothing else installed
+    [string]$ModelFile,
+    # #24: the guide for classmates (UTF-8 text), written as README-run.txt instead of the short one
+    [string]$ReadmeFile
 )
 
 $ErrorActionPreference = "Stop"
@@ -95,6 +101,57 @@ function Write-Extras([string]$folder, [string]$label) {
 }
 
 function Utf8([string]$base64) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($base64)) }
+
+# ---------------------------------------------------------------- #23: the VC++ runtime the native libraries need
+
+Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.IO;
+public static class PeImports {
+    public static string[] Of(string path) {
+        var names = new List<string>();
+        var b = File.ReadAllBytes(path);
+        if (b.Length < 0x40 || b[0] != 'M' || b[1] != 'Z') return names.ToArray();
+        int pe = BitConverter.ToInt32(b, 0x3C);
+        if (pe <= 0 || pe + 24 > b.Length || BitConverter.ToUInt32(b, pe) != 0x4550) return names.ToArray();
+        int sections = BitConverter.ToUInt16(b, pe + 6);
+        int optSize = BitConverter.ToUInt16(b, pe + 20);
+        int opt = pe + 24;
+        bool plus = BitConverter.ToUInt16(b, opt) == 0x20B;
+        int dirs = opt + (plus ? 112 : 96);
+        uint importRva = BitConverter.ToUInt32(b, dirs + 8);
+        if (importRva == 0) return names.ToArray();
+        int sec = opt + optSize;
+        Func<uint, int> off = rva => {
+            for (int i = 0; i < sections; i++) {
+                int s = sec + i * 40;
+                uint va = BitConverter.ToUInt32(b, s + 12), size = Math.Max(BitConverter.ToUInt32(b, s + 8), BitConverter.ToUInt32(b, s + 16)), raw = BitConverter.ToUInt32(b, s + 20);
+                if (rva >= va && rva < va + size) return (int)(rva - va + raw);
+            }
+            return -1;
+        };
+        int d = off(importRva);
+        while (d > 0 && d + 20 <= b.Length) {
+            uint nameRva = BitConverter.ToUInt32(b, d + 12);
+            if (nameRva == 0) break;
+            int n = off(nameRva);
+            if (n > 0) { int e = n; while (e < b.Length && b[e] != 0) e++; names.Add(System.Text.Encoding.ASCII.GetString(b, n, e - n)); }
+            d += 20;
+        }
+        return names.ToArray();
+    }
+}
+"@
+
+# every VC++ runtime DLL any native library or the program imports must be in the program's own folder (where Windows looks first)
+function Test-Redist([string]$folder) {
+    $missing = @{}
+    foreach ($f in Get-ChildItem -LiteralPath $folder -Recurse -File -Include *.dll, *.exe) {
+        foreach ($name in [PeImports]::Of($f.FullName)) {
+            if ($name -match '^(msvcp|vcruntime|vcomp|concrt)\d+(_\d+)?\.dll$' -and -not (Test-Path (Join-Path $folder $name))) { $missing[$name.ToLowerInvariant()] = $f.Name }
+        }
+    }
+    return $missing
+}
 
 # ---------------------------------------------------------------- the zip (R7)
 
@@ -262,6 +319,40 @@ try {
     }
 
     Write-Extras $appDir $release.Label
+
+    # #23: the four VC++ runtime files beside the program (Microsoft's own redistributable files, 14.52; source in design 00 section 6)
+    foreach ($dll in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")) {
+        $src = Join-Path $RedistDir $dll
+        if (-not (Test-Path -LiteralPath $src)) { Fail ("the VC++ runtime file " + $dll + " is not in " + $RedistDir + " (see design 00 section 6)") }
+        Copy-Item -LiteralPath $src -Destination (Join-Path $appDir $dll) -Force
+    }
+
+    # #24: native libraries for other systems are not needed in a Windows x64 package
+    $runtimes = Join-Path $appDir "runtimes"
+    if (Test-Path -LiteralPath $runtimes) {
+        Get-ChildItem -LiteralPath $runtimes -Directory | Where-Object { $_.Name -ne "win-x64" -and $_.Name -ne "win" } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+    }
+
+    $missingRedist = Test-Redist $appDir
+    if ($missingRedist.Count -gt 0) { Fail ("VC++ runtime files imported but not in the package: " + (($missingRedist.Keys | ForEach-Object { $_ + " (by " + $missingRedist[$_] + ")" }) -join ", ")) }
+    Say "redist" "every VC++ runtime file the native libraries import is beside the program"
+
+    # #24: the built-in model inside the package (models\builtin is read from the program's folder)
+    if ($ModelFile) {
+        if (-not (Test-Path -LiteralPath $ModelFile)) { Fail ("the model file does not exist: " + $ModelFile) }
+        $builtin = Join-Path $appDir "models\builtin"
+        New-Item -ItemType Directory -Force -Path $builtin | Out-Null
+        Copy-Item -LiteralPath $ModelFile -Destination (Join-Path $builtin (Split-Path -Leaf $ModelFile)) -Force
+        Say "model" ((Split-Path -Leaf $ModelFile) + ", " + [math]::Round((Get-Item -LiteralPath $ModelFile).Length / 1MB) + " MB")
+    }
+
+    # #24: the classmates' guide instead of the short README
+    if ($ReadmeFile) {
+        if (-not (Test-Path -LiteralPath $ReadmeFile)) { Fail ("the readme does not exist: " + $ReadmeFile) }
+        $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $ReadmeFile).Path, [Text.Encoding]::UTF8)
+        [IO.File]::WriteAllText((Join-Path $appDir "README-run.txt"), $text, (New-Object Text.UTF8Encoding($true)))
+    }
     $files = @(Get-ChildItem -LiteralPath $appDir -Recurse -File).Count
     Say "stage" ($files.ToString() + " files")
 

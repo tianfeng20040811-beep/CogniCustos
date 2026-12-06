@@ -252,6 +252,31 @@ public static partial class Moodle
         return (date, time, Clean(status ?? string.Empty).NullIfEmpty());
     }
 
+    /// <summary>
+    /// User test 12-06 (#21): a quiz page: when it closes (Moodle 4 activity dates "Closes:" or "Due:"; "Opens:"/"Opened:" is not a
+    /// deadline) and whether an attempt is finished. Older themes print "This quiz will close on …".
+    /// </summary>
+    public static (string? Date, string? Time, string? Status) QuizStatus(string html)
+    {
+        var text = Clean(html);
+        var when = Regex.Match(text,
+            @"\b(?:Closes|Closed|Due|This quiz (?:will close|closed) on)\s*:?\s*(?:[a-z]+day,?\s+)?(?<d>\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}(?:,?\s+\d{1,2}[:.]\d{2}\s*(?:AM|PM)?)?)",
+            RegexOptions.IgnoreCase);
+        string? date = null, time = null;
+        if (when.Success)
+        {
+            var parsed = ParseWhen(when.Groups["d"].Value);
+            date = parsed.Date;
+            time = parsed.Start;
+        }
+
+        // a finished attempt counts as handed in; "No attempts have been made yet" as not
+        string? status = Regex.IsMatch(text, @"\bFinished\b|Submitted\s+\w+day|State\s+Finished", RegexOptions.IgnoreCase) ? "submitted"
+            : Regex.IsMatch(text, @"No attempts", RegexOptions.IgnoreCase) ? "No attempts have been made yet"
+            : null;
+        return (date, time, status);
+    }
+
     // ---------- pieces ----------
 
     private static readonly Regex DayAnchor = new(
