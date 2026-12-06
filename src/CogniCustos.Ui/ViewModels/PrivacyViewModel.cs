@@ -136,6 +136,11 @@ public sealed class PortalAccessItem
 
     /// <summary>Nothing came back that the app could use (anything but read or redirected).</summary>
     public bool Failed => Row.Result is not ("ok" or "redirect");
+
+    /// <summary>Design 03, 5.8: a row of the daily automatic read carries a grey "自动" tag.</summary>
+    public bool IsAuto => Row.Auto;
+
+    public string AutoText => Localizer.Get("Privacy.Portal.Auto");
 }
 
 /// <summary>

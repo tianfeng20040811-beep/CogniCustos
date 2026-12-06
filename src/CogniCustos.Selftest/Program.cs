@@ -5895,6 +5895,7 @@ internal static partial class Program
         await GuidanceExactChecksAsync();
         await SearchChecksAsync();
         await CalendarTailChecksAsync();
+        await PortalAutoTagChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

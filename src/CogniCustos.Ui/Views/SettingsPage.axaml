@@ -640,7 +640,14 @@
                             <TextBlock Text="{Binding ResultText}" />
                           </Border>
                           <StackPanel Grid.Column="2" Spacing="1">
-                            <TextBlock Text="{Binding ActionText}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <!-- design 03, 5.8: the daily automatic read's rows -->
+                              <Border Name="PortalAutoTag" IsVisible="{Binding IsAuto}" Background="{DynamicResource Hairline}" CornerRadius="4"
+                                      Padding="5,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AutoText}" FontSize="11.5" Foreground="{DynamicResource Text2}" />
+                              </Border>
+                              <TextBlock Text="{Binding ActionText}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                            </StackPanel>
                             <TextBlock Classes="accessWhere" Text="{Binding Where}" />
                           </StackPanel>
                         </Grid>

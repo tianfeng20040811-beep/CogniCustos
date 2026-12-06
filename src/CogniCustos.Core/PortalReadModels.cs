@@ -141,7 +141,11 @@ public sealed record PortalReadRow(long Id, string SeedHost, DateTimeOffset Star
 
 /// <summary>One line of the portal access log (F8). <see cref="ReadId"/> is null for downloads, sign-in and sign-out.</summary>
 public sealed record PortalRequestRow(long Id, long? ReadId, DateTimeOffset At, string Action,
-    string Host, string Path, string? FileName, int Status, string Result);
+    string Host, string Path, string? FileName, int Status, string Result)
+{
+    /// <summary>Design 03, 5.8: the row came from the daily automatic read (its read's trigger is "auto").</summary>
+    public bool Auto { get; init; }
+}
 
 /// <summary>
 /// The sign-in state for one host: signed out when the jar is empty or does not cover it; expired once a

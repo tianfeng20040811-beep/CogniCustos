@@ -36,5 +36,13 @@ internal static partial class Program
                 Pump();
             }
         });
+
+        // design 03, 5.8: a row of the daily automatic read carries the grey tag
+        Test("privacy_portal_rows_of_the_automatic_read_carry_a_tag", (_, _) =>
+        {
+            var auto = new PortalAccessItem(new PortalAccessRow(DateTime.Now, "read", "elearning.example.edu", "/my/", null, "ok", Auto: true));
+            var manual = new PortalAccessItem(new PortalAccessRow(DateTime.Now, "read", "elearning.example.edu", "/my/", null, "ok"));
+            Check(auto.IsAuto && !manual.IsAuto && auto.AutoText == Localizer.Get("Privacy.Portal.Auto"), "the automatic read is not tagged");
+        });
     }
 }

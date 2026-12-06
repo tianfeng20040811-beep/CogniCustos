@@ -163,4 +163,4 @@ public sealed record PortalDownloadResult(bool Ok, string? Name, int Pages, Port
 /// <param name="Path">The path plus the query with its values masked, e.g. "/mod/assign/view.php?id=…".</param>
 /// <param name="FileName">Downloads only.</param>
 /// <param name="Result">"ok", "redirect", "needs-login", "http-error", "too-large", "not-allowed", "unreachable", "cancelled" or "failed".</param>
-public sealed record PortalAccessRow(DateTime At, string Action, string Host, string Path, string? FileName, string Result);
+public sealed record PortalAccessRow(DateTime At, string Action, string Host, string Path, string? FileName, string Result, bool Auto = false);

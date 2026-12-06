@@ -468,7 +468,7 @@ public sealed partial class RuntimeShellDataSource
     {
         if (count <= 0 || _rt.Portal.Log is not { } log) return [];
         return log.Recent(count)
-            .Select(r => new PortalAccessRow(r.At.LocalDateTime, r.Action, r.Host, r.Path, r.FileName, r.Result))
+            .Select(r => new PortalAccessRow(r.At.LocalDateTime, r.Action, r.Host, r.Path, r.FileName, r.Result, r.Auto))
             .ToList();
     }
 

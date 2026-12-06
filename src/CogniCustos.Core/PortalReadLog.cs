@@ -152,8 +152,10 @@ public sealed partial class PortalReadLog
             using var conn = Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, read_id, at, action, host, path, file_name, status, result
-                FROM portal_requests ORDER BY id DESC LIMIT $n;
+                SELECT q.id, q.read_id, q.at, q.action, q.host, q.path, q.file_name, q.status, q.result,
+                       COALESCE(r.trigger, 'manual')
+                FROM portal_requests q LEFT JOIN portal_reads r ON r.id = q.read_id
+                ORDER BY q.id DESC LIMIT $n;
                 """;
             cmd.Parameters.AddWithValue("$n", count);
             using var reader = cmd.ExecuteReader();
@@ -168,7 +170,7 @@ public sealed partial class PortalReadLog
                     reader.GetString(5),
                     reader.IsDBNull(6) ? null : reader.GetString(6),
                     reader.GetInt32(7),
-                    reader.GetString(8)));
+                    reader.GetString(8)) { Auto = reader.GetString(9) == "auto" });
             }
         }
 
