@@ -1014,7 +1014,13 @@ public sealed partial class CogniCustosRuntime
         if (AskingForm.IsMatch(t)) return false;
         var verbs = NounUses.Replace(t, " ");
         var verb = ChangeVerb.Match(verbs);
-        if (!verb.Success) return false;
+        if (!verb.Success)
+        {
+            // review 12-07 (#13): "帮我在 12 月 18 号加这节课": a short add word together with a date asks for the add
+            verb = AddWithDate.Match(verbs);
+            if (!verb.Success || ImageEvents.DatesIn(t, DateTime.Today).Count == 0) return false;
+        }
+
         var view = ViewOrExplain.Match(verbs);
         if (view.Success && view.Index < verb.Index) return false;
         // judged by the sentence holding the verb: "周四有空吗？有的话安排复习" asks for the booking
@@ -1025,6 +1031,11 @@ public sealed partial class CogniCustosRuntime
     }
 
     private static readonly char[] SentenceEnds = ['。', '！', '!', '？', '?', '；', ';'];
+
+    /// <summary>Review 12-07 (#13): add words that are a request only next to a date ("加这节课", "加这个", "加一下", "记一下", "加上").</summary>
+    private static readonly System.Text.RegularExpressions.Regex AddWithDate = new(
+        @"加这节课|加这门课|加这堂课|加这个|加这条|加一下|记一下|加上",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>What the planner holds: only about these does a change request get "nothing written".</summary>
     private static readonly System.Text.RegularExpressions.Regex PlannerObject = new(

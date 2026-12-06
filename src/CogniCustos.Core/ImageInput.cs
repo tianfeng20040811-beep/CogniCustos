@@ -120,9 +120,25 @@ public static class ImageMessages
         date.ToString(date.Year == today.Year ? format : "yyyy/" + format, System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>12-07: a written date that has passed, said plainly (the "counted from the day the picture came" basis is for relative words).</summary>
-    public static string PastWritten(string day, string weekday, string start, string end) => PromptLanguage.L(
-        $"图里的安排是 {day}（{weekday}）{start}–{end}，已经过去了，没有提日程。",
-        $"The item in the picture is {day} ({weekday}) {start}–{end}, which has passed, so nothing was staged.");
+    public static string PastWritten(string day, string weekday, string start, string? end) => PromptLanguage.L(
+        $"图里的安排是 {day}（{weekday}）{start}{(end is null ? "" : "–" + end)}，已经过去了，没有提日程。",
+        $"The item in the picture is {day} ({weekday}) {start}{(end is null ? "" : "–" + end)}, which has passed, so nothing was staged.");
+
+    /// <summary>
+    /// Review 12-07 (#11): several items, and the student's words name none of them: nothing is staged; the items are listed
+    /// (at most five) and the student is asked to name the date, or to add it on the Calendar page.
+    /// </summary>
+    public static string WhichOne(IReadOnlyList<ImageEventCandidate> items, DateTime today, string kind = "image")
+    {
+        var shown = items.Take(5).Select(c =>
+            $"- {Day(c.Date, today, "M/d")}{PromptLanguage.L($"（{RelativeDates.WeekdayName(c.Date)}）", $" ({RelativeDates.WeekdayName(c.Date)}) ")}{c.Start}–{c.End} {c.Title}");
+        var list = string.Join("\n", shown);
+        var rest = items.Count > 5 ? "\n" + PromptLanguage.L($"（还有 {items.Count - 5} 处没列出）", $"({items.Count - 5} more not listed)") : "";
+        var where = kind == "image" ? PromptLanguage.L("图里", "The picture") : PromptLanguage.L("原文里", "The text");
+        return PromptLanguage.L(
+            $"{where}有 {items.Count} 处带时间的安排，没看出你要加哪一处，所以没有提日程：\n{list}{rest}\n请告诉我要加哪天的（比如“加 {Day(items[^1].Date, today, "M/d")} 那个”），或在日历页手动添加。",
+            $"{where} holds {items.Count} items with a time, and I could not tell which one you meant, so nothing was staged:\n{list}{rest}\nTell me the date of the one to add (for example \"add the {Day(items[^1].Date, today, "M/d")} one\"), or add it on the Calendar page.");
+    }
 
     /// <summary>12-07: what the model is told when a change was asked and the program staged nothing.</summary>
     public static string NotStaged(string reason) => PromptLanguage.L(
@@ -162,8 +178,12 @@ public static class ImageMessages
 public sealed record ImageEventCandidate(DateTime Date, string Start, string End, string Title, string? Place,
     string Words, string Basis, DateTime Anchor, bool YearAssumed, bool SlashAmbiguous, bool EndAssumed, bool AmPmUnclear, string SourceLine);
 
-/// <summary>The first future item, how many there were, a date with no time, and a past item.</summary>
-public sealed record ImageEventScan(ImageEventCandidate? First, int Timed, DateTime? DateOnly, ImageEventCandidate? Past);
+/// <summary>The first future item, how many there were, a date with no time, a past item, and (review 12-07) every future item.</summary>
+public sealed record ImageEventScan(ImageEventCandidate? First, int Timed, DateTime? DateOnly, ImageEventCandidate? Past,
+    IReadOnlyList<ImageEventCandidate>? Futures = null)
+{
+    public IReadOnlyList<ImageEventCandidate> All => Futures ?? (First is null ? [] : [First]);
+}
 
 /// <summary>Finding the one calendar item a picture's text describes, by fixed rules only (design 07, F12).</summary>
 public static class ImageEvents
@@ -217,23 +237,36 @@ public static class ImageEvents
         return lines >= 2 || MonthDate.IsMatch(text) || CourseCode.IsMatch(text);
     }
 
-    /// <summary>12-07: the dates of a text written with their year ("26 November 2026").</summary>
-    public static IReadOnlyList<DateTime> YearAnchors(string? text)
+    /// <summary>
+    /// 12-07: the dates of a text written with their year ("26 November 2026"). Review 12-07: only a year near today counts
+    /// ("17 December 1400" is a time, not a year), and a sent or posted date is never an anchor.
+    /// </summary>
+    public static IReadOnlyList<DateTime> YearAnchors(string? text, DateTime? today = null)
     {
+        var now = (today ?? DateTime.Today).Date;
+        var source = text ?? string.Empty;
         var found = new List<DateTime>();
-        foreach (Match m in MonthDate.Matches(text ?? string.Empty))
+        foreach (Match m in MonthDate.Matches(source))
         {
-            if (!m.Groups["y"].Success) continue;
+            if (YearOf(m, now) is not { } year) continue;
+            var lineStart = m.Index == 0 ? 0 : source.LastIndexOf('\n', m.Index - 1) + 1;
+            if (SentLabel.IsMatch(source[lineStart..m.Index])) continue;
             var name = m.Groups["m"].Success ? m.Groups["m"].Value : m.Groups["m2"].Value;
             var dayText = m.Groups["d"].Success ? m.Groups["d"].Value : m.Groups["d2"].Value;
             var month = MonthOf(name);
-            var year = int.Parse(m.Groups["y"].Value);
             if (month < 1 || !int.TryParse(dayText, out var day) || day < 1 || day > DateTime.DaysInMonth(year, month)) continue;
             found.Add(new DateTime(year, month, day));
         }
 
         return found;
     }
+
+    /// <summary>Review 12-07: the four digits after a month date are a year only from last year to two years ahead.</summary>
+    private static int? YearOf(Match m, DateTime today) =>
+        m.Groups["y"].Success && int.Parse(m.Groups["y"].Value) is var y && y >= today.Year - 1 && y <= today.Year + 2 ? y : null;
+
+    /// <summary>Review 12-07: a year-less date takes the anchors' year only when it lies within this many days of one.</summary>
+    private const int AnchorReachDays = 60;
 
     private static int MonthOf(string name) =>
         Array.FindIndex(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"],
@@ -247,35 +280,54 @@ public static class ImageEvents
     /// </summary>
     public static IReadOnlyList<(string Text, DateTime Date)> WrittenDates(string? text, DateTime today, IReadOnlyList<DateTime>? anchors = null)
     {
-        anchors ??= YearAnchors(text);
+        today = today.Date;
+        anchors ??= YearAnchors(text, today);
         var found = new List<(string, DateTime)>();
         foreach (Match m in MonthDate.Matches(text ?? string.Empty))
         {
             var name = m.Groups["m"].Success ? m.Groups["m"].Value : m.Groups["m2"].Value;
             var dayText = m.Groups["d"].Success ? m.Groups["d"].Value : m.Groups["d2"].Value;
             var month = MonthOf(name);
-            if (month < 1 || !int.TryParse(dayText, out var day)) continue;
-            if (!m.Groups["y"].Success && anchors.Count > 0)
+            if (month < 1 || !int.TryParse(dayText, out var day) || day < 1) continue;
+            var year = YearOf(m, today);
+            // review 12-07: four digits that are not a year ("11 December, 2359") stay out of the date's words
+            var shown = year is null && m.Groups["y"].Success
+                ? m.Value[..(m.Groups["y"].Index - m.Index)].TrimEnd(' ', ',').Trim()
+                : m.Value.Trim();
+            if (year is { } written)
             {
-                // the year nearest the dated items; no roll-forward
+                if (day <= DateTime.DaysInMonth(written, month)) found.Add((shown, new DateTime(written, month, day)));
+                continue;
+            }
+
+            // no year: this year, or next when well past
+            DateTime? rolled = null;
+            if (day <= DateTime.DaysInMonth(today.Year, month))
+            {
+                var d = new DateTime(today.Year, month, day);
+                rolled = d < today.AddDays(-7) ? d.AddYears(1) : d;
+            }
+
+            if (anchors.Count > 0)
+            {
+                // the year nearest the dated items, but only when one is close (review 12-07: no "6 months back" pull)
                 DateTime? best = null;
                 foreach (var y in anchors.SelectMany(a => new[] { a.Year - 1, a.Year, a.Year + 1 }).Distinct())
                 {
-                    if (day < 1 || day > DateTime.DaysInMonth(y, month)) continue;
+                    if (day > DateTime.DaysInMonth(y, month)) continue;
                     var d = new DateTime(y, month, day);
                     if (best is null || anchors.Min(a => Math.Abs((a - d).TotalDays)) < anchors.Min(a => Math.Abs((a - best.Value).TotalDays)))
                         best = d;
                 }
 
-                if (best is { } near) found.Add((m.Value.Trim(), near));
-                continue;
+                if (best is { } near && anchors.Min(a => Math.Abs((a - near).TotalDays)) <= AnchorReachDays)
+                {
+                    found.Add((shown, near));
+                    continue;
+                }
             }
 
-            var year = m.Groups["y"].Success ? int.Parse(m.Groups["y"].Value) : today.Year;
-            if (day < 1 || day > DateTime.DaysInMonth(year, month)) continue;
-            var date = new DateTime(year, month, day);
-            if (!m.Groups["y"].Success && date < today.AddDays(-7)) date = date.AddYears(1);
-            found.Add((m.Value.Trim(), date));
+            if (rolled is { } date) found.Add((shown, date));
         }
 
         return found;
@@ -316,12 +368,15 @@ public static class ImageEvents
             .Where(l => l.Length > 0).ToList();
         DateTime? dateOnly = null;
         // 12-07: dates written with a year anywhere in the text give the year of those written without one
-        var anchors = YearAnchors(imageText);
+        var anchors = YearAnchors(imageText, today);
         var futures = new List<ImageEventCandidate>();
         var pasts = new List<ImageEventCandidate>();
         var consumed = new HashSet<int>();
         var produced = new HashSet<int>();
         var place = Place.Match(imageText ?? string.Empty) is { Success: true } pm ? pm.Groups["p"].Value.Trim() : null;
+        // review 12-07: the lines that hold an item of their own (a date and a time); a title is never borrowed from one
+        var itemLines = Enumerable.Range(0, lines.Count)
+            .Where(k => TimeOf(lines[k]) is not null && DatesIn(lines[k], today, anchors).Count > 0).ToHashSet();
 
         for (var i = 0; i < lines.Count; i++)
         {
@@ -366,7 +421,7 @@ public static class ImageEvents
             var relative = Relative.IsMatch(words) && !Regex.IsMatch(words, @"\d");
             var slash = Regex.Match(words, @"^(\d{1,2})/(\d{1,2})$");
             produced.Add(i);
-            var candidate = new ImageEventCandidate(date, time.Value.Start, time.Value.End, TitleOf(line, words, time.Value.Text, lines, imageText ?? string.Empty, kind),
+            var candidate = new ImageEventCandidate(date, time.Value.Start, time.Value.End, TitleOf(i, words, time.Value.Text, lines, itemLines, imageText ?? string.Empty, kind),
                 place, words, relative ? "today" : "written", today,
                 YearAssumed: !relative && !Regex.IsMatch(words, @"\d{4}"),
                 SlashAmbiguous: slash.Success && int.Parse(slash.Groups[1].Value) <= 12 && int.Parse(slash.Groups[2].Value) <= 12,
@@ -381,13 +436,52 @@ public static class ImageEvents
         // 26 November 2026, 5:30-7pm") is one item: the line with a written end time is kept, and it counts once
         var merged = Merge(futures);
         var first = merged.FirstOrDefault();
-        return new ImageEventScan(first, merged.Count, first is null ? dateOnly : null, Merge(pasts).FirstOrDefault());
+        return new ImageEventScan(first, merged.Count, first is null ? dateOnly : null, Merge(pasts).FirstOrDefault(), merged);
     }
 
-    private static List<ImageEventCandidate> Merge(List<ImageEventCandidate> found) =>
-        found.GroupBy(c => (c.Date.Date, c.Start))
-            .Select(g => g.FirstOrDefault(c => !c.EndAssumed) ?? g.First())
-            .ToList();
+    /// <summary>
+    /// Review 12-07: two lines at the same day and start are one item only when they are the same event (the same title, one
+    /// title inside the other, or one without a title); the line with a written end is kept, with the cleaner of the two titles.
+    /// </summary>
+    private static List<ImageEventCandidate> Merge(List<ImageEventCandidate> found)
+    {
+        var kept = new List<ImageEventCandidate>();
+        foreach (var c in found)
+        {
+            var at = kept.FindIndex(k => k.Date.Date == c.Date.Date && k.Start == c.Start && SameEvent(k.Title, c.Title));
+            if (at < 0)
+            {
+                kept.Add(c);
+                continue;
+            }
+
+            var k = kept[at];
+            var keep = k.EndAssumed && !c.EndAssumed ? c : k;
+            kept[at] = keep with { Title = TitleRank(c.Title) < TitleRank(k.Title) ? c.Title : k.Title };
+        }
+
+        return kept;
+    }
+
+    private static readonly string[] FallbackTitles = ["原文里的安排", "Item from the text", "图片里的安排", "Item from a picture"];
+
+    private static bool SameEvent(string a, string b)
+    {
+        if (FallbackTitles.Contains(a) || FallbackTitles.Contains(b)) return true;
+        static string Norm(string t) => new(t.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        var (na, nb) = (Norm(a), Norm(b));
+        return na.Length == 0 || nb.Length == 0 || na.Contains(nb, StringComparison.Ordinal) || nb.Contains(na, StringComparison.Ordinal);
+    }
+
+    /// <summary>0 a heading-like title, 1 a sentence from a letter ("Dear All, …"), 2 the fallback.</summary>
+    private static int TitleRank(string title) =>
+        FallbackTitles.Contains(title) ? 2 : Narrative.IsMatch(Regex.Replace(title, @"^[A-Z]{2,5}\s?\d{3,4}[A-Z]?\s+", "")) ? 1 : 0;
+
+    /// <summary>Review 12-07: the start of a sentence written to the reader, not a heading.</summary>
+    private static readonly Regex Narrative = new(@"^(?:dear|hi|hello|please|kindly|各位|请|大家|亲爱的|同学们)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static bool Heading(string bare) => bare.Length <= 40 && !Narrative.IsMatch(bare);
 
     private static (string Text, string Start, string End, bool EndAssumed, bool AmPmUnclear)? TimeOf(string line)
     {
@@ -438,15 +532,33 @@ public static class ImageEvents
         return end < t ? "23:59" : end.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static string TitleOf(string line, string words, string time, IReadOnlyList<string> lines, string all, string kind)
+    private static string TitleOf(int at, string words, string time, IReadOnlyList<string> lines, IReadOnlySet<int> itemLines, string all, string kind)
     {
+        var line = lines[at];
         // #19: the course code and the thing ("CAT304W Week 9 online class"), never a date fragment
         var code = CourseCode.Match(all) is { Success: true } cm ? Regex.Replace(cm.Value, @"\s+", "") : null;
-        string Bare(string l) => Tidy(WeekdayWord.Replace(DotTime.Replace(ColonTime.Replace(MonthDate.Replace(code is null ? l : l.Replace(code, " "), " "), " "), " "), " "));
-        // 12-07: the item's own line first, then the lines next to it, then any line (a second item keeps its own title)
-        var at = lines.ToList().IndexOf(line);
-        var order = at < 0 ? lines : new[] { at, at - 1, at + 1 }.Where(k => k >= 0 && k < lines.Count).Select(k => lines[k]).Concat(lines);
-        var thing = order.Select(Bare).FirstOrDefault(l => l.Length >= 3 && EventWord.IsMatch(l) && !DateWords.IsMatch(l));
+        string Bare(string l)
+        {
+            var t = MonthDate.Replace(code is null ? l : l.Replace(code, " "), " ");
+            // review 12-07: spans before single times, so "5:30-7pm" leaves no "-7pm"
+            t = DotTime.Replace(t, " ");
+            foreach (var (spoken, _, _) in SpokenTimes.FindAll(t)) t = t.Replace(spoken, " ");
+            t = ColonTime.Replace(t, " ");
+            return Tidy(WeekdayWord.Replace(t, " "));
+        }
+
+        bool Thing(string bare) => bare.Length >= 3 && EventWord.IsMatch(bare) && !DateWords.IsMatch(bare);
+        bool Free(int k) => k >= 0 && k < lines.Count && !itemLines.Contains(k);
+
+        // 12-07: the item's own line first, then the lines next to it, then any line. Review 12-07: never another item's line;
+        // titles written under their dates ("15 December 2026 10:00-11:00" / "Quiz 2") are read downwards; a heading-like
+        // line wins over a sentence of a letter ("Dear All, the Week 12 class of … will be conducted online")
+        var untitled = itemLines.Order().FirstOrDefault(k => !Thing(Bare(lines[k])), -1);
+        var below = untitled >= 0 && !(Free(untitled - 1) && Thing(Bare(lines[untitled - 1]))) && Free(untitled + 1) && Thing(Bare(lines[untitled + 1]));
+        var near = below ? new[] { at + 1, at - 1 } : new[] { at - 1, at + 1 };
+        var found = new[] { at }.Concat(near.Where(Free)).Concat(Enumerable.Range(0, lines.Count).Where(Free))
+            .Select(k => Bare(lines[k])).Where(Thing).ToList();
+        var thing = found.FirstOrDefault(Heading) ?? found.FirstOrDefault();
         if (thing is not null || code is not null)
         {
             var built = string.Join(' ', new[] { code, thing }.Where(x => !string.IsNullOrWhiteSpace(x)));

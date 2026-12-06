@@ -15,7 +15,10 @@ public sealed partial class CogniCustosRuntime
 
     private PendingDateChoice? _dateChoice;
 
-    private static readonly Regex ChoiceLabel = new(@"^(?:按我说的|按原文) \d{1,2}/\d{1,2}$|^Use (?:mine|the text's): \d{1,2}/\d{1,2}$", RegexOptions.CultureInvariant);
+    private static readonly Regex ChoiceLabel = new(@"^(?:按我说的|按原文|按图里的) \d{1,2}/\d{1,2}$|^Use (?:mine|the text's|the picture's): \d{1,2}/\d{1,2}$", RegexOptions.CultureInvariant);
+
+    /// <summary>For tests: a sent text is one of the date buttons (any kind, any language).</summary>
+    public static bool IsChoiceLabel(string text) => ChoiceLabel.IsMatch((text ?? string.Empty).Trim());
 
     /// <summary>The date the student named in their own words, if any (a written date wins over a weekday).</summary>
     internal static (string Words, DateTime Date)? SaidDate(string words, DateTime today)
@@ -25,8 +28,14 @@ public sealed partial class CogniCustosRuntime
     }
 
     /// <summary>The two button labels: they are sent back as the student's answer.</summary>
-    private static (string Said, string Source) ChoiceLabels(DateTime said, DateTime source) =>
-        (PromptLanguage.L($"按我说的 {said:M/d}", $"Use mine: {said:M/d}"), PromptLanguage.L($"按原文 {source:M/d}", $"Use the text's: {source:M/d}"));
+    /// <summary>Review 12-07: a picture's button says 按图里的 / the picture's; pasted text keeps 按原文.</summary>
+    internal static (string Said, string Source) ChoiceLabels(DateTime said, DateTime source, string kind = "text")
+    {
+        var s = said.ToString("M/d", System.Globalization.CultureInfo.InvariantCulture);
+        var o = source.ToString("M/d", System.Globalization.CultureInfo.InvariantCulture);
+        return (PromptLanguage.L($"按我说的 {s}", $"Use mine: {s}"),
+            kind == "image" ? PromptLanguage.L($"按图里的 {o}", $"Use the picture's: {o}") : PromptLanguage.L($"按原文 {o}", $"Use the text's: {o}"));
+    }
 
     /// <summary>"你说的是 12/11（周五），原文写的是 11/26（周四，已经过去了）。按哪个加？"</summary>
     public static string ChoiceQuestion(DateTime said, DateTime source, DateTime today, string kind = "text")
@@ -109,10 +118,16 @@ public sealed partial class CogniCustosRuntime
         var item = scan.First ?? scan.Past;
         if (item is null) return null;
         var said = SaidDate(parts.Words, today);
+        // review 12-07: the student's date names one of the text's items: that one, with no question
+        var picked = said is { } named ? scan.All.FirstOrDefault(c => c.Date.Date == named.Date.Date) : null;
+        if (picked is not null)
+            return ChatReply.Of((await StageItemAsync(picked, "text", ct).ConfigureAwait(false)).Sentence) with { ByProgram = true };
         if (said is { } s && s.Date.Date != item.Date.Date) return AskDate(item, s.Date, s.Words, "text", today, []);
         if (scan.First is null)
             return ChatReply.Of(PromptLanguage.L($"原文里的日期“{item.Words}”是 {ImageMessages.Day(item.Date, today, "M/d")}，已经过去了，没有提日程。",
                 $"The text's date \"{item.Words}\" is {ImageMessages.Day(item.Date, today, "M/d")}, which has passed, so nothing was staged.")) with { ByProgram = true };
+        // review 12-07 (#11): the words name an item the program cannot tell: list them, stage nothing
+        if (NamesNone(parts.Words, scan)) return ChatReply.Of(ImageMessages.WhichOne(scan.All, today, "text")) with { ByProgram = true };
         var (sentence, _) = await StageItemAsync(scan.First, "text", ct).ConfigureAwait(false);
         // review C1: never drop the others silently
         if (scan.Timed > 1) sentence += "\n\n" + MoreInText(scan.Timed);
@@ -126,7 +141,7 @@ public sealed partial class CogniCustosRuntime
     /// <summary>The question with its two buttons; nothing is staged until one is pressed.</summary>
     private ChatReply AskDate(ImageEventCandidate item, DateTime said, string saidWords, string kind, DateTime today, IReadOnlyList<string> notes)
     {
-        var (mine, theirs) = ChoiceLabels(said, item.Date);
+        var (mine, theirs) = ChoiceLabels(said, item.Date, kind);
         _dateChoice = new PendingDateChoice(item, said, saidWords, kind, mine, theirs);
         return new ChatReply(ChoiceQuestion(said, item.Date, today, kind), notes) { ByProgram = true, Choices = [mine, theirs] };
     }
@@ -156,13 +171,37 @@ public static class StagedTruth
 {
     private static readonly Regex Claim = new(
         // 12-07: 安排进 / 排进 / 放入 / 记进 / 记到 too, and a promise to do it when the program staged it
-        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|加到|放进|放到|放入|创建|设好|安排好|安排了|安排进|排进|写入|写进|记下|记进|记到|确认|保存)"
+        // review 12-07: 加好 / 排好 / 设置好; promises with 帮你 / 为您 / 让我; "let me add it", "on your calendar", "calendar is updated"
+        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|加到|加好|放进|放到|放入|创建|设好|设置好|安排好|安排了|安排进|排进|排好|写入|写进|记下|记进|记到|确认|保存)"
         + @"|(?:我将|我会|我来|我马上|马上|这就)[^。！!？?\n]{0,6}?(?:为您|为你|帮您|帮你|给您|给你)?(?:安排|添加|加上|加进|加入|放进|记下|创建)"
+        + @"|(?:帮你|帮您|为你|为您|让我)[^。！!？?\n]{0,6}?(?:添加|加进|加入|加到|安排|放进)(?:[^。！!？?\n]{0,12}?(?:日历|日程)|这个|这节|这条|这场|它|该)"
         + @"|(?:加到|加进|加入|放进|放到|放入|添加到|创建在|安排在|安排进|排进|记进|记到)[^。！!？?\n]{0,8}日[历程]|日历[^。！!？?\n]{0,6}(?:能|可以|就能|会)?(?:看到|显示|找到)|已确认"
         + @"|\b(?:has|have|it's|it has|it is) been (?:added|scheduled|confirmed|saved|created|put)|\balready (?:added|confirmed|scheduled|in your calendar)|\bis (?:now )?(?:already )?(?:confirmed|in your calendar)"
-        + @"|\bI(?:'ll| will| am going to) (?:add|schedule|put|create)\b"
+        + @"|\bI(?:'ll| will| am going to) (?:add|schedule|put|create) (?:it|this|that|them|the (?:\w+ )?(?:event|class|item|lecture|quiz|meeting|session|exam|test))\b|\bI(?:'ll| will| am going to) (?:add|schedule|put|create)\b[^.!?\n]{0,30}\b(?:to|in|into|on) your calendar"
+        + @"|\blet me (?:add|schedule|put|create) (?:it|this|that|them)\b|\b(?:is|it's|it is) (?:now )?on your calendar|\bcalendar (?:has been|is|was) updated|\b(?:adding|scheduling) (?:it|this) now"
         + @"|\byou can (?:now )?see it|\bI(?:'ve| have)? ?(?:added|scheduled|created|put)\b|\b(?:added|put|scheduled) (?:it |this |the \w+ )?(?:to|in|into|on) your calendar",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Review 12-07: "已安排" is a claim unless the sentence says it waits to be confirmed.</summary>
+    private static readonly Regex AlreadyArranged = new(@"已经?安排", RegexOptions.CultureInvariant);
+
+    /// <summary>Review 12-07: advice ("你可以在日历页手动添加", "建议你加入学习小组", "You can add it on the Calendar page") is kept.</summary>
+    private static readonly Regex Advice = new(
+        @"(?:你|您)(?:也)?可以[^。！!？?\n]{0,10}?(?:手动)?(?:添加|加进|加入|加到|放进|安排)|手动(?:添加|加进|加入|加到)|建议|需要你|你需要"
+        + @"|\byou (?:can|could|may|might) (?:also )?(?:add|put|schedule)\b|\byou (?:should|need to)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Quoted words (a notice's own line) are not the model's claim.</summary>
+    private static readonly Regex Quoted = new(@"“[^”]*”?|「[^」]*」?|""[^""]*""?", RegexOptions.CultureInvariant);
+
+    private static bool IsClaim(string piece)
+    {
+        var p = piece.Trim();
+        if (p.StartsWith('>')) return false;
+        var own = Quoted.Replace(p, " ");
+        if (Advice.IsMatch(own) && !Regex.IsMatch(own, @"已|\balready\b|\b(?:has|have) been\b|\bI(?:'ve| have) ", RegexOptions.IgnoreCase)) return false;
+        return Claim.IsMatch(own) || (AlreadyArranged.IsMatch(own) && !own.Contains("确认"));
+    }
 
     /// <summary>"已放进待确认：12/11（周五）17:30–19:00 CAT304W 在线课。确认后才会写进日历。"</summary>
     public static string Sentence(DateTime date, string start, string end, string title, bool endAssumed) =>
@@ -220,7 +259,7 @@ public static class StagedTruth
             }
 
             var pieces = Regex.Split(line, @"(?<=[。！!？?])|(?<=[.])\s+").Where(s => s.Trim().Length > 0).ToList();
-            var kept = pieces.Where(s => !Claim.IsMatch(s)).ToList();
+            var kept = pieces.Where(s => !IsClaim(s)).ToList();
             if (kept.Count == 0) continue;
             if (kept.Count == pieces.Count)
             {
@@ -251,5 +290,5 @@ public static class StagedTruth
     }
 
     /// <summary>For tests and the image path: a model's sentence claims something was added or confirmed.</summary>
-    public static bool Claims(string sentence) => Claim.IsMatch(sentence ?? string.Empty);
+    public static bool Claims(string sentence) => IsClaim(sentence ?? string.Empty);
 }

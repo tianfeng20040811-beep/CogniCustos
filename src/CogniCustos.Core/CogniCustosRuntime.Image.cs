@@ -79,7 +79,7 @@ public sealed partial class CogniCustosRuntime
 
     /// <summary>R17: a message without a picture asks on about the last one (a follow-up, or it names a picture).</summary>
     public bool AsksAboutLastPicture(string message) =>
-        _lastImage is not null && !string.IsNullOrWhiteSpace(message) && (IsFollowUp(message) || AboutPicture.IsMatch(message));
+        _lastImage is not null && !string.IsNullOrWhiteSpace(message) && !IsChoiceLabel(message) && (IsFollowUp(message) || AboutPicture.IsMatch(message));
 
     /// <summary>The follow-up turn (R17): the same handling as a picture turn (R14), with "used the text of the picture before".</summary>
     private Task<ChatReply> FollowUpOnPictureAsync(string message, CancellationToken ct) =>
@@ -115,19 +115,30 @@ public sealed partial class CogniCustosRuntime
         string? staged = null;
         string? stagedSentence = null;
         var scan = ImageEvents.Find(image.Text, DateTime.Today);
+        // review 12-07: the student's date names one of the picture's items: that one, with no question
+        var saidDate = wantsChange && !onlyPicture ? SaidDate(typed, DateTime.Today) : null;
+        var picked = saidDate is { } named ? scan.All.FirstOrDefault(c => c.Date.Date == named.Date.Date) : null;
         // #19: the student named a day and the picture another: ask first, stage nothing yet
-        if (wantsChange && !onlyPicture && SaidDate(typed, DateTime.Today) is { } said && (scan.First ?? scan.Past) is { } seen
-            && said.Date.Date != seen.Date.Date)
+        if (picked is null && saidDate is { } said && (scan.First ?? scan.Past) is { } seen && said.Date.Date != seen.Date.Date)
         {
             var ask = AskDate(seen, said.Date, said.Words, "image", DateTime.Today, notes);
             RecordRequest(typed, new Trace { Model = "program:item" }, ask.Answer, null);
             return ask;
         }
 
+        // review 12-07 (#11): several items and the words name none of them (no date, not the first one's title): stage
+        // nothing and list them; a bare "帮我加进日历" still stages the first
+        if (picked is null && wantsChange && !onlyPicture && NamesNone(typed, scan))
+        {
+            var which = ChatReply.Of(ImageMessages.WhichOne(scan.All, DateTime.Today)) with { ByProgram = true, Notes = notes };
+            RecordRequest(typed, new Trace { Model = "program:item" }, which.Answer, null);
+            return which;
+        }
+
         string? notStaged = null;
         if (wantsChange)
         {
-            var (note, proposalId) = await StageImageItemAsync(scan, ct).ConfigureAwait(false);
+            var (note, proposalId) = await StageImageItemAsync(scan, ct, picked).ConfigureAwait(false);
             if (proposalId is null) notStaged = note;
             else stagedSentence = note;
             staged = proposalId;
@@ -169,6 +180,12 @@ public sealed partial class CogniCustosRuntime
         // #19: the closing sentence about what was staged is the program's; a model's "already confirmed" goes
         if (stagedSentence is not null)
             reply = reply with { Answer = StagedTruth.Append(StagedTruth.Strip(reply.Answer), stagedSentence) };
+        // review 12-07: nothing was staged and a model answered: its "已经帮你加入日历了" or promise goes, the program's reason closes
+        else if (notStaged is not null && !answeredByProgram && !reply.ByProgram)
+        {
+            reply = reply with { Answer = StagedTruth.Append(StagedTruth.Strip(reply.Answer), notStaged) };
+            notes.Remove(notStaged);
+        }
 
         if (trace.Model is { } served) trace.Model = image.Model + " → " + served;
         var asked = onlyPicture ? ImageMessages.OnlyPicture() : typed;
@@ -177,32 +194,54 @@ public sealed partial class CogniCustosRuntime
         return reply with { Notes = [.. notes, .. reply.Notes], ImageProposalId = staged };
     }
 
+    // review 12-07: longer words first ("加进去" before "加进"), so a pure request leaves nothing behind
     private static readonly System.Text.RegularExpressions.Regex AddWords = new(
-        @"帮我|帮忙|麻烦|请你?|把|这个|这条|这些|它|一下|吧|呀|啊|哦|添加|加进|加到|加入|添进|放进|放到|记进|记到|记下|写进|安排|进去|上去|日历|日程|里面?|中|"
-        + @"\b(?:please|pls|can|could|you|add|put|save|it|this|that|these|to|into|in|on|my|the|calendar|schedule)\b",
+        @"帮我|帮忙|麻烦|请你?|能不能|可以|能|好吗|吗|谢谢|把|这个|那个|这条|那条|这些|它|一下|一个|一条|个|吧|呀|啊|哦|"
+        + @"加进去|放进去|添加到|添加进|添加|加进|加到|加入|加上|添进|放进|放到|存进|存到|记进|记到|记下来|记下|写进|安排进|排进|安排|进去|上去|"
+        + @"日历|日程|里面?|中|加|存|进|到|上|来|去|"
+        + @"\b(?:please|pls|can|could|you|add|put|save|it|this|that|these|event|item|one|to|into|in|on|my|the|calendar|schedule|for|me|thanks|thank)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>12-07: the typed words only ask to add the picture's item ("帮我添加进去", "add this to my calendar").</summary>
-    internal static bool OnlyAsksToAdd(string typed) =>
+    public static bool OnlyAsksToAdd(string typed) =>
         typed.Trim().Length > 0
         && System.Text.RegularExpressions.Regex.Replace(AddWords.Replace(typed, string.Empty), @"[\s\p{P}\p{S}]", string.Empty).Length == 0;
 
-    /// <summary>R18–R23: one proposal for the first future item, or the sentence that says why there is none.</summary>
-    private async Task<(string Note, string? ProposalId)> StageImageItemAsync(ImageEventScan scan, CancellationToken ct)
+    /// <summary>
+    /// Review 12-07 (#11): two or more items, words that say more than "add it", no date, and not the first item's title
+    /// ("帮我把小组展示加进日历" with Quiz 2 first): the words name an item the program cannot tell.
+    /// </summary>
+    internal static bool NamesNone(string typed, ImageEventScan scan) =>
+        scan.All.Count >= 2 && !OnlyAsksToAdd(typed) && SaidDate(typed, DateTime.Today) is null && !NamesTitle(typed, scan.All[0].Title);
+
+    private static bool NamesTitle(string typed, string title)
     {
-        if (scan.First is not { } item)
+        static string Norm(string t) => new(t.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        var thing = System.Text.RegularExpressions.Regex.Replace(title, @"^[A-Z]{2,5}\s?\d{3,4}[A-Z]?\s+", "").Split([',', '，'])[0];
+        var said = Norm(typed);
+        if (Norm(thing).Length >= 2 && said.Contains(Norm(thing), StringComparison.Ordinal)) return true;
+        // a word of the title ("quiz", "讲座") in the typed words
+        return System.Text.RegularExpressions.Regex.Matches(thing, @"[A-Za-z]{3,}|\p{IsCJKUnifiedIdeographs}{2,}")
+            .Any(w => said.Contains(w.Value.ToLowerInvariant(), StringComparison.Ordinal));
+    }
+
+    /// <summary>R18–R23: one proposal for the first future item (or the one the student's date named), or the sentence that says why there is none.</summary>
+    private async Task<(string Note, string? ProposalId)> StageImageItemAsync(ImageEventScan scan, CancellationToken ct, ImageEventCandidate? picked = null)
+    {
+        if ((picked ?? scan.First) is not { } item)
         {
             var today = DateTime.Today;
             if (scan.DateOnly is { } day) return (ImageMessages.DateOnly(ImageMessages.Day(day, today)), null);
+            // review 12-07: a guessed end is not shown as if the picture said it
             if (scan.Past is { } past)
                 return (past.Basis == "written"
-                    ? ImageMessages.PastWritten(ImageMessages.Day(past.Date, today), RelativeDates.WeekdayName(past.Date), past.Start, past.End)
+                    ? ImageMessages.PastWritten(ImageMessages.Day(past.Date, today), RelativeDates.WeekdayName(past.Date), past.Start, past.EndAssumed ? null : past.End)
                     : ImageMessages.Past(past.Words, ImageMessages.Day(past.Date, today)), null);
             return (ImageMessages.NoneFound(), null);
         }
 
         // #19: one way of staging for pictures and pasted text; its sentence is the turn's closing sentence
         var (note, proposalId) = await StageItemAsync(item, "image", ct).ConfigureAwait(false);
-        return (proposalId is not null && scan.Timed > 1 ? note + " " + ImageMessages.More(scan.Timed) : note, proposalId);
+        return (proposalId is not null && picked is null && scan.Timed > 1 ? note + " " + ImageMessages.More(scan.Timed) : note, proposalId);
     }
 }
