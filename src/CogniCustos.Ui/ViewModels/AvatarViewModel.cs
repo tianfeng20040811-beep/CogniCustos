@@ -90,10 +90,22 @@ public sealed class AvatarViewModel : ObservableObject
         ? string.Format(Localizer.Get("Avatar.View.Size"), b.PixelSize.Width, b.PixelSize.Height)
         : string.Empty;
 
+    /// <summary>User test round 3 (12-07): below this many pixels a side, the large view suggests a sharper picture.</summary>
+    public const int ClearPixels = 512;
+
+    public bool IsSmallPicture => _image is { } b && Math.Min(b.PixelSize.Width, b.PixelSize.Height) < ClearPixels;
+
+    /// <summary>"这张图只有 338×338 像素，换一张更清楚的照片会更好看".</summary>
+    public string SmallPictureText => _image is { } b && IsSmallPicture
+        ? string.Format(Localizer.Get("Avatar.View.Small"), b.PixelSize.Width, b.PixelSize.Height)
+        : string.Empty;
+
     public RelayCommand ViewCommand => _view ??= new RelayCommand(() =>
     {
         IsMenuOpen = false;
         OnPropertyChanged(nameof(ViewSizeText));
+        OnPropertyChanged(nameof(IsSmallPicture));
+        OnPropertyChanged(nameof(SmallPictureText));
         IsViewOpen = _image is not null;
     });
 

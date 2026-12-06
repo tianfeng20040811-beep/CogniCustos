@@ -12,19 +12,48 @@ public sealed partial class AvatarLightbox : UserControl
     /// <summary>The share of the window's shorter side the picture takes.</summary>
     public const double Share = 0.75;
 
+    /// <summary>User test round 3 (12-07): a picture is shown at most this many times its own pixels (a small one stays sharp).</summary>
+    public const double MaxEnlarge = 2;
+
+    private AvatarViewModel? _watched;
+
     public AvatarLightbox()
     {
         AvaloniaXamlLoader.Load(this);
         SizeChanged += (_, e) => Fit(e.NewSize);
+        DataContextChanged += (_, _) =>
+        {
+            if (_watched is not null) _watched.PropertyChanged -= OnAvatarChanged;
+            _watched = (DataContext as ShellViewModel)?.Avatar;
+            if (_watched is not null) _watched.PropertyChanged += OnAvatarChanged;
+            Fit(Bounds.Size);
+        };
+    }
+
+    private void OnAvatarChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AvatarViewModel.Image) or nameof(AvatarViewModel.IsViewOpen)) Fit(Bounds.Size);
     }
 
     /// <summary>The picture's side for a window (or layer) of this size, in device-independent pixels.</summary>
     public static double SideFor(Size area) => Math.Max(0, Math.Floor(Share * Math.Min(area.Width, area.Height)));
 
+    /// <summary>
+    /// 12-07: the smaller of 75 % of the shorter side and twice the picture's own pixels at the screen's scaling, so a
+    /// 338-pixel picture is not blown up to 1000 pixels. <paramref name="picturePixels"/> 0: no limit.
+    /// </summary>
+    public static double SideFor(Size area, int picturePixels, double scaling)
+    {
+        var side = SideFor(area);
+        if (picturePixels <= 0) return side;
+        return Math.Min(side, Math.Floor(MaxEnlarge * picturePixels / Math.Max(0.5, scaling)));
+    }
+
     private void Fit(Size area)
     {
         if (this.FindControl<Border>("AvatarLightboxFrame") is not { } frame) return;
-        var side = SideFor(area);
+        var pixels = _watched?.Image is { } image ? Math.Min(image.PixelSize.Width, image.PixelSize.Height) : 0;
+        var side = SideFor(area, pixels, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
         frame.Width = side;
         frame.Height = side;
     }

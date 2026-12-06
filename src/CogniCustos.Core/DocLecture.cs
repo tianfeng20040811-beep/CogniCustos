@@ -237,6 +237,15 @@ public sealed class DocLecture
     /// Read the whole text layer once and produce summary + page index. With no model
     /// available this still returns something usable (and says where it came from).
     /// </summary>
+    /// <summary>
+    /// User test round 3 (12-07, the user's own rule): the summary and the page titles follow the interface language,
+    /// not the material's. A Chinese interface gets Chinese titles with the English term kept in brackets.
+    /// </summary>
+    public static string OutlineLanguageLine() => PromptLanguage.L(
+        "summary 和每一个 title 都用简体中文写，不管材料本身是什么语言（这是界面语言，学生选的）。"
+        + "材料是英文时，专业名词写成中文后在括号里保留英文原词，例如：群体动力（Group Dynamics）；这种括号不算中英混排。",
+        "Write the summary and every title in English, the interface language the student chose, whatever language the material is in.");
+
     public async Task<LectureOutline> OutlineAsync(string title, IReadOnlyList<string> pageTexts,
         CancellationToken ct = default)
     {
@@ -258,7 +267,8 @@ public sealed class DocLecture
             .AppendLine($"共 {pageTexts.Count} 页。下面是每一页的开头（不是全文）：")
             .AppendLine(corpus)
             .AppendLine()
-            .Append(PromptCatalog.Render(PromptKeys.LectureOutline));
+            .AppendLine(PromptCatalog.Render(PromptKeys.LectureOutline))
+            .Append(OutlineLanguageLine());
 
         string raw;
         try

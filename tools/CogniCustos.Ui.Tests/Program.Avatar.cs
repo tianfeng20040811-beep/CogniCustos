@@ -109,19 +109,33 @@ internal static partial class Program
             Check(AvatarLightbox.SideFor(new Avalonia.Size(1280, 1600)) == 960, "a tall window does not use its width");
             var (shell, layer) = OpenLightbox(w, oldSize: true);
             var frame = Find<Border>(w, "AvatarLightboxFrame");
-            var expected = AvatarLightbox.SideFor(w.ClientSize);
+            // 12-07: the demo picture is 256 pixels, so it is shown at most twice that (not 75 % of the window)
+            var expected = Math.Min(AvatarLightbox.SideFor(w.ClientSize), 2 * 256 / (TopLevel.GetTopLevel(w)?.RenderScaling ?? 1));
             Check(Math.Abs(layer.Bounds.Width - w.ClientSize.Width) < 0.5 && Math.Abs(layer.Bounds.Height - w.ClientSize.Height) < 0.5,
                 $"the dark layer is {layer.Bounds.Size}, the window {w.ClientSize}");
-            Check(Math.Abs(frame.Bounds.Width - expected) < 0.5 && Math.Abs(frame.Bounds.Height - expected) < 0.5 && expected == 525,
-                $"the picture is {frame.Bounds.Size} in a {w.ClientSize} window, expected 525");
+            Check(Math.Abs(frame.Bounds.Width - expected) < 0.5 && Math.Abs(frame.Bounds.Height - expected) < 0.5 && expected == 512,
+                $"the picture is {frame.Bounds.Size} in a {w.ClientSize} window, expected 512 (twice its 256 pixels)");
             Check(Find<TextBlock>(w, "AvatarLightboxSize").Text == shell.Avatar.ViewSizeText && shell.Avatar.ViewSizeText.Contains("256"),
                 $"the size line says {shell.Avatar.ViewSizeText}");
             w.Width = 1280;
             w.Height = 900;
             Pump();
-            Check(Math.Abs(frame.Bounds.Width - 675) < 0.5, $"after a resize to {w.ClientSize} the picture is {frame.Bounds.Width}, expected 675");
+            Check(Math.Abs(frame.Bounds.Width - 512) < 0.5, $"after a resize to {w.ClientSize} the picture is {frame.Bounds.Width}, expected 512");
+            // the 256-pixel picture says a sharper one would look better
+            Check(shell.Avatar.IsSmallPicture && Find<TextBlock>(w, "AvatarLightboxSmall").IsEffectivelyVisible
+                  && shell.Avatar.SmallPictureText.Contains("256×256"), $"the small-picture line says '{shell.Avatar.SmallPictureText}'");
             w.DataContext = null;
         }, width: 1000, height: 700);
+
+        // 12-07 (user test round 3): a small picture is not blown up; a large one still takes 75 % of the shorter side
+        Test("avatar_lightbox_does_not_blow_up_a_small_picture", (_, _) =>
+        {
+            var area = new Avalonia.Size(1600, 1000);
+            Check(AvatarLightbox.SideFor(area, 338, 1) == 676, $"338 px at 100 %: {AvatarLightbox.SideFor(area, 338, 1)}");
+            Check(AvatarLightbox.SideFor(area, 338, 1.5) == 450, $"338 px at 150 %: {AvatarLightbox.SideFor(area, 338, 1.5)}");
+            Check(AvatarLightbox.SideFor(area, 1024, 1) == 750, $"1024 px: {AvatarLightbox.SideFor(area, 1024, 1)}");
+            Check(AvatarLightbox.SideFor(area, 0, 1) == 750, "no picture size limits nothing");
+        });
 
         Test("avatar_lightbox_closes_on_the_empty_layer_not_on_the_picture", (_, w) =>
         {

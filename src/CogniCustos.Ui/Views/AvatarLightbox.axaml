@@ -20,6 +20,8 @@
       </Border>
       <TextBlock Name="AvatarLightboxSize" Text="{Binding Avatar.ViewSizeText}" FontSize="13" Foreground="#F2FFFFFF"
                  HorizontalAlignment="Center" />
+      <TextBlock Name="AvatarLightboxSmall" Text="{Binding Avatar.SmallPictureText}" IsVisible="{Binding Avatar.IsSmallPicture}"
+                 FontSize="12.5" Foreground="#F2FFE7A8" HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" />
       <TextBlock Name="AvatarLightboxHint" Text="{DynamicResource Avatar.View.Hint}" FontSize="12" Foreground="#B3FFFFFF"
                  HorizontalAlignment="Center" />
     </StackPanel>

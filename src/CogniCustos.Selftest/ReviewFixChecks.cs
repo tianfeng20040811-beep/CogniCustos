@@ -275,6 +275,21 @@ internal static partial class Program
             finally { PromptLanguage.Set(was); }
         });
 
+        await Check("outline language (12-07): titles and summary follow the interface language; Chinese keeps the English term in brackets", () =>
+        {
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var zh = DocLecture.OutlineLanguageLine();
+                PromptLanguage.Set("en");
+                var en = DocLecture.OutlineLanguageLine();
+                return Task.FromResult(zh.Contains("简体中文") && zh.Contains("Group Dynamics") && zh.Contains("不管材料")
+                                       && en.Contains("in English") && en.Contains("whatever language"));
+            }
+            finally { PromptLanguage.Set(was); }
+        });
+
         await Check("review C9/S7: Intel's integrated 'Arc(TM) Graphics' is not taken for a discrete card; an Arc A770 still is", () =>
         {
             var ultra = LlamaModelProvider.ChooseDevice([("Vulkan0", "Intel(R) Arc(TM) Graphics"), ("Vulkan1", "NVIDIA GeForce RTX 4060 Laptop GPU")]);
