@@ -741,6 +741,7 @@ public sealed partial class CogniCustosRuntime
     {
         Cloud = new CloudGateway(provider, Checker, Outbound);
         Log?.Invoke($"cloud registered: {provider.Endpoint} (available={provider.IsAvailable})");
+        _ = WarmUpScreeningAsync(); // design 05, K13: saving cloud settings warms too (only when a window allowed it)
     }
 
     /// <summary>Adapters register their models here; the runtime never constructs one.</summary>

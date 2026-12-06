@@ -317,6 +317,9 @@ public sealed record Reminder(string Id, string Text, DateTimeOffset DueAt, bool
 /// <summary>Result of the local check that runs before anything is sent to a cloud model.</summary>
 public sealed record SensitiveCheckResult(bool Flagged, IReadOnlyList<string> Reasons, string RedactedPreview)
 {
+    /// <summary>Design 05, F16: true only when the local model really looked and gave a verdict.</summary>
+    public bool ModelLooked { get; init; }
+
     public static SensitiveCheckResult Clean(string text) =>
         new(false, Array.Empty<string>(), text.Length <= 200 ? text : text[..200] + "…");
 }

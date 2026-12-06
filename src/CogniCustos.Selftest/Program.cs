@@ -5883,6 +5883,7 @@ internal static partial class Program
         await ModelChecksAsync();
         await RouteChecksAsync();
         await ScreenChecksAsync();
+        await WarmUpChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

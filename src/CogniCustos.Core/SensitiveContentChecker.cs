@@ -118,6 +118,19 @@ public sealed class SensitiveContentChecker : ISensitiveContentChecker
         }
     }
 
+    /// <summary>The fixed sentence used to load the local model (design 05, K13). It holds nothing the student wrote.</summary>
+    public const string WarmUpText = "The weather is nice today.";
+
+    /// <summary>
+    /// Design 05, K13: let the local model answer one fixed sentence so the first real check is warm.
+    /// True when it gave a verdict (the warm clock then starts); false with no local model, a timeout or a failure.
+    /// </summary>
+    public async Task<bool> WarmUpAsync(CancellationToken ct = default)
+    {
+        var outcome = await ScreenAsync(WarmUpText, ct).ConfigureAwait(false);
+        return outcome.Kind is ScreenKind.Clean or ScreenKind.Flagged or ScreenKind.TooLong;
+    }
+
     /// <summary>The rules alone: no model is asked (the gateway's preview, design 05 K2).</summary>
     public static SensitiveCheckResult CheckRules(string text)
     {
@@ -142,16 +155,18 @@ public sealed class SensitiveContentChecker : ISensitiveContentChecker
         if (string.IsNullOrWhiteSpace(text)) return SensitiveCheckResult.Clean(text ?? "");
 
         var reasons = RuleReasons(text);
+        var looked = false;
 
         // the second opinion stays on the device and runs only when the rules found nothing (K1, K3)
         if (reasons.Count == 0 && _useModel())
         {
             var outcome = await ScreenAsync(text, ct).ConfigureAwait(false);
             if (outcome.Kind == ScreenKind.Flagged) reasons.Add("local-model: " + outcome.Category);
+            looked = outcome.Kind is ScreenKind.Flagged or ScreenKind.Clean or ScreenKind.TooLong;
         }
 
         var redacted = Redact(text);
-        return new SensitiveCheckResult(reasons.Count > 0, reasons, redacted);
+        return new SensitiveCheckResult(reasons.Count > 0, reasons, redacted) { ModelLooked = looked };
     }
 
     /// <summary>

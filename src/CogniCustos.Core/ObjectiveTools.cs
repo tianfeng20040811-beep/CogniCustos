@@ -99,8 +99,10 @@ public static class ObjectiveTools
                 args.TryGetValue("text", out var text);
                 if (string.IsNullOrWhiteSpace(text)) return ToolResult.Fail("text is required");
                 var r = await checker.CheckAsync(text!, ct).ConfigureAwait(false);
-                if (!r.Flagged) return ToolResult.Ok0(PromptLanguage.L("未发现敏感内容（规则层；未启用本地模型复核）",
-                    "Nothing sensitive found (rules only; no local-model second check)"));
+                // design 05, F16: say truthfully whether the local model looked
+                if (!r.Flagged) return ToolResult.Ok0(r.ModelLooked
+                    ? PromptLanguage.L("未发现敏感内容（规则检查；本机模型也看过）", "Nothing sensitive found (rule check; the local model also looked)")
+                    : PromptLanguage.L("未发现敏感内容（规则检查；本机模型没有看）", "Nothing sensitive found (rule check; the local model did not look)"));
                 var sb = new StringBuilder(PromptLanguage.L("发现可能敏感的内容：\n", "Possibly sensitive content found:\n"));
                 foreach (var reason in r.Reasons) sb.AppendLine("  - " + reason);
                 sb.AppendLine(PromptLanguage.L("\n脱敏预览：\n", "\nRedacted preview:\n") + r.RedactedPreview);

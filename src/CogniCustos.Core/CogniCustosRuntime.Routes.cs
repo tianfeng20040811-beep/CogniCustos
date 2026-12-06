@@ -152,6 +152,36 @@ public sealed partial class CogniCustosRuntime
         return chosen ?? OnDevice.Reasoning(Models, availableOnly: false) is not null;
     }
 
+    /// <summary>
+    /// Design 05, K13: only a window sets this. The selftest and the command line never warm the model.
+    /// </summary>
+    public bool WarmUpAllowed { get; set; }
+
+    /// <summary>When the last warm-up ran and whether it worked (for checks and the log).</summary>
+    public (DateTimeOffset At, bool Ok)? LastWarmUp { get; private set; }
+
+    private int _warming;
+
+    /// <summary>
+    /// Design 05, K13: with a cloud model configured, the check switch on and a window up, let the local model answer
+    /// one fixed sentence in the background. Does nothing otherwise, and never runs twice at once.
+    /// </summary>
+    public async Task WarmUpScreeningAsync(CancellationToken ct = default)
+    {
+        if (!WarmUpAllowed || Cloud is null || Checker is not SensitiveContentChecker checker) return;
+        if (Interlocked.Exchange(ref _warming, 1) == 1) return;
+        try
+        {
+            var on = await Task.Run(ModelCheckOn, ct).ConfigureAwait(false);
+            if (!on) return;
+            var ok = await checker.WarmUpAsync(ct).ConfigureAwait(false);
+            LastWarmUp = (DateTimeOffset.Now, ok);
+            Log?.Invoke($"warm-up: {(ok ? "ok" : "not done")}");
+        }
+        catch (Exception) { /* a warm-up that fails changes nothing */ }
+        finally { Interlocked.Exchange(ref _warming, 0); }
+    }
+
     /// <summary>For the privacy page: on or off, chosen or followed, which model, and whether it answers now. Not on the UI thread.</summary>
     public (bool On, bool ChosenByStudent, string? ModelId, bool ModelAvailable) ModelCheckState()
     {
@@ -174,6 +204,7 @@ public sealed partial class CogniCustosRuntime
         try
         {
             SettingsStore.Save(SettingsPath, SettingsStore.Load(SettingsPath) with { OutboundModelCheck = on });
+            if (on) _ = WarmUpScreeningAsync(); // design 05, K13
             return (true, string.Empty);
         }
         catch (Exception ex)

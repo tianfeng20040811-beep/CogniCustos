@@ -33,6 +33,14 @@ public sealed partial class SampleWindow : Window
         if (runtime.Poller.IsDue(DateTime.Today))
             Opened += async (_, _) => await FetchTodayAsync(runtime, shell);
 
+        // design 05, K13/F16: 2 seconds after the window is up, load the local model in the background (not awaited)
+        runtime.WarmUpAllowed = true;
+        Opened += (_, _) => _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            await runtime.WarmUpScreeningAsync().ConfigureAwait(false);
+        });
+
         // a fixed 1280x720 window does not fit a small laptop screen; clamp it to the working area
         CogniCustos.Ui.WindowSizing.FitToScreen(this);
     }
