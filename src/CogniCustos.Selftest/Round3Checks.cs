@@ -221,5 +221,17 @@ internal static partial class Program
                 try { Directory.Delete(root, true); } catch { }
             }
         });
+
+        // 12-07, main session's CLI run with Ollama's address on a closed port: the vision row said NotInstalled (and could offer
+        // a pull) because an Ollama that did not answer came back as an empty list, read as "running, nothing installed"
+        await Check("model rows 12-07: an Ollama that does not answer gives no list (not running), and the old list call still gives an empty one", async () =>
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var none = await new CogniCustos.Adapters.OllamaModelProvider("http://127.0.0.1:9", "probe").TryListModelsAsync(quick.Token);
+            var empty = await new CogniCustos.Adapters.OllamaModelProvider("http://127.0.0.1:9", "probe").ListModelsAsync(quick.Token);
+            Console.WriteLine($"      closed port: list {(none is null ? "none" : none.Count.ToString())}, old list {empty.Count} names, {watch.Elapsed.TotalSeconds:0.0} s");
+            return none is null && empty.Count == 0;
+        });
     }
 }

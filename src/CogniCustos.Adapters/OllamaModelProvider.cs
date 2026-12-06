@@ -233,15 +233,24 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, INetworkModel
     private static string Trim(string s) => s.Length <= 300 ? s : s[..300];
 
     /// <summary>Lists installed models, useful for the settings pane.</summary>
-    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken ct = default) =>
+        await TryListModelsAsync(ct).ConfigureAwait(false) ?? Array.Empty<string>();
+
+    /// <summary>
+    /// The installed models, or null when Ollama did not answer: not running or not installed, a wrong address, an error
+    /// status, an answer that is not Ollama's, or the timeout. An empty list means Ollama answered and has no models.
+    /// Review 12-07: the roles table took "no answer" for "running with nothing installed", so on a computer without Ollama
+    /// the vision row said not installed and offered a download that could not work.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> TryListModelsAsync(CancellationToken ct = default)
     {
         try
         {
             using var resp = await _http.GetAsync("api/tags", ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return Array.Empty<string>();
+            if (!resp.IsSuccessStatusCode) return null;
             var raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(raw);
-            if (!doc.RootElement.TryGetProperty("models", out var models)) return Array.Empty<string>();
+            if (!doc.RootElement.TryGetProperty("models", out var models)) return null;
             return models.EnumerateArray()
                 .Select(m => m.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "")
                 .Where(s => s.Length > 0)
@@ -249,7 +258,7 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, INetworkModel
         }
         catch
         {
-            return Array.Empty<string>();
+            return null;
         }
     }
 }

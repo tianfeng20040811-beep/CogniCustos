@@ -152,8 +152,9 @@ internal static class AppRuntime
             {
                 using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 quick.CancelAfter(OllamaModelProvider.ProbeTimeout);
-                var models = await new OllamaModelProvider(url, "probe").ListModelsAsync(quick.Token).ConfigureAwait(false);
-                return new OllamaTags(true, models);
+                // review 12-07: no answer is "not running", never "running with nothing installed" (that offered a pull)
+                var models = await new OllamaModelProvider(url, "probe").TryListModelsAsync(quick.Token).ConfigureAwait(false);
+                return models is null ? new OllamaTags(false, []) : new OllamaTags(true, models);
             }
             catch (Exception)
             {
