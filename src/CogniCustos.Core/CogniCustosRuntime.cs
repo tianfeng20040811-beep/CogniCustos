@@ -44,6 +44,9 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>The materials and pages this answer was given (design 06, R28), in the order used; the program writes them, not the model.</summary>
     public IReadOnlyList<AnswerSource> Sources { get; init; } = [];
 
+    /// <summary>Design 06, F6: unconfirmed material the answer mentioned (id, title, kind), so the student can look at it.</summary>
+    public IReadOnlyList<(string Id, string Title, string Kind)> Unconfirmed { get; init; } = [];
+
     /// <summary>The answer as one text, notes first, then where it came from: what <see cref="CogniCustosRuntime.ChatAsync"/> has always returned.</summary>
     public string Combined
     {
@@ -800,7 +803,9 @@ public sealed partial class CogniCustosRuntime
         if (reply.Route is { } route && trace.Check is { } check) reply = reply with { Route = route with { Check = check, CheckMs = trace.CheckMs } };
         Remember(userMessage, reply.Answer, trace.OwnNotes, unsent: !trace.Sent);
         RecordRequest(userMessage, trace, reply.Answer, reply.Route);
-        return notice is null ? reply : reply with { Notes = [notice, .. reply.Notes] };
+        if (notice is null) return reply;
+        var unconfirmed = UnconfirmedHits(userMessage).Select(h => (h.ArtifactId, h.Title, h.Category)).ToList();
+        return reply with { Notes = [notice, .. reply.Notes], Unconfirmed = unconfirmed };
     }
 
     /// <summary>L2: the kind, who answered and what was done, from facts the turn collected.</summary>
@@ -1151,20 +1156,28 @@ public sealed partial class CogniCustosRuntime
         return list;
     }
 
+    /// <summary>
+    /// The unconfirmed pieces that may be relevant (at most 2 of the latest 20). Accepted ones live in the knowledge base;
+    /// ones the student said not to add are not mentioned again (design 06, F6).
+    /// </summary>
+    private List<JudgeVerdict> UnconfirmedHits(string question)
+    {
+        if (string.IsNullOrWhiteSpace(question) || Raw.List(1).Count == 0) return [];
+        var unconfirmed = Raw.List(20).Where(a => a.Status is not ("accepted" or "dismissed")).ToList();
+        if (unconfirmed.Count == 0) return [];
+        return Judge.Find(question, unconfirmed).Where(v => v.Relevant).Take(2).ToList();
+    }
+
+    /// <summary>Design 06, F6: the original of a piece, as the application reads it (never through a model).</summary>
+    public (RawArtifact Artifact, string Text)? PreviewRaw(string artifactId) =>
+        Raw.Get(artifactId) is { } artifact && Raw.ReadText(artifactId) is { } text ? (artifact, text) : null;
+
+    /// <summary>Design 06, F6: 「不收，以后别提」: the piece stays in the raw zone and is not mentioned again.</summary>
+    public bool DismissRaw(string artifactId) => Raw.SetStatus(artifactId, "dismissed");
+
     private string? MaterialNotice(string question)
     {
-        if (string.IsNullOrWhiteSpace(question) || Raw.List(1).Count == 0) return null;
-
-        // once the user accepted a piece it lives in the knowledge base; do not keep
-        // asking about it as if it were still unconfirmed
-        var unconfirmed = Raw.List(20).Where(a => a.Status != "accepted").ToList();
-        if (unconfirmed.Count == 0) return null;
-
-        var hits = Judge.Find(question, unconfirmed)
-            .Where(v => v.Relevant)
-            .Take(2)
-            .ToList();
-
+        var hits = UnconfirmedHits(question);
         if (hits.Count == 0) return null;
 
         var handles = string.Join(PromptLanguage.L("；", "; "), hits.Select(h => PromptLanguage.L(

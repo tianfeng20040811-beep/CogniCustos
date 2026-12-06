@@ -201,8 +201,24 @@ public sealed partial class DemoShellDataSource
         }
 
         var text = await AskAsync(instruction).ConfigureAwait(false);
-        return text is null ? null : new AssistantReply(text, []) { Route = new AnswerRoute("chat", "", Basis: "question") };
+        // design 06, F6: a question about the group meeting mentions the sample mail that was never confirmed
+        var unconfirmed = _demoRawDone.Contains("demo-raw-1") || !instruction.Contains("组会", StringComparison.Ordinal)
+            ? []
+            : new[] { new UnconfirmedMaterialInfo("demo-raw-1", Localizer.Get("Demo.Raw.Title"), Localizer.Get("Demo.Raw.Kind")) };
+        if (unconfirmed.Length > 0) text ??= Localizer.Get("Demo.Raw.Answer");
+        return text is null ? null : new AssistantReply(text, []) { Route = new AnswerRoute("chat", "", Basis: "question"), Unconfirmed = unconfirmed };
     }
+
+    private readonly HashSet<string> _demoRawDone = [];
+
+    public RawMaterialInfo? RawMaterial(string id) => id == "demo-raw-1" && !_demoRawDone.Contains(id)
+        ? new RawMaterialInfo(id, Localizer.Get("Demo.Raw.Title"), Localizer.Get("Demo.Raw.Kind"), "demo-mail", DateTime.Today.AddHours(9),
+            Localizer.Get("Demo.Raw.Text").Length, Localizer.Get("Demo.Raw.Text"), false)
+        : null;
+
+    public Task<string?> RawAccept(string id) => Task.FromResult<string?>(_demoRawDone.Add(id) ? null : Localizer.Get("Raw.Gone"));
+
+    public bool RawDismiss(string id) => _demoRawDone.Add(id);
 
     /// <summary>The inbox row for the waiting draft, or null.</summary>
     private CardItem? PlanRow()

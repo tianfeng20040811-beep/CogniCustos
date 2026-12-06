@@ -912,6 +912,24 @@ public sealed class ChatMessage : ObservableObject
 
     private Mvvm.RelayCommand? _showAll;
 
+    /// <summary>Design 06, F6: "查看：标题" chips under the answer.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<UnconfirmedChip> Unconfirmed { get; } = [];
+
+    public bool HasUnconfirmed => Unconfirmed.Count > 0;
+
+    public void SetUnconfirmed(IReadOnlyList<UnconfirmedMaterialInfo> pieces, Action<UnconfirmedChip> open)
+    {
+        Unconfirmed.Clear();
+        foreach (var piece in pieces) Unconfirmed.Add(new UnconfirmedChip(piece, open));
+        OnPropertyChanged(nameof(HasUnconfirmed));
+    }
+
+    public void RemoveUnconfirmed(string id)
+    {
+        foreach (var chip in Unconfirmed.Where(c => c.Info.Id == id).ToList()) Unconfirmed.Remove(chip);
+        OnPropertyChanged(nameof(HasUnconfirmed));
+    }
+
     public void SetSources(IReadOnlyList<AnswerSourceInfo> sources, Func<SourceChip, Task> open)
     {
         Sources.Clear();

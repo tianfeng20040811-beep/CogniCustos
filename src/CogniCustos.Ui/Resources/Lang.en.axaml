@@ -1586,4 +1586,18 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Composer.Image.Pasted">Pasted picture</x:String>
   <x:String x:Key="Study.Doc.InKnowledge">in your knowledge base</x:String>
   <x:String x:Key="Study.Doc.AddToKnowledge">Add to your knowledge base</x:String>
+  <x:String x:Key="Raw.Look">View: {0}</x:String>
+  <x:String x:Key="Raw.Title">Material you have not confirmed</x:String>
+  <x:String x:Key="Raw.Line">{0} · {1} · fetched {2} · {3} characters</x:String>
+  <x:String x:Key="Raw.Truncated">Only the first 4000 characters are shown.</x:String>
+  <x:String x:Key="Raw.Explain">Once added, the assistant may cite it. With a cloud model configured, the passages an answer uses go to the cloud with the question, after the usual check.</x:String>
+  <x:String x:Key="Raw.Accept">Add to knowledge base</x:String>
+  <x:String x:Key="Raw.Dismiss">Do not add, and stop mentioning it</x:String>
+  <x:String x:Key="Raw.Accepted">Added. Ask again and the answer can use it.</x:String>
+  <x:String x:Key="Raw.Dismissed">This material will not be mentioned again.</x:String>
+  <x:String x:Key="Raw.Gone">This material can no longer be found.</x:String>
+  <x:String x:Key="Demo.Raw.Title">Group meeting notice (sample mail)</x:String>
+  <x:String x:Key="Demo.Raw.Kind">Mail</x:String>
+  <x:String x:Key="Demo.Raw.Text">Dear all: the group meets on Thursday at 3 pm in DK A to split the final project work. Please bring your progress.</x:String>
+  <x:String x:Key="Demo.Raw.Answer">The knowledge base has nothing about the group meeting. An unconfirmed mail may be relevant; you can look at it below.</x:String>
 </ResourceDictionary>

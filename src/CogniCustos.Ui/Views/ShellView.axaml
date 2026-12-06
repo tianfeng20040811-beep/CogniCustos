@@ -1563,6 +1563,17 @@
                         <Button Name="AnswerSourcesMore" Classes="chipGhost" HorizontalAlignment="Left" FontSize="13"
                                 Content="{Binding MoreSourcesText}" IsVisible="{Binding HasMoreSources}"
                                 Command="{Binding ShowAllSourcesCommand}" />
+                        <!-- design 06, F6: unconfirmed material the answer mentioned: look at it, then add it or stop it being mentioned -->
+                        <ItemsControl Name="AnswerUnconfirmed" ItemsSource="{Binding Unconfirmed}" IsVisible="{Binding HasUnconfirmed}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:UnconfirmedChip">
+                              <Button Classes="chipGhost" Margin="0,0,0,4" FontSize="13" MaxWidth="276" HorizontalAlignment="Left"
+                                      Command="{Binding OpenCommand}" AutomationProperties.Name="{Binding Label}">
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <!-- a long wait says so; a silent cloud offers the local model (design 04, W4, W9) -->
                         <TextBlock Name="WaitLine" Text="{Binding WaitText}" IsVisible="{Binding HasWaitText}" FontSize="12"
                                    Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />

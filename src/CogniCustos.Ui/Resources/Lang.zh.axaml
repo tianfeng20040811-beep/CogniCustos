@@ -1585,4 +1585,18 @@
   <x:String x:Key="Composer.Image.Pasted">粘贴的图片</x:String>
   <x:String x:Key="Study.Doc.InKnowledge">已在知识库</x:String>
   <x:String x:Key="Study.Doc.AddToKnowledge">收进知识库</x:String>
+  <x:String x:Key="Raw.Look">查看：{0}</x:String>
+  <x:String x:Key="Raw.Title">还没确认的材料</x:String>
+  <x:String x:Key="Raw.Line">{0} · {1} · {2} 抓到 · {3} 字</x:String>
+  <x:String x:Key="Raw.Truncated">只显示前 4000 字。</x:String>
+  <x:String x:Key="Raw.Explain">收进知识库后，助手回答时可以引用它。配置了云端模型时，用到的段落会随问题发给云端，发之前照常检查。</x:String>
+  <x:String x:Key="Raw.Accept">收进知识库</x:String>
+  <x:String x:Key="Raw.Dismiss">不收，以后别提</x:String>
+  <x:String x:Key="Raw.Accepted">已收进知识库。再问一次，回答就能用上它。</x:String>
+  <x:String x:Key="Raw.Dismissed">好，这份材料不会再提。</x:String>
+  <x:String x:Key="Raw.Gone">这份材料已经找不到了。</x:String>
+  <x:String x:Key="Demo.Raw.Title">组会通知（示例邮件）</x:String>
+  <x:String x:Key="Demo.Raw.Kind">邮件</x:String>
+  <x:String x:Key="Demo.Raw.Text">各位同学：本周四下午 3 点在 DK A 开组会，讨论期末项目的分工。请带上各自的进度。</x:String>
+  <x:String x:Key="Demo.Raw.Answer">知识库里没有找到组会的安排。有一份还没确认的邮件可能相关，可以点下面看看。</x:String>
 </ResourceDictionary>

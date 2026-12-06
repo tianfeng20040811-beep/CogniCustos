@@ -1329,6 +1329,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 pending.StampInfo = reply?.Stamp;
                 pending.RouteInfo = reply?.Route;
                 pending.SetSources(reply?.Sources ?? [], OpenSourceAsync);
+                pending.SetUnconfirmed(reply?.Unconfirmed ?? [], OpenRawMaterial);
                 pending.Stamp = RouteText.Line(reply?.Route, reply?.Stamp);
                 pending.StampTip = RouteText.Tip(reply?.Route);
                 ShowAnswer(pending, line, note);
@@ -2119,6 +2120,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         ],
         DialogKind.IgnoreConfirm => IgnoreButtons(),
         DialogKind.PortalBinAsk or DialogKind.PortalBinDelete or DialogKind.PortalClear => PortalBinButtons(kind),
+        DialogKind.RawMaterial => RawMaterialButtons(),
         DialogKind.PortalLogClear =>
         [
             new(Localizer.Get("Privacy.Portal.Clear.Yes"), new RelayCommand(ClearPortalLog), true, Danger: true),

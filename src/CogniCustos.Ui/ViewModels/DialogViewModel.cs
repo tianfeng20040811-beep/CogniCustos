@@ -31,6 +31,9 @@ public enum DialogKind
 
     /// <summary>清除读到的门户内容.</summary>
     PortalClear,
+
+    /// <summary>Design 06, F6: an unconfirmed piece, shown as the application read it.</summary>
+    RawMaterial,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>

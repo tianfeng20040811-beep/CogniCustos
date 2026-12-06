@@ -132,3 +132,28 @@ internal static partial class Program
         });
     }
 }
+
+/// <summary>Design 06 (8.2, F6): "查看：标题" under an answer opens the piece; adding it or turning it down removes the chip.</summary>
+internal static partial class Program
+{
+    private static void RawMaterialTests()
+    {
+        Test("unconfirmed_chip_opens_the_piece_and_leaves_after_a_choice", (_, _) =>
+        {
+            var source = new DemoShellDataSource();
+            var shell = new ShellViewModel(source);
+            shell.InputText = "组会在哪里？";
+            shell.SubmitInputCommand.Execute(null);
+            PumpUntil(() => shell.Chat.LastOrDefault(m => m.IsAssistant) is { IsPending: false }, "the answer");
+            var answer = shell.Chat.Last(m => m.IsAssistant);
+            Check(answer.HasUnconfirmed && answer.Unconfirmed[0].Label == string.Format(Localizer.Get("Raw.Look"), Localizer.Get("Demo.Raw.Title")),
+                "the answer has no 查看 chip");
+            answer.Unconfirmed[0].OpenCommand.Execute(null);
+            Check(shell.Dialog.IsOpen && shell.Dialog.Kind == DialogKind.RawMaterial && shell.Dialog.Buttons.Count == 3
+                  && shell.Dialog.Body.Contains(Localizer.Get("Demo.Raw.Text")), "the dialog does not show the piece with three buttons");
+            shell.Dialog.Buttons[0].Command.Execute(null);
+            PumpUntil(() => !answer.HasUnconfirmed, "the chip to leave");
+            Check(!shell.Dialog.IsOpen && shell.Toast == Localizer.Get("Raw.Accepted"), "adding did not say so");
+        });
+    }
+}

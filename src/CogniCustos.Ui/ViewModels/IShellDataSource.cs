@@ -41,6 +41,9 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
 
     /// <summary>The materials and pages this answer used (design 06, F3), shown as tags under it.</summary>
     public IReadOnlyList<AnswerSourceInfo> Sources { get; init; } = [];
+
+    /// <summary>Design 06, F6: unconfirmed material the answer mentioned, each with a "查看" chip.</summary>
+    public IReadOnlyList<UnconfirmedMaterialInfo> Unconfirmed { get; init; } = [];
 }
 
 public interface IShellDataSource
@@ -609,6 +612,15 @@ public interface IShellDataSource
     /// <summary>Design 06, F7: a keyword search over every material (by meaning when there are vectors, F9).</summary>
     Task<IReadOnlyList<KnowledgeSearchRow>> KnowledgeSearchAsync(string query, bool byMeaning = false, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<KnowledgeSearchRow>>([]);
+
+    /// <summary>Design 06, F6: an unconfirmed piece's original, read by the application; null when it is gone.</summary>
+    RawMaterialInfo? RawMaterial(string id) => null;
+
+    /// <summary>Design 06, F6: 收进知识库. Null on success, else why not.</summary>
+    Task<string?> RawAccept(string id) => Task.FromResult<string?>(CogniCustos.Ui.Localization.Localizer.Get("Raw.Gone"));
+
+    /// <summary>Design 06, F6: 不收，以后别提. False when the piece is gone.</summary>
+    bool RawDismiss(string id) => false;
 
     /// <summary>The 30-day question was answered (any answer); it is asked again 30 days later.</summary>
     void PortalBinAnswered(DateTime now) { }

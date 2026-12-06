@@ -2579,6 +2579,19 @@ internal static partial class Program
                    && !reply.Contains("#" + artifact.Id);
         });
 
+        await Check("raw: an answer names the unconfirmed piece it mentions; one the student turned down is not mentioned again", async () =>
+        {
+            var artifact = rt.Raw.Put("mail", "manual", "运动会彩排定在周五下午 4 点，地点体育馆。", "运动会彩排通知");
+            var first = await rt.ChatReplyAsync("运动会彩排是什么时候");
+            var named = first.Unconfirmed.Any(u => u.Id == artifact.Id);
+            var preview = rt.PreviewRaw(artifact.Id);
+            var dismissed = rt.DismissRaw(artifact.Id);
+            var again = await rt.ChatReplyAsync("运动会彩排是什么时候");
+            Console.WriteLine($"      named {named}, preview {preview?.Text.Length}, dismissed {dismissed}, again {again.Unconfirmed.Count(u => u.Id == artifact.Id)}");
+            return named && preview is { } p && p.Text.Contains("体育馆") && dismissed && again.Unconfirmed.All(u => u.Id != artifact.Id)
+                   && !again.Notes.Any(n => n.Contains("#" + artifact.Id));
+        });
+
         await Check("accept: an unknown id fails cleanly", async () =>
         {
             var result = await rt.AcceptRawAsync("999999");
