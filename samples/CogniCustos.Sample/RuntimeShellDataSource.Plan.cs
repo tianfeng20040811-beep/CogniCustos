@@ -215,7 +215,13 @@ public sealed partial class RuntimeShellDataSource
         var shortfalls = unplaced.Select(u => new PlanShortfall(TaskKey(u.TaskId), u.Title, ToDate(u.Due), u.MinutesLeft) { Reason = u.Reason, Line = u.Line }).ToList();
         return new StudyPlanSnapshot(today, PlanDays, now, preferences.Earliest, preferences.Latest, tasks,
             blocks.OrderBy(b => b.Date).ThenBy(b => b.Start).ToList(), busy, excluded, shortfalls,
-            preferences.AppliedLines, preferences.Unread, reference, null);
+            preferences.AppliedLines, preferences.Unread, reference, null)
+        {
+            OneDay = preferences.OneDay,
+            DailyMinutes = preferences.MaxMinutesPerDay,
+            EarliestLine = preferences.EarliestLine,
+            LatestLine = preferences.LatestLine,
+        };
     }
 
     private static PlanTask TaskOf(PlanWork work) =>

@@ -1160,7 +1160,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Plan.Legend.Tip">{0} · {1}</x:String>
   <x:String x:Key="Plan.Legend.Short">· {0} · {1} h short</x:String>
   <x:String x:Key="Plan.Wash.Past">Already past</x:String>
-  <x:String x:Key="Plan.Wash.Outside">Outside the planning hours ({0}–{1})</x:String>
+  <x:String x:Key="Plan.Wash.Outside">Not planned by default (only between {0} and {1})</x:String>
   <x:String x:Key="Plan.Wash.Guidance">Your guidance: {0}</x:String>
   <x:String x:Key="Plan.Wash.Label">No study</x:String>
   <x:String x:Key="Plan.Tip.Due">{0} · block {2} of {1}</x:String>
@@ -1797,4 +1797,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Mcp.Network">over the network</x:String>
   <x:String x:Key="Mcp.Connected">connected</x:String>
   <x:String x:Key="Mcp.NotConnected">not connected</x:String>
+  <x:String x:Key="Plan.Guidance.Default">Default: {0}–{1} · at most {2} a day · change</x:String>
+  <x:String x:Key="Plan.Guidance.InForce">In force now: between {0} and {1}, at most {2} a day</x:String>
+  <x:String x:Key="Plan.OneDay">{0} is about one day only, so it was not made a weekly rule; to keep that day free, remove its blocks on the plan page.</x:String>
 </ResourceDictionary>

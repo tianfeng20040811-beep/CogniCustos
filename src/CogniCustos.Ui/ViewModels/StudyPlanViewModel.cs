@@ -547,7 +547,7 @@ public sealed class StudyPlanViewModel : ObservableObject
             if (ChosenAfterDue > 0)
                 list.Add(("afterdue", StudyPlanText.Counted("Plan.Issues.AfterDue", ChosenAfterDue, ChosenAfterDue, Localizer.Get("Plan.Replan"))));
             if (_plan is { Unplaced.Count: > 0 }) list.Add(("unplaced", UnplacedText));
-            if (_plan is { Unread.Count: > 0 }) list.Add(("unread", UnreadText));
+            if (_plan is not null && _plan.Unread.Count + _plan.OneDay.Count > 0) list.Add(("unread", UnreadText));
             if (TooLateText.Length > 0) list.Add(("toolate", TooLateText));
             if (PastExamsText.Length > 0) list.Add(("pastexams", PastExamsText));
             if (_plan is { MoreFits: > 0 } more) list.Add(("morefits", PlanMoreFits.Text(more.MoreFits))); // design 02, R20
@@ -621,7 +621,10 @@ public sealed class StudyPlanViewModel : ObservableObject
         get
         {
             var lines = _plan?.Guidance ?? [];
-            if (lines.Count == 0) return Localizer.Get("Plan.Guidance.None");
+            // R32: with no time guidance the label still says what is in force
+            if (lines.Count == 0)
+                return _plan is null ? Localizer.Get("Plan.Guidance.None") : string.Format(Localizer.Get("Plan.Guidance.Default"),
+                    StudyPlanText.Clock(_plan.Earliest), StudyPlanText.Clock(_plan.Latest), StudyPlanText.Hours(_plan.DailyMinutes));
             if (_legendLevel >= 1) return string.Format(Localizer.Get("Plan.Guidance.Count"), lines.Count);
             var shown = string.Format(Localizer.Get("Plan.Guidance"), string.Join(" · ", lines.Take(2)));
             // Chinese counts all of them ("等 3 条"), English the rest ("and 1 more")
@@ -636,7 +639,11 @@ public sealed class StudyPlanViewModel : ObservableObject
         get
         {
             var lines = _plan?.Guidance ?? [];
-            return lines.Count == 0 ? Localizer.Get("Plan.Guidance.Tip") : string.Join(Environment.NewLine, lines);
+            if (lines.Count == 0 || _plan is null) return Localizer.Get("Plan.Guidance.Tip");
+            // R32: the first line is what is in force now
+            var now = string.Format(Localizer.Get("Plan.Guidance.InForce"),
+                StudyPlanText.Clock(_plan.Earliest), StudyPlanText.Clock(_plan.Latest), StudyPlanText.Hours(_plan.DailyMinutes));
+            return now + Environment.NewLine + string.Join(Environment.NewLine, lines);
         }
     }
 
@@ -660,9 +667,22 @@ public sealed class StudyPlanViewModel : ObservableObject
     {
         get
         {
-            if (_plan is null || _plan.Unread.Count == 0) return string.Empty;
-            var quoted = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unread.Select(u => string.Format(Localizer.Get("Plan.Quote"), u)));
-            return string.Format(Localizer.Get(_plan.Unread.Count == 1 ? "Plan.Unread" : "Plan.Unread.Many"), quoted);
+            if (_plan is null || _plan.Unread.Count + _plan.OneDay.Count == 0) return string.Empty;
+            var parts = new List<string>();
+            if (_plan.Unread.Count > 0)
+            {
+                var quoted = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unread.Select(u => string.Format(Localizer.Get("Plan.Quote"), u)));
+                parts.Add(string.Format(Localizer.Get(_plan.Unread.Count == 1 ? "Plan.Unread" : "Plan.Unread.Many"), quoted));
+            }
+
+            // R30: a sentence about one day is not a weekly rule; the student frees that day on the grid
+            if (_plan.OneDay.Count > 0)
+            {
+                var quoted = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.OneDay.Select(u => string.Format(Localizer.Get("Plan.Quote"), u)));
+                parts.Add(string.Format(Localizer.Get("Plan.OneDay"), quoted));
+            }
+
+            return string.Join(" ", parts);
         }
     }
 
@@ -965,9 +985,12 @@ public sealed class StudyPlanViewModel : ObservableObject
             day.Washes.Add(new PlanWashBox(first, pastEnd, string.Empty, Localizer.Get("Plan.Wash.Past")));
         }
 
+        // R32: the stripes outside the hours say whether that is the default or which sentence of the student's
         var outside = string.Format(Localizer.Get("Plan.Wash.Outside"), StudyPlanText.Clock(plan.Earliest), StudyPlanText.Clock(plan.Latest));
-        AddWash(day, first, plan.Earliest, pastEnd, string.Empty, outside);
-        AddWash(day, plan.Latest, last, pastEnd, string.Empty, outside);
+        AddWash(day, first, plan.Earliest, pastEnd, string.Empty,
+            plan.EarliestLine is { } early ? string.Format(Localizer.Get("Plan.Wash.Guidance"), early) : outside);
+        AddWash(day, plan.Latest, last, pastEnd, string.Empty,
+            plan.LatestLine is { } late ? string.Format(Localizer.Get("Plan.Wash.Guidance"), late) : outside);
         foreach (var gap in plan.Excluded.Where(x => x.Date.Date == date))
         {
             var from = gap.From < first ? first : gap.From;

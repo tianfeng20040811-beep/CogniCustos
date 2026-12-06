@@ -43,6 +43,14 @@ public sealed record PlanPreferences(TimeSpan Earliest, TimeSpan Latest, int Max
     /// <summary>R26: the most for the seven days together ("每周最多 10 小时").</summary>
     public int? MaxMinutesPerWeek { get; init; }
 
+    /// <summary>Design 02, R30: sentences about one day only ("明天下午不排"); not read as weekly rules.</summary>
+    public IReadOnlyList<string> OneDay { get; init; } = [];
+
+    /// <summary>Design 02, R32: the guidance sentence that set the earliest / latest hour; null while it is the default.</summary>
+    public string? EarliestLine { get; init; }
+
+    public string? LatestLine { get; init; }
+
     /// <summary>The daily limit on this day of the week.</summary>
     public int CapOn(DayOfWeek day) => DayCaps is not null && DayCaps.TryGetValue(day, out var cap) ? cap : MaxMinutesPerDay;
 }
@@ -948,13 +956,50 @@ public static partial class StudyPlanner
         var excluded = new List<ExcludedTime>();
         var unread = new List<string>();
         var applied = new List<string>();
+        var oneDay = new List<string>();
+        string? earliestLine = null, latestLine = null;
+        List<DayOfWeek>? carried = null;
+        string? carriedRaw = null;
 
         foreach (var raw in ClauseEnds.Split(guidance ?? string.Empty).Select(c => c.Trim()).Where(c => c.Length > 0))
         {
+            // R30: "明天下午不排" is about one day, not every week
+            if (RelativeDay.IsMatch(raw))
+            {
+                oneDay.Add(raw);
+                carried = null;
+                continue;
+            }
+
             var negated = Negation.IsMatch(raw);
             var only = !negated && Only.IsMatch(raw);
             var days = DayWords.Where(d => d.Pattern.IsMatch(raw)).SelectMany(d => d.Days).Distinct().ToList();
+
+            // R31: a clause that is only days ("周五，", "On Fridays,") gives them to the next clause
+            if (days.Count > 0 && DayWords.Aggregate(raw, (s, d) => d.Pattern.Replace(s, " ")).Replace("on", " ", StringComparison.OrdinalIgnoreCase)
+                    .Replace("每", " ").Replace("逢", " ").Trim().Length == 0)
+            {
+                if (carried is not null) unread.Add(carriedRaw!);
+                carried = days;
+                carriedRaw = raw;
+                continue;
+            }
+
+            var dayFirst = false;
+            if (days.Count == 0 && carried is not null)
+            {
+                days = carried;
+                dayFirst = true; // the days came before this clause, so before any "只"
+            }
+            else if (days.Count > 0 && only)
+            {
+                var dayAt = DayWords.Select(d => d.Pattern.Match(raw)).Where(m => m.Success).Min(m => m.Index);
+                dayFirst = dayAt < Only.Match(raw).Index;
+            }
+
+            carried = null;
             var understood = false;
+            var unclear = false;
 
             // R26: a limit per day (said of some days, or every day), per session or per week
             var label = raw;
@@ -973,19 +1018,60 @@ public static partial class StudyPlanner
                 understood = true;
             }
 
-            foreach (var (text, start, _) in SpokenTimes.FindAll(raw))
+            var parts = PartsOfDay.Where(p => p.Pattern.IsMatch(raw)).ToList();
+            var times = ClockTimes(raw, parts, out var ambiguous);
+            if (ambiguous) unclear = true; // R29 ②: "2 点到 4 点不排" could be morning or afternoon
+
+            foreach (var (text, time, end) in times)
             {
-                if (!TimeSpan.TryParseExact(start, @"hh\:mm", CultureInfo.InvariantCulture, out var time)) continue;
+                if (unclear) break;
+                if (end is { } until)
+                {
+                    // R29 ①: a span is exactly that span, never the whole part of the day around it
+                    if (negated)
+                    {
+                        foreach (var day in days.Count > 0 ? days : Enum.GetValues<DayOfWeek>().ToList())
+                            excluded.Add(new ExcludedTime(day, time, until, raw));
+                        understood = true;
+                    }
+                    else if (only || PlanVerb.IsMatch(raw))
+                    {
+                        if (days.Count == 0)
+                        {
+                            if ((latestLine is not null && time >= latest) || (earliestLine is not null && until <= earliest)) { unclear = true; break; }
+                            earliest = time; latest = until;
+                            earliestLine = latestLine = raw;
+                        }
+                        else
+                        {
+                            foreach (var day in Enum.GetValues<DayOfWeek>())
+                            {
+                                if (days.Contains(day)) excluded.AddRange(Outside([(time, until)]).Select(w => new ExcludedTime(day, w.From, w.To, raw)));
+                                else if (!dayFirst) excluded.Add(new ExcludedTime(day, TimeSpan.Zero, Midnight, raw));
+                            }
+                        }
+
+                        understood = true;
+                    }
+
+                    continue;
+                }
+
                 var at = Regex.Escape(text);
-                var after = Regex.IsMatch(raw, at + @"\s*(?:以后|之后|后)") || Regex.IsMatch(raw, @"\bafter\s+" + at, RegexOptions.IgnoreCase);
-                var before = Regex.IsMatch(raw, at + @"\s*(?:以前|之前|前)") || Regex.IsMatch(raw, @"\b(?:before|by)\s+" + at, RegexOptions.IgnoreCase);
+                var after = Regex.IsMatch(raw, at + @"\s*(?:以后|之后|后)") || Regex.IsMatch(raw, @"(?:超过|晚于)\s*" + at)
+                    || Regex.IsMatch(raw, @"\b(?:after|later than)\s+" + at, RegexOptions.IgnoreCase);
+                var before = Regex.IsMatch(raw, at + @"\s*(?:以前|之前|前)") || Regex.IsMatch(raw, @"早于\s*" + at)
+                    || Regex.IsMatch(raw, @"\b(?:before|by|earlier than)\s+" + at, RegexOptions.IgnoreCase);
                 if (!after && !before) continue;
-                // "只排在 8 点以后" starts there; "8 点以后不排" ends there
+                // "只排在 8 点以后" starts there; "8 点以后不排" and "晚上不要超过 11 点" end there
                 var startsThere = after != negated;
                 if (days.Count == 0)
                 {
-                    if (startsThere) earliest = time;
-                    else latest = time;
+                    // R29 ④: two sentences of the student's own that contradict: the later one is not used
+                    if (startsThere && latestLine is not null && time >= latest) { unclear = true; break; }
+                    if (!startsThere && earliestLine is not null && time <= earliest) { unclear = true; break; }
+                    if (startsThere) { earliest = time; earliestLine = raw; }
+                    else { latest = time; latestLine = raw; }
                 }
                 else
                 {
@@ -996,8 +1082,8 @@ public static partial class StudyPlanner
                 understood = true;
             }
 
-            var parts = PartsOfDay.Where(p => p.Pattern.IsMatch(raw)).ToList();
-            if (!understood && (negated || only) && (days.Count > 0 || parts.Count > 0))
+            if (unclear) understood = false;
+            else if (!understood && times.Count == 0 && (negated || only) && (days.Count > 0 || parts.Count > 0))
             {
                 var windows = parts.Count > 0 ? parts.Select(p => (p.From, p.To)).ToList() : [(TimeSpan.Zero, Midnight)];
                 var week = Enum.GetValues<DayOfWeek>().ToList();
@@ -1008,10 +1094,13 @@ public static partial class StudyPlanner
                 }
                 else
                 {
-                    // "只排周末", "晚上才复习": everything else is out
+                    // "只排周末", "晚上才复习": everything else is out; R31: "周五只排晚上" changes Friday only
                     foreach (var day in week)
                     {
-                        if (days.Count > 0 && !days.Contains(day)) excluded.Add(new ExcludedTime(day, TimeSpan.Zero, Midnight, raw));
+                        if (days.Count > 0 && !days.Contains(day))
+                        {
+                            if (!(dayFirst && parts.Count > 0)) excluded.Add(new ExcludedTime(day, TimeSpan.Zero, Midnight, raw));
+                        }
                         else excluded.AddRange(Outside(windows).Select(w => new ExcludedTime(day, w.From, w.To, raw)));
                     }
                 }
@@ -1020,11 +1109,20 @@ public static partial class StudyPlanner
             }
 
             if (understood) applied.Add(label);
-            else if (AboutScheduling(raw)) unread.Add(raw);
+            else if (unclear || AboutScheduling(raw)) unread.Add(raw);
         }
+
+        if (carried is not null) unread.Add(carriedRaw!); // days with nothing after them
+
+        // R29 ④: one end moved past the other's default: the default end follows
+        if (latestLine is null && earliest >= DefaultLatest) latest = Midnight;
+        if (earliestLine is null && latest <= DefaultEarliest) earliest = TimeSpan.FromHours(6);
 
         return new PlanPreferences(earliest, latest, cap, excluded, unread, applied)
         {
+            OneDay = oneDay,
+            EarliestLine = earliestLine,
+            LatestLine = latestLine,
             DayCaps = dayCaps.Count > 0 ? dayCaps : null,
             MaxMinutesPerSession = session,
             MaxMinutesPerWeek = weekCap,
@@ -1032,6 +1130,64 @@ public static partial class StudyPlanner
     }
 
     private static readonly TimeSpan Midnight = TimeSpan.FromHours(24);
+
+    /// <summary>R30: words that tie a sentence to one day.</summary>
+    private static readonly Regex RelativeDay = Ci(
+        @"今天|明天|后天|今晚|明晚|(?:这|本|下)(?:个)?(?:周|星期|礼拜)[一二三四五六日天]|\b(?:today|tomorrow|tonight)\b"
+        + @"|\b(?:this|next)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\besok\b|\bhari ini\b");
+
+    /// <summary>A clock hour said without saying which half of the day ("11 点", "2点半").</summary>
+    private static readonly Regex BareClock = new(@"(?<![\d:])(?<h>\d{1,2}|[一二两三四五六七八九十]{1,3})\s*[点时](?<half>半)?", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// R29 ②: the clock times of a clause. Times that say their half of the day come from <see cref="SpokenTimes"/>;
+    /// an hour from 1 to 11 without one takes the clause's single part-of-day word ("晚上不要超过 11 点" → 23:00).
+    /// With no such word, or more than one, the clause is reported as not understood.
+    /// </summary>
+    private static List<(string Text, TimeSpan Time, TimeSpan? End)> ClockTimes(string raw, IReadOnlyList<(Regex Pattern, TimeSpan From, TimeSpan To)> parts, out bool ambiguous)
+    {
+        ambiguous = false;
+        var found = new List<(string, TimeSpan, TimeSpan?)>();
+        var spans = new List<(int From, int To)>();
+        foreach (var (text, start, end) in SpokenTimes.FindAll(raw))
+        {
+            if (!TimeSpan.TryParseExact(start, @"hh\:mm", CultureInfo.InvariantCulture, out var time)) continue;
+            TimeSpan? until = end is not null && TimeSpan.TryParseExact(end, @"hh\:mm", CultureInfo.InvariantCulture, out var e) ? e : null;
+            if (until == TimeSpan.Zero) until = Midnight;
+            found.Add((text, time, until));
+            var at = raw.IndexOf(text, StringComparison.Ordinal);
+            if (at >= 0) spans.Add((at, at + text.Length));
+        }
+
+        foreach (Match m in BareClock.Matches(raw))
+        {
+            if (spans.Any(s => m.Index >= s.From && m.Index < s.To)) continue;
+            var said = m.Groups["h"].Value;
+            int hour;
+            if (int.TryParse(said, out var n)) hour = n;
+            else if (ChineseHour(said) is { } c) hour = c;
+            else continue;
+            if (hour is 0 or > 24) continue;
+            var minutes = m.Groups["half"].Success ? 30 : 0;
+            if (hour >= 13 || hour == 24) { found.Add((m.Value, new TimeSpan(hour, minutes, 0), null)); continue; }
+            if (parts.Count != 1) { ambiguous = true; continue; }
+            var pm = parts[0].From >= TimeSpan.FromHours(12);
+            var h = pm && hour < 12 ? hour + 12 : pm && hour == 12 ? 24 : hour;
+            found.Add((m.Value, new TimeSpan(h, minutes, 0), null));
+        }
+
+        return found;
+    }
+
+    private static int? ChineseHour(string s)
+    {
+        const string digits = "零一二三四五六七八九";
+        if (s == "两") return 2;
+        if (s.Length == 1) return s == "十" ? 10 : digits.IndexOf(s[0]) is var d and > 0 ? d : null;
+        if (s.Length == 2 && s[0] == '十') return digits.IndexOf(s[1]) is var u and > 0 ? 10 + u : null;
+        if (s.Length == 2 && s[1] == '十') return digits.IndexOf(s[0]) is var t and > 0 ? t * 10 : null;
+        return null;
+    }
 
     /// <summary>The parts of a day outside the given windows.</summary>
     private static IEnumerable<(TimeSpan From, TimeSpan To)> Outside(IEnumerable<(TimeSpan From, TimeSpan To)> windows)

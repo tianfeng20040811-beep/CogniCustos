@@ -1159,7 +1159,7 @@
   <x:String x:Key="Plan.Legend.Tip">{0} · {1}</x:String>
   <x:String x:Key="Plan.Legend.Short">· {0} · 差 {1} 小时</x:String>
   <x:String x:Key="Plan.Wash.Past">已经过去的时间</x:String>
-  <x:String x:Key="Plan.Wash.Outside">不在排计划的时间里（{0}–{1}）</x:String>
+  <x:String x:Key="Plan.Wash.Outside">默认不排（只在 {0}–{1} 之间排）</x:String>
   <x:String x:Key="Plan.Wash.Guidance">你的指导：{0}</x:String>
   <x:String x:Key="Plan.Wash.Label">不排</x:String>
   <x:String x:Key="Plan.Tip.Due">{0} · {1} 段里的第 {2} 段</x:String>
@@ -1796,4 +1796,7 @@
   <x:String x:Key="Mcp.Network">走网络</x:String>
   <x:String x:Key="Mcp.Connected">已连接</x:String>
   <x:String x:Key="Mcp.NotConnected">未连接</x:String>
+  <x:String x:Key="Plan.Guidance.Default">默认：{0}–{1} · 每天最多 {2} · 去改</x:String>
+  <x:String x:Key="Plan.Guidance.InForce">现在生效：{0}–{1} 之间排，每天最多 {2}</x:String>
+  <x:String x:Key="Plan.OneDay">{0} 只管某一天，没有当成每周的规则；要空出那天，在计划页把那天的时段点掉。</x:String>
 </ResourceDictionary>

@@ -99,6 +99,17 @@ public sealed record StudyPlanSnapshot(
     PlanCovered? Covered = null,
     string? Notice = null)
 {
+    /// <summary>Design 02, R30: guidance sentences about one day only; they are not weekly rules.</summary>
+    public IReadOnlyList<string> OneDay { get; init; } = [];
+
+    /// <summary>R32: the daily limit in force (the default 3 hours when no sentence changed it).</summary>
+    public int DailyMinutes { get; init; } = 180;
+
+    /// <summary>R32: the sentence that moved the earliest / latest hour; null while it is the default.</summary>
+    public string? EarliestLine { get; init; }
+
+    public string? LatestLine { get; init; }
+
     /// <summary>Design 02, R20 (F2-4): blocks a top-up would add to a waiting draft; 0 when none or not known.</summary>
     public int MoreFits { get; init; }
 
