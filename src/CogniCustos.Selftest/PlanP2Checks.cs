@@ -12,6 +12,18 @@ internal static partial class Program
         var monday = DateTime.Today.AddDays(((int)DayOfWeek.Monday - (int)DateTime.Today.DayOfWeek + 7) % 7).AddHours(8);
         string D(int days) => monday.AddDays(days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
+        await Check("plan F2-5: a deadline after this week gets one share now, the rest is for next week, not 'could not be placed'", () =>
+        {
+            // an exam needs 270 minutes; its last workable day is day 12 (no clock time: the day before day 13), 13 days away:
+            // 270 x 7 / 13 = 145.4 -> 150 -> whole 90-minute blocks 180 -> 2 blocks now, 1 next week (design 02, R25)
+            var tasks = new List<TaskItem> { new(1, "ABC101 期末考试", D(13), false), new(2, "SDLC 测验", D(5), false) };
+            var draft = StudyPlanner.Draft(monday, tasks, [], null);
+            var far = draft.Blocks.Where(b => b.TaskId == 1).Sum(b => (int)(b.End - b.Start).TotalMinutes);
+            var near = draft.Blocks.Where(b => b.TaskId == 2).Sum(b => (int)(b.End - b.Start).TotalMinutes);
+            Console.WriteLine($"      far exam planned {far} min, later {draft.Later.GetValueOrDefault(1)}; near exam {near} min; unplaced {draft.Unplaced.Count}");
+            return Task.FromResult(far == 180 && draft.Later.GetValueOrDefault(1) == 1 && near == 270 && !draft.Later.ContainsKey(2) && draft.Unplaced.Count == 0);
+        });
+
         await Check("plan: study time already in the calendar counts in minutes, by link or by title", () =>
         {
             // an exam needs 3 x 90 = 270 minutes; the calendar already holds 60 (by title) + 90 (linked, plan title) = 150

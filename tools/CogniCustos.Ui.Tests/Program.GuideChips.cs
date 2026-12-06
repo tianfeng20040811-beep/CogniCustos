@@ -17,6 +17,8 @@ internal static partial class Program
             {
                 NextReply = new AssistantReply("Open Settings.", []) { Route = new AnswerRoute("how-to", "guide", 3, guide) },
             };
+            source.Guide.Add(new GuideTopicText("portal", "Read the school portal", "1. Open Settings."));
+            source.Guide.Add(new GuideTopicText("mail", "Notices from your mail", "1. Tick Thunderbird."));
             var shell = new ShellViewModel(source);
             shell.AskSuggestionCommand.Execute("how do I read the portal?");
             PumpUntil(() => shell.Chat.Any(m => m.IsAssistant && !m.IsPending));
@@ -46,12 +48,10 @@ internal static partial class Program
 
 internal sealed partial class RecordingSource
 {
-    public IReadOnlyList<GuideTopicInfo> GuideTopics() => [new("portal", "Read the school portal"), new("mail", "Notices from your mail")];
+    /// <summary>Guide topics for the F23 test only; empty by default (other tests rely on "no guide").</summary>
+    public List<GuideTopicText> Guide { get; } = [];
 
-    public GuideTopicText? GuideTopic(string id) => id switch
-    {
-        "portal" => new GuideTopicText(id, "Read the school portal", "1. Open Settings."),
-        "mail" => new GuideTopicText(id, "Notices from your mail", "1. Tick Thunderbird."),
-        _ => null,
-    };
+    public IReadOnlyList<GuideTopicInfo> GuideTopics() => Guide.Select(g => new GuideTopicInfo(g.Id, g.Title)).ToList();
+
+    public GuideTopicText? GuideTopic(string id) => Guide.FirstOrDefault(g => g.Id == id);
 }

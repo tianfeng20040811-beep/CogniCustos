@@ -62,6 +62,7 @@ public static class PlannerTools
                         $"level must be long / mid / short (got '{rawLevel}')"));
                 args.TryGetValue("due", out var due);
                 due = RelativeDates.Normalize(due, DateTime.Today); // "周五前" becomes the date
+                if (BuiltinTools.UnreadableDue(due) is { } refusal) return refusal; // design 12, F15
                 int? parent = args.TryGetValue("parentId", out var p) && int.TryParse(p, out var pid) ? pid : null;
 
                 var payload = JsonSerializer.Serialize(new { title, due, level, parentId = parent });

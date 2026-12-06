@@ -9,7 +9,11 @@ public enum MailCategory { Notice, Exam, Assignment, Admin, Event }
 
 public enum MailTimeKind { None, Range, Start, Deadline }
 
-public enum MailVerdict { Card, Routine, Promo }
+public enum MailVerdict { Card, Routine, Promo, Duplicate, Old, Past }
+
+/// <summary>Design 11, F10: one mail newly read in a read, for "这次读到的邮件".</summary>
+public sealed record MailReadItem(string Key, string Subject, string SenderName, string SenderAddress,
+    DateTime? SentAt, MailVerdict Verdict, int Attachments);
 
 public enum MailProblem { None, NotAvailable, NotSetUp, FolderMissing, FolderEmpty, NoMailboxSelected, ThunderbirdMissing, Busy, Failed, BadFolder, OwnFolder }
 

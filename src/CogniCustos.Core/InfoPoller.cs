@@ -94,7 +94,19 @@ public sealed class InfoKeywords
 
     /// <summary>True when the text states a time range ("09:00 - 11:00"), not one clock time.</summary>
     public static bool IsRange(string text) => Regex.IsMatch(text ?? string.Empty,
-        @"\d{1,2}[:：]\d{2}\s*(?:[APap]\.?[Mm]\.?)?\s*[-–~至到]\s*\d{1,2}[:：]\d{2}");
+        @"\d{1,2}[:：]\d{2}\s*(?:[APap]\.?[Mm]\.?)?\s*[-–~至到]\s*\d{1,2}[:：]\d{2}") || MeridiemRange.IsMatch(text ?? string.Empty);
+
+    private const string Ap = @"[ap]\.?m\.?(?![\p{L}])";
+
+    /// <summary>Two times joined by -, –, to or hingga, the second with am or pm (design 11, R38).</summary>
+    private static readonly Regex MeridiemRange = new(
+        @"(?<![\d.:])(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*(?<ap1>" + Ap + @")?\s*(?:-|–|\bto\b|\bhingga\b)\s*(?<h2>\d{1,2})(?:[.:](?<m2>\d{2}))?\s*(?<ap2>" + Ap + ")",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>One time with am or pm: "9.00 am", "9 am", "2pm".</summary>
+    private static readonly Regex MeridiemSingle = new(
+        @"(?<![\d.:])(?<h>\d{1,2})(?:[.:](?<m>\d{2}))?\s*(?<ap>" + Ap + ")",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>R20: the line the date was found on, trimmed, at most 120 characters.</summary>
     public static string EvidenceLine(string text, int index)
@@ -139,24 +151,79 @@ public sealed class InfoKeywords
     /// </summary>
     public (DateTime Date, string Matched, int Index)? FindDateWithText(string text, DateTime reference)
     {
-        var ymd = Regex.Match(text, @"(?<y>20\d{2})[-/.](?<m>\d{1,2})[-/.](?<d>\d{1,2})");
-        if (ymd.Success && Build(ymd.Groups["y"].Value, ymd.Groups["m"].Value, ymd.Groups["d"].Value) is { } full)
-            return (full, ymd.Value, ymd.Index);
+        // design 11, R38/R39 (F11): every date written in a form we read, in text order; the first that is not
+        // before the reference day wins, and when all are before it, the first one
+        var found = new List<(DateTime Date, string Matched, int Index)>();
+        foreach (Match ymd in Regex.Matches(text, @"(?<y>20\d{2})[-/.](?<m>\d{1,2})[-/.](?<d>\d{1,2})"))
+            if (Build(ymd.Groups["y"].Value, ymd.Groups["m"].Value, ymd.Groups["d"].Value) is { } full)
+                found.Add((full, ymd.Value, ymd.Index));
 
-        var md = Regex.Match(text, @"(?:(?<y>20\d{2})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*日");
-        if (md.Success)
+        foreach (Match md in Regex.Matches(text, @"(?:(?<y>20\d{2})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*日"))
+            if (Dated(md.Groups["y"], md.Groups["m"].Value, md.Groups["d"].Value, reference) is { } day)
+                found.Add((day, md.Value, md.Index));
+
+        foreach (Match named in MonthNameDate.Matches(text))
         {
-            if (md.Groups["y"].Success)
-                return Build(md.Groups["y"].Value, md.Groups["m"].Value, md.Groups["d"].Value) is { } dated ? (dated, md.Value, md.Index) : null;
-            var sameYear = Build(reference.Year.ToString(), md.Groups["m"].Value, md.Groups["d"].Value);
-            if (sameYear is null) return null;
-
-            // "4 月 6 日" written in November means next year's April, not last April
-            return (sameYear.Value < reference.Date ? sameYear.Value.AddYears(1) : sameYear.Value, md.Value, md.Index);
+            var word = named.Groups["mon1"].Success ? named.Groups["mon1"].Value : named.Groups["mon2"].Value;
+            if (MonthOf(word) is not { } month) continue;
+            var dayText = named.Groups["d1"].Success ? named.Groups["d1"].Value : named.Groups["d2"].Value;
+            var year = named.Groups["y1"].Success ? named.Groups["y1"] : named.Groups["y2"];
+            if (Dated(year, month.ToString(), dayText, reference) is { } day)
+                found.Add((day, named.Value.Trim(), named.Index));
         }
 
-        return null;
+        if (found.Count == 0) return null;
+        var ordered = found.OrderBy(f => f.Index).ToList();
+        return ordered.FirstOrDefault(f => f.Date >= reference.Date) is { Matched: not null } upcoming ? upcoming : ordered[0];
+
+        // a written year is used as it is; without one, the reference year, or next year when that falls before it
+        static DateTime? Dated(Group year, string month, string day, DateTime reference)
+        {
+            if (year.Success) return Build(year.Value, month, day);
+            var sameYear = Build(reference.Year.ToString(), month, day);
+            if (sameYear is null) return null;
+            // "4 月 6 日" written in November means next year's April, not last April
+            return sameYear.Value < reference.Date ? sameYear.Value.AddYears(1) : sameYear.Value;
+        }
     }
+
+    /// <summary>English names and three-letter forms, and Malay names (R38).</summary>
+    private static readonly Dictionary<string, int> MonthNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["january"] = 1, ["jan"] = 1, ["januari"] = 1,
+        ["february"] = 2, ["feb"] = 2, ["februari"] = 2,
+        ["march"] = 3, ["mar"] = 3, ["mac"] = 3,
+        ["april"] = 4, ["apr"] = 4,
+        ["may"] = 5, ["mei"] = 5,
+        ["june"] = 6, ["jun"] = 6,
+        ["july"] = 7, ["jul"] = 7, ["julai"] = 7,
+        ["august"] = 8, ["aug"] = 8, ["ogos"] = 8,
+        ["september"] = 9, ["sep"] = 9, ["sept"] = 9,
+        ["october"] = 10, ["oct"] = 10, ["oktober"] = 10,
+        ["november"] = 11, ["nov"] = 11,
+        ["december"] = 12, ["dec"] = 12, ["disember"] = 12,
+    };
+
+    /// <summary>These are ordinary words in lower case ("may", "mac", "march", "mar"): a month only when capitalised.</summary>
+    private static readonly HashSet<string> CapitalOnly = new(StringComparer.Ordinal) { "may", "mac", "march", "mar" };
+
+    private static int? MonthOf(string word)
+    {
+        var bare = word.TrimEnd('.');
+        if (!MonthNames.TryGetValue(bare, out var month)) return null;
+        if (CapitalOnly.Contains(bare.ToLowerInvariant()) && !char.IsUpper(bare[0])) return null;
+        return month;
+    }
+
+    private const string MonthAlternatives =
+        "january|januari|jan|february|februari|feb|march|mac|mar|april|apr|may|mei|june|jun|july|julai|jul|august|aug|ogos|"
+        + "september|sept|sep|october|oktober|oct|november|nov|december|disember|dec";
+
+    /// <summary>"11 December 2026", "11th Dec", "December 11, 2026", "11 Disember 2026".</summary>
+    private static readonly Regex MonthNameDate = new(
+        @"(?<![\p{L}\d])(?:(?<d1>\d{1,2})(?:st|nd|rd|th)?\s+(?<mon1>(?:" + MonthAlternatives + @")\.?)(?![\p{L}])(?:,?\s+(?<y1>20\d{2}))?"
+        + @"|(?<mon2>(?:" + MonthAlternatives + @")\.?)(?![\p{L}])\s+(?<d2>\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s+(?<y2>20\d{2}))?)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
     /// A time of day, when the text states one: "9:00", "09:00-10:30", "上午 9 点".
@@ -173,6 +240,17 @@ public sealed class InfoKeywords
             if (start is not null && end is not null) return (start, end);
         }
 
+        // design 11, R38 (F11): "9.00 am - 11.00 am", "2 to 4pm", "9 am hingga 11 am"; the first takes the second's am/pm
+        var meridiemRange = MeridiemRange.Match(text);
+        if (meridiemRange.Success)
+        {
+            var ap2 = meridiemRange.Groups["ap2"].Value;
+            var ap1 = meridiemRange.Groups["ap1"].Success ? meridiemRange.Groups["ap1"].Value : ap2;
+            var start = Clock(meridiemRange.Groups["h1"].Value, Minutes(meridiemRange.Groups["m1"]), ap1);
+            var end = Clock(meridiemRange.Groups["h2"].Value, Minutes(meridiemRange.Groups["m2"]), ap2);
+            if (start is not null && end is not null) return (start, end);
+        }
+
         var single = Regex.Match(text, @"(?<!\d)(?<h>\d{1,2})[:：](?<m>\d{2})\s*(?<ap>[APap]\.?[Mm]\.?)?(?!\d)");
         if (single.Success)
         {
@@ -184,6 +262,11 @@ public sealed class InfoKeywords
                 return (start, $"{endHour:00}{start[2..]}");
             }
         }
+
+        // "9.00 am", "9 am", "2pm": a dotted or bare hour counts only with am or pm ("9.00" alone may be a mark or a version)
+        var meridiem = MeridiemSingle.Match(text);
+        if (meridiem.Success && Clock(meridiem.Groups["h"].Value, Minutes(meridiem.Groups["m"]), meridiem.Groups["ap"].Value) is { } at)
+            return (at, $"{Math.Min(23, int.Parse(at[..2]) + 1):00}{at[2..]}");
 
         var chinese = Regex.Match(text, @"(上午|下午|晚上)?\s*(?<h>\d{1,2})\s*点(?<half>半)?");
         if (chinese.Success)
@@ -198,6 +281,8 @@ public sealed class InfoKeywords
         }
 
         return null;
+
+        static string Minutes(Group g) => g.Success ? g.Value : "00";
 
         static string? Clock(string h, string m, string? ap = null)
         {
@@ -571,6 +656,7 @@ public sealed class InfoPoller
                     if (timeKind == "deadline" && isRange) time = (time!.Value.End, time.Value.End);
                     var place = _keywords.FindPlace(item.Text);
                     string? proposalId = null;
+                    string? skipReason = null;
                     string? proposedStart = null, proposedEnd = null;
 
                     if (label == "important")
@@ -628,11 +714,34 @@ public sealed class InfoPoller
                                           (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
                                           (item.Text.Length > 2000 ? item.Text[..2000] + "…" : item.Text);
 
-                        var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
-                        proposalId = proposal.Id;
-                        proposalIds.Add(proposal.Id);
-                        titles.Add(item.Title);
-                        if (isMail) cards++;
+                        // design 11, R37 (F15): a change already waiting in To confirm gets no second card;
+                        // the mail is still logged, pointing at the card already there
+                        var same = isMail
+                            ? changes.Select(c => BuiltinTools.WaitingAlready(_gate, c.Target, c.Payload)).FirstOrDefault(p => p is not null)
+                            : null;
+                        // design 11, R41 (F12): Thunderbird mail sent more than 14 days before today and any mail whose
+                        // date has passed get no card. Mail with no sent time is not old; the folder source is not filtered by age.
+                        if (isMail && item.Folder is { Length: > 0 } && item.When is { } sentAt && sentAt.Date < today.Date.AddDays(-14))
+                            skipReason = "old";
+                        else if (isMail && due is { } dueDay && dueDay.Date < today.Date)
+                            skipReason = "past";
+                        if (skipReason is not null)
+                        {
+                            // logged, not proposed
+                        }
+                        else if (same is not null)
+                        {
+                            proposalId = same.Id;
+                            skipReason = "duplicate";
+                        }
+                        else
+                        {
+                            var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
+                            proposalId = proposal.Id;
+                            proposalIds.Add(proposal.Id);
+                            titles.Add(item.Title);
+                            if (isMail) cards++;
+                        }
                     }
                     else if (isMail)
                     {
@@ -652,7 +761,7 @@ public sealed class InfoPoller
                             mail?.BodyTruncated ?? false, label, InfoKeywords.Category(bucket),
                             due?.ToString("yyyy-MM-dd"), time?.Start, timeKind == "range" ? time?.End : null, place,
                             found is { } f ? InfoKeywords.EvidenceLine(item.Title + "\n" + item.Text, f.Index) : null,
-                            timeKind, due?.ToString("yyyy-MM-dd"), proposedStart, proposedEnd, proposalId));
+                            timeKind, due?.ToString("yyyy-MM-dd"), proposedStart, proposedEnd, proposalId, skipReason));
                     }
                 }
                 catch (OperationCanceledException)

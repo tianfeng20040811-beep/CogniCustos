@@ -1608,4 +1608,25 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Portal.GoneHeld">{0} item(s) were missing from the portal this time, which is unusual, so archiving was not proposed. You are asked if they are still missing at the next read.</x:String>
   <x:String x:Key="Guide.Heading">From the user guide</x:String>
   <x:String x:Key="Guide.OpenTip">Open this topic in Help</x:String>
+  <x:String x:Key="Mail.Thunderbird.FirstOn">Turned on. Only each mailbox's inbox is selected to start with; tick other folders yourself if you need them.</x:String>
+  <x:String x:Key="Mail.Today.From">from {0}</x:String>
+  <x:String x:Key="Mail.Status.SeeRead">See what was read ›</x:String>
+  <x:String x:Key="Mail.Report.Title">Mail read this time</x:String>
+  <x:String x:Key="Mail.Report.Count">New mails: {0}</x:String>
+  <x:String x:Key="Mail.Report.Attach">{0} attachment(s)</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Card">Added to To confirm</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Routine">Nothing to act on</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Promo">Looks like advertising, skipped</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Duplicate">Same as an item already in To confirm</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Old">Older than two weeks; not added</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Past">The date has passed; not added</x:String>
+  <x:String x:Key="Mail.Report.Skipped">Mails read before and not read again: {0}.</x:String>
+  <x:String x:Key="Mail.Report.More">Not listed: {0} more.</x:String>
+  <x:String x:Key="Mail.Report.Empty">No new mail was read this time.</x:String>
+  <x:String x:Key="Reminder.Done">Done</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Title">Point read: mind-map outline</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Purpose">Used when a quick action's result is a mind map: the first segment is the system prompt; the format segment (Chinese or English, by answer language) follows the instruction.</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Role">Role</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.FormatZh">Output format (Chinese answers)</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.FormatEn">Output format (English answers)</x:String>
 </ResourceDictionary>

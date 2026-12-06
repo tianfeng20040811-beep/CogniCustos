@@ -1607,4 +1607,25 @@
   <x:String x:Key="Portal.GoneHeld">有 {0} 项这次没在门户上出现，数量不寻常，先没有提议归档；下次读取还没有再问你。</x:String>
   <x:String x:Key="Guide.Heading">出自使用说明</x:String>
   <x:String x:Key="Guide.OpenTip">在帮助里打开这一篇</x:String>
+  <x:String x:Key="Mail.Thunderbird.FirstOn">已打开。先只选了各邮箱的收件箱，其余文件夹没有选，需要的话自己勾。</x:String>
+  <x:String x:Key="Mail.Today.From">来自 {0}</x:String>
+  <x:String x:Key="Mail.Status.SeeRead">看看读到了哪些 ›</x:String>
+  <x:String x:Key="Mail.Report.Title">这次读到的邮件</x:String>
+  <x:String x:Key="Mail.Report.Count">新邮件 {0} 封</x:String>
+  <x:String x:Key="Mail.Report.Attach">附件 {0} 个</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Card">放进了待确认</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Routine">没有要处理的事</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Promo">像广告，跳过了</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Duplicate">和待确认里已有的一条相同</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Old">两周以前的邮件，没有放进待确认</x:String>
+  <x:String x:Key="Mail.Report.Verdict.Past">日期已经过去，没有放进待确认</x:String>
+  <x:String x:Key="Mail.Report.Skipped">另有 {0} 封以前读过，这次没有再读。</x:String>
+  <x:String x:Key="Mail.Report.More">还有 {0} 封没有列出。</x:String>
+  <x:String x:Key="Mail.Report.Empty">这次没有读到新邮件。</x:String>
+  <x:String x:Key="Reminder.Done">完成</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Title">点读：整理成导图</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Purpose">快捷操作的结果形式是思维导图时使用：第一段作为 system；格式段按回答语言取中文或英文那一段，拼在指令后面。</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Role">角色</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.FormatZh">输出格式（中文回答）</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.FormatEn">输出格式（英文回答）</x:String>
 </ResourceDictionary>

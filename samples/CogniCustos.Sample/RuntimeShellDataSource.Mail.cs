@@ -53,6 +53,25 @@ public sealed partial class RuntimeShellDataSource
         _ => MailProblem.OwnFolder,
     };
 
+    /// <summary>Design 11, F10: the mails one read newly found and what became of each.</summary>
+    public IReadOnlyList<MailReadItem> MailReadItems(string readId, int limit)
+    {
+        if (!readId.StartsWith('m') || !long.TryParse(readId[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)) return [];
+        return _rt.Mail.OfRead(id, limit)
+            .Select(f => new MailReadItem(f.Key, f.Subject, f.SenderName, f.SenderAddress, f.SentAt?.LocalDateTime, VerdictOf(f), f.Attachments.Count))
+            .ToList();
+
+        static MailVerdict VerdictOf(MailFacts f) => f.SkipReason switch
+        {
+            "duplicate" => MailVerdict.Duplicate,
+            "old" => MailVerdict.Old,
+            "past" => MailVerdict.Past,
+            _ when f.ProposalId is not null => MailVerdict.Card,
+            _ when f.Label == "promo" => MailVerdict.Promo,
+            _ => MailVerdict.Routine,
+        };
+    }
+
     public MailOriginal? MailOriginalOf(string key)
     {
         if (_rt.Mail.ByKey(key) is not { } facts) return null;

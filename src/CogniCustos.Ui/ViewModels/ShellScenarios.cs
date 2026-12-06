@@ -9,10 +9,51 @@ namespace CogniCustos.Ui.ViewModels;
 /// </summary>
 public static class ShellScenarios
 {
+    /// <summary>Design 08, U20: the states that are another state with the assistant open.</summary>
+    private static readonly HashSet<string> WithAssistant = new(StringComparer.Ordinal)
+    {
+        "tasks-assistant", "inbox-assistant-zh", "sandbox-assistant-zh", "study-assistant-zh", "calendar-assistant-zh",
+        "home-plan-assistant-zh", "home-portal-assistant",
+    };
+
     public static void Apply(ShellViewModel vm, string state)
     {
         // Every state starts from home with no status line.
         vm.GoHomeCommand.Execute(null);
+
+        // design 08, U20 (G1): each page with the assistant open, built from the page's own state
+        if (WithAssistant.Contains(state))
+        {
+            Apply(vm, state.Replace("-assistant", string.Empty, StringComparison.Ordinal));
+            if (!vm.AssistantOpen) vm.ToggleAssistantCommand.Execute(null);
+            return;
+        }
+
+        switch (state)
+        {
+            case "settings-email-zh":
+                Apply(vm, "settings-email");
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                return;
+            case "settings-email-off-zh":
+                Apply(vm, "settings-email");
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                if (vm.Settings.EmailRetrieval.UseThunderbird) vm.Settings.EmailRetrieval.ToggleThunderbirdCommand.Execute(null);
+                return;
+            case "settings-privacy":
+                vm.ToggleSettingsCommand.Execute(null);
+                Select(vm, "Section.Privacy");
+                return;
+            case "notice-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ShowNotice(Localizer.Get("Mail.Toast.On"));
+                return;
+            case "notice-settings-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleSettingsCommand.Execute(null);
+                vm.ShowNotice(Localizer.Get("Calendar.Done.Task"));
+                return;
+        }
 
         // the school portal's states have their own setup (they share the demo portal's hooks)
         if (ApplyPortal(vm, state)) return;
@@ -296,6 +337,27 @@ public static class ShellScenarios
                 break;
             case "reader":
                 OpenReader(vm);
+                break;
+            // design 14, 5.7: the quick bar and Settings › Point read
+            case "reader-quick":
+            case "reader-quick-zh":
+            case "reader-map-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
+                vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == (state == "reader-map-zh" ? ReaderActionIds.MindMap : ReaderActionIds.Explain)))
+                    .GetAwaiter().GetResult();
+                break;
+            case "settings-reader-zh":
+            case "settings-reader-edit-zh":
+            case "settings-reader":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.Reader");
+                vm.Settings.Reader.AddCommand.Execute(null);
+                vm.Settings.Reader.EditName = Localizer.Get("Demo.Reader.Quick.Custom.Name");
+                vm.Settings.Reader.EditInstruction = Localizer.Get("Demo.Reader.Quick.Custom.Instruction");
+                vm.Settings.Reader.SaveEditCommand.Execute(null);
+                if (state == "settings-reader-edit-zh") vm.Settings.Reader.Rows[0].EditCommand.Execute(null);
                 break;
             case "reader-ask":
                 OpenReader(vm);

@@ -648,7 +648,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public string? SetGpu(bool enabled) => null;
 
-    public IReaderService CreateReader() => new DemoReaderService(KnownDocument);
+    public IReaderService CreateReader() => new DemoReaderService(KnownDocument) { FormOf = ReaderFormOf };
 
     // ---------- advanced panel (demo store) ----------
     //

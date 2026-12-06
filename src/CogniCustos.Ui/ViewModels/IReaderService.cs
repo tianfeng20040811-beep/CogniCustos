@@ -49,5 +49,13 @@ public interface IReaderService
     Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default) =>
         Task.FromResult<string?>(null);
 
+    /// <summary>
+    /// Design 14: run one quick action (by id) on the text under a selection. The service looks the action up
+    /// itself (instruction, form, reading preferences): the reader hands over no prompt text.
+    /// </summary>
+    Task<ReaderActionResult> RunActionAsync(int page, double x0, double y0, double x1, double y1,
+        string actionId, CancellationToken ct = default) =>
+        Task.FromResult(new ReaderActionResult(ReaderActionStatus.Unsupported, string.Empty, string.Empty, string.Empty, 0, 0));
+
     void Close();
 }

@@ -96,6 +96,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         };
         Study.Refresh();
 
+
         // "add to review sheet" in the reader: the press is the user's consent; the shell carries it
         Reader.SaveToReview = draft =>
         {
@@ -1247,6 +1248,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Advanced.RefreshText();
         foreach (var reminder in DueReminders) reminder.RefreshText();
         MailViewer.RefreshText();
+        MailReport.RefreshText();
         // who answered, reworded in the new language (design 04, T5)
         foreach (var message in Chat.Where(m => m.StampInfo is not null)) message.RefreshStamp();
         Help.RefreshText();
@@ -1481,7 +1483,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         _source.SetUseThunderbird(enabled);
         var (status, available, _) = _source.ThunderbirdMail();
         Settings.EmailRetrieval.SetThunderbirdStatus(status, available, enabled);
-        SetToast(Localizer.Get(enabled ? "Mail.Toast.On" : "Mail.Toast.Off"));
+        // design 11, R40: the first time on, say that only the inboxes were ticked
+        SetToast(Localizer.Get(enabled && _source.TakeThunderbirdFirstOn() ? "Mail.Thunderbird.FirstOn" : enabled ? "Mail.Toast.On" : "Mail.Toast.Off"));
     }
 
     /// <summary>A switch on one mailbox folder: persist it and keep the list in sync.</summary>
@@ -1818,6 +1821,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         }
     }
 
+    /// <summary>Screenshots and tests: show a notice the way any action would (design 08, U6).</summary>
+    public void ShowNotice(string text) => SetToast(text);
+
     private void SetToast(string text)
     {
         Toast = text;
@@ -1838,6 +1844,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         if (IsLanguageMenuOpen) IsLanguageMenuOpen = false;
         else if (Outbound.IsOpen) Outbound.CancelCommand.Execute(null);
         else if (MailViewer.IsOpen) MailViewer.Close();
+        else if (MailReport.IsOpen) MailReport.Close();
         else if (Dialog.IsOpen) Dialog.CancelCommand.Execute(null);
         else if (HelpOpen) CloseFloating();
         else if (Calendar.IsVisible) Calendar.Close();
@@ -1951,7 +1958,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             var existing = DueReminders.FirstOrDefault(c => c.Key == shown[i].Key);
             if (existing is null)
             {
-                DueReminders.Insert(i, new ReminderCard(shown[i], DismissReminder, OpenReminder, () => _clock().Date));
+                DueReminders.Insert(i, new ReminderCard(shown[i], DismissReminder, OpenReminder, () => _clock().Date, CompleteReminder));
                 continue;
             }
 
@@ -1985,6 +1992,31 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     }
 
     /// <summary>去日历 counts as seen too, then opens the item's day with its row marked (R8).</summary>
+    /// <summary>Design 12, F14: 完成 on a deadline's card ticks the task off; the card goes and the lists follow.</summary>
+    private void CompleteReminder(ReminderCard card)
+    {
+        if (card.TaskId is not { } id) return;
+        string? refused;
+        try
+        {
+            refused = _source.SetTaskDone(id, true);
+        }
+        catch (Exception ex)
+        {
+            refused = ex.Message;
+        }
+
+        if (refused is not null)
+        {
+            SetToast(refused);
+            return;
+        }
+
+        DismissReminder(card);
+        SetToast(Localizer.Get("Calendar.Done.Task"));
+        ReloadBoards();
+    }
+
     private void OpenReminder(ReminderCard card)
     {
         var notice = card.Notice;

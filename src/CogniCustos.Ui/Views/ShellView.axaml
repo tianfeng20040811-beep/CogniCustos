@@ -327,8 +327,14 @@
                               <TextBlock Text="{Binding Course}" />
                             </Border>
                           </Grid>
-                          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
-                                          HorizontalAlignment="Left" />
+                          <!-- design 11, F13: the sender's name after the facts -->
+                          <Grid ColumnDefinitions="Auto,*">
+                            <ContentControl Grid.Column="0" Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
+                                            HorizontalAlignment="Left" />
+                            <TextBlock Grid.Column="1" Name="TodayFrom" Text="{Binding TodayFrom}" IsVisible="{Binding HasTodayFrom}" FontSize="13"
+                                     Foreground="{DynamicResource Text3}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding TodayFrom}"
+                                     Margin="8,0,0,0" VerticalAlignment="Center" />
+                          </Grid>
                         </StackPanel>
                         <Button Grid.Column="1" Classes="mini filled" Margin="12,0,0,0" IsVisible="{Binding IsNotPlan}"
                                 Content="{Binding PrimaryLabel}" IsEnabled="{Binding PrimaryEnabled}"
@@ -371,8 +377,13 @@
                           </Border>
                         </Grid>
                         <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,6,0,0">
-                          <ContentControl Grid.Column="0" Name="NarrowTimePlace" Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
-                                          HorizontalAlignment="Left" VerticalAlignment="Center" />
+                          <Grid Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+                            <ContentControl Grid.Column="0" Name="NarrowTimePlace" Content="{Binding}" ContentTemplate="{StaticResource TimePlaceLine}"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Name="NarrowTodayFrom" Text="{Binding TodayFrom}" IsVisible="{Binding HasTodayFrom}" FontSize="13"
+                                     Foreground="{DynamicResource Text3}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding TodayFrom}"
+                                     Margin="8,0,0,0" VerticalAlignment="Center" />
+                          </Grid>
                           <Button Grid.Column="1" Classes="mini filled" Margin="8,0,0,0" VerticalAlignment="Center"
                                   Content="{Binding PrimaryLabel}" IsEnabled="{Binding PrimaryEnabled}"
                                   Command="{Binding $parent[ItemsControl].((vm:ShellViewModel)DataContext).ConfirmIncomingCommand}"
@@ -1183,6 +1194,9 @@
                      Classes.warn="{Binding MailStatusIsWarn}" Classes="mailStatus" VerticalAlignment="Center" />
           <Button Name="MailStatusAction" Classes="link" FontSize="13" Content="{Binding MailStatusActionText}"
                   Command="{Binding MailStatusActionCommand}" IsVisible="{Binding HasMailStatusAction}" VerticalAlignment="Center" />
+          <!-- design 11, F10 -->
+          <Button Name="MailReportLink" Classes="link" FontSize="13" Content="{Binding MailReportLinkText}"
+                  Command="{Binding OpenMailReportCommand}" IsVisible="{Binding HasMailReportLink}" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock Grid.Row="3" Text="{Binding Toast}" IsVisible="{Binding HasToast}" FontSize="13"
                    TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,6,0,0" />
@@ -1835,6 +1849,8 @@
               <StackPanel Grid.Column="1" Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
                           Margin="0,12,0,0">
                 <Button Classes="mini" Content="{Binding OpenLabel}" Command="{Binding OpenCommand}" />
+                <!-- design 12, F14 -->
+                <Button Classes="mini" Name="ReminderDone" Content="{DynamicResource Reminder.Done}" Command="{Binding DoneCommand}" IsVisible="{Binding HasDone}" />
                 <Button Classes="mini filled" Content="{DynamicResource Reminder.Dismiss}" Command="{Binding DismissCommand}" />
               </StackPanel>
             </Grid>
@@ -2022,6 +2038,53 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- ===================== THE MAILS ONE READ FOUND (design 11, F10); a row opens the kept text above it ===================== -->
+    <Grid Grid.ColumnSpan="3" ZIndex="41" Name="MailReportOverlay" IsVisible="{Binding MailReport.IsOpen}">
+      <Border Name="MailReportBackdrop" Background="#47000000" PointerPressed="OnMailReportBackdropPressed" />
+      <Border Classes="surface" Width="680" MaxHeight="620" Padding="24,20" HorizontalAlignment="Center" VerticalAlignment="Center"
+              BoxShadow="0 24 60 0 #33000000">
+        <StackPanel Spacing="6">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="sectionTitle" FontSize="18" Text="{Binding MailReport.Title}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Name="MailReportClose" Classes="icon" Width="36" Height="36" Command="{Binding MailReport.CloseCommand}"
+                    ToolTip.Tip="{Binding MailReport.CloseText}" AutomationProperties.Name="{Binding MailReport.CloseText}">
+              <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="14" />
+            </Button>
+          </Grid>
+          <TextBlock Name="MailReportCount" Text="{Binding MailReport.CountText}" FontSize="13" Foreground="{DynamicResource Text2}" />
+          <TextBlock Text="{Binding MailReport.SkippedText}" IsVisible="{Binding MailReport.HasSkipped}" FontSize="13" Foreground="{DynamicResource Text2}" />
+          <TextBlock Text="{Binding MailReport.EmptyText}" IsVisible="{Binding MailReport.IsEmpty}" FontSize="13" Foreground="{DynamicResource Text3}" Margin="0,8,0,0" />
+          <ScrollViewer MaxHeight="400" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0">
+            <ItemsControl Name="MailReportList" ItemsSource="{Binding MailReport.Rows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:MailReportRow">
+                  <StackPanel>
+                    <Button Classes="plainRow" MinHeight="44" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            Command="{Binding OpenCommand}" AutomationProperties.Name="{Binding Subject}">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Subject}" FontSize="14" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Subject}" />
+                          <TextBlock Text="{Binding FromLine}" FontSize="13" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Border Grid.Column="1" Classes="statusChip ok" IsVisible="{Binding IsCard}" Margin="12,0,0,0" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Verdict}" />
+                        </Border>
+                        <Border Grid.Column="1" Classes="kindChip" IsVisible="{Binding IsNotCard}" Margin="12,0,0,0" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Verdict}" />
+                        </Border>
+                      </Grid>
+                    </Button>
+                    <Border Classes="hairline" Height="1" Background="{DynamicResource Hairline}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <TextBlock Name="MailReportMore" Text="{Binding MailReport.MoreText}" IsVisible="{Binding MailReport.HasMore}" FontSize="13" Foreground="{DynamicResource Text3}" />
         </StackPanel>
       </Border>
     </Grid>

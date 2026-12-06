@@ -212,6 +212,12 @@ public interface IShellDataSource
 
     bool SetUseThunderbird(bool enabled);
 
+    /// <summary>Design 11, F10: the mails newly read in one read (its <c>ReadId</c>), at most <paramref name="limit"/>.</summary>
+    IReadOnlyList<MailReadItem> MailReadItems(string readId, int limit) => [];
+
+    /// <summary>Design 11, R40: true once after Thunderbird was switched on for the first time and only inboxes were ticked.</summary>
+    bool TakeThunderbirdFirstOn() => false;
+
     /// <summary>Mailbox folders found in Thunderbird, with the on/off state.</summary>
     IReadOnlyList<MailFolderInfo> MailFolders();
 
@@ -680,4 +686,21 @@ public interface IShellDataSource
 
     /// <summary>The student pressed 知道了 or 去日历 on this reminder. Null on success.</summary>
     string? DismissReminder(string key, DateTime now) => null;
+
+    // ---------- reader quick actions and reading preferences (design 14) ----------
+    // The student's own configuration, kept in the settings file on this computer.
+
+    /// <summary>Every quick action in the student's order (hidden ones included) and the reading preferences.</summary>
+    ReaderActionSet ReaderActions() => ReaderActionDefaults.Set();
+
+    /// <summary>Replace the list; the order is the position. Null on success, else the reason (nothing is written then).</summary>
+    string? SaveReaderActions(IReadOnlyList<ReaderQuickAction> actions) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Settings.Reader.Error.Unsupported");
+
+    /// <summary>Back to the six built-in actions; the reading preferences stay. Null on success.</summary>
+    string? ResetReaderActions() => CogniCustos.Ui.Localization.Localizer.Get("Settings.Reader.Error.Unsupported");
+
+    /// <summary>Keep the reading preferences. Null on success.</summary>
+    string? SaveReadingPreferences(ReadingPreferences preferences) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Settings.Reader.Error.Unsupported");
 }

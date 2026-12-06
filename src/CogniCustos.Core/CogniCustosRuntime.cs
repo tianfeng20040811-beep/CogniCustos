@@ -345,6 +345,24 @@ public sealed partial class CogniCustosRuntime
         return true;
     }
 
+    /// <summary>
+    /// Design 11, R40 (F12): the first time Thunderbird is switched on (the student never chose folders), only the
+    /// inboxes are read; sent, junk and deleted folders start unticked. False when the student had chosen before.
+    /// </summary>
+    public bool MuteAllButInboxes()
+    {
+        var settings = SettingsStore.Load(SettingsPath);
+        if (settings.MutedMailFolders is not null) return false;
+        var muted = MailFolders
+            .Where(f => !string.Equals(f.Folder, "INBOX", StringComparison.OrdinalIgnoreCase))
+            .Select(f => $"{f.Account}/{f.Folder}")
+            .Distinct()
+            .ToList();
+        SettingsStore.Save(SettingsPath, settings with { MutedMailFolders = muted });
+        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+        return true;
+    }
+
     /// <summary>"只读这个邮箱": mute every folder that does not belong to it.</summary>
     public bool SetOnlyMailbox(string mailbox)
     {

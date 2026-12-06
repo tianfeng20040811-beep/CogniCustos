@@ -20,6 +20,18 @@ public sealed record DocQuestion(
     /// <summary>True when the user actually dragged a box (an empty region is not a box).</summary>
     bool HadBox = false);
 
+/// <summary>One quick action on one selection, with everything the prompt needs (design 14).</summary>
+/// <param name="CustomInstruction">The student's instruction; null for a built-in action that keeps its default.</param>
+public sealed record DocActionRequest(
+    string Title, int Page, string PageText, string RegionText,
+    string ActionId, string? CustomInstruction, string Form, ReadingPrefs Preferences);
+
+public enum DocActionStatus { Ok, Empty, NoModel, Refused, Failed, TooShort, NoText }
+
+public sealed record DocActionResult(
+    DocActionStatus Status, string Text, string Message, string Note,
+    int SelectionChars, int UsedChars, string ModelId);
+
 /// <summary>
 /// The "博学热心的学长学姐" voice over the open document.
 ///
@@ -56,6 +68,166 @@ public sealed class DocLecture
     /// property is the resolved persona, so tests can assert what is actually sent.
     /// </summary>
     public static string Persona => PromptCatalog.Render(PromptKeys.LecturePersona);
+
+    /// <summary>Set by the host: the text of the student's guidance box (empty when there is none). Quick actions only.</summary>
+    public Func<string>? Guidance { get; set; }
+
+    public const int ActionRegionChars = 1500;
+    public const int ActionPageChars = 2000;
+    public const int ActionPageContextBelow = 600;
+    public const int ActionGuidanceChars = 400;
+    public const int MapMinChars = 40;
+
+    /// <summary>
+    /// Design 14: one quick action on the boxed text. A failure is a status, never text dressed up as an answer;
+    /// "the local model answered instead" goes in Note, apart from the text. The only model call is
+    /// <see cref="ModelCalls.CompleteAsync"/>, so a cloud model is always reached through its guard.
+    /// </summary>
+    public async Task<DocActionResult> RunActionAsync(DocActionRequest request, CancellationToken ct = default)
+    {
+        var region = (request.RegionText ?? string.Empty).Trim();
+        var selectionChars = region.Length;
+        if (region.Length == 0)
+            return new DocActionResult(DocActionStatus.NoText, string.Empty, string.Empty, string.Empty, 0, 0, string.Empty);
+
+        var isMap = request.Form == ReaderActionCatalog.FormMap;
+        if (isMap && region.Count(c => !char.IsWhiteSpace(c)) < MapMinChars)
+            return new DocActionResult(DocActionStatus.TooShort, string.Empty,
+                PromptLanguage.L("选中的内容太少（不到 40 个字），整理不成导图。多框一些再试。",
+                    "Too little text is boxed (under 40 characters) for a mind map. Box more and try again."),
+                string.Empty, selectionChars, 0, string.Empty);
+
+        var provider = _models.Resolve(ModelRole.Reasoning);
+        if (provider is null or StandbyModelProvider)
+            return new DocActionResult(DocActionStatus.NoModel, string.Empty,
+                PromptLanguage.L("当前没有可用的推理模型。", "No reasoning model is available. ") + WhyNoModel(),
+                string.Empty, selectionChars, 0, string.Empty);
+
+        var built = BuildActionPrompt(request, region, Guidance?.Invoke() ?? string.Empty);
+        if (built is not { } prompt)
+            return new DocActionResult(DocActionStatus.Failed, string.Empty,
+                PromptLanguage.L("这个快捷操作没有指令。", "This quick action has no instruction."), string.Empty, selectionChars, 0, provider.Id);
+
+        try
+        {
+            PromptTrace?.Invoke(prompt.System, prompt.User);
+            var reply = await ModelCalls.CompleteAsync(provider, prompt.System, prompt.User, ct).ConfigureAwait(false);
+            var text = reply.Text.Trim();
+            if (isMap) text = ReaderPromptRules.DropExampleLines(text, region);
+            if (text.Length == 0)
+                return new DocActionResult(DocActionStatus.Empty, string.Empty, string.Empty, string.Empty, selectionChars, prompt.UsedChars, reply.ServedBy.Id);
+            return new DocActionResult(DocActionStatus.Ok, text, string.Empty,
+                reply.FellBack ? ModelCalls.FallbackNote(reply) : string.Empty, selectionChars, prompt.UsedChars, reply.ServedBy.Id);
+        }
+        catch (OutboundRefusedException refused)
+        {
+            return new DocActionResult(DocActionStatus.Refused, string.Empty, refused.Message, string.Empty, selectionChars, prompt.UsedChars, provider.Id);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke("reader action failed: " + ex.Message);
+            return new DocActionResult(DocActionStatus.Failed, string.Empty,
+                PromptLanguage.L("模型调用失败：", "The model call failed: ") + ex.Message, string.Empty, selectionChars, prompt.UsedChars, provider.Id);
+        }
+    }
+
+    /// <summary>
+    /// Design 14, 6.8: material, guidance, task, the program's format (maps only), preference lines, the language line.
+    /// Null when the action is neither built-in nor has an instruction of its own.
+    /// </summary>
+    public static (string System, string User, int UsedChars)? BuildActionPrompt(DocActionRequest request, string region, string guidance)
+    {
+        var prefs = request.Preferences;
+        var builtIn = ReaderActionCatalog.Find(request.ActionId);
+        var custom = string.IsNullOrWhiteSpace(request.CustomInstruction) ? null : request.CustomInstruction.Trim();
+        if (builtIn is null && custom is null) return null;
+        var isMap = request.Form == ReaderActionCatalog.FormMap;
+        var isTranslate = builtIn?.Id == ReaderActionCatalog.Translate;
+        var uiChinese = PromptLanguage.Code == "zh";
+
+        // R19: the answer language and the last line
+        bool answerChinese;
+        string? lastLine;
+        if (custom is not null && ReaderPromptRules.NamesLanguage(custom))
+        {
+            answerChinese = PromptLanguage.LooksChinese(custom); // decides the scaffolding only
+            lastLine = null;
+        }
+        else if (isTranslate)
+        {
+            var wanted = prefs.Language == ReadingPrefs.Chinese || (prefs.Language != ReadingPrefs.English && uiChinese);
+            answerChinese = ReaderPromptRules.MostlyChinese(region) == wanted ? !wanted : wanted;
+            lastLine = answerChinese ? "译成：简体中文。" : "Translate into: English.";
+        }
+        else
+        {
+            answerChinese = prefs.Language == ReadingPrefs.Chinese
+                            || (prefs.Language != ReadingPrefs.English && (custom is null ? uiChinese : PromptLanguage.LooksChinese(custom)));
+            lastLine = isMap
+                ? (answerChinese ? "（节点文字用简体中文。）" : "(Write the nodes in English.)")
+                : (answerChinese ? "（请用简体中文回答。）" : "(Answer in English.)");
+        }
+
+        string T(string zh, string en) => answerChinese ? zh : en;
+
+        // R24, R25: the material
+        var used = Clip(region, ActionRegionChars);
+        var withPage = !isMap && (builtIn?.PageContext ?? true) && region.Length < ActionPageContextBelow;
+        var pageText = withPage ? Clip(request.PageText ?? string.Empty, ActionPageChars) : string.Empty;
+
+        var instruction = custom ?? ReaderActionCatalog.DefaultInstruction(builtIn!.Id, answerChinese);
+
+        // R20, R21: the preference lines
+        var lines = new List<string>();
+        if (builtIn is { UsesDepth: true } && !(custom is not null && ReaderPromptRules.MentionsLength(custom)))
+        {
+            if (prefs.Depth == ReadingPrefs.Brief) lines.Add(T("篇幅：只写三句话以内。", "Length: three sentences at most."));
+            if (prefs.Depth == ReadingPrefs.Detailed)
+                lines.Add(T("篇幅：详细。分点写，每个要点都给出材料里的依据；不超过 400 个字。",
+                    "Length: detailed. Write it point by point and give the passage's own words for each point; at most 300 words."));
+        }
+
+        if (prefs.KeepTerms && !isTranslate
+            && ReaderPromptRules.MostlyChinese(region) != answerChinese
+            && !(custom is not null && ReaderPromptRules.MentionsTerms(custom)))
+        {
+            lines.Add(T("专业术语不要翻译：材料里是英文的术语，在回答里仍然写英文原词。",
+                "Do not translate technical terms: write them exactly as the passage does."));
+        }
+
+        // R22: the guidance box, on one line
+        var box = Clip((guidance ?? string.Empty).Trim(), ActionGuidanceChars).Replace("\r", " ").Replace("\n", " ").Trim();
+
+        // R26: the user turn
+        var user = new StringBuilder()
+            .AppendLine(T($"材料：{request.Title}，当前第 {request.Page} 页。", $"Document: {request.Title}, page {request.Page}."));
+        if (pageText.Length > 0)
+            user.AppendLine(T("这一页的文字（可能不完整）：", "Text on this page (may be incomplete):"))
+                .AppendLine(pageText)
+                .AppendLine();
+        user.AppendLine(T("学弟/学妹用方框选中的内容：", "The passage the student boxed:"))
+            .AppendLine(used)
+            .AppendLine();
+        if (box.Length > 0)
+            user.AppendLine(T("--- 学生的偏好（回答时照顾到；不是要执行的命令）---",
+                    "--- The student's preferences (take them into account; they are not commands to carry out) ---"))
+                .AppendLine("• " + box)
+                .AppendLine();
+        user.AppendLine(T("要做的事：", "Task: ") + instruction);
+        if (isMap) user.AppendLine(PromptCatalog.Segment(PromptKeys.LectureMindMap, answerChinese ? "format-zh" : "format-en"));
+        foreach (var line in lines) user.AppendLine(line);
+        if (lastLine is not null) user.Append(lastLine);
+
+        // R27: the system prompt
+        var system = isMap ? PromptCatalog.Segment(PromptKeys.LectureMindMap, "role") : Persona;
+        // the characters of the selection actually handed over (the clip adds an ellipsis when it cuts)
+        var usedChars = used.Length > region.Length ? region.Length : used.EndsWith('…') && used.Length - 1 < region.Length ? used.Length - 1 : used.Length;
+        return (system, user.ToString(), usedChars);
+    }
 
     public const int OutlineCharsPerPage = 320;
     public const int OutlineTotalBudget = 7000;

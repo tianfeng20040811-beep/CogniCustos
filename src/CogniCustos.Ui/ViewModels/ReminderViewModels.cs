@@ -40,14 +40,26 @@ public sealed class ReminderCard : ObservableObject
 
     private readonly Func<DateTime> _today;
 
-    public ReminderCard(ReminderNotice notice, Action<ReminderCard> dismiss, Action<ReminderCard> open, Func<DateTime>? today = null)
+    private readonly bool _canComplete;
+
+    public ReminderCard(ReminderNotice notice, Action<ReminderCard> dismiss, Action<ReminderCard> open, Func<DateTime>? today = null,
+        Action<ReminderCard>? complete = null)
     {
         Notice = notice;
         _today = today ?? (() => DateTime.Today);
         DismissCommand = new RelayCommand(() => dismiss(this));
         OpenCommand = new RelayCommand(() => open(this));
+        _canComplete = complete is not null;
+        DoneCommand = new RelayCommand(() => complete?.Invoke(this));
         RefreshText();
     }
+
+    /// <summary>Design 12, F14: a deadline's card can tick the task off ("deadline:7" is task 7).</summary>
+    public bool HasDone => _canComplete && !IsBlock && TaskId is not null;
+
+    public string? TaskId => Notice.ItemRef.StartsWith("deadline:", StringComparison.Ordinal) ? Notice.ItemRef["deadline:".Length..] : null;
+
+    public RelayCommand DoneCommand { get; }
 
     public ReminderNotice Notice { get; private set; }
 
@@ -77,6 +89,7 @@ public sealed class ReminderCard : ObservableObject
         OnPropertyChanged(nameof(Notice));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(IsBlock));
+        OnPropertyChanged(nameof(HasDone));
         RefreshText();
     }
 

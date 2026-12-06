@@ -15,6 +15,34 @@ public sealed partial class ShellViewModel
     /// <summary>The read-only overlay with a mail's kept text (R26).</summary>
     public MailViewerViewModel MailViewer { get; } = new();
 
+    /// <summary>Design 11, F10: "这次读到的邮件".</summary>
+    public MailReportViewModel MailReport { get; } = new();
+
+    /// <summary>S4 and S5: the last read found new mail and had no problem of its own.</summary>
+    public bool HasMailReportLink => !_mailReading && _mailStatus.LastRead is { NewMails: > 0, Problem: MailProblem.None };
+
+    public string MailReportLinkText => Localizer.Get("Mail.Status.SeeRead");
+
+    private RelayCommand? _openMailReport;
+
+    public RelayCommand OpenMailReportCommand => _openMailReport ??= new RelayCommand(OpenMailReport);
+
+    private void OpenMailReport()
+    {
+        if (_mailStatus.LastRead is not { } read) return;
+        IReadOnlyList<MailReadItem> items;
+        try
+        {
+            items = _source.MailReadItems(read.ReadId, 500);
+        }
+        catch
+        {
+            items = [];
+        }
+
+        MailReport.Open(read, items, key => OpenMailOriginalCommand.Execute(key));
+    }
+
     public bool MailReading
     {
         get => _mailReading;
@@ -151,7 +179,7 @@ public sealed partial class ShellViewModel
     private void RefreshMailStatusText()
     {
         foreach (var name in new[] { nameof(MailStatusText), nameof(HasMailStatus), nameof(MailStatusIsWarn), nameof(MailStatusActionText),
-                     nameof(HasMailStatusAction), nameof(CanCheckMail), nameof(MailCheckTip) })
+                     nameof(HasMailStatusAction), nameof(CanCheckMail), nameof(MailCheckTip), nameof(HasMailReportLink), nameof(MailReportLinkText) })
             OnPropertyChanged(name);
         Settings.EmailRetrieval.ShowMail(_mailStatus, _mailReading);
     }

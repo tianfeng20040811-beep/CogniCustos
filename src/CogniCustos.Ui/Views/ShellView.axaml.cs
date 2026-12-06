@@ -126,6 +126,12 @@ public sealed partial class ShellView : UserControl
         e.Handled = true;
     }
 
+    private void OnMailReportBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel vm) vm.MailReport.Close();
+        e.Handled = true;
+    }
+
     /// <summary>Click outside the help panel or the reminder list closes it.</summary>
     private void OnBackdropPressed(object? sender, PointerPressedEventArgs e)
     {

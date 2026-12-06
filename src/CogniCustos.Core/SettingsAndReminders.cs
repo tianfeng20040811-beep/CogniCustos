@@ -85,6 +85,9 @@ public sealed record AppSettings
     /// </summary>
     public System.Collections.Generic.List<string>? MutedMailFolders { get; init; }
 
+    /// <summary>The reader's quick actions and reading preferences (design 14). Null means the defaults.</summary>
+    public ReaderSettings? Reader { get; init; }
+
     /// <summary>Email accounts the daily fetch may read (advanced manual IMAP; see <see cref="EmailAccount"/>).</summary>
     public System.Collections.Generic.List<EmailAccount>? EmailAccounts { get; init; }
 

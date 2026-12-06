@@ -30,6 +30,12 @@ internal static class Program
         "portal-partial-zh", "portal-expired-zh", "portal-offline-zh", "portal-unrecognised-zh", "portal-signout-zh", "portal-done-en",
         "inbox-portal-zh", "inbox-portal-en", "inbox-portal-download-zh", "dialog-portal-file-zh", "dialog-portal-keep-zh",
         "home-portal-zh", "privacy-portal-log-zh",
+        // design 08, U20: the assistant open on each page (G1), the mail settings in Chinese, notices
+        "tasks-assistant", "inbox-assistant-zh", "sandbox-assistant-zh", "study-assistant-zh", "calendar-assistant-zh",
+        "home-plan-assistant-zh", "home-portal-assistant", "settings-email-zh", "settings-email-off-zh", "settings-privacy",
+        "notice-zh", "notice-settings-zh",
+        // design 14, 5.7
+        "reader-quick", "reader-quick-zh", "reader-map-zh", "settings-reader-zh", "settings-reader-edit-zh",
     ];
 
     /// <summary>Only the states whose names start with one of these (CC_SHOTS_ONLY, comma-separated), for a quick look at one area.</summary>

@@ -37,6 +37,13 @@ public sealed partial class InboxEntry
     /// <summary>"name · address · 昨天 16:20".</summary>
     public string MailFromLine => IsMail ? SenderText + " · " + SentText : string.Empty;
 
+    /// <summary>Design 11, F13: "来自 名字" on the today page; the address when there is no name; nothing when neither.</summary>
+    public string TodayFrom => Head.Mail is { } m && (m.SenderName.Length > 0 ? m.SenderName : m.SenderAddress) is { Length: > 0 } who
+        ? string.Format(Localizer.Get("Mail.Today.From"), who)
+        : string.Empty;
+
+    public bool HasTodayFrom => TodayFrom.Length > 0;
+
     public string Preview => Head.Mail?.Preview ?? string.Empty;
 
     public bool HasPreview => Preview.Length > 0;

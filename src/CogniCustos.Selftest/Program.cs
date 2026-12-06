@@ -2808,7 +2808,7 @@ internal static partial class Program
             // make it due again and give it unseen content: the ledger skips what was read
             poller.MarkRan(DateTime.Today.AddDays(-1));
             File.WriteAllText(Path.Combine(inbox, "exam-2.txt"),
-                "教务通知\n关于 2027 年 4 月 6 日 考试 的通知：请提前查阅考场。" + DateTime.Now.Ticks);
+                "教务补充通知\n关于 2027 年 4 月 6 日 考试 的通知：请提前查阅考场。" + DateTime.Now.Ticks);
 
             var result = await poller.RunAsync(DateTime.Today);
             Console.WriteLine($"      confirm: {result.Summary}");
@@ -5885,6 +5885,8 @@ internal static partial class Program
         await RouteChecksAsync();
         await ScreenChecksAsync();
         await WarmUpChecksAsync();
+        await MailP2ChecksAsync();
+        await ReaderActionChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

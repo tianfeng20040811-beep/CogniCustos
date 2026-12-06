@@ -70,6 +70,12 @@ public sealed record StudyPlanDraft(DateOnly From, int Days, IReadOnlyList<Plann
 
     /// <summary>Unfinished tasks more than <see cref="Deadlines.LateDays"/> days past their deadline: not planned, counted.</summary>
     public int TooLate { get; init; }
+
+    /// <summary>
+    /// Design 02, R25 (F2-5): a task whose last workable day is after this plan gets one share now; task id → the
+    /// blocks left for next week. Not "could not be placed".
+    /// </summary>
+    public IReadOnlyDictionary<int, int> Later { get; init; } = new Dictionary<int, int>();
 }
 
 /// <summary>
@@ -169,25 +175,34 @@ public static partial class StudyPlanner
         }
 
         var unplaced = new List<UnplacedWork>();
+        var later = new Dictionary<int, int>();
         foreach (var w in work)
         {
             var lastDay = LastDay(w, today, last);
             // R22: what is still missing, in minutes; under half an hour is not missing
             var missing = Missing(w, planned.Where(b => b.TaskId == w.Task.Id).Sum(b => (int)(b.End - b.Start).TotalMinutes));
             var longest = LengthOf(w, preferences);
-            while (missing >= (int)Step.TotalMinutes)
+            var budget = ShareNow(w, today, last, missing, longest);
+            var placed = 0;
+            while (missing >= (int)Step.TotalMinutes && placed < budget)
             {
                 // the last block may be shorter: the rest rounded up to half an hour (R22)
-                var length = TimeSpan.FromMinutes(Math.Min(longest, RoundUpMinutes(missing)));
+                var length = TimeSpan.FromMinutes(Math.Min(longest, RoundUpMinutes(Math.Min(missing, budget - placed))));
                 var choice = BestSlot(now, today, lastDay, w, length, taken, planned, preferences);
                 if (choice is not { } slot) break;
                 Day(taken, slot.Day).Add((slot.From, slot.From + length, true));
                 planned.Add(new PlannedBlock(slot.Day, slot.From, slot.From + length, w.Task.Id, BlockTitle(w.Task), w.Day));
                 missing -= (int)length.TotalMinutes;
+                placed += (int)length.TotalMinutes;
             }
 
-            if (missing >= (int)Step.TotalMinutes)
-                unplaced.Add(new UnplacedWork(w.Task.Id, w.Task.Title, w.Day, missing));
+            // R25: past this plan's share, what is left is for next week, not "could not be placed"
+            var notThisWeek = budget == int.MaxValue ? 0 : Math.Max(0, missing - Math.Max(0, budget - placed));
+            var short_ = missing - notThisWeek;
+            if (short_ >= (int)Step.TotalMinutes)
+                unplaced.Add(new UnplacedWork(w.Task.Id, w.Task.Title, w.Day, short_));
+            if (notThisWeek >= (int)Step.TotalMinutes)
+                later[w.Task.Id] = (int)Math.Ceiling(notThisWeek / (double)longest);
         }
 
         var deadlines = work.Where(w => w.DaysLate is null && w.Day >= today && w.Day <= last)
@@ -200,7 +215,25 @@ public static partial class StudyPlanner
             Work = work,
             PastExams = pastExams,
             TooLate = tooLate,
+            Later = later,
         };
+    }
+
+    /// <summary>
+    /// R25: when the task's last workable day is after this plan, the minutes to place now: still missing × 7 ÷ the days
+    /// from today to that day (both counted), up to half an hour, then up to whole blocks; at least one block, at most
+    /// what is missing. Otherwise no limit.
+    /// </summary>
+    private static int ShareNow(PlanWork w, DateOnly today, DateOnly last, int missing, int longest)
+    {
+        if (w.DaysLate is not null || missing < (int)Step.TotalMinutes) return int.MaxValue;
+        var lastWorkable = w.Time is not null || w.Day <= today ? w.Day : w.Day.AddDays(-1);
+        if (lastWorkable <= last) return int.MaxValue;
+        var span = lastWorkable.DayNumber - today.DayNumber + 1;
+        var share = RoundUpMinutes((int)Math.Ceiling(missing * 7.0 / span));
+        share = (int)(Math.Ceiling(share / (double)longest) * longest);
+        share = Math.Max(share, Math.Min(longest, missing));
+        return Math.Min(share, missing);
     }
 
     /// <summary>R22: the default effort minus the study time the calendar holds and the live draft blocks; under 30 minutes is 0.</summary>

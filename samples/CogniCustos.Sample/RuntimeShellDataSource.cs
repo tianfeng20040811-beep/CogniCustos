@@ -875,7 +875,18 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         SettingsStore.Save(_rt.SettingsPath, settings with { UseThunderbird = enabled });
         // switched on: its mailboxes are listed now; switched off: none of its files is looked at (design 11, R2)
         _rt.RescanMail();
+        // design 11, R40: switched on for the first time, only the inboxes start ticked
+        _thunderbirdFirstOn = enabled && !settings.UseThunderbird && _rt.MuteAllButInboxes();
         return true;
+    }
+
+    private bool _thunderbirdFirstOn;
+
+    public bool TakeThunderbirdFirstOn()
+    {
+        var first = _thunderbirdFirstOn;
+        _thunderbirdFirstOn = false;
+        return first;
     }
 
     public void RescanMail() => _rt.RescanMail();

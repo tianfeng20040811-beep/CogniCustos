@@ -30,6 +30,9 @@ public sealed class DemoReaderService : IReaderService
     /// </param>
     public DemoReaderService(Func<string, (string TitleKey, int Pages)?>? known = null) => _known = known;
 
+    /// <summary>Design 14: which result form an action id has (set by the demo data source); null: unknown id.</summary>
+    public Func<string, string?>? FormOf { get; set; }
+
     public string Title => Localizer.Get(_titleKey ?? "Demo.Reader.Title");
 
     public int PageCount => _pages;
@@ -95,6 +98,38 @@ public sealed class DemoReaderService : IReaderService
     public Task<string> AskAsync(int page, double x0, double y0, double x1, double y1,
         string question, CancellationToken ct = default) =>
         Task.FromResult(Localizer.Get("Demo.Reader.Answer"));
+
+    /// <summary>
+    /// Design 14, 6.9: an unknown id is "missing"; a mind map is the demo outline built from ten keys (never multi-line
+    /// text in a language file); any other action answers the demo explanation.
+    /// </summary>
+    public Task<ReaderActionResult> RunActionAsync(int page, double x0, double y0, double x1, double y1,
+        string actionId, CancellationToken ct = default)
+    {
+        var selection = Localizer.Get("Demo.Reader.SelectionText").Length;
+        var form = FormOf is null
+            ? (ReaderActionIds.IsBuiltIn(actionId) ? (actionId == ReaderActionIds.MindMap ? ReaderActionForms.Map : ReaderActionForms.Text) : null)
+            : FormOf(actionId);
+        if (form is null)
+            return Task.FromResult(new ReaderActionResult(ReaderActionStatus.Missing, string.Empty, string.Empty, string.Empty, selection, selection));
+        var text = form == ReaderActionForms.Map ? DemoOutline() : Localizer.Get("Demo.Reader.Answer");
+        return Task.FromResult(new ReaderActionResult(ReaderActionStatus.Ok, text, string.Empty, string.Empty, selection, selection));
+    }
+
+    /// <summary>"- topic", two spaces "- branch", four spaces "- leaf", from the demo keys.</summary>
+    public static string DemoOutline()
+    {
+        string K(string key) => Localizer.Get("Demo.Reader.Map." + key);
+        var lines = new List<string> { "- " + K("Root") };
+        foreach (var branch in new[] { "A", "B", "C" })
+        {
+            lines.Add("  - " + K(branch));
+            lines.Add("    - " + K(branch + "1"));
+            lines.Add("    - " + K(branch + "2"));
+        }
+
+        return string.Join("\n", lines);
+    }
 
     /// <summary>The demo's "model" condenses every explanation into the same short point.</summary>
     public Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default) =>

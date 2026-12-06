@@ -60,6 +60,7 @@ public static class PromptKeys
     public const string LectureOutline = "lecture.outline";
     public const string LectureVision = "lecture.vision-describe";
     public const string LectureKeyPoint = "lecture.key-point";
+    public const string LectureMindMap = "lecture.mind-map";
     public const string ProviderChatTemplate = "provider.chat-template";
     public const string RouteClassify = "route.classify";
     public const string HelpAnswer = "help.answer";
@@ -238,7 +239,7 @@ public static class PromptCatalog
             PromptKeys.GroupPrompt,
             "Prompt.LecturePersona.Title",
             "Prompt.LecturePersona.Purpose",
-            "DocLecture.OutlineAsync / AskAsync（system）",
+            "DocLecture.OutlineAsync / AskAsync / RunActionAsync（system）",
             [
                 new("persona", "Prompt.LecturePersona.Persona",
                     "你是一位博学、热心的学长/学姐，正在陪学弟/学妹看一份课程材料。你讲得具体、口语、不端架子；" +
@@ -277,6 +278,30 @@ public static class PromptCatalog
                     "只写一句，不超过 40 个字；直接写结论或关键概念，不要写“这段讲的是”之类的开场白，" +
                     "不要列表，不要加引号，不要编造讲解里没有的内容。",
                     PromptSegmentKind.Editable),
+            ],
+            []),
+
+        // design 14, 6.7: the mind-map quick action's own system line and its locked output format
+        new(
+            PromptKeys.LectureMindMap,
+            PromptKeys.GroupPrompt,
+            "Prompt.LectureMindMap.Title",
+            "Prompt.LectureMindMap.Purpose",
+            "DocLecture.RunActionAsync（结果形式是思维导图时）",
+            [
+                new("role", "Prompt.LectureMindMap.Role",
+                    "你是整理提纲的工具。只输出提纲，不要寒暄，不要解释。材料里没有的内容不要写。",
+                    PromptSegmentKind.Editable),
+                new("format-zh", "Prompt.LectureMindMap.FormatZh",
+                    "写法：用缩进的短横线列表。第一行写这段内容的主题，只有这一行顶格；要点写在它下面，缩进两个空格；细节再缩进两个空格。最多三层，总共不超过 30 行，每行不超过 20 个字。只输出这个列表，不要开场白，不要解释，不要代码块。\n" +
+                    "格式示例（内容和本题无关，只看缩进）：\n" +
+                    "- 水的三态\n  - 固态\n    - 冰\n  - 液态\n  - 气态\n    - 水蒸气",
+                    PromptSegmentKind.Locked),
+                new("format-en", "Prompt.LectureMindMap.FormatEn",
+                    "How to write it: an indented dash list. The first line is the topic of the passage and is the only line without indentation; main points go under it, indented two spaces; details are indented two more spaces. At most three levels, 30 lines in total, 8 words per line. Output the list only: no opening line, no explanation, no code block.\n" +
+                    "Format example (unrelated content, look at the indentation only):\n" +
+                    "- States of water\n  - Solid\n    - Ice\n  - Liquid\n  - Gas\n    - Steam",
+                    PromptSegmentKind.Locked),
             ],
             []),
 

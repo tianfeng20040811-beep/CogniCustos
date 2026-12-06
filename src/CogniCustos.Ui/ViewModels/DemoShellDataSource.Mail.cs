@@ -101,6 +101,21 @@ public sealed partial class DemoShellDataSource
         return System.Text.RegularExpressions.Regex.Replace(text, @"[ \t]*\n[ \t\n]*", "\n").Trim();
     }
 
+    /// <summary>Design 11, F10: yesterday's read found 01; today's found 02–06 (three cards, one routine, one advert).</summary>
+    public IReadOnlyList<MailReadItem> MailReadItems(string readId, int limit)
+    {
+        var mails = DemoMailSet.For(DateTime.Today);
+        MailReadItem Item(int i, MailVerdict v) =>
+            new(KeyOf(mails[i]), mails[i].Subject, mails[i].SenderName, mails[i].SenderAddress, mails[i].Sent, v, mails[i].Attachments.Count);
+        return readId switch
+        {
+            "m1" => [Item(0, MailVerdict.Card)],
+            "m2" => new[] { Item(1, MailVerdict.Card), Item(2, MailVerdict.Card), Item(3, MailVerdict.Card), Item(4, MailVerdict.Routine), Item(5, MailVerdict.Promo) }
+                .Take(limit).ToList(),
+            _ => [],
+        };
+    }
+
     /// <summary>The waiting mail cards: 01 from yesterday's read; 02–04 after today's.</summary>
     private IReadOnlyList<MailCardInfo> MailCards()
     {
