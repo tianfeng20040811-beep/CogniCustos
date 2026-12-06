@@ -156,6 +156,20 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
                 // another process is using the file; the loader keeps the previous copy
             }
         }
+
+        // user test 12-06 (#22): the Vulkan set has no CPU backend, and llama.dll will not load without one. It only worked
+        // when an earlier CPU run had left ggml-cpu.dll behind; a fresh install that starts on the GPU failed
+        // ("The native library cannot be correctly loaded"). The CPU backend comes from the best CPU build.
+        if (source == vulkan && !File.Exists(Path.Combine(vulkan, "ggml-cpu.dll")))
+        {
+            var cpu = Path.Combine(Directory.Exists(best) ? best : native, "ggml-cpu.dll");
+            var target = Path.Combine(AppContext.BaseDirectory, "ggml-cpu.dll");
+            if (File.Exists(cpu) && !File.Exists(target))
+            {
+                try { File.Copy(cpu, target); }
+                catch (IOException) { /* in use: it is there already */ }
+            }
+        }
     }
 
     /// <summary>
