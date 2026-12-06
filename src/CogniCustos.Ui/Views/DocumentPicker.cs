@@ -28,15 +28,18 @@ public static class DocumentPicker
         shell.ClosePanels();
     }
 
-    /// <summary>One material for the knowledge base (design 06, 5.3): PDF, text, Markdown, Word, PowerPoint.</summary>
-    public static async Task<string?> PickMaterialAsync(TopLevel? top)
+    /// <summary>
+    /// Materials for the knowledge base (design 06, 5.3 and F8): PDF, text, Markdown, Word, PowerPoint, several at once; the
+    /// preview reads the first ten and says so when there were more.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> PickMaterialsAsync(TopLevel? top)
     {
-        if (top?.StorageProvider is not { CanOpen: true } storage) return null;
+        if (top?.StorageProvider is not { CanOpen: true } storage) return [];
 
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = Localizer.Get("Import.PickTitle"),
-            AllowMultiple = false,
+            AllowMultiple = true,
             FileTypeFilter =
             [
                 new FilePickerFileType(Localizer.Get("Import.FileTypes"))
@@ -46,7 +49,7 @@ public static class DocumentPicker
             ],
         });
 
-        return files.Count == 0 ? null : files[0].TryGetLocalPath();
+        return files.Select(f => f.TryGetLocalPath()).Where(p => p is not null).Select(p => p!).ToList();
     }
 
     public static async Task<string?> PickAsync(TopLevel? top)

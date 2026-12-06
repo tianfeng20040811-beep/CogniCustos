@@ -2,7 +2,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Input.Platform;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CogniCustos.Ui.ViewModels;
 
@@ -20,6 +23,20 @@ public sealed partial class ShellView : UserControl
         // text box itself would insert a line break; this handler runs first (tunnel) and sends instead.
         foreach (var name in new[] { "InputBox", "PanelInputBox" })
             this.FindControl<TextBox>(name)?.AddHandler(KeyDownEvent, OnAskKeyDown, RoutingStrategies.Tunnel);
+        // design 07, F10: a picture pasted into either ask box, or dropped on the assistant panel or the ask pill, is attached
+        // the same way as one chosen with the picture button; pasted text is pasted as before
+        foreach (var name in new[] { "InputBox", "PanelInputBox" })
+            this.FindControl<TextBox>(name)?.AddHandler(TextBox.PastingFromClipboardEvent, OnAskPasting, RoutingStrategies.Bubble);
+        foreach (var name in new[] { "AssistantPanel", "AskPill" })
+            if (this.FindControl<Control>(name) is { } target)
+            {
+                DragDrop.SetAllowDrop(target, true);
+                target.AddHandler(DragDrop.DragOverEvent, OnPictureDragOver);
+                target.AddHandler(DragDrop.DropEvent, OnPictureDrop);
+            }
+
+        // design 08, U14: the dialog's message box works the same way; Enter presses the dialog's main button
+        this.FindControl<TextBox>("DialogComposerBox")?.AddHandler(KeyDownEvent, OnDialogComposerKeyDown, RoutingStrategies.Tunnel);
 
         // The VS Code XAML previewer instantiates the view without a host window,
         // so give the designer a view-model to bind against.
@@ -32,6 +49,13 @@ public sealed partial class ShellView : UserControl
         if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
         e.Handled = true;
         if (_vm?.SubmitInputCommand is { } submit && submit.CanExecute(null)) submit.Execute(null);
+    }
+
+    private void OnDialogComposerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+        e.Handled = true;
+        if (_vm?.Dialog.Buttons.FirstOrDefault(b => b.Primary)?.Command is { } send && send.CanExecute(null)) send.Execute(null);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -168,11 +192,91 @@ public sealed partial class ShellView : UserControl
         else vm.RefuseImage(problem!);
     }
 
+    private static readonly string[] PictureExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"];
+
+    private static bool IsPictureFile(string? path) =>
+        path is not null && PictureExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    private bool _pastingText;
+
+    /// <summary>
+    /// Design 07, F10: Ctrl+V with a picture (or a picture file) on the clipboard attaches it; with text, the text is pasted.
+    /// The event is taken first, and the text is pasted again only when there is no picture.
+    /// </summary>
+    private async void OnAskPasting(object? sender, RoutedEventArgs e)
+    {
+        if (_pastingText || sender is not TextBox box || DataContext is not ShellViewModel vm) return;
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        e.Handled = true;
+        Bitmap? bitmap = null;
+        string? file = null;
+        try
+        {
+            if (await clipboard.TryGetTextAsync() is not { Length: > 0 })
+            {
+                bitmap = await clipboard.TryGetBitmapAsync();
+                if (bitmap is null)
+                    file = (await clipboard.TryGetFilesAsync())?.Select(f => f.TryGetLocalPath()).FirstOrDefault(IsPictureFile);
+            }
+        }
+        catch (Exception)
+        {
+            bitmap = null;
+            file = null;
+        }
+
+        if (bitmap is null && file is null)
+        {
+            _pastingText = true;
+            try { box.Paste(); }
+            finally { _pastingText = false; }
+            return;
+        }
+
+        if (!await vm.PrepareImageAsync())
+        {
+            bitmap?.Dispose();
+            return;
+        }
+
+        if (bitmap is not null)
+        {
+            using (bitmap) vm.AttachImage(ImagePicker.FromBitmap(bitmap, CogniCustos.Ui.Localization.Localizer.Get("Composer.Image.Pasted")));
+            return;
+        }
+
+        var (image, problem) = ImagePicker.Load(file!);
+        if (image is not null) vm.AttachImage(image);
+        else vm.RefuseImage(problem!);
+    }
+
+    private static string? DroppedPicture(DragEventArgs e) =>
+        e.DataTransfer.Contains(DataFormat.File)
+            ? e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).FirstOrDefault(IsPictureFile)
+            : null;
+
+    private void OnPictureDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = DroppedPicture(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    /// <summary>Design 07, F10: a picture file dropped on the assistant panel or the ask pill; the panel opens to show it.</summary>
+    private async void OnPictureDrop(object? sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (DataContext is not ShellViewModel vm || DroppedPicture(e) is not { } path) return;
+        if (!await vm.PrepareImageAsync()) return;
+        var (image, problem) = ImagePicker.Load(path);
+        if (image is not null) vm.AttachImage(image);
+        else vm.RefuseImage(problem!);
+    }
+
     /// <summary>Design 06, F1: choose a material, then the dialog reads it and shows the preview.</summary>
     private async void OnImportClicked(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not ShellViewModel vm) return;
-        var path = await DocumentPicker.PickMaterialAsync(TopLevel.GetTopLevel(this));
-        if (path is not null) await vm.ImportMaterialsAsync([path]);
+        var paths = await DocumentPicker.PickMaterialsAsync(TopLevel.GetTopLevel(this));
+        if (paths.Count > 0) await vm.ImportMaterialsAsync(paths);
     }
 }

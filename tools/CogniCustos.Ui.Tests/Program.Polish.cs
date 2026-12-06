@@ -230,3 +230,36 @@ internal static partial class Program
         });
     }
 }
+
+/// <summary>Design 08 (8.2, P2 polish U9-U12, U14) and design 06 F8.</summary>
+internal static partial class Program
+{
+    private static void PolishP2Tests()
+    {
+        Test("polish_p2_full_text_on_hover_named_mics_day_count_and_a_growing_dialog_box", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            var cut = w.GetVisualDescendants().OfType<TextBlock>()
+                .Where(t => t.IsEffectivelyVisible && t.TextTrimming == TextTrimming.CharacterEllipsis && t.FindAncestorOfType<ItemsControl>()?.Name is "StudyDocList" or "StudyHotList")
+                .ToList();
+            Check(cut.Count > 0 && cut.All(t => ToolTip.GetTip(t) is string tip && tip == t.Text), "a cut study line has no full text on hover");
+            vm.Navigate(NavPage.Today);
+            vm.AssistantOpen = true;
+            Pump();
+            var mics = w.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Command == vm.MicCommand).ToList();
+            Check(mics.Count >= 1 && mics.All(b => !string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(b))), "a microphone button has no name");
+            var box = w.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "DialogComposerBox");
+            Check(box is { AcceptsReturn: true, TextWrapping: TextWrapping.Wrap }, "the dialog's message box does not grow");
+            var source = File.ReadAllText(FindSourceFile("src/CogniCustos.Ui/Styles/Controls.axaml"));
+            Check(System.Text.RegularExpressions.Regex.IsMatch(source, @"TextBlock\.dayCount"">\s*<Setter Property=""FontSize"" Value=""12"""), "the day count is not 12 px");
+            Check(!ReadLanguageFile("zh")["Settings.Model.LocalModelNote"].Contains("Check"), "the Chinese note still names the English button");
+            var picker = File.ReadAllText(FindSourceFile("src/CogniCustos.Ui/Views/DocumentPicker.cs"));
+            Check(picker.Contains("PickMaterialsAsync") && picker.Contains("AllowMultiple = true"), "materials are still chosen one at a time");
+            // design 07, F10: paste and drop are wired on both ask boxes and both drop targets (a headless run cannot fake a clipboard picture)
+            var view = File.ReadAllText(FindSourceFile("src/CogniCustos.Ui/Views/ShellView.axaml.cs"));
+            Check(view.Contains("PastingFromClipboardEvent") && view.Contains("TryGetBitmapAsync") && view.Contains("DragDrop.DropEvent")
+                  && view.Contains("AskPill") && view.Contains("box.Paste()"), "paste or drop of a picture is not wired");
+        });
+    }
+}

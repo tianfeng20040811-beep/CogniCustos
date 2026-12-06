@@ -784,7 +784,8 @@
   </Style>
   <!-- the count is the compact form of the chips: hidden until the month is narrow -->
   <Style Selector="TextBlock.dayCount">
-    <Setter Property="FontSize" Value="10" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Margin" Value="4,0,0,0" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
     <Setter Property="IsVisible" Value="False" />
   </Style>

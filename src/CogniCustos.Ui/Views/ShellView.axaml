@@ -895,8 +895,8 @@
                           <Button Grid.Column="0" Classes="plainRow" Padding="0" Command="{Binding SelectCommand}"
                                   AutomationProperties.Name="{Binding Title}">
                             <StackPanel Spacing="3">
-                              <TextBlock Classes="body" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                              <TextBlock Classes="caption" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="body" Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                              <TextBlock Classes="caption" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
                             </StackPanel>
                           </Button>
                           <Button Grid.Column="1" Classes="mini" Classes.filled="{Binding IsSelected}"
@@ -926,7 +926,7 @@
             <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
               <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Study.Map.Title}" />
               <TextBlock Grid.Row="1" Classes="caption" Text="{Binding Study.MapCaption}" Margin="0,4,0,0"
-                         TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                         TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Study.MapCaption}" />
               <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,10">
                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,14,4">
                   <Border Classes="swatch" Background="{DynamicResource CardAlt}" />
@@ -971,7 +971,7 @@
                           <StackPanel Spacing="1">
                             <TextBlock Text="{Binding Heading}" FontSize="14" FontWeight="SemiBold"
                                        Foreground="{DynamicResource Text1}" />
-                            <TextBlock Classes="caption" Text="{Binding LastQuestion}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Classes="caption" Text="{Binding LastQuestion}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding LastQuestion}" />
                           </StackPanel>
                         </Button>
                       </DataTemplate>
@@ -1364,7 +1364,7 @@
           <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom">
           <Button Width="36" Height="36" CornerRadius="18" VerticalAlignment="Bottom"
                   Background="{Binding MicBackground}" BorderThickness="0"
-                  Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}">
+                  Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}" AutomationProperties.Name="{Binding MicTooltip}">
             <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16"
                        Foreground="{StaticResource InkSoft}" />
           </Button>
@@ -1636,7 +1636,7 @@
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom">
             <Button Width="36" Height="36" CornerRadius="18" VerticalAlignment="Bottom"
                     Background="{Binding MicBackground}" BorderThickness="0"
-                    Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}">
+                    Command="{Binding MicCommand}" ToolTip.Tip="{Binding MicTooltip}" AutomationProperties.Name="{Binding MicTooltip}">
               <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16"
                          Foreground="{StaticResource InkSoft}" />
             </Button>
@@ -1963,8 +1963,9 @@
                   <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16"
                              Foreground="{StaticResource InkSoft}" />
                 </Button>
-                <TextBox Grid.Column="1" Classes="pill" Text="{Binding Dialog.ComposerText}" Margin="10,0,6,0"
-                         FontSize="15" PlaceholderText="{Binding Dialog.ComposerPrompt}" VerticalAlignment="Center" />
+                <TextBox Grid.Column="1" Name="DialogComposerBox" Classes="pill" Text="{Binding Dialog.ComposerText}" Margin="10,0,6,0"
+                         FontSize="15" PlaceholderText="{Binding Dialog.ComposerPrompt}" VerticalAlignment="Center"
+                         AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
               </Grid>
             </Border>
             <TextBlock Classes="caption" Text="{Binding VoiceHint}" IsVisible="{Binding HasVoiceHint}"

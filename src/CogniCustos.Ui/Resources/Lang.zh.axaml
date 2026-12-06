@@ -404,7 +404,7 @@
   <x:String x:Key="Settings.Model.LocalModel">本地小模型</x:String>
   <x:String x:Key="Settings.Model.LocalModelName">qwen2.5:7b</x:String>
   <x:String x:Key="Settings.Model.LocalModelNone">未安装本地模型</x:String>
-  <x:String x:Key="Settings.Model.LocalModelNote">本软件的部分功能与隐私控制依赖本地模型。卸载本地模型可以释放硬件资源，但不建议这样做。如果本机硬件与已安装的模型不匹配，可点「Check」获取针对本机的推荐。</x:String>
+  <x:String x:Key="Settings.Model.LocalModelNote">本软件的部分功能与隐私控制依赖本地模型。卸载本地模型可以释放硬件资源，但不建议这样做。如果本机硬件与已安装的模型不匹配，可点「检查」获取针对本机的推荐。</x:String>
   <x:String x:Key="Settings.Model.Check">检查</x:String>
   <x:String x:Key="Settings.Model.PickHeader">选择本地模型（先选，再下载）</x:String>
   <x:String x:Key="Settings.Model.Recommend">根据硬件配置选择推荐项目：{0}</x:String>
@@ -1582,4 +1582,5 @@
   <x:String x:Key="Inbox.Tag.Image">图片</x:String>
   <x:String x:Key="Demo.Image.CardTitle">SDLC 期中测验（示例）</x:String>
   <x:String x:Key="Demo.Image.Words">下周四下午 2 点</x:String>
+  <x:String x:Key="Composer.Image.Pasted">粘贴的图片</x:String>
 </ResourceDictionary>
