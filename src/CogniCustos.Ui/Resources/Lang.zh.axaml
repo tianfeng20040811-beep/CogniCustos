@@ -1553,4 +1553,23 @@
   <x:String x:Key="Privacy.Portal.Auto">自动</x:String>
   <x:String x:Key="Plan.DiscardTitle">放弃这份学习计划草稿？</x:String>
   <x:String x:Key="Plan.DiscardBody">里面的 {0} 个时间段都不会写进日历，要的话可以再排一份。</x:String>
+  <x:String x:Key="Knowledge.Search.Hint">在知识库里找…</x:String>
+  <x:String x:Key="Knowledge.Search.Clear">清空搜索</x:String>
+  <x:String x:Key="Knowledge.Search.Count">{0} 处</x:String>
+  <x:String x:Key="Knowledge.Search.None">没找到"{0}"。</x:String>
+  <x:String x:Key="Knowledge.Search.NoneHint">换成资料里出现过的词再试，或者直接问助手。</x:String>
+  <x:String x:Key="Knowledge.Search.Ask">问助手</x:String>
+  <x:String x:Key="Knowledge.Preview.Empty">选一份资料，看它被分成了哪些段。</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Local">来自文件：{0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Portal">从门户下载：{0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.AiSummary">AI 写的摘要，你确认过</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Review">来自复习表里你留下的要点</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Raw">收录自：{0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Legacy">从旧版本的知识库迁入</x:String>
+  <x:String x:Key="Knowledge.Preview.Page">第 {0} 页</x:String>
+  <x:String x:Key="Knowledge.Preview.OpenPage">打开这一页</x:String>
+  <x:String x:Key="Knowledge.Preview.More">再显示 {0} 段</x:String>
+  <x:String x:Key="Knowledge.Preview.OnlyPage">只显示第 {0} 页的段落</x:String>
+  <x:String x:Key="Knowledge.Preview.ShowAll">显示全部</x:String>
+  <x:String x:Key="Knowledge.Preview.MissingFile">原文件不在原来的位置了（{0}）。下面是知识库里存的文字。</x:String>
 </ResourceDictionary>

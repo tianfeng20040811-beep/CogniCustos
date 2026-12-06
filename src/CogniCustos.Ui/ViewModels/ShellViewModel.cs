@@ -394,6 +394,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             TickPortal(_clock());   // design 03, 3.8: the data source decides whether the check is due
         };
         WirePortalBin();
+        // design 06, F7: "问助手" under a search that found nothing asks the words as a question
+        Study.Knowledge.AskAssistant = words => { InputText = words; SubmitInputCommand.Execute(null); };
         _reminderTimer.Start();
         CheckReminders(_clock());
 

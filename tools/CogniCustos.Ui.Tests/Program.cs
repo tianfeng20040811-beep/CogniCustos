@@ -5059,6 +5059,7 @@ internal static partial class Program
         PolishTests();
         PortalBinTests();
         PortalDailyTests();
+        KnowledgeFullTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;

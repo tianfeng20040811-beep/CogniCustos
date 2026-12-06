@@ -602,6 +602,14 @@ public interface IShellDataSource
     /// <summary>Runs the portal's check when it is due (first call, then hourly or when the day changes) and says what came of it.</summary>
     PortalTickInfo PortalTick(DateTime now) => PortalTickInfo.Nothing;
 
+    /// <summary>Design 06, F7: a material's passages, a page at a time, optionally one page only, with one passage marked.</summary>
+    KnowledgePassagePage KnowledgePassages(string documentId, int? page = null, int skip = 0, int take = 40, string? highlight = null)
+        => KnowledgePassagePage.Empty;
+
+    /// <summary>Design 06, F7: a keyword search over every material (by meaning when there are vectors, F9).</summary>
+    Task<IReadOnlyList<KnowledgeSearchRow>> KnowledgeSearchAsync(string query, bool byMeaning = false, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<KnowledgeSearchRow>>([]);
+
     /// <summary>The 30-day question was answered (any answer); it is asked again 30 days later.</summary>
     void PortalBinAnswered(DateTime now) { }
 

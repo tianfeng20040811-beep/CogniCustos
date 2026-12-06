@@ -1554,4 +1554,23 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Privacy.Portal.Auto">Automatic</x:String>
   <x:String x:Key="Plan.DiscardTitle">Give up this study plan draft?</x:String>
   <x:String x:Key="Plan.DiscardBody">None of its {0} time slot(s) will be written to your calendar. You can make another plan whenever you like.</x:String>
+  <x:String x:Key="Knowledge.Search.Hint">Find in your knowledge base…</x:String>
+  <x:String x:Key="Knowledge.Search.Clear">Clear the search</x:String>
+  <x:String x:Key="Knowledge.Search.Count">{0} match(es)</x:String>
+  <x:String x:Key="Knowledge.Search.None">Nothing found for "{0}".</x:String>
+  <x:String x:Key="Knowledge.Search.NoneHint">Try a word that appears in your materials, or ask the assistant.</x:String>
+  <x:String x:Key="Knowledge.Search.Ask">Ask the assistant</x:String>
+  <x:String x:Key="Knowledge.Preview.Empty">Choose a material to see its passages.</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Local">From the file: {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Portal">Downloaded from the portal: {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.AiSummary">A summary the AI wrote and you confirmed</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Review">From the key points you kept on the review sheet</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Raw">Saved from: {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Legacy">Moved in from an older version</x:String>
+  <x:String x:Key="Knowledge.Preview.Page">Page {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.OpenPage">Open this page</x:String>
+  <x:String x:Key="Knowledge.Preview.More">Show {0} more</x:String>
+  <x:String x:Key="Knowledge.Preview.OnlyPage">Showing only page {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.ShowAll">Show all</x:String>
+  <x:String x:Key="Knowledge.Preview.MissingFile">The original file is no longer at {0}. Below is the text kept in the knowledge base.</x:String>
 </ResourceDictionary>

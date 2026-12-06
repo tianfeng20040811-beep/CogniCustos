@@ -677,53 +677,143 @@
           </ScrollViewer>
         </Border>
 
-        <!-- design 06, F2: the knowledge base, newest first; open, remove in two presses -->
-        <Border Grid.Row="1" Name="KnowledgeListCard" Classes="surface" Padding="0" IsVisible="{Binding Study.ShowKnowledgeList}">
-          <Grid RowDefinitions="Auto,*">
-            <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Knowledge.List.Title}" Margin="20,16,20,8" />
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-              <ItemsControl Name="KnowledgeList" ItemsSource="{Binding Study.Knowledge.Rows}" Margin="12,0,12,12">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:KnowledgeRow">
-                    <Border Classes="kbRow" Classes.selected="{Binding IsSelected}" Padding="8,8" CornerRadius="8">
-                      <Grid ColumnDefinitions="*,Auto,Auto,Auto">
-                        <Button Grid.Column="0" Classes="chipGhost" Padding="0" HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Left" Command="{Binding SelectCommand}"
-                                AutomationProperties.Name="{Binding Name}">
-                          <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                              <TextBlock Classes="body" FontSize="14" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
-                                         MaxWidth="560" Foreground="{DynamicResource Text1}" />
-                              <Border Classes="tagChip" VerticalAlignment="Center"><TextBlock Text="{Binding OriginText}" /></Border>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                              <TextBlock Classes="caption" FontSize="12" Text="{Binding Detail}" />
-                              <TextBlock FontSize="12" Text="{Binding Warning}" IsVisible="{Binding HasWarning}"
-                                         Foreground="{DynamicResource PendingInk}" />
-                            </StackPanel>
-                          </StackPanel>
-                        </Button>
-                        <Button Grid.Column="1" Name="KnowledgeOpen" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"
-                                Content="{DynamicResource Knowledge.Open}" IsVisible="{Binding CanOpen}" Command="{Binding OpenCommand}" />
-                        <Button Grid.Column="2" Name="KnowledgeRemove" Classes="icon" Width="36" Height="36" Margin="4,0,0,0"
-                                VerticalAlignment="Center" IsVisible="{Binding CanRemove}" Command="{Binding RemoveCommand}"
-                                ToolTip.Tip="{Binding RemoveTip}" AutomationProperties.Name="{Binding RemoveTip}">
-                          <TextBlock Classes="glyph" Text="&#xE711;" FontSize="13" />
-                        </Button>
-                        <Button Grid.Column="2" Name="KnowledgeRemoveConfirm" Classes="mini danger" Margin="4,0,0,0"
-                                VerticalAlignment="Center" IsVisible="{Binding Armed}" Command="{Binding RemoveCommand}"
-                                Content="{DynamicResource Knowledge.Delete.Confirm}" />
-                        <Button Grid.Column="3" Name="KnowledgeGoReview" Classes="mini" Margin="4,0,0,0" VerticalAlignment="Center"
-                                IsVisible="{Binding IsReview}" Command="{Binding ReviewCommand}"
-                                Content="{DynamicResource Knowledge.Review.Go}" ToolTip.Tip="{DynamicResource Knowledge.Review.Tip}" />
-                      </Grid>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
+        <!-- design 06, F2 and F7: the knowledge base: a search row; the list (or the results) left, the chosen material's passages right -->
+        <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding Study.ShowKnowledgeList}">
+          <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="0,0,0,12">
+            <Grid Grid.Column="0" Width="320">
+              <TextBox Name="KnowledgeSearchBox" Classes="field" Padding="12,0,36,0" Text="{Binding Study.Knowledge.Query, Mode=TwoWay}"
+                       Watermark="{DynamicResource Knowledge.Search.Hint}" />
+              <Button Classes="icon" Width="28" Height="28" HorizontalAlignment="Right" Margin="0,0,6,0" VerticalAlignment="Center"
+                      IsVisible="{Binding Study.Knowledge.HasQuery}" Command="{Binding Study.Knowledge.ClearSearchCommand}"
+                      AutomationProperties.Name="{DynamicResource Knowledge.Search.Clear}" ToolTip.Tip="{DynamicResource Knowledge.Search.Clear}">
+                <TextBlock Classes="glyph" Text="&#xE711;" FontSize="11" />
+              </Button>
+            </Grid>
           </Grid>
-        </Border>
+          <Grid Grid.Row="1" ColumnDefinitions="1.45*,24,*">
+            <Border Grid.Row="1" Grid.Column="0" Name="KnowledgeListCard" Classes="surface" Padding="0" IsVisible="{Binding !Study.Knowledge.IsSearching}">
+              <Grid RowDefinitions="Auto,*">
+                <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Knowledge.List.Title}" Margin="20,16,20,8" />
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl Name="KnowledgeList" ItemsSource="{Binding Study.Knowledge.Rows}" Margin="12,0,12,12">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:KnowledgeRow">
+                        <Border Classes="kbRow" Classes.selected="{Binding IsSelected}" Padding="8,8" CornerRadius="8">
+                          <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                            <Button Grid.Column="0" Classes="chipGhost" Padding="0" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left" Command="{Binding SelectCommand}"
+                                    AutomationProperties.Name="{Binding Name}">
+                              <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <TextBlock Classes="body" FontSize="14" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                             MaxWidth="560" Foreground="{DynamicResource Text1}" />
+                                  <Border Classes="tagChip" VerticalAlignment="Center"><TextBlock Text="{Binding OriginText}" /></Border>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <TextBlock Classes="caption" FontSize="12" Text="{Binding Detail}" />
+                                  <TextBlock FontSize="12" Text="{Binding Warning}" IsVisible="{Binding HasWarning}"
+                                             Foreground="{DynamicResource PendingInk}" />
+                                </StackPanel>
+                              </StackPanel>
+                            </Button>
+                            <Button Grid.Column="1" Name="KnowledgeOpen" Classes="mini" Margin="8,0,0,0" VerticalAlignment="Center"
+                                    Content="{DynamicResource Knowledge.Open}" IsVisible="{Binding CanOpen}" Command="{Binding OpenCommand}" />
+                            <Button Grid.Column="2" Name="KnowledgeRemove" Classes="icon" Width="36" Height="36" Margin="4,0,0,0"
+                                    VerticalAlignment="Center" IsVisible="{Binding CanRemove}" Command="{Binding RemoveCommand}"
+                                    ToolTip.Tip="{Binding RemoveTip}" AutomationProperties.Name="{Binding RemoveTip}">
+                              <TextBlock Classes="glyph" Text="&#xE711;" FontSize="13" />
+                            </Button>
+                            <Button Grid.Column="2" Name="KnowledgeRemoveConfirm" Classes="mini danger" Margin="4,0,0,0"
+                                    VerticalAlignment="Center" IsVisible="{Binding Armed}" Command="{Binding RemoveCommand}"
+                                    Content="{DynamicResource Knowledge.Delete.Confirm}" />
+                            <Button Grid.Column="3" Name="KnowledgeGoReview" Classes="mini" Margin="4,0,0,0" VerticalAlignment="Center"
+                                    IsVisible="{Binding IsReview}" Command="{Binding ReviewCommand}"
+                                    Content="{DynamicResource Knowledge.Review.Go}" ToolTip.Tip="{DynamicResource Knowledge.Review.Tip}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+
+            <!-- the results of a search: material and page, a snippet with the words marked -->
+            <Border Grid.Column="0" Name="KnowledgeResultsCard" Classes="surface" Padding="0" IsVisible="{Binding Study.Knowledge.IsSearching}">
+              <Grid RowDefinitions="Auto,*">
+                <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{Binding Study.Knowledge.ResultsTitle}" Margin="20,16,20,8" />
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="12,0,12,12" Spacing="2">
+                    <StackPanel Name="KnowledgeNoResults" Spacing="4" Margin="8,4" IsVisible="{Binding Study.Knowledge.NoResults}">
+                      <TextBlock Text="{Binding Study.Knowledge.NoResultsText}" FontSize="13.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                      <TextBlock Text="{DynamicResource Knowledge.Search.NoneHint}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                      <Button Name="KnowledgeAsk" Classes="textLink" HorizontalAlignment="Left" Content="{DynamicResource Knowledge.Search.Ask}"
+                              Command="{Binding Study.Knowledge.AskSearchCommand}" />
+                    </StackPanel>
+                    <ItemsControl Name="KnowledgeResults" ItemsSource="{Binding Study.Knowledge.Results}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SearchResultItem">
+                          <Button Classes="searchRow" Command="{Binding PickCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                  AutomationProperties.Name="{Binding Heading}">
+                            <StackPanel Spacing="2">
+                              <TextBlock Text="{Binding Heading}" FontSize="14" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" MaxHeight="36"
+                                         mvvm:HighlightText.Source="{Binding Snippet}" mvvm:HighlightText.Terms="{Binding Terms}" />
+                            </StackPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+
+            <!-- the chosen material, page by page; a picked result shows only its page with the passage marked -->
+            <Border Grid.Column="2" Name="KnowledgePreviewCard" Classes="surface" Padding="0">
+              <Grid RowDefinitions="Auto,Auto,*">
+                <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{Binding Study.Knowledge.PreviewTitle}" TextTrimming="CharacterEllipsis" Margin="20,16,20,2" />
+                <StackPanel Grid.Row="1" Margin="20,0,20,8" Spacing="2">
+                  <TextBlock Classes="caption" Text="{Binding Study.Knowledge.PreviewFrom}" TextWrapping="Wrap" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding Study.Knowledge.OnlyOnePage}">
+                    <TextBlock Classes="caption" Text="{Binding Study.Knowledge.OnlyPageText}" VerticalAlignment="Center" />
+                    <Button Name="KnowledgeShowAll" Classes="textLink" Content="{DynamicResource Knowledge.Preview.ShowAll}"
+                            Command="{Binding Study.Knowledge.ShowAllCommand}" />
+                  </StackPanel>
+                </StackPanel>
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="20,0,20,16" Spacing="12">
+                    <TextBlock Classes="caption" Text="{DynamicResource Knowledge.Preview.Empty}" IsVisible="{Binding !Study.Knowledge.HasPreview}" />
+                    <ItemsControl Name="KnowledgePassages" ItemsSource="{Binding Study.Knowledge.Preview}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PreviewPage">
+                          <StackPanel Spacing="8" Margin="0,0,0,12">
+                            <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding HasPage}">
+                              <Border Classes="tagChip"><TextBlock Text="{Binding PageText}" /></Border>
+                              <Button Classes="textLink" Content="{DynamicResource Knowledge.Preview.OpenPage}" IsVisible="{Binding CanOpen}"
+                                      Command="{Binding OpenCommand}" />
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding Passages}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:KnowledgePassageInfo">
+                                  <Border CornerRadius="8" Padding="6,4" Margin="0,0,0,8" Classes="passage" Classes.marked="{Binding Highlight}">
+                                    <TextBlock Classes="body" FontSize="14" Text="{Binding Text}" TextWrapping="Wrap" />
+                                  </Border>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Name="KnowledgeMore" Classes="chipGhost" HorizontalAlignment="Left" Content="{Binding Study.Knowledge.MoreText}"
+                            IsVisible="{Binding Study.Knowledge.HasMore}" Command="{Binding Study.Knowledge.MoreCommand}" />
+                  </StackPanel>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+          </Grid>
+        </Grid>
 
         <Border Grid.Row="1" Name="KnowledgeEmpty" Classes="surface" IsVisible="{Binding Study.ShowKnowledgeEmpty}"
                 Width="560" Padding="28,24" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0">

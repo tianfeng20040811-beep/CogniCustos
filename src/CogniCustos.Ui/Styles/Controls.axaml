@@ -655,6 +655,26 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Opacity" Value="1" />
   </Style>
+  <!-- design 06, F7: a search result line (shared with the global search): two lines, a soft tint when pointed at -->
+  <Style Selector="Button.searchRow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="MinHeight" Value="46" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.searchRow /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.searchRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+  <!-- a passage the student came to from a search result -->
+  <Style Selector="Border.passage.marked">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+
   <!-- design 08, U6: the notice bar; the whole bar is the button that closes it -->
   <Style Selector="Button.noticeBar">
     <Setter Property="Padding" Value="14,9" />

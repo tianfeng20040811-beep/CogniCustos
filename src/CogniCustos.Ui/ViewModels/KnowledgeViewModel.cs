@@ -86,7 +86,7 @@ public sealed class KnowledgeRow : ObservableObject
 /// The knowledge-base tab on the study page, smallest version (design 06, F2): the list newest first, open,
 /// remove in two presses, the empty state and the notices. Import goes through <see cref="KnowledgeImportViewModel"/>.
 /// </summary>
-public sealed class KnowledgeViewModel : ObservableObject
+public sealed partial class KnowledgeViewModel : ObservableObject
 {
     private readonly IShellDataSource _source;
     private readonly Func<KnowledgeDocumentInfo, int, Task<string?>> _open;
@@ -166,16 +166,26 @@ public sealed class KnowledgeViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(Selected));
+        if (Selected is { } shown) ShowPreview(shown.Info.Id, null, null);
+        else
+        {
+            _previewFor = null;
+            Preview.Clear();
+            OnPropertyChanged(nameof(HasPreview));
+        }
     }
 
     internal void Select(KnowledgeRow row)
     {
+        var changed = !ReferenceEquals(Selected, row);
         foreach (var other in Rows)
         {
             other.IsSelected = ReferenceEquals(other, row);
             if (!ReferenceEquals(other, row)) other.Armed = false;
         }
         OnPropertyChanged(nameof(Selected));
+        // design 06, F7: the right card shows the chosen material
+        if (changed || _previewFor != row.Info.Id) ShowPreview(row.Info.Id, null, null);
     }
 
     /// <summary>Selects a material by its id (an answer's source that has no file to open).</summary>

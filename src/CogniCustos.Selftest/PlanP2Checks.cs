@@ -66,6 +66,29 @@ internal static partial class Program
             return Task.FromResult(ok && lengths.All(m => m <= 60) && lengths.Sum() == 270);
         });
 
+        await Check("knowledge: a material's passages come a page at a time, in reading order, one page alone when asked", () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "kbpages-" + Guid.NewGuid().ToString("N")[..6]);
+            var rt = CogniCustosRuntime.Create(root);
+            try
+            {
+                var pages = Enumerable.Range(1, 50).Select(i => $"Made-up page {i}. Normal forms and functional dependency, part {i}.").ToList();
+                var doc = rt.Knowledge.Import(new MaterialImport("Made-up lecture.txt", "material", null, pages));
+                var store = rt.KnowledgeStore!;
+                var (first, total) = store.PassagesOf(doc.Id, null, 0, 40);
+                var (rest, _) = store.PassagesOf(doc.Id, null, 40, 40);
+                var (page7, count7) = store.PassagesOf(doc.Id, 7, 0, 40);
+                Console.WriteLine($"      total {total}, first {first.Count} (pages {first.First().Page}-{first.Last().Page}), rest {rest.Count}, page 7: {count7}");
+                return Task.FromResult(total == doc.Passages && first.Count == 40 && rest.Count == total - 40 && first[0].Page == 1
+                                       && first.Select(p => p.Page).SequenceEqual(first.Select(p => p.Page).OrderBy(x => x)) && page7.All(p => p.Page == 7) && count7 >= 1);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
         await Check("plan: only lines about study time are reported as unused", () =>
         {
             var quiet = StudyPlanner.ReadPreferences("用中文回答学习问题。复习题多出选择题。回答先给结论");

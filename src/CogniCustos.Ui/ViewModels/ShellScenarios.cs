@@ -123,6 +123,18 @@ public static class ShellScenarios
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.Navigate(NavPage.Study);
                 break;
+            // design 06, F7: the knowledge tab with a material's passages, and a search with its marked words
+            case "knowledge-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowKnowledgeCommand.Execute(null);
+                break;
+            case "knowledge-search-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowKnowledgeCommand.Execute(null);
+                vm.Study.Knowledge.Query = "用例";
+                break;
             case "study-assistant":
                 vm.Navigate(NavPage.Study);
                 vm.ToggleAssistantCommand.Execute(null);

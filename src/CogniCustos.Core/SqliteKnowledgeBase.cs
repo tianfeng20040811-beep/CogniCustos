@@ -414,6 +414,36 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         }
     }
 
+    /// <summary>
+    /// Design 06, F7: one material's passages in reading order, a page at a time (<paramref name="take"/> of them after
+    /// <paramref name="skip"/>), optionally only one page of the material; with the total, so the page can offer more.
+    /// </summary>
+    public (IReadOnlyList<(long Id, int Page, string Text)> Passages, int Total) PassagesOf(long documentId, int? page = null, int skip = 0, int take = 40)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var count = conn.CreateCommand();
+            count.CommandText = "SELECT COUNT(*) FROM kb_passages WHERE doc_id = $d AND ($p IS NULL OR page = $p);";
+            count.Parameters.AddWithValue("$d", documentId);
+            count.Parameters.AddWithValue("$p", (object?)page ?? DBNull.Value);
+            var total = Convert.ToInt32(count.ExecuteScalar());
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, page, text FROM kb_passages WHERE doc_id = $d AND ($p IS NULL OR page = $p)
+                ORDER BY page, ord, id LIMIT $take OFFSET $skip;
+                """;
+            cmd.Parameters.AddWithValue("$d", documentId);
+            cmd.Parameters.AddWithValue("$p", (object?)page ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$take", Math.Max(1, take));
+            cmd.Parameters.AddWithValue("$skip", Math.Max(0, skip));
+            using var r = cmd.ExecuteReader();
+            var list = new List<(long, int, string)>();
+            while (r.Read()) list.Add((r.GetInt64(0), r.IsDBNull(1) ? 0 : r.GetInt32(1), r.GetString(2)));
+            return (list, total);
+        }
+    }
+
     /// <summary>Which search is in steady use: keyword only until a local embedding model exists (design 06, F9).</summary>
     public string RetrievalMode => "keyword";
 
