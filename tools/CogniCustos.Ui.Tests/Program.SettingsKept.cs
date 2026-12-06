@@ -46,6 +46,30 @@ internal static partial class Program
                   && Localizer.Match("fr") is null && Localizer.Match(" ") is null, "a saved code is not matched to a language the app has");
         });
 
+        // user test 12-06, round 2 follow-up: nothing saved → the system's language; a saved choice always wins
+        Test("first_start_follows_the_system_language_and_a_saved_choice_wins", (_, w) =>
+        {
+            var zhCn = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+            var enUs = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+            Check(Localizer.StartChoice(null, zhCn) == Localizer.Chinese, "nothing saved on Chinese Windows did not give Chinese");
+            Check(Localizer.StartChoice("", enUs) == Localizer.English, "nothing saved on English Windows did not give English");
+            Check(Localizer.StartChoice("en", zhCn) == Localizer.English, "a saved English lost to Chinese Windows");
+            Check(Localizer.StartChoice("zh", enUs) == Localizer.Chinese, "a saved Chinese lost to English Windows");
+            Check(Localizer.StartChoice(null, System.Globalization.CultureInfo.GetCultureInfo("zh-TW")) == Localizer.Chinese
+                  && Localizer.StartChoice(null, System.Globalization.CultureInfo.GetCultureInfo("fr-FR")) == Localizer.English
+                  && Localizer.StartChoice(null, System.Globalization.CultureInfo.InvariantCulture) == Localizer.English
+                  && Localizer.StartChoice("fr", zhCn) == Localizer.Chinese, "other systems or an unknown saved code are not handled");
+
+            // the window opened in the system's choice shows Chinese and does not write the language again
+            Localizer.SetLanguage(Localizer.StartChoice(null, zhCn));
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            w.DataContext = shell;
+            Pump();
+            Check(Localizer.Current == Localizer.Chinese && Localizer.Get("Nav.Today") == "今天", $"the window opened in {Localizer.Current}");
+            Check(source.Languages.Count == 0, $"the window wrote a language: {string.Join(",", source.Languages)}");
+        });
+
         Test("opening_every_settings_page_writes_no_setting_back", (_, w) =>
         {
             var source = new RecordingSource();

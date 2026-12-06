@@ -84,6 +84,17 @@ public static class Localizer
         return null;
     }
 
+    /// <summary>
+    /// The language a first start uses when nothing is saved: Windows shown in Chinese (zh-CN, zh-TW, zh-Hans ...)
+    /// opens in Chinese, anything else in English. The culture is passed in, so tests need not change the process's.
+    /// </summary>
+    public static string FromSystem(System.Globalization.CultureInfo culture) =>
+        Match(culture.Name) == Chinese ? Chinese : English;
+
+    /// <summary>The saved choice when it names a language the app has; otherwise the system's (<see cref="FromSystem"/>).</summary>
+    public static string StartChoice(string? saved, System.Globalization.CultureInfo system) =>
+        Match(saved) ?? FromSystem(system);
+
     public static void SetLanguage(string culture)
     {
         // a code the app has no dictionary for ("zh-CN" saved by hand, "fr") must not stop the window from opening

@@ -58,5 +58,46 @@ internal static partial class Program
                 try { Directory.Delete(dir, true); } catch { /* temp */ }
             }
         });
+
+        // the first start writes the system's language through Update: only an empty UiLanguage is filled in, other
+        // settings stay, a saved choice is left as it is, and saves from other threads meanwhile are not lost
+        await Check("settings: Update fills only an empty language, keeps the rest and loses no save made meanwhile", async () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "settings-update-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            try
+            {
+                SettingsStore.Save(path, new AppSettings { LocalModelSource = "ollama", OllamaModel = "qwen2.5:3b", UseGpu = true });
+                var filled = SettingsStore.Update(path, s => string.IsNullOrWhiteSpace(s.UiLanguage) ? s with { UiLanguage = "zh" } : null);
+                var before = File.ReadAllBytes(path);
+                var left = SettingsStore.Update(path, s => string.IsNullOrWhiteSpace(s.UiLanguage) ? s with { UiLanguage = "en" } : null);
+                var untouched = before.AsSpan().SequenceEqual(File.ReadAllBytes(path));
+                var read = SettingsStore.Load(path);
+
+                // a counter kept in one setting, raised 200 times on four threads while another thread sets the
+                // language again and again: no raise is lost, the other settings stay
+                SettingsStore.Update(path, s => s with { OllamaModel = "0" });
+                var flips = 0;
+                var workers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+                {
+                    for (var i = 0; i < 50; i++)
+                    {
+                        SettingsStore.Update(path, s => s with { OllamaModel = (int.Parse(s.OllamaModel) + 1).ToString() });
+                        Interlocked.Increment(ref flips);
+                    }
+                }));
+                var language = Task.Run(() => { for (var i = 0; i < 50; i++) SettingsStore.Update(path, s => s with { UiLanguage = i % 2 == 0 ? "en" : "zh" }); });
+                await Task.WhenAll(workers.Append(language));
+                var final = SettingsStore.Load(path);
+                Console.WriteLine($"      filled {filled.UiLanguage}; second call left it {left.UiLanguage} (file untouched {untouched}); kept {read.LocalModelSource}/{read.UseGpu}; counter {final.OllamaModel} after {flips} updates, lang {final.UiLanguage}");
+                return filled.UiLanguage == "zh" && left.UiLanguage == "zh" && untouched && read.UiLanguage == "zh"
+                       && read.LocalModelSource == "ollama" && read.UseGpu && final.OllamaModel == "200" && final.UiLanguage == "zh" && final.UseGpu;
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { /* temp */ }
+            }
+        });
     }
 }

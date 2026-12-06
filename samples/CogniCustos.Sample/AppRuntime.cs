@@ -83,7 +83,8 @@ internal static class AppRuntime
 
         // the language is part of the settings: opening the app again keeps the one chosen last time.
         // COGNI_LANG still wins, so the CLI checks can exercise the other language without a window
-        var language = StartLanguage(runtime.SettingsPath);
+        // with nothing saved, the first window start follows Windows' language and remembers it (user test 12-06, round 2)
+        var language = StartLanguage(runtime.SettingsPath, remember: Avalonia.Application.Current is not null);
         // without a window (--ask, --model-status ...) there is no Avalonia application to load the
         // interface dictionary from; only the prompt language applies then
         if (Avalonia.Application.Current is not null) CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
@@ -107,12 +108,33 @@ internal static class AppRuntime
 
     /// <summary>
     /// The language this start uses: COGNI_LANG (the CLI checks), else the one saved last time ("zh-CN" counts as
-    /// "zh"), else the default. A code the app has no dictionary for is passed over, never handed to the window.
+    /// "zh"), else the system's interface language (zh-* Chinese, anything else English). A code the app has no
+    /// dictionary for is passed over, never handed to the window.
+    /// With <paramref name="remember"/> (a window start) and nothing saved at all, the system's choice is written
+    /// into the settings, so a later change of the Windows language does not flip the app. That write goes through
+    /// <see cref="SettingsStore.Update"/> (the same lock and one-step replace as every save) and sets UiLanguage only
+    /// if it is still empty; a saved choice is never written again. <paramref name="system"/> is for the checks.
     /// </summary>
-    public static string StartLanguage(string settingsPath) =>
-        CogniCustos.Ui.Localization.Localizer.Match(Environment.GetEnvironmentVariable("COGNI_LANG"))
-        ?? CogniCustos.Ui.Localization.Localizer.Match(SettingsStore.Load(settingsPath).UiLanguage)
-        ?? CogniCustos.Ui.Localization.Localizer.Current;
+    public static string StartLanguage(string settingsPath, System.Globalization.CultureInfo? system = null, bool remember = false)
+    {
+        if (CogniCustos.Ui.Localization.Localizer.Match(Environment.GetEnvironmentVariable("COGNI_LANG")) is { } forced)
+            return forced;
+
+        var saved = SettingsStore.Load(settingsPath).UiLanguage;
+        var chosen = CogniCustos.Ui.Localization.Localizer.StartChoice(saved, system ?? System.Globalization.CultureInfo.CurrentUICulture);
+        if (!remember || !string.IsNullOrWhiteSpace(saved)) return chosen;
+
+        try
+        {
+            var after = SettingsStore.Update(settingsPath, s => string.IsNullOrWhiteSpace(s.UiLanguage) ? s with { UiLanguage = chosen } : null);
+            // someone saved a choice in between: that one wins
+            return CogniCustos.Ui.Localization.Localizer.Match(after.UiLanguage) ?? chosen;
+        }
+        catch (Exception)
+        {
+            return chosen; // the folder cannot be written: this start still opens in the system's language
+        }
+    }
 
     /// <summary>The roles table's probes and tests, which need the adapters Core cannot see (design 04, 6.2).</summary>
     private static void WireModelRoles(CogniCustosRuntime runtime)

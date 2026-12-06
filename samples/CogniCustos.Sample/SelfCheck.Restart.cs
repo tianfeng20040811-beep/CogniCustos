@@ -46,9 +46,35 @@ internal static partial class SelfCheck
             SettingsStore.Save(settingsPath, SettingsStore.Load(settingsPath) with { UiLanguage = "fr" });
             var unknown = AppRuntime.StartLanguage(settingsPath);
 
+            // nothing saved yet (a new data folder, a classmate's first start): the system's language, remembered once
+            var zhCn = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+            var enUs = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+            var fresh = Path.Combine(root, "restart-first", "settings.json");
+            SettingsStore.Save(fresh, new AppSettings { LocalModelSource = "ollama", OllamaModel = "qwen2.5:3b", UseGpu = true });
+            var firstZh = AppRuntime.StartLanguage(fresh, zhCn, remember: true);
+            var keptZh = SettingsStore.Load(fresh);
+            var laterEn = AppRuntime.StartLanguage(fresh, enUs, remember: true); // Windows switched to English later
+            var firstSavedOk = keptZh.UiLanguage == "zh" && keptZh.LocalModelSource == "ollama" && keptZh.OllamaModel == "qwen2.5:3b" && keptZh.UseGpu
+                               && SettingsStore.Load(fresh).UiLanguage == "zh";
+            var freshEn = Path.Combine(root, "restart-first-en", "settings.json");
+            var firstEn = AppRuntime.StartLanguage(freshEn, enUs, remember: true);
+            var savedEn = SettingsStore.Load(freshEn).UiLanguage;
+            // a CLI start (no window) does not write anything
+            var freshCli = Path.Combine(root, "restart-first-cli", "settings.json");
+            var cliZh = AppRuntime.StartLanguage(freshCli, zhCn);
+            var cliWrote = File.Exists(freshCli);
+            // the student's choice wins over the system's
+            SettingsStore.Save(freshEn, SettingsStore.Load(freshEn) with { UiLanguage = "en" });
+            var chosenEn = AppRuntime.StartLanguage(freshEn, zhCn, remember: true);
+
             var ok = Environment.GetEnvironmentVariable("COGNI_LANG") is { Length: > 0 }
                          ? true // COGNI_LANG wins on purpose; the language lines are not meaningful then
-                         : language == "zh" && regional == "zh" && unknown == CogniCustos.Ui.Localization.Localizer.Current;
+                         : language == "zh" && regional == "zh"
+                           && unknown == CogniCustos.Ui.Localization.Localizer.FromSystem(System.Globalization.CultureInfo.CurrentUICulture)
+                           && firstZh == "zh" && laterEn == "zh" && firstSavedOk && firstEn == "en" && savedEn == "en"
+                           && cliZh == "zh" && !cliWrote && chosenEn == "en";
+            Console.WriteLine($"first    : no language saved + zh-CN -> {firstZh} (saved {keptZh.UiLanguage}, other settings kept {firstSavedOk}), later en-US -> {laterEn}; "
+                              + $"en-US -> {firstEn} (saved {savedEn}); no window -> {cliZh}, wrote {cliWrote}; saved en + zh-CN -> {chosenEn}");
             ok = ok && gpu && cloudSaved && !cloud && checkSaved && check is { ChosenByStudent: true, On: false } && !mcp
                  && filesSaved && !files.IsDefault && string.Equals(Path.GetFullPath(files.Root), Path.GetFullPath(filesRoot), StringComparison.OrdinalIgnoreCase)
                  && lookSaved && look == "navy" && prefsSaved && prefs == new CogniCustos.Ui.ViewModels.ReadingPreferences("en", "brief", false);

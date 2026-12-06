@@ -194,6 +194,23 @@ public static class SettingsStore
         }
     }
 
+    /// <summary>
+    /// Read, change and save while holding the same gate as <see cref="Load"/> and <see cref="Save"/>, so a save made
+    /// elsewhere in this process cannot land in between and be lost. <paramref name="change"/> returns null to leave
+    /// the file as it is. Returns what is in the file afterwards.
+    /// </summary>
+    public static AppSettings Update(string path, Func<AppSettings, AppSettings?> change)
+    {
+        lock (Gate)
+        {
+            var current = Load(path);
+            var next = change(current);
+            if (next is null) return current;
+            Save(path, next);
+            return next with { SchemaVersion = CurrentVersion };
+        }
+    }
+
     public static void Save(string path, AppSettings settings)
     {
         var text = JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion }, Options);
