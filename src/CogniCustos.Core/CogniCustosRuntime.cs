@@ -1156,6 +1156,15 @@ public sealed partial class CogniCustosRuntime
     }
 
     /// <summary>Said by the program, so a model's "done" cannot hide what was not done.</summary>
+    /// <summary>
+    /// Review A4 (12-07): the answer when the model's only text was a wrongly written tool call. "Nothing was done" only
+    /// when nothing was staged this turn; otherwise only that last step was not run (the To confirm note follows).
+    /// </summary>
+    public static string BrokenToolAnswer(int waiting) => waiting > 0
+        ? PromptLanguage.L("最后一步的工具格式写错了，那一步没有执行。", "The last step's tool call was written wrongly, so that step was not run.")
+        : PromptLanguage.L("我想用工具但写错了格式，什么都没有做。请换个说法再问一次。",
+            "I tried to use a tool but wrote it wrongly, so nothing was done. Please ask again in other words.");
+
     private static string RefusedNote(IReadOnlyList<string> tools)
     {
         var what = tools.Distinct().Select(tool => tool switch
@@ -1925,9 +1934,9 @@ public sealed partial class CogniCustosRuntime
             if (removed && waiting == 0)
                 notes.Add(PromptLanguage.L("回答里有没执行的工具指令，已去掉；什么都没有写入。",
                     "The answer held tool commands that were not run; they were removed and nothing was written."));
-            if (removed && answer.Length == 0)
-                answer = PromptLanguage.L("我想用工具但写错了格式，什么都没有做。请换个说法再问一次。",
-                    "I tried to use a tool but wrote it wrongly, so nothing was done. Please ask again in other words.");
+            // review A4 (12-07): "nothing was done" only when nothing was staged earlier in this turn; otherwise the
+            // closing sentence about To confirm says what was done, and the broken last step is passed over
+            if (removed && answer.Length == 0) answer = BrokenToolAnswer(waiting);
             if (waiting > 0)
                 notes.Add(PromptLanguage.L($"还没有写入：{waiting} 条提议在“待确认”里，确认后才生效。",
                     $"Not written yet: {waiting} proposal(s) are waiting in To confirm."));

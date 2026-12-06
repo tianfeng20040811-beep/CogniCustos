@@ -33,6 +33,12 @@ public sealed class DemoReaderService : IReaderService
     /// <summary>Design 14: which result form an action id has (set by the demo data source); null: unknown id.</summary>
     public Func<string, string?>? FormOf { get; set; }
 
+    /// <summary>Tests (review B3/B7, 12-07): a slower or failing whole-file pass; null: the demo outline at once.</summary>
+    public Func<CancellationToken, Task<ReaderOutline>>? OutlineOverride { get; set; }
+
+    /// <summary>Tests (review B3): a slower answer; null: the demo answer at once.</summary>
+    public Func<Task<string>>? AskOverride { get; set; }
+
     public string Title => Localizer.Get(_titleKey ?? "Demo.Reader.Title");
 
     public int PageCount => _pages;
@@ -85,7 +91,7 @@ public sealed class DemoReaderService : IReaderService
     public string TextIn(int page, double x0, double y0, double x1, double y1) =>
         Localizer.Get("Demo.Reader.SelectionText");
 
-    public Task<ReaderOutline> OutlineAsync(CancellationToken ct = default) =>
+    public Task<ReaderOutline> OutlineAsync(CancellationToken ct = default) => OutlineOverride is { } slow ? slow(ct) :
         Task.FromResult(new ReaderOutline(
             Localizer.Get("Demo.Reader.Summary"),
             [
@@ -96,7 +102,7 @@ public sealed class DemoReaderService : IReaderService
             ]));
 
     public Task<string> AskAsync(int page, double x0, double y0, double x1, double y1,
-        string question, CancellationToken ct = default) =>
+        string question, CancellationToken ct = default) => AskOverride is { } slow ? slow() :
         Task.FromResult(Localizer.Get("Demo.Reader.Answer"));
 
     /// <summary>

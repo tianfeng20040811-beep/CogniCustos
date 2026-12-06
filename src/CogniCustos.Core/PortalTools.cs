@@ -94,7 +94,8 @@ public static class PortalTools
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex DueWord = new(
-        @"作业|测验|小测|考试|截止|要交|交了|到期|deadline|due|assignment|quiz|test|exam|submit|submission|tugasan|kuiz",
+        @"作业|测验|小测|考试|截止|要交|交了|到期|\b(?:deadlines?|due(?!\s+to\b)|assignments?|quiz(?:zes)?|tests?|exams?|submit(?:ted)?|submissions?|tugasan|kuiz)\b",
+        // review A3 (12-07): English words as whole words ("example", "latest", "due to" are not about what is due)
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex ReadWord = new(

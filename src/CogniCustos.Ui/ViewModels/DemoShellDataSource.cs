@@ -654,7 +654,14 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public string? SetGpu(bool enabled) => null;
 
-    public IReaderService CreateReader() => new DemoReaderService(KnownDocument) { FormOf = ReaderFormOf };
+    public IReaderService CreateReader() => new DemoReaderService(KnownDocument)
+        { FormOf = ReaderFormOf, OutlineOverride = ReaderOutlineOverride, AskOverride = ReaderAskOverride };
+
+    /// <summary>Tests (review B3/B7, 12-07): passed to every reader made from now on.</summary>
+    public Func<CancellationToken, Task<ReaderOutline>>? ReaderOutlineOverride { get; set; }
+
+    /// <summary>Tests (review B3): passed to every reader made from now on.</summary>
+    public Func<Task<string>>? ReaderAskOverride { get; set; }
 
     // ---------- advanced panel (demo store) ----------
     //

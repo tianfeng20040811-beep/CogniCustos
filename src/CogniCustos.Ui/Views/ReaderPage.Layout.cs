@@ -53,6 +53,7 @@ public sealed partial class ReaderPage
         if (Reader is not { } reader || this.FindControl<Grid>("ReaderColumns") is not { } grid || grid.ColumnDefinitions.Count != 5) return;
         var total = grid.Bounds.Width;
         if (total <= 0) return;
+        if (total > 0) reader.LastTotal = total;
         var (left, middle, right) = reader.Layout.Widths(total);
         var cols = grid.ColumnDefinitions;
         cols[0].Width = new GridLength(left, GridUnitType.Pixel);

@@ -592,7 +592,7 @@
   <x:String x:Key="Portal.Can.1">You sign in in a separate window; the app cannot see your password.</x:String>
   <x:String x:Key="Portal.Can.2">Read only: it never submits work or changes anything on the portal (the portal still records which pages you viewed, as it always does).</x:String>
   <x:String x:Key="Portal.Can.3">It reads only the portal's own site, at most 24 pages each time.</x:String>
-  <x:String x:Key="Portal.Can.4">It reads only when you click &quot;Read once&quot;, or when you ask in chat to read the portal again.</x:String>
+  <x:String x:Key="Portal.Can.4">It reads only when you click &quot;Read once&quot;, when you ask in chat to read the portal again, or once a day after 8:00 if you ticked &quot;Read once a day automatically&quot;.</x:String>
   <x:String x:Key="Portal.Can.5">Nothing goes into your tasks or calendar until you confirm it.</x:String>
   <x:String x:Key="Portal.Can.6">Every read is recorded under Privacy Settings › Reading record.</x:String>
   <x:String x:Key="Portal.Can.7">Your sign-in is kept on this computer until you sign out and clear it.</x:String>

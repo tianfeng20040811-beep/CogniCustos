@@ -37,8 +37,11 @@ public partial class ReaderPage : UserControl
             {
                 if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || Reader is not { } reader) return;
                 e.Handled = true;
+                // review B2 (12-07): like the page, one step per full notch; a sideways swipe is no zoom
+                var direction = MapWheelStep(e.Delta.Y);
+                if (direction == 0) return;
                 var before = reader.MapView.Zoom;
-                var after = Math.Round(Math.Clamp(before + (e.Delta.Y > 0 ? MindMapViewModel.ZoomStep : -MindMapViewModel.ZoomStep),
+                var after = Math.Round(Math.Clamp(before + (direction > 0 ? MindMapViewModel.ZoomStep : -MindMapViewModel.ZoomStep),
                     MindMapViewModel.MinZoom, MindMapViewModel.MaxZoom), 2);
                 if (after == before) return;
                 var at = e.GetPosition(mapScroll);
@@ -126,7 +129,8 @@ public partial class ReaderPage : UserControl
         };
         if (number == 0) return;
         if (_keyRoot?.FocusManager?.GetFocusedElement() is TextBox) return;
-        if (shell.Outbound.IsOpen || shell.Dialog.IsOpen || shell.HelpOpen || shell.Avatar.IsMenuOpen) return;
+        // review B4 (12-07): the avatar's large picture covers the reader too
+        if (shell.Outbound.IsOpen || shell.Dialog.IsOpen || shell.HelpOpen || shell.Avatar.IsMenuOpen || shell.Avatar.IsViewOpen) return;
         if (shell.Reader.RunQuickByNumber(number)) e.Handled = true;
     }
 

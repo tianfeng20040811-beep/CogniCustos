@@ -592,7 +592,7 @@
   <x:String x:Key="Portal.Can.1">在单独的窗口登录，程序看不到密码。</x:String>
   <x:String x:Key="Portal.Can.2">只读：不会提交作业，也不会改门户上的内容（门户会像平时一样记下你看过哪些页面）。</x:String>
   <x:String x:Key="Portal.Can.3">只读门户这一个网站，每次最多 24 页。</x:String>
-  <x:String x:Key="Portal.Can.4">只在你点「读取一次」，或在对话里明确说“重新读一下门户”时读。</x:String>
+  <x:String x:Key="Portal.Can.4">只在你点「读取一次」、在对话里明确说“重新读一下门户”，或你勾选了「每天自动读取一次」（每天 8:00 以后一次）时读。</x:String>
   <x:String x:Key="Portal.Can.5">确认后才写进任务和日程。</x:String>
   <x:String x:Key="Portal.Can.6">每次读取都记在「隐私设置 › 读取记录」里。</x:String>
   <x:String x:Key="Portal.Can.7">登录信息保存在这台电脑上，直到你退出并清除。</x:String>

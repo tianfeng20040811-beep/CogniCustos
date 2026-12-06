@@ -358,12 +358,28 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
 
     private bool _excerpt;
 
-    public RelayCommand RegenerateOutlineCommand => _regenerate ??= new RelayCommand(() =>
+    public RelayCommand RegenerateOutlineCommand => _regenerate ??= new RelayCommand(() => _ = RegenerateOutlineAsync());
+
+    /// <summary>
+    /// Review B7 (12-07): an excerpt never shows without its label. While the pass runs it is taken away (the
+    /// "reading" hint shows); if the pass gives nothing, the excerpt comes back with its label and the button.
+    /// </summary>
+    public async Task RegenerateOutlineAsync()
     {
+        var session = _session;
+        var keptSummary = Summary;
+        var keptExcerpt = _excerpt;
         _outlineRead = false;
+        if (_excerpt) Summary = string.Empty;
         OnPropertyChanged(nameof(SummaryMissing));
-        _ = ReadOutlineAsync();
-    });
+        await ReadOutlineAsync().ConfigureAwait(true);
+        if (session != _session || _outlineRead || IsReading) return;
+        _excerpt = keptExcerpt;
+        Summary = keptSummary;
+        _outlineRead = true;
+        OnPropertyChanged(nameof(SummaryMissing));
+        OnPropertyChanged(nameof(SummaryMissingText));
+    }
 
     private RelayCommand? _regenerate;
 
@@ -667,10 +683,13 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         var question = Question.Trim();
         var (x0, y0, x1, y1) = _selection;
         var excerpt = SelectionText;
+        // review B3 (12-07): the file this question was asked in; another file opened meanwhile drops the answer
+        var session = _session;
 
         try
         {
             var answer = await _service.AskAsync(page, x0, y0, x1, y1, question).ConfigureAwait(true);
+            if (session != _session) return;
             var exchange = new ReaderExchange(page, question, answer, excerpt);
             exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
             Exchanges.Add(exchange);
@@ -680,11 +699,11 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         }
         catch (Exception ex)
         {
-            Status = Localizer.Get("Reader.AskFailed") + " " + ex.Message;
+            if (session == _session) Status = Localizer.Get("Reader.AskFailed") + " " + ex.Message;
         }
         finally
         {
-            IsAsking = false;
+            if (session == _session) IsAsking = false;
         }
     }
 

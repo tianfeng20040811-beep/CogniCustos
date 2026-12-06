@@ -102,6 +102,24 @@ public sealed partial class ReaderPage
     /// <summary>Ctrl+wheel deltas not yet worth a zoom step (review U4).</summary>
     private double _zoomWheel;
 
+    /// <summary>Review B2: the same for the mind map.</summary>
+    private double _mapWheel;
+
+    /// <summary>Review B2: +1 / -1 once the map's Ctrl+wheel deltas add up to a full notch, else 0.</summary>
+    internal int MapWheelStep(double deltaY) => WheelStep(ref _mapWheel, deltaY);
+
+    /// <summary>Adds a wheel delta to <paramref name="sum"/>; a full notch gives its direction and starts again.</summary>
+    public static int WheelStep(ref double sum, double deltaY)
+    {
+        if (deltaY == 0) return 0;
+        if (Math.Sign(deltaY) != Math.Sign(sum)) sum = 0;
+        sum += deltaY;
+        if (Math.Abs(sum) < 1) return 0;
+        var direction = Math.Sign(sum);
+        sum = 0;
+        return direction;
+    }
+
     private void OnPageWheel(object? sender, PointerWheelEventArgs e)
     {
         if (Reader is not { HasPage: true } reader || this.FindControl<ScrollViewer>("PageScroll") is not { } scroll) return;

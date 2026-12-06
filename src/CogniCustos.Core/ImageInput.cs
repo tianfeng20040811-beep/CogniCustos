@@ -228,6 +228,17 @@ public static class ImageEvents
     private static readonly Regex Relative = new(@"大后天|后天|明天|明日|今天|今日|周|星期|礼拜|tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex WeekdayName = new(@"^(?:周|星期|礼拜)[一二三四五六日天]$|^(?:mon|tues|wednes|thurs|fri|satur|sun)day$|^(?:mon|tue|wed|thu|fri|sat|sun)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Review A1: the line holds a weekday name and nothing else worth reading (a date header, not an item).</summary>
+    private static bool WeekdayOnly(string line, string words)
+    {
+        if (Regex.IsMatch(words, @"\d") || !WeekdayName.IsMatch(words.Trim().TrimEnd('.', ','))) return false;
+        var rest = line.Replace(words, string.Empty, StringComparison.Ordinal);
+        return Regex.Replace(rest, @"[\s,，.。:：;；()（）\-–—/、]", string.Empty).Length == 0;
+    }
+
     public static ImageEventScan Find(string imageText, DateTime today, string kind = "image")
     {
         today = today.Date;
@@ -250,14 +261,16 @@ public static class ImageEvents
             if (dates.Count == 0) continue;
             var (words, date) = dates[0];
 
-            // review C6: a weekday on its own line next to a written date ("Thursday" / "26 November 2026"): the written date wins
-            if (!Regex.IsMatch(words, @"\d"))
+            // review C6: a weekday on its own line next to a written date ("Thursday" / "26 November 2026"): the written date wins.
+            // Review A1 (12-07): only a line that is nothing but a weekday name, and only a written date on that same weekday;
+            // "明天 15:00 小组讨论" next to "12月20日 期末考试" is two items, never one
+            if (WeekdayOnly(line, words))
             {
                 var redundant = false;
                 foreach (var j in new[] { i - 1, i + 1, i + 2 })
                 {
                     if (j < 0 || j >= lines.Count) continue;
-                    var near = DatesIn(lines[j], today).Where(d => Regex.IsMatch(d.Text, @"\d")).ToList();
+                    var near = DatesIn(lines[j], today).Where(d => Regex.IsMatch(d.Text, @"\d") && d.Date.DayOfWeek == date.DayOfWeek).ToList();
                     if (near.Count == 0) continue;
                     if (produced.Contains(j)) { redundant = true; break; }
                     (words, date) = near[0];

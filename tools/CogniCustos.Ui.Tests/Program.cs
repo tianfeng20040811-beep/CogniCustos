@@ -5078,6 +5078,7 @@ internal static partial class Program
         LegendHeldTests();
         UserTest1Tests();
         ReaderColumnsTests();
+        ReviewFix1207Tests();
         SettingsKeptTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();

@@ -87,13 +87,25 @@ internal static partial class Program
         {
             var year = DateTime.Today.Year + 1;
             var caps = ImageEvents.Find($"CAT304W WEEK 9 CLASS\n17 DECEMBER {year}, 5:30PM-7PM", DateTime.Today);
-            var split = ImageEvents.Find($"CAT304W Week 9 online class\nThursday\n17 December {year}\n5.30pm to 7pm", DateTime.Today);
+            // a fixed today: 17 December 2026 is a Thursday (review A1: the weekday must agree with the written date)
+            var split = ImageEvents.Find("CAT304W Week 9 online class\nThursday\n17 December 2026\n5.30pm to 7pm", new DateTime(2026, 12, 6));
             var lower = ImageEvents.WrittenDates("can we meet on 11 dec", DateTime.Today);
             var may = ImageEvents.WrittenDates("you may 5 times try it", DateTime.Today);
             Console.WriteLine($"      caps {caps.First?.Date:yyyy-MM-dd} {caps.First?.Start}; split {split.First?.Date:yyyy-MM-dd} {split.First?.Start}-{split.First?.End} timed {split.Timed}; lower {lower.Count}; may {may.Count}");
             return Task.FromResult(caps.First?.Date == new DateTime(year, 12, 17) && caps.First.Start == "17:30"
-                                   && split.First?.Date == new DateTime(year, 12, 17) && split.First.Start == "17:30" && split.Timed == 1
+                                   && split.First?.Date == new DateTime(2026, 12, 17) && split.First.Start == "17:30" && split.Timed == 1
                                    && lower.Count == 1 && lower[0].Date.Month == 12 && lower[0].Date.Day == 11 && may.Count == 0);
+        });
+
+        await Check("review A1 (12-07): two items in a list keep their own dates; a weekday borrows only a written date on that weekday", () =>
+        {
+            var today = new DateTime(2026, 12, 6); // a Sunday
+            var two = ImageEvents.Find("帮我加进日历\n明天下午3点到5点 小组讨论\n12月20日上午9点到11点 期末考试", today, "text");
+            var mismatch = ImageEvents.Find("Thursday\n18 December 2026\n5pm-6pm", today);
+            Console.WriteLine($"      two: first {two.First?.Date:MM-dd} {two.First?.Start} '{two.First?.Title}', timed {two.Timed}; mismatch {mismatch.First?.Date:MM-dd}");
+            return Task.FromResult(two.First?.Date == new DateTime(2026, 12, 7) && two.First.Start == "15:00" && two.Timed == 2
+                                   // 18 December 2026 is a Friday: "Thursday" does not take it
+                                   && mismatch.First?.Date != new DateTime(2026, 12, 18) || mismatch.First is null && two.Timed == 2);
         });
 
         await Check("review T10: an item from pasted text with no title words is not called 'from a picture'", () =>
@@ -208,6 +220,59 @@ internal static partial class Program
             {
                 try { Directory.Delete(dir, true); } catch { }
             }
+        });
+
+        await Check("review A2 (12-07): only a Vulkan native set gets GPU layers and a device pick; a CPU set never does", () =>
+            Task.FromResult(!LlamaModelProvider.UsesVulkanSet("avx2") && !LlamaModelProvider.UsesVulkanSet("noavx")
+                            && !LlamaModelProvider.UsesVulkanSet(null) && !LlamaModelProvider.UsesVulkanSet("default")
+                            && LlamaModelProvider.UsesVulkanSet("vulkan") && LlamaModelProvider.UsesVulkanSet("vulkan+avx2")
+                            && LlamaModelProvider.UsesVulkanSet("vulkan-default")));
+
+        await Check("review A3 (12-07): portal questions need whole due words; 'example', 'latest', 'due to' are not about what is due", () =>
+        {
+            var no = new[] { "portal example page", "show me the latest portal news", "the portal is slow due to the network", "portal attests" };
+            var yes = new[] { "any assignment due on the portal?", "portal deadlines this week", "门户上有什么作业", "is the portal quiz out", "portal tests next week" };
+            var wrong = no.Where(PortalTools.IsPortalQuestion).Concat(yes.Where(m => !PortalTools.IsPortalQuestion(m))).ToList();
+            if (wrong.Count > 0) Console.WriteLine("      wrong: " + string.Join(" | ", wrong));
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("review A4 (12-07): a broken tool call after a staged proposal does not say nothing was done", () =>
+        {
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var none = CogniCustosRuntime.BrokenToolAnswer(0);
+                var staged = CogniCustosRuntime.BrokenToolAnswer(1);
+                PromptLanguage.Set("en");
+                var stagedEn = CogniCustosRuntime.BrokenToolAnswer(2);
+                return Task.FromResult(none.Contains("什么都没有做") && !staged.Contains("什么都没有做") && staged.Contains("没有执行")
+                                       && !stagedEn.Contains("nothing was done"));
+            }
+            finally { PromptLanguage.Set(was); }
+        });
+
+        await Check("review B5 (12-07): Office conversion messages follow the UI language and name Close reading, not 点读", () =>
+        {
+            var was = PromptLanguage.Code;
+            try
+            {
+                var missing = Path.Combine(Path.GetTempPath(), "cc-b5-" + Guid.NewGuid().ToString("N") + ".docx");
+                var pdf = Path.ChangeExtension(missing, ".pdf");
+                PromptLanguage.Set("en");
+                var en = CogniCustos.Documents.OfficePdfConverter.TryConvert(missing, pdf, TimeSpan.FromSeconds(5)) ?? string.Empty;
+                PromptLanguage.Set("zh");
+                var zh = CogniCustos.Documents.OfficePdfConverter.TryConvert(missing, pdf, TimeSpan.FromSeconds(5)) ?? string.Empty;
+                var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+                var t = typeof(CogniCustos.Documents.OfficePdfConverter);
+                var saveZh = t.GetField("SaveAsZh", flags)?.GetValue(null) as string ?? string.Empty;
+                var saveEn = t.GetField("SaveAsEn", flags)?.GetValue(null) as string ?? string.Empty;
+                Console.WriteLine($"      en: {en}; zh: {zh}");
+                return Task.FromResult(en.StartsWith("File not found", StringComparison.Ordinal) && zh.StartsWith("文件不存在", StringComparison.Ordinal)
+                                       && saveZh.Contains("资料精读") && !saveZh.Contains("点读") && saveEn.Contains("Close reading"));
+            }
+            finally { PromptLanguage.Set(was); }
         });
 
         await Check("review C9/S7: Intel's integrated 'Arc(TM) Graphics' is not taken for a discrete card; an Arc A770 still is", () =>

@@ -39,7 +39,7 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
     }
 
     /// <summary>What this instance will actually use, for logs and the settings page.</summary>
-    public string Backend => _preferVulkan && _gpuLayers > 0
+    public string Backend => _preferVulkan && _gpuLayers > 0 && !VulkanMissing
         ? PromptLanguage.L($"vulkan · {_gpuLayers} 层", $"vulkan · {_gpuLayers} layers")
         : "cpu";
 
@@ -144,12 +144,18 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
     {
         var native = Path.Combine(AppContext.BaseDirectory, "runtimes",
             RuntimeInformation.RuntimeIdentifier, "native");
-        if (!Directory.Exists(native)) return;
+        if (!Directory.Exists(native))
+        {
+            // no native folders to choose from (a development layout): the loader's own pick, as before
+            LastNativeSet = _preferVulkan && _gpuLayers > 0 ? "vulkan-default" : "default";
+            return;
+        }
 
         var cpuName = CpuBuild(native);
         var cpu = cpuName.Length == 0 ? native : Path.Combine(native, cpuName);
         var vulkan = Path.Combine(native, "vulkan");
         var wantVulkan = _preferVulkan && _gpuLayers > 0 && Directory.Exists(vulkan);
+        VulkanMissing = false;
         if (wantVulkan && !VulkanLoads())
         {
             wantVulkan = false;
@@ -204,6 +210,9 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             catch (UnauthorizedAccessException) { }
         }
     }
+
+    /// <summary>Review A2: the native set that was put beside the program is the Vulkan one.</summary>
+    public static bool UsesVulkanSet(string? nativeSet) => nativeSet?.StartsWith("vulkan", StringComparison.Ordinal) == true;
 
     /// <summary>Which native set the last load used ("avx2", "vulkan+avx2", "noavx"); null before the first load.</summary>
     public static string? LastNativeSet { get; private set; }
@@ -364,10 +373,11 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         var parameters = new ModelParams(ResolveLoadPath())
         {
             ContextSize = (uint)_contextSize,
-            GpuLayerCount = _gpuLayers,
+            // review A2 (12-07): with the CPU set loaded (no usable Vulkan) no layer goes to a GPU and no device is named
+            GpuLayerCount = UsesVulkanSet(LastNativeSet) ? _gpuLayers : 0,
         };
 
-        if (_preferVulkan && _gpuLayers > 0)
+        if (_preferVulkan && _gpuLayers > 0 && UsesVulkanSet(LastNativeSet))
         {
             // 0.30 hands device selection to llama.cpp via these names; without it the
             // Vulkan build loads but keeps every layer on the CPU. User test 12-06 (#22): Vulkan0 is often the
@@ -387,6 +397,13 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             throw new InvalidOperationException(CogniCustos.Core.PromptLanguage.L(
                 "内置模型的显卡加速（Vulkan）在这台电脑上启动不了，可能是显卡驱动太旧或不支持。请在设置的「模型配置」里关掉硬件加速，改用 CPU 运行，然后重新打开程序。",
                 "The built-in model's graphics acceleration (Vulkan) could not start on this computer; the graphics driver may be too old or not support it. Turn hardware acceleration off under Settings › Model Configuration to run on the CPU, then restart the app."), ex);
+        }
+        catch (Exception ex) when (ex.GetType().Name.Contains("UnknownDevice", StringComparison.Ordinal))
+        {
+            // review A2: a device name the loaded build does not know; say it in the student's words
+            throw new InvalidOperationException(CogniCustos.Core.PromptLanguage.L(
+                "内置模型找不到可用的显卡。请在设置的「模型配置」里关掉硬件加速，改用 CPU 运行。",
+                "The built-in model found no graphics card it can use. Turn hardware acceleration off under Settings › Model Configuration to run on the CPU."), ex);
         }
         catch (Exception ex) when (IsNativeLoadFailure(ex))
         {

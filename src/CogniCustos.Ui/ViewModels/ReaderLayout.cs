@@ -32,6 +32,34 @@ public sealed record ReaderLayout(string Collapsed, double LeftWidth, double Rig
     /// The three column widths for a total width: a collapsed column is a strip, the page column takes what is left,
     /// and a side column gives way (never below its minimum) when the window is too narrow for the page's minimum.
     /// </summary>
+    /// <summary>
+    /// Review B1 (12-07): with all three columns open, the kept widths made to fit <paramref name="total"/>: the side other
+    /// than <paramref name="keep"/> gives way first (never below its minimum), then <paramref name="keep"/> itself.
+    /// </summary>
+    public ReaderLayout Fit(double total, string keep)
+    {
+        if (Collapsed.Length > 0 || total <= 0) return this;
+        var room = Math.Max(0, total - 2 * Gap) - MinMiddle;
+        var left = LeftWidth;
+        var right = RightWidth;
+        var over = left + right - room;
+        if (over <= 0) return this;
+        if (keep == "left")
+        {
+            var give = Math.Min(over, Math.Max(0, right - MinRight));
+            right -= give;
+            left = Math.Max(MinLeft, left - (over - give));
+        }
+        else
+        {
+            var give = Math.Min(over, Math.Max(0, left - MinLeft));
+            left -= give;
+            right = Math.Max(MinRight, right - (over - give));
+        }
+
+        return this with { LeftWidth = left, RightWidth = right };
+    }
+
     public (double Left, double Middle, double Right) Widths(double total)
     {
         var free = Math.Max(0, total - 2 * Gap);

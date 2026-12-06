@@ -19,6 +19,9 @@ public sealed partial class ReaderViewModel
 
     public ReaderLayout Layout => _layout;
 
+    /// <summary>Review B1: the columns' total width when the view last laid them out (0 before that).</summary>
+    public double LastTotal { get; set; }
+
     /// <summary>Where the layout is kept; the kept one is applied at once.</summary>
     public void UseLayoutStore(Func<ReaderLayout> load, Action<ReaderLayout> save)
     {
@@ -52,7 +55,9 @@ public sealed partial class ReaderViewModel
     public RelayCommand ToggleColumnCommand => _toggleColumn ??= new RelayCommand((object? p) =>
     {
         if (p is not string column || column is not ("left" or "middle" or "right")) return;
-        SetLayout(_layout with { Collapsed = _layout.Collapsed == column ? string.Empty : column }, keep: true);
+        var next = _layout with { Collapsed = _layout.Collapsed == column ? string.Empty : column };
+        // review B1: a side column opened again fits beside the other one, which may have grown meanwhile
+        SetLayout(next.Fit(LastTotal, _layout.Collapsed), keep: true);
     });
 
     private RelayCommand? _toggleColumn;
@@ -70,7 +75,8 @@ public sealed partial class ReaderViewModel
         var free = total - 2 * ReaderLayout.Gap;
         var right = RightCollapsed ? ReaderLayout.Strip : _layout.Widths(total).Right;
         var max = Math.Max(ReaderLayout.MinLeft, free - right - ReaderLayout.MinMiddle);
-        SetLayout(_layout with { LeftWidth = Math.Clamp(newLeftWidth, ReaderLayout.MinLeft, max) }, keep: false);
+        LastTotal = total;
+        SetLayout((_layout with { LeftWidth = Math.Clamp(newLeftWidth, ReaderLayout.MinLeft, max) }).Fit(total, "left"), keep: false);
     }
 
     /// <summary>A drag of the bar right of the page column (or between the two columns when the page is collapsed).</summary>
@@ -87,7 +93,8 @@ public sealed partial class ReaderViewModel
         var free = total - 2 * ReaderLayout.Gap;
         var left = LeftCollapsed ? ReaderLayout.Strip : _layout.Widths(total).Left;
         var max = Math.Max(ReaderLayout.MinRight, free - left - ReaderLayout.MinMiddle);
-        SetLayout(_layout with { RightWidth = Math.Clamp(newRightWidth, ReaderLayout.MinRight, max) }, keep: false);
+        LastTotal = total;
+        SetLayout((_layout with { RightWidth = Math.Clamp(newRightWidth, ReaderLayout.MinRight, max) }).Fit(total, "right"), keep: false);
     }
 
     /// <summary>The drag ended: keep the widths.</summary>
@@ -97,8 +104,8 @@ public sealed partial class ReaderViewModel
     public void ResetBar(string bar)
     {
         if (MiddleCollapsed) SetLayout(_layout with { SplitShare = 0.5 }, keep: true);
-        else if (bar == "left") SetLayout(_layout with { LeftWidth = ReaderLayout.DefaultLeft }, keep: true);
-        else SetLayout(_layout with { RightWidth = ReaderLayout.DefaultRight }, keep: true);
+        else if (bar == "left") SetLayout((_layout with { LeftWidth = ReaderLayout.DefaultLeft }).Fit(LastTotal, "left"), keep: true);
+        else SetLayout((_layout with { RightWidth = ReaderLayout.DefaultRight }).Fit(LastTotal, "right"), keep: true);
     }
 
     private void SetShare(double share, bool keep) =>
