@@ -922,12 +922,20 @@ public sealed class StudyPlanViewModel : ObservableObject
         {
             var miss = plan.Unplaced.FirstOrDefault(m => m.TaskKey == task.Key);
             var chosenColour = PlanColors.Match(task.Title, plan.Colors) is not null;
+            // design 02, F2-4: in the draft, already in the calendar (past, to come); none in the draft but still needed: "not planned yet"
+            var drafted = plan.Blocks.Where(b => b.TaskKey == task.Key).Sum(b => (int)(b.End - b.Start).TotalMinutes);
+            var notYet = drafted == 0 && miss is null && plan.Reference is not null && task.PastMinutes + task.ComingMinutes < task.NeedMinutes;
             Legend.Add(new PlanLegendChip(task.Key, task.Title, plan.HueOf(task.Key), chosenColour,
                 StudyPlanText.Due(task.Due, today, task.DaysLate), task.DaysLate is not null || (task.Due.Date - today).Days <= 1,
                 miss?.MinutesLeft ?? 0, OpenColors)
             {
                 DuePhrase = StudyPlanText.DuePhrase(task, today),
                 EffortText = StudyPlanText.Effort(task),
+                HeldText = string.Join(Environment.NewLine,
+                    string.Format(Localizer.Get("Plan.Legend.HeldPast"), StudyPlanText.Hours(task.PastMinutes)),
+                    string.Format(Localizer.Get("Plan.Legend.HeldComing"), StudyPlanText.Hours(task.ComingMinutes)),
+                    string.Format(Localizer.Get("Plan.Legend.HeldDraft"), StudyPlanText.Hours(drafted))),
+                NotYet = notYet,
             });
         }
     }
@@ -1627,6 +1635,14 @@ public sealed class PlanLegendChip : ObservableObject
     /// <summary>"按考试类估计：共 4.5 小时（3 段 × 1.5 小时）": the tip's second line (R12).</summary>
     public string EffortText { get; init; } = string.Empty;
 
+    /// <summary>Design 02, F2-4: the three lines of what is already held: past in the calendar, to come, in this draft.</summary>
+    public string HeldText { get; init; } = string.Empty;
+
+    /// <summary>F2-4: none of it in the draft, but it still needs time: "· 还没排" (not red).</summary>
+    public bool NotYet { get; init; }
+
+    public string NotYetText => NotYet ? Localizer.Get("Plan.Legend.NotYet") : string.Empty;
+
     public string Tip
     {
         get
@@ -1634,6 +1650,7 @@ public sealed class PlanLegendChip : ObservableObject
             var what = IsShort ? $"{FullTitle} {ShortText}" : string.Format(Localizer.Get("Plan.Legend.Tip"), FullTitle, DuePhrase.Length > 0 ? DuePhrase : DueText);
             var lines = new List<string> { what };
             if (EffortText.Length > 0) lines.Add(EffortText);
+            if (HeldText.Length > 0) lines.Add(HeldText);
             lines.Add(Localizer.Get("Plan.Color.Hint"));
             return string.Join(Environment.NewLine, lines);
         }

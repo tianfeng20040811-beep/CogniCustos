@@ -393,6 +393,8 @@
                   <TextBlock Classes="due" Classes.soon="{Binding IsSoon}" Text="{Binding DueText}" />
                 </StackPanel>
                 <TextBlock Classes="due soon" Text="{Binding ShortText}" IsVisible="{Binding ShowShort}" />
+                <!-- design 02, F2-4: none in the draft yet, a trial could place it (not red) -->
+                <TextBlock Classes="due" Text="{Binding NotYetText}" IsVisible="{Binding NotYet}" />
               </StackPanel>
             </Button>
           </DataTemplate>

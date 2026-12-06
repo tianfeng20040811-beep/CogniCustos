@@ -1,0 +1,40 @@
+using CogniCustos.Ui.Localization;
+using CogniCustos.Ui.ViewModels;
+
+namespace CogniCustos.Ui.Tests;
+
+/// <summary>Design 02, F2-4: the legend says what is already held for a task, and "not planned yet" when none is in the draft.</summary>
+internal static partial class Program
+{
+    private static void LegendHeldTests()
+    {
+        Test("plan_legend_says_what_is_held_and_not_planned_yet", (_, _) =>
+        {
+            var blocks = new List<PlanBlock> { new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)) };
+            var snapshot = PlanSnapshot(blocks);
+            var source = new RecordingSource
+            {
+                PlanDraft = snapshot with
+                {
+                    Tasks = [snapshot.Tasks[0] with { PastMinutes = 90, ComingMinutes = 0 }, snapshot.Tasks[1]],
+                },
+            };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var quiz = shell.StudyPlan.Legend.Single(c => c.TaskKey == "t1");
+                var essay = shell.StudyPlan.Legend.Single(c => c.TaskKey == "t2");
+                Check(!quiz.NotYet && essay.NotYet && essay.NotYetText == Localizer.Get("Plan.Legend.NotYet"), "the essay with no block is not said as not planned yet");
+                Check(quiz.Tip.Contains(string.Format(Localizer.Get("Plan.Legend.HeldPast"), "1.5"))
+                      && quiz.Tip.Contains(string.Format(Localizer.Get("Plan.Legend.HeldDraft"), "1.5")), $"the tip does not say what is held: {quiz.Tip}");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+    }
+}

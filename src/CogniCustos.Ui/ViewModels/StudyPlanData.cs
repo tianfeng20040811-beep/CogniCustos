@@ -14,7 +14,17 @@ namespace CogniCustos.Ui.ViewModels;
 public sealed record PlanTask(string Key, string Title, DateTime Due,
     string Kind = "other",
     int Blocks = 0, int BlockMinutes = 0,
-    int? DaysLate = null);
+    int? DaysLate = null)
+{
+    /// <summary>Design 02, F2-4 (legend tip): study time for it already in the calendar and already past, in minutes.</summary>
+    public int PastMinutes { get; init; }
+
+    /// <summary>F2-4: study time for it already in the calendar and still to come, in minutes.</summary>
+    public int ComingMinutes { get; init; }
+
+    /// <summary>The time it needs in all (R12), in minutes.</summary>
+    public int NeedMinutes => Blocks * BlockMinutes;
+}
 
 /// <summary>"Already planned" (R6 Covered): the tasks that have their time, how many entries are still to come, the next one.</summary>
 public sealed record PlanCovered(IReadOnlyList<string> Tasks, int Coming, DateTime? Next);

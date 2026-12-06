@@ -224,10 +224,19 @@ public sealed partial class RuntimeShellDataSource
         };
     }
 
-    private static PlanTask TaskOf(PlanWork work) =>
-        new(TaskKey(work.Task.Id), work.Task.Title, ToDate(work.Day),
+    private static PlanTask TaskOf(PlanWork work)
+    {
+        // design 02, F2-4: what the calendar already holds for it, split into past and still to come
+        var coming = work.Coming.Sum(b => TimeSpan.TryParse(b.End, CultureInfo.InvariantCulture, out var e) && TimeSpan.TryParse(b.Start, CultureInfo.InvariantCulture, out var s) && e > s
+            ? (int)(e - s).TotalMinutes : 0);
+        return new(TaskKey(work.Task.Id), work.Task.Title, ToDate(work.Day),
             work.Kind switch { PlanKind.Exam => "exam", PlanKind.Work => "work", _ => "other" },
-            work.Blocks, work.BlockMinutes, work.DaysLate);
+            work.Blocks, work.BlockMinutes, work.DaysLate)
+        {
+            ComingMinutes = Math.Min(coming, work.HaveMinutes),
+            PastMinutes = Math.Max(0, work.HaveMinutes - coming),
+        };
+    }
 
     private static DateTime? StartOf(ScheduleBlock entry) =>
         DateOnly.TryParseExact(entry.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)

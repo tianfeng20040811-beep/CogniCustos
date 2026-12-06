@@ -1843,4 +1843,8 @@
   <x:String x:Key="Calendar.Paired.Delete">也删掉任务</x:String>
   <x:String x:Key="Calendar.Paired.Keep">保留任务</x:String>
   <x:String x:Key="Calendar.Paired.Deleted">任务也删掉了。</x:String>
+  <x:String x:Key="Plan.Legend.NotYet">· 还没排</x:String>
+  <x:String x:Key="Plan.Legend.HeldPast">日历里已经过去的：{0} 小时</x:String>
+  <x:String x:Key="Plan.Legend.HeldComing">已经排好的：{0} 小时</x:String>
+  <x:String x:Key="Plan.Legend.HeldDraft">这份草稿里的：{0} 小时</x:String>
 </ResourceDictionary>

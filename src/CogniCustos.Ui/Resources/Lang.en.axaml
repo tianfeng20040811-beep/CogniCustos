@@ -1844,4 +1844,8 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Calendar.Paired.Delete">Delete the task too</x:String>
   <x:String x:Key="Calendar.Paired.Keep">Keep the task</x:String>
   <x:String x:Key="Calendar.Paired.Deleted">The task was deleted too.</x:String>
+  <x:String x:Key="Plan.Legend.NotYet">· not planned yet</x:String>
+  <x:String x:Key="Plan.Legend.HeldPast">In the calendar, already past: {0} h</x:String>
+  <x:String x:Key="Plan.Legend.HeldComing">Already planned, still to come: {0} h</x:String>
+  <x:String x:Key="Plan.Legend.HeldDraft">In this draft: {0} h</x:String>
 </ResourceDictionary>
