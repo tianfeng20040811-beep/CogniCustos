@@ -63,6 +63,9 @@ internal static class Program
         }
 
         // development only: a made-up Moodle on 127.0.0.1, to try the portal in the app without the school's site
+        // design 04, G16: a server that takes connections and never answers, for trying the cloud wait in the real window
+        if (args.Contains("--cloud-silent")) return CloudSilent.Run(args);
+
         // design 03, C4: read the made-up portal once into a test folder, so a real run has portal data
         if (args.Contains("--portal-fake-read")) return PortalFakeRead.Run();
 
