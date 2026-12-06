@@ -1048,6 +1048,7 @@ internal static partial class Program
                 ("settings-reader-zh", () => ShellScenarios.Apply(vm, "settings-reader-zh")),
                 ("settings-reader-edit-zh", () => ShellScenarios.Apply(vm, "settings-reader-edit-zh")),
                 ("avatar-menu-zh", () => ShellScenarios.Apply(vm, "avatar-menu-zh")),
+                ("reader-mapview-zh", () => ShellScenarios.Apply(vm, "reader-mapview-zh")),
                 ("avatar-set-menu", () => ShellScenarios.Apply(vm, "avatar-set-menu")),
                 ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
                 ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
@@ -5065,6 +5066,9 @@ internal static partial class Program
         ReminderDoneTests();
         ReaderQuickTests();
         AvatarTests();
+        ReaderKeyTests();
+        WaitingTests();
+        MapViewTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
         // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----

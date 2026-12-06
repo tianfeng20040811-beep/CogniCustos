@@ -130,6 +130,11 @@ public sealed class StorageViewModel : ObservableObject
         ? "Settings.Storage.Checking"
         : "Settings.Storage.CheckUpdate");
 
+    /// <summary>Design 08, F-A5: "v1.0.14" under the settings sections; empty when the version is not known.</summary>
+    public string ProductVersion => VersionText.Length > 0 ? "v" + VersionText : string.Empty;
+
+    public bool HasProductVersion => ProductVersion.Length > 0;
+
     public string VersionLine => string.Format(Localizer.Get("Settings.Storage.Version"), VersionText);
 
     /// <summary>The version the last check found, empty when the check found nothing newer.</summary>
@@ -170,6 +175,8 @@ public sealed class StorageViewModel : ObservableObject
         DataRootText = dataRoot;
         VersionText = version;
         OnPropertyChanged(nameof(VersionLine));
+        OnPropertyChanged(nameof(ProductVersion));
+        OnPropertyChanged(nameof(HasProductVersion));
     }
 
     public void BeginUpdate()

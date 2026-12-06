@@ -117,8 +117,8 @@
                             <ItemsControl.ItemTemplate>
                               <DataTemplate x:DataType="vm:DayChip">
                                 <!-- a cut title is shown whole when the pointer rests on it; a deadline is red (design 12, 5.3) -->
-                                <Border Classes="dayChip" Classes.deadline="{Binding IsDeadline}" ToolTip.Tip="{Binding Tip}">
-                                  <TextBlock Text="{Binding Title}" FontSize="12"
+                                <Border Classes="dayChip" Classes.deadline="{Binding IsDeadline}" Classes.waiting="{Binding IsWaiting}" ToolTip.Tip="{Binding Tip}">
+                                  <TextBlock Text="{Binding Shown}" FontSize="12"
                                              TextTrimming="CharacterEllipsis" />
                                 </Border>
                               </DataTemplate>
@@ -188,6 +188,21 @@
                         </DataTemplate>
                         </ContentControl.ContentTemplate>
                       </ContentControl>
+                      <!-- design 12, F13: still waiting in To confirm: labelled, one way to it -->
+                      <Border Classes="entryRow waiting" Name="WaitingRow" IsVisible="{Binding IsWaiting}">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <Border Classes="tagChip portal"><TextBlock Text="{Binding WaitingTag}" /></Border>
+                              <TextBlock Classes="caption" Text="{Binding When}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap" Foreground="{DynamicResource Text2}"
+                                       MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                          </StackPanel>
+                          <Button Grid.Column="1" Name="WaitingOpenInbox" Classes="mini" Margin="8,0,8,0" VerticalAlignment="Center"
+                                  Content="{Binding InboxLabel}" Command="{Binding InboxCommand}" />
+                        </Grid>
+                      </Border>
                       <Border Classes="entryRow deadline" IsVisible="{Binding IsDeadline}">
                         <Grid ColumnDefinitions="*,Auto,Auto">
                           <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">

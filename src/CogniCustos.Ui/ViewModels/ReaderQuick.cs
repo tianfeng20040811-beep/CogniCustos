@@ -18,6 +18,7 @@ public sealed class ReaderQuickButton : ObservableObject
         var instruction = action.Instruction.Trim();
         if (instruction.Length == 0) instruction = Localizer.Get("Reader.Quick.Name." + action.Id);
         Tip = string.Format(Localizer.Get("Reader.Quick.Tip"), Name, instruction.Length > 80 ? instruction[..80] + "…" : instruction);
+        if (number > 0) Tip = string.Format(Localizer.Get("Reader.Quick.Tip.Key"), Tip, number); // design 14, R6
         RunCommand = new RelayCommand(() => _ = run(this), canRun);
     }
 

@@ -361,6 +361,13 @@ public static class ShellScenarios
                 vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == (state == "reader-map-zh" ? ReaderActionIds.MindMap : ReaderActionIds.Explain)))
                     .GetAwaiter().GetResult();
                 break;
+            case "reader-mapview-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
+                vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == ReaderActionIds.MindMap)).GetAwaiter().GetResult();
+                vm.Reader.OpenMapCommand.Execute(vm.Reader.Exchanges.LastOrDefault());
+                break;
             case "settings-reader-zh":
             case "settings-reader-edit-zh":
             case "settings-reader":

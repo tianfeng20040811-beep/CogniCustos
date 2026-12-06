@@ -185,6 +185,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             Cards[0].Refresh();
             RefreshTimeViews();
         });
+        Calendar.InboxRequested += () => Navigate(NavPage.Inbox); // design 12, F13
         Calendar.TasksRequested += id =>
         {
             Navigate(NavPage.Tasks);
@@ -1851,6 +1852,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         else if (Dialog.IsOpen) Dialog.CancelCommand.Execute(null);
         else if (HelpOpen) CloseFloating();
         else if (Calendar.IsVisible) Calendar.Close();
+        else if (Reader.MapView.IsOpen) Reader.MapView.Close(); // design 14, 5.5: the map panel before the reader
         else if (Reader.IsOpen) Reader.Close();
         else if (Advanced.IsOpen) Advanced.Close();
         else if (IsTasksPage && !SettingsOpen && Tasks.CancelPending()) { }
@@ -2024,6 +2026,14 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         var notice = card.Notice;
         DismissReminder(card);
+        if (card.IsWaiting)
+        {
+            // design 12, O7: a waiting item opens To confirm, where it can be confirmed
+            Today.CloseList();
+            Navigate(NavPage.Inbox);
+            return;
+        }
+
         OpenItem(notice);
     }
 

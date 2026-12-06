@@ -154,11 +154,21 @@ public sealed class CalendarDayRow : ObservableObject
 
     public string Ref => Item.Ref;
 
-    public bool IsEntry => !Item.IsDeadline;
+    public bool IsEntry => !Item.IsDeadline && !Item.Waiting;
 
-    public bool IsDeadline => Item.IsDeadline;
+    public bool IsDeadline => Item.IsDeadline && !Item.Waiting;
 
     public bool IsWaiting => Item.Waiting;
+
+    public bool IsNotWaiting => !Item.Waiting;
+
+    /// <summary>Design 12, F13: "待确认" in front of a waiting row.</summary>
+    public string WaitingTag => Localizer.Get("Inbox.Title");
+
+    /// <summary>A waiting row's only button: open To confirm.</summary>
+    public RelayCommand? InboxCommand { get; init; }
+
+    public string InboxLabel => Localizer.Get("Reminder.OpenInbox");
 
     /// <summary>The entry's own row (edit, two-step delete); null for a deadline.</summary>
     public CalendarEntryRow? Entry { get; }
@@ -272,6 +282,9 @@ public sealed class CalendarViewModel : ObservableObject
 
     /// <summary>The tasks page should open on this task (去任务页 on a deadline row).</summary>
     public event Action<string>? TasksRequested;
+
+    /// <summary>Design 12, F13: a waiting row's button.</summary>
+    public event Action? InboxRequested;
 
     public DateTime SelectedDate => _selectedDate;
 
@@ -458,8 +471,15 @@ public sealed class CalendarViewModel : ObservableObject
 
             var rows = entries.ToDictionary(e => CalendarItemView.Entry + ":" + e.Id, e => new CalendarEntryRow(e, BeginEdit, Delete));
             foreach (var row in rows.Values) DayEntries.Add(row);
-            foreach (var item in items.Where(i => !i.Waiting))
+            foreach (var item in items)
             {
+                if (item.Waiting)
+                {
+                    // design 12, F13: labelled, and the one button goes to To confirm
+                    DayRows.Add(new CalendarDayRow(item, null, null, null) { InboxCommand = new RelayCommand(() => InboxRequested?.Invoke()) });
+                    continue;
+                }
+
                 if (item.IsDeadline)
                 {
                     var id = item.Id;
@@ -826,7 +846,7 @@ public sealed class CalendarViewModel : ObservableObject
             all = [];
         }
 
-        var byDay = all.Where(i => !i.Waiting)
+        var byDay = all
             .GroupBy(i => i.Day.Date)
             .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -846,7 +866,7 @@ public sealed class CalendarViewModel : ObservableObject
                     IsToday = date.Date == today,
                     IsSelected = date.Date == _selectedDate,
                     Chips = entries.Take(CalendarDay.MaxChips).Select(e => new DayChip(e.Title, e.IsDeadline, e.Waiting)).ToList(),
-                    EntryCount = entries.Count,
+                    EntryCount = entries.Count(e => !e.Waiting), // F13: waiting items are not counted
                 };
                 cell.SelectCommand = new RelayCommand(() => SelectDay(cell.Date));
                 days.Add(cell);

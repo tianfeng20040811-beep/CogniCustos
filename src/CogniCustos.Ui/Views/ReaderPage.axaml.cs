@@ -57,6 +57,96 @@ public partial class ReaderPage : UserControl
         }
     }
 
+    // ---------- design 14, R6 (P3): number keys 1 to 9 run the quick actions ----------
+
+    private TopLevel? _keyRoot;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _keyRoot = TopLevel.GetTopLevel(this);
+        _keyRoot?.AddHandler(KeyDownEvent, OnRootKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _keyRoot?.RemoveHandler(KeyDownEvent, OnRootKeyDown);
+        _keyRoot = null;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// <summary>
+    /// A digit with no modifier, while the reader is open, the focus is not in a text box and nothing lies on top
+    /// (the send check, a dialog, help, the avatar menu): the quick action with that number.
+    /// </summary>
+    private void OnRootKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not ShellViewModel shell || !shell.Reader.IsOpen || !IsEffectivelyVisible) return;
+        if (e.KeyModifiers != KeyModifiers.None) return;
+        var number = e.Key switch
+        {
+            >= Key.D1 and <= Key.D9 => e.Key - Key.D1 + 1,
+            >= Key.NumPad1 and <= Key.NumPad9 => e.Key - Key.NumPad1 + 1,
+            _ => 0,
+        };
+        if (number == 0) return;
+        if (_keyRoot?.FocusManager?.GetFocusedElement() is TextBox) return;
+        if (shell.Outbound.IsOpen || shell.Dialog.IsOpen || shell.HelpOpen || shell.Avatar.IsMenuOpen) return;
+        if (shell.Reader.RunQuickByNumber(number)) e.Handled = true;
+    }
+
+    // ---------- design 14, 5.5 (P2): the map panel ----------
+
+    /// <summary>"适应宽度": the whole picture's width into the panel.</summary>
+    private void OnMapFitClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (Reader is not { } reader || this.FindControl<MindMapCanvas>("ReaderMapCanvas") is not { Picture: { } picture }) return;
+        var viewport = this.FindControl<ScrollViewer>("ReaderMapScroll")?.Viewport.Width ?? 0;
+        reader.MapView.Fit(picture.Size.Width, viewport);
+    }
+
+    /// <summary>"存成图片": the whole map at twice the size, the "not checked" line under it, as a PNG the student places.</summary>
+    private async void OnMapSaveImageClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (Reader is not { } reader || reader.MapView.Root is not { } root) return;
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
+        try
+        {
+            var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+            {
+                Title = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.PickTitle"),
+                SuggestedFileName = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.FileName") + ".png",
+                DefaultExtension = "png",
+                FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("PNG") { Patterns = ["*.png"] }],
+            });
+            if (file is null) return;
+            var png = RenderMap(root, reader.MapView.Label);
+            await using (var stream = await file.OpenWriteAsync())
+                await stream.WriteAsync(png);
+            reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Done"), file.Name));
+        }
+        catch (Exception ex)
+        {
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Failed") + " " + ex.Message);
+        }
+    }
+
+    /// <summary>The whole map (not the visible part) at twice the size, with the label line; for saving and for tests.</summary>
+    public static byte[] RenderMap(MindMapNode root, string label)
+    {
+        var canvas = new MindMapCanvas { Root = root };
+        var caption = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(24, 0, 24, 16), Foreground = Avalonia.Media.Brushes.Gray };
+        var panel = new StackPanel { Background = Avalonia.Media.Brushes.White, Children = { canvas, caption } };
+        panel.Measure(Size.Infinity);
+        panel.Arrange(new Rect(panel.DesiredSize));
+        var size = panel.DesiredSize;
+        using var bitmap = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2)), new Vector(192, 192));
+        bitmap.Render(panel);
+        using var output = new MemoryStream();
+        bitmap.Save(output);
+        return output.ToArray();
+    }
+
     // ---------- design 14: results in the log ----------
 
     /// <summary>A new result: scroll the log so its first line is in view.</summary>

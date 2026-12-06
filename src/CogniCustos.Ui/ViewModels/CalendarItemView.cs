@@ -52,5 +52,9 @@ public sealed record CalendarItemView(
 public sealed record DayChip(string Title, bool IsDeadline, bool IsWaiting)
 {
     /// <summary>The hover text: the name, or "截止 · 名字" for a deadline.</summary>
-    public string Tip => IsDeadline ? string.Format(Localizer.Get("Calendar.Chip.Deadline"), Title) : Title;
+    public string Tip => IsWaiting ? string.Format(Localizer.Get("Calendar.Chip.Waiting"), Title)
+        : IsDeadline ? string.Format(Localizer.Get("Calendar.Chip.Deadline"), Title) : Title;
+
+    /// <summary>Design 12, F13: a waiting chip says so on its face too ("待确认 · 名字").</summary>
+    public string Shown => IsWaiting ? string.Format(Localizer.Get("Calendar.Chip.Waiting"), Title) : Title;
 }

@@ -300,7 +300,7 @@
   <x:String x:Key="Help.Inbox">待确认：助手、邮件和网页读取提出的所有改动，逐条确认或无视。</x:String>
   <x:String x:Key="Help.Sandbox">AI 笔记：AI 给自己写下的内容和它做过的事，你可以直接改。</x:String>
   <x:String x:Key="Help.Privacy">隐私：任何内容发往云端模型之前都会先在本机检查；出站记录在“设置 → 隐私设置”里。</x:String>
-  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+6 切换页面，Enter 发送问题，Shift+Enter 换行，Esc 关闭最上层的窗口。</x:String>
+  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+6 切换页面，Enter 发送问题，Shift+Enter 换行，Esc 关闭最上层的窗口；点读里框选后，数字键 1 到 9 触发快捷操作。</x:String>
   <x:String x:Key="Study.OpenFile">打开讲义</x:String>
   <x:String x:Key="Inbox.Title">待确认</x:String>
   <x:String x:Key="Inbox.Hint">AI 和自动读取只能提议，你确认之后才会写进日历和任务。点一条查看详情并决定。</x:String>
@@ -1746,4 +1746,19 @@
   <x:String x:Key="Avatar.Error.Remove">头像文件没删掉：{0} 关掉占用它的程序后再试。</x:String>
   <x:String x:Key="Avatar.Error.Unsupported">这个版本不能设置头像。</x:String>
   <x:String x:Key="Avatar.Error.NoPicker">这台电脑上打不开选文件的窗口。</x:String>
+  <x:String x:Key="Reader.Quick.Tip.Key">{0}（按数字键 {1}）</x:String>
+  <x:String x:Key="Reminder.Waiting">还没确认</x:String>
+  <x:String x:Key="Reminder.OpenInbox">去待确认</x:String>
+  <x:String x:Key="Calendar.Chip.Waiting">待确认 · {0}</x:String>
+  <x:String x:Key="Reader.Map.Open">看导图</x:String>
+  <x:String x:Key="Reader.Map.View.Title">思维导图 · {0} 第 {1} 页</x:String>
+  <x:String x:Key="Reader.Map.Zoom.In">放大</x:String>
+  <x:String x:Key="Reader.Map.Zoom.Out">缩小</x:String>
+  <x:String x:Key="Reader.Map.Zoom.Reset">原始大小</x:String>
+  <x:String x:Key="Reader.Map.Zoom.Fit">适应宽度</x:String>
+  <x:String x:Key="Reader.Map.SaveImage">存成图片</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.PickTitle">保存导图</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.FileName">导图</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.Done">已保存到 {0}。</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.Failed">保存失败：</x:String>
 </ResourceDictionary>

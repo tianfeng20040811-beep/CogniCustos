@@ -300,7 +300,7 @@
   <x:String x:Key="Help.Inbox">To confirm: everything the assistant or the mail and web reads proposed. Confirm or ignore each one.</x:String>
   <x:String x:Key="Help.Sandbox">AI notes: what the AI wrote down for itself and what it did. You can rewrite any of it.</x:String>
   <x:String x:Key="Help.Privacy">Privacy: before anything goes to a cloud model it is checked here first; see Settings → Privacy Settings for the outbound record.</x:String>
-  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+6 switch pages, Enter sends a question, Shift+Enter starts a new line, Esc closes the top window.</x:String>
+  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+6 switch pages, Enter sends a question, Shift+Enter starts a new line, Esc closes the top window; in Point read, after boxing text, keys 1 to 9 run the quick actions.</x:String>
   <x:String x:Key="Study.OpenFile">Open a document</x:String>
   <x:String x:Key="Inbox.Title">To confirm</x:String>
   <x:String x:Key="Inbox.Hint">The assistant and the automatic reads can only propose. Nothing reaches your calendar or tasks until you confirm it. Select an item to see the details and decide.</x:String>
@@ -1747,4 +1747,19 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Avatar.Error.Remove">The profile picture file could not be deleted: {0} Close any program that is using it and try again.</x:String>
   <x:String x:Key="Avatar.Error.Unsupported">This build cannot set a profile picture.</x:String>
   <x:String x:Key="Avatar.Error.NoPicker">The file window could not be opened on this computer.</x:String>
+  <x:String x:Key="Reader.Quick.Tip.Key">{0} (key {1})</x:String>
+  <x:String x:Key="Reminder.Waiting">Not confirmed yet</x:String>
+  <x:String x:Key="Reminder.OpenInbox">Open To confirm</x:String>
+  <x:String x:Key="Calendar.Chip.Waiting">To confirm · {0}</x:String>
+  <x:String x:Key="Reader.Map.Open">Open map</x:String>
+  <x:String x:Key="Reader.Map.View.Title">Mind map · {0}, page {1}</x:String>
+  <x:String x:Key="Reader.Map.Zoom.In">Zoom in</x:String>
+  <x:String x:Key="Reader.Map.Zoom.Out">Zoom out</x:String>
+  <x:String x:Key="Reader.Map.Zoom.Reset">Actual size</x:String>
+  <x:String x:Key="Reader.Map.Zoom.Fit">Fit width</x:String>
+  <x:String x:Key="Reader.Map.SaveImage">Save as image</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.PickTitle">Save the mind map</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.FileName">mind-map</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.Done">Saved to {0}.</x:String>
+  <x:String x:Key="Reader.Map.SaveImage.Failed">Could not save:</x:String>
 </ResourceDictionary>

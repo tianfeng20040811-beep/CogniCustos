@@ -771,6 +771,15 @@
   <Style Selector="Border.dayChip TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource Text1}" />
   </Style>
+  <!-- design 12, F13: a waiting item: clear background, a thin border, quieter text -->
+  <Style Selector="Border.dayChip.waiting">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.dayChip.waiting TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
   <Style Selector="Border.dayChip.deadline">
     <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
   </Style>

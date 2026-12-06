@@ -186,11 +186,12 @@ internal static partial class SelfCheck
             {
                 new Change("schedule.add", $$"""{"date":"{{todayText}}","start":"{{DateTime.Now.AddMinutes(20).ToString("HH:mm", inv)}}","end":"23:59","title":"check: waiting"}"""),
             });
-            var hiddenWhileWaiting = source.Attention(DateTime.Now).All(r => r.Title != "check: waiting")
-                                     && source.CalendarItems(clock.Date, clock.Date).All(i => i.Title != "check: waiting");
+            // design 12, F13: while it waits it shows only labelled as waiting (never as a confirmed entry)
+            var hiddenWhileWaiting = source.Attention(DateTime.Now).Where(r => r.Title == "check: waiting").All(r => r.Kind == ReminderCard.WaitingKind)
+                                     && source.CalendarItems(clock.Date, clock.Date).Where(i => i.Title == "check: waiting").All(i => i.Waiting);
             var waitingCard = source.PendingCard().Items.First(i => i.Ref == waitingSet.Id);
             var confirmedWaiting = source.IncomingConfirmed(waitingCard) is null;
-            var shownOnceConfirmed = source.CalendarItems(clock.Date, clock.Date).Any(i => i.Title == "check: waiting")
+            var shownOnceConfirmed = source.CalendarItems(clock.Date, clock.Date).Any(i => i.Title == "check: waiting" && !i.Waiting)
                                      && (DateTime.Now.Date != clock.Date || source.Attention(DateTime.Now).Any(r => r.Title == "check: waiting"));
             var reminderOk = windowsOk && calendarOk && dismissedOk && restartOk && followsOk && hiddenWhileWaiting && confirmedWaiting && shownOnceConfirmed;
             Console.WriteLine($"reminder : listed {list.Count}, reminding {list.Count(r => r.Reminding)}, after dismiss {source.Attention(clock).Count(r => r.Reminding)}, after restart {afterRestart}, ok {reminderOk}");

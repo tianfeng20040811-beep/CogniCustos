@@ -5888,6 +5888,7 @@ internal static partial class Program
         await MailP2ChecksAsync();
         await ReaderActionChecksAsync();
         await AvatarChecksAsync();
+        await WaitingChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

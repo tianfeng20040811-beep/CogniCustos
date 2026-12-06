@@ -1,0 +1,112 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using CogniCustos.Ui.ViewModels;
+
+namespace CogniCustos.Ui.Views;
+
+/// <summary>
+/// Design 14, 5.5 (P2): the mind map drawn left to right. Colours come from the existing tokens only; text wraps
+/// to the level's width and ends with "…" past two lines (three for level 3).
+/// </summary>
+public sealed class MindMapCanvas : Control
+{
+    public static readonly StyledProperty<MindMapNode?> RootProperty =
+        AvaloniaProperty.Register<MindMapCanvas, MindMapNode?>(nameof(Root));
+
+    private MindMapPicture? _picture;
+
+    static MindMapCanvas() => AffectsMeasure<MindMapCanvas>(RootProperty);
+
+    public MindMapNode? Root
+    {
+        get => GetValue(RootProperty);
+        set => SetValue(RootProperty, value);
+    }
+
+    /// <summary>The last layout, for tests and for saving the picture.</summary>
+    public MindMapPicture? Picture => _picture;
+
+    private const double LineHeight = 18;
+    private const double PadX = 10;
+    private const double PadY = 7;
+
+    private static double FontSizeOf(int level) => level == 1 ? 14 : 13;
+    private static int MaxLines(int level) => level == 3 ? 3 : 2;
+
+    private FormattedText Text(string text, int level, IBrush brush)
+    {
+        var typeface = new Typeface(FontFamily.Default, FontStyle.Normal, level == 1 ? FontWeight.SemiBold : FontWeight.Normal);
+        var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, FontSizeOf(level), brush)
+        {
+            MaxTextWidth = MindMapLayout.MaxWidth(level) - PadX * 2,
+            MaxLineCount = MaxLines(level),
+            Trimming = TextTrimming.CharacterEllipsis,
+            LineHeight = LineHeight,
+        };
+        return formatted;
+    }
+
+    private Size Measure(string text, int level)
+    {
+        var t = Text(text, level, Brushes.Black);
+        return new Size(Math.Ceiling(t.WidthIncludingTrailingWhitespace) + PadX * 2, Math.Ceiling(t.Height) + PadY * 2);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _picture = Root is null ? null : MindMapLayout.Compute(Root, Measure);
+        return _picture?.Size ?? default;
+    }
+
+    private IBrush Brush(string key, IBrush fallback) =>
+        this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush ? brush : fallback;
+
+    public override void Render(DrawingContext context)
+    {
+        if (_picture is null) return;
+        foreach (var link in _picture.Links)
+        {
+            var hue = Brush($"PlanHue{link.Branch % 12 + 1}", Brushes.Gray);
+            var geometry = new StreamGeometry();
+            using (var g = geometry.Open())
+            {
+                var mid = (link.From.X + link.To.X) / 2;
+                g.BeginFigure(link.From, false);
+                g.CubicBezierTo(new Point(mid, link.From.Y), new Point(mid, link.To.Y), link.To);
+                g.EndFigure(false);
+            }
+
+            context.DrawGeometry(null, new Pen(hue, 1.5), geometry);
+        }
+
+        foreach (var box in _picture.Boxes)
+        {
+            IBrush fill, ink;
+            IPen? border = null;
+            var radius = 8.0;
+            switch (box.Level)
+            {
+                case 1:
+                    fill = Brush("Accent", Brushes.SlateBlue);
+                    ink = Brush("OnAccent", Brushes.White);
+                    radius = 10;
+                    break;
+                case 2:
+                    fill = Brush($"PlanTint{box.Branch % 12 + 1}", Brushes.WhiteSmoke);
+                    border = new Pen(Brush($"PlanHue{box.Branch % 12 + 1}", Brushes.Gray), 1);
+                    ink = Brush("Text1", Brushes.Black);
+                    break;
+                default:
+                    fill = Brush("Card", Brushes.White);
+                    border = new Pen(Brush("Hairline", Brushes.LightGray), 1);
+                    ink = Brush("Text1", Brushes.Black);
+                    break;
+            }
+
+            context.DrawRectangle(fill, border, box.Bounds, radius, radius);
+            context.DrawText(Text(box.Node.Text, box.Level, ink), new Point(box.Bounds.X + PadX, box.Bounds.Y + PadY));
+        }
+    }
+}

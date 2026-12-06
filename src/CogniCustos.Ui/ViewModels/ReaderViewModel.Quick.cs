@@ -18,6 +18,19 @@ public sealed partial class ReaderViewModel
     private bool _manageArmed;
     private RelayCommand? _manageQuick;
 
+    /// <summary>Design 14, 5.5 (P2): the map panel.</summary>
+    public MindMapViewModel MapView { get; } = new();
+
+    private RelayCommand? _openMap;
+
+    /// <summary>"看导图" under a map result (parameter: the exchange).</summary>
+    public RelayCommand OpenMapCommand => _openMap ??= new RelayCommand(p =>
+    {
+        if (p is ReaderExchange { IsMap: true } exchange) MapView.Open(exchange);
+    });
+
+    public string OpenMapText => Localizer.Get("Reader.Map.Open");
+
     /// <summary>Set by the shell: the quick actions as the settings hold them now.</summary>
     public Func<IReadOnlyList<ReaderQuickAction>>? LoadQuickActions { get; set; }
 

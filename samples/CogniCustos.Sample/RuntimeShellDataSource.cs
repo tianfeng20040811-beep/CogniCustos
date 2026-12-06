@@ -59,11 +59,16 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         var blocks = _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
         var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
-        return CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+        var items = CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
             .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), i.Title,
                 AllDay: i.Clock == CalendarItem.AllDay && i.Kind == CalendarItem.Entry, RawTime: i.RawTime,
                 PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null))
             .ToList();
+        // design 12, F13: what waits in To confirm shows too, always labelled, after the day's own items
+        items.AddRange(CalendarWaiting.Items(_rt.Gate.Pending(), DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+            .Select(w => new CalendarItemView($"{CalendarWaiting.Kind}:{w.ProposalId}", w.Kind == "task" ? CalendarItemView.Deadline : CalendarItemView.Entry,
+                w.Day.ToDateTime(TimeOnly.MinValue), w.Start?.ToTimeSpan(), w.End?.ToTimeSpan(), w.Title, Waiting: true, ProposalId: w.ProposalId)));
+        return items;
     }
 
     /// <summary>The Today list (R10): today's and tomorrow's blocks and all tasks, through ReminderRules.Attention.</summary>
@@ -82,9 +87,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             dismissed = new HashSet<string>();
         }
 
+        // design 12, O7: a waiting item's "not confirmed yet" comes after the list's own rows
         return ReminderRules.Attention(tasks, blocks, now, dismissed)
+            .Concat(CalendarWaiting.Attention(_rt.Gate.Pending(), now, dismissed))
             .Select(a => new ReminderNotice(a.Key, a.Kind, a.Title, a.At, a.End, a.Phase, a.ItemRef, a.Reminding, a.Timed,
-                a.Priority, a.OverdueDays))
+                a.Priority, a.OverdueDays, a.Kind == CalendarWaiting.Kind ? a.ItemRef[(CalendarWaiting.Kind.Length + 1)..] : null))
             .ToList();
     }
 

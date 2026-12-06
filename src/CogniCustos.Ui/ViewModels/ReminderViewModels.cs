@@ -38,6 +38,9 @@ public sealed class ReminderCard : ObservableObject
     public const string BlockKind = "block";
     public const string TaskKind = "task";
 
+    /// <summary>Design 12, O7: something still waiting in To confirm.</summary>
+    public const string WaitingKind = "waiting";
+
     private readonly Func<DateTime> _today;
 
     private readonly bool _canComplete;
@@ -55,7 +58,7 @@ public sealed class ReminderCard : ObservableObject
     }
 
     /// <summary>Design 12, F14: a deadline's card can tick the task off ("deadline:7" is task 7).</summary>
-    public bool HasDone => _canComplete && !IsBlock && TaskId is not null;
+    public bool HasDone => _canComplete && !IsBlock && !IsWaiting && TaskId is not null;
 
     public string? TaskId => Notice.ItemRef.StartsWith("deadline:", StringComparison.Ordinal) ? Notice.ItemRef["deadline:".Length..] : null;
 
@@ -68,6 +71,8 @@ public sealed class ReminderCard : ObservableObject
     public string Title => Notice.Title;
 
     public bool IsBlock => Notice.Kind == BlockKind;
+
+    public bool IsWaiting => Notice.Kind == WaitingKind;
 
     /// <summary>The heading line of 5.1: "日程马上开始", "任务已逾期", …</summary>
     public string Heading { get; private set; } = string.Empty;
@@ -98,13 +103,13 @@ public sealed class ReminderCard : ObservableObject
     {
         Heading = Localizer.Get(HeadingKey(Notice));
         When = WhenText.Standalone(Notice, _today());
-        OpenLabel = Localizer.Get("Reminder.OpenCalendar");
+        OpenLabel = Localizer.Get(IsWaiting ? "Reminder.OpenInbox" : "Reminder.OpenCalendar");
         OnPropertyChanged(nameof(Heading));
         OnPropertyChanged(nameof(When));
         OnPropertyChanged(nameof(OpenLabel));
     }
 
-    public static string HeadingKey(ReminderNotice notice) => notice.Phase switch
+    public static string HeadingKey(ReminderNotice notice) => notice.Kind == WaitingKind ? "Reminder.Waiting" : notice.Phase switch
     {
         ReminderNotice.Started => "Reminder.Block.Started",
         ReminderNotice.AllDayToday => "Reminder.Block.AllDay",

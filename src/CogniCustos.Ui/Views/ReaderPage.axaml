@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:CogniCustos.Ui.ViewModels"
              xmlns:mvvm="using:CogniCustos.Ui.Mvvm"
+             xmlns:views="using:CogniCustos.Ui.Views"
              x:Class="CogniCustos.Ui.Views.ReaderPage"
              x:DataType="vm:ShellViewModel"
              Background="{DynamicResource Bg}"
@@ -66,7 +67,10 @@
           <Button Name="ReaderResultCopy" Classes="mini ghost" Content="{DynamicResource Reader.Result.Copy}" Click="OnResultCopyClicked" Margin="0,0,6,0" />
           <Button Name="ReaderMapExport" Classes="mini ghost" Content="{DynamicResource Reader.Map.Export}" ToolTip.Tip="{DynamicResource Reader.Map.Export.Tip}"
                   Click="OnMapExportClicked" IsVisible="{Binding IsMap}" Margin="0,0,6,0" />
-          <Button Name="ReaderMapToggleAll" Classes="mini ghost" Content="{Binding ToggleAllText}" Command="{Binding ToggleAllCommand}" IsVisible="{Binding IsMap}" />
+          <Button Name="ReaderMapToggleAll" Classes="mini ghost" Content="{Binding ToggleAllText}" Command="{Binding ToggleAllCommand}" IsVisible="{Binding IsMap}" Margin="0,0,6,0" />
+          <Button Name="ReaderMapOpen" Classes="mini ghost" IsVisible="{Binding IsMap}"
+                  Content="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapText}"
+                  Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapCommand}" CommandParameter="{Binding}" />
         </WrapPanel>
         <!-- keep this explanation on the review sheet (one key point); pressing it is the consent -->
         <Panel Margin="0,4,0,0">
@@ -210,6 +214,43 @@
           </StackPanel>
         </Border>
       </Grid>
+
+      <!-- design 14, 5.5 (P2): the map, over the middle and right columns; the summary stays visible -->
+      <Border Grid.Column="1" Grid.ColumnSpan="2" Name="ReaderMapPanel" Classes="surface" Padding="18,14" Margin="16,0,0,0" ZIndex="5"
+              IsVisible="{Binding Reader.MapView.IsOpen}">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="sectionTitle" Text="{Binding Reader.MapView.Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+              <Button Name="ReaderMapZoomOut" Classes="icon" Width="36" Height="36" Command="{Binding Reader.MapView.ZoomOutCommand}"
+                      ToolTip.Tip="{Binding Reader.MapView.ZoomOutTip}" AutomationProperties.Name="{Binding Reader.MapView.ZoomOutTip}">
+                <TextBlock Classes="glyph" Text="&#xE71F;" FontSize="14" />
+              </Button>
+              <Button Name="ReaderMapZoomReset" Classes="mini ghost" Content="{Binding Reader.MapView.ZoomText}" Command="{Binding Reader.MapView.ResetCommand}"
+                      ToolTip.Tip="{Binding Reader.MapView.ResetTip}" />
+              <Button Name="ReaderMapZoomIn" Classes="icon" Width="36" Height="36" Command="{Binding Reader.MapView.ZoomInCommand}"
+                      ToolTip.Tip="{Binding Reader.MapView.ZoomInTip}" AutomationProperties.Name="{Binding Reader.MapView.ZoomInTip}">
+                <TextBlock Classes="glyph" Text="&#xE8A3;" FontSize="14" />
+              </Button>
+              <Button Name="ReaderMapFit" Classes="mini ghost" Content="{Binding Reader.MapView.FitTip}" Click="OnMapFitClicked" />
+              <Button Name="ReaderMapSaveImage" Classes="mini" Content="{Binding Reader.MapView.SaveText}" Click="OnMapSaveImageClicked" />
+              <Button Name="ReaderMapClose" Classes="icon" Width="36" Height="36" Command="{Binding Reader.MapView.CloseCommand}"
+                      ToolTip.Tip="{Binding Reader.MapView.CloseTip}" AutomationProperties.Name="{Binding Reader.MapView.CloseTip}">
+                <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="14" />
+              </Button>
+            </StackPanel>
+          </Grid>
+          <ScrollViewer Grid.Row="1" Name="ReaderMapScroll" Margin="0,10,0,0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <LayoutTransformControl>
+              <LayoutTransformControl.LayoutTransform>
+                <ScaleTransform ScaleX="{Binding Reader.MapView.Zoom}" ScaleY="{Binding Reader.MapView.Zoom}" />
+              </LayoutTransformControl.LayoutTransform>
+              <views:MindMapCanvas Name="ReaderMapCanvas" Root="{Binding Reader.MapView.Root}" />
+            </LayoutTransformControl>
+          </ScrollViewer>
+          <TextBlock Grid.Row="2" Name="ReaderMapViewLabel" Text="{Binding Reader.MapView.Label}" FontSize="12" Foreground="{DynamicResource Text3}" Margin="0,8,0,0" />
+        </Grid>
+      </Border>
 
       <!-- right: what the lecture said, newest last -->
       <Border Grid.Column="2" Name="ReaderLogCard" Classes="surface" Padding="18,16">

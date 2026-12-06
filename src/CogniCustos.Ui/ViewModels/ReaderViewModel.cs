@@ -615,6 +615,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         _outlineCts = null;
 
         // design 14, R3: closing gives up a quick action in progress; its result is dropped
+        MapView.Close();
         _session++;
         _actionCts?.Cancel();
         _actionCts?.Dispose();
@@ -650,6 +651,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         OnPropertyChanged(nameof(SelectionLabel));
         OnPropertyChanged(nameof(OutlineHint));
         if (_isOpen) ReloadQuickActions(); // built-in names follow the language
+        MapView.RefreshText();
         foreach (var exchange in Exchanges) exchange.RefreshText();
         OnAllPropertiesChanged();
     }
