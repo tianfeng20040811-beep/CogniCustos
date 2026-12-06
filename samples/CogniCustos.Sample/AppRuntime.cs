@@ -128,6 +128,8 @@ internal static class AppRuntime
         };
         var voice = new VoiceInput(new SystemSpeechRecognizer(), new ModelSpeechRecognizer());
         roles.SpeechStatus = () => voice.Status();
+        // design 04, G14: the vision model is pulled only through the Ollama on this computer
+        roles.OllamaPull = (model, progress, ct) => OllamaPull.PullAsync(ModelRoleService.VisionUrl, model, progress, ct);
         roles.CloudTest = async (url, model, key, ct) => await new OpenAiCompatibleProvider(url, model, key).TestAsync(ct).ConfigureAwait(false);
         roles.VisionTest = async (model, ct) =>
         {

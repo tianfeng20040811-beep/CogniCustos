@@ -67,6 +67,12 @@ public sealed class ModelRoleService
 
     public Func<string, CancellationToken, Task<RoleTestResult>>? VisionTest { get; set; }
 
+    /// <summary>Design 04, G14: pull a model through the Ollama on this computer, with progress (0..1). Injected by the app.</summary>
+    public Func<string, IProgress<double>?, CancellationToken, Task<(bool Ok, string Message)>>? OllamaPull { get; set; }
+
+    /// <summary>The download size the Ollama library lists for the recommended vision model (checked 2026-12-06).</summary>
+    public const double RecommendedVisionGb = 1.9;
+
     public Action<string>? VisionChanged { get; set; }
 
     public Func<string, string, string?, CancellationToken, Task<CloudTestResult>>? CloudTest { get; set; }
@@ -309,7 +315,11 @@ public sealed class ModelRoleService
         else { state = ModelState.Ready; basis = "tags"; }
         var at = _probedAt;
         (state, basis, at, detail) = WithEvidence("vision:" + model, state, basis, at, detail);
-        return new ModelRoleStatus(ModelRole.Vision, key, ModelEngine.Ollama, model, state, basis, at, detail, options, [], null, false, true, null, null);
+        // G14: with Ollama running here and the recommended model missing, offer to pull it
+        var offer = OllamaPull is not null && _visionTags is { Running: true } && !Has(_visionTags, RecommendedVision) && state == ModelState.NotInstalled
+            ? new RoleInstallOffer("ollama:" + RecommendedVision, RecommendedVision, RecommendedVisionGb, "ollama.com", "ollama")
+            : null;
+        return new ModelRoleStatus(ModelRole.Vision, key, ModelEngine.Ollama, model, state, basis, at, detail, options, [], null, false, true, offer, null);
     }
 
     /// <summary>M11: the saved one, else an installed qwen3-vl:2b, then qwen3-vl:4b, then any other vision model; null: none.</summary>
@@ -434,11 +444,42 @@ public sealed class ModelRoleService
         return result;
     }
 
+    /// <summary>
+    /// Design 04, G14: the recommended vision model through the Ollama on this computer. Only on the student's press,
+    /// one download at a time; when it is in, it becomes the vision model. Cancel stops the pull.
+    /// </summary>
+    private async Task<(bool Ok, string Message)> PullVisionAsync(
+        Func<string, IProgress<double>?, CancellationToken, Task<(bool Ok, string Message)>> pull, IProgress<double>? progress, CancellationToken ct)
+    {
+        if (!_download.Wait(0)) return (false, PromptLanguage.L("正在下载另一个模型。", "Another model is being downloaded."));
+        try
+        {
+            (bool Ok, string Message) result;
+            try { result = await pull(RecommendedVision, progress, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { result = (false, PromptLanguage.L("已取消下载。", "The download was cancelled.")); }
+            catch (Exception ex) { result = (false, ex.Message); }
+            if (result.Ok)
+            {
+                SettingsStore.Save(_settingsPath, SettingsStore.Load(_settingsPath) with { VisionModel = RecommendedVision });
+                VisionChanged?.Invoke(RecommendedVision);
+            }
+
+            await SnapshotAsync(probe: true, CancellationToken.None).ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            _download.Release();
+        }
+    }
+
     private static long Ms(DateTimeOffset started) => (long)(DateTimeOffset.Now - started).TotalMilliseconds;
 
     /// <summary>A built-in model, downloaded only on the student's press (I1); one download at a time (I3). Then it is in use (I6).</summary>
     public async Task<(bool Ok, string Message)> InstallAsync(ModelRole role, string optionKey, IProgress<double>? progress, CancellationToken ct = default)
     {
+        if (role == ModelRole.Vision && optionKey == "ollama:" + RecommendedVision && OllamaPull is { } pull)
+            return await PullVisionAsync(pull, progress, ct).ConfigureAwait(false);
         if (role != ModelRole.Reasoning || !optionKey.StartsWith("builtin:", StringComparison.Ordinal)
             || LocalModelCatalog.ById(optionKey["builtin:".Length..]) is not { } choice)
             return (false, PromptLanguage.L("这一项这一版不能安装。", "This cannot be installed in this version."));

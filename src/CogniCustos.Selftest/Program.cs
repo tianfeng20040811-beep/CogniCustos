@@ -5881,6 +5881,7 @@ internal static partial class Program
 
         // design 04: models (ModelChecks.cs)
         await ModelChecksAsync();
+        await VisionPullChecksAsync();
         await RouteChecksAsync();
         await ScreenChecksAsync();
         await WarmUpChecksAsync();
