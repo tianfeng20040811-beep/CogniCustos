@@ -89,6 +89,67 @@ internal static partial class Program
             finally { Drop(folder); }
         });
 
+        // 12-07 (user test round 3): a course notice with a year-less week header; made-up course code ABC123
+        const string Week9 = "16 November - 22 November\nWeek 9 Online Class Link\nThursday, 26 November 2026, 5:30 PM via Webex\n"
+                             + "Dear All, the Week 9 class of ABC123 on Thursday, 26 November 2026, 5:30-7pm will be conducted online.";
+
+        await Check("image 12-07: a year-less week header takes the notice's year; the two lines of one class are one past item", () =>
+        {
+            var scan = ImageEvents.Find(Week9, new DateTime(2026, 12, 7));
+            var future = ImageEvents.Find(Week9.Replace("16 November - 22 November", "14 December - 20 December")
+                .Replace("26 November 2026", "17 December 2026"), new DateTime(2026, 12, 7));
+            var newYear = ImageEvents.Find("28 December - 3 January\nWeek 1 class of ABC123\nSaturday, 2 January 2027, 10am-12pm",
+                new DateTime(2026, 12, 20));
+            var header = ImageEvents.WrittenDates("28 December - 3 January\nSaturday, 2 January 2027", new DateTime(2026, 12, 20));
+            Console.WriteLine($"      past {scan.Past?.Date:yyyy-MM-dd} {scan.Past?.Start}-{scan.Past?.End}, date only {scan.DateOnly:yyyy-MM-dd}, first {scan.First?.Date:yyyy-MM-dd}; "
+                              + $"future {future.First?.Date:yyyy-MM-dd} {future.First?.Start}-{future.First?.End} x{future.Timed}; new year {string.Join(",", header.Select(h => h.Date.ToString("yyyy-MM-dd")))}");
+            return Task.FromResult(scan.First is null && scan.DateOnly is null
+                                   && scan.Past is { Start: "17:30", End: "19:00", EndAssumed: false } && scan.Past.Date == new DateTime(2026, 11, 26)
+                                   && future.First is { Start: "17:30", End: "19:00" } && future.First.Date == new DateTime(2026, 12, 17) && future.Timed == 1
+                                   && header.Count == 3 && header[0].Date == new DateTime(2026, 12, 28) && header[1].Date == new DateTime(2027, 1, 3)
+                                   && newYear.First is { Start: "10:00", End: "12:00" } && newYear.First.Date == new DateTime(2027, 1, 2));
+        });
+
+        await Check("image 12-07: a date of another year shows its year; a past written date is said plainly", () =>
+        {
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var today = new DateTime(2026, 12, 7);
+                var plain = ImageMessages.Day(new DateTime(2026, 11, 26), today);
+                var other = ImageMessages.Day(new DateTime(2027, 11, 16), today);
+                var said = ImageMessages.PastWritten(ImageMessages.Day(new DateTime(2026, 11, 26), today), "周四", "17:30", "19:00");
+                return Task.FromResult(plain == "11/26" && other == "2027/11/16" && ImageMessages.Day(new DateTime(2027, 1, 2), today, "M/d") == "2027/1/2"
+                                       && said == "图里的安排是 11/26（周四）17:30–19:00，已经过去了，没有提日程。");
+            }
+            finally { PromptLanguage.Set(was); }
+        });
+
+        await Check("image 12-07: '帮我添加进去' with nothing to stage is answered by the program; words that ask more reach the model with the reason", async () =>
+        {
+            var folder = Own("imagenotstaged");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                // a year that has passed on any clock this runs on
+                rt.Vision = new FakeVision(Week9.Replace("2026", "2025"));
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"抱歉，我无法继续执行这个请求。"}""",
+                    """{"action":"answer","text":"这是 ABC123 第 9 周的网课，已经过去了。"}""");
+                rt.AddModel(model);
+                var only = await rt.ChatReplyWithImageAsync("帮我添加进去", await rt.ReadImageAsync(TinyPng));
+                var callsAfterOnly = model.Users.Count;
+                var more = await rt.ChatReplyWithImageAsync("帮我添加进去，这是什么课？", await rt.ReadImageAsync(TinyPng));
+                var told = model.Users.LastOrDefault() ?? string.Empty;
+                Console.WriteLine($"      only: by program {only.ByProgram} '{only.Answer}' (model calls {callsAfterOnly}); more: model told the reason {told.Contains("没有从图里提日程")}");
+                return only.ByProgram && callsAfterOnly == 0 && only.Answer.Contains("2025/11/26") && only.Answer.Contains("已经过去了")
+                       && !only.Answer.Contains("抱歉") && rt.Gate.Pending().Count == 0
+                       && model.Users.Count >= 1 && told.Contains("没有从图里提日程") && told.Contains("已经过去了");
+            }
+            finally { Drop(folder); }
+        });
+
         await Check("image: the picture's words never decide what the turn is", async () =>
         {
             var folder = Own("imagequestion");

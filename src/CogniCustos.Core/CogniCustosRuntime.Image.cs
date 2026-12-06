@@ -124,25 +124,36 @@ public sealed partial class CogniCustosRuntime
             return ask;
         }
 
+        string? notStaged = null;
         if (wantsChange)
         {
             var (note, proposalId) = await StageImageItemAsync(scan, ct).ConfigureAwait(false);
-            if (proposalId is null) notes.Add(note);
+            if (proposalId is null) notStaged = note;
             else stagedSentence = note;
             staged = proposalId;
         }
         else if (scan.First is { } hint)
         {
-            notes.Add(ImageMessages.Hint($"{hint.Date:MM/dd} {hint.Start}"));
+            notes.Add(ImageMessages.Hint($"{ImageMessages.Day(hint.Date, DateTime.Today)} {hint.Start}"));
         }
 
-        var trace = new Trace { ImageBlock = block, ImageStaged = staged is not null };
+        // 12-07: "帮我添加进去" alone and nothing could be staged: the program's reason is the answer, no model is asked
+        // (a small model answered a bare refusal); words that also ask something go to the model with the reason
+        var answeredByProgram = notStaged is not null && !onlyPicture && OnlyAsksToAdd(typed);
+        if (notStaged is not null && !answeredByProgram) notes.Add(notStaged);
+
+        var trace = new Trace { ImageBlock = block, ImageStaged = staged is not null, ImageNotStaged = answeredByProgram ? null : notStaged };
         if (staged is not null && Gate.Get(staged) is { } proposal) trace.Staged.Add(proposal);
         trace.Retrieved.Add(PromptLanguage.L($"图片文字（{image.Text.Length} 字）：", $"Text from the picture ({image.Text.Length} characters): ")
                             + Clipped(image.Text, RecordedSnippet));
 
         ChatReply reply;
-        if (Models.Resolve(ModelRole.Reasoning) is StandbyModelProvider)
+        if (answeredByProgram)
+        {
+            reply = ChatReply.Of(notStaged!) with { ByProgram = true };
+            trace.Model = "program:image";
+        }
+        else if (Models.Resolve(ModelRole.Reasoning) is StandbyModelProvider)
         {
             reply = ChatReply.Of(ImageMessages.NoModel()) with { ByProgram = true };
             trace.Model = "program:image";
@@ -166,13 +177,27 @@ public sealed partial class CogniCustosRuntime
         return reply with { Notes = [.. notes, .. reply.Notes], ImageProposalId = staged };
     }
 
+    private static readonly System.Text.RegularExpressions.Regex AddWords = new(
+        @"帮我|帮忙|麻烦|请你?|把|这个|这条|这些|它|一下|吧|呀|啊|哦|添加|加进|加到|加入|添进|放进|放到|记进|记到|记下|写进|安排|进去|上去|日历|日程|里面?|中|"
+        + @"\b(?:please|pls|can|could|you|add|put|save|it|this|that|these|to|into|in|on|my|the|calendar|schedule)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>12-07: the typed words only ask to add the picture's item ("帮我添加进去", "add this to my calendar").</summary>
+    internal static bool OnlyAsksToAdd(string typed) =>
+        typed.Trim().Length > 0
+        && System.Text.RegularExpressions.Regex.Replace(AddWords.Replace(typed, string.Empty), @"[\s\p{P}\p{S}]", string.Empty).Length == 0;
+
     /// <summary>R18–R23: one proposal for the first future item, or the sentence that says why there is none.</summary>
     private async Task<(string Note, string? ProposalId)> StageImageItemAsync(ImageEventScan scan, CancellationToken ct)
     {
         if (scan.First is not { } item)
         {
-            if (scan.DateOnly is { } day) return (ImageMessages.DateOnly($"{day:MM/dd}"), null);
-            if (scan.Past is { } past) return (ImageMessages.Past(past.Words, $"{past.Date:MM/dd}"), null);
+            var today = DateTime.Today;
+            if (scan.DateOnly is { } day) return (ImageMessages.DateOnly(ImageMessages.Day(day, today)), null);
+            if (scan.Past is { } past)
+                return (past.Basis == "written"
+                    ? ImageMessages.PastWritten(ImageMessages.Day(past.Date, today), RelativeDates.WeekdayName(past.Date), past.Start, past.End)
+                    : ImageMessages.Past(past.Words, ImageMessages.Day(past.Date, today)), null);
             return (ImageMessages.NoneFound(), null);
         }
 

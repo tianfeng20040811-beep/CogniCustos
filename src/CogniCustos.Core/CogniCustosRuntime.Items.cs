@@ -33,8 +33,8 @@ public sealed partial class CogniCustosRuntime
     {
         var past = source.Date < today.Date;
         return PromptLanguage.L(
-            $"你说的是 {said:M/d}（{RelativeDates.WeekdayName(said)}），原文写的是 {source:M/d}（{RelativeDates.WeekdayName(source)}{(past ? "，已经过去了" : "")}）。按哪个加？",
-            $"You said {said:M/d} ({RelativeDates.WeekdayName(said)}); the text says {source:M/d} ({RelativeDates.WeekdayName(source)}{(past ? ", already past" : "")}). Which one should I add?");
+            $"你说的是 {ImageMessages.Day(said, today, "M/d")}（{RelativeDates.WeekdayName(said)}），原文写的是 {ImageMessages.Day(source, today, "M/d")}（{RelativeDates.WeekdayName(source)}{(past ? "，已经过去了" : "")}）。按哪个加？",
+            $"You said {ImageMessages.Day(said, today, "M/d")} ({RelativeDates.WeekdayName(said)}); the text says {ImageMessages.Day(source, today, "M/d")} ({RelativeDates.WeekdayName(source)}{(past ? ", already past" : "")}). Which one should I add?");
     }
 
     /// <summary>The words of the student and the content they attached, or null when nothing is attached.</summary>
@@ -108,8 +108,8 @@ public sealed partial class CogniCustosRuntime
         var said = SaidDate(parts.Words, today);
         if (said is { } s && s.Date.Date != item.Date.Date) return AskDate(item, s.Date, s.Words, "text", today, []);
         if (scan.First is null)
-            return ChatReply.Of(PromptLanguage.L($"原文里的日期“{item.Words}”是 {item.Date:M/d}，已经过去了，没有提日程。",
-                $"The text's date \"{item.Words}\" is {item.Date:M/d}, which has passed, so nothing was staged.")) with { ByProgram = true };
+            return ChatReply.Of(PromptLanguage.L($"原文里的日期“{item.Words}”是 {ImageMessages.Day(item.Date, today, "M/d")}，已经过去了，没有提日程。",
+                $"The text's date \"{item.Words}\" is {ImageMessages.Day(item.Date, today, "M/d")}, which has passed, so nothing was staged.")) with { ByProgram = true };
         var (sentence, _) = await StageItemAsync(scan.First, "text", ct).ConfigureAwait(false);
         // review C1: never drop the others silently
         if (scan.Timed > 1) sentence += "\n\n" + MoreInText(scan.Timed);
@@ -161,8 +161,8 @@ public static class StagedTruth
     /// <summary>"已放进待确认：12/11（周五）17:30–19:00 CAT304W 在线课。确认后才会写进日历。"</summary>
     public static string Sentence(DateTime date, string start, string end, string title, bool endAssumed) =>
         PromptLanguage.L(
-            $"已放进待确认：{date:M/d}（{RelativeDates.WeekdayName(date)}）{start}–{end} {title}。{(endAssumed ? "结束时间是估的。" : "")}确认后才会写进日历。",
-            $"Put under To confirm: {date:M/d} ({RelativeDates.WeekdayName(date)}) {start}–{end} {title}. {(endAssumed ? "The end time is a guess. " : "")}It goes into the calendar only after you confirm it.");
+            $"已放进待确认：{ImageMessages.Day(date, DateTime.Today, "M/d")}（{RelativeDates.WeekdayName(date)}）{start}–{end} {title}。{(endAssumed ? "结束时间是估的。" : "")}确认后才会写进日历。",
+            $"Put under To confirm: {ImageMessages.Day(date, DateTime.Today, "M/d")} ({RelativeDates.WeekdayName(date)}) {start}–{end} {title}. {(endAssumed ? "The end time is a guess. " : "")}It goes into the calendar only after you confirm it.");
 
     /// <summary>The model's sentences that claim something was added or confirmed go; the program's sentence for each staged item is added.</summary>
     public static string Rewrite(string answer, IEnumerable<Proposal> staged)

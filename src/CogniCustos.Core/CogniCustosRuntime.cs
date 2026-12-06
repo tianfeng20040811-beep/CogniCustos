@@ -1757,6 +1757,9 @@ public sealed partial class CogniCustosRuntime
         public string? ImageBlock { get; set; }
         public bool ImageStaged { get; set; }
 
+        /// <summary>12-07: a change was asked and the program staged nothing from the picture: why (told to the model).</summary>
+        public string? ImageNotStaged { get; set; }
+
         /// <summary>What the student typed went to the cloud this turn, and how it was checked before (K10, K11).</summary>
         public bool Sent { get; set; }
         public string? Check { get; set; }
@@ -1889,7 +1892,8 @@ public sealed partial class CogniCustosRuntime
             : ([], false);
         if (used.Count > 0) asked += "\n\n" + MaterialBlock(used);
         if (trace.ImageBlock is { } picture)
-            asked += "\n\n" + picture + (trace.ImageStaged ? "\n" + ImageMessages.AlreadyStaged() : string.Empty);
+            asked += "\n\n" + picture + (trace.ImageStaged ? "\n" + ImageMessages.AlreadyStaged()
+                : trace.ImageNotStaged is { } why ? "\n" + ImageMessages.NotStaged(why) : string.Empty);
         trace.Retrieved.AddRange(used.Select(RecordLine));
         // deviation list A24: a question about the school portal gets what earlier reads stored here, through the web MCP
         // service, before the model words the answer. Measured 12-06: with the tool only listed, qwen2.5:3b answered
