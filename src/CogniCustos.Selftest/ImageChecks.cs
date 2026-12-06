@@ -126,6 +126,27 @@ internal static partial class Program
                                    && image.Contains("图里写的是") && !image.Contains("原文") && text.Contains("原文写的是"));
         });
 
+        await Check("image 12-07: 'arranged into the calendar' and 'I will arrange it' are stripped; the vision state is said in plain words", () =>
+        {
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var a = StagedTruth.Strip("已将小组讨论安排进日历。");
+                var b = StagedTruth.Strip("好的，我将为您安排本周的在线课程。");
+                var c = StagedTruth.Strip("这是第 9 周的网课。");
+                var states = new[] { "NotRunning", "NotInstalled", "NotLocal", "none" }.Select(ImageMessages.Unavailable).ToList();
+                PromptLanguage.Set("en");
+                var en = ImageMessages.Unavailable("NotRunning");
+                Console.WriteLine($"      a '{a}', b '{b}', c '{c}'; {states[0]}");
+                return Task.FromResult(a.Length == 0 && !b.Contains("安排") && c.Contains("第 9 周")
+                                       && states.All(t => !t.Contains("Not") && !t.Contains("none") && t.Contains("qwen3-vl"))
+                                       && states[0].Contains("Ollama 没有运行") && states[1].Contains("没有装识图模型")
+                                       && en.Contains("Ollama is not running") && !en.Contains("NotRunning"));
+            }
+            finally { PromptLanguage.Set(was); }
+        });
+
         await Check("image 12-07: a date of another year shows its year; a past written date is said plainly", () =>
         {
             var was = PromptLanguage.Code;

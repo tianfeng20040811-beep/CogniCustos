@@ -83,7 +83,20 @@ public static class ImageMessages
 
     public static string Failed(string reason) => PromptLanguage.L($"识图模型没能读这张图片：{reason}", $"The vision model could not read this picture: {reason}");
 
-    public static string Unavailable(string state) => PromptLanguage.L($"现在不能识别图片（{state}）。", $"Pictures cannot be read right now ({state}).");
+    /// <summary>12-07: the vision state in plain words (never the raw "NotRunning"), with one way forward.</summary>
+    public static string Unavailable(string state)
+    {
+        var why = state switch
+        {
+            "NotRunning" => PromptLanguage.L("Ollama 没有运行", "Ollama is not running"),
+            "NotInstalled" => PromptLanguage.L("没有装识图模型", "no vision model is installed"),
+            "NotLocal" => PromptLanguage.L("识图模型不在这台电脑上", "the vision model is not on this computer"),
+            _ => PromptLanguage.L("这个版本没有接识图模型", "this build has no vision model"),
+        };
+        return PromptLanguage.L(
+            $"现在不能识别图片（{why}）。识图要用 Ollama 里的 qwen3-vl 模型；也可以把图里的文字打出来发给我。",
+            $"Pictures cannot be read right now ({why}). Reading pictures needs the qwen3-vl model in Ollama; you can also type the picture's text and send it to me.");
+    }
 
     public static string DefaultQuestion() => PromptLanguage.L("这张图片里写了什么？有没有日期、时间和要做的事？",
         "What does this picture say? Does it mention a date, a time or something to do?");

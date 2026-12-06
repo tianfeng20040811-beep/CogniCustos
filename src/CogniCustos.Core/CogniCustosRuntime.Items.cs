@@ -155,9 +155,12 @@ public sealed partial class CogniCustosRuntime
 public static class StagedTruth
 {
     private static readonly Regex Claim = new(
-        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|加到|放进|放到|创建|设好|安排好|安排了|写入|写进|记下|确认|保存)"
-        + @"|(?:加到|放进|放到|添加到|创建在|安排在)[^。！!？?\n]{0,8}日历|日历[^。！!？?\n]{0,6}(?:能|可以|就能|会)?(?:看到|显示|找到)|已确认"
+        // 12-07: 安排进 / 排进 / 放入 / 记进 / 记到 too, and a promise to do it when the program staged it
+        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|加到|放进|放到|放入|创建|设好|安排好|安排了|安排进|排进|写入|写进|记下|记进|记到|确认|保存)"
+        + @"|(?:我将|我会|我来|我马上|马上|这就)[^。！!？?\n]{0,6}?(?:为您|为你|帮您|帮你|给您|给你)?(?:安排|添加|加上|加进|加入|放进|记下|创建)"
+        + @"|(?:加到|加进|加入|放进|放到|放入|添加到|创建在|安排在|安排进|排进|记进|记到)[^。！!？?\n]{0,8}日[历程]|日历[^。！!？?\n]{0,6}(?:能|可以|就能|会)?(?:看到|显示|找到)|已确认"
         + @"|\b(?:has|have|it's|it has|it is) been (?:added|scheduled|confirmed|saved|created|put)|\balready (?:added|confirmed|scheduled|in your calendar)|\bis (?:now )?(?:already )?(?:confirmed|in your calendar)"
+        + @"|\bI(?:'ll| will| am going to) (?:add|schedule|put|create)\b"
         + @"|\byou can (?:now )?see it|\bI(?:'ve| have)? ?(?:added|scheduled|created|put)\b|\b(?:added|put|scheduled) (?:it |this |the \w+ )?(?:to|in|into|on) your calendar",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
