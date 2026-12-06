@@ -159,6 +159,30 @@ internal static partial class Program
             return Task.FromResult(titles.SequenceEqual(["Requirement Types", "Use Cases", "系统架构"]) && outline.Source == "fallback");
         });
 
+        await Check("review U1: the phrase still being spoken when dictation stops is handed over, once", () =>
+        {
+            var tail = new SystemSpeechRecognizer.DictationTail();
+            tail.Hypothesis("我想问一下");
+            tail.Recognized();
+            var none = tail.Take();
+            tail.Hypothesis("第三章");
+            tail.Hypothesis("第三章讲的是什么");
+            var last = tail.Take();
+            var again = tail.Take();
+            Console.WriteLine($"      after a finalised phrase: {none ?? "(none)"}; at stop: {last}; again: {again ?? "(none)"}");
+            return Task.FromResult(none is null && last == "第三章讲的是什么" && again is null);
+        });
+
+        await Check("review S8: the model mirror goes to a folder with a plain-ASCII path (or short path)", () =>
+        {
+            var chineseUser = @"C:\Users\田峰\AppData\Local\CogniCustos\models";
+            var first = LlamaModelProvider.PickMirrorDir([chineseUser, @"C:\ProgramData\CogniCustos\models"], _ => null);
+            var shortOk = LlamaModelProvider.PickMirrorDir([chineseUser], _ => @"C:\Users\5A6F~1\AppData\Local\COGNIC~1\models");
+            var none = LlamaModelProvider.PickMirrorDir([chineseUser], _ => null);
+            Console.WriteLine($"      {first} | {shortOk} | {none ?? "(none)"}");
+            return Task.FromResult(first == @"C:\ProgramData\CogniCustos\models" && shortOk!.StartsWith(@"C:\Users\5A6F~1") && none is null);
+        });
+
         await Check("review C9/S7: Intel's integrated 'Arc(TM) Graphics' is not taken for a discrete card; an Arc A770 still is", () =>
         {
             var ultra = LlamaModelProvider.ChooseDevice([("Vulkan0", "Intel(R) Arc(TM) Graphics"), ("Vulkan1", "NVIDIA GeForce RTX 4060 Laptop GPU")]);

@@ -60,8 +60,23 @@ public sealed class MindMapCanvas : Control
         return _picture?.Size ?? default;
     }
 
-    private IBrush Brush(string key, IBrush fallback) =>
-        this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush ? brush : fallback;
+    /// <summary>
+    /// A theme brush. Review U11 (12-06): 存成图片 draws on a canvas that is in no window, so its own lookup finds
+    /// nothing; the application's resources for the current theme are asked next, so the file has the screen's colours.
+    /// </summary>
+    private IBrush Brush(string key, IBrush fallback) => Lookup(key) ?? fallback;
+
+    private IBrush? Lookup(string key)
+    {
+        if (this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush) return brush;
+        var app = Application.Current;
+        return app is not null && app.TryFindResource(key, app.ActualThemeVariant, out var shared) && shared is IBrush appBrush
+            ? appBrush
+            : null;
+    }
+
+    /// <summary>The fill a box of this level gets (for the export check).</summary>
+    public IBrush? FillFor(int level, int branch) => level == 1 ? Lookup("Accent") : Lookup($"PlanTint{branch % 12 + 1}");
 
     public override void Render(DrawingContext context)
     {
@@ -103,6 +118,8 @@ public sealed class MindMapCanvas : Control
                     // #6: the third level in its branch's tint, not white boxes that all look alike
                     fill = Brush($"PlanTint{box.Branch % 12 + 1}", Brushes.WhiteSmoke);
                     ink = Brush("Text1", Brushes.Black);
+                    // U11: with no theme at all, a thin border keeps the box visible on a white page
+                    if (Lookup($"PlanTint{box.Branch % 12 + 1}") is null) border = new Pen(Brushes.LightGray, 1);
                     break;
             }
 

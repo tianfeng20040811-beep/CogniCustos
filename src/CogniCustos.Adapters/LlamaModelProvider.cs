@@ -252,17 +252,58 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         var shortPath = ShortPathOf(_modelPath);
         if (!string.IsNullOrEmpty(shortPath) && shortPath.All(c => c < 128)) return shortPath;
 
-        var asciiDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "CogniCustos", "models");
+        // review S8 (12-06): with a Chinese Windows user name the per-user folder is not ASCII either; the mirror
+        // goes to the first folder whose path (or short path) is plain ASCII
+        var asciiDir = PickMirrorDir(MirrorCandidates(), dir =>
+        {
+            try { Directory.CreateDirectory(dir); } catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; }
+            return ShortPathOf(dir);
+        }) ?? throw new InvalidOperationException(PromptLanguage.L(
+            "模型文件所在的文件夹路径里有中文，内置模型读不了；也找不到一个纯英文路径的文件夹来放一份副本。请把程序解压到只有英文字母的文件夹（例如 D:\\CogniCustos）再试。",
+            "The model file's folder path has non-English characters, which the built-in model cannot read, and no folder with a plain English path was found for a copy. Unzip the app into a folder whose path has only English letters (for example D:\\CogniCustos) and try again."));
         Directory.CreateDirectory(asciiDir);
 
         var mirrored = Path.Combine(asciiDir, Path.GetFileName(_modelPath));
         var sourceLength = new FileInfo(_modelPath).Length;
         if (File.Exists(mirrored) && new FileInfo(mirrored).Length == sourceLength) return mirrored;
 
-        File.Copy(_modelPath, mirrored, overwrite: true);
+        // the copy is about a gigabyte: say where it goes (the log and the model status show it)
+        MirrorNotice = PromptLanguage.L(
+            $"程序文件夹的路径里有中文，内置模型第一次使用前要把模型复制一份到 {asciiDir}（约 {sourceLength / (1024 * 1024)} MB），之后不再复制。",
+            $"The app folder's path has non-English characters, so before its first use the built-in model is copied once to {asciiDir} (about {sourceLength / (1024 * 1024)} MB).");
+        var partial = mirrored + ".part";
+        File.Copy(_modelPath, partial, overwrite: true);
+        File.Move(partial, mirrored, overwrite: true);
         return mirrored;
+    }
+
+    /// <summary>Review S8: set when the model had to be copied to a plain-ASCII folder; null otherwise.</summary>
+    public static string? MirrorNotice { get; private set; }
+
+    /// <summary>Where a mirror may go, in order: the per-user folder, ProgramData, then the system drive.</summary>
+    private static IEnumerable<string> MirrorCandidates()
+    {
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CogniCustos", "models");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CogniCustos", "models");
+        var drive = Path.GetPathRoot(Environment.SystemDirectory);
+        if (!string.IsNullOrEmpty(drive)) yield return Path.Combine(drive, "CogniCustos-models");
+    }
+
+    /// <summary>
+    /// Review S8: the first candidate folder whose path is plain ASCII, or whose short (8.3) path is; null when none is.
+    /// <paramref name="shortPath"/> creates the folder and gives its short path (null when it cannot).
+    /// </summary>
+    public static string? PickMirrorDir(IEnumerable<string> candidates, Func<string, string?> shortPath)
+    {
+        foreach (var dir in candidates)
+        {
+            if (string.IsNullOrEmpty(dir)) continue;
+            if (dir.All(c => c < 128)) return dir;
+            var alias = shortPath(dir);
+            if (!string.IsNullOrEmpty(alias) && alias.All(c => c < 128)) return alias;
+        }
+
+        return null;
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]

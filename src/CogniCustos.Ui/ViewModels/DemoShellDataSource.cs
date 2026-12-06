@@ -303,7 +303,13 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         return (DateTime.Today.ToString("yy/MM/dd"), string.Empty, rows);
     }
 
-    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
+    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to)
+    {
+        ThrowIfCalendarFails();
+        return CalendarEntriesKept(from, to);
+    }
+
+    private IReadOnlyList<CalendarEntry> CalendarEntriesKept(DateTime from, DateTime to) =>
         _entries.Where(e => e.Date.Date >= from.Date && e.Date.Date <= to.Date)
             .OrderBy(e => e.Date).ThenBy(e => e.Start, StringComparer.Ordinal)
             .Select(e => e.Title.StartsWith("Demo.", StringComparison.Ordinal) ? e with { Title = Localizer.Get(e.Title) } : e)

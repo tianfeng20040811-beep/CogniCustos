@@ -161,16 +161,47 @@ internal static partial class Program
         {
             vm.Reader.OpenPreview("demo.pdf");
             Pump();
+            var image = w.GetVisualDescendants().OfType<Image>().First(i => i.Name == "PageImage");
+            var host = w.GetVisualDescendants().OfType<Control>().First(c => c.Name == "PageHost");
+            var band = w.GetVisualDescendants().OfType<Control>().First(c => c.Name == "SelectionBand");
+
+            // review U1 (low, 12-06): what the view shows, not the numbers the test passed in. The band, read back as a
+            // fraction of the drawn page, must stay on the same part of the page through zoom and scroll.
+            (double, double, double, double) BandOnPage()
+            {
+                var origin = image.TranslatePoint(new Avalonia.Point(0, 0), host)!.Value;
+                var size = image.Bounds.Size;
+                var left = (Avalonia.Controls.Canvas.GetLeft(band) - origin.X) / size.Width;
+                var top = (Avalonia.Controls.Canvas.GetTop(band) - origin.Y) / size.Height;
+                return (Math.Round(left, 2), Math.Round(top, 2), Math.Round(left + band.Width / size.Width, 2), Math.Round(top + band.Height / size.Height, 2));
+            }
+
+            vm.Reader.SelectRectangle(0.2, 0.2, 0.6, 0.4);
+            Pump();
+            var before = BandOnPage();
+            var fitWidth = image.Bounds.Width;
+            var text = vm.Reader.SelectionText;
+            Check(band.IsVisible && before == (0.2, 0.2, 0.6, 0.4), $"the band at fit is {before}");
+
             vm.Reader.PageZoomInCommand.Execute(null);
             vm.Reader.PageZoomInCommand.Execute(null);
             Pump();
-            var image = w.GetVisualDescendants().OfType<Image>().First(i => i.Name == "PageImage");
             Check(vm.Reader.IsZoomed && vm.Reader.PageZoom == 1.5 && vm.Reader.PageZoomText == "150%", $"zoom is {vm.Reader.PageZoom}");
-            Check(image.Bounds.Width > 0 && !double.IsNaN(image.Width), "the page was not sized for the zoom");
-            vm.Reader.SelectRectangle(0.2, 0.2, 0.6, 0.4);
-            Check(vm.Reader.Selection == (0.2, 0.2, 0.6, 0.4), "the box moved with the zoom");
+            Check(image.Bounds.Width > fitWidth * 1.3 && !double.IsNaN(image.Width), $"the page was not sized for the zoom: {fitWidth} -> {image.Bounds.Width}");
+            Check(vm.Reader.Selection == (0.2, 0.2, 0.6, 0.4) && band.IsVisible && BandOnPage() == before,
+                $"the zoom moved the box: {BandOnPage()} instead of {before}");
+
+            if (w.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault(sv => sv.Name == "PageScroll") is { } scroll)
+            {
+                scroll.Offset = new Avalonia.Vector(40, 60);
+                Pump();
+                Check(BandOnPage() == before, $"scrolling moved the box off its content: {BandOnPage()}");
+            }
+
+            Check(vm.Reader.SelectionText == text, "the zoom changed the text under the box");
             vm.Reader.RunQuickAsync(vm.Reader.QuickButtons[0]).GetAwaiter().GetResult();
-            Check(vm.Reader.Exchanges.Count == 1 && vm.Reader.Exchanges[0].Excerpt == vm.Reader.Exchanges[0].Excerpt, "the quick action did not run on the box");
+            Check(vm.Reader.Exchanges.Count == 1 && vm.Reader.Exchanges[0].Excerpt == text,
+                $"the quick action did not run on the text under the box: '{vm.Reader.Exchanges.FirstOrDefault()?.Excerpt}' vs '{text}'");
             vm.Reader.NextPageCommand.Execute(null);
             Pump();
             Check(vm.Reader.PageZoom == 1.5 && vm.Reader.IsZoomed, "paging lost the zoom");

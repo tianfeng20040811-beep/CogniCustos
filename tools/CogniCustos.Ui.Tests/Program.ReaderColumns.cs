@@ -69,6 +69,85 @@ internal static partial class Program
             vm.Reader.Close();
         });
 
+        // review U7 (12-06): Enter while the rows still belong to the previous words opens a result of the new words
+        Test("search_enter_before_the_search_finishes_opens_a_result_of_the_new_words", (vm, _) =>
+        {
+            var s = vm.Search;
+            s.Focused = true;
+            s.Query = "SDLC";
+            Await(s.RunAsync());
+            Pump();
+            var old = s.VisibleRows.Select(r => r.Result).ToList();
+            CogniCustos.Ui.ViewModels.SearchResult? opened = null;
+            void Opened(CogniCustos.Ui.ViewModels.SearchResult r) => opened = r;
+            s.OpenRequested += Opened;
+            // "测验" matches only the waiting change p1; the rows on screen are still SDLC's, task t1 first
+            s.Query = "测验";
+            s.Enter();
+            for (var i = 0; i < 50 && opened is null; i++) { Pump(); System.Threading.Thread.Sleep(20); }
+            s.OpenRequested -= Opened;
+            Check(old.Count > 1 && opened is not null, "Enter opened nothing");
+            Check(opened!.Ref == "p1" && !old.Take(1).Contains(opened), $"Enter opened '{opened.Title}' instead of the result of the new words");
+            s.Query = string.Empty;
+            s.Focused = false;
+        });
+
+        // review U8 (12-06): × and 查看全部 disappear once clicked; the typing goes back to the box
+        Test("search_clear_and_show_all_hand_the_focus_back_to_the_box", (vm, _) =>
+        {
+            var s = vm.Search;
+            var asked = 0;
+            void Focus() => asked++;
+            s.FocusRequested += Focus;
+            s.Focused = true;
+            s.Query = "SDLC";
+            Await(s.RunAsync());
+            Pump();
+            var more = s.Groups.FirstOrDefault(g => g.HasShowAll);
+            if (more is not null)
+            {
+                more.ShowAllCommand!.Execute(null);
+                Check(asked == 1, "查看全部 did not give the focus back");
+            }
+
+            s.ClearCommand.Execute(null);
+            Check(asked == (more is null ? 1 : 2) && s.Query.Length == 0, $"× did not give the focus back ({asked})");
+            s.FocusRequested -= Focus;
+            s.Focused = false;
+        });
+
+        // review U10 (12-06): a day that cannot be read leaves the shown day selected, so an edit lands on it
+        Test("calendar_failed_read_keeps_the_shown_day_so_edits_land_there", (_, _) =>
+        {
+            var source = new DemoShellDataSource();
+            var shell = new ShellViewModel(source);
+            var cal = shell.Calendar;
+            var shown = cal.SelectedDate;
+            var other = shown.AddDays(3);
+            source.FailCalendarReads = true;
+            cal.SelectDay(other);
+            source.FailCalendarReads = false;
+            Check(cal.SelectedDate == shown, $"the selection moved to {other:MM-dd} although its rows never came");
+            Check(cal.Weeks.SelectMany(w => w.Days).Where(d => d.IsSelected).All(d => d.Date.Date == shown), "the grid marks a day the panel does not show");
+            if (cal.DayEntries.FirstOrDefault() is { } row)
+            {
+                row.EditCommand.Execute(null);
+                cal.FormTitle = row.Entry.Title + " (moved?)";
+                cal.SaveCommand.Execute(null);
+                var after = source.CalendarEntries(shown.AddDays(-40), shown.AddDays(40)).First(e => e.Id == row.Entry.Id);
+                Check(after.Date.Date == shown, $"the edit moved the entry to {after.Date:MM-dd}");
+            }
+        });
+
+        // review U11 (12-06): the saved picture has the screen's branch colours, not invisible white boxes
+        Test("map_image_has_the_theme_colours_out_of_a_window", (_, _) =>
+        {
+            var canvas = new CogniCustos.Ui.Views.MindMapCanvas();
+            var fill = canvas.FillFor(3, 0);
+            Check(fill is Avalonia.Media.ISolidColorBrush b && b.Color != Avalonia.Media.Colors.WhiteSmoke && b.Color != Avalonia.Media.Colors.White,
+                $"a third-level box out of a window is filled with {(fill as Avalonia.Media.ISolidColorBrush)?.Color.ToString() ?? "nothing"}");
+        });
+
         Test("reader_columns_are_kept_for_the_next_start", (_, _) =>
         {
             var source = new DemoShellDataSource();

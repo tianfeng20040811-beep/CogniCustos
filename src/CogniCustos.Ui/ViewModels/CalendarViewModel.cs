@@ -248,6 +248,9 @@ public sealed class CalendarViewModel : ObservableObject
     private IShellDataSource? _source;
     private Action? _changed;
     private DateTime _selectedDate;
+
+    /// <summary>Review U10 (12-06): the day whose rows the panel shows; null before the first read.</summary>
+    private DateTime? _shownDate;
     private string? _highlightRef;
     private string? _editingId;
     private string _formTitle = string.Empty;
@@ -469,8 +472,24 @@ public sealed class CalendarViewModel : ObservableObject
             {
                 // R16 and F17: a source that cannot answer leaves the day as it was and says why; the next check tries again
                 LoadProblem = string.Format(Localizer.Get("Calendar.LoadProblem"), ex.Message);
+
+                // review U10 (12-06): the rows on screen still belong to the day shown before, so the selection goes
+                // back to that day; an edit or a new entry then lands on the day the panel shows
+                if (_shownDate is { } shown && shown != _selectedDate)
+                {
+                    _selectedDate = shown;
+                    foreach (var week in Weeks)
+                        foreach (var day in week.Days)
+                            day.IsSelected = day.Date.Date == _selectedDate;
+                    OnPropertyChanged(nameof(SelectedDayTitle));
+                    OnPropertyChanged(nameof(SelectedDayLong));
+                    OnPropertyChanged(nameof(SelectedDate));
+                }
+
                 return;
             }
+
+            _shownDate = _selectedDate;
 
             DayEntries.Clear();
             DayRows.Clear();

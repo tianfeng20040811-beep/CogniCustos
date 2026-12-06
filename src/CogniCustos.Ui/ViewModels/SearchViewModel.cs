@@ -134,7 +134,12 @@ public sealed class SearchViewModel : ObservableObject
             _debounce = null; // no dispatcher (a plain unit test): search at once
         }
 
-        ClearCommand = new RelayCommand(() => Query = string.Empty);
+        // review U8 (12-06): the × disappears once clicked; the typing goes back to the box
+        ClearCommand = new RelayCommand(() =>
+        {
+            Query = string.Empty;
+            FocusRequested?.Invoke();
+        });
         GlassCommand = new RelayCommand(Glass);
         AskCommand = new RelayCommand(() => AskRequested?.Invoke(_query.Trim()));
         ClearRecentCommand = new RelayCommand(() =>
@@ -278,10 +283,31 @@ public sealed class SearchViewModel : ObservableObject
         Select(Math.Clamp((_selected < 0 ? -1 : _selected) + step, 0, rows.Count - 1));
     }
 
-    /// <summary>Enter opens the selected result (the first one when none is chosen).</summary>
+    /// <summary>
+    /// Enter opens the selected result (the first one when none is chosen).
+    /// Review U7 (12-06): while the rows on screen still belong to the previous words, search the current words
+    /// first and open their first result, never an old one.
+    /// </summary>
     public void Enter()
     {
+        if (LongEnough(_query) && _searched != _query.Trim())
+        {
+            _debounce?.Stop();
+            _ = EnterAfterSearchAsync();
+            return;
+        }
+
         var row = SelectedRow ?? VisibleRows.FirstOrDefault();
+        if (row is not null) Open(row);
+    }
+
+    /// <summary>The search for the words now in the box, then their first result (for Enter while a search is pending).</summary>
+    public async Task EnterAfterSearchAsync()
+    {
+        var words = _query.Trim();
+        await RunAsync();
+        if (_searched != words || _query.Trim() != words) return;
+        var row = VisibleRows.FirstOrDefault();
         if (row is not null) Open(row);
     }
 
@@ -362,7 +388,7 @@ public sealed class SearchViewModel : ObservableObject
             var rows = all.Take(limit).Select(r => new SearchRow(r, SecondLine(r), IsLate(r))).ToList();
             var header = string.Format(Localizer.Get("Search.Group"), Localizer.Get("Search.Kind." + kind), all.Count);
             var more = all.Count > limit
-                ? (string.Format(Localizer.Get("Search.ShowAll"), all.Count), new RelayCommand(() => { _all = kind; Rebuild(); }))
+                ? (string.Format(Localizer.Get("Search.ShowAll"), all.Count), new RelayCommand(() => { _all = kind; Rebuild(); FocusRequested?.Invoke(); }))
                 : ((string?)null, (RelayCommand?)null);
             Groups.Add(new SearchGroup(kind, header, rows, all.Count, more.Item1, more.Item2));
         }
