@@ -156,6 +156,58 @@ internal static partial class Program
             Check(avatar.IsViewOpen && !avatar.IsMenuOpen && avatar.ViewSizeText.Contains("256"), $"the view did not open with its size: {avatar.ViewSizeText}");
         });
 
+        // #4: zoom keeps the box on the same content; paging keeps the zoom; another file goes back to fit
+        Test("reader_zoom_keeps_the_box_and_survives_paging", (vm, w) =>
+        {
+            vm.Reader.OpenPreview("demo.pdf");
+            Pump();
+            vm.Reader.PageZoomInCommand.Execute(null);
+            vm.Reader.PageZoomInCommand.Execute(null);
+            Pump();
+            var image = w.GetVisualDescendants().OfType<Image>().First(i => i.Name == "PageImage");
+            Check(vm.Reader.IsZoomed && vm.Reader.PageZoom == 1.5 && vm.Reader.PageZoomText == "150%", $"zoom is {vm.Reader.PageZoom}");
+            Check(image.Bounds.Width > 0 && !double.IsNaN(image.Width), "the page was not sized for the zoom");
+            vm.Reader.SelectRectangle(0.2, 0.2, 0.6, 0.4);
+            Check(vm.Reader.Selection == (0.2, 0.2, 0.6, 0.4), "the box moved with the zoom");
+            vm.Reader.RunQuickAsync(vm.Reader.QuickButtons[0]).GetAwaiter().GetResult();
+            Check(vm.Reader.Exchanges.Count == 1 && vm.Reader.Exchanges[0].Excerpt == vm.Reader.Exchanges[0].Excerpt, "the quick action did not run on the box");
+            vm.Reader.NextPageCommand.Execute(null);
+            Pump();
+            Check(vm.Reader.PageZoom == 1.5 && vm.Reader.IsZoomed, "paging lost the zoom");
+            vm.Reader.PageFitCommand.Execute(null);
+            Check(vm.Reader.PageFit && vm.Reader.PageZoomText == Localizer.Get("Reader.Page.Zoom.Fit"), "the ratio did not go back to fit");
+            for (var i = 0; i < 30; i++) vm.Reader.PageZoomInCommand.Execute(null);
+            Check(vm.Reader.PageZoom == 4.0, $"zoom in stopped at {vm.Reader.PageZoom}");
+            for (var i = 0; i < 30; i++) vm.Reader.PageZoomOutCommand.Execute(null);
+            Check(vm.Reader.PageZoom == 0.5, $"zoom out stopped at {vm.Reader.PageZoom}");
+            vm.Reader.Close();
+            vm.Reader.OpenPreview("other.pdf");
+            Check(vm.Reader.PageFit, "another file did not start from fit");
+            vm.Reader.Close();
+        });
+
+        // #11: one notch turns one page; fast notches turn one; touchpad steps add up
+        Test("reader_wheel_turns_one_page_per_notch_with_a_pause", (vm, _) =>
+        {
+            vm.Reader.OpenPreview("demo.pdf");
+            Pump();
+            var start = vm.Reader.CurrentPage;
+            var now = new DateTime(2026, 12, 6, 20, 0, 0);
+            vm.Reader.WheelTurn(-1, now);
+            Check(vm.Reader.CurrentPage == start + 1, "one notch did not turn one page");
+            vm.Reader.WheelTurn(-1, now.AddMilliseconds(50));
+            vm.Reader.WheelTurn(-1, now.AddMilliseconds(100));
+            Check(vm.Reader.CurrentPage == start + 1, "fast notches turned more than one page");
+            vm.Reader.WheelTurn(-0.4, now.AddMilliseconds(400));
+            vm.Reader.WheelTurn(-0.4, now.AddMilliseconds(420));
+            Check(vm.Reader.CurrentPage == start + 1, "small steps turned a page before a notch's worth");
+            vm.Reader.WheelTurn(-0.4, now.AddMilliseconds(440));
+            Check(vm.Reader.CurrentPage == start + 2, "small steps never added up to a page");
+            vm.Reader.WheelTurn(1, now.AddMilliseconds(900));
+            Check(vm.Reader.CurrentPage == start + 1, "the wheel up did not go back");
+            vm.Reader.Close();
+        });
+
         Test("reader_box_moves_the_keys_to_the_page_so_digits_run_actions", (vm, w) =>
         {
             vm.Reader.OpenPreview("demo.pdf");

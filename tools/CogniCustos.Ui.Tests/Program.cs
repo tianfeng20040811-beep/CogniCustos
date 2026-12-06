@@ -3878,7 +3878,7 @@ internal static partial class Program
             Pump();
 
             Check(shell.InputText == "明天下午三点开会", $"the words did not land: '{shell.InputText}'");
-            Check(shell.HasVoiceHint, "the press left no trace of what happened");
+            Check(!shell.HasVoiceHint, "a quiet stop after speech should say nothing (user test 12-06, #17); the words in the box are the trace");
             Check(!shell.IsListening, "the button is still capturing after the result arrived");
         });
 
@@ -3921,7 +3921,7 @@ internal static partial class Program
             Check(source.VoiceCancelled, "the recogniser was never cancelled");
             Check(shell.MicGlyph == "\uE720", "the button did not go back to the microphone");
             Check(shell.MicBackground.Contains("CFCFD8"), "the colour did not go back");
-            Check(SaysStop(shell.VoiceHint), $"stopping left no trace: {shell.VoiceHint}");
+            Check(!shell.HasVoiceHint, $"stopping by hand should say nothing (user test 12-06, #17): {shell.VoiceHint}");
             Check(shell.InputText.Length == 0, "a stopped capture added text anyway");
         });
 

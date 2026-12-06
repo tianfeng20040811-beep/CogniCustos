@@ -1307,6 +1307,15 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return new VoiceResult(result.Ok, result.Text, result.Error, result.ElapsedMs, result.Engine);
     }
 
+    public async Task<VoiceDictation> DictateAsync(Action<string> phrase, CancellationToken ct = default)
+    {
+        var culture = CogniCustos.Ui.Localization.Localizer.Current;
+        // the phrases come from the recogniser's thread: hand them to the UI thread
+        var result = await Voice.DictateAsync(culture, DictationLimits.Default,
+            text => Avalonia.Threading.Dispatcher.UIThread.Post(() => phrase(text)), ct).ConfigureAwait(false);
+        return new VoiceDictation((VoiceEnd)(int)result.End, result.Error);
+    }
+
     public string? UseModelSpeech(bool useModel) => Voice.UseModel(useModel);
 
     public async Task<CogniCustos.Ui.ViewModels.CloudTestResult> TestCloudAsync(string model, string url, string apiKey)

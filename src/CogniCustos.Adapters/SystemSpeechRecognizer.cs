@@ -170,6 +170,62 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <summary>
+    /// User test 12-06 (#17): continuous dictation. Every recognised phrase is handed over as it comes; the
+    /// <see cref="DictationClock"/> ends it (one minute, quiet after speech, no sound at the start) unless the student does.
+    /// </summary>
+    public Task<DictationResult> DictateAsync(string culture, DictationLimits limits, Action<string> phrase, CancellationToken ct = default)
+    {
+        return Task.Run(async () =>
+        {
+            SpeechRecognitionEngine? engine = null;
+            try
+            {
+                var installed = SpeechRecognitionEngine.InstalledRecognizers();
+                var index = PickIndex(installed.Select(r => r.Culture).ToList(), culture);
+                if (index < 0)
+                    return new DictationResult(DictationEnd.Failed, PromptLanguage.L("系统里没有对应语言的语音识别。", "Windows has no speech recognition for this language."));
+                engine = new SpeechRecognitionEngine(installed[index]);
+                engine.SetInputToDefaultAudioDevice();
+                engine.LoadGrammar(new DictationGrammar());
+                var clock = new DictationClock(limits, DateTime.UtcNow);
+                var gate = new object();
+                engine.SpeechDetected += (_, _) => { lock (gate) clock.Sound(DateTime.UtcNow); };
+                engine.SpeechHypothesized += (_, _) => { lock (gate) clock.Sound(DateTime.UtcNow); };
+                engine.SpeechRecognitionRejected += (_, _) => { lock (gate) clock.Sound(DateTime.UtcNow); };
+                engine.SpeechRecognized += (_, e) =>
+                {
+                    var text = e.Result?.Text?.Trim() ?? string.Empty;
+                    if (text.Length == 0) return;
+                    lock (gate) clock.Text(DateTime.UtcNow);
+                    phrase(text);
+                };
+                engine.RecognizeAsync(RecognizeMode.Multiple);
+
+                DictationEnd end;
+                while (true)
+                {
+                    if (ct.IsCancellationRequested) { end = DictationEnd.UserStopped; break; }
+                    DictationEnd? due;
+                    lock (gate) due = clock.Check(DateTime.UtcNow);
+                    if (due is { } d) { end = d; break; }
+                    try { await Task.Delay(200, ct).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                }
+
+                try { engine.RecognizeAsyncCancel(); } catch { /* already stopped */ }
+                return new DictationResult(end) { HeardText = clock.HeardText };
+            }
+            catch (Exception ex)
+            {
+                return new DictationResult(DictationEnd.Failed, PromptLanguage.L("语音识别失败：", "Speech recognition failed: ") + ex.Message + NonAsciiPathHint());
+            }
+            finally
+            {
+                engine?.Dispose();
+            }
+        });
+    }
+
+    /// <summary>
     /// The installed recogniser for the interface language, else a neutral one; -1 when there is
     /// neither. Another language is never used: it would hear Chinese or English as French.
     /// </summary>

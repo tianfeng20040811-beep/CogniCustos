@@ -5899,6 +5899,7 @@ internal static partial class Program
         await VisionThinkingChecksAsync();
         await ItemLogicChecksAsync();
         await OutlineSummaryChecksAsync();
+        await DictationChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

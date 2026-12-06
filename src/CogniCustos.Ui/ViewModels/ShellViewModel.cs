@@ -151,7 +151,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         ToggleLanguageMenuCommand = new RelayCommand(() => IsLanguageMenuOpen = !IsLanguageMenuOpen);
         GoHomeCommand = new RelayCommand(GoHome);
         SubmitInputCommand = new RelayCommand(SubmitInput);
-        MicCommand = new RelayCommand(ToggleListening);   // press to start, press again to stop
+        MicCommand = new RelayCommand(p => ToggleListening(p as string));   // press to start, press again to stop; "reader": into the reader's box
         CheckMailCommand = new RelayCommand(CheckMail);
         CheckWebCommand = new RelayCommand(() => _ = CheckWebAsync());
         ReadPortalCommand = new RelayCommand(ReadPortalFromInbox);
@@ -914,7 +914,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     /// Press to start, press again to stop. The three ways capture ends are all visible: the
     /// person stopping it, the recogniser deciding the sentence is finished, and the time box.
     /// </summary>
-    private void ToggleListening()
+    private void ToggleListening(string? into = null)
     {
         if (IsListening)
         {
@@ -922,7 +922,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             return;
         }
 
-        _ = ListenAsync();
+        _ = ListenAsync(into);
     }
 
     /// <summary>Stop capturing now; whatever was heard so far is kept.</summary>
@@ -938,7 +938,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     /// Capture one utterance and put it in the input box. A failure is reported where the person
     /// is looking (the hint under the pill), not only as a toast.
     /// </summary>
-    private async Task ListenAsync()
+    private async Task ListenAsync(string? into = null)
     {
         if (IsListening) return;
 
@@ -946,50 +946,78 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         if (!status.Available)
         {
             VoiceHint = status.Detail.Length > 0 ? status.Detail : Localizer.Get("Composer.MicUnavailable");
+            if (into == "reader") Reader.VoiceHint = VoiceHint;
             SetToast(VoiceHint);
             return;
         }
 
-        // pressed inside the dialog's composer: the words belong there, not in the bottom box
-        var intoComposer = Dialog.IsOpen && Dialog.ShowComposer;
+        // pressed inside the dialog's composer: the words belong there, not in the bottom box; "reader": the reader's question box
+        var intoComposer = into is null && Dialog.IsOpen && Dialog.ShowComposer;
+        var intoReader = into == "reader" && Reader.IsOpen;
         using var cts = new CancellationTokenSource();
         _listenCts = cts;
         IsListening = true;
-        VoiceHint = string.Format(Localizer.Get("Composer.Listening"), ListenSeconds);
+        var started = DateTime.Now;
+        void Show(string text)
+        {
+            VoiceHint = text;
+            if (intoReader) Reader.VoiceHint = text;
+        }
+
+        // user test 12-06 (#17): listening on for up to a minute, the time shown, each phrase added as it comes
+        Show(string.Format(Localizer.Get("Voice.Listening"), Elapsed(TimeSpan.Zero)));
+        Avalonia.Threading.DispatcherTimer? ticker = null;
         try
         {
-            var result = await _source.ListenAsync(cts.Token).ConfigureAwait(true);
-            if (!result.Ok)
-            {
-                VoiceHint = result.Error;
-                return;
-            }
+            ticker = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            ticker.Tick += (_, _) => Show(string.Format(Localizer.Get("Voice.Listening"), Elapsed(DateTime.Now - started)));
+            ticker.Start();
+        }
+        catch (Exception)
+        {
+            ticker = null; // no dispatcher (a plain unit test)
+        }
 
-            if (intoComposer && Dialog.IsOpen)
-                Dialog.ComposerText = Dialog.ComposerText.Trim().Length == 0
-                    ? result.Text
-                    : Dialog.ComposerText.TrimEnd() + " " + result.Text;
-            else
-                InputText = InputText.Trim().Length == 0
-                    ? result.Text
-                    : InputText.TrimEnd() + " " + result.Text;
-            VoiceHint = Localizer.Get("Composer.Heard") + " · " + result.Engine + " · " + result.ElapsedMs + " ms";
+        try
+        {
+            var result = await _source.DictateAsync(text =>
+            {
+                if (intoReader)
+                    Reader.Question = Reader.Question.Trim().Length == 0 ? text : Reader.Question.TrimEnd() + " " + text;
+                else if (intoComposer && Dialog.IsOpen)
+                    Dialog.ComposerText = Dialog.ComposerText.Trim().Length == 0 ? text : Dialog.ComposerText.TrimEnd() + " " + text;
+                else
+                    InputText = InputText.Trim().Length == 0 ? text : InputText.TrimEnd() + " " + text;
+            }, cts.Token).ConfigureAwait(true);
+            // #17: the ends that need a word say so; stopping by hand and a quiet stop after speech do not
+            Show(result.End switch
+            {
+                VoiceEnd.NoSound => Localizer.Get("Voice.End.NoSound"),
+                VoiceEnd.HeardNoText => Localizer.Get("Voice.End.NoText"),
+                VoiceEnd.MaxTime => Localizer.Get("Voice.End.MaxTime"),
+                VoiceEnd.Failed => result.Error,
+                _ => string.Empty,
+            });
         }
         catch (OperationCanceledException)
         {
-            VoiceHint = Localizer.Get("Composer.Stopped");
+            Show(string.Empty);
         }
         catch (Exception ex)
         {
-            VoiceHint = ex.Message;
+            Show(ex.Message);
             SetToast(ex.Message);
         }
         finally
         {
+            ticker?.Stop();
             _listenCts = null;
             IsListening = false;
         }
     }
+
+    /// <summary>"0:12 / 1:00".</summary>
+    private static string Elapsed(TimeSpan t) => $"{(int)t.TotalMinutes}:{t.Seconds:00}";
 
     /// <summary>The drawer's mail tile: read the permitted mailboxes now, then relist.</summary>
     public RelayCommand CheckMailCommand { get; }

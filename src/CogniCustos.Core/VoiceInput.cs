@@ -26,6 +26,17 @@ public interface ISpeechRecognizer
     /// language, so the recogniser can pick a matching acoustic model.
     /// </summary>
     Task<SpeechResult> ListenAsync(string culture, TimeSpan timeout, CancellationToken ct = default);
+
+    /// <summary>
+    /// User test 12-06 (#17): listen on, phrase after phrase (each handed to <paramref name="phrase"/>), until the student
+    /// stops it or <paramref name="limits"/> say so. A recogniser that cannot listen on hears one utterance.
+    /// </summary>
+    async Task<DictationResult> DictateAsync(string culture, DictationLimits limits, Action<string> phrase, CancellationToken ct = default)
+    {
+        var once = await ListenAsync(culture, limits.NoSoundAtStart, ct).ConfigureAwait(false);
+        if (once.Ok) { phrase(once.Text); return new DictationResult(DictationEnd.Silence) { HeardText = true }; }
+        return ct.IsCancellationRequested ? new DictationResult(DictationEnd.UserStopped) : new DictationResult(DictationEnd.NoSound, once.Error);
+    }
 }
 
 /// <summary>
@@ -57,6 +68,10 @@ public sealed class VoiceInput
     /// <summary>The recogniser that would answer, model first when it is both requested and installed.</summary>
     public ISpeechRecognizer Active =>
         PreferModel && _model is { IsAvailable: true } ? _model : _system;
+
+    /// <summary>#17: the active recogniser listens on until stopped or the limits end it.</summary>
+    public Task<DictationResult> DictateAsync(string culture, DictationLimits limits, Action<string> phrase, CancellationToken ct = default) =>
+        Active.DictateAsync(culture, limits, phrase, ct);
 
     public SpeechInfo Status() =>
         new(Active.IsAvailable, Active.Id, Active.Detail);

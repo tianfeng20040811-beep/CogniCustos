@@ -677,6 +677,17 @@ public interface IShellDataSource
     Task<VoiceResult> ListenAsync(CancellationToken ct = default);
 
     /// <summary>
+    /// User test 12-06 (#17): listen on for up to a minute, each phrase handed to <paramref name="phrase"/> as it comes.
+    /// Default: one utterance, the way <see cref="ListenAsync"/> hears it.
+    /// </summary>
+    async Task<VoiceDictation> DictateAsync(Action<string> phrase, CancellationToken ct = default)
+    {
+        var once = await ListenAsync(ct).ConfigureAwait(true);
+        if (once.Ok) { phrase(once.Text); return new VoiceDictation(VoiceEnd.Silence); }
+        return ct.IsCancellationRequested ? new VoiceDictation(VoiceEnd.UserStopped) : new VoiceDictation(VoiceEnd.Failed, once.Error);
+    }
+
+    /// <summary>
     /// Switch between the system recogniser and a local ASR model. Null on success, else the
     /// reason the switch was refused (for example "no model installed").
     /// </summary>

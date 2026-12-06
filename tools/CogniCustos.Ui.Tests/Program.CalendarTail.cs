@@ -51,6 +51,33 @@ internal static partial class Program
             Check(!cal.HasPairedTask && source.TaskList.Count == 0, "delete the task too did not delete it");
         });
 
+        // user test 12-06 (#13, #17): the reader's microphone fills its question box; each way of stopping says what it should
+        Test("reader_microphone_dictates_and_says_why_it_stopped", (_, _) =>
+        {
+            var source = new RecordingSource();
+            var shell = new ShellViewModel(source);
+            shell.Reader.OpenPreview("demo.pdf");
+            source.DictationEnds = VoiceEnd.Silence;
+            source.DictationPhrases.AddRange(["第一句", "第二句"]);
+            shell.MicCommand.Execute("reader");
+            PumpUntil(() => !shell.IsListening, "the dictation");
+            Check(shell.Reader.Question == "第一句 第二句" && shell.Reader.VoiceHint.Length == 0 && shell.Reader.Exchanges.Count == 0,
+                $"the words did not go into the reader's box, or it asked: '{shell.Reader.Question}' / '{shell.Reader.VoiceHint}'");
+            foreach (var (end, key) in new[] { (VoiceEnd.NoSound, "Voice.End.NoSound"), (VoiceEnd.HeardNoText, "Voice.End.NoText"), (VoiceEnd.MaxTime, "Voice.End.MaxTime") })
+            {
+                source.DictationPhrases.Clear();
+                source.DictationEnds = end;
+                shell.MicCommand.Execute("reader");
+                PumpUntil(() => !shell.IsListening, "the dictation");
+                Check(shell.Reader.VoiceHint == Localizer.Get(key), $"{end}: '{shell.Reader.VoiceHint}'");
+            }
+            source.DictationEnds = VoiceEnd.UserStopped;
+            shell.MicCommand.Execute("reader");
+            PumpUntil(() => !shell.IsListening, "the dictation");
+            Check(shell.Reader.VoiceHint.Length == 0, "stopping by hand said something");
+            shell.Reader.Close();
+        });
+
         Test("cards_and_plan_write_dates_the_one_way", (_, _) =>
         {
             Localizer.SetLanguage(Localizer.Chinese);
@@ -88,4 +115,21 @@ internal sealed partial class RecordingSource
         Entries.Where(x => x.Date.Date >= from.Date && x.Date.Date <= to.Date).ToList();
 
     public string? DeleteCalendarEntry(string id) => Entries.RemoveAll(x => x.Id == id) > 0 ? null : "gone";
+
+    /// <summary>User test 12-06 (#17): a scripted dictation: these phrases, then this end. Null: one utterance as before.</summary>
+    public VoiceEnd? DictationEnds { get; set; }
+    public List<string> DictationPhrases { get; } = [];
+
+    public async Task<VoiceDictation> DictateAsync(Action<string> phrase, CancellationToken ct = default)
+    {
+        if (DictationEnds is not { } end)
+        {
+            var once = await ListenAsync(ct);
+            if (once.Ok) { phrase(once.Text); return new VoiceDictation(VoiceEnd.Silence); }
+            return ct.IsCancellationRequested ? new VoiceDictation(VoiceEnd.UserStopped) : new VoiceDictation(VoiceEnd.Failed, once.Error);
+        }
+
+        foreach (var p in DictationPhrases) phrase(p);
+        return new VoiceDictation(end);
+    }
 }

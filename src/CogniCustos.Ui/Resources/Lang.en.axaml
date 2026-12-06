@@ -1861,4 +1861,13 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Question.Full">That is {0} characters, the most a question can hold.</x:String>
   <x:String x:Key="Avatar.Menu.View">View full size</x:String>
   <x:String x:Key="Avatar.View.Size">{0} × {1} pixels</x:String>
+  <x:String x:Key="Reader.Page.Zoom.Out">Zoom out</x:String>
+  <x:String x:Key="Reader.Page.Zoom.In">Zoom in</x:String>
+  <x:String x:Key="Reader.Page.Zoom.Reset">Back to fit</x:String>
+  <x:String x:Key="Reader.Page.Zoom.Fit">Fit</x:String>
+  <x:String x:Key="Reader.Page.Zoom.FitWidth">Fit width</x:String>
+  <x:String x:Key="Voice.Listening">Listening… {0} / 1:00 · press again to stop</x:String>
+  <x:String x:Key="Voice.End.NoSound">No sound was heard, so it stopped. Check the microphone and press again.</x:String>
+  <x:String x:Key="Voice.End.NoText">Sound was heard but no words were recognised. Please say it again.</x:String>
+  <x:String x:Key="Voice.End.MaxTime">It has listened for a minute and stopped here. Press the microphone again to go on.</x:String>
 </ResourceDictionary>

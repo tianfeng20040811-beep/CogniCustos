@@ -136,4 +136,21 @@ public sealed partial class ReaderViewModel
         GoToPage(target);
         return target;
     }
+
+    // ---------- user test 12-06 (#13): the microphone in the reader's question row ----------
+
+    private string _voiceHint = string.Empty;
+
+    /// <summary>"正在听… 0:12 / 1:00 · 再点一下停止", or why it stopped; empty when there is nothing to say.</summary>
+    public string VoiceHint
+    {
+        get => _voiceHint;
+        set
+        {
+            if (!Set(ref _voiceHint, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(HasVoiceHint));
+        }
+    }
+
+    public bool HasVoiceHint => _voiceHint.Length > 0;
 }
