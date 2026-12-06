@@ -58,7 +58,8 @@ internal static class Program
 
         if (args.Contains("--portal-login"))
         {
-            return PortalCapture.Run(["--portal-capture", Path.Combine(AppContext.BaseDirectory, "portal-fixtures")]);
+            // design 03, C3: the sign-in check writes nothing into the program folder (which may sit in a repository)
+            return PortalCapture.Run(["--portal-capture", Path.Combine(Path.GetTempPath(), "cc-portal-login-" + Guid.NewGuid().ToString("N")[..8])]);
         }
 
         // development only: a made-up Moodle on 127.0.0.1, to try the portal in the app without the school's site

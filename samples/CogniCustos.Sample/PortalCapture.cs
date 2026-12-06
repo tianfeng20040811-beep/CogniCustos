@@ -13,6 +13,18 @@ namespace CogniCustos.Sample;
 /// </summary>
 internal static class PortalCapture
 {
+    /// <summary>True when the folder or any folder above it holds a ".git" folder or file (a work tree or a worktree link).</summary>
+    public static bool InsideGitWorkTree(string folder)
+    {
+        for (var dir = new DirectoryInfo(Path.GetFullPath(folder)); dir is not null; dir = dir.Parent)
+        {
+            var git = Path.Combine(dir.FullName, ".git");
+            if (Directory.Exists(git) || File.Exists(git)) return true;
+        }
+
+        return false;
+    }
+
     public static int Run(string[] args)
     {
         // the console is GBK on a Chinese Windows; without this the Chinese lines print as garbage
@@ -24,11 +36,22 @@ internal static class PortalCapture
             return 2;
         }
 
+        // design 03, C3 (PT11): captured pages hold real course content, so the folder is always named, and never one
+        // inside a git work tree (where it could be committed by accident)
         var index = Array.IndexOf(args, "--portal-capture");
-        var target = index + 1 < args.Length && !args[index + 1].StartsWith("--", StringComparison.Ordinal)
-            ? args[index + 1]
-            : "portal-fixtures";
-        var outDir = Path.GetFullPath(target);
+        if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+        {
+            Console.WriteLine("--portal-capture <folder>: name a folder outside any repository for the captured pages.");
+            return 2;
+        }
+
+        var outDir = Path.GetFullPath(args[index + 1]);
+        if (InsideGitWorkTree(outDir))
+        {
+            Console.WriteLine("Refused: that folder is inside a git work tree; captured pages must not end up in a repository.");
+            return 2;
+        }
+
         Directory.CreateDirectory(outDir);
 
         // USM runs Moodle under a course-site prefix: "/my/" at the host root does not exist,
