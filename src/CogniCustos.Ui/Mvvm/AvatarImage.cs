@@ -6,11 +6,13 @@ namespace CogniCustos.Ui.Mvvm;
 
 /// <summary>
 /// Design 08, A2 and A7: a chosen picture turned upright (by the JPEG orientation), cropped to its centred square,
-/// scaled to 256x256 and encoded again as PNG, which drops whatever came with the original (place, camera, name).
+/// scaled down to at most 1024x1024 (never up) and encoded again as PNG, which drops whatever came with the original
+/// (place, camera, name). User test 12-06: was a fixed 256 (design 08, A3); the student wants to see the picture large.
 /// </summary>
 public static class AvatarImage
 {
-    public const int Side = 256;
+    /// <summary>The longest side kept; a smaller square stays at its own size.</summary>
+    public const int MaxSide = 1024;
     public const long MaxFileBytes = 20L * 1024 * 1024;
     public const int MinSide = 64;
 
@@ -56,11 +58,12 @@ public static class AvatarImage
 
             var side = Math.Min(w, h);
             var crop = new Rect((w - side) / 2.0, (h - side) / 2.0, side, side);
-            using var target = new RenderTargetBitmap(new PixelSize(Side, Side), new Vector(96, 96));
+            var kept = Math.Min(side, MaxSide);
+            using var target = new RenderTargetBitmap(new PixelSize(kept, kept), new Vector(96, 96));
             using (var ctx = target.CreateDrawingContext())
             {
                 using (ctx.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
-                    ctx.DrawImage(source, crop, new Rect(0, 0, Side, Side));
+                    ctx.DrawImage(source, crop, new Rect(0, 0, kept, kept));
             }
 
             using var output = new MemoryStream();

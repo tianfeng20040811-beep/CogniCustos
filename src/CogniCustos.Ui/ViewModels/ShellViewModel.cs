@@ -1899,6 +1899,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         if (IsLanguageMenuOpen) IsLanguageMenuOpen = false;
         else if (Avatar.IsMenuOpen) Avatar.IsMenuOpen = false;
+        else if (Avatar.IsViewOpen) Avatar.IsViewOpen = false; // user test 12-06: the large picture covers the window
         else if (Outbound.IsOpen) Outbound.CancelCommand.Execute(null);
         else if (MailViewer.IsOpen) MailViewer.Close();
         else if (MailReport.IsOpen) MailReport.Close();

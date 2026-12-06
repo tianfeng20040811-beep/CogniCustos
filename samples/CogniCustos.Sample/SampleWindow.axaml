@@ -11,9 +11,13 @@
         FontFamily="{StaticResource UiFont}">
 
   <!-- Same 1280x720 shell as the sandbox, this time on top of the real runtime. -->
-  <Viewbox Stretch="Uniform" StretchDirection="Both"
-           HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-    <views:ShellView Width="1280" Height="720" />
-  </Viewbox>
+  <Panel>
+    <Viewbox Stretch="Uniform" StretchDirection="Both"
+             HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <views:ShellView Width="1280" Height="720" />
+    </Viewbox>
+    <!-- the profile picture large: over the whole window, outside the scaled canvas -->
+    <views:AvatarLightbox />
+  </Panel>
 
 </Window>

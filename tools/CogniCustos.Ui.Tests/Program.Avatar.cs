@@ -1,6 +1,9 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
+using CogniCustos.Ui.Views;
 using CogniCustos.Ui.Localization;
 using CogniCustos.Ui.Mvvm;
 using CogniCustos.Ui.ViewModels;
@@ -27,13 +30,16 @@ internal static partial class Program
 
     private static void AvatarTests()
     {
-        Test("avatar_picture_is_cropped_square_and_256", (_, _) =>
+        // user test 12-06: at most 1024 a side (was a fixed 256), never blown up
+        Test("avatar_picture_is_cropped_square_at_most_1024_never_upscaled", (_, _) =>
         {
             var (png, problem) = AvatarImage.FromBytes(Picture(400, 200));
             Check(png is not null && problem is null, $"a fine picture was refused: {problem}");
             using var bitmap = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(png!));
-            Check(bitmap.PixelSize.Width == 256 && bitmap.PixelSize.Height == 256, $"size {bitmap.PixelSize}");
-            Check(AvatarImage.FromBytes(Picture(60, 300)).ProblemKey == "Avatar.Error.TooSmall", "a 60-pixel side passed");
+            Check(bitmap.PixelSize.Width == 200 && bitmap.PixelSize.Height == 200, $"a 400x200 picture became {bitmap.PixelSize}, not 200x200");
+            var (big, _) = AvatarImage.FromBytes(Picture(1500, 1200));
+            using var large = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(big!));
+            Check(large.PixelSize.Width == 1024 && large.PixelSize.Height == 1024, $"a 1500x1200 picture became {large.PixelSize}, not 1024x1024");            Check(AvatarImage.FromBytes(Picture(60, 300)).ProblemKey == "Avatar.Error.TooSmall", "a 60-pixel side passed");
             Check(AvatarImage.FromBytes("not a picture"u8.ToArray()).ProblemKey == "Avatar.Error.Unreadable", "text passed as a picture");
             Check(AvatarImage.FromBytes(new byte[AvatarImage.MaxFileBytes + 1]).ProblemKey == "Avatar.Error.TooLarge", "over 20 MB passed");
         });
@@ -94,5 +100,76 @@ internal static partial class Program
             Check(a.IsBroken && a.NoImage && a.HasStoredFile, "a broken file is not reported");
             w.DataContext = null;
         });
+
+        // ---- user test 12-06 follow-up: the large picture over a dark layer, 75 % of the shorter side ----
+
+        Test("avatar_lightbox_side_is_75_percent_of_the_shorter_side", (_, w) =>
+        {
+            Check(AvatarLightbox.SideFor(new Avalonia.Size(1000, 700)) == 525, $"1000x700 gives {AvatarLightbox.SideFor(new Avalonia.Size(1000, 700))}");
+            Check(AvatarLightbox.SideFor(new Avalonia.Size(1280, 1600)) == 960, "a tall window does not use its width");
+            var (shell, layer) = OpenLightbox(w, oldSize: true);
+            var frame = Find<Border>(w, "AvatarLightboxFrame");
+            var expected = AvatarLightbox.SideFor(w.ClientSize);
+            Check(Math.Abs(layer.Bounds.Width - w.ClientSize.Width) < 0.5 && Math.Abs(layer.Bounds.Height - w.ClientSize.Height) < 0.5,
+                $"the dark layer is {layer.Bounds.Size}, the window {w.ClientSize}");
+            Check(Math.Abs(frame.Bounds.Width - expected) < 0.5 && Math.Abs(frame.Bounds.Height - expected) < 0.5 && expected == 525,
+                $"the picture is {frame.Bounds.Size} in a {w.ClientSize} window, expected 525");
+            Check(Find<TextBlock>(w, "AvatarLightboxSize").Text == shell.Avatar.ViewSizeText && shell.Avatar.ViewSizeText.Contains("256"),
+                $"the size line says {shell.Avatar.ViewSizeText}");
+            w.Width = 1280;
+            w.Height = 900;
+            Pump();
+            Check(Math.Abs(frame.Bounds.Width - 675) < 0.5, $"after a resize to {w.ClientSize} the picture is {frame.Bounds.Width}, expected 675");
+            w.DataContext = null;
+        }, width: 1000, height: 700);
+
+        Test("avatar_lightbox_closes_on_the_empty_layer_not_on_the_picture", (_, w) =>
+        {
+            var (shell, layer) = OpenLightbox(w, oldSize: false);
+            var frame = Rect(Find<Border>(w, "AvatarLightboxFrame"), w);
+            w.MouseDown(frame.Center, MouseButton.Left);
+            w.MouseUp(frame.Center, MouseButton.Left);
+            Pump();
+            Check(shell.Avatar.IsViewOpen, "a press on the picture closed it");
+            w.MouseDown(new Avalonia.Point(10, 10), MouseButton.Left);
+            w.MouseUp(new Avalonia.Point(10, 10), MouseButton.Left);
+            Pump();
+            Check(!shell.Avatar.IsViewOpen && !layer.IsVisible, "a press on the empty dark layer did not close it");
+            w.DataContext = null;
+        });
+
+        Test("avatar_lightbox_closes_on_escape", (_, w) =>
+        {
+            var (shell, _) = OpenLightbox(w, oldSize: false);
+            w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Pump();
+            Check(!shell.Avatar.IsViewOpen, "Escape did not close the large picture");
+            w.DataContext = null;
+        });
+    }
+
+    /// <summary>
+    /// A shell with a stored picture (an old 256 one, or a new 1024 one), the large view opened. Also checks the small
+    /// round picture: still drawn, still smoothed when scaled down.
+    /// </summary>
+    private static (ShellViewModel Shell, AvatarLightbox Layer) OpenLightbox(ShellWindow w, bool oldSize)
+    {
+        var source = new DemoShellDataSource();
+        if (oldSize) source.UseDemoAvatar();
+        else source.StoreAvatarBytes(AvatarImage.FromBytes(Picture(1200, 1200)).Png);
+        var shell = new ShellViewModel(source);
+        w.DataContext = shell;
+        Pump();
+        var small = w.GetVisualDescendants().OfType<Ellipse>().First(e => e.Name == "AvatarPicture");
+        Check(small.IsEffectivelyVisible && Avalonia.Media.RenderOptions.GetBitmapInterpolationMode(small) == Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality,
+            "the small round picture is not drawn smoothly");
+        var layer = w.GetVisualDescendants().OfType<AvatarLightbox>().Single();
+        Check(!layer.IsVisible, "the large picture shows before it was asked for");
+        shell.Avatar.ToggleMenuCommand.Execute(null);
+        shell.Avatar.ViewCommand.Execute(null);
+        Pump();
+        Check(shell.Avatar.IsViewOpen && layer.IsVisible && !shell.Avatar.IsMenuOpen, "the large picture did not open");
+        Check(shell.Avatar.ViewSizeText.Contains(oldSize ? "256" : "1024"), $"the size line says {shell.Avatar.ViewSizeText}");
+        return (shell, layer);
     }
 }

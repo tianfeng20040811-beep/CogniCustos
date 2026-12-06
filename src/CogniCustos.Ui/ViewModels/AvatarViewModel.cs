@@ -73,7 +73,7 @@ public sealed class AvatarViewModel : ObservableObject
     public RelayCommand ToggleMenuCommand { get; }
     public RelayCommand RemoveCommand { get; }
 
-    // ---- user test 12-06 (#3): the picture at its own pixels ----
+    // ---- user test 12-06 (#3, then the user's follow-up): the picture large, over a dark layer (AvatarLightbox) ----
 
     private bool _viewOpen;
 

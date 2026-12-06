@@ -6,7 +6,7 @@ namespace CogniCustos.Selftest;
 /// <summary>Design 08, 3.4 (A1-A6): the profile picture store.</summary>
 internal static partial class Program
 {
-    private static byte[] AvatarPng(int side = AvatarStore.Side, bool extras = false)
+    private static byte[] AvatarPng(int side = AvatarStore.MaxSide, bool extras = false)
     {
         var bgra = new byte[side * side * 4];
         for (var i = 0; i < bgra.Length; i += 4) { bgra[i] = 0x40; bgra[i + 1] = 0x80; bgra[i + 2] = 0xC0; bgra[i + 3] = 0xFF; }
@@ -26,14 +26,40 @@ internal static partial class Program
 
     private static async Task AvatarChecksAsync()
     {
-        await Check("avatar: only a 256x256 PNG is kept, other chunks and trailing bytes go", () =>
+        await Check("avatar: only a PNG with sides 64 to 1024 is kept, other chunks and trailing bytes go", () =>
         {
             var ok = AvatarStore.TryClean(AvatarPng(extras: true), out var cleaned, out _);
-            var wrongSize = AvatarStore.TryClean(AvatarPng(128), out _, out var why);
+            var tooBig = AvatarStore.TryClean(AvatarPng(1025), out _, out var why);
+            var tooSmall = AvatarStore.TryClean(AvatarPng(32), out _, out var whySmall);
             var notPng = AvatarStore.TryClean("GIF89a not a png"u8, out _, out _);
             var text = System.Text.Encoding.ASCII.GetString(cleaned);
-            Console.WriteLine($"      cleaned {cleaned.Length} bytes, tEXt left {text.Contains("tEXt")}, trailing left {text.Contains("TRAILING")}; 128x128: {why}");
-            return Task.FromResult(ok && !text.Contains("tEXt") && !text.Contains("98765432") && !text.Contains("TRAILING") && text.Contains("IEND") && !wrongSize && !notPng);
+            Console.WriteLine($"      1024 cleaned {cleaned.Length} bytes, tEXt left {text.Contains("tEXt")}, trailing left {text.Contains("TRAILING")}; 1025: {why}; 32: {whySmall}");
+            return Task.FromResult(ok && !text.Contains("tEXt") && !text.Contains("98765432") && !text.Contains("TRAILING") && text.Contains("IEND")
+                                   && !tooBig && !tooSmall && !notPng);
+        });
+
+        // user test 12-06: a picture saved at the old fixed 256 before the change still opens and can be saved again
+        await Check("avatar: an old 256x256 picture is still accepted and cleaned the same way", () =>
+        {
+            var ok = AvatarStore.TryClean(AvatarPng(256, extras: true), out var cleaned, out var why);
+            var text = System.Text.Encoding.ASCII.GetString(cleaned);
+            var side = cleaned.Length > 24 ? (cleaned[16] << 24) | (cleaned[17] << 16) | (cleaned[18] << 8) | cleaned[19] : 0;
+            Console.WriteLine($"      256 accepted {ok} {why}; width in the header {side}; tEXt left {text.Contains("tEXt")}");
+            return Task.FromResult(ok && side == 256 && !text.Contains("tEXt") && !text.Contains("TRAILING"));
+        });
+
+        // the size cap: a 1024x1024 picture of noise (does not compress) still fits; one byte over 5 MB does not
+        await Check("avatar: the 5 MB cap holds the worst 1024 picture and stops anything over it", () =>
+        {
+            var bgra = new byte[1024 * 1024 * 4];
+            new Random(98765432).NextBytes(bgra);
+            var noise = PngEncoder.FromBgra(1024, 1024, bgra);
+            var fits = AvatarStore.TryClean(noise, out _, out var why);
+            var over = new byte[AvatarStore.MaxBytes + 1];
+            AvatarPng().CopyTo(over, 0);
+            var refused = !AvatarStore.TryClean(over, out _, out var overWhy);
+            Console.WriteLine($"      noise PNG {noise.Length} bytes of {AvatarStore.MaxBytes}: kept {fits} {why}; one byte over: refused {refused} ({overWhy})");
+            return Task.FromResult(fits && noise.Length <= AvatarStore.MaxBytes && refused && overWhy == "too large");
         });
 
         await Check("avatar: saved in the configuration folder in one step; removal clears the copy a data move took", () =>
@@ -44,7 +70,7 @@ internal static partial class Program
             try
             {
                 var store = new AvatarStore(config, data);
-                var bad = store.Save(AvatarPng(64));
+                var bad = store.Save(AvatarPng(32));
                 var saved = store.Save(AvatarPng(extras: true));
                 var loaded = store.Load();
                 // a data move copied the folder: the copy goes at the next start and on removal

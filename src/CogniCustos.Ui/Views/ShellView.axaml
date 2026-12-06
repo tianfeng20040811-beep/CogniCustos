@@ -183,17 +183,7 @@
               </StackPanel>
             </Border>
           </Popup>
-          <!-- #3: the picture at its own pixels (the view sets the size for the screen's scaling, so it is not blown up) -->
-          <Popup IsOpen="{Binding Avatar.IsViewOpen, Mode=TwoWay}" IsLightDismissEnabled="True" Placement="RightEdgeAlignedTop">
-            <Border Name="AvatarViewCard" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
-                    CornerRadius="10" Padding="12" BoxShadow="0 10 30 0 #1A000000">
-              <StackPanel Spacing="8">
-                <Image Name="AvatarViewImage" Source="{Binding Avatar.Image}" Stretch="Fill" Width="256" Height="256"
-                       RenderOptions.BitmapInterpolationMode="None" HorizontalAlignment="Left" />
-                <TextBlock Name="AvatarViewSize" Text="{Binding Avatar.ViewSizeText}" FontSize="12.5" Foreground="{DynamicResource Text2}" />
-              </StackPanel>
-            </Border>
-          </Popup>
+          <!-- 查看大图 opens AvatarLightbox, which sits on the window itself so it can cover the whole window -->
         </Panel>
 
         <!-- group 1: learning -->

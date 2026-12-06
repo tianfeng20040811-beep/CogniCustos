@@ -1860,6 +1860,7 @@
   <x:String x:Key="Reader.Question.Full">已经 {0} 字，最多就这么长；再说多了也存不下。</x:String>
   <x:String x:Key="Avatar.Menu.View">查看大图</x:String>
   <x:String x:Key="Avatar.View.Size">{0} × {1} 像素</x:String>
+  <x:String x:Key="Avatar.View.Hint">点图片外的空白处或按 Esc 关闭</x:String>
   <x:String x:Key="Reader.Page.Zoom.Out">缩小</x:String>
   <x:String x:Key="Reader.Page.Zoom.In">放大</x:String>
   <x:String x:Key="Reader.Page.Zoom.Reset">回到适应</x:String>

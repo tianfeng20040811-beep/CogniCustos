@@ -1861,6 +1861,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Question.Full">That is {0} characters, the most a question can hold.</x:String>
   <x:String x:Key="Avatar.Menu.View">View full size</x:String>
   <x:String x:Key="Avatar.View.Size">{0} × {1} pixels</x:String>
+  <x:String x:Key="Avatar.View.Hint">Click outside the picture or press Esc to close</x:String>
   <x:String x:Key="Reader.Page.Zoom.Out">Zoom out</x:String>
   <x:String x:Key="Reader.Page.Zoom.In">Zoom in</x:String>
   <x:String x:Key="Reader.Page.Zoom.Reset">Back to fit</x:String>
