@@ -451,9 +451,12 @@ public sealed class CalendarViewModel : ObservableObject
 
     private void LoadSelectedDay()
     {
-        DayEntries.Clear();
-        DayRows.Clear();
-        if (_source is not null)
+        if (_source is null)
+        {
+            DayEntries.Clear();
+            DayRows.Clear();
+        }
+        else
         {
             IReadOnlyList<CalendarEntry> entries;
             IReadOnlyList<CalendarItemView> items;
@@ -462,12 +465,15 @@ public sealed class CalendarViewModel : ObservableObject
                 entries = _source.CalendarEntries(_selectedDate, _selectedDate);
                 items = _source.CalendarItems(_selectedDate, _selectedDate);
             }
-            catch
+            catch (Exception ex)
             {
-                // R16: a source that cannot answer leaves the day empty; the next check tries again
-                entries = [];
-                items = [];
+                // R16 and F17: a source that cannot answer leaves the day as it was and says why; the next check tries again
+                LoadProblem = string.Format(Localizer.Get("Calendar.LoadProblem"), ex.Message);
+                return;
             }
+
+            DayEntries.Clear();
+            DayRows.Clear();
 
             var rows = entries.ToDictionary(e => CalendarItemView.Entry + ":" + e.Id, e => new CalendarEntryRow(e, BeginEdit, Delete));
             foreach (var row in rows.Values) DayEntries.Add(row);
@@ -598,9 +604,84 @@ public sealed class CalendarViewModel : ObservableObject
         }
 
         if (_editingId == row.Entry.Id) ResetForm();
+        // F18: an entry that was one thing with a task: ask whether the task goes too
+        var paired = DayRows.FirstOrDefault(r => r.Ref == CalendarItemView.Entry + ":" + row.Entry.Id)?.Item.PairedRef;
         ShowDone("Calendar.Done.Delete");
         AfterWrite();
+        PairedTask = paired is { } p && p.IndexOf(':') is var at and > 0 ? (p[(at + 1)..], row.Entry.Title) : null;
     }
+
+    private (string Id, string Title)? _pairedTask;
+
+    /// <summary>F18: the task that was one thing with the entry just deleted, while the question is open.</summary>
+    public (string Id, string Title)? PairedTask
+    {
+        get => _pairedTask;
+        private set
+        {
+            _pairedTask = value;
+            OnPropertyChanged(nameof(HasPairedTask));
+            OnPropertyChanged(nameof(PairedTaskText));
+        }
+    }
+
+    public bool HasPairedTask => _pairedTask is not null;
+
+    public string PairedTaskText => _pairedTask is { } t ? string.Format(Localizer.Get("Calendar.Paired.Ask"), t.Title) : string.Empty;
+
+    public RelayCommand DeletePairedTaskCommand => _deletePaired ??= new RelayCommand(() =>
+    {
+        if (_source is null || _pairedTask is not { } t) return;
+        var refused = _source.DeleteTask(t.Id);
+        PairedTask = null;
+        if (refused is not null)
+        {
+            Message = refused;
+            MessageIsError = true;
+            return;
+        }
+
+        ShowDone("Calendar.Paired.Deleted");
+        AfterWrite();
+    });
+
+    public RelayCommand KeepPairedTaskCommand => _keepPaired ??= new RelayCommand(() => PairedTask = null);
+
+    private RelayCommand? _deletePaired;
+    private RelayCommand? _keepPaired;
+
+    private string _loadProblem = string.Empty;
+    private int _unreadable;
+
+    /// <summary>F17: why the calendar could not be read this time; empty when it could.</summary>
+    public string LoadProblem
+    {
+        get => _loadProblem;
+        private set
+        {
+            if (!Set(ref _loadProblem, value)) return;
+            OnPropertyChanged(nameof(LoadNote));
+            OnPropertyChanged(nameof(HasLoadNote));
+        }
+    }
+
+    /// <summary>F17: open tasks left off because their deadline cannot be read.</summary>
+    public int Unreadable
+    {
+        get => _unreadable;
+        private set
+        {
+            if (!Set(ref _unreadable, value)) return;
+            OnPropertyChanged(nameof(LoadNote));
+            OnPropertyChanged(nameof(HasLoadNote));
+        }
+    }
+
+    /// <summary>The line under the month: the reason it could not be read, or how many deadlines were skipped.</summary>
+    public string LoadNote => _loadProblem.Length > 0 ? _loadProblem
+        : _unreadable > 0 ? string.Format(Localizer.Get("Calendar.Unreadable"), _unreadable) : string.Empty;
+
+    public bool HasLoadNote => LoadNote.Length > 0;
 
     private void AfterWrite()
     {
@@ -840,9 +921,14 @@ public sealed class CalendarViewModel : ObservableObject
         try
         {
             all = _source is null ? [] : _source.CalendarItems(start, start.AddDays(WeeksShown * 7 - 1));
+            LoadProblem = string.Empty;
+            Unreadable = _source?.CalendarUnreadable() ?? 0;
         }
-        catch
+        catch (Exception ex)
         {
+            // F17: the grid stays as it was; the line under it says why
+            LoadProblem = string.Format(Localizer.Get("Calendar.LoadProblem"), ex.Message);
+            if (Weeks.Count > 0) return;
             all = [];
         }
 

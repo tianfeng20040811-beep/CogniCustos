@@ -44,7 +44,7 @@
   <SolidColorBrush x:Key="CalendarToday" Color="{StaticResource CalendarTodayColor}" />
 
   <!-- reminder drawer surface: change the alpha here to make it more/less transparent -->
-  <SolidColorBrush x:Key="ReminderDrawerBackground" Color="#F2FFFFFF" />
+  <SolidColorBrush x:Key="ReminderDrawerBackground" Color="#FFFFFFFF" /> <!-- design 08, U19: opaque; at 95% the page showed through (screenshot today-list-long, 12-06) -->
   <SolidColorBrush x:Key="Ink" Color="{StaticResource InkColor}" />
   <SolidColorBrush x:Key="InkSoft" Color="{StaticResource InkSoftColor}" />
   <SolidColorBrush x:Key="InkFaint" Color="{StaticResource InkFaintColor}" />

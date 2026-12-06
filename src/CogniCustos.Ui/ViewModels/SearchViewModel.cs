@@ -412,8 +412,7 @@ public sealed class SearchViewModel : ObservableObject
         }
     }
 
-    private static string Day(DateTime d) =>
-        d.ToString("M/d", CultureInfo.InvariantCulture) + " " + Localizer.Get("Search.Weekday." + d.DayOfWeek);
+    private static string Day(DateTime d) => WhenText.Date(d); // design 12, F16: the one date format
 
     private void Refresh()
     {

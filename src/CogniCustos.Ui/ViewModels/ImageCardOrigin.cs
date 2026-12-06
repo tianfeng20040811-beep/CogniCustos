@@ -6,8 +6,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// <summary>Design 07, F12 (R19-R21): the lines a pending entry from a picture shows about its date (<see cref="CardOrigin"/>).</summary>
 public static class ImageCautions
 {
-    private static string Day(DateTime day) =>
-        day.ToString("M/d", CultureInfo.InvariantCulture) + " " + StudyPlanText.Weekday(day);
+    private static string Day(DateTime day) => WhenText.Date(day); // design 12, F16
 
     /// <summary>The caution lines in their order (6.4): the basis or "you changed it", the year, month/day, the end time, am/pm.</summary>
     public static IReadOnlyList<string> Of(CardOrigin? origin)

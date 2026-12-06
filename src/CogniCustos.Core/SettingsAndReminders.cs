@@ -269,6 +269,10 @@ public static class ReminderRules
         var near = blocks.Where(b => DateOnly.TryParseExact(b.Date?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
                                      && (d == today || d == tomorrow));
         var items = CalendarItems.Build(tasks, near, DateOnly.MinValue, tomorrow);
+        // design 12, F18: a study plan block whose task is done reminds no more
+        var doneIds = tasks.Where(t => t.Done).Select(t => t.Id).ToHashSet();
+        var finished = near.Where(b => b.TaskId is { } id && doneIds.Contains(id) && StudyPlanner.IsStudyTitle(b.Title ?? string.Empty))
+            .Select(b => b.Id).ToHashSet();
 
         var overdue = new List<(AttentionItem Row, DateTime Order)>();
         var todays = new List<AttentionItem>();
@@ -283,6 +287,7 @@ public static class ReminderRules
 
         foreach (var item in items)
         {
+            if (item.Kind == CalendarItem.Entry && finished.Contains(item.Id)) continue;
             var dayStart = item.Day.ToDateTime(TimeOnly.MinValue);
             var date = item.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             if (item.Kind == CalendarItem.Entry)

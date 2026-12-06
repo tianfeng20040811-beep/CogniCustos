@@ -4990,7 +4990,7 @@ internal static partial class Program
                 var late = shell.StudyPlan.Legend.Single(c => c.TaskKey == "t2");
                 Check(exam.Tip.Contains("按考试类估计：共 4.5 小时（3 段 × 1.5 小时）", StringComparison.Ordinal), $"the estimate is not said: {exam.Tip}");
                 Check(late.DueText == "已过 2 天" && late.Tip.Contains("已过截止 2 天", StringComparison.Ordinal), $"how late is not said: {late.DueText} / {late.Tip}");
-                Check(StudyPlanText.Due(DateTime.Today.AddDays(8), DateTime.Today) == StudyPlanText.ShortDate(DateTime.Today.AddDays(8))
+                Check(StudyPlanText.Due(DateTime.Today.AddDays(8), DateTime.Today) == WhenText.Date(DateTime.Today.AddDays(8))
                       && !StudyPlanText.Due(DateTime.Today.AddDays(8), DateTime.Today).Contains("下", StringComparison.Ordinal),
                     "a deadline a week away is still said as \"next Mon\"");
             }
@@ -5074,6 +5074,7 @@ internal static partial class Program
         McpTests();
         GuidanceLabelTests();
         SearchTests();
+        CalendarTailTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
         // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----
@@ -5415,10 +5416,11 @@ internal sealed partial class RecordingSource : IShellDataSource
     public List<CalendarItemView> Items { get; } = [];
 
     public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to) =>
+        CalendarFails ? throw new IOException("disk busy") :
         CalendarItemView.Ordered(Items
             .Where(i => i.Day.Date >= from.Date && i.Day.Date <= to.Date)
             .Where(i => !(i.IsDeadline && TaskList.Any(t => t.Id == i.Id && t.Done)))
-            .Concat(((IShellDataSource)this).CalendarEntries(from, to).Select(CalendarItemView.FromEntry)));
+            .Concat(((IShellDataSource)this).CalendarEntries(from, to).Select(CalendarItemView.FromEntry).Where(e => Items.All(i => i.Ref != e.Ref))));
     public List<CardItem> Confirmed { get; } = [];
 
     private bool Decided(string? reference) =>

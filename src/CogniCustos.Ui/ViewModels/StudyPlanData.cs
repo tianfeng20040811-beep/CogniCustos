@@ -197,7 +197,7 @@ public static class StudyPlanText
         if (days == 0) return Localizer.Get("Plan.Due.Today");
         if (days == 1) return Localizer.Get("Plan.Due.Tomorrow");
         if (days > 1 && days < 7) return Weekday(due);
-        return ShortDate(due);
+        return WhenText.Date(due); // design 12, F16: the one date format
     }
 
     /// <summary>"明天截止" / "due tomorrow", or how late it is (R17).</summary>

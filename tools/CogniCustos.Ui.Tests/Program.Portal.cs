@@ -1173,9 +1173,8 @@ internal static partial class Program
 
     private static DateTime InDays(int days) => DateTime.Today.AddDays(days);
 
-    /// <summary>"12/4 周五" / "Fri 12/4", as the cards write a day.</summary>
-    private static string PortalDay(DateTime day) =>
-        string.Format(Localizer.Get("Portal.DayFormat"), StudyPlanText.ShortDate(day), StudyPlanText.Weekday(day));
+    /// <summary>"12月4日 周五" / "Fri 4 Dec", as the cards write a day (design 12, F16).</summary>
+    private static string PortalDay(DateTime day) => WhenText.Date(day);
 
     /// <summary>A card as the bridge hands it over: the row's own text is what confirming would write.</summary>
     private static CardItem PortalCard(string reference, PortalCardKind kind, string title, string? course = "ABC101",

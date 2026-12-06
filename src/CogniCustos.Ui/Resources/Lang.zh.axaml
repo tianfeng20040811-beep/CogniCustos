@@ -1837,4 +1837,10 @@
   <x:String x:Key="Search.Weekday.Friday">周五</x:String>
   <x:String x:Key="Search.Weekday.Saturday">周六</x:String>
   <x:String x:Key="Search.Weekday.Sunday">周日</x:String>
+  <x:String x:Key="Calendar.LoadProblem">读不出日历：{0}。显示的是上次读到的内容，稍后会再试。</x:String>
+  <x:String x:Key="Calendar.Unreadable">有 {0} 个任务的截止日期读不出，没有放到日历上；去任务页改一下日期就会出现。</x:String>
+  <x:String x:Key="Calendar.Paired.Ask">这条日程和任务「{0}」是一件事。任务要一起删掉吗？</x:String>
+  <x:String x:Key="Calendar.Paired.Delete">也删掉任务</x:String>
+  <x:String x:Key="Calendar.Paired.Keep">保留任务</x:String>
+  <x:String x:Key="Calendar.Paired.Deleted">任务也删掉了。</x:String>
 </ResourceDictionary>

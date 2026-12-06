@@ -54,6 +54,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     // ---------- the calendar and the reminders from one list (design 12): translation only, the rules are in Core ----------
 
+    public int CalendarUnreadable() => CogniCustos.Core.CalendarItems.Unreadable(_rt.Tasks.ListAsync().GetAwaiter().GetResult());
+
     public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to)
     {
         var blocks = _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -448,8 +450,13 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                     : null;
 
             var date = Text("date");
-            var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
-            var time = day is null ? null : $"{day} {Text("start")}–{Text("end")}";
+            // design 12, F16: the one date format; an all-day entry says so instead of a bare dash
+            var day = DateTime.TryParse(date, out var parsed) ? WhenText.Date(parsed) : date;
+            var start = Text("start");
+            var end = Text("end");
+            var time = day is null ? null
+                : string.IsNullOrWhiteSpace(start) && string.IsNullOrWhiteSpace(end) ? $"{day} {CogniCustos.Ui.Localization.Localizer.Get("Calendar.AllDay")}"
+                : $"{day} {start}–{end}";
             var place = Text("place");
             return (Text("title"), time, string.IsNullOrWhiteSpace(place) ? null : place);
         }

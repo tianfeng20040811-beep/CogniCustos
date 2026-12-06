@@ -27,6 +27,10 @@ public sealed record CalendarItem(
 public static class CalendarItems
 {
     /// <summary>What the calendar shows from <paramref name="from"/> to <paramref name="to"/> (both inclusive), in the order of R4.</summary>
+    /// <summary>Design 12, F17: open tasks whose deadline cannot be read, so they are not on the calendar.</summary>
+    public static int Unreadable(IEnumerable<TaskItem> tasks) =>
+        tasks.Count(t => !t.Done && !string.IsNullOrWhiteSpace(t.Due) && !TaskDue.TryParse(t.Due, out _, out _));
+
     public static IReadOnlyList<CalendarItem> Build(IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateOnly from, DateOnly to)
     {
         var allTasks = tasks.ToList();

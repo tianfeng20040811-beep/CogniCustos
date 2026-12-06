@@ -696,6 +696,9 @@ public interface IShellDataSource
     // ---------- the calendar and the reminders from one list (design 12, R1) ----------
 
     /// <summary>Everything the calendar shows from <paramref name="from"/> to <paramref name="to"/> (both inclusive), in display order.</summary>
+    /// <summary>Design 12, F17: open tasks left off the calendar because their deadline cannot be read.</summary>
+    int CalendarUnreadable() => 0;
+
     IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to) =>
         CalendarItemView.Ordered(CalendarEntries(from, to).Select(CalendarItemView.FromEntry));
 

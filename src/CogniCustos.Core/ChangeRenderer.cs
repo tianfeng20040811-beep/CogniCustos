@@ -227,10 +227,15 @@ public static class ChangeRenderer
     /// "2026-12-04（周五）": the program may have worked the date out from "周五前", and with the
     /// weekday beside it the student can check it before confirming (F2).
     /// </summary>
-    private static string WithWeekday(string date, string shown) =>
-        DateTime.TryParseExact(date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
-            ? PromptLanguage.L($"{shown}（{RelativeDates.WeekdayName(d)}）", $"{shown} ({RelativeDates.WeekdayName(d)})")
-            : shown;
+    private static string WithWeekday(string date, string shown)
+    {
+        // design 12, F16: the one date format, "12月4日 周五" / "Fri 4 Dec"; a stored clock time stays after it
+        var v = date.Trim();
+        if (v.Length < 10 || !DateTime.TryParseExact(v[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return shown;
+        var day = PromptLanguage.L(d.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN")), d.ToString("ddd d MMM", CultureInfo.GetCultureInfo("en-US")));
+        var clock = v[10..].Trim();
+        return clock.Length == 0 ? day : TimeSpan.TryParse(clock, CultureInfo.InvariantCulture, out _) ? day + " " + clock : shown;
+    }
 
     private static string Required(JsonDocument doc, string name)
     {

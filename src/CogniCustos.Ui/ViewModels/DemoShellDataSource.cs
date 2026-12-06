@@ -436,7 +436,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     {
         if (_requestsCleared) return [];
         var now = DateTime.Now;
-        var plus2 = DateTime.Today.AddDays(2).ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture);
+        var plus2 = WhenText.Date(DateTime.Today.AddDays(2)); // design 12, F16
         return new List<SandboxRequest>
         {
             new(now.AddMinutes(-10), Localizer.Get("Demo.Sandbox.Q1"), "local:qwen2.5:3b", [],

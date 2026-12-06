@@ -410,9 +410,8 @@ public sealed partial class InboxEntry
         portal.Kind == PortalCardKind.NewEvent ||
         (portal.Kind == PortalCardKind.TimeChanged && !string.IsNullOrWhiteSpace(portal.EndTime));
 
-    /// <summary>"12/4 周五" / "Fri 12/4".</summary>
-    private static string PortalDay(DateTime date) =>
-        string.Format(Localizer.Get("Portal.DayFormat"), StudyPlanText.ShortDate(date), StudyPlanText.Weekday(date));
+    /// <summary>"12月4日 周五" / "Fri 4 Dec": the one date format (design 12, F16).</summary>
+    private static string PortalDay(DateTime date) => WhenText.Date(date);
 
     /// <summary>
     /// The fact bar's time: "12/4 周五 23:59 截止" for a deadline, "12/4 周五 15:00–17:00" for an event,

@@ -20,6 +20,10 @@ public static class WhenText
         return d.ToString(Localizer.Get("Tasks.DateFormat"), CultureInfo.GetCultureInfo(Localizer.Current));
     }
 
+    /// <summary>Design 12, F16: a date on its own, the tasks page's way: "12月9日 周三" / "Wed 9 Dec".</summary>
+    public static string Date(DateTime day) =>
+        day.Date.ToString(Localizer.Get("Tasks.DateFormat"), CultureInfo.GetCultureInfo(Localizer.Current));
+
     /// <summary>"15:00–17:00", "15:00" without a usable end, 全天, or the stored text when it cannot be read.</summary>
     public static string Range(TimeSpan? start, TimeSpan? end, bool allDay, string rawTime = "")
     {

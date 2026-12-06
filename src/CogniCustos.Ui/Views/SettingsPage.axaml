@@ -541,7 +541,7 @@
                           Content="{Binding Settings.Storage.ApplyLabel}"
                           Command="{Binding Settings.Storage.ApplyDataRootCommand}" />
                 </Grid>
-                <TextBlock Text="{Binding Settings.Storage.DataRootCurrent}" FontSize="12" Opacity="0.7"
+                <TextBlock Text="{Binding Settings.Storage.DataRootCurrent}" FontSize="12" Foreground="{DynamicResource Text2}"
                            TextWrapping="Wrap" />
                 <TextBlock Text="{Binding Settings.Storage.VersionLine}" FontSize="13" Margin="0,6,0,0"
                            Foreground="{DynamicResource Text1}" />
@@ -551,7 +551,8 @@
                 <TextBlock Text="{Binding Settings.Storage.UpdateNote}" FontSize="13"
                            Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Name="CheckUpdate" Classes="mini filled" HorizontalAlignment="Left"
+                  <!-- design 08, U18: an outlined button; checking for updates is not this page's main action -->
+                  <Button Name="CheckUpdate" Classes="mini" HorizontalAlignment="Left"
                           Content="{Binding Settings.Storage.CheckUpdateLabel}"
                           IsEnabled="{Binding Settings.Storage.IsIdle}"
                           Command="{Binding Settings.Storage.CheckUpdateCommand}" />

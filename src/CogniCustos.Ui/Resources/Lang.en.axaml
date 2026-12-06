@@ -1838,4 +1838,10 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Search.Weekday.Friday">Fri</x:String>
   <x:String x:Key="Search.Weekday.Saturday">Sat</x:String>
   <x:String x:Key="Search.Weekday.Sunday">Sun</x:String>
+  <x:String x:Key="Calendar.LoadProblem">Could not read the calendar: {0}. What you see is from the last read; it will try again.</x:String>
+  <x:String x:Key="Calendar.Unreadable">{0} task(s) have a deadline that cannot be read, so they are not on the calendar; fix the date on the Tasks page.</x:String>
+  <x:String x:Key="Calendar.Paired.Ask">This entry and the task "{0}" were one thing. Delete the task too?</x:String>
+  <x:String x:Key="Calendar.Paired.Delete">Delete the task too</x:String>
+  <x:String x:Key="Calendar.Paired.Keep">Keep the task</x:String>
+  <x:String x:Key="Calendar.Paired.Deleted">The task was deleted too.</x:String>
 </ResourceDictionary>

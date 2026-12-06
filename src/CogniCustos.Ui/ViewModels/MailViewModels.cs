@@ -159,9 +159,8 @@ public static class MailText
     public static string When(DateTime at, DateTime now) =>
         at.Year == now.Year ? PortalText.When(at, now) : at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
-    /// <summary>"12/11 周五" / "Fri 12/11".</summary>
-    public static string Day(DateTime date) =>
-        string.Format(Localizer.Get("Mail.DayFormat"), StudyPlanText.ShortDate(date), StudyPlanText.Weekday(date));
+    /// <summary>"12月11日 周五" / "Fri 11 Dec": the one date format (design 12, F16).</summary>
+    public static string Day(DateTime date) => WhenText.Date(date);
 
     /// <summary>R9: the address always follows the name; neither: "sender not stated".</summary>
     public static string Sender(string name, string address)

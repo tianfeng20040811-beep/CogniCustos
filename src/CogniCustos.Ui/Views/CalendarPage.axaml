@@ -56,7 +56,10 @@
 
     <!-- the month -->
     <Border Grid.Row="2" Grid.Column="0" Name="MonthCard" Classes="surface" Padding="10,8,10,10">
-      <Grid RowDefinitions="Auto,*">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <!-- design 12, F17: why the calendar could not be read, or how many deadlines could not be placed -->
+        <TextBlock Grid.Row="2" Name="CalendarLoadNote" Text="{Binding Calendar.LoadNote}" IsVisible="{Binding Calendar.HasLoadNote}"
+                   FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" Margin="6,8,6,0" />
 
         <ItemsControl Grid.Row="0" ItemsSource="{Binding Calendar.WeekdayHeaders}">
           <ItemsControl.ItemsPanel>
@@ -272,6 +275,16 @@
               <Button Classes="mini" Content="{Binding Calendar.CancelText}"
                       Command="{Binding Calendar.CancelEditCommand}"
                       IsVisible="{Binding Calendar.IsEditing}" />
+            </StackPanel>
+            <!-- design 12, F18: the deleted entry was one thing with a task: does the task go too? -->
+            <StackPanel Name="CalendarPairedAsk" Spacing="6" IsVisible="{Binding Calendar.HasPairedTask}">
+              <TextBlock Text="{Binding Calendar.PairedTaskText}" FontSize="13" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Name="CalendarPairedDelete" Classes="mini" Content="{DynamicResource Calendar.Paired.Delete}"
+                        Command="{Binding Calendar.DeletePairedTaskCommand}" />
+                <Button Name="CalendarPairedKeep" Classes="mini" Content="{DynamicResource Calendar.Paired.Keep}"
+                        Command="{Binding Calendar.KeepPairedTaskCommand}" />
+              </StackPanel>
             </StackPanel>
             <!-- one line is always reserved, so a message does not push the form around -->
             <Panel MinHeight="18">

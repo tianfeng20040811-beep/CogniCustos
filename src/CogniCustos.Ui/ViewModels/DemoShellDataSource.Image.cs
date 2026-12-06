@@ -48,7 +48,7 @@ public sealed partial class DemoShellDataSource
         {
             Ref = "demo-image",
             Heading = Localizer.Get("Demo.Image.CardTitle"),
-            EventTime = day.ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture) + " 14:00–15:00",
+            EventTime = WhenText.Date(day) + " 14:00–15:00",
             Place = "DK A",
             Origin = new CardOrigin(Localizer.Get("Demo.Image.Words"), "today", DateTime.Today, day, "14:00", false, false, true, false, DemoImageEdited),
         };

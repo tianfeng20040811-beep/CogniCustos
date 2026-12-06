@@ -1745,8 +1745,8 @@ internal static partial class Program
             var block = ChangeRenderer.Describe(new Change(PlannerTools.TargetScheduleAdd, """{"date":"2026-12-02","start":"09:00","end":"11:00","title":"复习"}"""));
             var words = ChangeRenderer.Describe(new Change(BuiltinTools.TargetTasksAdd, """{"title":"x","due":"下学期"}"""));
             Console.WriteLine($"      {task.Line} | {block.Line} | {words.Line}");
-            return Task.FromResult(task.Ok && task.Line.Contains("截止 2026-12-04（周五）")
-                                   && block.Ok && block.Line.Contains("12/02（周三）")
+            return Task.FromResult(task.Ok && task.Line.Contains("截止 12月4日 周五")
+                                   && block.Ok && block.Line.Contains("12月2日 周三")
                                    && words.Ok && words.Line.Contains("截止 下学期"));
         });
 
@@ -2326,9 +2326,9 @@ internal static partial class Program
             var complete = ChangeRenderer.Describe(new Change(BuiltinTools.TargetTasksComplete,
                 """{"id":12}"""));
 
-            return schedule.Ok && schedule.Line.Contains("12/20") && schedule.Line.Contains("15:00–17:00")
+            return schedule.Ok && schedule.Line.Contains("12月20日") && schedule.Line.Contains("15:00–17:00")
                    && schedule.Line.Contains("组织行为学复习")
-                   && task.Ok && task.Line.Contains("写终稿") && task.Line.Contains("2026-12-27") && task.Line.Contains("长期")
+                   && task.Ok && task.Line.Contains("写终稿") && task.Line.Contains("12月27日") && task.Line.Contains("长期")
                    && plan.Ok && plan.Line.Contains("中期") && plan.Line.Contains("#3")
                    && complete.Ok && complete.Line.Contains("#12");
         });
@@ -5894,6 +5894,7 @@ internal static partial class Program
         await McpChecksAsync();
         await GuidanceExactChecksAsync();
         await SearchChecksAsync();
+        await CalendarTailChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();
@@ -6628,8 +6629,8 @@ internal static partial class Program
 
                 PromptLanguage.Set("zh");
                 string Zh(string target) => ChangeRenderer.Describe(changes.First(c => c.Target == target)).Line;
-                var wording = Zh(BuiltinTools.TargetTasksUpdate).Contains("截止改为 2026-12-06（周日）", StringComparison.Ordinal)
-                              && Zh(PlannerTools.TargetScheduleUpdate).Contains("改到 12/06（周日） 09:00–11:00", StringComparison.Ordinal)
+                var wording = Zh(BuiltinTools.TargetTasksUpdate).Contains("截止改为 12月6日 周日", StringComparison.Ordinal)
+                              && Zh(PlannerTools.TargetScheduleUpdate).Contains("改到 12月6日 周日 09:00–11:00", StringComparison.Ordinal)
                               && Zh(PortalProposals.TargetFile).Contains("收进知识库（只下载这一个文件）", StringComparison.Ordinal)
                               && Zh(PortalProposals.TargetArchive).Contains("（隐藏，不删除）", StringComparison.Ordinal)
                               && Zh(BuiltinTools.TargetTasksUpdate).Contains("原来那条归档，不删除", StringComparison.Ordinal);
