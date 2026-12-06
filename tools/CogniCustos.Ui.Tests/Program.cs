@@ -5050,6 +5050,7 @@ internal static partial class Program
         ModelTests();
         // ---- request routes, the guide, the AI notes' records (design 05): Program.Routes.cs ----
         RouteTests();
+        GuideChipTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
         // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----

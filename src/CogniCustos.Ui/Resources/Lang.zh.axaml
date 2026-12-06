@@ -1605,4 +1605,6 @@
   <x:String x:Key="Portal.Skipped.Submitted">{0} 项已提交</x:String>
   <x:String x:Key="Portal.Skipped.Join">、</x:String>
   <x:String x:Key="Portal.GoneHeld">有 {0} 项这次没在门户上出现，数量不寻常，先没有提议归档；下次读取还没有再问你。</x:String>
+  <x:String x:Key="Guide.Heading">出自使用说明</x:String>
+  <x:String x:Key="Guide.OpenTip">在帮助里打开这一篇</x:String>
 </ResourceDictionary>

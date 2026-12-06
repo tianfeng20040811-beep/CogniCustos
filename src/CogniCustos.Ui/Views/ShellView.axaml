@@ -1563,6 +1563,24 @@
                         <Button Name="AnswerSourcesMore" Classes="chipGhost" HorizontalAlignment="Left" FontSize="13"
                                 Content="{Binding MoreSourcesText}" IsVisible="{Binding HasMoreSources}"
                                 Command="{Binding ShowAllSourcesCommand}" />
+                        <!-- design 05, F23: a how-to answer names the guide topics it came from; one opens the help panel there -->
+                        <TextBlock Name="AnswerGuideHeading" Text="{DynamicResource Guide.Heading}" FontSize="12"
+                                   Foreground="{DynamicResource Text2}" Margin="0,4,0,0" IsVisible="{Binding HasGuideChips}" />
+                        <ItemsControl Name="AnswerGuide" ItemsSource="{Binding GuideChips}" IsVisible="{Binding HasGuideChips}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:GuideChip">
+                              <Button Classes="sourceChip" Margin="0,0,0,4" Command="{Binding OpenCommand}"
+                                      ToolTip.Tip="{DynamicResource Guide.OpenTip}" AutomationProperties.Name="{Binding Title}">
+                                <Grid ColumnDefinitions="Auto,*">
+                                  <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE897;" FontSize="13"
+                                             Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                  <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13" TextTrimming="CharacterEllipsis"
+                                             VerticalAlignment="Center" Foreground="{DynamicResource Text1}" />
+                                </Grid>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <!-- design 06, F6: unconfirmed material the answer mentioned: look at it, then add it or stop it being mentioned -->
                         <ItemsControl Name="AnswerUnconfirmed" ItemsSource="{Binding Unconfirmed}" IsVisible="{Binding HasUnconfirmed}">
                           <ItemsControl.ItemTemplate>

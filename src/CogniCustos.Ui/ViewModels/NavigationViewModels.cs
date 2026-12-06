@@ -813,6 +813,18 @@ public sealed class ChatMessage : ObservableObject
     /// <summary>How the request was sorted (design 05); the line under the answer is made from it and the stamp.</summary>
     public AnswerRoute? RouteInfo { get; set; }
 
+    /// <summary>Design 05, F23: the guide topics a how-to answer came from (at most 2), each opening the help panel at it.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<GuideChip> GuideChips { get; } = [];
+
+    public bool HasGuideChips => GuideChips.Count > 0;
+
+    public void SetGuide(IReadOnlyList<GuideRef>? guide, Action<GuideRef> open)
+    {
+        GuideChips.Clear();
+        foreach (var topic in (guide ?? []).Take(2)) GuideChips.Add(new GuideChip(topic, open));
+        OnPropertyChanged(nameof(HasGuideChips));
+    }
+
     // ---- a picture in the question (design 07, 5.2) ----
 
     private Avalonia.Media.IImage? _picture;

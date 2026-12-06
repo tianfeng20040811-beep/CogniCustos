@@ -152,3 +152,17 @@ public sealed class HelpViewModel : ObservableObject
         }
     }
 }
+
+/// <summary>Design 05, F23: one guide topic under an answer.</summary>
+public sealed class GuideChip
+{
+    public GuideChip(GuideRef topic, Action<GuideRef> open)
+    {
+        Topic = topic;
+        OpenCommand = new CogniCustos.Ui.Mvvm.RelayCommand(() => open(topic));
+    }
+
+    public GuideRef Topic { get; }
+    public string Title => Topic.Title;
+    public CogniCustos.Ui.Mvvm.RelayCommand OpenCommand { get; }
+}

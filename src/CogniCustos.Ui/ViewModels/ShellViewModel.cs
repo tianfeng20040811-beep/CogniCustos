@@ -1174,6 +1174,16 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         if (HelpOpen) Help.Refresh();
     }
 
+    /// <summary>Design 05, F23: a guide chip under an answer opens the help panel at that topic.</summary>
+    private void OpenGuideTopic(GuideRef topic)
+    {
+        MenuOpen = false;
+        Today.CloseList();
+        HelpOpen = true;
+        Help.Refresh();
+        Help.Open(topic.Id);
+    }
+
     /// <summary>The help panel: the guide's topics (design 05, 5.3).</summary>
     public HelpViewModel Help => _help ??= new HelpViewModel(() => _source.GuideTopics(), id => _source.GuideTopic(id));
 
@@ -1330,6 +1340,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 pending.RouteInfo = reply?.Route;
                 pending.SetSources(reply?.Sources ?? [], OpenSourceAsync);
                 pending.SetUnconfirmed(reply?.Unconfirmed ?? [], OpenRawMaterial);
+                pending.SetGuide(reply?.Route?.Guide, OpenGuideTopic);
                 pending.Stamp = RouteText.Line(reply?.Route, reply?.Stamp);
                 pending.StampTip = RouteText.Tip(reply?.Route);
                 ShowAnswer(pending, line, note);

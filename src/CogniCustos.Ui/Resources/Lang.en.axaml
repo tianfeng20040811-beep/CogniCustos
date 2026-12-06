@@ -1606,4 +1606,6 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Portal.Skipped.Submitted">{0} already submitted</x:String>
   <x:String x:Key="Portal.Skipped.Join">,</x:String>
   <x:String x:Key="Portal.GoneHeld">{0} item(s) were missing from the portal this time, which is unusual, so archiving was not proposed. You are asked if they are still missing at the next read.</x:String>
+  <x:String x:Key="Guide.Heading">From the user guide</x:String>
+  <x:String x:Key="Guide.OpenTip">Open this topic in Help</x:String>
 </ResourceDictionary>
