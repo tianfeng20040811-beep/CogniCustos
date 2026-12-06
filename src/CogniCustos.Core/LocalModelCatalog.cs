@@ -58,7 +58,8 @@ public static class LocalModelCatalog
     public static LocalModelChoice Recommend(long availableRamBytes)
     {
         var ramGb = availableRamBytes / 1024d / 1024d / 1024d;
-        return All.LastOrDefault(choice => choice.MinRamGb <= ramGb) ?? Default;
+        // design 04, G17: 15% slack, so a machine sold as 8 GB that reports 7.7 GB still gets the 8 GB choice
+        return All.LastOrDefault(choice => choice.MinRamGb * 0.85 <= ramGb) ?? Default;
     }
 
     /// <summary>Physical memory as .NET reports it, for the recommendation above.</summary>

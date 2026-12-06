@@ -1779,7 +1779,8 @@ internal static partial class Program
         await Check("model: no model configured falls back to standby, never invents", async () =>
         {
             var text = await rt.ChatAsync("你好");
-            return text.Contains("没有可用的推理模型");
+            // design 04, G17: the standby says where to look (Settings › Model configuration)
+            return text.Contains("没有能回答的模型") && text.Contains("模型配置");
         });
 
         await Check("adapter: portal tool without a sidecar reports honestly", async () =>
@@ -4303,6 +4304,8 @@ internal static partial class Program
                 small.Id == "qwen2.5-0.5b"
                 && mid.Id == "qwen2.5-3b"
                 && large.Id == "qwen2.5-7b"
+                // G17: 15% slack: a machine sold as 8 GB that reports 7.7 GB gets the 8 GB choice
+                && LocalModelCatalog.Recommend((long)(7.7 * 1024 * 1024 * 1024)).Id == LocalModelCatalog.Recommend(8L * 1024 * 1024 * 1024).Id
                 && LocalModelCatalog.ByFileName(LocalModelCatalog.Default.FileName)?.Id == LocalModelCatalog.DefaultId
                 && LocalModelCatalog.ById("no-such-model") is null);
         });

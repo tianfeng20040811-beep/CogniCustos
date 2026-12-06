@@ -129,15 +129,11 @@ public sealed class StandbyModelProvider : IModelProvider
 
     public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
     {
-        var reply = $"""
-            当前没有可用的推理模型（本地 Ollama 未连接，且未配置云端模型）。
-            系统仍在运行，可直接调用的能力如下：
-
-            {_catalog()}
-
-            你可以直接让我建立任务提议、写入沙箱、检索知识库——这些不需要模型。
-            配置模型后（模型设置 -> Ollama 地址 / 模型名），对话即可由模型接管。
-            """;
+        // design 04, G17: one sentence that says where to look, then what works without a model
+        var reply = PromptLanguage.L(
+            "现在没有能回答的模型。打开 设置 › 模型配置，看每个角色的状态和下一步。\n不用模型也能做的事：\n\n",
+            "Nothing can answer right now. Open Settings › Model configuration to see each role's state and what to do next.\nWhat works without a model:\n\n")
+            + _catalog();
         return Task.FromResult(reply);
     }
 }
