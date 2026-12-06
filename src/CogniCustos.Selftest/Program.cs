@@ -5902,6 +5902,7 @@ internal static partial class Program
         await DictationChecksAsync();
         await MailRecheckChecksAsync();
         await PortalQuizChecksAsync();
+        await PortalToolChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

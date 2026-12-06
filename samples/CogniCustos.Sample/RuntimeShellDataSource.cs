@@ -40,6 +40,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         LoadNotes();
         ClearPendingPortalProfile();
         RestorePortalSession();   // a saved sign-in is reused without asking again
+
+        // deviation list A24: the assistant may start one read when the student asks; the same path as Settings ›
+        // 读取一次 (same read record and access log), answered with the sentence the Inbox shows
+        _rt.AddTool(PortalTools.Read(
+            async ct => CogniCustos.Ui.ViewModels.PortalText.ReadDone(await ReadPortalAsync(null, ct, auto: false).ConfigureAwait(false)),
+            _rt.Portal, () => DateTime.Now));
     }
 
     public string DataRoot => _rt.Root;

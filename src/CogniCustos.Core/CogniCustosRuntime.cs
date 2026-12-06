@@ -756,6 +756,10 @@ public sealed partial class CogniCustosRuntime
         foreach (var tool in ObjectiveTools.Create(selfDocs, checker, () => rt.Cloud, audit, selfDocs.Layout, [root, data]))
             registry.Register(tool);
 
+        // deviation list A24 (F1 step 2): the portal as a tool of the read-only "web" MCP service; this one reads only
+        // what earlier reads stored here. The host adds portal.read, which needs its sign-in and its read path.
+        registry.Register(PortalTools.Status(rt.Portal, () => DateTime.Now));
+
         // Index the application's own docs/source once so doc.search works from the first turn.
         try { selfDocs.IndexAsync().GetAwaiter().GetResult(); } catch (Exception ex) { log?.Invoke("self-docs index failed: " + ex.Message); }
 
@@ -1878,8 +1882,23 @@ public sealed partial class CogniCustosRuntime
         if (trace.ImageBlock is { } picture)
             asked += "\n\n" + picture + (trace.ImageStaged ? "\n" + ImageMessages.AlreadyStaged() : string.Empty);
         trace.Retrieved.AddRange(used.Select(RecordLine));
+        // deviation list A24: a question about the school portal gets what earlier reads stored here, through the web MCP
+        // service, before the model words the answer. Measured 12-06: with the tool only listed, qwen2.5:3b answered
+        // "门户上最近有什么作业要交？" with an unrelated tool call three times out of three.
+        var portalFacts = false;
+        if (!changing && PortalTools.IsPortalQuestion(userMessage) && _registry.Find(PortalTools.StatusName) is not null)
+        {
+            var portal = await CallToolAsync(PortalTools.StatusName, new Dictionary<string, string>(), ct).ConfigureAwait(false);
+            if (portal.Ok)
+            {
+                asked += "\n\n" + PortalTools.Block(portal.Content);
+                trace.Retrieved.Add(PortalTools.StatusName);
+                portalFacts = true;
+            }
+        }
+
         // once someone else's text is in the context, nothing acts this turn without the student
-        var tainted = used.Count > 0 || trace.ImageBlock is not null;
+        var tainted = used.Count > 0 || trace.ImageBlock is not null || portalFacts;
         var cited = used.ToList();
         trace.Passages = cited;
         var notDone = new List<string>();
