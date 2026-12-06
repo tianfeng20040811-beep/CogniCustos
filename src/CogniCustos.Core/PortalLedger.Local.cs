@@ -3,7 +3,11 @@ namespace CogniCustos.Core;
 /// <summary>Deviation list A24 (F1 step 2): what the read-only portal tool shows, read from this computer only.</summary>
 internal sealed partial class PortalLedger
 {
-    /// <summary>Events still on the portal with a date from <paramref name="fromDay"/> (yyyy-MM-dd) on, every site, soonest first.</summary>
+    /// <summary>
+    /// Events still on the portal with a date from <paramref name="fromDay"/> (yyyy-MM-dd) on, every site, soonest first.
+    /// Review C2: what the portal says was submitted (or a quiz finished) is left out, and a task the student deleted no
+    /// longer counts as "in tasks".
+    /// </summary>
     public IReadOnlyList<LedgerEvent> Upcoming(string fromDay, int max)
     {
         lock (_sync)
@@ -11,10 +15,12 @@ internal sealed partial class PortalLedger
             using var conn = Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, key, course, kind, title, due, due_time, url, course_ref, active, task_id, block_id,
-                       decision, decided_due, decided_time, missing_since
+                SELECT id, key, course, kind, title, due, due_time, url, course_ref, active,
+                       CASE WHEN task_id IS NOT NULL AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = portal_events.task_id AND t.archived_at IS NULL)
+                            THEN task_id END,
+                       block_id, decision, decided_due, decided_time, missing_since
                 FROM portal_events
-                WHERE active = 1 AND due IS NOT NULL AND due >= $d
+                WHERE active = 1 AND due IS NOT NULL AND due >= $d AND COALESCE(status, '') <> 'submitted'
                 ORDER BY due, COALESCE(due_time, '') LIMIT $n;
                 """;
             cmd.Parameters.AddWithValue("$d", fromDay);

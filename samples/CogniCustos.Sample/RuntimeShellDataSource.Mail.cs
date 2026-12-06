@@ -156,7 +156,11 @@ public sealed partial class RuntimeShellDataSource
                 Ref = proposal.Id,
                 Mail = info,
             };
-            if (i == 0) row.Heading = facts.Subject;
+            if (i == 0)
+            {
+                row.Heading = facts.Subject;
+                row.RawId = _rt.Raw.ForProposal(proposal.Id)?.Id; // review T8: design 06 F10 on mail cards too
+            }
             yield return row;
         }
     }

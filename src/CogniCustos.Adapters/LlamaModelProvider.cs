@@ -134,14 +134,11 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         => Task.FromResult(Array.Empty<float>());
 
     /// <summary>
-    /// The CPU backend ships its libraries under <c>runtimes/&lt;rid&gt;/native</c> (best build
-    /// in avx2/). The default loader only looks beside the executable, so put the best
-    /// build there once. No API surface needed: one copy, then the normal probing works.
-    /// </summary>
-    /// <summary>
-    /// The CPU backend ships several native libraries (llama.dll plus ggml*, mtmd) under
-    /// <c>runtimes/&lt;rid&gt;/native</c>, with the best build in avx2/. The default loader
-    /// only probes beside the executable, so copy that whole set there once.
+    /// Review S1/S4: the native set beside the exe. The CPU build is picked by the instruction sets this CPU has
+    /// (avx512, avx2, avx, noavx), so a CPU without AVX2 no longer crashes at the first question. The Vulkan set is used
+    /// only when vulkan-1.dll loads; its CPU backend (ggml-cpu.dll) comes from the same CPU build. The set copied is
+    /// recorded in native-set.txt beside the exe, and every file is overwritten whenever the wanted set differs, so
+    /// turning acceleration off really goes back to the CPU build.
     /// </summary>
     private void EnsureNativeBesideApp()
     {
@@ -149,44 +146,95 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             RuntimeInformation.RuntimeIdentifier, "native");
         if (!Directory.Exists(native)) return;
 
+        var cpuName = CpuBuild(native);
+        var cpu = cpuName.Length == 0 ? native : Path.Combine(native, cpuName);
         var vulkan = Path.Combine(native, "vulkan");
-        var best = Path.Combine(native, "avx2");
+        var wantVulkan = _preferVulkan && _gpuLayers > 0 && Directory.Exists(vulkan);
+        if (wantVulkan && !VulkanLoads())
+        {
+            wantVulkan = false;
+            VulkanMissing = true;
+        }
 
-        var source = _preferVulkan && _gpuLayers > 0 && Directory.Exists(vulkan)
-            ? vulkan
-            : Directory.Exists(best) ? best : native;
+        var wanted = wantVulkan ? "vulkan+" + cpuName : (cpuName.Length == 0 ? "native" : cpuName);
+        LastNativeSet = wanted;
+        var marker = Path.Combine(AppContext.BaseDirectory, "native-set.txt");
+        string? recorded = null;
+        try { recorded = File.Exists(marker) ? File.ReadAllText(marker).Trim() : null; }
+        catch (IOException) { }
 
-        foreach (var file in Directory.EnumerateFiles(source))
+        var same = recorded == wanted;
+        var files = new List<string>();
+        if (wantVulkan)
+        {
+            files.AddRange(Directory.EnumerateFiles(vulkan));
+            // the Vulkan set has no CPU backend, and llama.dll will not load without one (#22): take it from this CPU's build
+            if (!File.Exists(Path.Combine(vulkan, "ggml-cpu.dll")) && File.Exists(Path.Combine(cpu, "ggml-cpu.dll")))
+                files.Add(Path.Combine(cpu, "ggml-cpu.dll"));
+        }
+        else
+        {
+            files.AddRange(Directory.EnumerateFiles(cpu).Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        var allCopied = true;
+        foreach (var file in files)
         {
             var target = Path.Combine(AppContext.BaseDirectory, Path.GetFileName(file));
-
-            // a set left behind by the other backend would shadow this one (the CPU build
-            // of llama.dll does not know Vulkan), so switching backends overwrites
-            if (File.Exists(target) && !_preferVulkan && _gpuLayers == 0) continue;
-
+            if (same && File.Exists(target)) continue;
             try
             {
                 File.Copy(file, target, overwrite: true);
             }
             catch (IOException)
             {
-                // another process is using the file; the loader keeps the previous copy
+                // another process is using the file; the loader keeps the previous copy, and the next start tries again
+                allCopied = false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                allCopied = false;
             }
         }
 
-        // user test 12-06 (#22): the Vulkan set has no CPU backend, and llama.dll will not load without one. It only worked
-        // when an earlier CPU run had left ggml-cpu.dll behind; a fresh install that starts on the GPU failed
-        // ("The native library cannot be correctly loaded"). The CPU backend comes from the best CPU build.
-        if (source == vulkan && !File.Exists(Path.Combine(vulkan, "ggml-cpu.dll")))
+        if (allCopied && !same)
         {
-            var cpu = Path.Combine(Directory.Exists(best) ? best : native, "ggml-cpu.dll");
-            var target = Path.Combine(AppContext.BaseDirectory, "ggml-cpu.dll");
-            if (File.Exists(cpu) && !File.Exists(target))
-            {
-                try { File.Copy(cpu, target); }
-                catch (IOException) { /* in use: it is there already */ }
-            }
+            try { File.WriteAllText(marker, wanted); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>Which native set the last load used ("avx2", "vulkan+avx2", "noavx"); null before the first load.</summary>
+    public static string? LastNativeSet { get; private set; }
+
+    /// <summary>Review S4: acceleration was on, but this computer has no Vulkan driver, so the CPU build was used.</summary>
+    public static bool VulkanMissing { get; private set; }
+
+    /// <summary>Review S1: the best CPU build this processor can run, among the folders the package ships.</summary>
+    internal static string CpuBuild(string native) =>
+        CpuBuild(native, System.Runtime.Intrinsics.X86.Avx512F.IsSupported, System.Runtime.Intrinsics.X86.Avx2.IsSupported,
+            System.Runtime.Intrinsics.X86.Avx.IsSupported);
+
+    /// <summary>The rule apart from the processor, so it can be tested: the first shipped folder this CPU can run; "" for the base folder.</summary>
+    public static string CpuBuild(string native, bool avx512, bool avx2, bool avx)
+    {
+        var order = new List<string>();
+        if (avx512) order.Add("avx512");
+        if (avx2) order.Add("avx2");
+        if (avx) order.Add("avx");
+        order.Add("noavx");
+        foreach (var name in order)
+            if (Directory.Exists(Path.Combine(native, name)) && File.Exists(Path.Combine(native, name, "llama.dll"))) return name;
+        return string.Empty;
+    }
+
+    /// <summary>Review S4: the Vulkan loader is part of the graphics driver; without it the Vulkan build cannot start.</summary>
+    private static bool VulkanLoads()
+    {
+        if (!NativeLibrary.TryLoad("vulkan-1.dll", out var handle)) return false;
+        NativeLibrary.Free(handle);
+        return true;
     }
 
     /// <summary>
@@ -262,6 +310,13 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         {
             _weights = LLamaWeights.LoadFromFile(parameters);
         }
+        catch (Exception ex) when (IsNativeLoadFailure(ex) && LastNativeSet?.StartsWith("vulkan", StringComparison.Ordinal) == true)
+        {
+            // review S4: the GPU set did not load; say it is the graphics side, not the VC++ runtime
+            throw new InvalidOperationException(CogniCustos.Core.PromptLanguage.L(
+                "内置模型的显卡加速（Vulkan）在这台电脑上启动不了，可能是显卡驱动太旧或不支持。请在设置的「模型配置」里关掉硬件加速，改用 CPU 运行，然后重新打开程序。",
+                "The built-in model's graphics acceleration (Vulkan) could not start on this computer; the graphics driver may be too old or not support it. Turn hardware acceleration off under Settings › Model Configuration to run on the CPU, then restart the app."), ex);
+        }
         catch (Exception ex) when (IsNativeLoadFailure(ex))
         {
             // user test 12-06 (#23): a computer without the VC++ runtime (or with a broken copy) cannot load llama.dll;
@@ -313,7 +368,7 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         if (devices.Count == 0) return ("Vulkan0", "Vulkan0");
         static int Score(string d)
         {
-            if (System.Text.RegularExpressions.Regex.IsMatch(d, @"NVIDIA|GeForce|RTX|Quadro|Radeon\s*(RX|Pro)|\bArc\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 2;
+            if (System.Text.RegularExpressions.Regex.IsMatch(d, @"NVIDIA|GeForce|RTX|Quadro|Radeon\s*(RX|Pro)|\bArc(?:\(TM\))?\s+[AB]\d{3}",System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 2;
             if (System.Text.RegularExpressions.Regex.IsMatch(d, @"Intel|UHD|Iris|Graphics Controller|Radeon\(TM\) Graphics|Vega|llvmpipe|Basic Render", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 0;
             return 1;
         }

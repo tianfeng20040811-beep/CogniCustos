@@ -157,7 +157,7 @@ public sealed partial class CogniCustosRuntime
 
         // #19: the closing sentence about what was staged is the program's; a model's "already confirmed" goes
         if (stagedSentence is not null)
-            reply = reply with { Answer = (StagedTruth.Strip(reply.Answer) + PromptLanguage.L("", " ") + stagedSentence).Trim() };
+            reply = reply with { Answer = StagedTruth.Append(StagedTruth.Strip(reply.Answer), stagedSentence) };
 
         if (trace.Model is { } served) trace.Model = image.Model + " → " + served;
         var asked = onlyPicture ? ImageMessages.OnlyPicture() : typed;

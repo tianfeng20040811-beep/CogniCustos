@@ -111,7 +111,7 @@ public sealed class GlobalSearch
     private static IEnumerable<SearchHit> Tasks(SqliteConnection conn, IReadOnlyList<string> words, int limit)
     {
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"SELECT id, title, due, done FROM tasks WHERE {Where(cmd, words, "title")} ORDER BY done, due IS NULL, due, id DESC LIMIT {limit};";
+        cmd.CommandText = $"SELECT id, title, due, done FROM tasks WHERE archived_at IS NULL AND {Where(cmd, words, "title")} ORDER BY done, due IS NULL, due, id DESC LIMIT {limit};";
         using var r = cmd.ExecuteReader();
         var list = new List<SearchHit>();
         while (r.Read())
@@ -126,7 +126,7 @@ public sealed class GlobalSearch
     private static IEnumerable<SearchHit> Blocks(SqliteConnection conn, IReadOnlyList<string> words, int limit)
     {
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"SELECT id, date, start, end, title FROM schedule_blocks WHERE {Where(cmd, words, "title")} ORDER BY date DESC, start LIMIT {limit};";
+        cmd.CommandText = $"SELECT id, date, start, end, title FROM schedule_blocks WHERE archived_at IS NULL AND {Where(cmd, words, "title")} ORDER BY date DESC, start LIMIT {limit};";
         using var r = cmd.ExecuteReader();
         var list = new List<SearchHit>();
         while (r.Read())

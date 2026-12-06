@@ -16,6 +16,18 @@ public sealed record ReaderSettings
 
     /// <summary>Null means true.</summary>
     public bool? KeepTerms { get; init; }
+
+    /// <summary>User test round 2 (12-06): the reader's collapsed column ("left", "middle", "right"); null or empty: none.</summary>
+    public string? Collapsed { get; init; }
+
+    /// <summary>The left column's width in pixels while the page column shows; null: the default.</summary>
+    public double? LeftWidth { get; init; }
+
+    /// <summary>The right column's width in pixels while the page column shows; null: the default.</summary>
+    public double? RightWidth { get; init; }
+
+    /// <summary>The left column's share (0–1) of the two columns left when the page column is collapsed; null: half.</summary>
+    public double? SplitShare { get; init; }
 }
 
 public sealed record ReaderActionEntry

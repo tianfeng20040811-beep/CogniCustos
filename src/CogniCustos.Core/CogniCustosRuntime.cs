@@ -1899,6 +1899,10 @@ public sealed partial class CogniCustosRuntime
 
         // once someone else's text is in the context, nothing acts this turn without the student
         var tainted = used.Count > 0 || trace.ImageBlock is not null || portalFacts;
+        // review C7/S5/S3: the program's own portal.status lookup is not someone else's text for portal.read, and portal.read
+        // goes online only when the student's own message asks for it (checked here, not left to the model)
+        var portalReadAsked = PortalTools.AsksToRead(userMessage);
+        var foreign = used.Count > 0 || trace.ImageBlock is not null;
         var cited = used.ToList();
         trace.Passages = cited;
         var notDone = new List<string>();
@@ -1991,8 +1995,15 @@ public sealed partial class CogniCustosRuntime
                 outcome = PromptLanguage.L("学生的笔记只留在本机，云端模型读不到。请直接回答问题。",
                     "The student's notes stay on this device; a cloud model cannot read them. Answer the question.");
             }
+            else if (call.ToolName.Equals(PortalTools.ReadName, StringComparison.OrdinalIgnoreCase) && !portalReadAsked)
+            {
+                Log?.Invoke("tool portal.read -> not run, the student did not ask to read the portal again");
+                outcome = PromptLanguage.L("学生没有要求重新读取门户，这一步不做。请用已经存在这台电脑上的门户内容回答；如果需要最新内容，告诉学生可以说“重新读一下门户”。",
+                    "The student did not ask to read the portal again, so this is not done. Answer from what is stored on this computer; if newer content is needed, tell the student they can say \"read the portal again\".");
+            }
             // the student's own notes may be in this prompt: nothing of it goes to the cloud by itself
-            else if ((tainted && UnconfirmedActions.Contains(call.ToolName))
+            else if ((tainted && UnconfirmedActions.Contains(call.ToolName)
+                      && !(call.ToolName.Equals(PortalTools.ReadName, StringComparison.OrdinalIgnoreCase) && portalReadAsked && !foreign))
                 || (trace.OwnNotes && call.ToolName.Equals("cloud.ask", StringComparison.OrdinalIgnoreCase)))
             {
                 Log?.Invoke($"tool {call.ToolName} -> not run, outside text or private notes are in the context");
@@ -2021,7 +2032,11 @@ public sealed partial class CogniCustosRuntime
                 if (result.Ok && call.ToolName.Equals("sandbox.write", StringComparison.OrdinalIgnoreCase)) wroteNotes = true;
                 if (result.Ok && result.Data is Proposal proposal) trace.Staged.Add(proposal);
                 outcome = (result.Ok ? "" : PromptLanguage.L("错误：", "Error: ")) + result.Content;
-                if (result.Ok && OutsideText.Contains(call.ToolName)) tainted = true;
+                if (result.Ok && OutsideText.Contains(call.ToolName))
+                {
+                    tainted = true;
+                    if (!call.ToolName.Equals(PortalTools.ReadName, StringComparison.OrdinalIgnoreCase)) foreign = true;
+                }
                 // passages the model looked up itself are named under the answer too
                 if (call.ToolName.Equals("kb.search", StringComparison.OrdinalIgnoreCase) && result.Data is IReadOnlyList<KnowledgeHit> found)
                 {

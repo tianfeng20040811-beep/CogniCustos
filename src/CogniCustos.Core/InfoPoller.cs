@@ -631,7 +631,9 @@ public sealed class InfoPoller
                     // made a card is judged again; one that made a card (waiting or confirmed) is not
                     var again = recheckRecent && isMail && (readUnderOldKey || _raw.WasIngested(key))
                                 && item.When is { } sent && sent.Date >= today.Date.AddDays(-RecheckDays)
-                                && _mail?.ByKey(key) is not { ProposalId: { Length: > 0 } };
+                                // review C8: only a mail with a ledger row and no card; one read before the ledger existed
+                                // (no row) may have made a card already, so it counts as handled
+                                && _mail?.ByKey(key) is { ProposalId: null or "" };
                     if (!again && (readUnderOldKey || _raw.WasIngested(key)))
                     {
                         skipped++;

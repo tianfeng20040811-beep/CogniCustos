@@ -68,10 +68,10 @@ internal sealed partial class PortalLedger
         var now = Iso(at);
         return Convert.ToInt64(Scalar("""
             INSERT INTO portal_events(site_id, course, kind, key, title, url, event_type, course_ref, first_seen, last_seen, active,
-                                      partition, author, source_ref, representation)
-            VALUES ($s, $c, $k, $key, $t, $u, $type, $ref, $now, $now, 1, 'main', 'portal', $u, 'value');
+                                      partition, author, source_ref, representation, status)
+            VALUES ($s, $c, $k, $key, $t, $u, $type, $ref, $now, $now, 1, 'main', 'portal', $u, 'value', $st);
             SELECT last_insert_rowid();
-            """, ("$s", siteId), ("$c", e.Course ?? string.Empty), ("$k", e.Kind.ToString()), ("$key", key), ("$t", e.Title),
+            """, ("$st", (object?)PortalDisplay.StatusCode(e.Status) ?? DBNull.Value), ("$s", siteId), ("$c", e.Course ?? string.Empty), ("$k", e.Kind.ToString()), ("$key", key), ("$t", e.Title),
             ("$u", (object?)e.Url ?? DBNull.Value), ("$type", (object?)e.EventType ?? DBNull.Value),
             ("$ref", (object?)e.CourseRef ?? DBNull.Value), ("$now", now)), CultureInfo.InvariantCulture);
     }
@@ -91,10 +91,10 @@ internal sealed partial class PortalLedger
     public void Seen(long id, PortalEvent e, DateTimeOffset at) => Exec("""
         UPDATE portal_events SET title = $t, course = CASE WHEN $c <> '' THEN $c ELSE course END, kind = $k,
             url = COALESCE($u, url), event_type = COALESCE($type, event_type), course_ref = COALESCE($ref, course_ref),
-            last_seen = $now, active = 1, missing_since = NULL,
+            last_seen = $now, active = 1, missing_since = NULL, status = COALESCE($st, status),
             decision = CASE WHEN decision = 'kept' THEN NULL ELSE decision END
         WHERE id = $id;
-        """, ("$t", e.Title), ("$c", e.Course ?? string.Empty), ("$k", e.Kind.ToString()), ("$u", (object?)e.Url ?? DBNull.Value),
+        """, ("$st", (object?)PortalDisplay.StatusCode(e.Status) ?? DBNull.Value), ("$t", e.Title), ("$c", e.Course ?? string.Empty), ("$k", e.Kind.ToString()), ("$u", (object?)e.Url ?? DBNull.Value),
         ("$type", (object?)e.EventType ?? DBNull.Value), ("$ref", (object?)e.CourseRef ?? DBNull.Value), ("$now", Iso(at)), ("$id", id));
 
     public void Rekey(long id, string key) => Exec("UPDATE portal_events SET key = $k WHERE id = $id;", ("$k", key), ("$id", id));

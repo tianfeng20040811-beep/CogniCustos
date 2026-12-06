@@ -271,8 +271,10 @@ public static partial class Moodle
         }
 
         // a finished attempt counts as handed in; "No attempts have been made yet" as not
-        string? status = Regex.IsMatch(text, @"\bFinished\b|Submitted\s+\w+day|State\s+Finished", RegexOptions.IgnoreCase) ? "submitted"
-            : Regex.IsMatch(text, @"No attempts", RegexOptions.IgnoreCase) ? "No attempts have been made yet"
+        // review C10: only the attempts summary counts ("State Finished", "Submitted Thursday, ..."), case-sensitive, and
+        // "No attempts" first, so a lecturer's "finished" in the description does not mark an untried quiz as handed in
+        string? status = Regex.IsMatch(text, @"No attempts", RegexOptions.IgnoreCase) ? "No attempts have been made yet"
+            : Regex.IsMatch(text, @"\bState\s+Finished\b|\bFinished\s+Submitted\s+[A-Z][a-z]+day\b|\bSubmitted\s+[A-Z][a-z]+day,", RegexOptions.CultureInvariant) ? "submitted"
             : null;
         return (date, time, status);
     }

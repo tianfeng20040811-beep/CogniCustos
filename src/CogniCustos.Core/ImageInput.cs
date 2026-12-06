@@ -79,7 +79,7 @@ public static class ImageMessages
 
     public static string KeptThinking(string model) => PromptLanguage.L(
         $"识图模型 {model} 一直在思考，没写出结果。建议在设置 › 模型配置的识图一行换成 qwen3-vl:2b-instruct。",
-        $"The vision model {model} kept thinking and wrote no result. In Settings › Models, switch the vision row to qwen3-vl:2b-instruct.");
+        $"The vision model {model} kept thinking and wrote no result. In Settings › Model Configuration, switch the vision row to qwen3-vl:2b-instruct.");
 
     public static string Failed(string reason) => PromptLanguage.L($"识图模型没能读这张图片：{reason}", $"The vision model could not read this picture: {reason}");
 
@@ -155,9 +155,16 @@ public static class ImageEvents
 
     private const string MonthNames = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
 
+    /// <summary>Review C5: an all-caps notice ("26 NOVEMBER 2026") and a student's own "11 dec"; a lowercase "may" is still a verb.</summary>
+    private const string MonthNamesUpper = "JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?";
+
+    private const string MonthNamesLower = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+
+    private const string AnyMonth = MonthNames + "|" + MonthNamesUpper + "|" + MonthNamesLower;
+
     /// <summary>#19: "26 November 2026", "Nov 26, 2026", "November 26" (month names capitalised, so "may" in a sentence is not a month).</summary>
     private static readonly Regex MonthDate = new(
-        $@"\b(?:(?<d>\d{{1,2}})(?:st|nd|rd|th)?\s+(?<m>{MonthNames})\.?|(?<m2>{MonthNames})\.?\s+(?<d2>\d{{1,2}})(?:st|nd|rd|th)?)(?:,?\s+(?<y>\d{{4}}))?\b",
+        $@"\b(?:(?<d>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?\s+(?<m>{AnyMonth})\.?|(?<m2>{AnyMonth})\.?\s+(?<d2>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?)(?:,?\s+(?<y>\d{{4}}))?\b",
         RegexOptions.CultureInvariant);
 
     /// <summary>#19: a course code: "CAT304W", "CAT 304".</summary>
@@ -171,6 +178,17 @@ public static class ImageEvents
     private static readonly Regex DateWords = new(
         $@"\b(?:{MonthNames})\b|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{{4}}-\d{{1,2}}-\d{{1,2}}|\d{{1,2}}\s*[/月]\s*\d{{1,2}}|星期|周[一二三四五六日天]",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Review C1: pasted content, not a typed request: several lines, or a written month date, or a course code.
+    /// "下周三 15:30 跟导师开会：讨论第二章" is typed; "CAT304W Week 9 class\nThursday, 17 December, 5.30pm" is pasted.
+    /// </summary>
+    public static bool LooksLikeNotice(string? attached)
+    {
+        var text = attached ?? string.Empty;
+        var lines = text.Replace("\r\n", "\n").Split('\n').Count(l => l.Trim().Length > 0);
+        return lines >= 2 || MonthDate.IsMatch(text) || CourseCode.IsMatch(text);
+    }
 
     /// <summary>#19: the written dates of a text with English month names, with the date each means (no year: this year, or next when well past).</summary>
     public static IReadOnlyList<(string Text, DateTime Date)> WrittenDates(string? text, DateTime today)
@@ -210,7 +228,7 @@ public static class ImageEvents
     private static readonly Regex Relative = new(@"大后天|后天|明天|明日|今天|今日|周|星期|礼拜|tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    public static ImageEventScan Find(string imageText, DateTime today)
+    public static ImageEventScan Find(string imageText, DateTime today, string kind = "image")
     {
         today = today.Date;
         var lines = (imageText ?? string.Empty).Replace("\r\n", "\n").Split(['\n', '。'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -218,10 +236,13 @@ public static class ImageEvents
         ImageEventCandidate? first = null, past = null;
         DateTime? dateOnly = null;
         var timed = 0;
+        var consumed = new HashSet<int>();
+        var produced = new HashSet<int>();
         var place = Place.Match(imageText ?? string.Empty) is { Success: true } pm ? pm.Groups["p"].Value.Trim() : null;
 
         for (var i = 0; i < lines.Count; i++)
         {
+            if (consumed.Contains(i)) continue;
             var line = lines[i];
             var dates = DatesIn(line, today)
                 .Where(d => !SentLabel.IsMatch(line[..Math.Max(0, line.IndexOf(d.Text, StringComparison.Ordinal))]))
@@ -229,9 +250,27 @@ public static class ImageEvents
             if (dates.Count == 0) continue;
             var (words, date) = dates[0];
 
+            // review C6: a weekday on its own line next to a written date ("Thursday" / "26 November 2026"): the written date wins
+            if (!Regex.IsMatch(words, @"\d"))
+            {
+                var redundant = false;
+                foreach (var j in new[] { i - 1, i + 1, i + 2 })
+                {
+                    if (j < 0 || j >= lines.Count) continue;
+                    var near = DatesIn(lines[j], today).Where(d => Regex.IsMatch(d.Text, @"\d")).ToList();
+                    if (near.Count == 0) continue;
+                    if (produced.Contains(j)) { redundant = true; break; }
+                    (words, date) = near[0];
+                    if (j > i) consumed.Add(j);
+                    break;
+                }
+
+                if (redundant) continue;
+            }
+
             var time = TimeOf(line);
             for (var j = i + 1; time is null && j <= i + 2 && j < lines.Count; j++)
-                if (DatesIn(lines[j], today).Count == 0) time = TimeOf(lines[j]);
+                if (consumed.Contains(j) || DatesIn(lines[j], today).Count == 0) time = TimeOf(lines[j]);
 
             if (time is null)
             {
@@ -241,7 +280,8 @@ public static class ImageEvents
 
             var relative = Relative.IsMatch(words) && !Regex.IsMatch(words, @"\d");
             var slash = Regex.Match(words, @"^(\d{1,2})/(\d{1,2})$");
-            var candidate = new ImageEventCandidate(date, time.Value.Start, time.Value.End, TitleOf(line, words, time.Value.Text, lines, imageText ?? string.Empty),
+            produced.Add(i);
+            var candidate = new ImageEventCandidate(date, time.Value.Start, time.Value.End, TitleOf(line, words, time.Value.Text, lines, imageText ?? string.Empty, kind),
                 place, words, relative ? "today" : "written", today,
                 YearAssumed: !relative && !Regex.IsMatch(words, @"\d{4}"),
                 SlashAmbiguous: slash.Success && int.Parse(slash.Groups[1].Value) <= 12 && int.Parse(slash.Groups[2].Value) <= 12,
@@ -310,7 +350,7 @@ public static class ImageEvents
         return end < t ? "23:59" : end.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static string TitleOf(string line, string words, string time, IReadOnlyList<string> lines, string all)
+    private static string TitleOf(string line, string words, string time, IReadOnlyList<string> lines, string all, string kind)
     {
         // #19: the course code and the thing ("CAT304W Week 9 online class"), never a date fragment
         var code = CourseCode.Match(all) is { Success: true } cm ? Regex.Replace(cm.Value, @"\s+", "") : null;
@@ -322,9 +362,13 @@ public static class ImageEvents
             if (thing is not null || !DateWords.IsMatch(built)) return SensitiveContentChecker.ClipSafely(built, 40);
         }
 
-        var plain = OldTitleOf(line, words, time, lines);
-        return DateWords.IsMatch(plain) ? PromptLanguage.L("图片里的安排", "Item from a picture") : plain;
+        var plain = OldTitleOf(line, words, time, lines, kind);
+        return DateWords.IsMatch(plain) ? FallbackTitle(kind) : plain;
     }
+
+    /// <summary>Review T10: text the student pasted is not a picture.</summary>
+    private static string FallbackTitle(string kind) =>
+        kind == "text" ? PromptLanguage.L("原文里的安排", "Item from the text") : PromptLanguage.L("图片里的安排", "Item from a picture");
 
     /// <summary>A line's words without "via Webex", punctuation runs and spaces at the ends.</summary>
     private static string Tidy(string line)
@@ -334,7 +378,7 @@ public static class ImageEvents
         return t;
     }
 
-    private static string OldTitleOf(string line, string words, string time, IReadOnlyList<string> lines)
+    private static string OldTitleOf(string line, string words, string time, IReadOnlyList<string> lines, string kind)
     {
         var title = line.Replace(words, " ").Replace(time, " ");
         title = Place.Replace(title, " ");
@@ -342,7 +386,7 @@ public static class ImageEvents
         if (colon is > 0 and <= 8) title = title[(colon + 1)..];
         title = Regex.Replace(title, @"定于|将于|于|在|\bat\b|\bon\b|地点|，|,", " ", RegexOptions.IgnoreCase);
         title = Regex.Replace(title, @"\s+", " ").Trim(' ', '。', '：', ':', '；', ';', '-', '（', '）', '(', ')');
-        if (title.Length < 2) title = lines.FirstOrDefault(l => l != line && l.Trim().Length >= 2)?.Trim() ?? PromptLanguage.L("图片里的安排", "Item from a picture");
+        if (title.Length < 2) title = lines.FirstOrDefault(l => l != line && l.Trim().Length >= 2)?.Trim() ?? FallbackTitle(kind);
         return SensitiveContentChecker.ClipSafely(title, 40);
     }
 

@@ -58,6 +58,43 @@ public sealed partial class RuntimeShellDataSource
         }
     }
 
+    /// <summary>User test round 2 (12-06): the reader's columns, from the settings file (kept across a restart).</summary>
+    public ReaderLayout ReaderLayout()
+    {
+        try
+        {
+            var r = SettingsStore.Load(_rt.SettingsPath).Reader;
+            if (r is null) return CogniCustos.Ui.ViewModels.ReaderLayout.Default;
+            var d = CogniCustos.Ui.ViewModels.ReaderLayout.Default;
+            return new ReaderLayout(r.Collapsed ?? string.Empty, r.LeftWidth ?? d.LeftWidth, r.RightWidth ?? d.RightWidth, r.SplitShare ?? d.SplitShare);
+        }
+        catch (Exception)
+        {
+            return CogniCustos.Ui.ViewModels.ReaderLayout.Default;
+        }
+    }
+
+    public void SaveReaderLayout(ReaderLayout layout)
+    {
+        try
+        {
+            SettingsStore.Update(_rt.SettingsPath, s => s with
+            {
+                Reader = (s.Reader ?? new ReaderSettings()) with
+                {
+                    Collapsed = layout.Collapsed.Length == 0 ? null : layout.Collapsed,
+                    LeftWidth = layout.LeftWidth,
+                    RightWidth = layout.RightWidth,
+                    SplitShare = layout.SplitShare,
+                },
+            });
+        }
+        catch (Exception)
+        {
+            // the columns stay as they are on screen; the next start uses the last kept ones
+        }
+    }
+
     public string? SaveReadingPreferences(ReadingPreferences preferences)
     {
         try

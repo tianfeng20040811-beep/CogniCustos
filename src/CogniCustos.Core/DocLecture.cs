@@ -272,7 +272,12 @@ public sealed class DocLecture
             return FallbackOutline(pageTexts);
         }
 
-        return ParseOutline(raw, pageTexts.Count) ?? FallbackOutline(pageTexts);
+        // a summary with no usable index (a small model copied the example): the index is cut from the pages
+        if (ParseOutline(raw, pageTexts.Count) is { } parsed)
+            return parsed.Sections.Count > 0 ? parsed : parsed with { Sections = FallbackOutline(pageTexts).Sections };
+        // user test round 2 (12-06): say why the excerpt is shown (the reader check prints this)
+        _log?.Invoke("lecture outline unreadable: " + Clip(Collapse(raw), 600));
+        return FallbackOutline(pageTexts);
     }
 
     /// <summary>
@@ -537,51 +542,91 @@ public sealed class DocLecture
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
 
-        var start = raw.IndexOf('{');
-        var end = raw.LastIndexOf('}');
-        if (start < 0 || end <= start) return null;
-
-        try
+        // user test round 2 (12-06): the built-in 1.5B writes {"summary":…} {"sections":…} as two objects; every
+        // top-level object is read and their parts put together
+        var summary = string.Empty;
+        var sections = new List<LectureSection>();
+        var any = false;
+        foreach (var json in TopLevelObjects(raw))
         {
-            using var doc = JsonDocument.Parse(raw[start..(end + 1)]);
-            var root = doc.RootElement;
-
-            // user test 12-06 (#12): a summary given as a list, or under another name, is still the summary
-            var summary = string.Empty;
-            foreach (var key in new[] { "summary", "overview", "概要", "摘要" })
+            try
             {
-                if (!root.TryGetProperty(key, out var s)) continue;
-                summary = s.ValueKind switch
-                {
-                    JsonValueKind.String => (s.GetString() ?? string.Empty).Trim(),
-                    JsonValueKind.Array => string.Join(" ", s.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim())).Trim(),
-                    _ => string.Empty,
-                };
-                if (summary.Length > 0) break;
-            }
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) continue;
+                any = true;
 
-            var sections = new List<LectureSection>();
-            if (root.TryGetProperty("sections", out var list) && list.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in list.EnumerateArray())
+                // user test 12-06 (#12): a summary given as a list, or under another name, is still the summary
+                foreach (var key in new[] { "summary", "overview", "概要", "摘要" })
                 {
-                    if (item.ValueKind != JsonValueKind.Object) continue;
-                    var page = item.TryGetProperty("page", out var p) && p.TryGetInt32(out var n) ? n : 0;
-                    var title = item.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String
-                        ? (t.GetString() ?? string.Empty).Trim()
-                        : string.Empty;
-                    if (page < 1 || page > pageCount || title.Length == 0) continue;
-                    sections.Add(new LectureSection(page, Clip(title, 60)));
+                    if (summary.Length > 0 || !root.TryGetProperty(key, out var s)) continue;
+                    summary = s.ValueKind switch
+                    {
+                        JsonValueKind.String => (s.GetString() ?? string.Empty).Trim(),
+                        JsonValueKind.Array => string.Join(" ", s.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim())).Trim(),
+                        _ => string.Empty,
+                    };
+                }
+
+                if (root.TryGetProperty("sections", out var list) && list.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in list.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        var page = item.TryGetProperty("page", out var p) && p.TryGetInt32(out var n) ? n : 0;
+                        var title = item.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String
+                            ? (t.GetString() ?? string.Empty).Trim()
+                            : string.Empty;
+                        if (page < 1 || page > pageCount || title.Length == 0 || IsExampleTitle(title)) continue;
+                        if (sections.Any(x => x.Page == page)) continue;
+                        sections.Add(new LectureSection(page, Clip(title, 60)));
+                    }
                 }
             }
-
-            if (summary.Length == 0 && sections.Count == 0) return null;
-            sections.Sort((a, b) => a.Page.CompareTo(b.Page));
-            return new LectureOutline(summary, sections, "model");
+            catch (JsonException)
+            {
+                // one broken object does not spoil the others
+            }
         }
-        catch (JsonException)
+
+        if (!any || (summary.Length == 0 && sections.Count == 0)) return null;
+        sections.Sort((a, b) => a.Page.CompareTo(b.Page));
+        return new LectureOutline(summary, sections, "model");
+    }
+
+    /// <summary>The prompt's own example title copied back by a small model ("这一页讲什么的短标题").</summary>
+    private static bool IsExampleTitle(string title) =>
+        title.Contains("这一页讲什么", StringComparison.Ordinal) || title.Contains("短标题", StringComparison.Ordinal);
+
+    /// <summary>Every top-level {…} in the text, in order (braces inside strings do not count).</summary>
+    internal static IEnumerable<string> TopLevelObjects(string raw)
+    {
+        var depth = 0;
+        var start = -1;
+        var inString = false;
+        var escaped = false;
+        for (var i = 0; i < raw.Length; i++)
         {
-            return null;
+            var c = raw[i];
+            if (inString)
+            {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+
+            if (c == '"' && depth > 0) inString = true;
+            else if (c == '{')
+            {
+                if (depth == 0) start = i;
+                depth++;
+            }
+            else if (c == '}' && depth > 0)
+            {
+                depth--;
+                if (depth == 0 && start >= 0) yield return raw[start..(i + 1)];
+            }
         }
     }
 
@@ -604,10 +649,24 @@ public sealed class DocLecture
         foreach (var raw in text.Split('\n'))
         {
             var line = Collapse(raw);
-            if (line.Length >= 3) return line;
+            if (line.Length >= 3 && !IsFooterLine(line)) return line;
         }
 
         return string.Empty;
+    }
+
+    /// <summary>
+    /// User test round 2 (12-06): a page number or footer is not a title: "- 2 -", "11/-", "Page 3 of 12", "第 2 页",
+    /// "2 | CAT304", a line of digits and punctuation only, or a copyright line.
+    /// </summary>
+    public static bool IsFooterLine(string line)
+    {
+        var t = (line ?? string.Empty).Trim();
+        if (t.Length == 0) return true;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(t, @"\p{L}")) return true; // "- 2 -", "11/-", "3 / 12"
+        return System.Text.RegularExpressions.Regex.IsMatch(t,
+            @"^(?:page|p\.|pg\.?)\s*\d+(?:\s*(?:of|/)\s*\d+)?\s*$|^第\s*\d+\s*页(?:\s*[/，,]?\s*共\s*\d+\s*页)?$|^\d+\s*[|·•]\s*\S.{0,40}$|^\S.{0,40}\s*[|·•]\s*\d+$|^(?:©|\(c\)|copyright\b)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     }
 
     private static string Collapse(string text) =>

@@ -90,9 +90,28 @@ public static class PortalTools
         return string.Join('\n', lines);
     }
 
-    /// <summary>A question that names the school portal (the chat attaches <c>portal.status</c> for it).</summary>
+    private static readonly System.Text.RegularExpressions.Regex PortalWord = new(@"门户|\bportal\b|(?<![a-z])e-?learn",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex DueWord = new(
+        @"作业|测验|小测|考试|截止|要交|交了|到期|deadline|due|assignment|quiz|test|exam|submit|submission|tugasan|kuiz",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex ReadWord = new(
+        @"重新读|再读|读一下|读一次|读取|刷新|同步|更新一下|看看有没有新|有没有新的|\b(?:re-?read|refresh|sync|check (?:it |the portal )?again|read (?:it |the portal )?(?:again|now|once))\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A question about the portal's assignments, deadlines or tests (the chat attaches <c>portal.status</c> for it).
+    /// Review S2: the portal named as a word ("relearn" is not e-learn), and the message is about what is due, so stored
+    /// deadlines are not sent along with unrelated questions.
+    /// </summary>
     public static bool IsPortalQuestion(string? message) =>
-        message is { Length: > 0 } && System.Text.RegularExpressions.Regex.IsMatch(message, @"门户|portal|e-?learn", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        message is { Length: > 0 } && PortalWord.IsMatch(message) && (DueWord.IsMatch(message) || ReadWord.IsMatch(message));
+
+    /// <summary>Review S3/C7: the student's own words ask to read the portal again now; only then may <c>portal.read</c> go online.</summary>
+    public static bool AsksToRead(string? message) =>
+        message is { Length: > 0 } && PortalWord.IsMatch(message) && ReadWord.IsMatch(message);
 
     /// <summary>What the chat adds under the student's question: the program's lookup, to answer from and nothing beyond.</summary>
     public static string Block(string status) => PromptLanguage.L(

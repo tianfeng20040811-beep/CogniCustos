@@ -406,7 +406,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                     if (ImageOrigin(proposal) is { } origin)
                     {
                         items[^1].Origin = origin;
-                        items[^1].Tag ??= PromptLanguage.L("图片", "Picture");
+                        items[^1].Tag ??= origin.Kind == "text" ? PromptLanguage.L("粘贴的原文", "Pasted text") : PromptLanguage.L("图片", "Picture"); // review T5
                     }
                 }
             }

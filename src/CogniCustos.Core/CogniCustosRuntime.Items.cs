@@ -38,22 +38,43 @@ public sealed partial class CogniCustosRuntime
     }
 
     /// <summary>The words of the student and the content they attached, or null when nothing is attached.</summary>
-    internal static (string Words, string Attached)? SplitAttached(string message)
+    public static (string Words, string Attached)? SplitAttached(string message)
     {
         var text = (message ?? string.Empty).Replace("\r\n", "\n").Trim();
         var cut = text.IndexOf('\n');
         if (cut < 0)
         {
-            // "帮我在 12/11 加一个日程：<原文>" on one line: the part after the first colon
-            var colon = text.IndexOfAny(['：', ':']);
+            // "帮我在 12/11 加一个日程：<原文>" on one line: the part after the first colon that is not inside a clock time
+            var colon = LabelColon(text);
             if (colon < 0 || text.Length - colon < 20) return null;
             cut = colon;
         }
 
         var words = text[..cut].Trim();
         var attached = text[(cut + 1)..].Trim();
-        return words.Length == 0 || attached.Length < 10 ? null : (words, attached);
+        if (words.Length == 0 || attached.Length < 10) return null;
+        // review C1: only a part that reads like a notice counts as attached; a typed request goes to the model
+        return ImageEvents.LooksLikeNotice(attached) ? (words, attached) : null;
     }
+
+    /// <summary>The first ':' or '：' that is not between two digits ("15:30" is a time, not a label).</summary>
+    private static int LabelColon(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] is not (':' or '：')) continue;
+            var digitBefore = i > 0 && char.IsDigit(text[i - 1]);
+            var digitAfter = i + 1 < text.Length && char.IsDigit(text[i + 1]);
+            if (!(digitBefore && digitAfter)) return i;
+        }
+
+        return -1;
+    }
+
+    /// <summary>Review C1: "挪到/改到/推迟/move/reschedule": a change to something that exists, never a new entry from pasted text.</summary>
+    private static readonly Regex MoveWords = new(
+        @"挪|移到|改到|改成|改为|改一下|推迟|延后|提前到|换到|调到|取消|删|\b(?:move|moved|reschedul\w*|postpone\w*|change|delay|cancel|delete|shift)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>The answer to a date question: stage with the chosen date. Null when this is not such an answer.</summary>
     private async Task<ChatReply?> AnswerDateChoiceAsync(string message, CancellationToken ct)
@@ -79,9 +100,9 @@ public sealed partial class CogniCustosRuntime
     /// </summary>
     private async Task<ChatReply?> PastedItemAsync(string message, CancellationToken ct)
     {
-        if (SplitAttached(message) is not { } parts || !IsChangeRequest(parts.Words)) return null;
+        if (SplitAttached(message) is not { } parts || !IsChangeRequest(parts.Words) || MoveWords.IsMatch(parts.Words)) return null;
         var today = DateTime.Today;
-        var scan = ImageEvents.Find(parts.Attached, today);
+        var scan = ImageEvents.Find(parts.Attached, today, "text");
         var item = scan.First ?? scan.Past;
         if (item is null) return null;
         var said = SaidDate(parts.Words, today);
@@ -90,8 +111,14 @@ public sealed partial class CogniCustosRuntime
             return ChatReply.Of(PromptLanguage.L($"原文里的日期“{item.Words}”是 {item.Date:M/d}，已经过去了，没有提日程。",
                 $"The text's date \"{item.Words}\" is {item.Date:M/d}, which has passed, so nothing was staged.")) with { ByProgram = true };
         var (sentence, _) = await StageItemAsync(scan.First, "text", ct).ConfigureAwait(false);
+        // review C1: never drop the others silently
+        if (scan.Timed > 1) sentence += "\n\n" + MoreInText(scan.Timed);
         return ChatReply.Of(sentence) with { ByProgram = true };
     }
+
+    internal static string MoreInText(int count) => PromptLanguage.L(
+        $"原文里一共认出 {count} 处带时间的安排，只提了第一处；其余的请分开发给我，或在日历页手动添加。",
+        $"{count} items with a time were found in the text; only the first was staged. Send the others one at a time, or add them on the Calendar page.");
 
     /// <summary>The question with its two buttons; nothing is staged until one is pressed.</summary>
     private ChatReply AskDate(ImageEventCandidate item, DateTime said, string saidWords, string kind, DateTime today, IReadOnlyList<string> notes)
@@ -125,9 +152,10 @@ public sealed partial class CogniCustosRuntime
 public static class StagedTruth
 {
     private static readonly Regex Claim = new(
-        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|安排好|写入|写进|记下|确认|保存)|日历上(?:已经)?(?:可以)?(?:看到|显示)|已确认"
-        + @"|\b(?:has|have) been (?:added|scheduled|confirmed|saved)|\balready (?:added|confirmed|scheduled|in your calendar)|\bis (?:now )?(?:already )?(?:confirmed|in your calendar)"
-        + @"|\byou can (?:now )?see it|\bI(?:'ve| have) (?:added|scheduled)",
+        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|加到|放进|放到|创建|设好|安排好|安排了|写入|写进|记下|确认|保存)"
+        + @"|(?:加到|放进|放到|添加到|创建在|安排在)[^。！!？?\n]{0,8}日历|日历[^。！!？?\n]{0,6}(?:能|可以|就能|会)?(?:看到|显示|找到)|已确认"
+        + @"|\b(?:has|have|it's|it has|it is) been (?:added|scheduled|confirmed|saved|created|put)|\balready (?:added|confirmed|scheduled|in your calendar)|\bis (?:now )?(?:already )?(?:confirmed|in your calendar)"
+        + @"|\byou can (?:now )?see it|\bI(?:'ve| have)? ?(?:added|scheduled|created|put)\b|\b(?:added|put|scheduled) (?:it |this |the \w+ )?(?:to|in|into|on) your calendar",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>"已放进待确认：12/11（周五）17:30–19:00 CAT304W 在线课。确认后才会写进日历。"</summary>
@@ -139,20 +167,72 @@ public static class StagedTruth
     /// <summary>The model's sentences that claim something was added or confirmed go; the program's sentence for each staged item is added.</summary>
     public static string Rewrite(string answer, IEnumerable<Proposal> staged)
     {
-        var kept = Sentences(answer).Where(s => !Claim.IsMatch(s));
-        var lines = staged.Select(p => p.Changes.Count > 0 ? ChangeRenderer.Describe(p.Changes[0]).Line : p.Title)
-            .Select(line => PromptLanguage.L($"已放进待确认：{line}。确认后才会写进日历。", $"Put under To confirm: {line}. It is written only after you confirm it."));
-        return Join(kept.Concat(lines));
+        var lines = staged.Select(Closing).ToList();
+        return Append(Strip(answer), string.Join("\n", lines));
     }
 
-    /// <summary>The answer without the sentences that claim something was added or confirmed.</summary>
-    public static string Strip(string answer) => Join(Sentences(answer).Where(s => !Claim.IsMatch(s)));
+    /// <summary>The kept answer, then the program's sentence on its own paragraph (review T1: never glued to the last word).</summary>
+    public static string Append(string kept, string programSentence)
+    {
+        kept = kept.Trim();
+        programSentence = programSentence.Trim();
+        if (programSentence.Length == 0) return kept;
+        return kept.Length == 0 ? programSentence : kept + "\n\n" + programSentence;
+    }
 
-    private static IEnumerable<string> Sentences(string? answer) =>
-        Regex.Split(answer ?? string.Empty, @"(?<=[。！!？?\n])|(?<=[.])\s+").Select(s => s.Trim()).Where(s => s.Length > 0);
+    /// <summary>Review T3: the closing clause names where the item goes once confirmed; a task completion names the task.</summary>
+    private static string Closing(Proposal p)
+    {
+        var target = p.Changes.Count > 0 ? p.Changes[0].Target : string.Empty;
+        var line = target == BuiltinTools.TargetTasksComplete || p.Changes.Count == 0 ? p.Title : ChangeRenderer.Describe(p.Changes[0]).Line;
+        var (zh, en) = target switch
+        {
+            PlannerTools.TargetScheduleAdd or PlannerTools.TargetScheduleUpdate or PortalProposals.TargetAdd or PortalProposals.TargetRetime
+                => ("确认后才会写进日历。", "It goes into the calendar only after you confirm it."),
+            BuiltinTools.TargetTasksAdd or BuiltinTools.TargetTasksUpdate or PlannerTools.TargetPlanAdd
+                => ("确认后才会加进任务。", "It is added to your tasks only after you confirm it."),
+            BuiltinTools.TargetTasksComplete => ("确认后才会标成完成。", "It is marked done only after you confirm it."),
+            BuiltinTools.TargetKbIndex => ("确认后才会收进知识库。", "It goes into the knowledge base only after you confirm it."),
+            _ => ("确认后才会生效。", "It takes effect only after you confirm it."),
+        };
+        return PromptLanguage.L($"已放进待确认：{line.TrimEnd('。', '.')}。{zh}", $"Put under To confirm: {line.TrimEnd('。', '.')}. {en}");
+    }
+
+    /// <summary>
+    /// The answer without the sentences that claim something was added or confirmed. Review T1/C3: filtered line by line,
+    /// so line breaks, blank lines and Markdown lists stay as the model wrote them.
+    /// </summary>
+    public static string Strip(string answer)
+    {
+        var output = new List<string>();
+        foreach (var line in (answer ?? string.Empty).Replace("\r\n", "\n").Split('\n'))
+        {
+            if (line.Trim().Length == 0)
+            {
+                if (output.Count > 0 && output[^1].Length > 0) output.Add(string.Empty);
+                continue;
+            }
+
+            var pieces = Regex.Split(line, @"(?<=[。！!？?])|(?<=[.])\s+").Where(s => s.Trim().Length > 0).ToList();
+            var kept = pieces.Where(s => !Claim.IsMatch(s)).ToList();
+            if (kept.Count == 0) continue;
+            if (kept.Count == pieces.Count)
+            {
+                output.Add(line.TrimEnd());
+                continue;
+            }
+
+            // keep the line's indentation or list marker ("- ", "1. ") from its first piece
+            var indent = line[..(line.Length - line.TrimStart().Length)];
+            output.Add(indent + JoinInline(kept.Select(s => s.Trim())));
+        }
+
+        while (output.Count > 0 && output[^1].Length == 0) output.RemoveAt(output.Count - 1);
+        return string.Join("\n", output).Trim('\n');
+    }
 
     /// <summary>Chinese sentences side by side; a space after a sentence that ends in Latin punctuation.</summary>
-    private static string Join(IEnumerable<string> parts)
+    private static string JoinInline(IEnumerable<string> parts)
     {
         var sb = new System.Text.StringBuilder();
         foreach (var part in parts)
@@ -161,7 +241,7 @@ public static class StagedTruth
             sb.Append(part);
         }
 
-        return sb.ToString().Trim();
+        return sb.ToString();
     }
 
     /// <summary>For tests and the image path: a model's sentence claims something was added or confirmed.</summary>

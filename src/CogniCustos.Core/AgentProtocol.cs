@@ -440,7 +440,7 @@ public static partial class ToolSyntax
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"\{\s*""action""\s*:\s*""tool""[^\n]*|(?<![A-Za-z_.])(task\.add|task\.complete|task\.list|plan\.add|plan\.tree|schedule\.add|schedule\.day|kb\.index|kb\.search|sandbox\.write|sandbox\.read|time\.now|doc\.search|fs\.read)\s*[:：]?\s*[\(\{][^\n]*")]
+        @"\{\s*""action""\s*:\s*""(?:tool|[a-z]+\.[a-z_.]+)""[^\n]*|(?<![A-Za-z_.])(task\.add|task\.complete|task\.list|plan\.add|plan\.tree|schedule\.add|schedule\.day|kb\.index|kb\.search|sandbox\.write|sandbox\.read|time\.now|doc\.search|fs\.read)\s*[:：]?\s*[\(\{][^\n]*")]
     private static partial System.Text.RegularExpressions.Regex Command();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"""title""\s*[:：]\s*""([^""\n]+)""")]

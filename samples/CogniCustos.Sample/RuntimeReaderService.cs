@@ -28,7 +28,7 @@ public sealed class RuntimeReaderService : IReaderService
         _runtime = runtime;
         _vision = vision;
         _log = log;
-        _lecture = new DocLecture(runtime.Models, vision);
+        _lecture = new DocLecture(runtime.Models, vision, log);
         // design 14, R22: quick actions carry the AI-notes guidance box; typed questions do not read it
         _lecture.Guidance = () => (runtime.Sandbox as SandboxStore)?.Latest(SandboxStore.GuidanceSection)?.Text ?? string.Empty;
     }
@@ -76,7 +76,7 @@ public sealed class RuntimeReaderService : IReaderService
 
         var outline = await _lecture.OutlineAsync(_title, texts, ct).ConfigureAwait(false);
         return new ReaderOutline(outline.Summary,
-            outline.Sections.Select(s => new ReaderSection(s.Page, s.Title)).ToList());
+            outline.Sections.Select(s => new ReaderSection(s.Page, s.Title)).ToList(), Excerpt: outline.Source == "fallback");
     }
 
     public async Task<string> AskAsync(int page, double x0, double y0, double x1, double y1,

@@ -1,0 +1,170 @@
+using CogniCustos.Adapters;
+using CogniCustos.Contracts;
+using CogniCustos.Core;
+
+namespace CogniCustos.Selftest;
+
+/// <summary>Code review 12-06: one check per fixed finding, so the same mistake is caught next time.</summary>
+internal static partial class Program
+{
+    private static async Task ReviewFixChecksAsync()
+    {
+        static Proposal P(string target, string payload, string title = "x") =>
+            new("p-" + target, title, "y", [new Change(target, payload)], ProposalStatus.Pending, DateTimeOffset.Now);
+
+        await Check("review C1: a typed request with a clock time or a typed note is not taken for a pasted notice; a pasted notice still is", () =>
+        {
+            var typed = CogniCustosRuntime.SplitAttached("下周三 15:30 跟导师开会：讨论论文第二章的修改意见和下一步计划");
+            var clock = CogniCustosRuntime.SplitAttached("帮我加一个日程 明天 15:30 在图书馆和同学一起复习数据库这门课的期中考试内容");
+            var pasted = CogniCustosRuntime.SplitAttached("帮我加进日历：\nCAT304W Week 9 online class\nThursday, 17 December, 5.30pm to 7pm");
+            var oneLine = CogniCustosRuntime.SplitAttached("帮我加一个日程：CAT304W Week 9 online class, 17 December 5.30pm to 7pm");
+            Console.WriteLine($"      typed {typed is null}; clock {clock is null}; pasted {pasted?.Words}; oneLine {oneLine?.Words}");
+            return Task.FromResult(typed is null && clock is null && pasted is { Words: "帮我加进日历：" } && oneLine is { Words: "帮我加一个日程" });
+        });
+
+        await Check("review C1: a 'move' request with a notice is not staged as a new entry; two timed items say only the first was staged", async () =>
+        {
+            var folder = Path.Combine(AppContext.BaseDirectory, "review-c1-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                PromptLanguage.Set("zh");
+                var rt = CogniCustosRuntime.Create(folder);
+                var year = DateTime.Today.Year + 1;
+                var two = $"帮我加进日历：\nCAT304W lecture\n17 December {year}, 10:00-12:00\nCAT304W tutorial\n18 December {year}, 14:00-15:00";
+                var staged = await rt.ChatReplyAsync(two);
+                var afterTwo = rt.Gate.Pending().Count;
+                var move = await rt.ChatReplyAsync($"把它挪到周五：\nCAT304W lecture\n19 December {year}, 10:00-12:00");
+                var afterMove = rt.Gate.Pending().Count;
+                Console.WriteLine($"      two '{staged.Answer}' pending {afterTwo}; move by program {move.ByProgram}, pending {afterMove}");
+                return staged.ByProgram && afterTwo == 1 && staged.Answer.Contains("一共认出 2 处") && staged.Answer.Contains("\n\n")
+                       && !(move.ByProgram && afterMove > afterTwo);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(folder, true); } catch { }
+            }
+        });
+
+        await Check("review T1/C3: a staged turn keeps the answer's line breaks and lists; the program's sentence is its own paragraph", () =>
+        {
+            PromptLanguage.Set("zh");
+            var p = P(PlannerTools.TargetScheduleAdd, "{\"date\":\"2026-12-11\",\"start\":\"17:30\",\"end\":\"19:00\",\"title\":\"CAT304W 在线课\"}");
+            var answer = "好的，安排如下：\n\n- 周五 17:30 在线课\n- 课前看完第 9 周讲义\n\n已经帮你添加了日程。";
+            var zh = StagedTruth.Rewrite(answer, [p]);
+            var en = StagedTruth.Strip("Here is the plan:\n1. Read chapter 9.\n2. Join the class. It has been added.\nGood luck.");
+            Console.WriteLine($"      zh '{zh.Replace("\n", "⏎")}'; en '{en.Replace("\n", "⏎")}'");
+            return Task.FromResult(zh.StartsWith("好的，安排如下：\n\n- 周五 17:30 在线课\n- 课前看完第 9 周讲义\n\n已放进待确认：")
+                                   && !zh.Contains("已经帮你") && zh.EndsWith("确认后才会写进日历。")
+                                   && en == "Here is the plan:\n1. Read chapter 9.\n2. Join the class.\nGood luck.");
+        });
+
+        await Check("review T2: more 'added' wordings are caught, including '日历上能看到' on its own", () =>
+        {
+            string[] claims = ["日历上能看到。", "我已经把它放进你的日历了。", "已经加到日历里了。", "It's been added.", "I added it to your calendar.", "I've put it in your calendar.", "Added it to your calendar."];
+            string[] fine = ["你可以先看讲义。", "确认后才会写进日历。", "确认后才会加进任务。","The class is on Friday.", "Do you want me to add a reminder?"];
+            var missed = claims.Where(c => !StagedTruth.Claims(c)).ToList();
+            var wrong = fine.Where(StagedTruth.Claims).ToList();
+            Console.WriteLine($"      missed [{string.Join(" | ", missed)}]; wrongly caught [{string.Join(" | ", wrong)}]");
+            return Task.FromResult(missed.Count == 0 && wrong.Count == 0);
+        });
+
+        await Check("review T3: the closing line names where each kind goes; a task completion names the task", () =>
+        {
+            PromptLanguage.Set("zh");
+            var done = StagedTruth.Rewrite("好。", [P(BuiltinTools.TargetTasksComplete, "{\"id\":12}", "完成任务：写实验报告")]);
+            var task = StagedTruth.Rewrite("好。", [P(BuiltinTools.TargetTasksAdd, "{\"title\":\"写实验报告\",\"due\":\"2026-12-11\"}")]);
+            PromptLanguage.Set("en");
+            var en = StagedTruth.Rewrite("OK.", [P(PlannerTools.TargetScheduleAdd, "{\"date\":\"2026-12-11\",\"start\":\"17:30\",\"end\":\"19:00\",\"title\":\"Class\"}")]);
+            PromptLanguage.Set("zh");
+            Console.WriteLine($"      done '{done}'; task '{task}'; en '{en}'");
+            return Task.FromResult(done.Contains("写实验报告") && done.Contains("标成完成") && !done.Contains("日历") && !done.Contains("#12")
+                                   && task.Contains("加进任务") && !task.Contains("日历")
+                                   && en.Contains("into the calendar only after you confirm"));
+        });
+
+        await Check("review C5/C6: an all-caps date and a weekday on the line above a written date both give the written date", () =>
+        {
+            var year = DateTime.Today.Year + 1;
+            var caps = ImageEvents.Find($"CAT304W WEEK 9 CLASS\n17 DECEMBER {year}, 5:30PM-7PM", DateTime.Today);
+            var split = ImageEvents.Find($"CAT304W Week 9 online class\nThursday\n17 December {year}\n5.30pm to 7pm", DateTime.Today);
+            var lower = ImageEvents.WrittenDates("can we meet on 11 dec", DateTime.Today);
+            var may = ImageEvents.WrittenDates("you may 5 times try it", DateTime.Today);
+            Console.WriteLine($"      caps {caps.First?.Date:yyyy-MM-dd} {caps.First?.Start}; split {split.First?.Date:yyyy-MM-dd} {split.First?.Start}-{split.First?.End} timed {split.Timed}; lower {lower.Count}; may {may.Count}");
+            return Task.FromResult(caps.First?.Date == new DateTime(year, 12, 17) && caps.First.Start == "17:30"
+                                   && split.First?.Date == new DateTime(year, 12, 17) && split.First.Start == "17:30" && split.Timed == 1
+                                   && lower.Count == 1 && lower[0].Date.Month == 12 && lower[0].Date.Day == 11 && may.Count == 0);
+        });
+
+        await Check("review T10: an item from pasted text with no title words is not called 'from a picture'", () =>
+        {
+            PromptLanguage.Set("zh");
+            var year = DateTime.Today.Year + 1;
+            var text = ImageEvents.Find($"{year}-12-17 10:00-11:00", DateTime.Today, "text");
+            Console.WriteLine($"      title '{text.First?.Title}'");
+            return Task.FromResult(text.First is { } f && !f.Title.Contains("图片"));
+        });
+
+        await Check("review S1: the CPU build follows the processor (avx512 → avx2 → avx → noavx), only among the folders shipped", () =>
+        {
+            var native = Path.Combine(AppContext.BaseDirectory, "review-s1-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                foreach (var set in new[] { "noavx", "avx", "avx2" })
+                {
+                    Directory.CreateDirectory(Path.Combine(native, set));
+                    File.WriteAllText(Path.Combine(native, set, "llama.dll"), "x");
+                }
+
+                var all = LlamaModelProvider.CpuBuild(native, avx512: true, avx2: true, avx: true);
+                var noAvx2 = LlamaModelProvider.CpuBuild(native, avx512: false, avx2: false, avx: true);
+                var none = LlamaModelProvider.CpuBuild(native, avx512: false, avx2: false, avx: false);
+                Console.WriteLine($"      all '{all}', no avx2 '{noAvx2}', none '{none}'");
+                return Task.FromResult(all == "avx2" && noAvx2 == "avx" && none == "noavx");
+            }
+            finally { try { Directory.Delete(native, true); } catch { } }
+        });
+
+        await Check("review T7: a malformed call naming a registered tool is not shown as raw JSON", () =>
+        {
+            var (text, removed) = ToolSyntax.Remove("{\"action\":\"portal.status\",\"args\":{}}");
+            Console.WriteLine($"      removed {removed}; left '{text}'");
+            return Task.FromResult(removed && text.Trim().Length == 0);
+        });
+
+        await Check("review S2/S3: 'relearn' is not the portal; portal deadlines attach only for questions about what is due; portal.read only when asked", () =>
+        {
+            var relearn = PortalTools.IsPortalQuestion("I need to relearn this chapter, any test tips?");
+            var due = PortalTools.IsPortalQuestion("门户上最近有什么作业要交？");
+            var other = PortalTools.IsPortalQuestion("门户的登录窗口是什么样的？");
+            var askRead = PortalTools.AsksToRead("帮我重新读一下门户");
+            var notRead = PortalTools.AsksToRead("门户上最近有什么作业要交？");
+            Console.WriteLine($"      relearn {relearn}; due {due}; other {other}; askRead {askRead}; notRead {notRead}");
+            return Task.FromResult(!relearn && due && !other && askRead && !notRead);
+        });
+
+        await Check("reader round 2: the 1.5B's two JSON objects make one outline; the copied example title is dropped", () =>
+        {
+            const string raw = "{\"summary\":\"这份讲义讲系统分析入门。\"} {\"sections\":[{\"page\":1,\"title\":\"这一页讲什么的短标题\"},{\"page\":3,\"title\":\"需求类型\"}]}";
+            var outline = DocLecture.ParseOutline(raw, 5);
+            Console.WriteLine($"      summary '{outline?.Summary}'; sections {string.Join(" | ", outline?.Sections.Select(s => $"p{s.Page} {s.Title}") ?? [])}");
+            return Task.FromResult(outline is { Summary: "这份讲义讲系统分析入门。" } && outline.Sections.Count == 1 && outline.Sections[0] is { Page: 3, Title: "需求类型" });
+        });
+
+        await Check("reader round 2: the excerpt index skips page numbers and footers", () =>
+        {
+            var outline = DocLecture.FallbackOutline(["- 2 -\nRequirement Types\nmore", "11/-\nPage 3 of 12\nUse Cases", "第 4 页\n© 2026 USM\n系统架构"]);
+            var titles = outline.Sections.Select(s => s.Title).ToList();
+            Console.WriteLine($"      {string.Join(" | ", titles)}");
+            return Task.FromResult(titles.SequenceEqual(["Requirement Types", "Use Cases", "系统架构"]) && outline.Source == "fallback");
+        });
+
+        await Check("review C9/S7: Intel's integrated 'Arc(TM) Graphics' is not taken for a discrete card; an Arc A770 still is", () =>
+        {
+            var ultra = LlamaModelProvider.ChooseDevice([("Vulkan0", "Intel(R) Arc(TM) Graphics"), ("Vulkan1", "NVIDIA GeForce RTX 4060 Laptop GPU")]);
+            var arc = LlamaModelProvider.ChooseDevice([("Vulkan0", "Intel(R) UHD Graphics 770"), ("Vulkan1", "Intel(R) Arc(TM) A770 Graphics")]);
+            Console.WriteLine($"      ultra {ultra.Name}; arc {arc.Name}");
+            return Task.FromResult(ultra.Name == "Vulkan1" && arc.Name == "Vulkan1");
+        });
+    }
+}
