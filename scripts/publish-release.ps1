@@ -212,7 +212,22 @@ function Invoke-Exe([string]$exe, [string[]]$exeArgs, [string]$work, [string]$ho
     return [pscustomobject]@{ Code = $p.ExitCode; Last = $last; Out = $text }
 }
 
+# 12-07: every check's full output is kept beside release-check.txt (release-check.<name>.log); a failure
+# also prints its last lines, so a failure in the new folder can be read afterwards
+function Save-Output([string]$logDir, [string]$name, $run) {
+    if (-not $logDir) { return }
+    $file = Join-Path $logDir ("release-check." + $name + ".log")
+    $text = "exit " + $run.Code + "`r`n" + $run.Out
+    [IO.File]::WriteAllText($file, $text, (New-Object Text.UTF8Encoding($false)))
+    if ($run.Code -ne 0 -and -not ($name -eq "model-status" -and $run.Code -eq 2)) {
+        Say "verify" ("--" + $name + " failed; its last lines (all of it in " + (Split-Path -Leaf $file) + "):")
+        @($run.Out -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 } | Select-Object -Last 40) | ForEach-Object { Write-Host ("    " + $_) }
+    }
+}
+
 function Test-Zip([string]$zip) {
+    $logDir = Split-Path -Parent $zip
+    Get-ChildItem -LiteralPath $logDir -Filter "release-check.*.log" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $root = Join-Path ([IO.Path]::GetTempPath()) ("cc-release-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
     $app = Join-Path $root "app"; $homeDir = Join-Path $root "home"; $work = Join-Path $root "work"
     New-Item -ItemType Directory -Force $app, $homeDir, $work | Out-Null
@@ -226,15 +241,18 @@ function Test-Zip([string]$zip) {
         $results["guide"] = if (Test-Path (Join-Path $exe.DirectoryName "guide")) { "present" } else { "missing" }
 
         $check = Invoke-Exe $exe.FullName @("--check") $work $homeDir $fd
+        Save-Output $logDir "check" $check
         $results["check"] = if ($check.Code -eq 0) { "PASS (exit 0: " + $check.Last + ")" } else { "FAIL (exit " + $check.Code + ": " + $check.Last + ")" }
         Say "verify" ("--check exit " + $check.Code)
 
         $status = Invoke-Exe $exe.FullName @("--model-status") $work $homeDir $fd
+        Save-Output $logDir "model-status" $status
         $results["model-status"] = if ($status.Code -eq 0 -or $status.Code -eq 2) { "PASS (exit " + $status.Code + ")" } else { "FAIL (exit " + $status.Code + ": " + $status.Last + ")" }
         Say "verify" ("--model-status exit " + $status.Code)
 
         $measureOut = Join-Path $work "measure"
         $machine = Invoke-Exe $exe.FullName @("--measure", "--only", "machine", "--out", $measureOut, "--label", "release") $work $homeDir $fd
+        Save-Output $logDir "measure-machine" $machine
         $ok = $machine.Code -eq 0 -and @(Get-ChildItem -LiteralPath $measureOut -Recurse -Filter "machine.csv" -ErrorAction SilentlyContinue).Count -eq 1
         $results["measure-machine"] = if ($ok) { "PASS (exit 0, machine.csv written)" } else { "FAIL (exit " + $machine.Code + ": " + $machine.Last + ")" }
         Say "verify" ("--measure --only machine exit " + $machine.Code)

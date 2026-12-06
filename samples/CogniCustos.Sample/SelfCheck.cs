@@ -51,6 +51,8 @@ internal static partial class SelfCheck
             var source = new RuntimeShellDataSource(runtime);
 
             var line = source.Attention(DateTime.Now);
+            // 12-07: one day for the before/after count, so a check that crosses midnight compares the same 30 days
+            var checkDay = DateTime.Today;
             var plan = source.CalendarCard();
             var pending = source.PendingCard();
             var notes = source.NoteCard();
@@ -61,7 +63,7 @@ internal static partial class SelfCheck
             Console.WriteLine($"notes    : {notes.Items.Count} paragraphs");
 
             var before = runtime.Schedule
-                .ListRangeAsync(DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddDays(30).ToString("yyyy-MM-dd"))
+                .ListRangeAsync(checkDay.ToString("yyyy-MM-dd"), checkDay.AddDays(30).ToString("yyyy-MM-dd"))
                 .GetAwaiter().GetResult().Count;
 
             var item = pending.Items.FirstOrDefault();
@@ -74,7 +76,7 @@ internal static partial class SelfCheck
             source.IncomingConfirmed(item);
 
             var after = runtime.Schedule
-                .ListRangeAsync(DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddDays(30).ToString("yyyy-MM-dd"))
+                .ListRangeAsync(checkDay.ToString("yyyy-MM-dd"), checkDay.AddDays(30).ToString("yyyy-MM-dd"))
                 .GetAwaiter().GetResult().Count;
             var stillPending = runtime.Gate.Pending().Count;
 
@@ -182,17 +184,19 @@ internal static partial class SelfCheck
                             && itemsAfter.All(i => i.Title is not ("check: starts soon" or "check: due today"));
 
             // 6. nothing unconfirmed reminds; once confirmed it does
+            // 12-07: timed against the check's own noon clock, not the wall clock. "Now + 20 minutes" wrapped past
+            // midnight from 23:40 on (start 00:xx, already over), so a package checked late in the evening failed
             var waitingSet = runtime.Gate.ProposeSet("check: waiting", "made up", new[]
             {
-                new Change("schedule.add", $$"""{"date":"{{todayText}}","start":"{{DateTime.Now.AddMinutes(20).ToString("HH:mm", inv)}}","end":"23:59","title":"check: waiting"}"""),
+                new Change("schedule.add", $$"""{"date":"{{todayText}}","start":"{{clock.AddMinutes(20).ToString("HH:mm", inv)}}","end":"23:59","title":"check: waiting"}"""),
             });
             // design 12, F13: while it waits it shows only labelled as waiting (never as a confirmed entry)
-            var hiddenWhileWaiting = source.Attention(DateTime.Now).Where(r => r.Title == "check: waiting").All(r => r.Kind == ReminderCard.WaitingKind)
+            var hiddenWhileWaiting = source.Attention(clock).Where(r => r.Title == "check: waiting").All(r => r.Kind == ReminderCard.WaitingKind)
                                      && source.CalendarItems(clock.Date, clock.Date).Where(i => i.Title == "check: waiting").All(i => i.Waiting);
             var waitingCard = source.PendingCard().Items.First(i => i.Ref == waitingSet.Id);
             var confirmedWaiting = source.IncomingConfirmed(waitingCard) is null;
             var shownOnceConfirmed = source.CalendarItems(clock.Date, clock.Date).Any(i => i.Title == "check: waiting" && !i.Waiting)
-                                     && (DateTime.Now.Date != clock.Date || source.Attention(DateTime.Now).Any(r => r.Title == "check: waiting"));
+                                     && source.Attention(clock).Any(r => r.Title == "check: waiting");
             var reminderOk = windowsOk && calendarOk && dismissedOk && restartOk && followsOk && hiddenWhileWaiting && confirmedWaiting && shownOnceConfirmed;
             Console.WriteLine($"reminder : listed {list.Count}, reminding {list.Count(r => r.Reminding)}, after dismiss {source.Attention(clock).Count(r => r.Reminding)}, after restart {afterRestart}, ok {reminderOk}");
             if (!reminderOk)

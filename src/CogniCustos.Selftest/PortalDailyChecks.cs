@@ -43,7 +43,9 @@ internal static partial class Program
             try
             {
                 var log = rt.Portal.Log!;
-                var now = DateTimeOffset.Now;
+                // 12-07: noon today, not the wall clock; "now - 50 minutes" was yesterday from 00:00 to 00:50, so the
+                // failed automatic read did not count as today's and the check failed every night in that hour
+                var now = new DateTimeOffset(DateTime.Today.AddHours(12));
                 var failed = log.BeginRead("portal.invalid", now.AddMinutes(-50), null, "auto");
                 log.FinishRead(failed, now.AddMinutes(-50), 0, 1, 0, PortalReadCounts.Zero, PortalReadProblem.Unreachable);
                 var before = rt.Portal.DailyFacts(true, true, "portal.invalid", false, now);
