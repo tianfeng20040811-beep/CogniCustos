@@ -170,17 +170,21 @@ public static class PlannerTools
                     : DateTime.Today;
                 var key = date.ToString("yyyy-MM-dd");
                 var blocks = await schedule.ListDayAsync(key, ct).ConfigureAwait(false);
-                var dueTasks = (await tasks.ListAsync(ct).ConfigureAwait(false))
-                    .Where(t => !t.Done && SameDay(t.Due, date)).ToList();
+                var allTasks = await tasks.ListAsync(ct).ConfigureAwait(false);
+                // design 12, F16: the same list as the calendar page (pairs, all-day entries and deadline times as it shows them)
+                var day = DateOnly.FromDateTime(date);
+                var items = CalendarItems.Build(allTasks, blocks, day, day);
+                var entries = items.Where(i => i.Kind == CalendarItem.Entry).ToList();
+                var due = items.Where(i => i.Kind != CalendarItem.Entry).ToList();
 
                 var sb = new StringBuilder(PromptLanguage.L($"{key}（{WeekdayZh(date)}）\n", $"{key} ({WeekdayZh(date)})\n"));
-                if (blocks.Count == 0) sb.AppendLine(PromptLanguage.L("  日程：空", "  Calendar: empty"));
-                foreach (var b in blocks)
-                    sb.AppendLine($"  {b.Start}-{b.End}  {b.Title}{(b.TaskId is null ? "" : $"  (#{b.TaskId})")}");
-                if (dueTasks.Count > 0)
+                if (entries.Count == 0) sb.AppendLine(PromptLanguage.L("  日程：空", "  Calendar: empty"));
+                foreach (var e in entries)
+                    sb.AppendLine($"  {ClockOf(e)}  {e.Title}{(e.PairedTaskId is { } paired ? $"  (#{paired})" : "")}");
+                if (due.Count > 0)
                 {
                     sb.AppendLine(PromptLanguage.L("  当日到期：", "  Due that day: ")
-                        + string.Join(PromptLanguage.L("；", "; "), dueTasks.Select(t => $"#{t.Id} {t.Title}")));
+                        + string.Join(PromptLanguage.L("；", "; "), due.Select(t => $"#{t.Id} {t.Title}{(t.Start is { } at ? " " + at.ToString("HH:mm", CultureInfo.InvariantCulture) : "")}")));
                 }
                 return ToolResult.Ok0(sb.ToString().TrimEnd(), blocks);
             });
@@ -196,24 +200,33 @@ public static class PlannerTools
                 var sunday = monday.AddDays(6);
                 var blocks = await schedule.ListRangeAsync(monday.ToString("yyyy-MM-dd"), sunday.ToString("yyyy-MM-dd"), ct)
                     .ConfigureAwait(false);
-                var items = await tasks.ListAsync(ct).ConfigureAwait(false);
+                var allTasks = await tasks.ListAsync(ct).ConfigureAwait(false);
+                // design 12, F16: the same list as the calendar page
+                var week = CalendarItems.Build(allTasks, blocks, DateOnly.FromDateTime(monday), DateOnly.FromDateTime(sunday));
 
                 var sb = new StringBuilder(PromptLanguage.L($"本周 {monday:MM-dd} ~ {sunday:MM-dd}\n",
                     $"This week {monday:MM-dd} ~ {sunday:MM-dd}\n"));
                 for (var i = 0; i < 7; i++)
                 {
                     var day = monday.AddDays(i);
-                    var dayBlocks = blocks.Where(b => b.Date == day.ToString("yyyy-MM-dd")).ToList();
-                    var dayTasks = items.Where(t => !t.Done && SameDay(t.Due, day)).ToList();
-                    if (dayBlocks.Count == 0 && dayTasks.Count == 0) continue;
+                    var on = week.Where(x => x.Day == DateOnly.FromDateTime(day)).ToList();
+                    if (on.Count == 0) continue;
                     sb.AppendLine($"{day:MM-dd} {WeekdayZh(day)}");
-                    foreach (var b in dayBlocks) sb.AppendLine($"   {b.Start}-{b.End} {b.Title}");
-                    foreach (var t in dayTasks) sb.AppendLine($"   due #{t.Id} {t.Title}");
+                    foreach (var e in on.Where(x => x.Kind == CalendarItem.Entry)) sb.AppendLine($"   {ClockOf(e)} {e.Title}");
+                    foreach (var dl in on.Where(x => x.Kind != CalendarItem.Entry))
+                        sb.AppendLine($"   due #{dl.Id} {dl.Title}{(dl.Start is { } at ? " " + at.ToString("HH:mm", CultureInfo.InvariantCulture) : "")}");
                 }
                 if (sb.Length < 40) sb.AppendLine(PromptLanguage.L("（本周没有安排）", "(nothing planned this week)"));
                 return ToolResult.Ok0(sb.ToString().TrimEnd(), blocks);
             });
     }
+
+    /// <summary>"09:00-11:00", 全天 / all day, or the stored text when the clock cannot be read.</summary>
+    private static string ClockOf(CalendarItem e) =>
+        e.Clock == CalendarItem.AllDay ? PromptLanguage.L("全天", "all day")
+        : e.Clock == CalendarItem.Timed && e.Start is { } s
+            ? s.ToString("HH:mm", CultureInfo.InvariantCulture) + (e.End is { } en ? "-" + en.ToString("HH:mm", CultureInfo.InvariantCulture) : "")
+            : e.RawTime;
 
     private static bool TryParseDate(string? value, out DateTime date)
         => DateTime.TryParseExact(value?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
@@ -275,9 +288,6 @@ public static class PlannerTools
 
         return false;
     }
-
-    private static bool SameDay(string? due, DateTime day)
-        => DateTime.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) && parsed.Date == day.Date;
 
     private static string WeekdayZh(DateTime d) => d.DayOfWeek switch
     {

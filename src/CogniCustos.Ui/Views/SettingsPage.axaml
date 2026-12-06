@@ -382,13 +382,16 @@
 
               <!-- read now, the last read, and what it can and cannot do: each sentence true (R34) -->
               <TextBlock Text="{DynamicResource Mail.Thunderbird.Limit}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                 <Button Grid.Column="0" Name="MailReadNow" Classes="mini filled" MinHeight="36" Content="{Binding Settings.EmailRetrieval.ReadNowLabel}"
                         Command="{Binding Settings.EmailRetrieval.ReadNowCommand}" IsEnabled="{Binding Settings.EmailRetrieval.CanReadNow}" />
                 <TextBlock Grid.Column="1" Name="MailLastRead" Text="{Binding Settings.EmailRetrieval.LastReadText}" FontSize="13"
                            Foreground="{DynamicResource Text2}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 <Button Grid.Column="2" Name="MailSeeInbox" Classes="link" FontSize="13" Content="{Binding Settings.EmailRetrieval.SeeInboxText}"
                         Command="{Binding Settings.EmailRetrieval.SeeInboxCommand}" IsVisible="{Binding Settings.EmailRetrieval.HasSeeInbox}" />
+                <!-- design 11, F10: the same "这次读到的邮件" link as the To confirm status line -->
+                <Button Grid.Column="3" Name="SettingsMailReportLink" Classes="link" FontSize="13" Content="{Binding MailReportLinkText}"
+                        Command="{Binding OpenMailReportCommand}" IsVisible="{Binding HasMailReportLink}" />
               </Grid>
               <TextBlock Text="{DynamicResource Mail.Auto.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
               <StackPanel Name="MailClaims" Spacing="4">
