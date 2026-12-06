@@ -604,10 +604,17 @@ public sealed class DocLecture
         return new LectureOutline(summary, sections, "model");
     }
 
-    /// <summary>The prompt's own example titles copied back by a small model ("这一页讲什么的短标题", "中文术语（English Term）").</summary>
-    private static bool IsExampleTitle(string title) =>
-        title.Contains("这一页讲什么", StringComparison.Ordinal) || title.Contains("短标题", StringComparison.Ordinal)
-        || title.Contains("中文术语", StringComparison.Ordinal) || title.Contains("English Term", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// The prompt's own example titles copied back by a small model ("这一页讲什么的短标题", "中文术语（English Term）"). Review
+    /// round 3: only an exact copy (brackets and spaces aside), so a real title such as "专业术语表（English Terms）" stays.
+    /// </summary>
+    private static bool IsExampleTitle(string title)
+    {
+        var t = new string(title.Where(c => !char.IsWhiteSpace(c)).ToArray()).Replace('(', '（').Replace(')', '）').Trim('。', '.', '：', ':');
+        return ExampleTitles.Any(e => string.Equals(t, e, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly string[] ExampleTitles = ["这一页讲什么的短标题", "这一页讲什么", "短标题", "中文术语（EnglishTerm）", "中文术语", "EnglishTerm"];
 
     /// <summary>Every top-level {…} in the text, in order (braces inside strings do not count).</summary>
     internal static IEnumerable<string> TopLevelObjects(string raw)

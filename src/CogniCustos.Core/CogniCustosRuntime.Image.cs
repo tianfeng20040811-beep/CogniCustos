@@ -102,6 +102,7 @@ public sealed partial class CogniCustosRuntime
         var onlyPicture = typed.Length == 0;
         var wantsChange = onlyPicture || IsChangeRequest(typed);
         if (!followUp) _lastImage = image;   // R17: kept for the next message, in memory only
+        _whichChoice = null;   // review round 3: a listing is answered by the next message only
         var notes = new List<string>
         {
             followUp
@@ -115,22 +116,24 @@ public sealed partial class CogniCustosRuntime
         string? staged = null;
         string? stagedSentence = null;
         var scan = ImageEvents.Find(image.Text, DateTime.Today);
-        // review 12-07: the student's date names one of the picture's items: that one, with no question
+        // review 12-07: the student's date (and, round 3, the title words that set one item apart) names one of the picture's
+        // items: that one, with no question
         var saidDate = wantsChange && !onlyPicture ? SaidDate(typed, DateTime.Today) : null;
-        var picked = saidDate is { } named ? scan.All.FirstOrDefault(c => c.Date.Date == named.Date.Date) : null;
+        var (picked, choose) = wantsChange && !onlyPicture ? Resolve(typed, scan.All, saidDate) : (null, null);
         // #19: the student named a day and the picture another: ask first, stage nothing yet
-        if (picked is null && saidDate is { } said && (scan.First ?? scan.Past) is { } seen && said.Date.Date != seen.Date.Date)
+        if (picked is null && choose is null && saidDate is { } said && (scan.First ?? scan.Past) is { } seen && said.Date.Date != seen.Date.Date)
         {
             var ask = AskDate(seen, said.Date, said.Words, "image", DateTime.Today, notes);
             RecordRequest(typed, new Trace { Model = "program:item" }, ask.Answer, null);
             return ask;
         }
 
-        // review 12-07 (#11): several items and the words name none of them (no date, not the first one's title): stage
-        // nothing and list them; a bare "帮我加进日历" still stages the first
-        if (picked is null && wantsChange && !onlyPicture && NamesNone(typed, scan))
+        // review 12-07 (#11): several items and the words name none, or more than one, of them: stage nothing and list them
+        // (round 3: kept in memory for the next message only); a bare "帮我加进日历" still stages the first
+        if (choose is not null)
         {
-            var which = ChatReply.Of(ImageMessages.WhichOne(scan.All, DateTime.Today)) with { ByProgram = true, Notes = notes };
+            _whichChoice = choose;
+            var which = ChatReply.Of(ImageMessages.WhichOne(choose, DateTime.Today)) with { ByProgram = true, Notes = notes };
             RecordRequest(typed, new Trace { Model = "program:item" }, which.Answer, null);
             return which;
         }
@@ -148,9 +151,11 @@ public sealed partial class CogniCustosRuntime
             notes.Add(ImageMessages.Hint($"{ImageMessages.Day(hint.Date, DateTime.Today)} {hint.Start}"));
         }
 
-        // 12-07: "帮我添加进去" alone and nothing could be staged: the program's reason is the answer, no model is asked
-        // (a small model answered a bare refusal); words that also ask something go to the model with the reason
-        var answeredByProgram = notStaged is not null && !onlyPicture && OnlyAsksToAdd(typed);
+        // 12-07: "帮我添加进去" alone: the program's sentence is the answer, no model is asked (a small model answered a bare
+        // refusal; review round 3: a 7B model added "请确认是否继续添加此安排。" before the staged sentence); words that also
+        // ask something go to the model with the reason
+        var programSentence = notStaged ?? stagedSentence;
+        var answeredByProgram = programSentence is not null && !onlyPicture && OnlyAsksToAdd(typed);
         if (notStaged is not null && !answeredByProgram) notes.Add(notStaged);
 
         var trace = new Trace { ImageBlock = block, ImageStaged = staged is not null, ImageNotStaged = answeredByProgram ? null : notStaged };
@@ -161,7 +166,7 @@ public sealed partial class CogniCustosRuntime
         ChatReply reply;
         if (answeredByProgram)
         {
-            reply = ChatReply.Of(notStaged!) with { ByProgram = true };
+            reply = ChatReply.Of(programSentence!) with { ByProgram = true };
             trace.Model = "program:image";
         }
         else if (Models.Resolve(ModelRole.Reasoning) is StandbyModelProvider)
@@ -178,13 +183,24 @@ public sealed partial class CogniCustosRuntime
         }
 
         // #19: the closing sentence about what was staged is the program's; a model's "already confirmed" goes
-        if (stagedSentence is not null)
+        if (answeredByProgram || (reply.ByProgram && stagedSentence is null))
+        {
+            // the program's own answer stays as it is
+        }
+        else if (stagedSentence is not null)
             reply = reply with { Answer = StagedTruth.Append(StagedTruth.Strip(reply.Answer), stagedSentence) };
         // review 12-07: nothing was staged and a model answered: its "已经帮你加入日历了" or promise goes, the program's reason closes
-        else if (notStaged is not null && !answeredByProgram && !reply.ByProgram)
+        else if (notStaged is not null && !reply.ByProgram)
         {
             reply = reply with { Answer = StagedTruth.Append(StagedTruth.Strip(reply.Answer), notStaged) };
             notes.Remove(notStaged);
+        }
+        // review round 3 (RC-8): a question about the picture stages nothing either; a model's "added" or "arranged" goes,
+        // its other words stay
+        else if (!wantsChange && !reply.ByProgram && staged is null)
+        {
+            var kept = StagedTruth.Strip(reply.Answer);
+            reply = reply with { Answer = kept.Length > 0 ? kept : ImageMessages.NothingStaged() };
         }
 
         if (trace.Model is { } served) trace.Model = image.Model + " → " + served;
@@ -208,21 +224,56 @@ public sealed partial class CogniCustosRuntime
         && System.Text.RegularExpressions.Regex.Replace(AddWords.Replace(typed, string.Empty), @"[\s\p{P}\p{S}]", string.Empty).Length == 0;
 
     /// <summary>
-    /// Review 12-07 (#11): two or more items, words that say more than "add it", no date, and not the first item's title
-    /// ("帮我把小组展示加进日历" with Quiz 2 first): the words name an item the program cannot tell.
+    /// Review 12-07 (#11, round 3 D3/D4/RC-5/RC-6): which of the items the student's words name. A date keeps the items on that
+    /// day; the words then decide among them by the title words that set one item apart (a word every title shares, such as
+    /// "Quiz" or "Week", decides nothing). One item: that one. Several, or none named: <c>Ask</c> lists them and nothing is
+    /// staged. (null, null): the words name nothing to choose (one item, a bare "add it", or a date no item has).
     /// </summary>
-    internal static bool NamesNone(string typed, ImageEventScan scan) =>
-        scan.All.Count >= 2 && !OnlyAsksToAdd(typed) && SaidDate(typed, DateTime.Today) is null && !NamesTitle(typed, scan.All[0].Title);
-
-    private static bool NamesTitle(string typed, string title)
+    internal static (ImageEventCandidate? One, IReadOnlyList<ImageEventCandidate>? Ask) Resolve(string typed,
+        IReadOnlyList<ImageEventCandidate> items, (string Words, DateTime Date)? said)
     {
-        static string Norm(string t) => new(t.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
-        var thing = System.Text.RegularExpressions.Regex.Replace(title, @"^[A-Z]{2,5}\s?\d{3,4}[A-Z]?\s+", "").Split([',', '，'])[0];
-        var said = Norm(typed);
-        if (Norm(thing).Length >= 2 && said.Contains(Norm(thing), StringComparison.Ordinal)) return true;
-        // a word of the title ("quiz", "讲座") in the typed words
-        return System.Text.RegularExpressions.Regex.Matches(thing, @"[A-Za-z]{3,}|\p{IsCJKUnifiedIdeographs}{2,}")
-            .Any(w => said.Contains(w.Value.ToLowerInvariant(), StringComparison.Ordinal));
+        var pool = said is { } s ? items.Where(c => c.Date.Month == s.Date.Month && c.Date.Day == s.Date.Day).ToList() : items.ToList();
+        if (said is not null && pool.Count == 1) return (pool[0], null);
+        if (said is not null && pool.Count == 0) return (null, null);
+        if (said is null && (items.Count < 2 || OnlyAsksToAdd(typed))) return (null, null);
+        var words = said is { } w ? typed.Replace(w.Words, " ", StringComparison.Ordinal) : typed;
+        var named = NamedByTitle(words, pool);
+        return named.Count == 1 ? (named[0], null) : (null, named.Count > 1 ? named : pool);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex TitleToken = new(@"[A-Za-z]{2,}|\d+|\p{IsCJKUnifiedIdeographs}{2,}",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly HashSet<string> StopWords = ["of", "the", "on", "at", "in", "to", "for", "and", "an", "by", "with", "via"];
+
+    /// <summary>The items whose own title words (not shared with every other item) appear in the typed words.</summary>
+    private static List<ImageEventCandidate> NamedByTitle(string typed, IReadOnlyList<ImageEventCandidate> pool)
+    {
+        // English words and numbers whole; Chinese runs as pairs of characters ("期中小测" names "数据结构期中小测")
+        static HashSet<string> Tokens(string title)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (System.Text.RegularExpressions.Match m in TitleToken.Matches(
+                         System.Text.RegularExpressions.Regex.Replace(title, @"^[A-Z]{2,5}\s?\d{3,4}[A-Z]?\s+", "")))
+            {
+                var v = m.Value.ToLowerInvariant();
+                if (v[0] >= 0x3400)
+                    for (var k = 0; k + 1 < v.Length; k++) set.Add(v.Substring(k, 2));
+                else if (!StopWords.Contains(v)) set.Add(v);
+            }
+
+            return set;
+        }
+
+        var said = typed.ToLowerInvariant();
+        bool Has(string token) => token[0] >= 0x3400
+            ? said.Contains(token, StringComparison.Ordinal)
+            : System.Text.RegularExpressions.Regex.IsMatch(said, char.IsDigit(token[0]) ? $@"(?<!\d){token}(?!\d)" : $@"(?<![a-z]){token}(?![a-z])");
+        var sets = pool.Select(c => Tokens(c.Title)).ToList();
+        // a token only this item has names it; a token some (not all) items share names those items
+        var unique = pool.Where((_, i) => sets[i].Any(t => Has(t) && sets.Where((_, j) => j != i).All(o => !o.Contains(t)))).ToList();
+        if (unique.Count > 0) return unique;
+        return pool.Where((_, i) => sets[i].Any(t => Has(t) && !sets.All(o => o.Contains(t)))).ToList();
     }
 
     /// <summary>R18–R23: one proposal for the first future item (or the one the student's date named), or the sentence that says why there is none.</summary>

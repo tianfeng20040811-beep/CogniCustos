@@ -309,7 +309,8 @@ public sealed class ModelRoleService
         var configured = string.IsNullOrWhiteSpace(saved) ? RecommendedVision : saved;
         var options = new List<ModelOption>();
         if (_visionTags is { Running: true })
-            foreach (var name in _visionTags.Models.Where(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))))
+            // review round 3 (rows-ui-1): a hosted (cloud) tag is never offered, as in the reasoning row; pictures stay on this computer
+            foreach (var name in _visionTags.Models.Where(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase)) && !LocalModelService.IsHostedModel(n)))
                 options.Add(new ModelOption("ollama:" + name, ModelEngine.Ollama, name, true, null));
         // review 3 #16c: the same choice the picture path makes (PickVisionTag), so a Ready row is a model pictures really use
         var notLocal = !_local.OllamaIsLocal || LocalModelService.IsHostedModel(configured);
@@ -366,6 +367,11 @@ public sealed class ModelRoleService
             case ModelRole.Reasoning when optionKey.StartsWith("ollama:", StringComparison.Ordinal):
                 result = _local.ChooseOllama(optionKey["ollama:".Length..]);
                 if (result.Ok) LocalReasoningChanged?.Invoke(Chosen(), false);
+                break;
+            case ModelRole.Vision when optionKey.StartsWith("ollama:", StringComparison.Ordinal)
+                                       && LocalModelService.IsHostedModel(optionKey["ollama:".Length..]):
+                // review round 3 (rows-ui-1): a hosted model would send pictures away; the old choice is kept
+                result = (false, PromptLanguage.L("这个识图模型在云端；识图只在这台电脑上做，没有换。", "This vision model is hosted in the cloud; pictures are only read on this computer, so it was not chosen."));
                 break;
             case ModelRole.Vision when optionKey.StartsWith("ollama:", StringComparison.Ordinal):
                 var model = optionKey["ollama:".Length..];

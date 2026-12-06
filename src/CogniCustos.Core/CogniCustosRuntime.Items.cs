@@ -15,6 +15,27 @@ public sealed partial class CogniCustosRuntime
 
     private PendingDateChoice? _dateChoice;
 
+    /// <summary>Review round 3 (RC-1): the picture items just listed (WhichOne), in memory only, for the next message.</summary>
+    private IReadOnlyList<ImageEventCandidate>? _whichChoice;
+
+    /// <summary>
+    /// Review round 3 (RC-1): the message after a picture's listing names exactly one listed item by its date or its title
+    /// ("加 12/18 那个"): that item is staged from the remembered picture. Null otherwise; the listing is dropped either way.
+    /// </summary>
+    private async Task<ChatReply?> AnswerWhichAsync(string message, CancellationToken ct)
+    {
+        if (_whichChoice is not { } listed) return null;
+        _whichChoice = null;
+        var m = message.Trim();
+        if (MoveWords.IsMatch(m) || !(IsChangeRequest(m) || (m.Length <= 20 && m.IndexOfAny(['?', '？']) < 0))) return null;
+        var said = SaidDate(m, DateTime.Today);
+        // a date, or the title words that set one listed item apart
+        var (one, _) = Resolve(m, listed, said);
+        if (one is null) return null;
+        var (sentence, _) = await StageItemAsync(one, "image", ct).ConfigureAwait(false);
+        return ChatReply.Of(sentence) with { ByProgram = true };
+    }
+
     private static readonly Regex ChoiceLabel = new(@"^(?:按我说的|按原文|按图里的) \d{1,2}/\d{1,2}$|^Use (?:mine|the text's|the picture's): \d{1,2}/\d{1,2}$", RegexOptions.CultureInvariant);
 
     /// <summary>For tests: a sent text is one of the date buttons (any kind, any language).</summary>
@@ -118,16 +139,16 @@ public sealed partial class CogniCustosRuntime
         var item = scan.First ?? scan.Past;
         if (item is null) return null;
         var said = SaidDate(parts.Words, today);
-        // review 12-07: the student's date names one of the text's items: that one, with no question
-        var picked = said is { } named ? scan.All.FirstOrDefault(c => c.Date.Date == named.Date.Date) : null;
+        // review 12-07: the student's date (round 3: and the title words that set one item apart) names one of the text's
+        // items: that one, with no question; several, or none named: list them, stage nothing
+        var (picked, choose) = Resolve(parts.Words, scan.All, said);
         if (picked is not null)
             return ChatReply.Of((await StageItemAsync(picked, "text", ct).ConfigureAwait(false)).Sentence) with { ByProgram = true };
+        if (choose is not null) return ChatReply.Of(ImageMessages.WhichOne(choose, today, "text")) with { ByProgram = true };
         if (said is { } s && s.Date.Date != item.Date.Date) return AskDate(item, s.Date, s.Words, "text", today, []);
         if (scan.First is null)
             return ChatReply.Of(PromptLanguage.L($"原文里的日期“{item.Words}”是 {ImageMessages.Day(item.Date, today, "M/d")}，已经过去了，没有提日程。",
                 $"The text's date \"{item.Words}\" is {ImageMessages.Day(item.Date, today, "M/d")}, which has passed, so nothing was staged.")) with { ByProgram = true };
-        // review 12-07 (#11): the words name an item the program cannot tell: list them, stage nothing
-        if (NamesNone(parts.Words, scan)) return ChatReply.Of(ImageMessages.WhichOne(scan.All, today, "text")) with { ByProgram = true };
         var (sentence, _) = await StageItemAsync(scan.First, "text", ct).ConfigureAwait(false);
         // review C1: never drop the others silently
         if (scan.Timed > 1) sentence += "\n\n" + MoreInText(scan.Timed);
@@ -179,11 +200,26 @@ public static class StagedTruth
         + @"|\b(?:has|have|it's|it has|it is) been (?:added|scheduled|confirmed|saved|created|put)|\balready (?:added|confirmed|scheduled|in your calendar)|\bis (?:now )?(?:already )?(?:confirmed|in your calendar)"
         + @"|\bI(?:'ll| will| am going to) (?:add|schedule|put|create) (?:it|this|that|them|the (?:\w+ )?(?:event|class|item|lecture|quiz|meeting|session|exam|test))\b|\bI(?:'ll| will| am going to) (?:add|schedule|put|create)\b[^.!?\n]{0,30}\b(?:to|in|into|on) your calendar"
         + @"|\blet me (?:add|schedule|put|create) (?:it|this|that|them)\b|\b(?:is|it's|it is) (?:now )?on your calendar|\bcalendar (?:has been|is|was) updated|\b(?:adding|scheduling) (?:it|this) now"
-        + @"|\byou can (?:now )?see it|\bI(?:'ve| have)? ?(?:added|scheduled|created|put)\b|\b(?:added|put|scheduled) (?:it |this |the \w+ )?(?:to|in|into|on) your calendar",
+        + @"|\byou can (?:now )?see it|\bI(?:'ve| have)? ?(?:added|scheduled|created|put)\b|\b(?:added|put|scheduled) (?:it |this |the \w+ )?(?:to|in|into|on) your calendar"
+        // review round 3 (RC-3): "I'll add your ABC123 tutorial", "I'll add Quiz 2 to your schedule", "I'll schedule ..."
+        + @"|\bI(?:'ll| will| am going to) (?:add|put) your\b|\bI(?:'ll| will| am going to) schedule\b|\bI(?:'ll| will| am going to) (?:add|put)\b[^.!?\n]{0,30}\b(?:to|in|into|on) your schedule"
+        // review round 3 (RC-4): past tense without 已 ("我帮你添加了", "帮你加进去了", "日程添加成功")
+        + @"|(?:帮你|帮您|给你|给您|为你|为您)[^。！!？?\n]{0,8}?(?:添加|加进|加入|加上|加好|安排|放进)(?:了|去了|好了|进去了|上了)(?!吗)|添加成功|加好了(?!吗)|安排好了(?!吗)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>Review 12-07: "已安排" is a claim unless the sentence says it waits to be confirmed.</summary>
-    private static readonly Regex AlreadyArranged = new(@"已经?安排", RegexOptions.CultureInvariant);
+    /// <summary>
+    /// Review 12-07: "已安排" is a claim unless the sentence says it waits to be confirmed. Review round 3: also "已将 … 安排在"
+    /// ("已将数据结构期中小测安排在2026年12月16日14:00至15:30"), never "这个安排已经过去了" or "考试安排在12月16日".
+    /// </summary>
+    private static readonly Regex AlreadyArranged = new(
+        @"已经?安排|已经?(?:将|把|为您|为你|帮您|帮你|给您|给你)[^。！!？?\n]{0,24}?安排", RegexOptions.CultureInvariant);
+
+    /// <summary>Review round 3 (RC-2): a sentence is judged clause by clause, so advice beside a claim does not keep the claim.</summary>
+    private static readonly Regex Clause = new(@"(?<=[，,；;])", RegexOptions.CultureInvariant);
+
+    private static readonly Regex Speaker = new(@"我|\bI\b|\blet me\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Done = new(@"已|\balready\b|\b(?:has|have) been\b|\bI(?:'ve| have) ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>Review 12-07: advice ("你可以在日历页手动添加", "建议你加入学习小组", "You can add it on the Calendar page") is kept.</summary>
     private static readonly Regex Advice = new(
@@ -199,9 +235,26 @@ public static class StagedTruth
         var p = piece.Trim();
         if (p.StartsWith('>')) return false;
         var own = Quoted.Replace(p, " ");
-        if (Advice.IsMatch(own) && !Regex.IsMatch(own, @"已|\balready\b|\b(?:has|have) been\b|\bI(?:'ve| have) ", RegexOptions.IgnoreCase)) return false;
-        return Claim.IsMatch(own) || (AlreadyArranged.IsMatch(own) && !own.Contains("确认"));
+        if (!Advice.IsMatch(own)) return ClaimIn(own);
+        // review round 3 (RC-2): only the advice itself is kept ("我会帮你添加到日历，建议提前复习" still promises); in a clause
+        // with advice, the words before and after the advice are still read
+        foreach (var clause in Clause.Split(own))
+        {
+            if (Advice.Match(clause) is not { Success: true } a || Done.IsMatch(clause))
+            {
+                if (ClaimIn(clause)) return true;
+                continue;
+            }
+
+            // what the advice governs ("建议你把讲座加入日历") stays; after it, only the speaker's own claim counts
+            var after = clause[(a.Index + a.Length)..];
+            if (ClaimIn(clause[..a.Index]) || (Speaker.IsMatch(after) && ClaimIn(after))) return true;
+        }
+
+        return false;
     }
+
+    private static bool ClaimIn(string text) => Claim.IsMatch(text) || (AlreadyArranged.IsMatch(text) && !text.Contains("确认"));
 
     /// <summary>"已放进待确认：12/11（周五）17:30–19:00 CAT304W 在线课。确认后才会写进日历。"</summary>
     public static string Sentence(DateTime date, string start, string end, string title, bool endAssumed) =>

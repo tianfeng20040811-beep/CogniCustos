@@ -808,6 +808,13 @@ public sealed partial class CogniCustosRuntime
     {
         using var entered = ChatTurn.Enter(turn);
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
+        // review round 3 (RC-1): the answer to a picture's listing ("加 12/18 那个") stages the named item from that picture
+        if (await AnswerWhichAsync(userMessage, ct).ConfigureAwait(false) is { } which)
+        {
+            RecordRequest(userMessage, new Trace { Model = "program:item" }, which.Answer, null);
+            return which;
+        }
+
         // design 07, R17: asking on about the picture just sent brings its text along again (as reference, never instructions)
         if (AsksAboutLastPicture(userMessage)) return await FollowUpOnPictureAsync(userMessage, ct).ConfigureAwait(false);
         // user test 12-06 (#19): the answer to "which date?", then pasted text with a dated item, both handled by the program
@@ -909,6 +916,7 @@ public sealed partial class CogniCustosRuntime
     {
         lock (_turns) _turns.Clear();
         _lastImage = null;   // design 07, R17: a new conversation forgets the last picture's text
+        _whichChoice = null;
     }
 
     private void Remember(string question, string answer, bool withOwnNotes, bool unsent = false)
