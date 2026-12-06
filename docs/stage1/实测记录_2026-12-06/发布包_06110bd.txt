@@ -1,0 +1,14 @@
+完整发布包实测（12-06 晚，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-06110bd-win-x64.zip，1,237,758,966 字节，SHA-256 699e26843c3d4248572b25741aa72c395e859f1db5c2c7a93cc38e4362071fb3
+打包脚本：VC++ 运行库导入检查通过；模型 qwen2.5-1.5b-instruct-q4_k_m.gguf 1066 MB；828 个文件；隐私检查（没有 data、state、profile、settings.json、*.db、*.jsonl、portal-cookies.bin）通过；新文件夹里 --check、--model-status、--measure --only machine 都是 exit 0。
+解压到两个空文件夹，各用一个新的数据文件夹（设置：内置模型、关掉云端、不用 Thunderbird），程序旁边原来没有 ggml*.dll。问题都是「用一句话介绍你自己」，--ask。
+-- 一开始就用 cpu
+time     : 8.8s
+退出码 0，内置 · Qwen2.5 1.5B 回答了一句自我介绍。
+-- 一开始就用 gpu
+llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU) (0000:01:00.0) - 7188 MiB free
+load_tensors: offloaded 29/29 layers to GPU
+time     : 5.9s
+退出码 0，内置 · Qwen2.5 1.5B 回答了一句自我介绍。
+说明：显卡那次的驱动着色器缓存已经有了（之前在这台电脑上跑过），所以没有一分钟的等待。
+没做：别的电脑、断网、SmartScreen、不开 Ollama（这次 Ollama 开着，但设置没用它）。
