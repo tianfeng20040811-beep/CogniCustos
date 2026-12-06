@@ -351,7 +351,8 @@ public sealed partial class InboxEntry
         PortalCardKind.Mismatch => "Portal.Button.KeepMine",
         PortalCardKind.File => "Portal.Button.NoDownload",
         PortalCardKind.NewDeadline or PortalCardKind.NewEvent => "Portal.Button.Skip",
-        _ => "Dialog.Ignore",
+        // design 02, R34: a study plan is given up, not "ignored"
+        _ => Head.Plan is not null ? "Plan.Discard" : "Dialog.Ignore",
     });
 
     /// <summary>The second button's pointer-rest note on a portal card: what setting it aside means.</summary>

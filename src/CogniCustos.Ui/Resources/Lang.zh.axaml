@@ -1551,4 +1551,6 @@
   <x:String x:Key="Portal.Prompt.SignIn.Line">今天还没有自动读取。程序不会替你登录。</x:String>
   <x:String x:Key="Portal.Prompt.SignIn.Open">重新登录</x:String>
   <x:String x:Key="Privacy.Portal.Auto">自动</x:String>
+  <x:String x:Key="Plan.DiscardTitle">放弃这份学习计划草稿？</x:String>
+  <x:String x:Key="Plan.DiscardBody">里面的 {0} 个时间段都不会写进日历，要的话可以再排一份。</x:String>
 </ResourceDictionary>

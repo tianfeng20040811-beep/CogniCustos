@@ -372,7 +372,13 @@ public sealed partial class ShellViewModel
 
     /// <summary>The buttons of the ignore question: 保留 for a gone card, the red 确定无视 for everything else.</summary>
     private IEnumerable<DialogButton> IgnoreButtons() =>
-        _dialogItem?.Portal is { Kind: PortalCardKind.Gone }
+        _dialogItem?.Plan is not null
+            ?
+            [
+                new(Localizer.Get("Plan.Discard"), new RelayCommand(ConfirmIgnore), true, Danger: true),
+                new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
+            ]
+        : _dialogItem?.Portal is { Kind: PortalCardKind.Gone }
             ?
             [
                 new(Localizer.Get("Portal.Keep.Yes"), new RelayCommand(ConfirmIgnore), true),

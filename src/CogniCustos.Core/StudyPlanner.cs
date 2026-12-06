@@ -27,6 +27,18 @@ public sealed record PlanPreferences(TimeSpan Earliest, TimeSpan Latest, int Max
 {
     /// <summary>The guidance lines the planner understood and follows (the plan page shows them).</summary>
     public IReadOnlyList<string> AppliedLines => Applied ?? [];
+
+    /// <summary>Design 02, R26: a daily limit said of some days only ("周末最多 5 小时"); it wins over the plain daily limit.</summary>
+    public IReadOnlyDictionary<DayOfWeek, int>? DayCaps { get; init; }
+
+    /// <summary>R26: the longest one session may be ("每次最多 1 小时").</summary>
+    public int? MaxMinutesPerSession { get; init; }
+
+    /// <summary>R26: the most for the seven days together ("每周最多 10 小时").</summary>
+    public int? MaxMinutesPerWeek { get; init; }
+
+    /// <summary>The daily limit on this day of the week.</summary>
+    public int CapOn(DayOfWeek day) => DayCaps is not null && DayCaps.TryGetValue(day, out var cap) ? cap : MaxMinutesPerDay;
 }
 
 /// <summary>How much time a task is given by default, read from its name only (R12).</summary>
@@ -132,12 +144,14 @@ public static partial class StudyPlanner
             .Where(b => DateOnly.TryParseExact(b.Date, "yyyy-MM-dd", out var day) && day >= today && day <= last)
             .ToList();
 
+        // R24: study entries already in the calendar count for the day's limit and the break, whichever task they are for
+        var studyEntries = StudyEntries(calendar, tasks);
         var taken = new Dictionary<DateOnly, List<(TimeSpan From, TimeSpan To, bool Study)>>();
         foreach (var block in busy)
         {
             // an entry with no clock time (the portal's all-day deadline) takes no time
             if (Clock(block.Start) is not { } from || Clock(block.End) is not { } to || to <= from) continue;
-            Day(taken, DateOnly.ParseExact(block.Date, "yyyy-MM-dd")).Add((from, to, false));
+            Day(taken, DateOnly.ParseExact(block.Date, "yyyy-MM-dd")).Add((from, to, studyEntries.Contains(block)));
         }
 
         // "move the ones I removed": the removed ones' time is not used again, the kept ones stay
@@ -158,18 +172,22 @@ public static partial class StudyPlanner
         foreach (var w in work)
         {
             var lastDay = LastDay(w, today, last);
-            var placed = planned.Count(b => b.TaskId == w.Task.Id) + w.HaveMinutes / w.BlockMinutes;
-            var length = TimeSpan.FromMinutes(w.BlockMinutes);
-            for (; placed < w.Blocks; placed++)
+            // R22: what is still missing, in minutes; under half an hour is not missing
+            var missing = Missing(w, planned.Where(b => b.TaskId == w.Task.Id).Sum(b => (int)(b.End - b.Start).TotalMinutes));
+            var longest = LengthOf(w, preferences);
+            while (missing >= (int)Step.TotalMinutes)
             {
+                // the last block may be shorter: the rest rounded up to half an hour (R22)
+                var length = TimeSpan.FromMinutes(Math.Min(longest, RoundUpMinutes(missing)));
                 var choice = BestSlot(now, today, lastDay, w, length, taken, planned, preferences);
                 if (choice is not { } slot) break;
                 Day(taken, slot.Day).Add((slot.From, slot.From + length, true));
                 planned.Add(new PlannedBlock(slot.Day, slot.From, slot.From + length, w.Task.Id, BlockTitle(w.Task), w.Day));
+                missing -= (int)length.TotalMinutes;
             }
 
-            if (placed < w.Blocks)
-                unplaced.Add(new UnplacedWork(w.Task.Id, w.Task.Title, w.Day, (w.Blocks - placed) * w.BlockMinutes));
+            if (missing >= (int)Step.TotalMinutes)
+                unplaced.Add(new UnplacedWork(w.Task.Id, w.Task.Title, w.Day, missing));
         }
 
         var deadlines = work.Where(w => w.DaysLate is null && w.Day >= today && w.Day <= last)
@@ -183,6 +201,26 @@ public static partial class StudyPlanner
             PastExams = pastExams,
             TooLate = tooLate,
         };
+    }
+
+    /// <summary>R22: the default effort minus the study time the calendar holds and the live draft blocks; under 30 minutes is 0.</summary>
+    private static int Missing(PlanWork w, int draftMinutes)
+    {
+        var missing = w.NeedMinutes - w.HaveMinutes - draftMinutes;
+        return missing < (int)Step.TotalMinutes ? 0 : missing;
+    }
+
+    private static int RoundUpMinutes(int minutes) => (int)(Math.Ceiling(minutes / Step.TotalMinutes) * Step.TotalMinutes);
+
+    /// <summary>
+    /// R27: one block is the shortest of the kind's length, the longest session and the daily limit, down to half an hour, at
+    /// least half an hour; the total stays, so a lower limit gives more blocks.
+    /// </summary>
+    public static int LengthOf(PlanWork w, PlanPreferences preferences)
+    {
+        var length = Math.Min(w.BlockMinutes, Math.Min(preferences.MaxMinutesPerSession ?? int.MaxValue, preferences.MaxMinutesPerDay));
+        var floored = (int)(Math.Floor(length / Step.TotalMinutes) * Step.TotalMinutes);
+        return Math.Max((int)Step.TotalMinutes, floored);
     }
 
     /// <summary>R6: how a draft made with no draft waiting ends.</summary>
@@ -204,7 +242,7 @@ public static partial class StudyPlanner
         IReadOnlyList<TaskItem> tasks, IReadOnlyList<ScheduleBlock> calendar, DateOnly last)
     {
         var today = DateOnly.FromDateTime(now);
-        var studied = Studied(calendar, last);
+        var studied = Studied(calendar, tasks, today, last);
         var pastExams = new List<TaskItem>();
         var tooLate = 0;
         var chosen = new List<PlanWork>();
@@ -229,7 +267,7 @@ public static partial class StudyPlanner
             var (blocks, minutes) = EffortOf(kind);
             var entries = studied.GetValueOrDefault(task.Id) ?? [];
             var coming = entries.Where(e => EndOf(e) is { } end && end > now).ToList();
-            chosen.Add(new PlanWork(task, day, time, kind, blocks, minutes, late, entries.Count * minutes, coming));
+            chosen.Add(new PlanWork(task, day, time, kind, blocks, minutes, late, entries.Sum(MinutesOf), coming));
         }
 
         // the lowest level only: a task that is an ancestor of another chosen task gives way to it
@@ -271,12 +309,79 @@ public static partial class StudyPlanner
     /// <summary>A calendar entry named the way a plan names its blocks ("复习：…", "Work on: …").</summary>
     public static bool IsStudyTitle(string title) => StudyPrefixes.Any(p => title.StartsWith(p, StringComparison.Ordinal));
 
-    /// <summary>Entries a plan wrote for each task (linked to it, named as plan blocks, with a clock time), up to <paramref name="last"/>.</summary>
-    private static Dictionary<int, List<ScheduleBlock>> Studied(IReadOnlyList<ScheduleBlock> calendar, DateOnly last) =>
-        calendar.Where(b => b.TaskId is not null && IsStudyTitle(b.Title) && Clock(b.Start) is not null && Clock(b.End) is not null
-                            && DateOnly.TryParseExact(b.Date, "yyyy-MM-dd", out var day) && day <= last)
-            .GroupBy(b => b.TaskId!.Value)
-            .ToDictionary(g => g.Key, g => g.ToList());
+    /// <summary>R21: the words that make a calendar entry about a task its study time (outside the task's own name).</summary>
+    private static readonly Regex StudyTimeWord = new(
+        @"复习|学习|温习|预习|准备|备考|做|写|背|练|刷|\b(?:revise|revision|review|study|work on|prepare|practi[cs]e|ulang kaji|belajar)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"ABC101 · Essay 1" without its course code: "Essay 1" (null when nothing of at least 2 characters is left).</summary>
+    private static string? ShortName(string title)
+    {
+        var at = title.IndexOf('·');
+        if (at < 0) return null;
+        var rest = title[(at + 1)..].Trim();
+        return rest.Length >= 2 ? rest : null;
+    }
+
+    private static int MinutesOf(ScheduleBlock entry) =>
+        Clock(entry.Start) is { } from && Clock(entry.End) is { } to && to > from ? (int)(to - from).TotalMinutes : 0;
+
+    /// <summary>
+    /// R21: which task a calendar entry is study time for, or null. It needs a clock time. Linked by the task's number, or its title
+    /// names the task (the full name first, the longest; then the name without the course code, the longest; then the earliest
+    /// deadline) and, outside that name, has a study word. A linked entry still needs a plan title or a study word: a timed
+    /// deadline linked to its task is not study time.
+    /// </summary>
+    private static int? StudyTaskOf(ScheduleBlock entry, IReadOnlyList<TaskItem> tasks)
+    {
+        if (Clock(entry.Start) is null || Clock(entry.End) is null) return null;
+        var title = entry.Title ?? string.Empty;
+        bool StudyOutside(string name) =>
+            StudyTimeWord.IsMatch(name.Length == 0 ? title : title.Replace(name, " ", StringComparison.OrdinalIgnoreCase));
+        if (entry.TaskId is { } id && tasks.FirstOrDefault(t => t.Id == id) is { } linked)
+            return IsStudyTitle(title) || StudyOutside(linked.Title) ? id : null;
+
+        var open = tasks.Where(t => !t.Done && !string.IsNullOrWhiteSpace(t.Title)).ToList();
+        var full = open.Where(t => title.Contains(t.Title, StringComparison.OrdinalIgnoreCase) && StudyOutside(t.Title))
+            .OrderByDescending(t => t.Title.Length).ThenBy(t => t.Due, StringComparer.Ordinal).FirstOrDefault();
+        if (full is not null) return full.Id;
+        var shorter = open.Select(t => (Task: t, Name: ShortName(t.Title)))
+            .Where(x => x.Name is not null && title.Contains(x.Name, StringComparison.OrdinalIgnoreCase) && StudyOutside(x.Name))
+            .OrderByDescending(x => x.Name!.Length).ThenBy(x => x.Task.Due, StringComparer.Ordinal).FirstOrDefault();
+        return shorter.Task?.Id;
+    }
+
+    /// <summary>R24: every calendar entry that is study time (for any task, or named as a plan block).</summary>
+    private static HashSet<ScheduleBlock> StudyEntries(IReadOnlyList<ScheduleBlock> calendar, IReadOnlyList<TaskItem> tasks) =>
+        calendar.Where(b => Clock(b.Start) is not null && Clock(b.End) is not null && (IsStudyTitle(b.Title) || StudyTaskOf(b, tasks) is not null))
+            .ToHashSet();
+
+    /// <summary>
+    /// R21: each task's study time in the calendar: entries from <see cref="HistoryDays"/> back to 14 days ahead, not after the
+    /// plan's last day and not after the task's own deadline (a timed one: ended by then).
+    /// </summary>
+    private static Dictionary<int, List<ScheduleBlock>> Studied(IReadOnlyList<ScheduleBlock> calendar, IReadOnlyList<TaskItem> tasks,
+        DateOnly today, DateOnly last)
+    {
+        var byId = tasks.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
+        var result = new Dictionary<int, List<ScheduleBlock>>();
+        foreach (var entry in calendar)
+        {
+            if (!DateOnly.TryParseExact(entry.Date, "yyyy-MM-dd", out var day)) continue;
+            if (day < today.AddDays(-HistoryDays) || day > today.AddDays(LookAheadDays) || day > last.AddDays(LookAheadDays)) continue;
+            if (StudyTaskOf(entry, tasks) is not { } id || !byId.TryGetValue(id, out var task)) continue;
+            if (TaskDue.TryParse(task.Due, out var due, out var at))
+            {
+                if (day > due) continue;
+                if (day == due && at is { } time && Clock(entry.End) is { } end && end > time.ToTimeSpan()) continue;
+            }
+
+            if (!result.TryGetValue(id, out var list)) result[id] = list = [];
+            list.Add(entry);
+        }
+
+        return result;
+    }
 
     private static DateTime? EndOf(ScheduleBlock entry) =>
         DateOnly.TryParseExact(entry.Date, "yyyy-MM-dd", out var day) && Clock(entry.End) is { } end
@@ -462,9 +567,9 @@ public static partial class StudyPlanner
 
         var live = reviewed.Where(r => !r.LeftOut && !r.Over).ToList();
         var unplaced = work
-            .Select(w => (w, have: w.HaveMinutes / w.BlockMinutes + live.Count(r => r.Block.TaskId == w.Task.Id)))
-            .Where(x => x.have < x.w.Blocks)
-            .Select(x => new UnplacedWork(x.w.Task.Id, x.w.Task.Title, x.w.Day, (x.w.Blocks - x.have) * x.w.BlockMinutes))
+            .Select(w => (w, missing: Missing(w, live.Where(r => r.Block.TaskId == w.Task.Id).Sum(r => (int)(r.Block.End - r.Block.Start).TotalMinutes))))
+            .Where(x => x.missing > 0)
+            .Select(x => new UnplacedWork(x.w.Task.Id, x.w.Task.Title, x.w.Day, x.missing))
             .ToList();
 
         var passed = reviewed.Count(r => r.Over && !r.LeftOut);
@@ -505,8 +610,14 @@ public static partial class StudyPlanner
         var bestScore = int.MaxValue;
         for (var day = today; day <= lastDay; day = day.AddDays(1))
         {
-            var study = planned.Where(b => b.Date == day).Sum(b => (int)(b.End - b.Start).TotalMinutes);
-            if (study + length.TotalMinutes > preferences.MaxMinutesPerDay) continue;
+            // R24: the day's study time is the draft's blocks and the calendar's study entries
+            var study = planned.Where(b => b.Date == day).Sum(b => (int)(b.End - b.Start).TotalMinutes)
+                        + (taken.TryGetValue(day, out var booked) ? booked.Where(x => x.Study).Sum(x => (int)(x.To - x.From).TotalMinutes)
+                            - planned.Where(b => b.Date == day).Sum(b => (int)(b.End - b.Start).TotalMinutes) : 0);
+            if (study + length.TotalMinutes > preferences.CapOn(day.DayOfWeek)) continue;
+            if (preferences.MaxMinutesPerWeek is { } week
+                && taken.Where(kv => kv.Key >= today && kv.Key < today.AddDays(PlanDays)).Sum(kv => kv.Value.Where(x => x.Study).Sum(x => (int)(x.To - x.From).TotalMinutes))
+                   + length.TotalMinutes > week) continue;
 
             var from = preferences.Earliest;
             if (day == today)
@@ -577,12 +688,47 @@ public static partial class StudyPlanner
         (Words(@"晚上", "evenings?|nights?|malam"), new(18, 0, 0), new(24, 0, 0)),
     ];
 
-    private static readonly Regex DailyCap = new(@"(?:每天|一天)?最多\s*(?<n>\d{1,2}|[一二两三四五六])\s*(?:个)?小时|\bat most (?<n>\d{1,2}) hours?\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static Regex Ci(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static readonly Regex AboutTime = new(
-        @"排|复习|学习|\d\s*点|[两三四五六七八九十]点|周|星期|每天|小时|上午|下午|晚上|\b(?:schedule|study|revision|morning|afternoon|evening|night|hour|weekend)s?\b|\d\s*[ap]\.?m",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    /// <summary>R26: "最多" and the words that mean the same.</summary>
+    private static readonly Regex LimitWord = Ci(@"最多|不超过|至多|别超过|不要超过|\b(?:max|at most|no more than|up to)\b");
+
+    /// <summary>R26: an amount of time: 一个半小时, 半小时, half an hour, N.5 小时 / hours, N 分钟 / minutes, 两个钟头.</summary>
+    private static readonly Regex Amount = Ci(
+        @"(?<onehalf>一个半小时|一个半钟头)|(?<half>半小时|半个钟头|half an hour)"
+        + @"|(?<n>\d+(?:\.\d+)?|[一二两三四五六七八九十])\s*(?:个)?\s*(?<unit>小时|钟头|分钟|hours?|hrs?|minutes?|mins?)");
+
+    private static readonly Regex PerDay = Ci(@"每天|一天|每日|\b(?:daily|a day|per day)\b");
+    private static readonly Regex PerSession = Ci(@"每次|一次|每段|一段|\b(?:at a time|per session|a session)\b");
+    private static readonly Regex PerWeek = Ci(@"每周|一周|每星期|\b(?:a week|per week|weekly)\b");
+
+    /// <summary>R26: minutes in an amount, or null.</summary>
+    private static int? MinutesIn(string clause)
+    {
+        if (Amount.Match(clause) is not { Success: true } m) return null;
+        if (m.Groups["onehalf"].Success) return 90;
+        if (m.Groups["half"].Success) return 30;
+        var text = m.Groups["n"].Value;
+        double? n = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d
+            : text switch { "一" => 1, "二" or "两" => 2, "三" => 3, "四" => 4, "五" => 5, "六" => 6, "七" => 7, "八" => 8, "九" => 9, "十" => 10, _ => null };
+        if (n is null) return null;
+        var unit = m.Groups["unit"].Value.ToLowerInvariant();
+        return unit.StartsWith("分") || unit.StartsWith("min") ? (int)Math.Round(n.Value) : (int)Math.Round(n.Value * 60);
+    }
+
+    /// <summary>
+    /// R28: only a sentence about scheduling is reported as not used: one with a time word (a day, weekend, part of the day, a clock
+    /// time, a length, each day / time / week, today, tomorrow), or one with both a planning verb and a study word.
+    /// </summary>
+    private static readonly Regex TimeTalk = Ci(
+        @"(?:周|星期|礼拜)[一二三四五六日天]|周末|工作日|上午|下午|晚上|早上|中午|凌晨|今晚|\d\s*点|[一二两三四五六七八九十]+点|\d{1,2}:\d{2}|小时|分钟|钟头|每天|每次|每周|今天|明天|后天"
+        + @"|\b(?:mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|weekends?|weekdays?|morning|afternoon|evening|night|tonight|today|tomorrow|hours?|minutes?|daily|weekly)\b"
+        + @"|\d\s*[ap]\.?m");
+
+    private static readonly Regex PlanVerb = Ci(@"排|\b(?:schedule|plan)\b");
+    private static readonly Regex StudyTalk = Ci(@"复习|学习|\b(?:study|revision|revise)\b");
+
+    private static bool AboutScheduling(string clause) => TimeTalk.IsMatch(clause) || (PlanVerb.IsMatch(clause) && StudyTalk.IsMatch(clause));
 
     private static readonly Regex Only = new(@"只|仅|\bonly\b|hanya|sahaja", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -598,6 +744,8 @@ public static partial class StudyPlanner
         var earliest = DefaultEarliest;
         var latest = DefaultLatest;
         var cap = DefaultMaxMinutesPerDay;
+        int? session = null, weekCap = null;
+        var dayCaps = new Dictionary<DayOfWeek, int>();
         var excluded = new List<ExcludedTime>();
         var unread = new List<string>();
         var applied = new List<string>();
@@ -609,9 +757,20 @@ public static partial class StudyPlanner
             var days = DayWords.Where(d => d.Pattern.IsMatch(raw)).SelectMany(d => d.Days).Distinct().ToList();
             var understood = false;
 
-            if (DailyCap.Match(raw) is { Success: true } limit && Number(limit.Groups["n"].Value) is { } hours)
+            // R26: a limit per day (said of some days, or every day), per session or per week
+            var label = raw;
+            if (LimitWord.IsMatch(raw) && MinutesIn(raw) is { } minutes && minutes > 0)
             {
-                cap = hours * 60;
+                if (PerWeek.IsMatch(raw)) weekCap = minutes;
+                else if (PerSession.IsMatch(raw)) session = minutes;
+                else
+                {
+                    if (days.Count > 0) foreach (var d in days) dayCaps[d] = minutes;
+                    else cap = minutes;
+                    // no word for "each day": read as a daily limit, and the label says so
+                    if (!PerDay.IsMatch(raw)) label = PromptLanguage.L("按每天算：", "Per day: ") + raw;
+                }
+
                 understood = true;
             }
 
@@ -661,11 +820,16 @@ public static partial class StudyPlanner
                 understood = true;
             }
 
-            if (understood) applied.Add(raw);
-            else if (AboutTime.IsMatch(raw)) unread.Add(raw);
+            if (understood) applied.Add(label);
+            else if (AboutScheduling(raw)) unread.Add(raw);
         }
 
-        return new PlanPreferences(earliest, latest, cap, excluded, unread, applied);
+        return new PlanPreferences(earliest, latest, cap, excluded, unread, applied)
+        {
+            DayCaps = dayCaps.Count > 0 ? dayCaps : null,
+            MaxMinutesPerSession = session,
+            MaxMinutesPerWeek = weekCap,
+        };
     }
 
     private static readonly TimeSpan Midnight = TimeSpan.FromHours(24);

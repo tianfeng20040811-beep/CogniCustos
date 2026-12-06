@@ -2347,8 +2347,15 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         // a portal card asks with its own words (保留 on a gone card; "it may appear again" on the others)
         if (AskPortalIgnore()) return;
         if (AskMailIgnore()) return;
-        OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"),
-            _dialogItem is { Plan: not null } ? string.Empty : _dialogItem?.Summary ?? string.Empty);
+        // design 02, R34: giving up a plan draft asks with its own words and says how many blocks stay out of the calendar
+        if (_dialogItem is { Plan: { } plan })
+        {
+            OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Plan.DiscardTitle"),
+                string.Format(Localizer.Get("Plan.DiscardBody"), plan.Blocks.Count(b => b.Chosen)), bodyWithEntry: true);
+            return;
+        }
+
+        OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"), _dialogItem?.Summary ?? string.Empty);
     }
 
     /// <summary>The portal card's second button: no dialog, one line in the status, the card leaves; a failure leaves it.</summary>

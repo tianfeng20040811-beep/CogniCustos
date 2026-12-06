@@ -13,6 +13,22 @@ namespace CogniCustos.Sample;
 /// </summary>
 public static class ChatAsk
 {
+    /// <summary><c>--guidance "<text>"</c>: saves the guidance box in the home folder the app uses (set COGNICUSTOS_HOME to a test folder).</summary>
+    public static int SetGuidance(string text)
+    {
+        try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
+        var (runtime, _) = AppRuntime.Build(AppRuntime.Home(), borrowLocalModel: false);
+        if (runtime.Sandbox is not CogniCustos.Core.SandboxStore store)
+        {
+            Console.WriteLine("guidance : no guidance store");
+            return 1;
+        }
+
+        store.SetGuidanceAsync(text.Trim()).GetAwaiter().GetResult();
+        Console.WriteLine($"guidance : saved ({text.Trim().Length} chars)");
+        return 0;
+    }
+
     public static int Run(string[] args)
     {
         try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }

@@ -84,6 +84,9 @@ internal static class Program
 
         if (Array.IndexOf(args, "--ask") >= 0) return ChatAsk.Run(args.Skip(Array.IndexOf(args, "--ask")).ToArray());
 
+        // design 02, 8: the guidance box from the command line, for the real run before --ask
+        if (Array.IndexOf(args, "--guidance") >= 0) return ChatAsk.SetGuidance(string.Join(' ', args.Skip(Array.IndexOf(args, "--guidance") + 1)));
+
         if (args.Contains("--screen-table")) return ScreenTable.Run();
 
         if (Array.IndexOf(args, "--kb-import") >= 0) return KbImport.Run(args.Skip(Array.IndexOf(args, "--kb-import")).ToArray());

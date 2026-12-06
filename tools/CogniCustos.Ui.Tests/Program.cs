@@ -4457,7 +4457,13 @@ internal static partial class Program
             Pump();
             Check(vm.Dialog.IsOpen && vm.Dialog.Entry is { IsPlan: true } shown && shown.DisplayTitle == card.DisplayTitle,
                 "the ignore dialog does not show the plan as its card does");
-            Check(!vm.Dialog.ShowBody, "the ignore dialog repeats the plan as a line of text");
+            // design 02, R34: its own question and one sentence about the blocks, never the plan repeated as a line
+            Check(vm.Dialog.Title == Localizer.Get("Plan.DiscardTitle") && vm.Dialog.ShowBody
+                  && vm.Dialog.Body == string.Format(Localizer.Get("Plan.DiscardBody"), card.Head.Plan!.Blocks.Count(b => b.Chosen)),
+                $"the discard question is not worded as R34: {vm.Dialog.Title} / {vm.Dialog.Body}");
+            Check(vm.Dialog.Buttons.Count == 2 && vm.Dialog.Buttons[0].Text == Localizer.Get("Plan.Discard") && vm.Dialog.Buttons[0].Danger,
+                "the discard question does not offer a red 放弃 and 取消");
+            Check(card.SecondaryLabel == Localizer.Get("Plan.Discard"), "the plan card's second button is not 放弃");
             var yes = vm.Dialog.Buttons.First(b => b.Primary);
             yes.Command.Execute(null);
             Pump();

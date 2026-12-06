@@ -1552,4 +1552,6 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Portal.Prompt.SignIn.Line">Today's automatic read has not run. The app never signs in for you.</x:String>
   <x:String x:Key="Portal.Prompt.SignIn.Open">Sign in again</x:String>
   <x:String x:Key="Privacy.Portal.Auto">Automatic</x:String>
+  <x:String x:Key="Plan.DiscardTitle">Give up this study plan draft?</x:String>
+  <x:String x:Key="Plan.DiscardBody">None of its {0} time slot(s) will be written to your calendar. You can make another plan whenever you like.</x:String>
 </ResourceDictionary>
