@@ -91,6 +91,9 @@ internal static class Program
 
         if (Array.IndexOf(args, "--ask") >= 0) return ChatAsk.Run(args.Skip(Array.IndexOf(args, "--ask")).ToArray());
 
+        // global search (三层规划 十.2): the same local search as the box, for the real run
+        if (Array.IndexOf(args, "--search") >= 0) return ChatAsk.Search(string.Join(' ', args.Skip(Array.IndexOf(args, "--search") + 1)));
+
         // design 02, 8: the guidance box from the command line, for the real run before --ask
         if (Array.IndexOf(args, "--guidance") >= 0) return ChatAsk.SetGuidance(string.Join(' ', args.Skip(Array.IndexOf(args, "--guidance") + 1)));
 

@@ -20,6 +20,7 @@
     <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateCommand}" CommandParameter="Study" />
     <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateCommand}" CommandParameter="Inbox" />
     <KeyBinding Gesture="Ctrl+D6" Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
+    <KeyBinding Gesture="Ctrl+F" Command="{Binding FocusSearchCommand}" />
   </UserControl.KeyBindings>
 
   <UserControl.Resources>
@@ -219,7 +220,7 @@
       <!-- page: today — date and summary, the next 7 days, then what waits and the notes -->
       <Grid IsVisible="{Binding IsTodayPage}" RowDefinitions="Auto,Auto,Auto,*" Margin="40,28,40,0">
 
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="{Binding SearchReserve}">
           <StackPanel Grid.Column="0" Spacing="4">
             <TextBlock Classes="pageTitle" Text="{Binding TodayTitle}" />
             <TextBlock Classes="caption" FontSize="14" Text="{Binding TodaySummary}" />
@@ -546,7 +547,7 @@
            raised the most questions ("weak points", counted by questions asked) -->
       <Grid IsVisible="{Binding IsStudyPage}" RowDefinitions="Auto,*" Margin="{Binding PageMargin}">
 
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,28">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="{Binding SearchReserve28}">
           <StackPanel Grid.Column="0" Spacing="4">
             <TextBlock Classes="pageTitle" Text="{DynamicResource Study.Title}" />
             <TextBlock Name="StudySummary" Classes="caption" FontSize="14" Text="{Binding Study.HeaderSummary}"
@@ -1030,7 +1031,7 @@
 
       <!-- page: AI notes — the sandbox made visible: what the AI wrote (editable) and what it did -->
       <Grid IsVisible="{Binding IsSandboxPage}" RowDefinitions="Auto,*" Margin="{Binding PageMargin}">
-        <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,24">
+        <StackPanel Grid.Row="0" Spacing="4" Margin="{Binding SearchReserve24}">
           <TextBlock Classes="pageTitle" Text="{DynamicResource Sandbox.Title}" />
           <TextBlock Classes="caption" FontSize="14" TextWrapping="Wrap" MaxWidth="820" HorizontalAlignment="Left"
                      Text="{DynamicResource Sandbox.Hint}" />
@@ -1187,7 +1188,7 @@
 
       <!-- page: inbox (what waits for the user's decision) -->
       <Grid IsVisible="{Binding IsInboxPage}" RowDefinitions="Auto,Auto,Auto,Auto,*" Margin="{Binding PageMargin}">
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="{Binding SearchReserve}">
           <TextBlock Grid.Column="0" Classes="pageTitle" Text="{DynamicResource Inbox.Title}"
                      VerticalAlignment="Center" />
           <Button Grid.Column="1" Name="InboxCheckMail" Classes="mini" Command="{Binding CheckMailCommand}" Margin="0,0,8,0"
@@ -1490,6 +1491,122 @@
                      FontSize="15" Foreground="{StaticResource InkFaint}" Margin="16,12" />
         </Grid>
       </Border>
+
+      <!-- global search (三层规划 十.2): top right of every main page; settings and the reader cover it -->
+      <Panel Name="SearchLayer" ZIndex="8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="{Binding SearchMargin}">
+        <Button Name="SearchGlassOnly" Classes="mini" Width="36" Height="36" Padding="0" HorizontalAlignment="Right"
+                IsVisible="{Binding Search.ShowGlassOnly}" Command="{Binding Search.GlassCommand}"
+                ToolTip.Tip="{DynamicResource Search.Title}" AutomationProperties.Name="{DynamicResource Search.Title}">
+          <TextBlock Classes="glyph" Text="&#xE721;" FontSize="14" HorizontalAlignment="Center" />
+        </Button>
+        <StackPanel IsVisible="{Binding Search.ShowBox}" HorizontalAlignment="Right" Spacing="6">
+          <Grid Width="220" Height="36" HorizontalAlignment="Right">
+            <TextBox Name="SearchBox" Classes="field" Height="36" Padding="34,0,32,0" VerticalContentAlignment="Center"
+                     Text="{Binding Search.Query, Mode=TwoWay}" PlaceholderText="{DynamicResource Search.Hint}"
+                     AutomationProperties.Name="{DynamicResource Search.Title}" />
+            <Button Name="SearchGlass" Classes="icon" Width="28" Height="28" HorizontalAlignment="Left" Margin="4,0,0,0"
+                    VerticalAlignment="Center" Command="{Binding Search.GlassCommand}"
+                    ToolTip.Tip="{DynamicResource Search.Title}" AutomationProperties.Name="{DynamicResource Search.Title}">
+              <TextBlock Classes="glyph" Text="&#xE721;" FontSize="13" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button Name="SearchClear" Classes="icon" Width="28" Height="28" HorizontalAlignment="Right" Margin="0,0,4,0"
+                    VerticalAlignment="Center" IsVisible="{Binding Search.HasText}" Command="{Binding Search.ClearCommand}"
+                    ToolTip.Tip="{DynamicResource Search.Clear}" AutomationProperties.Name="{DynamicResource Search.Clear}">
+              <TextBlock Classes="glyph" Text="&#xE711;" FontSize="10" />
+            </Button>
+          </Grid>
+
+          <Border Name="SearchPanel" IsVisible="{Binding Search.ShowPanel}" Width="520" MaxHeight="520" HorizontalAlignment="Right"
+                  Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
+                  CornerRadius="14" BoxShadow="0 10 30 0 #1A000000">
+            <Grid RowDefinitions="*,Auto">
+              <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8,8,8,8" Spacing="2">
+                  <!-- recent searches: the box is focused and empty -->
+                  <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding Search.ShowRecent}" Margin="8,2,4,4">
+                    <TextBlock Text="{DynamicResource Search.Recent}" FontSize="12" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Name="SearchRecentClear" Classes="link" FontSize="12" Padding="4,2"
+                            Content="{DynamicResource Search.ClearRecent}" Command="{Binding Search.ClearRecentCommand}" />
+                  </Grid>
+                  <ItemsControl Name="SearchRecent" ItemsSource="{Binding Search.Recent}" IsVisible="{Binding Search.ShowRecent}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid ColumnDefinitions="*,Auto" Height="34">
+                          <Button Classes="searchRow" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,0"
+                                  Command="{Binding UseCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                              <TextBlock Classes="glyph" Text="&#xE81C;" FontSize="13" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding Term}" FontSize="14" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                          <Button Grid.Column="1" Classes="icon" Width="26" Height="26" Command="{Binding RemoveCommand}"
+                                  ToolTip.Tip="{DynamicResource Search.RemoveRecent}" AutomationProperties.Name="{DynamicResource Search.RemoveRecent}">
+                            <TextBlock Classes="glyph" Text="&#xE711;" FontSize="9" />
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <!-- results, grouped in a fixed order -->
+                  <ItemsControl Name="SearchGroups" ItemsSource="{Binding Search.Groups}" IsVisible="{Binding Search.ShowResults}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <StackPanel Spacing="0" Margin="0,0,0,6">
+                          <TextBlock Text="{Binding Header}" FontSize="12" Foreground="{DynamicResource Text3}" Margin="10,4,0,4" />
+                          <ItemsControl ItemsSource="{Binding Rows}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <Button Classes="searchRow" Classes.selected="{Binding IsSelected}" Height="46" Padding="10,0"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                        Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).OpenSearchRowCommand}"
+                                        CommandParameter="{Binding}">
+                                  <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <TextBlock Grid.Column="0" Classes="glyph" Text="{Binding Glyph}" FontSize="17"
+                                               Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                      <views:HighlightText Source="{Binding Title}" FontSize="14" TextTrimming="CharacterEllipsis"
+                                                           Words="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Search.Words}" />
+                                      <TextBlock Text="{Binding SecondLine}" FontSize="12.5" TextTrimming="CharacterEllipsis"
+                                                 Foreground="{DynamicResource Text2}" Classes.late="{Binding IsLate}" />
+                                    </StackPanel>
+                                    <Border Grid.Column="2" IsVisible="{Binding IsSelected}" BorderBrush="{DynamicResource HairlineStrong}"
+                                            BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center" Margin="8,0,0,0">
+                                      <TextBlock Text="Enter" FontSize="11" Foreground="{DynamicResource Text3}" />
+                                    </Border>
+                                  </Grid>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <Button Classes="link" FontSize="12.5" Padding="10,4" IsVisible="{Binding HasShowAll}"
+                                  Content="{Binding ShowAllText}" Command="{Binding ShowAllCommand}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <!-- nothing found -->
+                  <StackPanel Name="SearchNone" IsVisible="{Binding Search.ShowNone}" Spacing="4" Margin="12,14,12,10">
+                    <TextBlock Text="{Binding Search.NoneText}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="{DynamicResource Search.NoneHint}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+
+              <!-- the bottom line: the keys, and the words as a question to the assistant -->
+              <Border Grid.Row="1" Height="36" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0"
+                      IsVisible="{Binding !Search.ShowRecent}">
+                <Grid ColumnDefinitions="*,Auto" Margin="14,0,8,0">
+                  <TextBlock Text="{DynamicResource Search.Keys}" FontSize="12" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Name="SearchAsk" Classes="link" FontSize="12.5" Padding="6,2"
+                          Content="{Binding Search.AskText}" Command="{Binding Search.AskCommand}" />
+                </Grid>
+              </Border>
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Panel>
 
     </Grid>
 

@@ -62,6 +62,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings.Privacy.AttachPortal(() => _source.PortalAccessLog(PrivacyViewModel.PortalShown));
         Settings.Privacy.PortalClearRequested += AskClearPortalLog;
         WireModelSection();
+        WireSearch();
         Today = new TodayViewModel();
         Calendar = new CalendarViewModel(() => _clock().Date);
         Dialog = new DialogViewModel();

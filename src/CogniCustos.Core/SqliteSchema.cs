@@ -26,7 +26,7 @@ public sealed class DatabaseTooNewException(int found, int supported)
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 17;
+    public const int Version = 18;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -54,6 +54,7 @@ public static class SqliteSchema
         if (version < 15) Step15ReminderLog(conn);
         if (version < 16) Step16MailLog(conn);
         if (version < 17) Step17KnowledgeIndex(conn);
+        if (version < 18) Step18SearchHistory(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -505,6 +506,17 @@ public static class SqliteSchema
     /// Design 06, 6.4: a review point has exactly one passage (review_item_id), the vector table for search by
     /// meaning (empty until an embedding model exists), and the link from raw material to its proposal. Old rows stay.
     /// </summary>
+    /// <summary>Global search (三层规划 十.2): the terms searched recently, on this computer only.</summary>
+    private static void Step18SearchHistory(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS search_history (
+                term TEXT PRIMARY KEY,
+                at   TEXT NOT NULL
+            );
+            """);
+    }
+
     private static void Step17KnowledgeIndex(SqliteConnection conn)
     {
         if (!Columns(conn, "kb_passages").Contains("review_item_id"))

@@ -14,6 +14,18 @@ namespace CogniCustos.Sample;
 public static class ChatAsk
 {
     /// <summary><c>--guidance "<text>"</c>: saves the guidance box in the home folder the app uses (set COGNICUSTOS_HOME to a test folder).</summary>
+    /// <summary>Global search from the command line: each result as the panel groups it, and how long it took.</summary>
+    public static int Search(string text)
+    {
+        var (runtime, vision) = AppRuntime.Build(AppRuntime.Home());
+        var source = new RuntimeShellDataSource(runtime, vision);
+        var clock = Stopwatch.StartNew();
+        var results = source.Search(text);
+        Console.WriteLine($"search   : {text} -> {results.Count} result(s) in {clock.ElapsedMilliseconds} ms");
+        foreach (var r in results) Console.WriteLine($"  {r.Kind,-9} {r.Title} | {r.Detail} | ref {r.Ref}{(r.Page is { } p ? " p." + p : "")}");
+        return 0;
+    }
+
     public static int SetGuidance(string text)
     {
         try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }

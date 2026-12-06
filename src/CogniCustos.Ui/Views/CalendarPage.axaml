@@ -137,7 +137,7 @@
     </Border>
 
     <!-- the selected day: what is on it, then the form that adds to it -->
-    <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="2" Name="DayPanel" Classes="surface">
+    <Border Grid.Row="2" Grid.RowSpan="1" Grid.Column="2" Name="DayPanel" Classes="surface">
       <Grid RowDefinitions="Auto,*,Auto">
 
         <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{Binding Calendar.SelectedDayLong}" />

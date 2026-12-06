@@ -414,6 +414,9 @@ public sealed partial class CogniCustosRuntime
         return sources;
     }
 
+    /// <summary>Global search over the student's own things (三层规划 十.2); local database only, no model.</summary>
+    public GlobalSearch Search { get; private init; } = null!;
+
     /// <summary>The page list the daily fetch reads; edited from 网页浏览配置.</summary>
     public WebSourcesService WebSources { get; private init; } = null!;
 
@@ -610,6 +613,7 @@ public sealed partial class CogniCustosRuntime
             SettingsPath = settingsPath,
             MailSource = mailSource,
             Reminders = new ReminderLog(tasks.DbPath),
+            Search = new GlobalSearch(tasks.DbPath, knowledge),
         };
         built = rt;
         // course files: where they go and the course names come from the settings file (real portal check, 12-06)

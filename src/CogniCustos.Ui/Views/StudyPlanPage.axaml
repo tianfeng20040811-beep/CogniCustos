@@ -301,7 +301,7 @@
   <Grid Name="PlanRoot" RowDefinitions="Auto,Auto,Auto,Auto,*">
 
     <!-- A: back, title, "to confirm"; on the right the three decisions -->
-    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" MinHeight="36">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" MinHeight="36" Margin="{Binding SearchReserve}">
       <Button Grid.Column="0" Name="PlanBack" Classes="mini" Width="36" Padding="0"
               HorizontalContentAlignment="Center" Command="{Binding StudyPlan.BackCommand}"
               ToolTip.Tip="{DynamicResource Plan.Back}" AutomationProperties.Name="{DynamicResource Plan.Back}">

@@ -197,7 +197,7 @@ internal static partial class Program
                 var vectors = Scalar(rt, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'kb_vectors';");
                 var raw = Scalar(rt, "SELECT COUNT(*) FROM pragma_table_info('raw_artifacts') WHERE name = 'proposal_id';");
                 Console.WriteLine($"      version {version}; review link {reviewColumn}; vectors table {vectors}; raw link {raw}");
-                return Task.FromResult(version == 17 && reviewColumn == 1 && vectors == 1 && raw == 1);
+                return Task.FromResult(version == SqliteSchema.Version && reviewColumn == 1 && vectors == 1 && raw == 1);
             }
             finally { Drop(folder); }
         });

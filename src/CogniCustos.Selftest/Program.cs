@@ -5893,6 +5893,7 @@ internal static partial class Program
         await CardRawChecksAsync();
         await McpChecksAsync();
         await GuidanceExactChecksAsync();
+        await SearchChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

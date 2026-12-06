@@ -37,6 +37,7 @@ public sealed partial class ShellView : UserControl
 
         // design 08, U14: the dialog's message box works the same way; Enter presses the dialog's main button
         this.FindControl<TextBox>("DialogComposerBox")?.AddHandler(KeyDownEvent, OnDialogComposerKeyDown, RoutingStrategies.Tunnel);
+        WireSearchBox();
 
         // The VS Code XAML previewer instantiates the view without a host window,
         // so give the designer a view-model to bind against.

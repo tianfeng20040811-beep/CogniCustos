@@ -369,6 +369,18 @@ public interface IShellDataSource
     /// <summary>Switch it on or off; null on success, else why not.</summary>
     string? SetOutboundModelCheck(bool on) => CogniCustos.Ui.Localization.Localizer.Get("Privacy.ModelCheck.Unsupported");
 
+    /// <summary>Global search (三层规划 十.2): the student's own things matching the words; not on the UI thread.</summary>
+    IReadOnlyList<SearchResult> Search(string query) => [];
+
+    /// <summary>Recent searches, newest first (at most 8 kept).</summary>
+    IReadOnlyList<string> RecentSearches() => [];
+
+    /// <summary>Keep a term after a result was opened (a flagged term is not kept).</summary>
+    void RememberSearch(string term) { }
+
+    /// <summary>Remove one recent search, or all of them when null.</summary>
+    void ForgetSearch(string? term) { }
+
     /// <summary>Design F1: the MCP tool services and the switch; not on the UI thread (reading can start them).</summary>
     McpInfo McpState() => McpInfo.Unsupported;
 

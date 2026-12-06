@@ -339,6 +339,20 @@ public static class ShellScenarios
                 OpenReader(vm);
                 break;
             // design 08, U20: the profile picture and its menu
+            case "search-zh":
+            case "search-recent-zh":
+            case "search-none-zh":
+            case "search-assistant-zh":
+            {
+                // global search (三层规划 十.2): the panel in its four states
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                if (state == "search-assistant-zh") vm.AssistantOpen = true;
+                vm.Search.Focused = true;
+                if (state == "search-assistant-zh") vm.Search.RequestFocus();
+                vm.Search.Query = state switch { "search-recent-zh" => string.Empty, "search-none-zh" => "斑马", _ => "SDLC" };
+                if (vm.Search.HasText) vm.Search.RunAsync().Wait(2000);
+                break;
+            }
             case "avatar-menu-zh":
             case "avatar-set-zh":
             case "avatar-set-menu":
