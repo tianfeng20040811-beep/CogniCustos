@@ -62,7 +62,28 @@ public sealed partial class CogniCustosRuntime
     /// A message with a picture already read (design 07, 6.3): the ends that read nothing say so and record nothing; the
     /// student's own words alone decide whether it is a question or a change (R12); the program stages at most one item.
     /// </summary>
-    public async Task<ChatReply> ChatReplyWithImageAsync(string userMessage, ImageReading image, CancellationToken ct = default)
+    public Task<ChatReply> ChatReplyWithImageAsync(string userMessage, ImageReading image, CancellationToken ct = default) =>
+        ChatReplyWithImageAsync(userMessage, image, followUp: false, ct);
+
+    /// <summary>
+    /// Design 07, R17: the last picture's text in this conversation, kept in memory only (never written), until a new picture,
+    /// 新对话 or the program ends.
+    /// </summary>
+    private ImageReading? _lastImage;
+
+    private static readonly System.Text.RegularExpressions.Regex AboutPicture = new(
+        @"图|图片|截图|照片|\b(?:image|picture|screenshot|photo)s?\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>R17: a message without a picture asks on about the last one (a follow-up, or it names a picture).</summary>
+    public bool AsksAboutLastPicture(string message) =>
+        _lastImage is not null && !string.IsNullOrWhiteSpace(message) && (IsFollowUp(message) || AboutPicture.IsMatch(message));
+
+    /// <summary>The follow-up turn (R17): the same handling as a picture turn (R14), with "used the text of the picture before".</summary>
+    private Task<ChatReply> FollowUpOnPictureAsync(string message, CancellationToken ct) =>
+        ChatReplyWithImageAsync(message, _lastImage!, followUp: true, ct);
+
+    private async Task<ChatReply> ChatReplyWithImageAsync(string userMessage, ImageReading image, bool followUp, CancellationToken ct)
     {
         switch (image.Outcome)
         {
@@ -77,7 +98,13 @@ public sealed partial class CogniCustosRuntime
         var typed = (userMessage ?? string.Empty).Trim();
         var onlyPicture = typed.Length == 0;
         var wantsChange = onlyPicture || IsChangeRequest(typed);
-        var notes = new List<string> { ImageMessages.ReadNote(image.Model, image.Text.Length, image.ElapsedMs / 1000.0) };
+        if (!followUp) _lastImage = image;   // R17: kept for the next message, in memory only
+        var notes = new List<string>
+        {
+            followUp
+                ? PromptLanguage.L("参考了刚才那张图片的文字。", "Used the text of the picture you sent before.")
+                : ImageMessages.ReadNote(image.Model, image.Text.Length, image.ElapsedMs / 1000.0),
+        };
         var block = ImageText.Block(image.Text, out var clipped);
         if (clipped) notes.Add(ImageMessages.Clipped());
 

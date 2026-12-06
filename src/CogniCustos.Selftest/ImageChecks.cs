@@ -105,6 +105,30 @@ internal static partial class Program
             finally { Drop(folder); }
         });
 
+        await Check("image: a follow-up about the last picture brings its text along and says so; a new conversation forgets it", async () =>
+        {
+            var folder = Own("imagefollow");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                rt.Vision = new FakeVision(notice);
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"一条通知。"}""", """{"action":"answer","text":"在 DK A。"}""",
+                    """{"action":"answer","text":"不知道。"}""");
+                rt.AddModel(model);
+                await rt.ChatReplyWithImageAsync("这张图说了什么？", await rt.ReadImageAsync(TinyPng));
+                var follow = await rt.ChatReplyAsync("图里的测验在哪里考？");
+                var carried = model.Users.Count >= 2 && model.Users[1].Contains("DK A");
+                var said = follow.Notes.Any(n => n.Contains("参考了刚才那张图片"));
+                rt.ResetConversation();
+                var after = await rt.ChatReplyAsync("图里的测验在哪里考？");
+                var forgot = !after.Notes.Any(n => n.Contains("参考了刚才那张图片"));
+                Console.WriteLine($"      carried {carried}, said {said}, forgot after a new conversation {forgot}, pending {rt.Gate.Pending().Count}");
+                return carried && said && forgot && rt.Gate.Pending().Count == 0;
+            }
+            finally { Drop(folder); }
+        });
+
         await Check("image: unavailable, nothing read, failed, cancelled and timed out each say so and record nothing", async () =>
         {
             var folder = Own("imageends");

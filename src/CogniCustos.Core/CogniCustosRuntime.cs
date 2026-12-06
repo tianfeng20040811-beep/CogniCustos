@@ -773,6 +773,8 @@ public sealed partial class CogniCustosRuntime
     {
         using var entered = ChatTurn.Enter(turn);
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
+        // design 07, R17: asking on about the picture just sent brings its text along again (as reference, never instructions)
+        if (AsksAboutLastPicture(userMessage)) return await FollowUpOnPictureAsync(userMessage, ct).ConfigureAwait(false);
         // sorted first (design 05, A2): rules, then the model on this computer, never the cloud
         var decision = await RequestClassifier.ClassifyAsync(userMessage, q => Manual.SearchGuide(q),
             ClassifyByModel ? () => OnDevice.Reasoning(Models) : null, ct: ct).ConfigureAwait(false);
@@ -855,6 +857,7 @@ public sealed partial class CogniCustosRuntime
     public void ResetConversation()
     {
         lock (_turns) _turns.Clear();
+        _lastImage = null;   // design 07, R17: a new conversation forgets the last picture's text
     }
 
     private void Remember(string question, string answer, bool withOwnNotes, bool unsent = false)
