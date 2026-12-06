@@ -634,6 +634,9 @@
                                     Background="{Binding Fill, Converter={x:Static mvvm:ResourceBrush.Instance}}"
                                     BorderBrush="{Binding Line, Converter={x:Static mvvm:ResourceBrush.Instance}}">
                               <Panel>
+                                <!-- design 02, R35: an entry still waiting in To confirm has a dashed outline -->
+                                <Rectangle Name="PlanBusyWaiting" IsVisible="{Binding IsWaiting}" RadiusX="7" RadiusY="7" StrokeThickness="1"
+                                           StrokeDashArray="4,3" Stroke="{DynamicResource HairlineStrong}" />
                                 <Border Width="3" CornerRadius="2" HorizontalAlignment="Left" Margin="3,4,0,4"
                                         IsVisible="{Binding HasBar}"
                                         Background="{Binding Bar, Converter={x:Static mvvm:ResourceBrush.Instance}}" />

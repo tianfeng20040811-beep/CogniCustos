@@ -159,6 +159,14 @@ public sealed class LocalModelService
     /// is found, as the last fallback. The cloud model stays in front; providers already registered are kept, so a
     /// loaded built-in model is not loaded twice.
     /// </summary>
+    private Func<IModelProvider, IModelProvider>? _elsewhereGuard;
+
+    /// <summary>
+    /// Design 04, M14 / G15: an Ollama address that is not this computer is wrapped so every call passes the outbound
+    /// check, like the cloud; wrapped, it is no longer an on-device model (not the pre-send check model).
+    /// </summary>
+    public void SetElsewhereGuard(Func<IModelProvider, IModelProvider> guard) => _elsewhereGuard = guard;
+
     public IReadOnlyList<IModelProvider> Reorder()
     {
         var existing = _router.All;
@@ -167,7 +175,9 @@ public sealed class LocalModelService
         var chain = new List<IModelProvider>();
         IModelProvider? chosen = null;
         if (Source == LocalModelSource.Ollama && !string.IsNullOrWhiteSpace(OllamaModel) && !IsHostedModel(OllamaModel))
-            chosen = Reuse(_ollamaFactory(OllamaBaseUrl, OllamaModel));
+            chosen = !OllamaIsLocal && _elsewhereGuard is { } guard
+                ? guard(_ollamaFactory(OllamaBaseUrl, OllamaModel))   // G15: content to another computer is checked first
+                : Reuse(_ollamaFactory(OllamaBaseUrl, OllamaModel));
         var builtIn = FindBuiltIn() is { } file && BuiltInFactory is not null ? Reuse(BuiltInFactory(file.Path, UseGpu)) : null;
         if (Source == LocalModelSource.BuiltIn && builtIn is not null) chosen = builtIn;
 

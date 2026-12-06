@@ -1777,4 +1777,10 @@
   <x:String x:Key="Plan.Cannot.Guidance.One">有 {0} 段和指导不符</x:String>
   <x:String x:Key="Plan.Cannot.AfterDue">有 {0} 段排在截止之后</x:String>
   <x:String x:Key="Plan.Cannot.AfterDue.One">有 {0} 段排在截止之后</x:String>
+  <x:String x:Key="Plan.UnplacedItem.NoTime">{0}还差 {1} 小时（没有空的时间）</x:String>
+  <x:String x:Key="Plan.UnplacedItem.Guidance">{0}还差 {1} 小时（被指导“{2}”挡住）</x:String>
+  <x:String x:Key="Plan.UnplacedItem.Guidances">{0}还差 {1} 小时（被你的几条指导合起来挡住）</x:String>
+  <x:String x:Key="Plan.MoreFits">任务或指导有变化：按现在的情况还能再排 {0} 段。点“{1}”。</x:String>
+  <x:String x:Key="Plan.MoreFits.One">任务或指导有变化：按现在的情况还能再排 {0} 段。点“{1}”。</x:String>
+  <x:String x:Key="Plan.Busy.Waiting">待确认：{0}</x:String>
 </ResourceDictionary>

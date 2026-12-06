@@ -12,6 +12,78 @@ internal static partial class Program
         var monday = DateTime.Today.AddDays(((int)DayOfWeek.Monday - (int)DateTime.Today.DayOfWeek + 7) % 7).AddHours(8);
         string D(int days) => monday.AddDays(days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
+        await Check("plan F3-3: a cloud model gets the time rules, not the student's sentences about time", () =>
+        {
+            var before = PromptLanguage.Code;
+            PromptLanguage.Set("zh");
+            try
+            {
+                var cloud = StudyPlanner.GuidanceForCloud("周五下午不排，因为要去清真寺。回答先给结论，再给要点。每天最多 2 小时");
+                var none = StudyPlanner.GuidanceForCloud("回答先给结论。");
+                Console.WriteLine($"      '{cloud}' / '{none}'");
+                return Task.FromResult(!cloud.Contains("清真寺") && cloud.Contains("回答先给结论，再给要点。") && cloud.Contains("每天最多 2 小时")
+                                       && cloud.Contains("不排：") && none == "回答先给结论。");
+            }
+            finally { PromptLanguage.Set(before); }
+        });
+
+        await Check("plan F3-5: named subjects limit the plan to the tasks they name; ordinary words name nothing", () =>
+        {
+            var tasks = new List<TaskItem>
+            {
+                new(1, "CAT304 Report", D(4), false), new(2, "CAT304 Demo", D(5), false), new(3, "SDLC 测验", D(3), false), new(4, "组织行为学期中考试", D(6), false),
+            };
+            var cat = StudyPlanner.Classify("帮我排一下 CAT304 的学习计划");
+            var org = StudyPlanner.Classify("给组织行为学排个复习计划");
+            var none = StudyPlanner.Classify("帮我做一份学习计划");
+            var plain = StudyPlanner.ScopeOf("please make a study plan for the exams");
+            var catDraft = StudyPlanner.Draft(monday, tasks, [], null, scope: cat.Scope);
+            var orgDraft = StudyPlanner.Draft(monday, tasks, [], null, scope: org.Scope);
+            var all = StudyPlanner.Draft(monday, tasks, [], null, scope: StudyPlanner.ScopeOf("排 CAT304 SDLC 组织行为学 的计划"));
+            Console.WriteLine($"      scopes [{string.Join(",", cat.Scope ?? [])}] [{string.Join(",", org.Scope ?? [])}] none {none.Scope is null} plain {plain.Count}; "
+                              + $"cat work {catDraft.Work.Count} ({catDraft.Scope?.Count}), org work {orgDraft.Work.Count}, all named -> {all.Work.Count} {all.Scope is null}");
+            return Task.FromResult(cat.Scope!.SequenceEqual(new[] { "CAT304" }) && catDraft.Work.Select(w => w.Task.Id).OrderBy(i => i).SequenceEqual(new[] { 1, 2 })
+                                   && orgDraft.Work.Single().Task.Id == 4 && none.Scope is null && plain.Count == 0
+                                   && all.Work.Count == 4 && all.Scope is null);
+        });
+
+        await Check("plan F3-4: an entry still waiting in To confirm counts as booked but is never a conflict", () =>
+        {
+            var tasks = new List<TaskItem> { new(1, "SDLC 测验", D(3), false) };
+            var drafted = DateOnly.FromDateTime(monday);
+            var block = new PlannedBlock(drafted.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), 1, "复习：SDLC 测验", drafted);
+            var proposal = new CogniCustos.Contracts.Proposal("d", "plan", "s", [StudyPlanner.ChangeOf(block, drafted, false, false)],
+                CogniCustos.Contracts.ProposalStatus.Pending, DateTimeOffset.Now);
+            var waiting = new ScheduleBlock(0, D(1), "14:00", "16:00", "Group meeting", null);   // id 0: another proposal, still waiting
+            var real = new ScheduleBlock(7, D(1), "14:00", "16:00", "Group meeting", null);
+            var withWaiting = StudyPlanner.Review(monday, proposal, tasks, [waiting], null);
+            var withReal = StudyPlanner.Review(monday, proposal, tasks, [real], null);
+            var draft = StudyPlanner.Draft(monday, tasks, [waiting], null);
+            var overlaps = draft.Blocks.Any(b => b.Date == drafted.AddDays(1) && b.Start < TimeSpan.FromHours(16) && TimeSpan.FromHours(14) < b.End);
+            Console.WriteLine($"      waiting: {withWaiting.Blocks.Single().Issue}, drawn {withWaiting.Busy.Count}; confirmed: {withReal.Blocks.Single().Issue}; new draft avoids it {!overlaps}");
+            return Task.FromResult(withWaiting.Blocks.Single().Issue == BlockIssue.None && withWaiting.Busy.Count == 1
+                                   && withReal.Blocks.Single().Issue == BlockIssue.Calendar && !overlaps);
+        });
+
+        await Check("plan F2-4: why an item could not be placed, and how many more would fit a waiting draft", () =>
+        {
+            // an exam two days away needs 270 minutes; "每天最多 1 小时" leaves room for only two hours
+            var tasks = new List<TaskItem> { new(1, "SDLC 期末考试", D(2), false) };
+            var held = StudyPlanner.Draft(monday, tasks, [], "每天最多 1 小时");
+            var heldReason = held.Unplaced.SingleOrDefault();
+            // a calendar full from 9:00 to 22:00 on both days: no free time with or without guidance
+            var full = Enumerable.Range(0, 2).Select(i => new ScheduleBlock(100 + i, D(i), "09:00", "22:00", "busy", null)).ToList();
+            var noTime = StudyPlanner.Draft(monday, tasks, full, null).Unplaced.SingleOrDefault();
+            // a waiting draft with one block only, while the guidance now allows more: two more would fit
+            var drafted = DateOnly.FromDateTime(monday);
+            var one = new PlannedBlock(drafted, TimeSpan.FromHours(10), TimeSpan.FromHours(11).Add(TimeSpan.FromMinutes(30)), 1, "复习：SDLC 期末考试", drafted.AddDays(2));
+            var proposal = new CogniCustos.Contracts.Proposal("d", "plan", "s", [StudyPlanner.ChangeOf(one, drafted, false, false)],
+                CogniCustos.Contracts.ProposalStatus.Pending, DateTimeOffset.Now);
+            var review = StudyPlanner.Review(monday, proposal, tasks, [], null);
+            Console.WriteLine($"      held: {heldReason?.Reason} '{heldReason?.Line}'; full calendar: {noTime?.Reason}; more fit {review.MoreFits}");
+            return Task.FromResult(heldReason is { Reason: "guidance" } && heldReason.Line!.Contains("1 小时") && noTime is { Reason: "no-time" } && review.MoreFits == 2);
+        });
+
         await Check("plan F2-1: a waiting draft is read against today's guidance and deadlines, block by block", () =>
         {
             // the guidance now says "每天最多 1 小时"; one block starts before 9:00, one comes after the task's deadline

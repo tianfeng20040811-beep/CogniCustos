@@ -5889,6 +5889,7 @@ internal static partial class Program
         await ReaderActionChecksAsync();
         await AvatarChecksAsync();
         await WaitingChecksAsync();
+        await ElsewhereChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

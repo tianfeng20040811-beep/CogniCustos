@@ -587,6 +587,7 @@ public sealed partial class CogniCustosRuntime
         // the primary cloud model is only ever registered behind the guard: chat, the reader and
         // the review sheet cannot reach the cloud around the local check
         cloudModels.SetGuard(provider => new GuardedModelProvider(provider, outbound));
+        localModels.SetElsewhereGuard(provider => new GuardedModelProvider(provider, outbound)); // design 04, G15
 
         var rt = new CogniCustosRuntime(data, root, sandbox, gate, tasks, schedule, raw, knowledge, registry, models, selfDocs, checker, audit)
         {
@@ -1213,12 +1214,13 @@ public sealed partial class CogniCustosRuntime
     /// count as booked; the study plan's own draft does not) and the student's guidance box. Nothing is written.
     /// </summary>
     public async Task<StudyPlanDraft> DraftStudyPlanAsync(DateTime now, CancellationToken ct = default,
-        IReadOnlyList<PlannedBlock>? keep = null, IReadOnlyList<(DateOnly Day, TimeSpan From, TimeSpan To)>? avoid = null)
+        IReadOnlyList<PlannedBlock>? keep = null, IReadOnlyList<(DateOnly Day, TimeSpan From, TimeSpan To)>? avoid = null,
+        IReadOnlyList<string>? scope = null)
     {
         var tasks = await Tasks.ListAsync(ct).ConfigureAwait(false);
         var calendar = (await PlanCalendarAsync(now, ct).ConfigureAwait(false)).ToList();
         calendar.AddRange(WaitingBlocks());
-        return StudyPlanner.Draft(now, tasks, calendar, StudyGuidance(), keep: keep, avoid: avoid);
+        return StudyPlanner.Draft(now, tasks, calendar, StudyGuidance(), keep: keep, avoid: avoid, scope: scope);
     }
 
     /// <summary>The calendar a plan reads: from a few weeks back (earlier study blocks count for their task) to the end of the window.</summary>
@@ -1266,7 +1268,8 @@ public sealed partial class CogniCustosRuntime
     private async Task<PlanReview> ReviewCoreAsync(Proposal proposal, DateTime now, CancellationToken ct)
     {
         var tasks = await Tasks.ListAsync(ct).ConfigureAwait(false);
-        var calendar = await PlanCalendarAsync(now, ct).ConfigureAwait(false);
+        // design 02, R35 (F3-4): other proposals' entries still waiting are drawn and count as booked, never as a conflict
+        var calendar = (await PlanCalendarAsync(now, ct).ConfigureAwait(false)).Concat(WaitingBlocks()).ToList();
         return StudyPlanner.Review(now, proposal, tasks, calendar, StudyGuidance());
     }
 
@@ -1300,7 +1303,7 @@ public sealed partial class CogniCustosRuntime
         try
         {
             var expired = await ExpireCoreAsync(now, ct, keepNotice: false).ConfigureAwait(false);
-            var answer = await PlanCoreAsync(now, ct).ConfigureAwait(false);
+            var answer = await PlanCoreAsync(now, ct, ask?.Scope).ConfigureAwait(false);
             var sentence = PlanSentences.Join(expired ?? string.Empty, answer.Sentence, Followed(answer, ask));
             return answer with { Sentence = sentence, ExpiredNote = expired };
         }
@@ -1310,7 +1313,7 @@ public sealed partial class CogniCustosRuntime
         }
     }
 
-    private async Task<StudyPlanAnswer> PlanCoreAsync(DateTime now, CancellationToken ct)
+    private async Task<StudyPlanAnswer> PlanCoreAsync(DateTime now, CancellationToken ct, IReadOnlyList<string>? scope = null)
     {
         var today = DateOnly.FromDateTime(now);
         if (PendingStudyPlan() is { } waiting)
@@ -1327,7 +1330,7 @@ public sealed partial class CogniCustosRuntime
             return await ReplanCoreAsync(waiting, now, ReplanMode.TopUp, ct).ConfigureAwait(false);
         }
 
-        var draft = await DraftStudyPlanAsync(now, ct).ConfigureAwait(false);
+        var draft = await DraftStudyPlanAsync(now, ct, scope: scope).ConfigureAwait(false);
         var outcome = StudyPlanner.OutcomeOf(draft);
         if (outcome != PlanOutcome.Drafted)
             return new StudyPlanAnswer(null, outcome, draft, SentenceFor(outcome, draft, today));
@@ -1388,9 +1391,17 @@ public sealed partial class CogniCustosRuntime
     private static string Followed(StudyPlanAnswer answer, PlanAsk? ask)
     {
         if (ask is null || answer.Outcome is not (PlanOutcome.Drafted or PlanOutcome.Reopened or PlanOutcome.ToppedUp)) return string.Empty;
+        // R36: say what the plan was limited to, or that a name given while a draft waits was not planned on its own
+        var scoped = answer.Draft?.Scope is { Count: > 0 } used
+            ? PromptLanguage.L($"只排了名字里有“{string.Join("”“", used)}”的 {answer.Draft.Work.Count} 项。",
+                $"Only the {answer.Draft.Work.Count} item(s) whose name has \"{string.Join("\", \"", used)}\" were planned.")
+            : ask.Scope is { Count: > 0 } && answer.Outcome == PlanOutcome.Reopened
+                ? PromptLanguage.L("这次点名的没有另排。", "What you named this time was not planned separately.")
+                : string.Empty;
         return PlanSentences.Join(
             ask.OtherPeriod is { Length: > 0 } period ? PlanSentences.OtherPeriod(period) : string.Empty,
-            ask.TimeAskList.Count > 0 ? PlanSentences.TimeAsks(ask.TimeAskList) : string.Empty);
+            ask.TimeAskList.Count > 0 ? PlanSentences.TimeAsks(ask.TimeAskList) : string.Empty,
+            scoped);
     }
 
     private static int Minutes(IEnumerable<ReviewedBlock> blocks) => blocks.Sum(b => (int)(b.Block.End - b.Block.Start).TotalMinutes);
@@ -1440,7 +1451,7 @@ public sealed partial class CogniCustosRuntime
         }
 
         var avoid = moved.Select(b => (b.Date, b.Start, b.End)).ToList();
-        var draft = await DraftStudyPlanAsync(now, ct, keep, avoid).ConfigureAwait(false);
+        var draft = await DraftStudyPlanAsync(now, ct, keep, avoid, StudyPlanner.ScopeOf(proposal)).ConfigureAwait(false); // R36: the scope stays
         var keptCount = draft.Blocks.Count(b => keep.Any(k => Same(k, b)));
         var worked = mode switch
         {
@@ -1755,6 +1766,8 @@ public sealed partial class CogniCustosRuntime
 
         var blocks = new List<string>();
         var box = store.Latest(SandboxStore.GuidanceSection)?.Text?.Trim() ?? string.Empty;
+        // design 02, R33 (F3-3): a cloud model gets the time rules the planner read, not the student's own sentences about time
+        if (forCloud) box = StudyPlanner.GuidanceForCloud(box);
         if (box.Length > 0)
         {
             var header = forRequest

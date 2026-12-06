@@ -25,6 +25,12 @@ internal static partial class Program
                 "a block against the guidance does not look like a problem");
             var after = new PlanBlockItem(plan.Blocks[2], "Quiz", "PlanHue1", "PlanTint1", "today", 1, 1, false, _ => { });
             Check(after.SecondLine == Localizer.Get("Plan.State.AfterDue"), "an after-deadline block has the wrong reason");
+
+            // design 02, F2-4: the shortfall says why, and a waiting draft says how many more would fit
+            var held = new PlanShortfall("t1", "Final", monday, 180) { Reason = "guidance", Line = "max 1 h a day" };
+            Check(StudyPlanText.UnplacedItem(held) == string.Format(Localizer.Get("Plan.UnplacedItem.Guidance"), "Final", StudyPlanText.Hours(180), "max 1 h a day"),
+                StudyPlanText.UnplacedItem(held));
+            Check(PlanMoreFits.Text(2).Contains('2') && PlanMoreFits.Text(0).Length == 0, "the 'more would fit' line is wrong");
         });
     }
 }

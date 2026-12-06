@@ -1778,4 +1778,10 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Plan.Cannot.Guidance.One">{0} block goes against your guidance</x:String>
   <x:String x:Key="Plan.Cannot.AfterDue">{0} blocks are after their deadline</x:String>
   <x:String x:Key="Plan.Cannot.AfterDue.One">{0} block is after its deadline</x:String>
+  <x:String x:Key="Plan.UnplacedItem.NoTime">{0} is {1} h short (no free time)</x:String>
+  <x:String x:Key="Plan.UnplacedItem.Guidance">{0} is {1} h short (held back by “{2}”)</x:String>
+  <x:String x:Key="Plan.UnplacedItem.Guidances">{0} is {1} h short (held back by your guidance taken together)</x:String>
+  <x:String x:Key="Plan.MoreFits">Your tasks or guidance changed: {0} more blocks would fit now. Use “{1}”.</x:String>
+  <x:String x:Key="Plan.MoreFits.One">Your tasks or guidance changed: {0} more block would fit now. Use “{1}”.</x:String>
+  <x:String x:Key="Plan.Busy.Waiting">To confirm: {0}</x:String>
 </ResourceDictionary>

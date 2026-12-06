@@ -168,6 +168,7 @@ public sealed partial class RuntimeShellDataSource
             Passed = review.Passed,
             PastExams = review.PastExams.Select(t => t.Title).ToList(),
             TooLate = review.TooLate,
+            MoreFits = review.MoreFits,
         };
     }
 
@@ -200,7 +201,7 @@ public sealed partial class RuntimeShellDataSource
                 || day < first || day > first.AddDays(PlanDays - 1)) continue;
             // an entry with no clock time (the portal's all-day deadline) takes no time and is not drawn
             if (ParseClock(entry.Start) is not { } start || ParseClock(entry.End) is not { } end || end <= start) continue;
-            busy.Add(new PlanBusy(ToDate(day), start, end, entry.Title));
+            busy.Add(new PlanBusy(ToDate(day), start, end, entry.Title) { Waiting = entry.Id == 0 }); // R35: id 0 = still waiting
         }
 
         var excluded = new List<PlanExcluded>();
@@ -211,7 +212,7 @@ public sealed partial class RuntimeShellDataSource
                 .Select(x => new PlanExcluded(date, x.From, x.To, x.Reason)));
         }
 
-        var shortfalls = unplaced.Select(u => new PlanShortfall(TaskKey(u.TaskId), u.Title, ToDate(u.Due), u.MinutesLeft)).ToList();
+        var shortfalls = unplaced.Select(u => new PlanShortfall(TaskKey(u.TaskId), u.Title, ToDate(u.Due), u.MinutesLeft) { Reason = u.Reason, Line = u.Line }).ToList();
         return new StudyPlanSnapshot(today, PlanDays, now, preferences.Earliest, preferences.Latest, tasks,
             blocks.OrderBy(b => b.Date).ThenBy(b => b.Start).ToList(), busy, excluded, shortfalls,
             preferences.AppliedLines, preferences.Unread, reference, null);

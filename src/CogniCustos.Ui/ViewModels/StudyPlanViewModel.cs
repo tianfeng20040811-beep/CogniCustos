@@ -550,6 +550,7 @@ public sealed class StudyPlanViewModel : ObservableObject
             if (_plan is { Unread.Count: > 0 }) list.Add(("unread", UnreadText));
             if (TooLateText.Length > 0) list.Add(("toolate", TooLateText));
             if (PastExamsText.Length > 0) list.Add(("pastexams", PastExamsText));
+            if (_plan is { MoreFits: > 0 } more) list.Add(("morefits", PlanMoreFits.Text(more.MoreFits))); // design 02, R20
             return list;
         }
     }
@@ -645,9 +646,10 @@ public sealed class StudyPlanViewModel : ObservableObject
         {
             if (_plan is null || _plan.Unplaced.Count == 0) return string.Empty;
             var today = _plan.Now.Date;
-            if (_plan.Unplaced.Count == 1) return StudyPlanText.Shortfall(_plan.Unplaced[0], _plan);
-            var list = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unplaced.Select(m =>
-                string.Format(Localizer.Get("Plan.UnplacedItem"), m.Title, StudyPlanText.Hours(m.MinutesLeft))));
+            // design 02, R23: with a reason worked out, the item says it (no free time / held back by a guidance line)
+            if (_plan.Unplaced.Count == 1)
+                return _plan.Unplaced[0].Reason is null ? StudyPlanText.Shortfall(_plan.Unplaced[0], _plan) : StudyPlanText.UnplacedItem(_plan.Unplaced[0]);
+            var list = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unplaced.Select(StudyPlanText.UnplacedItem));
             return string.Format(Localizer.Get("Plan.UnplacedMany"), _plan.Unplaced.Count, list);
         }
     }
@@ -997,7 +999,9 @@ public sealed class StudyPlanViewModel : ObservableObject
                 continue;
             }
 
-            var placedBox = new PlanBusyBox(entry.Start, entry.End, entry.Title, lane, BusyLook);
+            var placedBox = entry.Waiting
+                ? new PlanBusyBox(entry.Start, entry.End, string.Format(Localizer.Get("Plan.Busy.Waiting"), entry.Title), lane, PlanBusyLook.Waiting) { IsWaiting = true }
+                : new PlanBusyBox(entry.Start, entry.End, entry.Title, lane, BusyLook);
             lanes[lane] = placedBox;
             placed.Add(placedBox);
         }
@@ -1140,6 +1144,9 @@ public sealed class PlanWashBox : PlanBox
 /// </summary>
 public sealed record PlanBusyLook(string Key, string Fill, string Line, string? Bar, string Ink, string TimeInk)
 {
+    /// <summary>Design 02, R35: still waiting in To confirm: white, no bar, quiet text; the page draws a dashed outline.</summary>
+    public static readonly PlanBusyLook Waiting = new("waiting", "Card", "Card", null, "Text3", "Text3");
+
     /// <summary>Solid grey with a grey side bar: clearly there, never mistaken for a coloured study block.</summary>
     public static readonly PlanBusyLook Grey = new("grey", "PlanBusyGreyFill", "PlanBusyGreyLine", "PlanBusyGreyBar",
         "PlanBusyGreyInk", "PlanBusyGreyTime");
@@ -1175,6 +1182,9 @@ public sealed class PlanBusyBox : PlanBox
     public string Fill => _look.Fill;
 
     public string Line => _look.Line;
+
+    /// <summary>Design 02, R35 (F3-4): another proposal's entry still waiting: dashed outline, "待确认：…".</summary>
+    public bool IsWaiting { get; init; }
 
     public string? Bar => _look.Bar;
 

@@ -10,7 +10,13 @@ namespace CogniCustos.Core;
 public sealed record PlannedBlock(DateOnly Date, TimeSpan Start, TimeSpan End, int TaskId, string Title, DateOnly Due);
 
 /// <summary>Work the plan could not place, and why.</summary>
-public sealed record UnplacedWork(int TaskId, string Title, DateOnly Due, int MinutesLeft);
+public sealed record UnplacedWork(int TaskId, string Title, DateOnly Due, int MinutesLeft)
+{
+    /// <summary>Design 02, R23 (F2-4): "no-time", "guidance" (held back by <see cref="Line"/>), "guidances" (several together); null when not worked out.</summary>
+    public string? Reason { get; init; }
+
+    public string? Line { get; init; }
+}
 
 /// <summary>An open task's deadline inside the planned days (not passed yet: the page flags only those).</summary>
 public sealed record PlanDeadline(int TaskId, string Title, DateOnly Due);
@@ -76,6 +82,9 @@ public sealed record StudyPlanDraft(DateOnly From, int Days, IReadOnlyList<Plann
     /// blocks left for next week. Not "could not be placed".
     /// </summary>
     public IReadOnlyDictionary<int, int> Later { get; init; } = new Dictionary<int, int>();
+
+    /// <summary>Design 02, R36: the fragments the plan was limited to; null when every task was planned.</summary>
+    public IReadOnlyList<string>? Scope { get; init; }
 }
 
 /// <summary>
@@ -98,6 +107,9 @@ public sealed record PlanReview(string ProposalId, DateOnly From, int Days, Date
     IReadOnlyList<ReviewedBlock> Blocks, IReadOnlyList<PlanWork> Work, IReadOnlyList<UnplacedWork> Unplaced,
     IReadOnlyList<TaskItem> PastExams, int TooLate, PlanPreferences Preferences, IReadOnlyList<ScheduleBlock> Busy)
 {
+    /// <summary>Design 02, R20 (F2-4): blocks a top-up would add now, shown only when nothing was left out; 0 otherwise.</summary>
+    public int MoreFits { get; init; }
+
     /// <summary>The blocks that would be written: not left out, not over, not off.</summary>
     public IReadOnlyList<ReviewedBlock> Live => Blocks.Where(b => !b.LeftOut && !b.Over && b.Issue != BlockIssue.Off).ToList();
 
@@ -135,16 +147,27 @@ public static partial class StudyPlanner
     /// <summary>
     /// Draft the coming days. <paramref name="keep"/>: blocks that stay where they are (they count
     /// for their task); <paramref name="avoid"/>: time not to use again (blocks the student removed).
-    /// <paramref name="scope"/> is P3 (named subjects) and is not read yet.
+    /// <paramref name="scope"/> (design 02, R36): fragments the student named; when they name at least one task but not
+    /// all, only those are planned.
     /// </summary>
     public static StudyPlanDraft Draft(DateTime now, IReadOnlyList<TaskItem> tasks, IReadOnlyList<ScheduleBlock> calendar,
         string? guidance, int days = 7, IReadOnlyList<PlannedBlock>? keep = null,
-        IReadOnlyList<(DateOnly Day, TimeSpan From, TimeSpan To)>? avoid = null, IReadOnlyList<string>? scope = null)
+        IReadOnlyList<(DateOnly Day, TimeSpan From, TimeSpan To)>? avoid = null, IReadOnlyList<string>? scope = null, bool explain = true)
     {
         var today = DateOnly.FromDateTime(now);
         var last = today.AddDays(days - 1);
         var preferences = ReadPreferences(guidance);
         var (work, pastExams, tooLate) = Choose(now, tasks, calendar, last);
+        IReadOnlyList<string>? usedScope = null;
+        if (scope is { Count: > 0 })
+        {
+            var named = work.Where(w => Named(w.Task.Title, scope)).ToList();
+            if (named.Count > 0 && named.Count < work.Count)
+            {
+                work = named;
+                usedScope = scope;
+            }
+        }
 
         var busy = calendar
             .Where(b => DateOnly.TryParseExact(b.Date, "yyyy-MM-dd", out var day) && day >= today && day <= last)
@@ -209,6 +232,27 @@ public static partial class StudyPlanner
             .Select(w => new PlanDeadline(w.Task.Id, w.Task.Title, w.Day))
             .ToList();
 
+        // R23 (F2-4): why each item could not be placed, by trying again without the guidance, then without one line at a time
+        if (explain && unplaced.Count > 0)
+        {
+            var bare = Draft(now, tasks, calendar, null, days, keep, avoid, scope, explain: false);
+            var lines = (guidance ?? string.Empty).Replace("\r", "").Split('\n');
+            for (var u = 0; u < unplaced.Count; u++)
+            {
+                var id = unplaced[u].TaskId;
+                if (bare.Unplaced.Any(x => x.TaskId == id)) { unplaced[u] = unplaced[u] with { Reason = "no-time" }; continue; }
+                string? line = null;
+                foreach (var applied in preferences.AppliedLines)
+                {
+                    var without = string.Join("\n", lines.Where(l => l.Trim() != applied.Trim()));
+                    if (without == string.Join("\n", lines)) continue; // a line read from inside a sentence: not removable alone
+                    if (!Draft(now, tasks, calendar, without, days, keep, avoid, scope, explain: false).Unplaced.Any(x => x.TaskId == id)) { line = applied; break; }
+                }
+
+                unplaced[u] = unplaced[u] with { Reason = line is null ? "guidances" : "guidance", Line = line };
+            }
+        }
+
         return new StudyPlanDraft(today, days, planned.OrderBy(b => b.Date).ThenBy(b => b.Start).ToList(), busy,
             deadlines, unplaced, preferences)
         {
@@ -216,6 +260,7 @@ public static partial class StudyPlanner
             PastExams = pastExams,
             TooLate = tooLate,
             Later = later,
+            Scope = usedScope,
         };
     }
 
@@ -234,6 +279,45 @@ public static partial class StudyPlanner
         share = (int)(Math.Ceiling(share / (double)longest) * longest);
         share = Math.Max(share, Math.Min(longest, missing));
         return Math.Min(share, missing);
+    }
+
+    /// <summary>
+    /// R36: a task is named when a Chinese fragment shares two or more characters in a row with its name, or a Latin
+    /// fragment appears in it as a whole word.
+    /// </summary>
+    public static bool Named(string title, IReadOnlyList<string> scope)
+    {
+        foreach (var fragment in scope)
+        {
+            if (fragment.Any(c => c >= '\u4e00' && c <= '\u9fff'))
+            {
+                for (var i = 0; i + 2 <= fragment.Length; i++)
+                    if (title.Contains(fragment.Substring(i, 2), StringComparison.Ordinal)) return true;
+            }
+            else if (Regex.IsMatch(title, @"(?<![A-Za-z0-9])" + Regex.Escape(fragment) + @"(?![A-Za-z0-9])", RegexOptions.IgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The scope a staged draft was made with (read back for re-planning and topping up).</summary>
+    public static IReadOnlyList<string>? ScopeOf(Proposal proposal)
+    {
+        foreach (var change in proposal.Changes)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(change.Payload);
+                if (doc.RootElement.TryGetProperty("scope", out var s) && s.ValueKind == JsonValueKind.Array)
+                    return s.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList();
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        return null;
     }
 
     /// <summary>R22: the default effort minus the study time the calendar holds and the live draft blocks; under 30 minutes is 0.</summary>
@@ -528,7 +612,7 @@ public static partial class StudyPlanner
     public static Proposal? Stage(IApprovalGate gate, StudyPlanDraft draft, DateOnly drafted)
     {
         if (draft.Blocks.Count == 0) return null;
-        return gate.ProposeSet(TitleFor(draft.Blocks.Count), Summary, ChangesFor(draft.Blocks, drafted), Tag);
+        return gate.ProposeSet(TitleFor(draft.Blocks.Count), Summary, ChangesFor(draft.Blocks, drafted, scope: draft.Scope), Tag);
     }
 
     /// <summary>
@@ -593,7 +677,8 @@ public static partial class StudyPlanner
             if (proposed[i] is not { MovedAway: false } p || !open.Contains(p.Block.TaskId)) continue;
             var b = p.Block;
             var over = b.Date.ToDateTime(TimeOnly.MinValue) + b.End <= now;
-            var clash = over ? null : busy.FirstOrDefault(x => x.Date == b.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            // R35: an entry still waiting (id 0) is not a conflict until it is confirmed
+            var clash = over ? null : busy.FirstOrDefault(x => x.Id != 0 && x.Date == b.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                                                             && Clock(x.Start) < b.End && b.Start < Clock(x.End));
             reviewed.Add(new ReviewedBlock(i, b, p.LeftOut, over, clash is null ? BlockIssue.None : BlockIssue.Calendar, clash?.Title));
         }
@@ -635,9 +720,19 @@ public static partial class StudyPlanner
             .ToList();
 
         var passed = reviewed.Count(r => r.Over && !r.LeftOut);
+
+        // R20: a trial top-up with the live, sound blocks kept and the left-out ones' time avoided
+        var moreFits = 0;
+        if (!reviewed.Any(r => r.LeftOut))
+        {
+            var keep = reviewed.Where(r => !r.Over && r.Issue == BlockIssue.None).Select(r => r.Block).ToList();
+            var trial = Draft(now, tasks, calendar, guidance, PlanDays, keep, explain: false);
+            moreFits = Math.Max(0, trial.Blocks.Count - keep.Count(k => trial.Blocks.Any(b => b.Date == k.Date && b.Start == k.Start && b.TaskId == k.TaskId)));
+        }
+
         return new PlanReview(proposal.Id, today, PlanDays, now, DraftedOf(proposal), passed,
             reviewed.OrderBy(r => r.Block.Date).ThenBy(r => r.Block.Start).ToList(), work, unplaced, pastExams, tooLate,
-            ReadPreferences(guidance), busy);
+            ReadPreferences(guidance), busy) { MoreFits = moreFits };
     }
 
     /// <summary>
@@ -791,6 +886,48 @@ public static partial class StudyPlanner
     private static readonly Regex StudyTalk = Ci(@"复习|学习|\b(?:study|revision|revise)\b");
 
     private static bool AboutScheduling(string clause) => TimeTalk.IsMatch(clause) || (PlanVerb.IsMatch(clause) && StudyTalk.IsMatch(clause));
+
+    /// <summary>
+    /// Design 02, R33 (F3-3): the guidance box as a cloud model may see it. Split into sentences (。！？.!? and line ends,
+    /// never commas, since the reason often follows a comma); a sentence with any clause about scheduling is not sent;
+    /// what the planner understood goes out as one rule line without reasons. Other sentences go as they are.
+    /// </summary>
+    public static string GuidanceForCloud(string? guidance)
+    {
+        var text = (guidance ?? string.Empty).Trim();
+        if (text.Length == 0) return string.Empty;
+        var kept = new List<string>();
+        var dropped = false;
+        foreach (Match m in Regex.Matches(text, @"[^。！？.!?\n]+[。！？.!?]?"))
+        {
+            var sentence = m.Value.Trim();
+            if (sentence.Length == 0) continue;
+            var clauses = Regex.Split(sentence, @"[，,；;、]");
+            if (clauses.Any(c => AboutScheduling(c))) { dropped = true; continue; }
+            kept.Add(sentence);
+        }
+
+        if (dropped)
+        {
+            var p = ReadPreferences(text);
+            var zh = PromptLanguage.Code == "zh";
+            string Hm(TimeSpan t) => t.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+            string H(int minutes) => (minutes / 60.0).ToString("0.#", CultureInfo.InvariantCulture);
+            var rules = new List<string>
+            {
+                (zh ? "可用时间 " : "Available ") + Hm(p.Earliest) + "–" + Hm(p.Latest),
+                zh ? $"每天最多 {H(p.MaxMinutesPerDay)} 小时" : $"at most {H(p.MaxMinutesPerDay)} h a day",
+            };
+            if (p.MaxMinutesPerSession is { } s) rules.Add(zh ? $"每次最多 {H(s)} 小时" : $"at most {H(s)} h a session");
+            if (p.MaxMinutesPerWeek is { } w) rules.Add(zh ? $"每周最多 {H(w)} 小时" : $"at most {H(w)} h a week");
+            if (p.Excluded.Count > 0)
+                rules.Add((zh ? "不排：" : "Not: ") + string.Join(zh ? "、" : ", ",
+                    p.Excluded.Select(x => CultureInfo.GetCultureInfo(zh ? "zh-CN" : "en-GB").DateTimeFormat.GetAbbreviatedDayName(x.Day) + " " + Hm(x.From) + "–" + Hm(x.To))));
+            kept.Add(string.Join(zh ? "；" : "; ", rules));
+        }
+
+        return string.Join(" ", kept);
+    }
 
     private static readonly Regex Only = new(@"只|仅|\bonly\b|hanya|sahaja", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 

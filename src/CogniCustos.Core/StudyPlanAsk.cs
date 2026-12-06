@@ -139,7 +139,27 @@ public static partial class StudyPlanner
         if (OtherPeople.IsMatch(text) && !FirstPerson.IsMatch(text)) return new PlanAsk(PlanAskKind.None);
         if (clauses.Any(IsConcreteTime)) return new PlanAsk(PlanAskKind.None);
 
-        return new PlanAsk(PlanAskKind.Draft, OtherPeriodOf(clauses), TimeAsksOf(clauses));
+        var scope = ScopeOf(text);
+        return new PlanAsk(PlanAskKind.Draft, OtherPeriodOf(clauses), TimeAsksOf(clauses), scope.Count > 0 ? scope : null);
+    }
+
+    private static readonly Regex ScopeNoise = R(@"的|和|与|跟|及|把|这|那|我|你|一下|一个|一份|个|份|给|帮|排|做|安排|计划|课程|科目|门");
+
+    /// <summary>
+    /// Design 02, R36 (F3-5): what is left of the message once the request words, verbs, study and plan words, times and
+    /// small words are taken out: runs of two or more Chinese characters, and Latin words with a digit or all in capitals
+    /// (CAT304, SDLC). Ordinary English words are not names.
+    /// </summary>
+    public static IReadOnlyList<string> ScopeOf(string text)
+    {
+        var rest = text;
+        foreach (var r in new[] { RequestWord, ArrangeVerb, StudyWord, PlanNoun, NounVerb, ClockWord, DayWord, PartOfDay, WholePart, Repeat, Particles, ScopeNoise })
+            rest = r.Replace(rest, " ");
+        var parts = new List<string>();
+        foreach (Match m in Regex.Matches(rest, @"[\u4e00-\u9fff]{2,}")) parts.Add(m.Value);
+        foreach (Match m in Regex.Matches(rest, @"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*[0-9][A-Za-z0-9]*|(?<![A-Za-z0-9])[A-Z]{2,}[0-9]*(?![A-Za-z])"))
+            if (!parts.Contains(m.Value)) parts.Add(m.Value);
+        return parts;
     }
 
     /// <summary>

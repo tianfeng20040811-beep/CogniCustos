@@ -32,13 +32,30 @@ public sealed record PlanBlock(string Key, string TaskKey, DateTime Date, TimeSp
 }
 
 /// <summary>Something already in the calendar on one of the plan's days.</summary>
-public sealed record PlanBusy(DateTime Date, TimeSpan Start, TimeSpan End, string Title);
+public sealed record PlanBusy(DateTime Date, TimeSpan Start, TimeSpan End, string Title)
+{
+    /// <summary>Design 02, R35 (F3-4): another proposal's entry still waiting in To confirm: drawn dashed, "待确认：…".</summary>
+    public bool Waiting { get; init; }
+}
 
 /// <summary>Time the student's guidance keeps free, with the guidance line that says so.</summary>
 public sealed record PlanExcluded(DateTime Date, TimeSpan From, TimeSpan To, string Reason);
 
 /// <summary>A task whose time did not all fit before its deadline.</summary>
-public sealed record PlanShortfall(string TaskKey, string Title, DateTime Due, int MinutesLeft);
+/// <summary>Design 02, R20: how many more blocks a top-up would add to a waiting draft (set by the source; 0 when not known).</summary>
+public static class PlanMoreFits
+{
+    public static string Text(int count) => count <= 0 ? string.Empty
+        : StudyPlanText.Counted("Plan.MoreFits", count, count, CogniCustos.Ui.Localization.Localizer.Get("Plan.Replan"));
+}
+
+public sealed record PlanShortfall(string TaskKey, string Title, DateTime Due, int MinutesLeft)
+{
+    /// <summary>Design 02, R23: "no-time", "guidance" (with <see cref="Line"/>), "guidances"; null: not worked out.</summary>
+    public string? Reason { get; init; }
+
+    public string? Line { get; init; }
+}
 
 /// <summary>
 /// A study plan with everything needed to draw it: the days it covers, what is already in the
@@ -82,6 +99,9 @@ public sealed record StudyPlanSnapshot(
     PlanCovered? Covered = null,
     string? Notice = null)
 {
+    /// <summary>Design 02, R20 (F2-4): blocks a top-up would add to a waiting draft; 0 when none or not known.</summary>
+    public int MoreFits { get; init; }
+
     /// <summary>
     /// The blocks that count (R7): chosen and not over. Every number the student sees (card, facts, answer,
     /// small week, total, confirmation) is counted from these.
@@ -274,8 +294,7 @@ public static class StudyPlanText
         var live = plan.LiveBlocks;
         if (live.Count == 0)
         {
-            var items = string.Join(Localizer.Get("Plan.ListSeparator"), plan.Unplaced.Select(m =>
-                string.Format(Localizer.Get("Plan.UnplacedItem"), m.Title, Hours(m.MinutesLeft))));
+            var items = string.Join(Localizer.Get("Plan.ListSeparator"), plan.Unplaced.Select(UnplacedItem));
             return string.Format(Localizer.Get("Plan.Reply.NoneFit"), items);
         }
 
@@ -293,6 +312,15 @@ public static class StudyPlanText
         if (plan.Unread.Count > 0) parts.Add(Localizer.Get("Plan.Reply.Unread"));
         return Sentences(parts);
     }
+
+    /// <summary>Design 02, R23 (F2-4): "期末考试还差 3 小时（被指导“每天最多 1 小时”挡住）".</summary>
+    public static string UnplacedItem(PlanShortfall m) => m.Reason switch
+    {
+        "no-time" => string.Format(Localizer.Get("Plan.UnplacedItem.NoTime"), m.Title, Hours(m.MinutesLeft)),
+        "guidance" when m.Line is not null => string.Format(Localizer.Get("Plan.UnplacedItem.Guidance"), m.Title, Hours(m.MinutesLeft), m.Line),
+        "guidances" => string.Format(Localizer.Get("Plan.UnplacedItem.Guidances"), m.Title, Hours(m.MinutesLeft)),
+        _ => string.Format(Localizer.Get("Plan.UnplacedItem"), m.Title, Hours(m.MinutesLeft)),
+    };
 
     /// <summary>The note above that answer: nothing is written until the student confirms.</summary>
     public static string? ReplyNote(StudyPlanSnapshot plan) =>
