@@ -1584,4 +1584,6 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Demo.Image.CardTitle">SDLC midterm quiz (sample)</x:String>
   <x:String x:Key="Demo.Image.Words">next Thursday 2 pm</x:String>
   <x:String x:Key="Composer.Image.Pasted">Pasted picture</x:String>
+  <x:String x:Key="Study.Doc.InKnowledge">in your knowledge base</x:String>
+  <x:String x:Key="Study.Doc.AddToKnowledge">Add to your knowledge base</x:String>
 </ResourceDictionary>

@@ -5062,6 +5062,7 @@ internal static partial class Program
         KnowledgeFullTests();
         ImageCardTests();
         PolishP2Tests();
+        StudyKnowledgeTests();
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;

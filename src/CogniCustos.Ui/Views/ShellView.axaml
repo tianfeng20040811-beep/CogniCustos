@@ -897,11 +897,19 @@
                             <StackPanel Spacing="3">
                               <TextBlock Classes="body" Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
                               <TextBlock Classes="caption" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
+                              <TextBlock Classes="caption" FontSize="12" Text="{Binding KnowledgeNote}" IsVisible="{Binding InKnowledge}" Foreground="{DynamicResource OkInk}" />
                             </StackPanel>
                           </Button>
-                          <Button Grid.Column="1" Classes="mini" Classes.filled="{Binding IsSelected}"
-                                  Margin="12,0,0,0" VerticalAlignment="Center"
-                                  Content="{DynamicResource Study.Continue}" Command="{Binding ContinueCommand}" />
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="12,0,0,0" VerticalAlignment="Center">
+                            <!-- design 06, F11: not in the knowledge base yet: one press opens the import dialog with this file -->
+                            <Button Name="StudyAddToKnowledge" Classes="icon" Width="36" Height="36" IsVisible="{Binding CanAddToKnowledge}"
+                                    Command="{Binding AddToKnowledgeCommand}" ToolTip.Tip="{DynamicResource Study.Doc.AddToKnowledge}"
+                                    AutomationProperties.Name="{DynamicResource Study.Doc.AddToKnowledge}">
+                              <TextBlock Classes="glyph" Text="&#xE8E5;" FontSize="13" Foreground="{DynamicResource Text2}" />
+                            </Button>
+                            <Button Classes="mini" Classes.filled="{Binding IsSelected}" VerticalAlignment="Center"
+                                    Content="{DynamicResource Study.Continue}" Command="{Binding ContinueCommand}" />
+                          </StackPanel>
                           <Button Grid.Column="2" Classes="icon" Width="36" Height="36" Margin="4,0,0,0"
                                   VerticalAlignment="Center" IsVisible="{Binding ForgetIdle}"
                                   Command="{Binding ForgetCommand}" ToolTip.Tip="{Binding ForgetTip}"

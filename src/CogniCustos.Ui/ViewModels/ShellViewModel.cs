@@ -396,6 +396,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         WirePortalBin();
         // design 06, F7: "问助手" under a search that found nothing asks the words as a question
         Study.Knowledge.AskAssistant = words => { InputText = words; SubmitInputCommand.Execute(null); };
+        Study.AddToKnowledgeRequested += path => _ = ImportMaterialsAsync([path]);
         _reminderTimer.Start();
         CheckReminders(_clock());
 

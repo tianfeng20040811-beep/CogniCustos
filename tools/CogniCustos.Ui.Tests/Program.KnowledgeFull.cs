@@ -108,3 +108,27 @@ internal static partial class Program
         });
     }
 }
+
+/// <summary>Design 06 (8.2, F11): lectures already in the knowledge base say so; the others offer to add it.</summary>
+internal static partial class Program
+{
+    private static void StudyKnowledgeTests()
+    {
+        Test("study_rows_say_in_the_knowledge_base_or_offer_to_add", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            Pump();
+            var rows = vm.Study.Documents.ToList();
+            var stored = rows.FirstOrDefault(r => r.InKnowledge);
+            var other = rows.FirstOrDefault(r => !r.InKnowledge);
+            Check(stored is not null && stored.KnowledgeNote == Localizer.Get("Study.Doc.InKnowledge") && !stored.CanAddToKnowledge,
+                "a lecture in the knowledge base does not say so");
+            Check(other is not null && other.CanAddToKnowledge, "a lecture not in the knowledge base has no add button");
+            var buttons = w.GetVisualDescendants().OfType<Button>().Where(b => b.Name == "StudyAddToKnowledge" && b.IsEffectivelyVisible).ToList();
+            Check(buttons.Count == rows.Count(r => r.CanAddToKnowledge), "the add buttons do not match the rows");
+            other!.AddToKnowledgeCommand.Execute(null);
+            PumpUntil(() => vm.ImportOpen, "the import dialog");
+            Check(vm.ImportOpen, "the import dialog did not open with this lecture");
+        });
+    }
+}

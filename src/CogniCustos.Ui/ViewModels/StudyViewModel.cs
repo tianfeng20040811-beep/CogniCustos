@@ -12,9 +12,12 @@ public sealed class StudyDocumentRow : ObservableObject
     private bool _forgetArmed;
 
     public StudyDocumentRow(StudyDocument document, Action<StudyDocumentRow> select,
-        Action<StudyDocumentRow> open, Action<StudyDocumentRow> forget)
+        Action<StudyDocumentRow> open, Action<StudyDocumentRow> forget, bool inKnowledge = false,
+        Action<StudyDocumentRow>? addToKnowledge = null)
     {
         Document = document;
+        InKnowledge = inKnowledge;
+        AddToKnowledgeCommand = new RelayCommand(() => addToKnowledge?.Invoke(this));
         SelectCommand = new RelayCommand(() => select(this));
         ContinueCommand = new RelayCommand(() => open(this));
 
@@ -37,10 +40,21 @@ public sealed class StudyDocumentRow : ObservableObject
 
     public string Title => Document.Title;
 
-    /// <summary>"24 pages · last on page 12 · today · 7 questions".</summary>
+    /// <summary>"24 pages · last on page 12 · today · 7 questions", and "in your knowledge base" when it is (design 06, F11).</summary>
     public string Detail => string.Format(Localizer.Get("Study.Doc.Detail"),
         Document.PageCount, Math.Max(1, Document.LastPage), StudyViewModel.DayText(Document.OpenedAt),
         Document.QuestionCount);
+
+    /// <summary>Design 06, F11: "in your knowledge base", under the detail line.</summary>
+    public string KnowledgeNote => Localizer.Get("Study.Doc.InKnowledge");
+
+    /// <summary>Design 06, F11: this lecture is already a material in the knowledge base.</summary>
+    public bool InKnowledge { get; }
+
+    public bool CanAddToKnowledge => !InKnowledge;
+
+    /// <summary>「收进知识库」: the same import dialog as on the knowledge tab, with this file.</summary>
+    public RelayCommand AddToKnowledgeCommand { get; }
 
     public bool IsSelected
     {
@@ -176,6 +190,9 @@ public sealed class StudyViewModel : ObservableObject
     }
 
     // ---------- the knowledge base tab (design 06, F2) ----------
+
+    /// <summary>Design 06, F11: a lecture's 「收进知识库」 was pressed; the shell opens the import dialog with that file.</summary>
+    public event Action<string>? AddToKnowledgeRequested;
 
     public KnowledgeViewModel Knowledge { get; }
 
@@ -332,9 +349,28 @@ public sealed class StudyViewModel : ObservableObject
         _documentCount = ordered.Count;
         _questionCount = ordered.Sum(d => d.QuestionCount);
 
+        // design 06, F11: which lectures are already in the knowledge base, by their file
+        HashSet<string> stored;
+        try
+        {
+            stored = _source.KnowledgeDocuments().Where(d => d.Path is not null).Select(d => System.IO.Path.GetFullPath(d.Path!))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            stored = [];
+        }
+
+        bool Stored(string path)
+        {
+            try { return stored.Contains(System.IO.Path.GetFullPath(path)); }
+            catch (Exception) { return false; }
+        }
+
         Documents.Clear();
         foreach (var document in ordered.Take(MaxDocuments))
-            Documents.Add(new StudyDocumentRow(document, row => ApplySelection(row), Continue, Forget));
+            Documents.Add(new StudyDocumentRow(document, row => ApplySelection(row), Continue, Forget, Stored(document.Path),
+                row => AddToKnowledgeRequested?.Invoke(row.Path)));
 
         ApplySelection(Documents.FirstOrDefault(r => r.Path == _selectedPath) ?? Documents.FirstOrDefault());
 

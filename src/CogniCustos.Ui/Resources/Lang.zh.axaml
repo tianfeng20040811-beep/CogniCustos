@@ -1583,4 +1583,6 @@
   <x:String x:Key="Demo.Image.CardTitle">SDLC 期中测验（示例）</x:String>
   <x:String x:Key="Demo.Image.Words">下周四下午 2 点</x:String>
   <x:String x:Key="Composer.Image.Pasted">粘贴的图片</x:String>
+  <x:String x:Key="Study.Doc.InKnowledge">已在知识库</x:String>
+  <x:String x:Key="Study.Doc.AddToKnowledge">收进知识库</x:String>
 </ResourceDictionary>
