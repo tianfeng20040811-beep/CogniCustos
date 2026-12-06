@@ -1573,4 +1573,14 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Knowledge.Preview.OnlyPage">Showing only page {0}</x:String>
   <x:String x:Key="Knowledge.Preview.ShowAll">Show all</x:String>
   <x:String x:Key="Knowledge.Preview.MissingFile">The original file is no longer at {0}. Below is the text kept in the knowledge base.</x:String>
+  <x:String x:Key="Inbox.Caution.Written">The date is as written in the picture: "{0}".</x:String>
+  <x:String x:Key="Inbox.Caution.Year">No year was written; {0} is assumed.</x:String>
+  <x:String x:Key="Inbox.Caution.MonthDay">"{0}" was read as month/day; if it means day/month, change the date.</x:String>
+  <x:String x:Key="Inbox.Caution.Today">The picture says "{0}"; counted from the day you sent the picture ({1}) that is {2}. If the message is older, change the date first.</x:String>
+  <x:String x:Key="Inbox.Caution.Edited">From a picture; you changed the date or time.</x:String>
+  <x:String x:Key="Inbox.Caution.EndAssumed">No end time was written; one hour is assumed.</x:String>
+  <x:String x:Key="Inbox.Caution.AmPm">The picture says "{0}" without am or pm; it is taken literally as {1}. Please check.</x:String>
+  <x:String x:Key="Inbox.Tag.Image">Picture</x:String>
+  <x:String x:Key="Demo.Image.CardTitle">SDLC midterm quiz (sample)</x:String>
+  <x:String x:Key="Demo.Image.Words">next Thursday 2 pm</x:String>
 </ResourceDictionary>

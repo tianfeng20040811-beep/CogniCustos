@@ -71,3 +71,40 @@ internal static partial class Program
         });
     }
 }
+
+/// <summary>Design 07 (8.2, F12 interface part): a pending entry from a picture shows the 图片 tag and where its date came from.</summary>
+internal static partial class Program
+{
+    private static void ImageCardTests()
+    {
+        Test("picture_card_shows_its_tag_and_the_date_basis_and_says_when_edited", (_, w) =>
+        {
+            var source = new DemoShellDataSource();
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            try
+            {
+                source.DemoImageStaged = true;
+                shell.ReloadBoards();
+                shell.Navigate(NavPage.Inbox);
+                Pump();
+                var entry = shell.Inbox.First(e => e.IsImage);
+                Check(entry.TagIsCalm && entry.Tag == Localizer.Get("Inbox.Tag.Image"), "the picture card has no calm 图片 tag");
+                Check(entry.Cautions.Count == 2 && entry.Cautions[0].StartsWith(string.Format(Localizer.Get("Inbox.Caution.Today"), Localizer.Get("Demo.Image.Words"), "", "")[..8], StringComparison.Ordinal)
+                      && entry.Cautions[1] == Localizer.Get("Inbox.Caution.EndAssumed"), $"cautions: {string.Join(" | ", entry.Cautions)}");
+                var shown = window.GetVisualDescendants().OfType<ItemsControl>().Where(c => c.Name == "CardCautions" && c.IsEffectivelyVisible).ToList();
+                Check(shown.Count >= 1, "the caution lines are not on the card");
+                source.DemoImageEdited = true;
+                shell.ReloadBoards();
+                Pump();
+                Check(shell.Inbox.First(e => e.IsImage).Cautions.SequenceEqual([Localizer.Get("Inbox.Caution.Edited")]), "an edited entry still shows its old basis");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+    }
+}

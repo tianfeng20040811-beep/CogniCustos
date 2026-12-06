@@ -28,7 +28,8 @@
          change shows the old date struck through, an arrow, then the new time; a portal deadline adds the
          small note that the task keeps the date only (decision 11). -->
     <DataTemplate x:Key="TimePlaceLine" x:DataType="vm:InboxEntry">
-      <Border Classes="factStrip" IsVisible="{Binding HasTimeOrPlace}">
+      <StackPanel Spacing="4">
+      <Border Classes="factStrip" IsVisible="{Binding HasTimeOrPlace}" HorizontalAlignment="Left">
         <WrapPanel Orientation="Horizontal">
           <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasTime}">
             <TextBlock Classes="glyph" Text="&#xE823;" FontSize="13" VerticalAlignment="Center"
@@ -51,6 +52,15 @@
           </StackPanel>
         </WrapPanel>
       </Border>
+      <!-- design 07, F12: an entry from a picture says where its date came from and what to check (13 px, amber) -->
+      <ItemsControl Name="CardCautions" ItemsSource="{Binding Cautions}" IsVisible="{Binding HasCautions}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="sys:String">
+            <TextBlock Text="{Binding}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource CloudBadgeInk}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      </StackPanel>
     </DataTemplate>
 
     <!-- the small week of a study plan (plan section 十.1): seven cells, a coloured bar per block,

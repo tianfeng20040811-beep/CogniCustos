@@ -35,8 +35,18 @@ internal static partial class SelfCheck
             var pending = runtime.Gate.Pending().Count - before;
             var images = Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
                 .Count(f => !f.Contains("cognicustos.db") && File.ReadAllBytes(f).Take(4).SequenceEqual(png.Take(4)));
-            var ok = reply?.PendingReference is not null && pending == 1 && images == 0;
-            Console.WriteLine($"image    : read {read.Length} chars, pending {pending}, picture files {images}, ok {ok}");
+            // design 07, F12: the card carries where its date came from; changing its time says so (R21)
+            var card = source.PendingCard().Items.FirstOrDefault(i => i.Origin is not null);
+            var basis = card?.Origin is { Basis: "written", Edited: false };
+            var edited = false;
+            if (card is not null && source.PendingDraftOf(card) is { } draft)
+            {
+                source.RevisePending(card, draft with { Start = "15:00", End = "16:30" });
+                edited = source.PendingCard().Items.FirstOrDefault(i => i.Ref == card.Ref)?.Origin is { Edited: true };
+            }
+
+            var ok = reply?.PendingReference is not null && pending == 1 && images == 0 && basis && edited;
+            Console.WriteLine($"image    : read {read.Length} chars, pending {pending}, picture files {images}, basis {basis}, edited {edited}, ok {ok}");
             return ok;
         }
         catch (Exception ex)

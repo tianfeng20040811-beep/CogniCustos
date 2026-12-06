@@ -386,11 +386,39 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                     items[^1].Heading = facts.Title ?? TaskName(proposal) ?? proposal.Title;
                     items[^1].EventTime = facts.Time;
                     items[^1].Place = facts.Place;
+                    // design 07, F12: an entry from a picture carries where its date came from, and the 图片 tag
+                    if (ImageOrigin(proposal) is { } origin)
+                    {
+                        items[^1].Origin = origin;
+                        items[^1].Tag ??= PromptLanguage.L("图片", "Picture");
+                    }
                 }
             }
         }
 
         return (PromptLanguage.L("待确认", "To confirm"), PromptLanguage.L("没有等你决定的事。", "Nothing waiting for a decision."), items);
+    }
+
+    /// <summary>Design 07, F12: the basis kept in a schedule.add payload's "from" (written by the program for a picture), or null.</summary>
+    private static CardOrigin? ImageOrigin(Proposal proposal)
+    {
+        if (proposal.Changes is not [{ Target: PlannerTools.TargetScheduleAdd } change]) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(change.Payload);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("from", out var from) || from.ValueKind != JsonValueKind.Object) return null;
+            string S(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            bool B(string name) => from.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+            if (S(from, "kind") != "image") return null;
+            DateTime Day(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.Today;
+            return new CardOrigin(S(from, "words"), S(from, "basis"), Day(S(from, "anchor")), Day(S(root, "date")), S(root, "start"),
+                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited"));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -590,6 +618,10 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             if (renamed) node["title"] = title;
             if (IsScheduleChange(change))
             {
+                // design 07, R21: a picture's entry whose date or time changed says so instead of its old basis
+                if (node["from"] is JsonObject from
+                    && (node["date"]?.GetValue<string>() != DueText(draft.Date) || node["start"]?.GetValue<string>() != start || node["end"]?.GetValue<string>() != end))
+                    from["edited"] = true;
                 node["date"] = DueText(draft.Date);
                 node["start"] = start;
                 node["end"] = end;

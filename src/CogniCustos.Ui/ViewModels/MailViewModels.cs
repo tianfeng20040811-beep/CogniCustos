@@ -12,7 +12,15 @@ public sealed partial class InboxEntry
     public bool IsMail => Head.Mail is not null;
 
     /// <summary>The tag is blue (a source, not an alarm) for the portal and for mail that is not an exam or a deadline (R17).</summary>
-    public bool TagIsCalm => IsPortal || Head.Mail is { Important: false };
+    public bool TagIsCalm => IsPortal || IsImage || Head.Mail is { Important: false };
+
+    /// <summary>Design 07, F12: a pending entry from a picture.</summary>
+    public bool IsImage => Head.Origin is not null;
+
+    /// <summary>The date's basis and the checks it needs, one line each (13 px, amber).</summary>
+    public IReadOnlyList<string> Cautions => ImageCautions.Of(Head.Origin);
+
+    public bool HasCautions => Head.Origin is not null;
 
     // ---------- the third and fourth lines ----------
 

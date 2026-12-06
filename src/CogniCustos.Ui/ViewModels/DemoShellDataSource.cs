@@ -352,6 +352,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         if (PlanRow() is { } plan) rows.Add(plan);
         // the sample mail cards (design 11, 6.7): 01 is the old demo-1, read yesterday; 02-04 after 检查邮件
         rows.AddRange(MailRows());
+        if (ImageRow() is { } picture) rows.Insert(0, picture);
         if (!_demoDecided.Contains("demo-2")) rows.Add(second);
         return (Localizer.Get("Card.Pending"), Localizer.Get("Card.Empty.Pending"), rows);
     }

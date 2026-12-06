@@ -29,6 +29,28 @@ public sealed partial class DemoShellDataSource
 
         var text = Localizer.Get("Demo.Image.Text");
         progress?.Report(new ImageAskProgress(ImageAskStage.Read, text));
+        if (instruction.Length == 0) DemoImageStaged = true;
         return new AssistantReply(Localizer.Get("Demo.Image.Answer"), []) { PendingReference = instruction.Length == 0 ? "demo-image" : null };
+    }
+
+    /// <summary>A picture sent with no words staged the demo's entry from a picture (design 07, F12).</summary>
+    public bool DemoImageStaged { get; set; }
+
+    /// <summary>Set by the demo's edit form: the date or time of the picture's entry changed (R21).</summary>
+    public bool DemoImageEdited { get; set; }
+
+    /// <summary>The demo's pending entry from a picture: "下周四 14:00-16:00", counted from today, with no end written.</summary>
+    private CardItem? ImageRow()
+    {
+        if (!DemoImageStaged) return null;
+        var day = DateTime.Today.AddDays(((int)DayOfWeek.Thursday - (int)DateTime.Today.DayOfWeek + 7) % 7 + 7);
+        return new CardItem(Localizer.Get("Demo.Image.CardTitle"), string.Empty, tag: Localizer.Get("Inbox.Tag.Image"))
+        {
+            Ref = "demo-image",
+            Heading = Localizer.Get("Demo.Image.CardTitle"),
+            EventTime = day.ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture) + " 14:00–15:00",
+            Place = "DK A",
+            Origin = new CardOrigin(Localizer.Get("Demo.Image.Words"), "today", DateTime.Today, day, "14:00", false, false, true, false, DemoImageEdited),
+        };
     }
 }

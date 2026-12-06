@@ -23,6 +23,9 @@ public sealed class CardItem
 
     public bool HasTag => !string.IsNullOrWhiteSpace(Tag);
 
+    /// <summary>Design 07, F12: where a calendar entry from a picture got its date (null for everything else).</summary>
+    public CardOrigin? Origin { get; set; }
+
     /// <summary>e.g. "AKP202w Organizational Behavior Test 1".</summary>
     public string Title { get; set; }
 

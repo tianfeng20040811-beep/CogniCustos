@@ -1572,4 +1572,14 @@
   <x:String x:Key="Knowledge.Preview.OnlyPage">只显示第 {0} 页的段落</x:String>
   <x:String x:Key="Knowledge.Preview.ShowAll">显示全部</x:String>
   <x:String x:Key="Knowledge.Preview.MissingFile">原文件不在原来的位置了（{0}）。下面是知识库里存的文字。</x:String>
+  <x:String x:Key="Inbox.Caution.Written">日期照图里写的"{0}"。</x:String>
+  <x:String x:Key="Inbox.Caution.Year">图里没写年份，按 {0} 年算。</x:String>
+  <x:String x:Key="Inbox.Caution.MonthDay">"{0}"是按"月/日"读的；如果写的是"日/月"，请改日期。</x:String>
+  <x:String x:Key="Inbox.Caution.Today">图里写的是"{0}"，按收到图片那天（{1}）算成 {2}；如果这是更早的消息，请先改日期。</x:String>
+  <x:String x:Key="Inbox.Caution.Edited">来自图片；日期或时间你已经改过。</x:String>
+  <x:String x:Key="Inbox.Caution.EndAssumed">图里没写结束时间，先按 1 小时算。</x:String>
+  <x:String x:Key="Inbox.Caution.AmPm">图里写的是"{0}"，没写上午还是下午，先照字面记成 {1}，请核对。</x:String>
+  <x:String x:Key="Inbox.Tag.Image">图片</x:String>
+  <x:String x:Key="Demo.Image.CardTitle">SDLC 期中测验（示例）</x:String>
+  <x:String x:Key="Demo.Image.Words">下周四下午 2 点</x:String>
 </ResourceDictionary>
