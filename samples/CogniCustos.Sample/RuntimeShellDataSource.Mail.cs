@@ -114,7 +114,7 @@ public sealed partial class RuntimeShellDataSource
 
         return new MailReadResult(o.ReadId > 0 ? "m" + o.ReadId.ToString(CultureInfo.InvariantCulture) : "", o.At.LocalDateTime, o.Trigger == "daily",
             o.NewMails, o.AlreadyRead, o.Cards, o.Routine, o.Promo, o.Unreadable, o.LeftOut, offline, problem, other,
-            MailReadResult.NextFor(problem != MailProblem.None ? problem : other));
+            MailReadResult.NextFor(problem != MailProblem.None ? problem : other)) { Rechecked = o.Rechecked };
     }
 
     private static MailProblem Problem(MailTrouble trouble) => trouble switch

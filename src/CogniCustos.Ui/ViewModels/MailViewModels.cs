@@ -183,7 +183,9 @@ public static class MailText
         var when = read.Automatic ? string.Format(Localizer.Get("Mail.When.Auto"), When(read.At, now)) : When(read.At, now);
         if (read.Problem != MailProblem.None)
             return string.Format(Localizer.Get("Mail.Status.Failed"), when, Problem(read.Problem));
-        var line = read.Cards > 0 ? string.Format(Localizer.Get("Mail.Status.News"), when, read.NewMails, read.Cards)
+        // review T4 (12-07): a recheck says what it judged again, apart from the new mail, and that it looks at the newest 20 per folder
+        var line = read.Rechecked > 0 ? string.Format(Localizer.Get("Mail.Status.Recheck"), when, read.NewMails, read.Rechecked, read.Cards)
+            : read.Cards > 0 ? string.Format(Localizer.Get("Mail.Status.News"), when, read.NewMails, read.Cards)
             : read.NewMails > 0 ? string.Format(Localizer.Get("Mail.Status.NoneImportant"), when, read.NewMails)
             : string.Format(Localizer.Get("Mail.Status.NothingNew"), when);
         if (read.OtherProblem != MailProblem.None) line += " " + string.Format(Localizer.Get("Mail.Status.OtherSource"), Problem(read.OtherProblem));

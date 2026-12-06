@@ -21,7 +21,11 @@ public interface IMailSourceReport
 /// <param name="Trigger">"manual" or "daily".</param>
 public sealed record MailReadOutcome(long ReadId, DateTimeOffset At, string Trigger,
     int NewMails, int AlreadyRead, int Cards, int Routine, int Promo, int Unreadable, int LeftOut,
-    MailTrouble Trouble, IReadOnlyList<MailSourceReport> Sources);
+    MailTrouble Trouble, IReadOnlyList<MailSourceReport> Sources)
+{
+    /// <summary>Review T4 (12-07): mails read before and judged again by "check the last two weeks again"; not counted as new.</summary>
+    public int Rechecked { get; init; }
+}
 
 /// <summary>What the program read in one mail and what it proposed (R20, R22, R23). No body: that stays in the raw zone.</summary>
 public sealed record MailFacts(

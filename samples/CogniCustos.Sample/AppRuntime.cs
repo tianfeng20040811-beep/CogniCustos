@@ -95,6 +95,12 @@ internal static class AppRuntime
                 $"设置里的数据文件夹现在找不到（{missingDataRoot}），这次先用默认的数据文件夹（{runtime.Root}）。接上那个盘后重新打开程序，就会用回它。",
                 $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
 
+        // review S8 (12-07): the built-in model will be copied to a plain-English folder before its first answer: said now, before the copy
+        if (runtime.LocalModels.Settings.LocalModelSource == "builtin"
+            && runtime.LocalModels.FindBuiltIn() is { } builtInFile
+            && CogniCustos.Adapters.LlamaModelProvider.MirrorPlan(builtInFile.Path) is { } mirrorPlan)
+            StartupNotices.Add(mirrorPlan);
+
         // the vision model: the saved choice, else the default (the roles table picks an installed one, design 04, M11)
         // pictures are read only by an Ollama on this computer: the address from the settings is checked in Probe (design 07, R4)
         var vision = new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, SettingsStore.Load(runtime.SettingsPath).VisionModel ?? VisionModel);

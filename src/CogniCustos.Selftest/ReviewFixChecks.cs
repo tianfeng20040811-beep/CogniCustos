@@ -183,6 +183,33 @@ internal static partial class Program
             return Task.FromResult(first == @"C:\ProgramData\CogniCustos\models" && shortOk!.StartsWith(@"C:\Users\5A6F~1") && none is null);
         });
 
+        await Check("review S8 (12-07): the start-up says before the copy when the model will be copied, and only then", () =>
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "s8-模型-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var ascii = Path.Combine(Path.GetTempPath(), "s8-plain-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
+                File.WriteAllBytes(ascii, new byte[16]);
+                var chinese = Path.Combine(dir, "x-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
+                File.WriteAllBytes(chinese, new byte[16]);
+                var plain = LlamaModelProvider.MirrorPlan(ascii);
+                var missing = LlamaModelProvider.MirrorPlan(Path.Combine(dir, "missing.gguf"));
+                var plan = LlamaModelProvider.MirrorPlan(chinese);
+                var shortPath = new System.Text.StringBuilder(1024);
+                var aliasLength = GetShortPathNameW(chinese, shortPath, 1024);
+                var hasAscii = aliasLength > 0 && shortPath.ToString().All(c => c < 128);
+                File.Delete(ascii);
+                Console.WriteLine($"      ascii {plain ?? "(none)"}; missing {missing ?? "(none)"}; chinese folder (8.3 alias ascii {hasAscii}): {plan ?? "(none)"}");
+                // with an ASCII 8.3 alias nothing is copied, so nothing is said; without one the notice names the copy
+                return Task.FromResult(plain is null && missing is null && (hasAscii ? plan is null : plan is not null && plan.Contains("MB")));
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
         await Check("review C9/S7: Intel's integrated 'Arc(TM) Graphics' is not taken for a discrete card; an Arc A770 still is", () =>
         {
             var ultra = LlamaModelProvider.ChooseDevice([("Vulkan0", "Intel(R) Arc(TM) Graphics"), ("Vulkan1", "NVIDIA GeForce RTX 4060 Laptop GPU")]);
@@ -191,4 +218,7 @@ internal static partial class Program
             return Task.FromResult(ultra.Name == "Vulkan1" && arc.Name == "Vulkan1");
         });
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint GetShortPathNameW(string longPath, System.Text.StringBuilder shortPath, uint size);
 }

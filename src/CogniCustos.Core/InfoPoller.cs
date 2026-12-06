@@ -595,7 +595,7 @@ public sealed class InfoPoller
         long readId = 0;
         var startedAt = DateTimeOffset.Now;
         if (hasMail) readId = _mail!.Begin(trigger, startedAt);
-        int newMails = 0, alreadyRead = 0, cards = 0, routine = 0, promo = 0, unreadable = 0;
+        int newMails = 0, alreadyRead = 0, cards = 0, routine = 0, promo = 0, unreadable = 0, rechecked = 0;
         var reports = new List<MailSourceReport>();
 
         foreach (var source in sources)
@@ -646,7 +646,9 @@ public sealed class InfoPoller
                     var artifact = _raw.Put(item.Kind, item.Source, stored, item.Title);
                     _raw.MarkIngested(key, item.Source);
                     fetched++;
-                    if (isMail) newMails++;
+                    // review T4 (12-07): a mail judged again is not new mail
+                    if (isMail && again) rechecked++;
+                    else if (isMail) newMails++;
 
                     var label = _keywords.Label(item.Title, item.Text);
                     _raw.SetLabel(artifact.Id, label);
@@ -795,7 +797,8 @@ public sealed class InfoPoller
                 ? mailSources[0].Trouble
                 : MailTrouble.None;
             outcome = new MailReadOutcome(readId, startedAt, trigger, newMails, alreadyRead, cards, routine, promo,
-                unreadable + mailSources.Sum(r => r.Unreadable), mailSources.Sum(r => r.LeftOut), trouble, mailSources);
+                unreadable + mailSources.Sum(r => r.Unreadable), mailSources.Sum(r => r.LeftOut), trouble, mailSources)
+                { Rechecked = rechecked };
             _mail!.End(outcome);
         }
 

@@ -870,6 +870,7 @@
   <x:String x:Key="Mail.Status.News">Mail: read {0}. New: {1}. Added to To confirm: {2}.</x:String>
   <x:String x:Key="Mail.Status.NoneImportant">Mail: read {0}. New: {1}. Nothing to act on.</x:String>
   <x:String x:Key="Mail.Status.NothingNew">Mail: read {0}. No new mail.</x:String>
+  <x:String x:Key="Mail.Status.Recheck">Mail: checked again {0}. New: {1}. Read in the last two weeks and judged again: {2} (the newest 20 in each folder). Added to To confirm: {3}.</x:String>
   <x:String x:Key="Mail.Status.Failed">Mail: not read ({0}). {1}</x:String>
   <x:String x:Key="Mail.Status.OtherSource">One source was not read: {0}</x:String>
   <x:String x:Key="Mail.Status.Unreadable">Files that could not be read or were too large: {0}.</x:String>

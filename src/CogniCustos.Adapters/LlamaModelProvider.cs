@@ -280,6 +280,36 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
     /// <summary>Review S8: set when the model had to be copied to a plain-ASCII folder; null otherwise.</summary>
     public static string? MirrorNotice { get; private set; }
 
+    /// <summary>
+    /// Review S8 (12-07): said at start-up, before any copy: the model at <paramref name="modelPath"/> will be copied once
+    /// to a plain-ASCII folder before its first answer (its path is not ASCII, has no ASCII short path, and no
+    /// copy is there yet). Null when nothing will be copied.
+    /// </summary>
+    public static string? MirrorPlan(string modelPath)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(modelPath) || modelPath.All(c => c < 128) || !File.Exists(modelPath)) return null;
+            if (ShortPathOf(modelPath) is { Length: > 0 } alias && alias.All(c => c < 128)) return null;
+            var length = new FileInfo(modelPath).Length;
+            foreach (var dir in MirrorCandidates())
+            {
+                var copy = Path.Combine(dir, Path.GetFileName(modelPath));
+                if (File.Exists(copy) && new FileInfo(copy).Length == length) return null;
+            }
+
+            var target = PickMirrorDir(MirrorCandidates(), dir => Directory.Exists(dir) ? ShortPathOf(dir) : null)
+                         ?? MirrorCandidates().FirstOrDefault(d => d.All(c => c < 128)) ?? "C:\\CogniCustos-models";
+            return PromptLanguage.L(
+                $"程序所在文件夹的路径里有中文，内置模型读不了这样的路径。第一次提问前，程序会把模型复制一份到 {target}（约 {length / (1024 * 1024)} MB），这一次会多等一两分钟，以后不再复制。想避免复制，可以把程序解压到只有英文字母的文件夹（例如 D:\\CogniCustos）。",
+                $"The app folder's path has non-English characters, which the built-in model cannot read. Before the first question the app copies the model once to {target} (about {length / (1024 * 1024)} MB); that first answer takes a minute or two longer, later ones do not. To avoid the copy, unzip the app into a folder whose path has only English letters (for example D:\\CogniCustos).");
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Where a mirror may go, in order: the per-user folder, ProgramData, then the system drive.</summary>
     private static IEnumerable<string> MirrorCandidates()
     {

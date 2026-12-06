@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
+using CogniCustos.Ui.Localization;
 using CogniCustos.Ui.ViewModels;
 using CogniCustos.Ui.Views;
 
@@ -146,6 +147,18 @@ internal static partial class Program
             var fill = canvas.FillFor(3, 0);
             Check(fill is Avalonia.Media.ISolidColorBrush b && b.Color != Avalonia.Media.Colors.WhiteSmoke && b.Color != Avalonia.Media.Colors.White,
                 $"a third-level box out of a window is filled with {(fill as Avalonia.Media.ISolidColorBrush)?.Color.ToString() ?? "nothing"}");
+        });
+
+        // review T4 (12-07): a recheck does not call old mail new, and says it looks at the newest 20 per folder
+        Test("mail_recheck_status_does_not_call_old_mail_new", (_, _) =>
+        {
+            var at = DateTime.Today.AddHours(10);
+            var read = new MailReadResult("m1", at, false, 0, 5, 1, 0, 0, 0, 0, false, MailProblem.None, MailProblem.None, MailNextStep.None) { Rechecked = 3 };
+            var line = MailText.LastRead(read, at.AddMinutes(1));
+            Check(line == string.Format(Localizer.Get("Mail.Status.Recheck"), MailText.When(at, at.AddMinutes(1)), 0, 3, 1), $"the recheck line is '{line}'");
+            Check(line.Contains("20"), $"the recheck line does not say it looks at the newest 20: '{line}'");
+            var plain = MailText.LastRead(read with { Rechecked = 0, NewMails = 2 }, at.AddMinutes(1));
+            Check(plain == string.Format(Localizer.Get("Mail.Status.News"), MailText.When(at, at.AddMinutes(1)), 2, 1), $"an ordinary read changed: '{plain}'");
         });
 
         Test("reader_columns_are_kept_for_the_next_start", (_, _) =>

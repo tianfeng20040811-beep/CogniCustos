@@ -869,6 +869,7 @@
   <x:String x:Key="Mail.Status.News">邮件：{0} 读过，新邮件 {1} 封，其中 {2} 封进了待确认。</x:String>
   <x:String x:Key="Mail.Status.NoneImportant">邮件：{0} 读过，新邮件 {1} 封，都没有要处理的事。</x:String>
   <x:String x:Key="Mail.Status.NothingNew">邮件：{0} 读过，没有新邮件。</x:String>
+  <x:String x:Key="Mail.Status.Recheck">邮件：{0} 重新检查了一遍。新邮件 {1} 封；最近两周读过的 {2} 封重新判断了一次（每个文件夹只看最近 20 封）；共 {3} 封进了待确认。</x:String>
   <x:String x:Key="Mail.Status.Failed">邮件：{0} 没读成。{1}</x:String>
   <x:String x:Key="Mail.Status.OtherSource">另有一处没读到：{0}</x:String>
   <x:String x:Key="Mail.Status.Unreadable">有 {0} 个文件读不出来或太大。</x:String>

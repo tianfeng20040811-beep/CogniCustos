@@ -31,10 +31,11 @@ internal static partial class Program
                 var plain = await rt.Poller.RunSourcesAsync([source], today);
                 var again = await rt.Poller.RunSourcesAsync([source], today, recheckRecent: true);
                 var cardsAfterAgain = rt.Gate.Pending().Count;
-                Console.WriteLine($"      first new {first.Mail?.NewMails} cards {cardsAfterFirst}; plain new {plain.Mail?.NewMails} read {plain.Mail?.AlreadyRead}; again new {again.Mail?.NewMails} read {again.Mail?.AlreadyRead} cards {cardsAfterAgain}");
+                Console.WriteLine($"      first new {first.Mail?.NewMails} cards {cardsAfterFirst}; plain new {plain.Mail?.NewMails} read {plain.Mail?.AlreadyRead}; again new {again.Mail?.NewMails} rechecked {again.Mail?.Rechecked} read {again.Mail?.AlreadyRead} cards {cardsAfterAgain}");
                 return first.Mail?.NewMails == 3 && cardsAfterFirst == 1
                        && plain.Mail?.NewMails == 0 && plain.Mail.AlreadyRead == 3
-                       && again.Mail?.NewMails == 1 && again.Mail.AlreadyRead == 2 && cardsAfterAgain == 1;
+                       // review T4 (12-07): the mail judged again is counted apart, never as new mail
+                       && again.Mail?.NewMails == 0 && again.Mail.Rechecked == 1 && again.Mail.AlreadyRead == 2 && cardsAfterAgain == 1;
             }
             finally
             {

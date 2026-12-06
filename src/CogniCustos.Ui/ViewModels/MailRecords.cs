@@ -38,6 +38,9 @@ public sealed record MailReadResult(string ReadId, DateTime At, bool Automatic,
     int NewMails, int AlreadyRead, int Cards, int Routine, int Promo, int Unreadable, int LeftOut,
     bool Offline, MailProblem Problem, MailProblem OtherProblem, MailNextStep Next)
 {
+    /// <summary>Review T4 (12-07): mails read before and judged again by "check the last two weeks again".</summary>
+    public int Rechecked { get; init; }
+
     public static MailReadResult NotWired { get; } = new("", DateTime.MinValue, false, 0, 0, 0, 0, 0, 0, 0,
         false, MailProblem.NotAvailable, MailProblem.None, MailNextStep.None);
 
