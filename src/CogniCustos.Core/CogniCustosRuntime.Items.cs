@@ -29,12 +29,15 @@ public sealed partial class CogniCustosRuntime
         (PromptLanguage.L($"按我说的 {said:M/d}", $"Use mine: {said:M/d}"), PromptLanguage.L($"按原文 {source:M/d}", $"Use the text's: {source:M/d}"));
 
     /// <summary>"你说的是 12/11（周五），原文写的是 11/26（周四，已经过去了）。按哪个加？"</summary>
-    private static string ChoiceQuestion(DateTime said, DateTime source, DateTime today)
+    public static string ChoiceQuestion(DateTime said, DateTime source, DateTime today, string kind = "text")
     {
         var past = source.Date < today.Date;
+        // 12-07: a picture is not "原文"; pasted text is
+        var where = kind == "image" ? "图里写的是" : "原文写的是";
+        var whereEn = kind == "image" ? "the picture says" : "the text says";
         return PromptLanguage.L(
-            $"你说的是 {ImageMessages.Day(said, today, "M/d")}（{RelativeDates.WeekdayName(said)}），原文写的是 {ImageMessages.Day(source, today, "M/d")}（{RelativeDates.WeekdayName(source)}{(past ? "，已经过去了" : "")}）。按哪个加？",
-            $"You said {ImageMessages.Day(said, today, "M/d")} ({RelativeDates.WeekdayName(said)}); the text says {ImageMessages.Day(source, today, "M/d")} ({RelativeDates.WeekdayName(source)}{(past ? ", already past" : "")}). Which one should I add?");
+            $"你说的是 {ImageMessages.Day(said, today, "M/d")}（{RelativeDates.WeekdayName(said)}），{where} {ImageMessages.Day(source, today, "M/d")}（{RelativeDates.WeekdayName(source)}{(past ? "，已经过去了" : "")}）。按哪个加？",
+            $"You said {ImageMessages.Day(said, today, "M/d")} ({RelativeDates.WeekdayName(said)}); {whereEn} {ImageMessages.Day(source, today, "M/d")} ({RelativeDates.WeekdayName(source)}{(past ? ", already past" : "")}). Which one should I add?");
     }
 
     /// <summary>The words of the student and the content they attached, or null when nothing is attached.</summary>
@@ -125,7 +128,7 @@ public sealed partial class CogniCustosRuntime
     {
         var (mine, theirs) = ChoiceLabels(said, item.Date);
         _dateChoice = new PendingDateChoice(item, said, saidWords, kind, mine, theirs);
-        return new ChatReply(ChoiceQuestion(said, item.Date, today), notes) { ByProgram = true, Choices = [mine, theirs] };
+        return new ChatReply(ChoiceQuestion(said, item.Date, today, kind), notes) { ByProgram = true, Choices = [mine, theirs] };
     }
 
     /// <summary>One schedule proposal for the item, and the program's sentence about it (or why it was not staged).</summary>

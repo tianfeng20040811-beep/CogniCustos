@@ -429,8 +429,11 @@ public static class ImageEvents
     {
         // #19: the course code and the thing ("CAT304W Week 9 online class"), never a date fragment
         var code = CourseCode.Match(all) is { Success: true } cm ? Regex.Replace(cm.Value, @"\s+", "") : null;
-        var thing = lines.Select(l => Tidy(DotTime.Replace(ColonTime.Replace(MonthDate.Replace(code is null ? l : l.Replace(code, " "), " "), " "), " ")))
-            .FirstOrDefault(l => l.Length >= 3 && EventWord.IsMatch(l) && !DateWords.IsMatch(l));
+        string Bare(string l) => Tidy(WeekdayWord.Replace(DotTime.Replace(ColonTime.Replace(MonthDate.Replace(code is null ? l : l.Replace(code, " "), " "), " "), " "), " "));
+        // 12-07: the item's own line first, then the lines next to it, then any line (a second item keeps its own title)
+        var at = lines.ToList().IndexOf(line);
+        var order = at < 0 ? lines : new[] { at, at - 1, at + 1 }.Where(k => k >= 0 && k < lines.Count).Select(k => lines[k]).Concat(lines);
+        var thing = order.Select(Bare).FirstOrDefault(l => l.Length >= 3 && EventWord.IsMatch(l) && !DateWords.IsMatch(l));
         if (thing is not null || code is not null)
         {
             var built = string.Join(' ', new[] { code, thing }.Where(x => !string.IsNullOrWhiteSpace(x)));
@@ -445,10 +448,16 @@ public static class ImageEvents
     private static string FallbackTitle(string kind) =>
         kind == "text" ? PromptLanguage.L("原文里的安排", "Item from the text") : PromptLanguage.L("图片里的安排", "Item from a picture");
 
+    /// <summary>12-07: a weekday's name, which a title never needs ("Quiz 2: Tuesday, ..." keeps "Quiz 2").</summary>
+    private static readonly Regex WeekdayWord = new(@"\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|星期[一二三四五六日天]|礼拜[一二三四五六日天]|周[一二三四五六日天]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>A line's words without "via Webex", punctuation runs and spaces at the ends.</summary>
     private static string Tidy(string line)
     {
         var t = Regex.Replace(line, @"\b(?:via|on|at)\s+(?:Webex|Zoom|Teams|Google Meet|Meet)\b|(?:通过|使用)\s*(?:Webex|Zoom|Teams|腾讯会议)", " ", RegexOptions.IgnoreCase);
+        // 12-07: the commas left where a date, a time or a weekday was taken out become one
+        t = Regex.Replace(t, @"[\s,，:：]*[,，][\s,，]*", ", ");
         t = Regex.Replace(t, @"\s+", " ").Trim(' ', ',', '，', '.', '。', ':', '：', '-', '–', ';', '；');
         return t;
     }

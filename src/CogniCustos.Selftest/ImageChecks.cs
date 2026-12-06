@@ -110,6 +110,22 @@ internal static partial class Program
                                    && newYear.First is { Start: "10:00", End: "12:00" } && newYear.First.Date == new DateTime(2027, 1, 2));
         });
 
+        await Check("image 12-07: a line with a weekday keeps its event word as the title; each item takes its own line's title", () =>
+        {
+            var scan = ImageEvents.Find("ABC123 Announcements\nQuiz 2: Tuesday, 15 December 2026, 10:00-11:00am, Room DK3\n"
+                                        + "Group presentation: Friday, 18 December 2026, 2-4pm, Room 108", new DateTime(2026, 12, 7));
+            var second = ImageEvents.Find("ABC123 Announcements\nGroup presentation: Friday, 18 December 2026, 2-4pm, Room 108", new DateTime(2026, 12, 7));
+            var was = PromptLanguage.Code;
+            PromptLanguage.Set("zh");
+            var image = CogniCustosRuntime.ChoiceQuestion(new DateTime(2026, 12, 18), new DateTime(2026, 12, 17), new DateTime(2026, 12, 7), "image");
+            var text = CogniCustosRuntime.ChoiceQuestion(new DateTime(2026, 12, 18), new DateTime(2026, 12, 17), new DateTime(2026, 12, 7));
+            PromptLanguage.Set(was);
+            Console.WriteLine($"      first '{scan.First?.Title}' {scan.First?.Start}-{scan.First?.End} x{scan.Timed}; second alone '{second.First?.Title}'");
+            return Task.FromResult(scan.First is { Start: "10:00", End: "11:00" } && scan.First.Title.Contains("Quiz 2") && scan.Timed == 2
+                                   && second.First?.Title.Contains("Group presentation") == true
+                                   && image.Contains("图里写的是") && !image.Contains("原文") && text.Contains("原文写的是"));
+        });
+
         await Check("image 12-07: a date of another year shows its year; a past written date is said plainly", () =>
         {
             var was = PromptLanguage.Code;
