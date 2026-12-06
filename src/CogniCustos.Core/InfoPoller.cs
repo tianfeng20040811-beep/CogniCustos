@@ -737,6 +737,7 @@ public sealed class InfoPoller
                         else
                         {
                             var proposal = _gate.ProposeSet(title, description, changes, tag: tag);
+                            _raw.LinkProposal(artifact.Id, proposal.Id); // design 06, F10: the card can offer this text
                             proposalId = proposal.Id;
                             proposalIds.Add(proposal.Id);
                             titles.Add(item.Title);

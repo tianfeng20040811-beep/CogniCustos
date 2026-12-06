@@ -274,6 +274,29 @@ public sealed class SqliteRawStore : IRawStore
         return cmd.ExecuteNonQuery() > 0;
     }
 
+    /// <summary>Design 06, F10: remember which proposal this piece became.</summary>
+    public void LinkProposal(string id, string proposalId)
+    {
+        if (!int.TryParse(id, out var key)) return;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE raw_artifacts SET proposal_id = $p WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$p", proposalId);
+        cmd.Parameters.AddWithValue("$id", key);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Design 06, F10: the piece a proposal was made from (not a binned one).</summary>
+    public RawArtifact? ForProposal(string proposalId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id FROM raw_artifacts WHERE proposal_id = $p AND status <> 'binned' ORDER BY id DESC LIMIT 1;";
+        cmd.Parameters.AddWithValue("$p", proposalId);
+        var id = cmd.ExecuteScalar();
+        return id is null || id is DBNull ? null : Get(Convert.ToString(id, System.Globalization.CultureInfo.InvariantCulture)!);
+    }
+
     /// <summary>Deletes the row and its text file, with secure_delete on (design 03, RB-5).</summary>
     public bool Delete(string id)
     {

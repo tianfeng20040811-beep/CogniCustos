@@ -18,6 +18,9 @@ public sealed class CardItem
         Tag = tag;
     }
 
+    /// <summary>Design 06, F10: the kept piece this card came from (its text can be added to the knowledge base).</summary>
+    public string? RawId { get; set; }
+
     /// <summary>A short chip in front of the title: "重要邮件".</summary>
     public string? Tag { get; set; }
 

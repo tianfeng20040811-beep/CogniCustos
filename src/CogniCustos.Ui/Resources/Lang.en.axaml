@@ -1784,4 +1784,5 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Plan.MoreFits">Your tasks or guidance changed: {0} more blocks would fit now. Use “{1}”.</x:String>
   <x:String x:Key="Plan.MoreFits.One">Your tasks or guidance changed: {0} more block would fit now. Use “{1}”.</x:String>
   <x:String x:Key="Plan.Busy.Waiting">To confirm: {0}</x:String>
+  <x:String x:Key="Raw.FromCard">Add the text to the knowledge base</x:String>
 </ResourceDictionary>

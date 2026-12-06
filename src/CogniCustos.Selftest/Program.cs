@@ -5890,6 +5890,7 @@ internal static partial class Program
         await AvatarChecksAsync();
         await WaitingChecksAsync();
         await ElsewhereChecksAsync();
+        await CardRawChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
         await ImageChecksAsync();

@@ -241,6 +241,12 @@ public interface IRawStore
     /// <summary>Application-only status change (kept / accepted / expired / binned).</summary>
     bool SetStatus(string id, string status);
 
+    /// <summary>Design 06, F10: the proposal made from this piece (so its card can offer the text). Default: not kept.</summary>
+    void LinkProposal(string id, string proposalId) { }
+
+    /// <summary>Design 06, F10: the piece a proposal was made from; null when none or not kept.</summary>
+    RawArtifact? ForProposal(string proposalId) => null;
+
     /// <summary>
     /// Deletes a row and its text file. The store only adds; a deletion happens only in a clean-up the student agreed to
     /// (design 03, RB-5). Stores that cannot delete say false.

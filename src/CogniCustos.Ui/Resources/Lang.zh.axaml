@@ -1783,4 +1783,5 @@
   <x:String x:Key="Plan.MoreFits">任务或指导有变化：按现在的情况还能再排 {0} 段。点“{1}”。</x:String>
   <x:String x:Key="Plan.MoreFits.One">任务或指导有变化：按现在的情况还能再排 {0} 段。点“{1}”。</x:String>
   <x:String x:Key="Plan.Busy.Waiting">待确认：{0}</x:String>
+  <x:String x:Key="Raw.FromCard">把原文收进知识库</x:String>
 </ResourceDictionary>

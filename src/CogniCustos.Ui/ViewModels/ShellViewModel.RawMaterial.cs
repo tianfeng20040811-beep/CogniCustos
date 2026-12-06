@@ -35,12 +35,15 @@ public sealed partial class ShellViewModel
 
     private string? _rawShown;
 
-    private void OpenRawMaterial(UnconfirmedChip chip)
+    private void OpenRawMaterial(UnconfirmedChip chip) => OpenRawById(chip.Info.Id);
+
+    /// <summary>F6 and F10: the same dialog, from a chip under an answer or from a card's detail.</summary>
+    private void OpenRawById(string rawId)
     {
         RawMaterialInfo? info;
         try
         {
-            info = _source.RawMaterial(chip.Info.Id);
+            info = _source.RawMaterial(rawId);
         }
         catch (Exception)
         {
@@ -49,7 +52,7 @@ public sealed partial class ShellViewModel
 
         if (info is null)
         {
-            DropUnconfirmed(chip.Info.Id);
+            DropUnconfirmed(rawId);
             SetToast(Localizer.Get("Raw.Gone"));
             return;
         }

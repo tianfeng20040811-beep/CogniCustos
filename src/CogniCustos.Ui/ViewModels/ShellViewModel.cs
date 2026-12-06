@@ -2227,6 +2227,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         };
         if (_dialogItem is { } item && _source.PendingDraftOf(item) is not null)
             buttons.Add(new DialogButton(Localizer.Get("Dialog.Revise"), new RelayCommand(ReviseIncoming)));
+        // design 06, F10: the card's own text can go into the knowledge base; the card stays in To confirm
+        if (_dialogItem is { RawId: { } rawId })
+            buttons.Add(new DialogButton(Localizer.Get("Raw.FromCard"), new RelayCommand(() => OpenRawById(rawId))));
         return buttons;
     }
 

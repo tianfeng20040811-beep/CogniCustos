@@ -385,6 +385,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                 items.Add(new CardItem(change.Line, head, change.Label, status,
                     tag: proposal.Tag));
                 items[^1].Ref = proposal.Id;
+                if (i == 0) items[^1].RawId = _rt.Raw.ForProposal(proposal.Id)?.Id; // design 06, F10
 
                 if (i == 0)
                 {
