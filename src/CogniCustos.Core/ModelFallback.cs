@@ -207,7 +207,16 @@ public static class ModelCalls
         var started = DateTimeOffset.Now;
         try
         {
-            var text = await provider.CompleteAsync(system, user, ct).ConfigureAwait(false);
+            string text;
+            try
+            {
+                text = await provider.CompleteAsync(system, user, ct).ConfigureAwait(false);
+            }
+            catch (PromptTooLongException tooLong) when (Shorter(user, tooLong) is { } shorter)
+            {
+                // design 04, G13: the built-in model's window is small; the request part is cut once to fit and asked again
+                text = await provider.CompleteAsync(system, shorter, ct).ConfigureAwait(false);
+            }
             if (provider is not StandbyModelProvider)
                 router?.Evidence.Record(provider.Id, new ModelEvidence(true, "answered", DateTimeOffset.Now, (long)(DateTimeOffset.Now - started).TotalMilliseconds, ""));
             return new ModelReply(text, provider, null);
@@ -217,6 +226,20 @@ public static class ModelCalls
             router?.Evidence.Record(provider.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, (long)(DateTimeOffset.Now - started).TotalMilliseconds, ex.Message));
             throw;
         }
+    }
+
+    /// <summary>
+    /// Design 04, G13: the request part shortened so the prompt fits: the share the window allows, with a margin; the start
+    /// kept (it holds the context) and the last 400 characters (they hold the question). Null when nothing useful is left.
+    /// </summary>
+    public static string? Shorter(string user, PromptTooLongException tooLong)
+    {
+        if (tooLong.Tokens <= 0 || tooLong.Limit <= 0 || tooLong.Tokens <= tooLong.Limit) return null;
+        var keep = (int)(user.Length * (double)tooLong.Limit / tooLong.Tokens * 0.8);
+        if (keep < 200 || keep >= user.Length) return null;
+        const int Tail = 400;
+        var note = PromptLanguage.L("\n…（太长，中间省略了一部分）…\n", "\n…(too long; part of the middle was left out)…\n");
+        return keep <= Tail + 50 ? user[^keep..] : user[..(keep - Tail)] + note + user[^Tail..];
     }
 
     /// <summary>The line put in front of an answer the local model gave instead of the cloud one.</summary>

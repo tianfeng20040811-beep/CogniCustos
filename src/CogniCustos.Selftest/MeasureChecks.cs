@@ -20,6 +20,26 @@ internal static partial class Program
         }
     }
 
+    /// <summary>Refuses a long request the way the built-in model does, then answers a short one.</summary>
+    private sealed class TooLongOnce : CogniCustos.Contracts.IModelProvider
+    {
+        public int Calls { get; private set; }
+        public string LastUser { get; private set; } = "";
+        public string Id => "stub:too-long";
+        public CogniCustos.Contracts.ModelRole Role => CogniCustos.Contracts.ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Calls++;
+            LastUser = user;
+            if (user.Length > 3000) throw new CogniCustos.Contracts.PromptTooLongException(user.Length, 3000);
+            return Task.FromResult("ok");
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
     private static async Task MeasureChecksAsync()
     {
         await Check("measure: median and nearest-rank P90, withheld under ten samples", () =>
@@ -64,6 +84,16 @@ internal static partial class Program
                      && handler.LastBody!.Contains("\"stream\":true");
             Console.WriteLine($"      pieces {pieces.Count}, eval {stats?.EvalTokens}, tok/s {stats?.TokensPerSecond:0.0}");
             return ok;
+        });
+
+        await Check("model: a prompt too long for the built-in window is cut once and asked again, keeping the question", async () =>
+        {
+            var model = new TooLongOnce();
+            var user = new string('x', 6000) + " 最后的问题：期中考几点？";
+            var reply = await ModelCalls.CompleteAsync(model, "system", user);
+            var tail = model.LastUser.EndsWith("期中考几点？", StringComparison.Ordinal);
+            Console.WriteLine($"      calls {model.Calls}, sent {model.LastUser.Length} chars, kept the question {tail}");
+            return reply.Text == "ok" && model.Calls == 2 && model.LastUser.Length < user.Length && tail;
         });
 
         await Check("ollama: the plain call still posts stream=false", async () =>
