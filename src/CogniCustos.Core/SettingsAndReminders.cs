@@ -144,30 +144,109 @@ public static class SettingsStore
         AllowTrailingCommas = true
     };
 
+    /// <summary>
+    /// User test 12-06, round 2: the language was Chinese, the app was opened again, and it was English while the
+    /// file still said "zh". The window saves on the UI thread while the daily read, the warm-up and the model
+    /// probes read on other threads; a read that met a save half-way (an empty file, or the file still open for
+    /// writing) used to come back as "nothing saved", so that start used the defaults, and the next save wrote
+    /// those defaults over every choice. Now one process reads and writes the file one at a time, a save replaces
+    /// the file in one step (a reader sees the old file or the new one, never half of it), and a file that is only
+    /// busy is read again instead of being taken for broken.
+    /// </summary>
+    private static readonly object Gate = new();
+
+    private const int BusyTries = 20;
+    private static readonly TimeSpan BusyWait = TimeSpan.FromMilliseconds(25);
+
     public static AppSettings Load(string path)
     {
-        if (!File.Exists(path)) return new AppSettings { SchemaVersion = CurrentVersion };
+        lock (Gate)
+        {
+            if (!File.Exists(path)) return new AppSettings { SchemaVersion = CurrentVersion };
 
-        try
-        {
-            var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Options)
-                           ?? new AppSettings();
-            return SettingsMigrations.Apply(settings) with { SchemaVersion = CurrentVersion };
-        }
-        catch (Exception)
-        {
-            // an unreadable file must not be silently thrown away: keep a copy, then start clean
-            TryKeepBroken(path);
-            return new AppSettings { SchemaVersion = CurrentVersion };
+            string text;
+            try
+            {
+                text = ReadWhenFree(path);
+            }
+            catch (FileNotFoundException)
+            {
+                return new AppSettings { SchemaVersion = CurrentVersion };
+            }
+            catch (Exception)
+            {
+                // still busy after every try (another program holds it): the file is not broken, so no copy is kept
+                return new AppSettings { SchemaVersion = CurrentVersion };
+            }
+
+            try
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(text, Options)
+                               ?? new AppSettings();
+                return SettingsMigrations.Apply(settings) with { SchemaVersion = CurrentVersion };
+            }
+            catch (Exception)
+            {
+                // an unreadable file must not be silently thrown away: keep a copy, then start clean
+                TryKeepBroken(path);
+                return new AppSettings { SchemaVersion = CurrentVersion };
+            }
         }
     }
 
     public static void Save(string path, AppSettings settings)
     {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(path,
-            JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion }, Options));
+        var text = JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion }, Options);
+        lock (Gate)
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            // written beside the file, then moved over it in one step
+            var temp = path + ".saving-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8];
+            File.WriteAllText(temp, text);
+            try
+            {
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        File.Move(temp, path, overwrite: true);
+                        return;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < BusyTries)
+                    {
+                        Thread.Sleep(BusyWait); // another program is reading it right now
+                    }
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { /* a stray temp file harms nothing */ }
+            }
+        }
+    }
+
+    /// <summary>Reads the whole file, letting a save replace it meanwhile; a file busy for a moment is read again.</summary>
+    private static string ReadWhenFree(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
+                var text = reader.ReadToEnd();
+                // an empty file is what an older build leaves while it is still writing; a real empty file stays empty
+                if (text.Length > 0 || attempt >= 3) return text;
+            }
+            catch (Exception ex) when (ex is IOException and not FileNotFoundException or UnauthorizedAccessException && attempt < BusyTries)
+            {
+                // busy: try again below
+            }
+
+            Thread.Sleep(BusyWait);
+        }
     }
 
     private static void TryKeepBroken(string path)

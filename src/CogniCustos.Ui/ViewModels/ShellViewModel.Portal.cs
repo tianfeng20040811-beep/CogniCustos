@@ -87,6 +87,9 @@ public sealed partial class ShellViewModel
     {
         Settings.Portal.ShowStatus(ReadPortalStatus());
         Settings.Portal.Files.Refresh();
+        // user test 12-06, round 2: the daily-read box was only read on the first half-minute tick, so right after a
+        // start it showed unticked although the setting was on; it is read with the rest of the portal card now
+        RefreshPortalDaily();
     }
 
     /// <summary>Not set up (no portal, no saved address, signed out or expired): the settings card says what to do.</summary>

@@ -83,10 +83,7 @@ internal static class AppRuntime
 
         // the language is part of the settings: opening the app again keeps the one chosen last time.
         // COGNI_LANG still wins, so the CLI checks can exercise the other language without a window
-        var savedLanguage = SettingsStore.Load(runtime.SettingsPath).UiLanguage;
-        var language = Environment.GetEnvironmentVariable("COGNI_LANG")
-                       ?? savedLanguage
-                       ?? CogniCustos.Ui.Localization.Localizer.Current;
+        var language = StartLanguage(runtime.SettingsPath);
         // without a window (--ask, --model-status ...) there is no Avalonia application to load the
         // interface dictionary from; only the prompt language applies then
         if (Avalonia.Application.Current is not null) CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
@@ -107,6 +104,15 @@ internal static class AppRuntime
 
         return (runtime, vision);
     }
+
+    /// <summary>
+    /// The language this start uses: COGNI_LANG (the CLI checks), else the one saved last time ("zh-CN" counts as
+    /// "zh"), else the default. A code the app has no dictionary for is passed over, never handed to the window.
+    /// </summary>
+    public static string StartLanguage(string settingsPath) =>
+        CogniCustos.Ui.Localization.Localizer.Match(Environment.GetEnvironmentVariable("COGNI_LANG"))
+        ?? CogniCustos.Ui.Localization.Localizer.Match(SettingsStore.Load(settingsPath).UiLanguage)
+        ?? CogniCustos.Ui.Localization.Localizer.Current;
 
     /// <summary>The roles table's probes and tests, which need the adapters Core cannot see (design 04, 6.2).</summary>
     private static void WireModelRoles(CogniCustosRuntime runtime)

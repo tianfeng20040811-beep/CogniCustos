@@ -65,8 +65,29 @@ public static class Localizer
         Load(_current);
     }
 
+    /// <summary>
+    /// The language a saved or typed code means: "zh", "zh-CN" and "ZH_hans" are Chinese, "en-US" is English.
+    /// Null for nothing or a language the app does not have, so the caller keeps its default.
+    /// </summary>
+    public static string? Match(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture)) return null;
+        var code = culture.Trim();
+        foreach (var known in KnownLanguages)
+        {
+            if (code.Equals(known, StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith(known + "-", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith(known + "_", StringComparison.OrdinalIgnoreCase))
+                return known;
+        }
+
+        return null;
+    }
+
     public static void SetLanguage(string culture)
     {
+        // a code the app has no dictionary for ("zh-CN" saved by hand, "fr") must not stop the window from opening
+        culture = Match(culture) ?? DefaultLanguage;
         if (culture == _current) return;
         Load(culture);
         _current = culture;
