@@ -60,6 +60,7 @@ public partial class ReaderPage : UserControl
 
         // user test 12-06 (#4, #11): zoom and the wheel over the page
         WireZoom();
+        WireLayout(); // user test round 2: the three columns
 
         // user test 12-06 (#16): whether the digits reach the quick actions shows on the buttons
         PageHost.GotFocus += (_, _) => { if (Reader is { } r) r.PageFocused = true; };
@@ -115,7 +116,7 @@ public partial class ReaderPage : UserControl
     /// </summary>
     private void OnRootKeyDown(object? sender, KeyEventArgs e)
     {
-        if (DataContext is not ShellViewModel shell || !shell.Reader.IsOpen || !IsEffectivelyVisible) return;
+        if (DataContext is not ShellViewModel shell || !shell.Reader.IsOpen || !IsEffectivelyVisible || shell.Reader.MapView.IsOpen) return; // review U2
         if (e.KeyModifiers != KeyModifiers.None) return;
         var number = e.Key switch
         {

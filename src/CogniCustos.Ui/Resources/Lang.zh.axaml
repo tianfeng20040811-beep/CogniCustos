@@ -592,7 +592,7 @@
   <x:String x:Key="Portal.Can.1">在单独的窗口登录，程序看不到密码。</x:String>
   <x:String x:Key="Portal.Can.2">只读：不会提交作业，也不会改门户上的内容（门户会像平时一样记下你看过哪些页面）。</x:String>
   <x:String x:Key="Portal.Can.3">只读门户这一个网站，每次最多 24 页。</x:String>
-  <x:String x:Key="Portal.Can.4">只在你点「读取一次」时读。</x:String>
+  <x:String x:Key="Portal.Can.4">只在你点「读取一次」，或在对话里明确说“重新读一下门户”时读。</x:String>
   <x:String x:Key="Portal.Can.5">确认后才写进任务和日程。</x:String>
   <x:String x:Key="Portal.Can.6">每次读取都记在「隐私设置 › 读取记录」里。</x:String>
   <x:String x:Key="Portal.Can.7">登录信息保存在这台电脑上，直到你退出并清除。</x:String>
@@ -755,6 +755,16 @@
   <x:String x:Key="Reader.Selection">框选内容</x:String>
   <x:String x:Key="Reader.SelectionPicture">框选的是图片或扫描页，底下没有可选的文字：快捷操作用不了，可以打字提问。</x:String>
   <x:String x:Key="Reader.Log">讲评</x:String>
+  <x:String x:Key="Reader.Layout.CollapseLeft">收起概要和目录</x:String>
+  <x:String x:Key="Reader.Layout.CollapseMiddle">收起原文</x:String>
+  <x:String x:Key="Reader.Layout.CollapseRight">收起讲评</x:String>
+  <x:String x:Key="Reader.Layout.ExpandLeft">展开概要和目录</x:String>
+  <x:String x:Key="Reader.Layout.ExpandMiddle">展开原文</x:String>
+  <x:String x:Key="Reader.Layout.ExpandRight">展开讲评</x:String>
+  <x:String x:Key="Reader.Layout.Splitter">拖动调整两边的宽度，双击恢复默认</x:String>
+  <x:String x:Key="Reader.Layout.StripLeft">概要</x:String>
+  <x:String x:Key="Reader.Layout.StripMiddle">原文</x:String>
+  <x:String x:Key="Reader.Layout.StripRight">讲评</x:String>
   <x:String x:Key="Reader.LogEmpty">框选页面上的一段，再点"提问"或下面的快捷操作；不框选也可以直接提问。讲解会出现在这里。</x:String>
   <x:String x:Key="Reminder.Block">日程马上开始</x:String>
   <x:String x:Key="Reminder.Task">任务快到期</x:String>
@@ -990,7 +1000,7 @@
   <x:String x:Key="Reader.DefaultQuestion">这块内容是什么意思？为什么重要？</x:String>
   <x:String x:Key="Reader.OpenFile">换一个文件</x:String>
   <x:String x:Key="Reader.PickTitle">选择要读的文件</x:String>
-  <x:String x:Key="Reader.Empty">还没有打开文件。用右侧抽屉最下面的「精读文件」，或点上方的「换一个文件」。</x:String>
+  <x:String x:Key="Reader.Empty">还没有打开文件。点上方的「换一个文件」，或在「学习」页点「打开讲义」。</x:String>
   <x:String x:Key="Reader.OpenFailed">打不开这个文件：</x:String>
   <x:String x:Key="Reader.PageFailed">这一页渲染失败：</x:String>
   <x:String x:Key="Reader.OutlineFailed">通读失败：</x:String>
@@ -1577,8 +1587,10 @@
   <x:String x:Key="Inbox.Caution.MonthDay">"{0}"是按"月/日"读的；如果写的是"日/月"，请改日期。</x:String>
   <x:String x:Key="Inbox.Caution.Today">图里写的是"{0}"，按收到图片那天（{1}）算成 {2}；如果这是更早的消息，请先改日期。</x:String>
   <x:String x:Key="Inbox.Caution.Edited">来自图片；日期或时间你已经改过。</x:String>
+  <x:String x:Key="Inbox.Caution.Edited.Text">来自粘贴的原文；日期或时间你已经改过。</x:String>
   <x:String x:Key="Inbox.Caution.EndAssumed">图里没写结束时间，先按 1 小时算（结束时间是估的）。</x:String>
   <x:String x:Key="Inbox.Caution.AmPm">图里写的是"{0}"，没写上午还是下午，先照字面记成 {1}，请核对。</x:String>
+  <x:String x:Key="Inbox.Caution.AmPm.Text">原文写的是"{0}"，没写上午还是下午，先照字面记成 {1}，请核对。</x:String>
   <x:String x:Key="Inbox.Tag.Image">图片</x:String>
   <x:String x:Key="Demo.Image.CardTitle">SDLC 期中测验（示例）</x:String>
   <x:String x:Key="Demo.Image.Words">下周四下午 2 点</x:String>
@@ -1796,8 +1808,8 @@
   <x:String x:Key="Mcp.Network">走网络</x:String>
   <x:String x:Key="Mcp.Connected">已连接</x:String>
   <x:String x:Key="Mcp.NotConnected">未连接</x:String>
-  <x:String x:Key="Plan.Guidance.Default">默认：{0}–{1} · 每天最多 {2} · 去改</x:String>
-  <x:String x:Key="Plan.Guidance.InForce">现在生效：{0}–{1} 之间排，每天最多 {2}</x:String>
+  <x:String x:Key="Plan.Guidance.Default">默认：{0}–{1} · 每天最多 {2} 小时 · 去改</x:String>
+  <x:String x:Key="Plan.Guidance.InForce">现在生效：{0}–{1} 之间排，每天最多 {2} 小时</x:String>
   <x:String x:Key="Plan.OneDay">{0} 只管某一天，没有当成每周的规则；要空出那天，在计划页把那天的时段点掉。</x:String>
   <x:String x:Key="Search.Title">搜索</x:String>
   <x:String x:Key="Search.Hint">搜索任务、资料…</x:String>
@@ -1854,6 +1866,7 @@
   <x:String x:Key="Inbox.Caution.Year.Text">原文没写年份，按 {0} 年算。</x:String>
   <x:String x:Key="Inbox.Caution.EndAssumed.Text">原文没写结束时间，先按 1 小时算（结束时间是估的）。</x:String>
   <x:String x:Key="Reader.SummaryMissing">这份文件没生成概要。</x:String>
+  <x:String x:Key="Reader.SummaryExcerpt">这是原文摘录，模型没有给出讲解。目录也是从每页的文字里截的。</x:String>
   <x:String x:Key="Reader.Regenerate">重新生成</x:String>
   <x:String x:Key="Nav.Knowledge">知识库</x:String>
   <x:String x:Key="Reader.Question.Count">已输入 {0} / {1}</x:String>
@@ -1872,5 +1885,6 @@
   <x:String x:Key="Voice.End.MaxTime">已经听了 1 分钟，先停在这里。要接着说就再点一次麦克风。</x:String>
   <x:String x:Key="Mail.Recheck">重新检查最近两周的邮件</x:String>
   <x:String x:Key="Settings.Model.GpuDevice">用的是：{0}</x:String>
+  <x:String x:Key="Settings.Model.GpuRestart">重新打开程序后生效。</x:String>
   <x:String x:Key="Assistant.Wait.GpuFirst">第一次用显卡要先准备，大约一分钟，之后会快很多</x:String>
 </ResourceDictionary>

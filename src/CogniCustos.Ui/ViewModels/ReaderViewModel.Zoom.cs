@@ -73,6 +73,7 @@ public sealed partial class ReaderViewModel
         var clamped = Math.Round(Math.Clamp(zoom, MinPageZoom, MaxPageZoom), 2);
         PageZoom = clamped;
         PageFit = Math.Abs(clamped - 1) < 0.001;
+        if (PageFit) ShrinkRender();
         ZoomChanged?.Invoke();
     }
 
@@ -80,7 +81,16 @@ public sealed partial class ReaderViewModel
     {
         PageZoom = 1;
         PageFit = true;
+        ShrinkRender();
         ZoomChanged?.Invoke();
+    }
+
+    /// <summary>Review U6: back at "fit", later pages are rendered at the fit size again, not at the zoomed one.</summary>
+    private void ShrinkRender()
+    {
+        if (_renderWidth <= FitRenderWidth) return;
+        _renderWidth = FitRenderWidth;
+        if (_currentPage > 0) ShowPage(_currentPage);
     }
 
     /// <summary>

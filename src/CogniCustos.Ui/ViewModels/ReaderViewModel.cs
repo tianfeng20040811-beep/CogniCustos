@@ -348,10 +348,15 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
 
     private bool _outlineRead;
 
-    /// <summary>User test 12-06 (#12): the pass finished without a summary: say so, with "regenerate", never a blank.</summary>
-    public bool SummaryMissing => _outlineRead && !IsReading && !HasSummary;
+    /// <summary>
+    /// User test 12-06 (#12): the pass finished without a summary: say so, with "regenerate", never a blank.
+    /// Round 2: the same when what shows is only cut from the file (no model gave a summary), said plainly.
+    /// </summary>
+    public bool SummaryMissing => _outlineRead && !IsReading && (!HasSummary || _excerpt);
 
-    public string SummaryMissingText => Localizer.Get("Reader.SummaryMissing");
+    public string SummaryMissingText => Localizer.Get(_excerpt && HasSummary ? "Reader.SummaryExcerpt" : "Reader.SummaryMissing");
+
+    private bool _excerpt;
 
     public RelayCommand RegenerateOutlineCommand => _regenerate ??= new RelayCommand(() =>
     {
@@ -481,6 +486,17 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         }
 
         _session++;
+        // review U12: a quick action still running for the old file and its map panel go, as on Close
+        MapView.Close();
+        _actionCts?.Cancel();
+        _actionCts?.Dispose();
+        _actionCts = null;
+        IsAsking = false;
+        BusyText = string.Empty;
+        foreach (var button in QuickButtons) button.IsRunning = false;
+        // review U9: words dictated for the old file do not carry over
+        Question = string.Empty;
+        VoiceHint = string.Empty;
         ManageArmed = false;
         Notice = string.Empty;
         Title = _service.Title;
@@ -554,9 +570,11 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
 
     private void ApplyOutline(ReaderOutline outline)
     {
+        _excerpt = outline.Excerpt;
         Summary = outline.Summary;
         _outlineRead = true;
         OnPropertyChanged(nameof(SummaryMissing));
+        OnPropertyChanged(nameof(SummaryMissingText));
         Contents.Clear();
         foreach (var section in outline.Sections)
             Contents.Add(new ReaderSectionRow(section.Page, section.Title, JumpCommand));
@@ -585,7 +603,10 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         if (_service is null) return;
         try
         {
-            var image = _service.Render(page, _renderWidth); // user test 12-06 (#4): sharper when zoomed
+            // user test 12-06 (#4): sharper when zoomed. Review U3: the service takes the page's long edge, so a portrait
+            // page asks for width × height/width
+            var ratio = PageBitmap is { } shown && shown.PixelSize.Width > 0 ? Math.Max(1.0, (double)shown.PixelSize.Height / shown.PixelSize.Width) : 1.0;
+            var image = _service.Render(page, (int)Math.Ceiling(_renderWidth * ratio));
             PageBitmap = image is null ? null : ToBitmap(image);
             Status = image is null ? Localizer.Get("Reader.PageFailed") : string.Empty;
         }
@@ -710,6 +731,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     public void RefreshText()
     {
         OnPropertyChanged(nameof(AskLabel));
+        RefreshLayoutText();
         OnPropertyChanged(nameof(SelectionLabel));
         OnPropertyChanged(nameof(OutlineHint));
         if (_isOpen) ReloadQuickActions(); // built-in names follow the language

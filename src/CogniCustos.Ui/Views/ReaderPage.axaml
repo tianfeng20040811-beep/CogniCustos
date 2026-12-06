@@ -130,22 +130,30 @@
       </Button>
     </Grid>
 
-    <Grid Grid.Row="1" ColumnDefinitions="236,*,324">
+    <!-- user test round 2 (12-06): left, bar, page, bar, right; the widths are set in code from Reader.Layout -->
+    <Grid Grid.Row="1" Name="ReaderColumns" ColumnDefinitions="236,16,*,16,324">
 
       <!-- left: what the whole file is about, and the page index -->
-      <Border Grid.Column="0" Name="ReaderSummaryCard" Classes="surface" Padding="18,16">
+      <Border Grid.Column="0" Name="ReaderSummaryCard" Classes="surface" Padding="18,16" IsVisible="{Binding Reader.LeftShown}">
         <Grid RowDefinitions="Auto,Auto,Auto,*">
-          <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Reader.Summary}" />
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+            <TextBlock Classes="sectionTitle" Text="{DynamicResource Reader.Summary}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Name="ReaderCollapseLeft" Classes="icon" Width="36" Height="36" Margin="0,-10,-10,-8"
+                    Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="left"
+                    ToolTip.Tip="{Binding Reader.CollapseLeftTip}" AutomationProperties.Name="{Binding Reader.CollapseLeftTip}">
+              <TextBlock Classes="glyph" Text="&#xE76B;" FontSize="11" />
+            </Button>
+          </Grid>
           <ScrollViewer Grid.Row="1" MaxHeight="196" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
             <StackPanel Spacing="6">
-              <TextBlock Text="{Binding Reader.Summary}" FontSize="13.5" Foreground="{DynamicResource Text2}"
-                         TextWrapping="Wrap" LineHeight="20" Margin="0,0,12,0" />
-              <!-- user test 12-06 (#12): no summary came back: say so and offer to try again -->
+              <!-- user test 12-06 (#12): no summary came back, or (round 2) only an excerpt of the file: say so and offer to try again -->
               <StackPanel Name="ReaderSummaryMissing" Spacing="6" IsVisible="{Binding Reader.SummaryMissing}">
-                <TextBlock Text="{Binding Reader.SummaryMissingText}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Reader.SummaryMissingText}" FontSize="13" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
                 <Button Name="ReaderRegenerate" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Reader.Regenerate}"
                         Command="{Binding Reader.RegenerateOutlineCommand}" />
               </StackPanel>
+              <TextBlock Text="{Binding Reader.Summary}" FontSize="13.5" Foreground="{DynamicResource Text2}"
+                         TextWrapping="Wrap" LineHeight="20" Margin="0,0,12,0" />
             </StackPanel>
           </ScrollViewer>
 
@@ -157,8 +165,62 @@
         </Grid>
       </Border>
 
+      <!-- user test round 2: the collapsed column's narrow strip; a click opens it again -->
+      <Button Grid.Column="0" Name="ReaderStripLeft" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1" IsVisible="{Binding Reader.LeftCollapsed}"
+              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" CornerRadius="14"
+              Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="left"
+              ToolTip.Tip="{Binding Reader.ExpandLeftTip}" AutomationProperties.Name="{Binding Reader.ExpandLeftTip}">
+        <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0">
+          <TextBlock Classes="glyph" Text="&#xE76C;" FontSize="11" HorizontalAlignment="Center" Foreground="{DynamicResource Text2}" />
+          <LayoutTransformControl HorizontalAlignment="Center">
+            <LayoutTransformControl.LayoutTransform>
+              <RotateTransform Angle="90" />
+            </LayoutTransformControl.LayoutTransform>
+            <TextBlock Text="{DynamicResource Reader.Layout.StripLeft}" FontSize="12.5" Foreground="{DynamicResource Text2}" />
+          </LayoutTransformControl>
+        </StackPanel>
+      </Button>
+      <!-- user test round 2: the collapsed column's narrow strip; a click opens it again -->
+      <Button Grid.Column="2" Name="ReaderStripMiddle" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1" IsVisible="{Binding Reader.MiddleCollapsed}"
+              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" CornerRadius="14"
+              Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="middle"
+              ToolTip.Tip="{Binding Reader.ExpandMiddleTip}" AutomationProperties.Name="{Binding Reader.ExpandMiddleTip}">
+        <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0">
+          <TextBlock Classes="glyph" Text="&#xE8A5;" FontSize="11" HorizontalAlignment="Center" Foreground="{DynamicResource Text2}" />
+          <LayoutTransformControl HorizontalAlignment="Center">
+            <LayoutTransformControl.LayoutTransform>
+              <RotateTransform Angle="90" />
+            </LayoutTransformControl.LayoutTransform>
+            <TextBlock Text="{DynamicResource Reader.Layout.StripMiddle}" FontSize="12.5" Foreground="{DynamicResource Text2}" />
+          </LayoutTransformControl>
+        </StackPanel>
+      </Button>
+      <!-- user test round 2: the collapsed column's narrow strip; a click opens it again -->
+      <Button Grid.Column="4" Name="ReaderStripRight" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1" IsVisible="{Binding Reader.RightCollapsed}"
+              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0" CornerRadius="14"
+              Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="right"
+              ToolTip.Tip="{Binding Reader.ExpandRightTip}" AutomationProperties.Name="{Binding Reader.ExpandRightTip}">
+        <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0">
+          <TextBlock Classes="glyph" Text="&#xE76B;" FontSize="11" HorizontalAlignment="Center" Foreground="{DynamicResource Text2}" />
+          <LayoutTransformControl HorizontalAlignment="Center">
+            <LayoutTransformControl.LayoutTransform>
+              <RotateTransform Angle="90" />
+            </LayoutTransformControl.LayoutTransform>
+            <TextBlock Text="{DynamicResource Reader.Layout.StripRight}" FontSize="12.5" Foreground="{DynamicResource Text2}" />
+          </LayoutTransformControl>
+        </StackPanel>
+      </Button>
+
+      <!-- the two bars: dragged to change the widths, double-clicked for the default -->
+      <Border Grid.Column="1" Name="ReaderBarLeft" Background="Transparent" Cursor="SizeWestEast" ToolTip.Tip="{Binding Reader.SplitterTip}">
+        <Border Width="2" CornerRadius="1" Margin="0,24" Background="{DynamicResource Hairline}" HorizontalAlignment="Center" />
+      </Border>
+      <Border Grid.Column="3" Name="ReaderBarRight" Background="Transparent" Cursor="SizeWestEast" ToolTip.Tip="{Binding Reader.SplitterTip}">
+        <Border Width="2" CornerRadius="1" Margin="0,24" Background="{DynamicResource Hairline}" HorizontalAlignment="Center" />
+      </Border>
+
       <!-- middle: the page, the box, and the ask row right under it -->
-      <Grid Grid.Column="1" RowDefinitions="*,Auto" Margin="16,0,16,0">
+      <Grid Grid.Column="2" Name="ReaderMiddle" RowDefinitions="*,Auto" IsVisible="{Binding Reader.MiddleShown}">
         <Border Grid.Row="0" Name="PageHost" Background="{DynamicResource Card}" CornerRadius="14" Focusable="True"
                 ClipToBounds="True" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
                 PointerPressed="OnPagePointerPressed"
@@ -186,6 +248,11 @@
               </Button>
               <Button Name="ReaderZoomFitWidth" Classes="mini" Content="{DynamicResource Reader.Page.Zoom.FitWidth}" Click="OnPageFitWidthClicked" />
             </StackPanel>
+            <Button Name="ReaderCollapseMiddle" Classes="mini" Padding="8,0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,8,0,0"
+                    Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="middle"
+                    ToolTip.Tip="{Binding Reader.CollapseMiddleTip}" AutomationProperties.Name="{Binding Reader.CollapseMiddleTip}">
+              <TextBlock Classes="glyph" Text="&#xE8A5;" FontSize="11" />
+            </Button>
             <Canvas Name="SelectionCanvas" IsHitTestVisible="False">
               <Rectangle Name="SelectionBand" IsVisible="False"
                          Fill="#2E4C5FD5" Stroke="#CC4C5FD5" StrokeThickness="1.5" />
@@ -270,7 +337,7 @@
       </Grid>
 
       <!-- design 14, 5.5 (P2): the map, over the middle and right columns; the summary stays visible -->
-      <Border Grid.Column="1" Grid.ColumnSpan="2" Name="ReaderMapPanel" Classes="surface" Padding="18,14" Margin="16,0,0,0" ZIndex="5"
+      <Border Grid.Column="2" Grid.ColumnSpan="3" Name="ReaderMapPanel" Classes="surface" Padding="18,14" ZIndex="5"
               IsVisible="{Binding Reader.MapView.IsOpen}">
         <Grid RowDefinitions="Auto,*,Auto">
           <Grid ColumnDefinitions="*,Auto">
@@ -307,9 +374,16 @@
       </Border>
 
       <!-- right: what the lecture said, newest last -->
-      <Border Grid.Column="2" Name="ReaderLogCard" Classes="surface" Padding="18,16">
+      <Border Grid.Column="4" Name="ReaderLogCard" Classes="surface" Padding="18,16" IsVisible="{Binding Reader.RightShown}">
         <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
-          <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Reader.Log}" />
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+            <TextBlock Classes="sectionTitle" Text="{DynamicResource Reader.Log}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Name="ReaderCollapseRight" Classes="icon" Width="36" Height="36" Margin="0,-10,-10,-8"
+                    Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="right"
+                    ToolTip.Tip="{Binding Reader.CollapseRightTip}" AutomationProperties.Name="{Binding Reader.CollapseRightTip}">
+              <TextBlock Classes="glyph" Text="&#xE76C;" FontSize="11" />
+            </Button>
+          </Grid>
           <TextBlock Grid.Row="1" Text="{Binding Reader.Status}" IsVisible="{Binding Reader.HasStatus}"
                      FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" Margin="0,6,0,0" />
           <TextBlock Grid.Row="2" Name="ReaderLogEmpty" Classes="caption" Text="{DynamicResource Reader.LogEmpty}"

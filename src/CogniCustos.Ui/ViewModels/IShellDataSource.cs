@@ -758,4 +758,12 @@ public interface IShellDataSource
     /// <summary>Keep the reading preferences. Null on success.</summary>
     string? SaveReadingPreferences(ReadingPreferences preferences) =>
         CogniCustos.Ui.Localization.Localizer.Get("Settings.Reader.Error.Unsupported");
+
+    /// <summary>User test round 2 (12-06): the reader's three columns as the student left them (collapsed one, widths).</summary>
+    ReaderLayout ReaderLayout() => CogniCustos.Ui.ViewModels.ReaderLayout.Default;
+
+    /// <summary>Keep the reader's columns for the next start. Failing to keep them never breaks the reader.</summary>
+    void SaveReaderLayout(ReaderLayout layout)
+    {
+    }
 }

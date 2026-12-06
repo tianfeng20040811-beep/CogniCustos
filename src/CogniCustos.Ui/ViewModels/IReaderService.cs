@@ -7,7 +7,8 @@ public sealed record ReaderPageImage(byte[] Bgra, int Width, int Height);
 public sealed record ReaderSection(int Page, string Title);
 
 /// <summary>Summary + page index, produced by reading the whole file once.</summary>
-public sealed record ReaderOutline(string Summary, IReadOnlyList<ReaderSection> Sections);
+/// <param name="Excerpt">User test round 2 (12-06): no model gave a summary; <paramref name="Summary"/> and the index are cut from the file's own text.</param>
+public sealed record ReaderOutline(string Summary, IReadOnlyList<ReaderSection> Sections, bool Excerpt = false);
 
 /// <summary>
 /// Everything the reader window needs from the outside world, behind one seam.

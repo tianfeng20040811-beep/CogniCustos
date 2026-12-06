@@ -47,6 +47,11 @@ public sealed partial class ReaderPage
     private void OnZoomReaderChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ReaderViewModel.PageBitmap)) ApplyZoom();
+        // review U5: a page turned by keys, the header buttons or the index starts at the new page's top (X kept);
+        // the wheel path sets its own offset right after this
+        if (e.PropertyName == nameof(ReaderViewModel.CurrentPage) && Reader is { PageFit: false }
+            && this.FindControl<ScrollViewer>("PageScroll") is { } scroll)
+            scroll.Offset = new Vector(scroll.Offset.X, 0);
     }
 
     /// <summary>The page box's inside, where "fit" fits.</summary>
@@ -94,6 +99,9 @@ public sealed partial class ReaderPage
         reader.SetPageZoom(Viewport.Width / fit.Width);
     }
 
+    /// <summary>Ctrl+wheel deltas not yet worth a zoom step (review U4).</summary>
+    private double _zoomWheel;
+
     private void OnPageWheel(object? sender, PointerWheelEventArgs e)
     {
         if (Reader is not { HasPage: true } reader || this.FindControl<ScrollViewer>("PageScroll") is not { } scroll) return;
@@ -102,8 +110,15 @@ public sealed partial class ReaderPage
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             e.Handled = true;
+            // review U4: touchpads send many small deltas; one step per full notch, a sideways swipe is no zoom
+            if (e.Delta.Y == 0) return;
+            if (Math.Sign(e.Delta.Y) != Math.Sign(_zoomWheel)) _zoomWheel = 0;
+            _zoomWheel += e.Delta.Y;
+            if (Math.Abs(_zoomWheel) < 1) return;
+            var direction = Math.Sign(_zoomWheel);
+            _zoomWheel = 0;
             var before = reader.PageFit ? 1 : reader.PageZoom;
-            var after = Math.Round(Math.Clamp(before + (e.Delta.Y > 0 ? ReaderViewModel.PageZoomStep : -ReaderViewModel.PageZoomStep),
+            var after = Math.Round(Math.Clamp(before + (direction > 0 ? ReaderViewModel.PageZoomStep : -ReaderViewModel.PageZoomStep),
                 ReaderViewModel.MinPageZoom, ReaderViewModel.MaxPageZoom), 2);
             if (after == before) return;
             var at = e.GetPosition(scroll);
@@ -135,7 +150,8 @@ public sealed partial class ReaderPage
 
     private void OnPageKeyDown(object? sender, KeyEventArgs e)
     {
-        if (Reader is not { HasPage: true } reader || e.KeyModifiers != KeyModifiers.None) return;
+        // review U2: the map panel covers the page; keys do not turn the hidden page
+        if (Reader is not { HasPage: true } reader || e.KeyModifiers != KeyModifiers.None || reader.MapView.IsOpen) return;
         var step = e.Key switch
         {
             Key.PageDown or Key.Right => 1,

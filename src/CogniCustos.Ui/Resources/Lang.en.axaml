@@ -592,7 +592,7 @@
   <x:String x:Key="Portal.Can.1">You sign in in a separate window; the app cannot see your password.</x:String>
   <x:String x:Key="Portal.Can.2">Read only: it never submits work or changes anything on the portal (the portal still records which pages you viewed, as it always does).</x:String>
   <x:String x:Key="Portal.Can.3">It reads only the portal's own site, at most 24 pages each time.</x:String>
-  <x:String x:Key="Portal.Can.4">It reads only when you click "Read once".</x:String>
+  <x:String x:Key="Portal.Can.4">It reads only when you click &quot;Read once&quot;, or when you ask in chat to read the portal again.</x:String>
   <x:String x:Key="Portal.Can.5">Nothing goes into your tasks or calendar until you confirm it.</x:String>
   <x:String x:Key="Portal.Can.6">Every read is recorded under Privacy Settings › Reading record.</x:String>
   <x:String x:Key="Portal.Can.7">Your sign-in is kept on this computer until you sign out and clear it.</x:String>
@@ -756,6 +756,16 @@
   <x:String x:Key="Reader.Selection">In the box</x:String>
   <x:String x:Key="Reader.SelectionPicture">The box covers a picture or a scanned page with no text under it: quick actions cannot be used, but you can still type a question.</x:String>
   <x:String x:Key="Reader.Log">Commentary</x:String>
+  <x:String x:Key="Reader.Layout.CollapseLeft">Hide the summary and contents</x:String>
+  <x:String x:Key="Reader.Layout.CollapseMiddle">Hide the page</x:String>
+  <x:String x:Key="Reader.Layout.CollapseRight">Hide the commentary</x:String>
+  <x:String x:Key="Reader.Layout.ExpandLeft">Show the summary and contents</x:String>
+  <x:String x:Key="Reader.Layout.ExpandMiddle">Show the page</x:String>
+  <x:String x:Key="Reader.Layout.ExpandRight">Show the commentary</x:String>
+  <x:String x:Key="Reader.Layout.Splitter">Drag to change the widths; double-click for the default</x:String>
+  <x:String x:Key="Reader.Layout.StripLeft">Summary</x:String>
+  <x:String x:Key="Reader.Layout.StripMiddle">Page</x:String>
+  <x:String x:Key="Reader.Layout.StripRight">Commentary</x:String>
   <x:String x:Key="Reader.LogEmpty">Box a part of the page and press Ask or a quick action; or just type a question. The explanation appears here.</x:String>
   <x:String x:Key="Reminder.Block">Starting soon</x:String>
   <x:String x:Key="Reminder.Task">Due soon</x:String>
@@ -991,7 +1001,7 @@
   <x:String x:Key="Reader.DefaultQuestion">What does this mean, and why does it matter?</x:String>
   <x:String x:Key="Reader.OpenFile">Another file</x:String>
   <x:String x:Key="Reader.PickTitle">Choose a document to read</x:String>
-  <x:String x:Key="Reader.Empty">No file open yet. Use the bottom tile in the drawer, or the "Another file" button.</x:String>
+  <x:String x:Key="Reader.Empty">No file open yet. Click "Another file" above, or "Open a document" on the Study page.</x:String>
   <x:String x:Key="Reader.OpenFailed">Could not open the file:</x:String>
   <x:String x:Key="Reader.PageFailed">This page did not render:</x:String>
   <x:String x:Key="Reader.OutlineFailed">Could not read the file through:</x:String>
@@ -1578,8 +1588,10 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Inbox.Caution.MonthDay">"{0}" was read as month/day; if it means day/month, change the date.</x:String>
   <x:String x:Key="Inbox.Caution.Today">The picture says "{0}"; counted from the day you sent the picture ({1}) that is {2}. If the message is older, change the date first.</x:String>
   <x:String x:Key="Inbox.Caution.Edited">From a picture; you changed the date or time.</x:String>
+  <x:String x:Key="Inbox.Caution.Edited.Text">From pasted text; you changed the date or time.</x:String>
   <x:String x:Key="Inbox.Caution.EndAssumed">The picture gives no end time; one hour is assumed (the end time is a guess).</x:String>
   <x:String x:Key="Inbox.Caution.AmPm">The picture says "{0}" without am or pm; it is taken literally as {1}. Please check.</x:String>
+  <x:String x:Key="Inbox.Caution.AmPm.Text">The text says "{0}" without am or pm; it is taken literally as {1}. Please check.</x:String>
   <x:String x:Key="Inbox.Tag.Image">Picture</x:String>
   <x:String x:Key="Demo.Image.CardTitle">SDLC midterm quiz (sample)</x:String>
   <x:String x:Key="Demo.Image.Words">next Thursday 2 pm</x:String>
@@ -1797,8 +1809,8 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Mcp.Network">over the network</x:String>
   <x:String x:Key="Mcp.Connected">connected</x:String>
   <x:String x:Key="Mcp.NotConnected">not connected</x:String>
-  <x:String x:Key="Plan.Guidance.Default">Default: {0}–{1} · at most {2} a day · change</x:String>
-  <x:String x:Key="Plan.Guidance.InForce">In force now: between {0} and {1}, at most {2} a day</x:String>
+  <x:String x:Key="Plan.Guidance.Default">Default: {0}–{1} · at most {2} hours a day · change</x:String>
+  <x:String x:Key="Plan.Guidance.InForce">In force now: between {0} and {1}, at most {2} hours a day</x:String>
   <x:String x:Key="Plan.OneDay">{0} is about one day only, so it was not made a weekly rule; to keep that day free, remove its blocks on the plan page.</x:String>
   <x:String x:Key="Search.Title">Search</x:String>
   <x:String x:Key="Search.Hint">Search tasks, materials…</x:String>
@@ -1855,6 +1867,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Inbox.Caution.Year.Text">The text gives no year; taken as {0}.</x:String>
   <x:String x:Key="Inbox.Caution.EndAssumed.Text">The text gives no end time; one hour is assumed (the end time is a guess).</x:String>
   <x:String x:Key="Reader.SummaryMissing">No summary was made for this file.</x:String>
+  <x:String x:Key="Reader.SummaryExcerpt">This is an excerpt of the file; the model gave no summary. The index is also cut from each page's text.</x:String>
   <x:String x:Key="Reader.Regenerate">Regenerate</x:String>
   <x:String x:Key="Nav.Knowledge">Knowledge</x:String>
   <x:String x:Key="Reader.Question.Count">{0} / {1} characters</x:String>
@@ -1873,5 +1886,6 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Voice.End.MaxTime">It has listened for a minute and stopped here. Press the microphone again to go on.</x:String>
   <x:String x:Key="Mail.Recheck">Check the last two weeks again</x:String>
   <x:String x:Key="Settings.Model.GpuDevice">Running on: {0}</x:String>
+  <x:String x:Key="Settings.Model.GpuRestart">It takes effect after the app is opened again.</x:String>
   <x:String x:Key="Assistant.Wait.GpuFirst">Using the graphics card for the first time needs some preparation, about a minute; it is much faster after that</x:String>
 </ResourceDictionary>

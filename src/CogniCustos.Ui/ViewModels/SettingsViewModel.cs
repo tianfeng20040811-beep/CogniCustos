@@ -172,5 +172,8 @@ public sealed class SettingsViewModel : ObservableObject
         WebBrowsing.RefreshText();
         Portal.RefreshText();
         Privacy.RefreshText();
+        // review T15/U14: the MCP block's state line and service names follow the language switch
+        Mcp.Relocalize();
+        _ = Mcp.ReadAsync();
     }
 }

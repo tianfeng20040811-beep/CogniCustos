@@ -100,6 +100,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Study.Refresh();
 
         WireReaderActions(); // design 14
+        Reader.UseLayoutStore(() => _source.ReaderLayout(), layout => _source.SaveReaderLayout(layout)); // user test round 2: the three columns
 
         // "add to review sheet" in the reader: the press is the user's consent; the shell carries it
         Reader.SaveToReview = draft =>
@@ -882,13 +883,19 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             if (!Set(ref _isListening, value)) return;
             MicCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(MicGlyph));
+            // review U15: the colour and the tooltip follow too
+            OnPropertyChanged(nameof(MicBackground));
+            OnPropertyChanged(nameof(MicTooltip));
         }
     }
 
     /// <summary>Listening uses a filled microphone so the state is visible without a spinner.</summary>
     public string MicGlyph => IsListening ? "\uE71A" : "\uE720";
 
-    public string MicTooltip => Localizer.Get(IsListening ? "Composer.Listening" : "Composer.Mic");
+    public string MicTooltip => IsListening ? string.Format(Localizer.Get("Composer.Listening"), DictateSeconds) : Localizer.Get("Composer.Mic");
+
+    /// <summary>#17: continuous dictation stops after at most a minute (Dictation's Max).</summary>
+    public const int DictateSeconds = 60;
 
     /// <summary>The button turns accent-coloured while it is capturing.</summary>
     public string MicBackground => IsListening ? "#FFD9534F" : "#FFCFCFD8";
@@ -982,7 +989,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         {
             var result = await _source.DictateAsync(text =>
             {
-                if (intoReader)
+                // review U9: the reader closed while listening: the words go to the question box instead
+                if (intoReader && Reader.IsOpen)
                     Reader.Question = Reader.Question.Trim().Length == 0 ? text : Reader.Question.TrimEnd() + " " + text;
                 else if (intoComposer && Dialog.IsOpen)
                     Dialog.ComposerText = Dialog.ComposerText.Trim().Length == 0 ? text : Dialog.ComposerText.TrimEnd() + " " + text;
@@ -1267,7 +1275,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings.RefreshTitles();
         PortalBin.RefreshText();
         Settings.Model.SetLocalStatus(_source.LocalModelStatus());
-        Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22)
+        Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuEnabled() && _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22); review T11: no card named when it is off
 
         Settings.EmailRetrieval.SetMailFolders(_source.MailFolders());
         Settings.EmailRetrieval.BuildMailboxes();
@@ -1724,8 +1732,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             return;
         }
 
-        Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22)
-        SetToast(Settings.Model.GpuStateLabel);
+        Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuEnabled() && _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22); review T11: no card named when it is off
+        // review T11: the built-in model already loaded keeps its device until the app is opened again
+        SetToast(Settings.Model.GpuStateLabel + " " + Localizer.Get("Settings.Model.GpuRestart"));
     }
 
     private void EnableOllama(string model)

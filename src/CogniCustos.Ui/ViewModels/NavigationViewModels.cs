@@ -46,7 +46,7 @@ public sealed class NavItem : ObservableObject
     public string Label => Localizer.Get(_labelKey);
 
     /// <summary>Tooltip and screen-reader name: the label plus its keyboard shortcut.</summary>
-    public string Tooltip => $"{Label} · {_shortcut}";
+    public string Tooltip => string.IsNullOrEmpty(_shortcut) ? Label : $"{Label} · {_shortcut}";
 
     public bool IsActive
     {

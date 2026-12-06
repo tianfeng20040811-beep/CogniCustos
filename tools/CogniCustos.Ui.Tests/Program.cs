@@ -5077,6 +5077,7 @@ internal static partial class Program
         CalendarTailTests();
         LegendHeldTests();
         UserTest1Tests();
+        ReaderColumnsTests();
         SettingsKeptTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();

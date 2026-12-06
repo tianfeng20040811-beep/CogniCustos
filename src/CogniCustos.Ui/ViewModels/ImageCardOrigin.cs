@@ -15,7 +15,8 @@ public static class ImageCautions
         var lines = new List<string>();
         if (origin.Edited)
         {
-            lines.Add(Localizer.Get("Inbox.Caution.Edited"));
+            // review T9: pasted text is not a picture
+            lines.Add(Localizer.Get(origin.Kind == "text" ? "Inbox.Caution.Edited.Text" : "Inbox.Caution.Edited"));
             return lines;
         }
 
@@ -30,7 +31,7 @@ public static class ImageCautions
         if (origin.YearAssumed) lines.Add(string.Format(Localizer.Get("Inbox.Caution.Year" + k), origin.Date.Year));
         if (origin.SlashAmbiguous) lines.Add(string.Format(Localizer.Get("Inbox.Caution.MonthDay"), origin.Words));
         if (origin.EndAssumed) lines.Add(Localizer.Get("Inbox.Caution.EndAssumed" + k));
-        if (origin.AmPmUnclear) lines.Add(string.Format(Localizer.Get("Inbox.Caution.AmPm"), origin.Words, origin.Start));
+        if (origin.AmPmUnclear) lines.Add(string.Format(Localizer.Get("Inbox.Caution.AmPm" + k), origin.Words, origin.Start));
         return lines;
     }
 }
