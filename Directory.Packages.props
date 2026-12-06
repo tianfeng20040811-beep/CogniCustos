@@ -27,5 +27,7 @@
     <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <!-- DPAPI: the portal session is kept between runs, but only this Windows user can read it. -->
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <!-- Design F1 (F-A): tools are listed and called through MCP, in-process pipes only (no port). -->
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
   </ItemGroup>
 </Project>

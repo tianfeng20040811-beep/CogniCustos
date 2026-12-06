@@ -45,6 +45,13 @@ public static class ChatAsk
 
         var (runtime, vision) = AppRuntime.Build(AppRuntime.Home());
         var source = new RuntimeShellDataSource(runtime, vision);
+        // design F1: which tools ran, and whether through the MCP services
+        var toolLines = new List<string>();
+        runtime.Log += line =>
+        {
+            if (line.StartsWith("tool ", StringComparison.Ordinal) && line.Contains("->") || line.StartsWith("mcp", StringComparison.Ordinal))
+                lock (toolLines) toolLines.Add(line);
+        };
         Console.WriteLine($"model    : {source.AnsweringModelName()}");
         Console.WriteLine($"asked    : {text}");
 
@@ -95,6 +102,10 @@ public static class ChatAsk
                 Console.WriteLine($"  {block.Date:MM-dd} {block.Start:hh\\:mm}-{block.End:hh\\:mm} {plan.TaskOf(block.TaskKey)?.Title}{clash}");
             }
         }
+
+        lock (toolLines)
+            foreach (var line in toolLines) Console.WriteLine($"tools    : {line}");
+        Console.WriteLine($"mcp      : {(runtime.McpOn ? runtime.McpFault is { } fault ? "fell back to direct calls: " + fault : "on" : "off")}");
 
         foreach (var item in source.PendingCard().Items.Where(i => i.Plan is not null || !string.IsNullOrEmpty(i.Heading)))
             Console.WriteLine($"waiting  : {(item.Plan is not null ? item.Title : item.Heading)} {item.EventTime}".TrimEnd());

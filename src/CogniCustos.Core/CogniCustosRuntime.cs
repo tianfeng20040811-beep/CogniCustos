@@ -773,6 +773,7 @@ public sealed partial class CogniCustosRuntime
     public void AddTool(ITool tool)
     {
         _registry.Register(tool);
+        DropMcp(); // design F1: the services are rebuilt with the new tool on the next call
         Log?.Invoke($"tool registered: {tool.Describe().Name}");
     }
 
@@ -1975,7 +1976,7 @@ public sealed partial class CogniCustosRuntime
             }
             else if (made.Add(CallKey(call)))
             {
-                var result = await _registry.InvokeAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
+                var result = await CallToolAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
                 Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
                 if (result.Ok && call.ToolName.Equals("sandbox.write", StringComparison.OrdinalIgnoreCase)) wroteNotes = true;
                 if (result.Ok && result.Data is Proposal proposal) trace.Staged.Add(proposal);
@@ -2041,49 +2042,49 @@ public sealed partial class CogniCustosRuntime
                 return Tools.DescribeForPrompt();
             case "/tasks":
             {
-                var r = await _registry.InvokeAsync("task.list", new Dictionary<string, string>(), ct).ConfigureAwait(false);
+                var r = await CallToolAsync("task.list", new Dictionary<string, string>(), ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/sandbox":
                 return await Sandbox.ReadAsync(ct: ct).ConfigureAwait(false);
             case "/pending":
             {
-                var r = await _registry.InvokeAsync("proposal.list", new Dictionary<string, string>(), ct).ConfigureAwait(false);
+                var r = await CallToolAsync("proposal.list", new Dictionary<string, string>(), ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/add":
             {
-                var r = await _registry.InvokeAsync("task.add", new Dictionary<string, string> { ["title"] = rest }, ct).ConfigureAwait(false);
+                var r = await CallToolAsync("task.add", new Dictionary<string, string> { ["title"] = rest }, ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/search":
             {
-                var r = await _registry.InvokeAsync("kb.search", new Dictionary<string, string> { ["query"] = rest }, ct).ConfigureAwait(false);
+                var r = await CallToolAsync("kb.search", new Dictionary<string, string> { ["query"] = rest }, ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/models":
             {
-                var r = await _registry.InvokeAsync("model.list", new Dictionary<string, string>(), ct).ConfigureAwait(false);
+                var r = await CallToolAsync("model.list", new Dictionary<string, string>(), ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/audit":
             {
-                var r = await _registry.InvokeAsync("audit.recent", new Dictionary<string, string>(), ct).ConfigureAwait(false);
+                var r = await CallToolAsync("audit.recent", new Dictionary<string, string>(), ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/docs":
             {
-                var r = await _registry.InvokeAsync("doc.search", new Dictionary<string, string> { ["query"] = rest }, ct).ConfigureAwait(false);
+                var r = await CallToolAsync("doc.search", new Dictionary<string, string> { ["query"] = rest }, ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/check":
             {
-                var r = await _registry.InvokeAsync("sensitive.check", new Dictionary<string, string> { ["text"] = rest }, ct).ConfigureAwait(false);
+                var r = await CallToolAsync("sensitive.check", new Dictionary<string, string> { ["text"] = rest }, ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/cloud":
             {
-                var r = await _registry.InvokeAsync("cloud.ask", new Dictionary<string, string> { ["text"] = rest }, ct).ConfigureAwait(false);
+                var r = await CallToolAsync("cloud.ask", new Dictionary<string, string> { ["text"] = rest }, ct).ConfigureAwait(false);
                 // a cloud model answered: it belongs in the record like any other answer
                 if (r.Ok && Cloud is { } cloud)
                     trace.Model = "cloud:" + (Uri.TryCreate(cloud.Endpoint, UriKind.Absolute, out var at) && at.Host.Length > 0 ? at.Host : cloud.Endpoint);
@@ -2091,19 +2092,19 @@ public sealed partial class CogniCustosRuntime
             }
             case "/plan":
             {
-                var r = await _registry.InvokeAsync("plan.tree", new Dictionary<string, string>(), ct).ConfigureAwait(false);
+                var r = await CallToolAsync("plan.tree", new Dictionary<string, string>(), ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/today":
             {
                 var args = string.IsNullOrWhiteSpace(rest) ? new Dictionary<string, string>() : new Dictionary<string, string> { ["date"] = rest };
-                var r = await _registry.InvokeAsync("schedule.day", args, ct).ConfigureAwait(false);
+                var r = await CallToolAsync("schedule.day", args, ct).ConfigureAwait(false);
                 return r.Content;
             }
             case "/week":
             {
                 var args = string.IsNullOrWhiteSpace(rest) ? new Dictionary<string, string>() : new Dictionary<string, string> { ["date"] = rest };
-                var r = await _registry.InvokeAsync("schedule.week", args, ct).ConfigureAwait(false);
+                var r = await CallToolAsync("schedule.week", args, ct).ConfigureAwait(false);
                 return r.Content;
             }
             default:

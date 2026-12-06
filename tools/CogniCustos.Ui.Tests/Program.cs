@@ -5071,6 +5071,7 @@ internal static partial class Program
         MapViewTests();
         PlanIssueTests();
         CardRawTests();
+        McpTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
         // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----

@@ -1784,4 +1784,16 @@
   <x:String x:Key="Plan.MoreFits.One">任务或指导有变化：按现在的情况还能再排 {0} 段。点“{1}”。</x:String>
   <x:String x:Key="Plan.Busy.Waiting">待确认：{0}</x:String>
   <x:String x:Key="Raw.FromCard">把原文收进知识库</x:String>
+  <x:String x:Key="Mcp.Header">工具服务（MCP）</x:String>
+  <x:String x:Key="Mcp.Note">助手查任务、查知识库、写自己的笔记时，都通过下面这些 MCP 服务调用工具。它们都在本程序里面，用内存里的管道连接，不开网络端口，断网也能用。</x:String>
+  <x:String x:Key="Mcp.Toggle">通过 MCP 调用工具（关掉就直接调用，出问题时用）</x:String>
+  <x:String x:Key="Mcp.Off">已关。工具直接调用，不经过 MCP。</x:String>
+  <x:String x:Key="Mcp.Fault">MCP 这次出错了，已改为直接调用工具：{0}。关掉再打开可以重试。</x:String>
+  <x:String x:Key="Mcp.Starting">已开，第一次调用工具时启动。</x:String>
+  <x:String x:Key="Mcp.On">已开：{0} 个服务，共 {1} 个工具。</x:String>
+  <x:String x:Key="Mcp.Row">{0} · {1} 个工具 · {2} · {3}</x:String>
+  <x:String x:Key="Mcp.InProcess">进程内</x:String>
+  <x:String x:Key="Mcp.Network">走网络</x:String>
+  <x:String x:Key="Mcp.Connected">已连接</x:String>
+  <x:String x:Key="Mcp.NotConnected">未连接</x:String>
 </ResourceDictionary>

@@ -1785,4 +1785,16 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Plan.MoreFits.One">Your tasks or guidance changed: {0} more block would fit now. Use “{1}”.</x:String>
   <x:String x:Key="Plan.Busy.Waiting">To confirm: {0}</x:String>
   <x:String x:Key="Raw.FromCard">Add the text to the knowledge base</x:String>
+  <x:String x:Key="Mcp.Header">Tool services (MCP)</x:String>
+  <x:String x:Key="Mcp.Note">When the assistant looks up tasks, searches the knowledge base or writes its own notes, it calls the tools through the MCP services below. They all run inside this program and connect through in-memory pipes: no network port is opened, and they work offline.</x:String>
+  <x:String x:Key="Mcp.Toggle">Call tools through MCP (turn off to call them directly, for when something goes wrong)</x:String>
+  <x:String x:Key="Mcp.Off">Off. Tools are called directly, not through MCP.</x:String>
+  <x:String x:Key="Mcp.Fault">MCP failed this time, so tools are now called directly: {0}. Turn it off and on to try again.</x:String>
+  <x:String x:Key="Mcp.Starting">On. The services start at the first tool call.</x:String>
+  <x:String x:Key="Mcp.On">On: {0} services, {1} tools in all.</x:String>
+  <x:String x:Key="Mcp.Row">{0} · {1} tools · {2} · {3}</x:String>
+  <x:String x:Key="Mcp.InProcess">in-process</x:String>
+  <x:String x:Key="Mcp.Network">over the network</x:String>
+  <x:String x:Key="Mcp.Connected">connected</x:String>
+  <x:String x:Key="Mcp.NotConnected">not connected</x:String>
 </ResourceDictionary>

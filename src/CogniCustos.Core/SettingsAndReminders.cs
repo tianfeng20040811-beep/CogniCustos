@@ -70,6 +70,9 @@ public sealed record AppSettings
     /// </summary>
     public bool? OutboundModelCheck { get; init; }
 
+    /// <summary>Design F1: tools go through the in-process MCP services. Null or true = on; false = direct calls.</summary>
+    public bool? UseMcp { get; init; }
+
     /// <summary>Where course files from the portal are saved; null is the data folder's portal-files (real portal check, 12-06).</summary>
     public string? PortalFilesRoot { get; init; }
 

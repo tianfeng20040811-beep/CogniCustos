@@ -369,6 +369,12 @@ public interface IShellDataSource
     /// <summary>Switch it on or off; null on success, else why not.</summary>
     string? SetOutboundModelCheck(bool on) => CogniCustos.Ui.Localization.Localizer.Get("Privacy.ModelCheck.Unsupported");
 
+    /// <summary>Design F1: the MCP tool services and the switch; not on the UI thread (reading can start them).</summary>
+    McpInfo McpState() => McpInfo.Unsupported;
+
+    /// <summary>Tools through MCP (on) or called directly (off); null on success, else why not.</summary>
+    string? SetMcp(bool on) => null;
+
     /// <summary>How many request records there are (design 05, L9).</summary>
     int SandboxRequestCount() => 0;
 

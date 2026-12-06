@@ -67,6 +67,9 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>The content of 隐私设置: how the cloud check works, and the outbound record.</summary>
     public PrivacyViewModel Privacy { get; }
 
+    /// <summary>Design F1: the MCP services, shown in 隐私设置 under the cloud check.</summary>
+    public McpViewModel Mcp { get; } = new();
+
     /// <summary>The content of 邮件抓取配置.</summary>
     public EmailRetrievalViewModel EmailRetrieval { get; }
 
@@ -118,6 +121,7 @@ public sealed class SettingsViewModel : ObservableObject
             {
                 Privacy.Refresh();
                 _ = Privacy.ReadModelCheckAsync();
+                _ = Mcp.ReadAsync();
             }
             // the portal's sign-in state and last read likewise
             if (ShowPortal) Portal.RequestRefresh();

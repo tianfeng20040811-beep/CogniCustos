@@ -507,6 +507,27 @@
                            Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
               </StackPanel>
 
+              <!-- design F1: the tools go through in-process MCP services; listed here so they can be pointed at -->
+              <StackPanel Name="McpBlock" Spacing="4" Margin="0,6,0,0" IsVisible="{Binding Settings.Mcp.Show}">
+                <TextBlock Text="{DynamicResource Mcp.Header}" FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Text1}" />
+                <TextBlock Text="{DynamicResource Mcp.Note}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <CheckBox Name="McpToggle" IsChecked="{Binding Settings.Mcp.On}">
+                  <TextBlock Text="{DynamicResource Mcp.Toggle}" FontSize="13.5" TextWrapping="Wrap" />
+                </CheckBox>
+                <TextBlock Name="McpState" Text="{Binding Settings.Mcp.State}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <ItemsControl Name="McpRows" ItemsSource="{Binding Settings.Mcp.Rows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" Margin="8,1,0,1" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding Settings.Mcp.Message}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              </StackPanel>
+
               <!-- 数据目录与更新：大文件放哪，以及检查新版本 -->
               <StackPanel Spacing="6" Margin="0,6,0,0">
                 <TextBlock Text="{Binding Settings.Storage.Header}" FontSize="16" FontWeight="SemiBold"
