@@ -83,6 +83,26 @@ public sealed class ReaderSectionRow
     public int Page { get; }
     public string Title { get; }
     public RelayCommand Open { get; }
+
+    /// <summary>User test 12-06 (#9): what the index shows; the whole title is the tooltip.</summary>
+    public string ShortTitle => Shorten(Title, Localizer.Current == Localizer.Chinese);
+
+    /// <summary>"中文 / English" keeps the interface language's half; Chinese over 16 characters, English over 32, ends in "…".</summary>
+    public static string Shorten(string title, bool chinese)
+    {
+        var t = (title ?? string.Empty).Trim();
+        var halves = t.Split([" / ", "／", " | "], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (halves.Length == 2)
+        {
+            var han = halves.FirstOrDefault(h => h.Any(c => c >= 0x4E00 && c <= 0x9FFF));
+            var latin = halves.FirstOrDefault(h => !h.Any(c => c >= 0x4E00 && c <= 0x9FFF));
+            t = (chinese ? han ?? latin : latin ?? han) ?? t;
+        }
+
+        var isHan = t.Any(c => c >= 0x4E00 && c <= 0x9FFF);
+        var max = isHan ? 16 : 32;
+        return t.Length <= max ? t : t[..max].TrimEnd() + "…";
+    }
 }
 
 /// <summary>
@@ -282,6 +302,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         {
             if (!Set(ref _isReading, value)) return;
             OnPropertyChanged(nameof(OutlineHint));
+            OnPropertyChanged(nameof(SummaryMissing));
         }
     }
 
@@ -319,10 +340,27 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         {
             if (!Set(ref _summary, value)) return;
             OnPropertyChanged(nameof(HasSummary));
+            OnPropertyChanged(nameof(SummaryMissing));
         }
     }
 
     public bool HasSummary => !string.IsNullOrWhiteSpace(_summary);
+
+    private bool _outlineRead;
+
+    /// <summary>User test 12-06 (#12): the pass finished without a summary: say so, with "regenerate", never a blank.</summary>
+    public bool SummaryMissing => _outlineRead && !IsReading && !HasSummary;
+
+    public string SummaryMissingText => Localizer.Get("Reader.SummaryMissing");
+
+    public RelayCommand RegenerateOutlineCommand => _regenerate ??= new RelayCommand(() =>
+    {
+        _outlineRead = false;
+        OnPropertyChanged(nameof(SummaryMissing));
+        _ = ReadOutlineAsync();
+    });
+
+    private RelayCommand? _regenerate;
 
     public string OutlineHint => Localizer.Get(_isReading ? "Reader.Reading" : "Reader.Contents");
 
@@ -335,10 +373,28 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     public string Question
     {
         get => _question;
-        set => Set(ref _question, value);
+        set
+        {
+            // #14: never more than the study log keeps (dictated text too)
+            var v = value ?? string.Empty;
+            if (v.Length > QuestionLimit) v = v[..QuestionLimit];
+            if (!Set(ref _question, v)) return;
+            OnPropertyChanged(nameof(QuestionCountText));
+            OnPropertyChanged(nameof(ShowQuestionCount));
+        }
     }
 
     // ---------- selection ----------
+
+    /// <summary>User test 12-06 (#14): what the study log keeps of a question (StudyLog.MaxQuestionChars).</summary>
+    public const int QuestionLimit = 2000;
+
+    /// <summary>"已输入 1850 / 2000", shown from 1800 characters on; at the limit it says nothing more fits.</summary>
+    public string QuestionCountText => (Question?.Length ?? 0) >= QuestionLimit
+        ? string.Format(Localizer.Get("Reader.Question.Full"), QuestionLimit)
+        : string.Format(Localizer.Get("Reader.Question.Count"), Question?.Length ?? 0, QuestionLimit);
+
+    public bool ShowQuestionCount => (Question?.Length ?? 0) > 1800;
 
     public bool HasSelection
     {
@@ -349,6 +405,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             ClearSelectionCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(SelectionLabel));
             QuickStateChanged();
+            ShowKeyNumbers(); // user test 12-06 (#16)
         }
     }
 
@@ -431,11 +488,13 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         var first = Math.Clamp(startPage, 1, Math.Max(1, PageCount));
         CurrentPage = first;
         Summary = string.Empty;
+        _outlineRead = false;
         Status = string.Empty;
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
         Contents.Clear();
         ClearSelection();
+        if (!string.Equals(DocumentPath, path, StringComparison.OrdinalIgnoreCase)) ResetZoom(); // #4: another file starts from "fit"
         DocumentPath = path;
         IsOpen = true;
 
@@ -496,6 +555,8 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     private void ApplyOutline(ReaderOutline outline)
     {
         Summary = outline.Summary;
+        _outlineRead = true;
+        OnPropertyChanged(nameof(SummaryMissing));
         Contents.Clear();
         foreach (var section in outline.Sections)
             Contents.Add(new ReaderSectionRow(section.Page, section.Title, JumpCommand));
@@ -524,7 +585,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         if (_service is null) return;
         try
         {
-            var image = _service.Render(page, 1400);
+            var image = _service.Render(page, _renderWidth); // user test 12-06 (#4): sharper when zoomed
             PageBitmap = image is null ? null : ToBitmap(image);
             Status = image is null ? Localizer.Get("Reader.PageFailed") : string.Empty;
         }
@@ -632,6 +693,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         IsOpen = false;
         Title = string.Empty;
         Summary = string.Empty;
+        _outlineRead = false;
         Contents.Clear();
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));

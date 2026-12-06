@@ -27,7 +27,7 @@ internal static partial class Program
             w.KeyPress(Key.D2, RawInputModifiers.None, PhysicalKey.Digit2, "2");
             Pump();
             Check(vm.Reader.Exchanges.Count == 0, "a key in the question box ran an action");
-            w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "ReaderClear").Focus();
+            w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "ReaderAsk").Focus();
             Pump();
             // Ctrl+2 already switches pages; a modifier means "not a quick action"
             w.KeyPress(Key.D2, RawInputModifiers.Shift, PhysicalKey.Digit2, "@");

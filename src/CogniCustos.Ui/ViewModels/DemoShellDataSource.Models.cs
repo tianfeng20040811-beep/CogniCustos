@@ -40,8 +40,8 @@ public sealed partial class DemoShellDataSource
             new("speech", "windows", "windows", string.Empty, "ready", "speech", DateTime.Now, "Windows · microphone found",
                 [new ModelChoice("windows", "windows", string.Empty, true, null), new ModelChoice("speech-model", "none", string.Empty, false, "speech-model")],
                 [], null, false, true, null, null),
-            new("vision", "ollama:qwen3-vl:2b", "ollama", "qwen3-vl:2b", DemoOllamaStopped ? "not-running" : "not-installed", "none", DateTime.Now, "qwen3-vl:2b",
-                [new ModelChoice("ollama:qwen3-vl:2b", "ollama", "qwen3-vl:2b", true, "not-installed")], [], null, false, true, null, null),
+            new("vision", "ollama:qwen3-vl:2b-instruct", "ollama", "qwen3-vl:2b-instruct", DemoOllamaStopped ? "not-running" : "not-installed", "none", DateTime.Now, "qwen3-vl:2b-instruct",
+                [new ModelChoice("ollama:qwen3-vl:2b-instruct", "ollama", "qwen3-vl:2b-instruct", true, "not-installed")], [], null, false, true, null, null),
         ];
         return Task.FromResult(rows);
     }

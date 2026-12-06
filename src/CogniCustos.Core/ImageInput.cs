@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace CogniCustos.Core;
 
 /// <summary>The five ends of reading a picture (design 07, R10), plus "no vision model can be used".</summary>
-public enum ImageReadOutcome { Read, NothingRead, Failed, Cancelled, TimedOut, Unavailable }
+public enum ImageReadOutcome { Read, NothingRead, Failed, Cancelled, TimedOut, Unavailable, KeptThinking }
 
 /// <summary>What the local vision model read from one picture. Never the picture itself (R3).</summary>
 public sealed record ImageReading(ImageReadOutcome Outcome, string Text, bool Truncated, string Model, long ElapsedMs, string Detail = "")
@@ -26,14 +26,28 @@ public static class ImageText
     private static readonly Regex Fence = new(@"^```[a-zA-Z]*\s*$", RegexOptions.Multiline);
     private static readonly Regex BlankLines = new(@"\n{3,}");
 
-    /// <summary>Think blocks and code fences out, blank runs folded, cut to <see cref="MaxChars"/>.</summary>
+    /// <summary>Think blocks and code fences out, blank runs folded, a trailing no-text line dropped when there is other text, cut to <see cref="MaxChars"/>.</summary>
     public static string Clean(string? raw)
     {
         var text = Think.Replace((raw ?? string.Empty).Replace("\r\n", "\n"), string.Empty);
         text = Fence.Replace(text, string.Empty);
         text = BlankLines.Replace(text, "\n\n").Trim();
+        // user test 12-06 (#18): the instruct model adds "[无文字]" after what it copied
+        var lines = text.Split('\n').ToList();
+        while (lines.Count > 1 && IsMarker(lines[^1])) lines.RemoveAt(lines.Count - 1);
+        text = string.Join('\n', lines).Trim();
         return text.Length <= MaxChars ? text : text[..MaxChars];
     }
+
+    private static bool IsMarker(string line)
+    {
+        var l = line.Trim();
+        return l == NoTextMarker || l.Equals("[no text]", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>#18: nothing written, stopped at the limit, and a long think: the model kept thinking.</summary>
+    public static bool KeptThinking(string answer, bool truncated, int thinkingChars) =>
+        string.IsNullOrWhiteSpace(answer) && truncated && thinkingChars >= 200;
 
     /// <summary>Empty, the no-text marker, or fewer than two letters, digits or Han characters.</summary>
     public static bool IsNothing(string cleaned)
@@ -62,6 +76,10 @@ public static class ImageMessages
         "Reading took more than 3 minutes and was stopped. Try again with a smaller crop.");
 
     public static string NothingRead() => PromptLanguage.L("没有从这张图片里认出文字。", "No text could be read from this picture.");
+
+    public static string KeptThinking(string model) => PromptLanguage.L(
+        $"识图模型 {model} 一直在思考，没写出结果。建议在设置 › 模型配置的识图一行换成 qwen3-vl:2b-instruct。",
+        $"The vision model {model} kept thinking and wrote no result. In Settings › Models, switch the vision row to qwen3-vl:2b-instruct.");
 
     public static string Failed(string reason) => PromptLanguage.L($"识图模型没能读这张图片：{reason}", $"The vision model could not read this picture: {reason}");
 
@@ -130,6 +148,62 @@ public static class ImageEvents
         @"(?<s>\d{1,2}[:：]\d{2})\s*(?<sa>am|pm|AM|PM)?(?:\s*(?:-|–|~|至|到|to)\s*(?<e>\d{1,2}[:：]\d{2})\s*(?<ea>am|pm|AM|PM)?)?",
         RegexOptions.CultureInvariant);
 
+    /// <summary>User test 12-06 (#19): "5.30pm to 7pm", "5.30-7pm", "5pm–7pm" (a dot, or no minutes, with am/pm).</summary>
+    private static readonly Regex DotTime = new(
+        @"(?<![\d.])(?<sh>\d{1,2})(?:[.:：](?<sm>\d{2}))?\s*(?<sa>am|pm)?\s*(?:-|–|~|to|至|到)\s*(?<eh>\d{1,2})(?:[.:：](?<em>\d{2}))?\s*(?<ea>am|pm)(?![a-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private const string MonthNames = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
+
+    /// <summary>#19: "26 November 2026", "Nov 26, 2026", "November 26" (month names capitalised, so "may" in a sentence is not a month).</summary>
+    private static readonly Regex MonthDate = new(
+        $@"\b(?:(?<d>\d{{1,2}})(?:st|nd|rd|th)?\s+(?<m>{MonthNames})\.?|(?<m2>{MonthNames})\.?\s+(?<d2>\d{{1,2}})(?:st|nd|rd|th)?)(?:,?\s+(?<y>\d{{4}}))?\b",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>#19: a course code: "CAT304W", "CAT 304".</summary>
+    private static readonly Regex CourseCode = new(@"\b[A-Z]{2,5}\s?\d{3,4}[A-Z]?\b", RegexOptions.CultureInvariant);
+
+    /// <summary>#19: the words of a thing that happens (a class, a quiz, a meeting).</summary>
+    private static readonly Regex EventWord = new(
+        @"class|lecture|tutorial|\blab\b|quiz|\btest\b|exam|midterm|meeting|seminar|workshop|\btalk\b|presentation|briefing|session|讲座|课|测验|考试|期中|期末|会议|讨论|汇报|答辩|研讨|培训|活动|小测",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex DateWords = new(
+        $@"\b(?:{MonthNames})\b|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{{4}}-\d{{1,2}}-\d{{1,2}}|\d{{1,2}}\s*[/月]\s*\d{{1,2}}|星期|周[一二三四五六日天]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>#19: the written dates of a text with English month names, with the date each means (no year: this year, or next when well past).</summary>
+    public static IReadOnlyList<(string Text, DateTime Date)> WrittenDates(string? text, DateTime today)
+    {
+        var found = new List<(string, DateTime)>();
+        foreach (Match m in MonthDate.Matches(text ?? string.Empty))
+        {
+            var name = m.Groups["m"].Success ? m.Groups["m"].Value : m.Groups["m2"].Value;
+            var dayText = m.Groups["d"].Success ? m.Groups["d"].Value : m.Groups["d2"].Value;
+            var month = Array.FindIndex(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"],
+                k => name.StartsWith(k, StringComparison.OrdinalIgnoreCase)) + 1;
+            if (month < 1 || !int.TryParse(dayText, out var day)) continue;
+            var year = m.Groups["y"].Success ? int.Parse(m.Groups["y"].Value) : today.Year;
+            if (day < 1 || day > DateTime.DaysInMonth(year, month)) continue;
+            var date = new DateTime(year, month, day);
+            if (!m.Groups["y"].Success && date < today.AddDays(-7)) date = date.AddYears(1);
+            found.Add((m.Value.Trim(), date));
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// #19: the dates of a line. A written date (it has digits: "26 November 2026", "12/11", "2026-12-11") wins over a weekday
+    /// or a relative word in the same line, so "Thursday, 26 November 2026" never becomes "next Thursday".
+    /// </summary>
+    public static IReadOnlyList<(string Text, DateTime Date)> DatesIn(string line, DateTime today)
+    {
+        var all = WrittenDates(line, today).Concat(RelativeDates.FindAll(line, today)).ToList();
+        var written = all.Where(d => Regex.IsMatch(d.Item1, @"\d")).ToList();
+        return written.Count > 0 ? written : all;
+    }
+
     private static readonly Regex Place = new(@"(?:地点|地址|教室|Venue|Location|Place)\s*[:：]\s*(?<p>[^\n。；;，,]{1,40})",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -149,7 +223,7 @@ public static class ImageEvents
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
-            var dates = RelativeDates.FindAll(line, today)
+            var dates = DatesIn(line, today)
                 .Where(d => !SentLabel.IsMatch(line[..Math.Max(0, line.IndexOf(d.Text, StringComparison.Ordinal))]))
                 .ToList();
             if (dates.Count == 0) continue;
@@ -157,7 +231,7 @@ public static class ImageEvents
 
             var time = TimeOf(line);
             for (var j = i + 1; time is null && j <= i + 2 && j < lines.Count; j++)
-                if (RelativeDates.FindAll(lines[j], today).Count == 0) time = TimeOf(lines[j]);
+                if (DatesIn(lines[j], today).Count == 0) time = TimeOf(lines[j]);
 
             if (time is null)
             {
@@ -167,7 +241,7 @@ public static class ImageEvents
 
             var relative = Relative.IsMatch(words) && !Regex.IsMatch(words, @"\d");
             var slash = Regex.Match(words, @"^(\d{1,2})/(\d{1,2})$");
-            var candidate = new ImageEventCandidate(date, time.Value.Start, time.Value.End, TitleOf(line, words, time.Value.Text, lines),
+            var candidate = new ImageEventCandidate(date, time.Value.Start, time.Value.End, TitleOf(line, words, time.Value.Text, lines, imageText ?? string.Empty),
                 place, words, relative ? "today" : "written", today,
                 YearAssumed: !relative && !Regex.IsMatch(words, @"\d{4}"),
                 SlashAmbiguous: slash.Success && int.Parse(slash.Groups[1].Value) <= 12 && int.Parse(slash.Groups[2].Value) <= 12,
@@ -189,6 +263,19 @@ public static class ImageEvents
 
     private static (string Text, string Start, string End, bool EndAssumed, bool AmPmUnclear)? TimeOf(string line)
     {
+        // #19: a span with a dot or without minutes ("5.30pm to 7pm", "5:30-7pm"): both ends, the end's am/pm for a start without one
+        if (DotTime.Match(line) is { Success: true } dt)
+        {
+            var ea = dt.Groups["ea"].Value;
+            var sa = dt.Groups["sa"].Success ? dt.Groups["sa"].Value : ea;
+            var de = Clock($"{dt.Groups["eh"].Value}:{(dt.Groups["em"].Success ? dt.Groups["em"].Value : "00")}", ea);
+            var ds = Clock($"{dt.Groups["sh"].Value}:{(dt.Groups["sm"].Success ? dt.Groups["sm"].Value : "00")}", sa);
+            // "11-1pm": a start that would come after the end is in the morning
+            if (ds is not null && de is not null && !dt.Groups["sa"].Success && string.CompareOrdinal(ds, de) > 0)
+                ds = Clock($"{dt.Groups["sh"].Value}:{(dt.Groups["sm"].Success ? dt.Groups["sm"].Value : "00")}", "am");
+            if (ds is not null && de is not null) return (dt.Value, ds, de, false, false);
+        }
+
         var spoken = SpokenTimes.FindAll(line);
         if (spoken.Count > 0)
         {
@@ -223,7 +310,31 @@ public static class ImageEvents
         return end < t ? "23:59" : end.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static string TitleOf(string line, string words, string time, IReadOnlyList<string> lines)
+    private static string TitleOf(string line, string words, string time, IReadOnlyList<string> lines, string all)
+    {
+        // #19: the course code and the thing ("CAT304W Week 9 online class"), never a date fragment
+        var code = CourseCode.Match(all) is { Success: true } cm ? Regex.Replace(cm.Value, @"\s+", "") : null;
+        var thing = lines.Select(l => Tidy(DotTime.Replace(ColonTime.Replace(MonthDate.Replace(code is null ? l : l.Replace(code, " "), " "), " "), " ")))
+            .FirstOrDefault(l => l.Length >= 3 && EventWord.IsMatch(l) && !DateWords.IsMatch(l));
+        if (thing is not null || code is not null)
+        {
+            var built = string.Join(' ', new[] { code, thing }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            if (thing is not null || !DateWords.IsMatch(built)) return SensitiveContentChecker.ClipSafely(built, 40);
+        }
+
+        var plain = OldTitleOf(line, words, time, lines);
+        return DateWords.IsMatch(plain) ? PromptLanguage.L("图片里的安排", "Item from a picture") : plain;
+    }
+
+    /// <summary>A line's words without "via Webex", punctuation runs and spaces at the ends.</summary>
+    private static string Tidy(string line)
+    {
+        var t = Regex.Replace(line, @"\b(?:via|on|at)\s+(?:Webex|Zoom|Teams|Google Meet|Meet)\b|(?:通过|使用)\s*(?:Webex|Zoom|Teams|腾讯会议)", " ", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\s+", " ").Trim(' ', ',', '，', '.', '。', ':', '：', '-', '–', ';', '；');
+        return t;
+    }
+
+    private static string OldTitleOf(string line, string words, string time, IReadOnlyList<string> lines)
     {
         var title = line.Replace(words, " ").Replace(time, " ");
         title = Place.Replace(title, " ");
@@ -236,11 +347,11 @@ public static class ImageEvents
     }
 
     /// <summary>The schedule.add payload, fields in a fixed order (R23 compares strings), with the unwritten "from".</summary>
-    public static string Payload(ImageEventCandidate c)
+    public static string Payload(ImageEventCandidate c, string kind = "image")
     {
         var from = new Dictionary<string, object?>
         {
-            ["kind"] = "image", ["words"] = c.Words, ["basis"] = c.Basis, ["anchor"] = c.Anchor.ToString("yyyy-MM-dd"),
+            ["kind"] = kind, ["words"] = c.Words, ["basis"] = c.Basis, ["anchor"] = c.Anchor.ToString("yyyy-MM-dd"),
             ["yearAssumed"] = c.YearAssumed, ["slash"] = c.SlashAmbiguous, ["endAssumed"] = c.EndAssumed, ["amPmUnclear"] = c.AmPmUnclear,
             ["edited"] = false,
         };

@@ -10,18 +10,26 @@ internal static partial class Program
 {
     private static void KnowledgeTests()
     {
+        // user test 12-06 (#1): the knowledge base is its own navigation item; Study keeps two tabs
         Test("study_tabs_switch_between_three_views", (vm, w) =>
         {
-            vm.Navigate(NavPage.Study);
-            vm.Study.ShowKnowledgeCommand.Execute(null);
+            vm.Navigate(NavPage.Knowledge);
             Pump();
-            Check(vm.Study.ShowKnowledge && !vm.Study.ShowReview && !vm.Study.ShowDocuments, "the knowledge tab is not the one shown");
-            var tab = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "StudyTabKnowledge");
-            Check(tab.Content as string == string.Format(Localizer.Get("Study.Tab.Knowledge"), 6), $"the tab reads '{tab.Content}'");
+            Check(vm.Study.ShowKnowledge && !vm.Study.ShowReview && !vm.Study.ShowDocuments && vm.IsKnowledgePage, "the knowledge item does not show the knowledge base");
+            Check(vm.NavLearning.Single(i => i.Page == NavPage.Knowledge).IsActive && !vm.NavLearning.Single(i => i.Page == NavPage.Study).IsActive,
+                "the knowledge item is not the marked one");
+            Check(w.GetVisualDescendants().OfType<Button>().All(b => b.Name != "StudyTabKnowledge"), "Study still has a knowledge tab");
+            vm.Navigate(NavPage.Study);
+            Pump();
+            Check(vm.Study.ShowDocuments && !vm.Study.ShowKnowledge, "Study did not go back to its documents");
             vm.Study.ShowReviewCommand.Execute(null);
             Check(vm.Study.ShowReview && !vm.Study.ShowKnowledge, "the review tab did not take over");
-            vm.Study.ShowDocumentsCommand.Execute(null);
-            Check(vm.Study.ShowDocuments && !vm.Study.ShowKnowledge, "the documents tab did not take over");
+            // the reader open: the item still goes straight to the knowledge base
+            vm.Reader.OpenPreview("demo.pdf");
+            Pump();
+            vm.Navigate(NavPage.Knowledge);
+            Pump();
+            Check(!vm.Reader.IsOpen && vm.Study.ShowKnowledge && vm.IsKnowledgePage, "with the reader open the item did not reach the knowledge base");
         });
 
         Test("knowledge_tab_lists_materials_newest_first", (vm, w) =>

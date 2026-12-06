@@ -13,8 +13,20 @@ public sealed partial class ShellView
 {
     private SearchViewModel? _search;
 
+    /// <summary>User test 12-06 (#3): one stored pixel to one screen pixel, whatever the system scaling is.</summary>
+    private void FitAvatarView()
+    {
+        if (this.FindControl<Image>("AvatarViewImage") is not { Source: Avalonia.Media.Imaging.Bitmap bitmap } image) return;
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        image.Width = bitmap.PixelSize.Width / scaling;
+        image.Height = bitmap.PixelSize.Height / scaling;
+    }
+
     private void WireSearchBox()
     {
+        if (this.FindControl<Image>("AvatarViewImage") is { } avatarView)
+            avatarView.PropertyChanged += (_, e) => { if (e.Property == Image.SourceProperty || e.Property == IsVisibleProperty) FitAvatarView(); };
+        if (this.FindControl<Border>("AvatarViewCard") is { } card) card.AttachedToVisualTree += (_, _) => FitAvatarView();
         if (this.FindControl<TextBox>("SearchBox") is not { } box) return;
         box.AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
         box.GotFocus += (_, _) => { if (_vm is not null) _vm.Search.Focused = true; };

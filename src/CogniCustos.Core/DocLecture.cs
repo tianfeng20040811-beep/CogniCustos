@@ -546,9 +546,19 @@ public sealed class DocLecture
             using var doc = JsonDocument.Parse(raw[start..(end + 1)]);
             var root = doc.RootElement;
 
-            var summary = root.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String
-                ? (s.GetString() ?? string.Empty).Trim()
-                : string.Empty;
+            // user test 12-06 (#12): a summary given as a list, or under another name, is still the summary
+            var summary = string.Empty;
+            foreach (var key in new[] { "summary", "overview", "概要", "摘要" })
+            {
+                if (!root.TryGetProperty(key, out var s)) continue;
+                summary = s.ValueKind switch
+                {
+                    JsonValueKind.String => (s.GetString() ?? string.Empty).Trim(),
+                    JsonValueKind.Array => string.Join(" ", s.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim())).Trim(),
+                    _ => string.Empty,
+                };
+                if (summary.Length > 0) break;
+            }
 
             var sections = new List<LectureSection>();
             if (root.TryGetProperty("sections", out var list) && list.ValueKind == JsonValueKind.Array)

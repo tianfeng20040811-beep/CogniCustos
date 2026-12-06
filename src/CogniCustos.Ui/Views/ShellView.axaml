@@ -155,7 +155,9 @@
               <Ellipse Width="38" Height="38" Fill="{DynamicResource AccentSoft}" IsVisible="{Binding Avatar.NoImage}" />
               <TextBlock Classes="glyph" Text="{StaticResource GlyphPerson}" FontSize="18" Foreground="{DynamicResource Accent}"
                          HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding Avatar.NoImage}" />
-              <Ellipse Name="AvatarPicture" Width="38" Height="38" IsVisible="{Binding Avatar.HasImage}">
+              <!-- user test 12-06 (#3): scaled down smoothly, not in jagged steps -->
+              <Ellipse Name="AvatarPicture" Width="38" Height="38" IsVisible="{Binding Avatar.HasImage}"
+                       RenderOptions.BitmapInterpolationMode="HighQuality">
                 <Ellipse.Fill>
                   <ImageBrush Source="{Binding Avatar.Image}" Stretch="UniformToFill" />
                 </Ellipse.Fill>
@@ -169,12 +171,26 @@
                 <TextBlock Text="{Binding Avatar.Note}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" Margin="8,4,8,4" />
                 <TextBlock Text="{Binding Avatar.BrokenText}" IsVisible="{Binding Avatar.IsBroken}" FontSize="12"
                            Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" Margin="8,0,8,4" />
+                <Button Name="AvatarView" Classes="menuItem" Command="{Binding Avatar.ViewCommand}" IsVisible="{Binding Avatar.HasImage}">
+                  <TextBlock Text="{Binding Avatar.ViewLabel}" FontSize="14" />
+                </Button>
                 <Button Name="AvatarChoose" Classes="menuItem" Click="OnAvatarChooseClicked">
                   <TextBlock Text="{Binding Avatar.ChooseLabel}" FontSize="14" />
                 </Button>
                 <Button Name="AvatarRemove" Classes="menuItem" Command="{Binding Avatar.RemoveCommand}" IsVisible="{Binding Avatar.HasStoredFile}">
                   <TextBlock Text="{Binding Avatar.RemoveLabel}" FontSize="14" />
                 </Button>
+              </StackPanel>
+            </Border>
+          </Popup>
+          <!-- #3: the picture at its own pixels (the view sets the size for the screen's scaling, so it is not blown up) -->
+          <Popup IsOpen="{Binding Avatar.IsViewOpen, Mode=TwoWay}" IsLightDismissEnabled="True" Placement="RightEdgeAlignedTop">
+            <Border Name="AvatarViewCard" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
+                    CornerRadius="10" Padding="12" BoxShadow="0 10 30 0 #1A000000">
+              <StackPanel Spacing="8">
+                <Image Name="AvatarViewImage" Source="{Binding Avatar.Image}" Stretch="Fill" Width="256" Height="256"
+                       RenderOptions.BitmapInterpolationMode="None" HorizontalAlignment="Left" />
+                <TextBlock Name="AvatarViewSize" Text="{Binding Avatar.ViewSizeText}" FontSize="12.5" Foreground="{DynamicResource Text2}" />
               </StackPanel>
             </Border>
           </Popup>
@@ -549,7 +565,7 @@
 
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="{Binding SearchReserve28}">
           <StackPanel Grid.Column="0" Spacing="4">
-            <TextBlock Classes="pageTitle" Text="{DynamicResource Study.Title}" />
+            <TextBlock Classes="pageTitle" Text="{Binding StudyTitle}" />
             <TextBlock Name="StudySummary" Classes="caption" FontSize="14" Text="{Binding Study.HeaderSummary}"
                        IsVisible="{Binding Study.HasHeaderSummary}" />
             <TextBlock Name="StudyMessage" Text="{Binding Study.Message}" IsVisible="{Binding Study.HasMessage}"
@@ -564,15 +580,13 @@
                        Foreground="{DynamicResource PendingInk}" IsVisible="{Binding Study.Knowledge.HasError}" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Top">
-            <!-- the page's two views -->
-            <Border Classes="tabStrip">
+            <!-- the page's two views; the knowledge base is its own navigation item now (user test 12-06, #1) -->
+            <Border Classes="tabStrip" IsVisible="{Binding !IsKnowledgePage}">
               <StackPanel Orientation="Horizontal" Spacing="2">
                 <Button Name="StudyTabDocuments" Classes="tab" Classes.active="{Binding Study.ShowDocuments}"
                         Content="{Binding Study.DocumentsTabText}" Command="{Binding Study.ShowDocumentsCommand}" />
                 <Button Name="StudyTabReview" Classes="tab" Classes.active="{Binding Study.ShowReview}"
                         Content="{Binding Study.ReviewTabText}" Command="{Binding Study.ShowReviewCommand}" />
-                <Button Name="StudyTabKnowledge" Classes="tab" Classes.active="{Binding Study.ShowKnowledge}"
-                        Content="{Binding Study.KnowledgeTabText}" Command="{Binding Study.ShowKnowledgeCommand}" />
               </StackPanel>
             </Border>
             <Button Name="KnowledgeImport" Classes="mini filled" Click="OnImportClicked"
@@ -1722,6 +1736,17 @@
                         <!-- design 05, F23: a how-to answer names the guide topics it came from; one opens the help panel there -->
                         <TextBlock Name="AnswerGuideHeading" Text="{DynamicResource Guide.Heading}" FontSize="12"
                                    Foreground="{DynamicResource Text2}" Margin="0,4,0,0" IsVisible="{Binding HasGuideChips}" />
+                        <!-- user test 12-06 (#19): the answer asks which date; a press answers -->
+                        <ItemsControl Name="AnswerChoices" ItemsSource="{Binding Choices}" IsVisible="{Binding HasChoices}" Margin="0,4,0,0">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ReplyChoice">
+                              <Button Classes="mini" Margin="0,0,8,4" Content="{Binding Label}" Command="{Binding Command}" />
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <ItemsControl Name="AnswerGuide" ItemsSource="{Binding GuideChips}" IsVisible="{Binding HasGuideChips}">
                           <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:GuideChip">

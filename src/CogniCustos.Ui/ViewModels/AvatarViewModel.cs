@@ -73,6 +73,35 @@ public sealed class AvatarViewModel : ObservableObject
     public RelayCommand ToggleMenuCommand { get; }
     public RelayCommand RemoveCommand { get; }
 
+    // ---- user test 12-06 (#3): the picture at its own pixels ----
+
+    private bool _viewOpen;
+
+    public bool IsViewOpen
+    {
+        get => _viewOpen;
+        set => Set(ref _viewOpen, value);
+    }
+
+    public string ViewLabel => Localizer.Get("Avatar.Menu.View");
+
+    /// <summary>"256 × 256 像素": the stored picture's real size.</summary>
+    public string ViewSizeText => _image is { } b
+        ? string.Format(Localizer.Get("Avatar.View.Size"), b.PixelSize.Width, b.PixelSize.Height)
+        : string.Empty;
+
+    public RelayCommand ViewCommand => _view ??= new RelayCommand(() =>
+    {
+        IsMenuOpen = false;
+        OnPropertyChanged(nameof(ViewSizeText));
+        IsViewOpen = _image is not null;
+    });
+
+    public RelayCommand CloseViewCommand => _closeView ??= new RelayCommand(() => IsViewOpen = false);
+
+    private RelayCommand? _view;
+    private RelayCommand? _closeView;
+
     /// <summary>Reads the source and decodes from memory (the file is never kept open).</summary>
     public void Reload()
     {

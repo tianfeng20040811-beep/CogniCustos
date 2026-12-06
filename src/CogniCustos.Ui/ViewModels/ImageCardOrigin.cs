@@ -19,12 +19,17 @@ public static class ImageCautions
             return lines;
         }
 
-        lines.Add(origin.Basis == "today"
-            ? string.Format(Localizer.Get("Inbox.Caution.Today"), origin.Words, Day(origin.Anchor), Day(origin.Date))
-            : string.Format(Localizer.Get("Inbox.Caution.Written"), origin.Words));
-        if (origin.YearAssumed) lines.Add(string.Format(Localizer.Get("Inbox.Caution.Year"), origin.Date.Year));
+        // #19: pasted text has its own words; "as you said" names the student's date
+        var k = origin.Kind == "text" ? ".Text" : string.Empty;
+        lines.Add(origin.Basis switch
+        {
+            "said" => string.Format(Localizer.Get("Inbox.Caution.Said"), origin.Words),
+            "today" => string.Format(Localizer.Get("Inbox.Caution.Today" + k), origin.Words, Day(origin.Anchor), Day(origin.Date)),
+            _ => string.Format(Localizer.Get("Inbox.Caution.Written" + k), origin.Words),
+        });
+        if (origin.YearAssumed) lines.Add(string.Format(Localizer.Get("Inbox.Caution.Year" + k), origin.Date.Year));
         if (origin.SlashAmbiguous) lines.Add(string.Format(Localizer.Get("Inbox.Caution.MonthDay"), origin.Words));
-        if (origin.EndAssumed) lines.Add(Localizer.Get("Inbox.Caution.EndAssumed"));
+        if (origin.EndAssumed) lines.Add(Localizer.Get("Inbox.Caution.EndAssumed" + k));
         if (origin.AmPmUnclear) lines.Add(string.Format(Localizer.Get("Inbox.Caution.AmPm"), origin.Words, origin.Start));
         return lines;
     }

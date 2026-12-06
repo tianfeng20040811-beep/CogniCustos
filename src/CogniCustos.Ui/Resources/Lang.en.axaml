@@ -180,7 +180,7 @@
   <x:String x:Key="Review.Export.Done">Exported to {0}.</x:String>
   <x:String x:Key="Review.Export.Failed">Export failed:</x:String>
   <x:String x:Key="Review.Empty.Title">The review sheet is empty</x:String>
-  <x:String x:Key="Review.Empty.Body">After asking about a part in Point read, press "Add to review sheet" under the explanation. Only a one-line key point is shown here, so you can go over a whole course quickly; the full explanation is one click away.</x:String>
+  <x:String x:Key="Review.Empty.Body">After asking about a part in Close reading, press "Add to review sheet" under the explanation. Only a one-line key point is shown here, so you can go over a whole course quickly; the full explanation is one click away.</x:String>
   <x:String x:Key="Review.LoadFailed">Could not read the review sheet:</x:String>
   <x:String x:Key="Review.SaveFailed">Could not save:</x:String>
   <x:String x:Key="Review.Error.EmptyPoint">The key point cannot be empty.</x:String>
@@ -191,7 +191,7 @@
   <x:String x:Key="Reader.InReview">On the review sheet</x:String>
   <x:String x:Key="Reader.ReviewFailed">Could not add it to the review sheet:</x:String>
   <x:String x:Key="Prompt.LectureKeyPoint.Title">Review key point</x:String>
-  <x:String x:Key="Prompt.LectureKeyPoint.Purpose">Condenses a point-read explanation into the one line the review sheet shows. Without a model, a sentence is cut from the explanation instead and marked as such.</x:String>
+  <x:String x:Key="Prompt.LectureKeyPoint.Purpose">Condenses a close-reading explanation into the one line the review sheet shows. Without a model, a sentence is cut from the explanation instead and marked as such.</x:String>
   <x:String x:Key="Prompt.LectureKeyPoint.Instruction">Instruction</x:String>
   <x:String x:Key="Demo.Reader.KeyPoint">Exams ask you to apply the rule to a similar case: learn the rule together with its example.</x:String>
   <x:String x:Key="Demo.Review.P1">include always runs; extend only runs when its condition holds.</x:String>
@@ -300,7 +300,7 @@
   <x:String x:Key="Help.Inbox">To confirm: everything the assistant or the mail and web reads proposed. Confirm or ignore each one.</x:String>
   <x:String x:Key="Help.Sandbox">AI notes: what the AI wrote down for itself and what it did. You can rewrite any of it.</x:String>
   <x:String x:Key="Help.Privacy">Privacy: before anything goes to a cloud model it is checked here first; see Settings → Privacy Settings for the outbound record.</x:String>
-  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+6 switch pages, Enter sends a question, Shift+Enter starts a new line, Esc closes the top window; in Point read, after boxing text, keys 1 to 9 run the quick actions.</x:String>
+  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+6 switch pages, Enter sends a question, Shift+Enter starts a new line, Esc closes the top window; in Close reading, after boxing text, keys 1 to 9 run the quick actions.</x:String>
   <x:String x:Key="Study.OpenFile">Open a document</x:String>
   <x:String x:Key="Inbox.Title">To confirm</x:String>
   <x:String x:Key="Inbox.Hint">The assistant and the automatic reads can only propose. Nothing reaches your calendar or tasks until you confirm it. Select an item to see the details and decide.</x:String>
@@ -703,7 +703,7 @@
 
   <!-- settings page -->
   <x:String x:Key="Settings.Title">Settings</x:String>
-  <x:String x:Key="Settings.Subtitle">Models, Point read quick actions, mail and web sources, privacy. Changes are kept on this computer.</x:String>
+  <x:String x:Key="Settings.Subtitle">Models, Close reading quick actions, mail and web sources, privacy. Changes are kept on this computer.</x:String>
   <x:String x:Key="Settings.Placeholder">Settings content area (not implemented yet)</x:String>
   <x:String x:Key="Section.General">General</x:String>
   <x:String x:Key="Section.Model">Model Configuration</x:String>
@@ -744,7 +744,7 @@
   <x:String x:Key="Tip.CalendarPending">Calendar mode is not implemented yet</x:String>
   <!-- point-read reader -->
   <x:String x:Key="Tile.ReadFile">Read a file</x:String>
-  <x:String x:Key="Reader.Title">Point read</x:String>
+  <x:String x:Key="Reader.Title">Close reading</x:String>
   <x:String x:Key="Reader.Summary">Summary</x:String>
   <x:String x:Key="Reader.Contents">Page index</x:String>
   <x:String x:Key="Reader.Reading">Reading the whole file…</x:String>
@@ -1040,14 +1040,14 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Prompt.Privacy.Purpose">Runs before anything leaves the machine. Locked: weakening it would weaken the gate itself.</x:String>
   <x:String x:Key="Prompt.Privacy.System">System instruction</x:String>
   <x:String x:Key="Prompt.Privacy.Question">Question plus the text</x:String>
-  <x:String x:Key="Prompt.LecturePersona.Title">Point read: persona</x:String>
+  <x:String x:Key="Prompt.LecturePersona.Title">Close reading: persona</x:String>
   <x:String x:Key="Prompt.LecturePersona.Purpose">The senior-student voice for the outline pass and every question in the reader.</x:String>
   <x:String x:Key="Prompt.LecturePersona.Persona">Persona</x:String>
-  <x:String x:Key="Prompt.LectureOutline.Title">Point read: outline instruction</x:String>
+  <x:String x:Key="Prompt.LectureOutline.Title">Close reading: outline instruction</x:String>
   <x:String x:Key="Prompt.LectureOutline.Purpose">Appended to the whole-file corpus; asks for a summary and a page index.</x:String>
   <x:String x:Key="Prompt.LectureOutline.Instruction">Instruction</x:String>
   <x:String x:Key="Prompt.LectureOutline.Format">Output contract</x:String>
-  <x:String x:Key="Prompt.LectureVision.Title">Point read: describe a region</x:String>
+  <x:String x:Key="Prompt.LectureVision.Title">Close reading: describe a region</x:String>
   <x:String x:Key="Prompt.LectureVision.Purpose">Only when the selected box has no text layer (scanned page, chart, photo).</x:String>
   <x:String x:Key="Prompt.LectureVision.Instruction">Instruction</x:String>
   <x:String x:Key="Prompt.ChatTemplate.Title">Local chat template</x:String>
@@ -1578,7 +1578,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Inbox.Caution.MonthDay">"{0}" was read as month/day; if it means day/month, change the date.</x:String>
   <x:String x:Key="Inbox.Caution.Today">The picture says "{0}"; counted from the day you sent the picture ({1}) that is {2}. If the message is older, change the date first.</x:String>
   <x:String x:Key="Inbox.Caution.Edited">From a picture; you changed the date or time.</x:String>
-  <x:String x:Key="Inbox.Caution.EndAssumed">No end time was written; one hour is assumed.</x:String>
+  <x:String x:Key="Inbox.Caution.EndAssumed">The picture gives no end time; one hour is assumed (the end time is a guess).</x:String>
   <x:String x:Key="Inbox.Caution.AmPm">The picture says "{0}" without am or pm; it is taken literally as {1}. Please check.</x:String>
   <x:String x:Key="Inbox.Tag.Image">Picture</x:String>
   <x:String x:Key="Demo.Image.CardTitle">SDLC midterm quiz (sample)</x:String>
@@ -1624,7 +1624,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Mail.Report.More">Not listed: {0} more.</x:String>
   <x:String x:Key="Mail.Report.Empty">No new mail was read this time.</x:String>
   <x:String x:Key="Reminder.Done">Done</x:String>
-  <x:String x:Key="Prompt.LectureMindMap.Title">Point read: mind-map outline</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Title">Close reading: mind-map outline</x:String>
   <x:String x:Key="Prompt.LectureMindMap.Purpose">Used when a quick action's result is a mind map: the first segment is the system prompt; the format segment (Chinese or English, by answer language) follows the instruction.</x:String>
   <x:String x:Key="Prompt.LectureMindMap.Role">Role</x:String>
   <x:String x:Key="Prompt.LectureMindMap.FormatZh">Output format (Chinese answers)</x:String>
@@ -1639,7 +1639,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Quick.NoneShown">Every quick action is hidden. Use the gear above to turn some on in Settings.</x:String>
   <x:String x:Key="Reader.Quick.Manage">Manage quick actions (in Settings)</x:String>
   <x:String x:Key="Reader.Quick.Manage.Armed">Press again to leave</x:String>
-  <x:String x:Key="Reader.Quick.Manage.Warn">Opening Settings closes Point read; commentary that is not on the review sheet yet is not kept.</x:String>
+  <x:String x:Key="Reader.Quick.Manage.Warn">Opening Settings closes Close reading; commentary that is not on the review sheet yet is not kept.</x:String>
   <x:String x:Key="Reader.Quick.Running">Working on: {0}…</x:String>
   <x:String x:Key="Reader.Quick.Failed">Nothing was produced:</x:String>
   <x:String x:Key="Reader.Quick.Status.unsupported">This data source cannot run quick actions.</x:String>
@@ -1666,16 +1666,16 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Map.Export.Failed">Export failed:</x:String>
   <x:String x:Key="Reader.Map.ExpandAll">Expand all</x:String>
   <x:String x:Key="Reader.Map.CollapseAll">Collapse all</x:String>
-  <x:String x:Key="Section.Reader">Point read</x:String>
+  <x:String x:Key="Section.Reader">Close reading</x:String>
   <x:String x:Key="Settings.Reader.Actions.Header">Quick actions</x:String>
-  <x:String x:Key="Settings.Reader.Actions.Note">After you box some text in Point read, these buttons appear under the ask box. Rename them, rewrite their instructions, reorder, hide, or add your own. Everything is kept on this computer.</x:String>
+  <x:String x:Key="Settings.Reader.Actions.Note">After you box some text in Close reading, these buttons appear under the ask box. Rename them, rewrite their instructions, reorder, hide, or add your own. Everything is kept on this computer.</x:String>
   <x:String x:Key="Settings.Reader.Count">{0} of {1}</x:String>
   <x:String x:Key="Settings.Reader.Add">Add an action</x:String>
   <x:String x:Key="Settings.Reader.Add.Full">There are {0} already. Delete one of your own before adding another.</x:String>
   <x:String x:Key="Settings.Reader.Reset">Restore defaults</x:String>
   <x:String x:Key="Settings.Reader.Reset.Confirm">Restore now</x:String>
   <x:String x:Key="Settings.Reader.Reset.Warn">This deletes the actions you added and puts the built-in ones back to their original names, instructions and order. Reading preferences stay.</x:String>
-  <x:String x:Key="Settings.Reader.Shown">Show in Point read</x:String>
+  <x:String x:Key="Settings.Reader.Shown">Show in Close reading</x:String>
   <x:String x:Key="Settings.Reader.BuiltIn">Built-in</x:String>
   <x:String x:Key="Settings.Reader.Edited">Edited</x:String>
   <x:String x:Key="Settings.Reader.Form.Text">Text</x:String>
@@ -1704,7 +1704,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Settings.Reader.Error.InstructionEmpty">The instruction cannot be empty.</x:String>
   <x:String x:Key="Settings.Reader.Error.InstructionLong">The instruction is too long: at most 400 characters.</x:String>
   <x:String x:Key="Settings.Reader.Error.Full">At most 12 actions.</x:String>
-  <x:String x:Key="Settings.Reader.Error.Unsupported">This data source cannot keep Point read settings.</x:String>
+  <x:String x:Key="Settings.Reader.Error.Unsupported">This data source cannot keep Close reading settings.</x:String>
   <x:String x:Key="Settings.Reader.SaveFailed">Not saved:</x:String>
   <x:String x:Key="Settings.Reader.Prefs.Header">Reading preferences</x:String>
   <x:String x:Key="Settings.Reader.Prefs.Note">These apply to every quick action above; typed questions are not affected. They are requests to the model: where an action's own instruction says otherwise, the instruction wins; a small local model may not follow them every time.</x:String>
@@ -1848,4 +1848,17 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Plan.Legend.HeldPast">In the calendar, already past: {0} h</x:String>
   <x:String x:Key="Plan.Legend.HeldComing">Already planned, still to come: {0} h</x:String>
   <x:String x:Key="Plan.Legend.HeldDraft">In this draft: {0} h</x:String>
+  <x:String x:Key="Settings.Roles.Install.Thinking">The one in use is a thinking model; it often thinks without writing a result, so the instruct one is recommended.</x:String>
+  <x:String x:Key="Inbox.Caution.Said">The date is the one you said: "{0}".</x:String>
+  <x:String x:Key="Inbox.Caution.Written.Text">The date is as the text wrote it: "{0}".</x:String>
+  <x:String x:Key="Inbox.Caution.Today.Text">The text says "{0}", counted from the day it came ({1}) as {2}; if the message is older, fix the date first.</x:String>
+  <x:String x:Key="Inbox.Caution.Year.Text">The text gives no year; taken as {0}.</x:String>
+  <x:String x:Key="Inbox.Caution.EndAssumed.Text">The text gives no end time; one hour is assumed (the end time is a guess).</x:String>
+  <x:String x:Key="Reader.SummaryMissing">No summary was made for this file.</x:String>
+  <x:String x:Key="Reader.Regenerate">Regenerate</x:String>
+  <x:String x:Key="Nav.Knowledge">Knowledge</x:String>
+  <x:String x:Key="Reader.Question.Count">{0} / {1} characters</x:String>
+  <x:String x:Key="Reader.Question.Full">That is {0} characters, the most a question can hold.</x:String>
+  <x:String x:Key="Avatar.Menu.View">View full size</x:String>
+  <x:String x:Key="Avatar.View.Size">{0} × {1} pixels</x:String>
 </ResourceDictionary>

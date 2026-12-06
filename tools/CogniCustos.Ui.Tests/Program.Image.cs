@@ -43,7 +43,7 @@ internal static partial class Program
                 source.DemoImageState = state;
                 var task = shell.PrepareImageAsync();
                 PumpUntil(() => task.IsCompleted);
-                var expected = string.Format(Localizer.Get(key), state == ImageInputState.NotLocal ? "http://127.0.0.1:11434" : "qwen3-vl:2b");
+                var expected = string.Format(Localizer.Get(key), state == ImageInputState.NotLocal ? "http://127.0.0.1:11434" : "qwen3-vl:2b-instruct");
                 Check(!task.Result && shell.ImageNotice == expected && shell.ImageNoticeHasSettings == (state != ImageInputState.Unsupported),
                     $"{state}: '{shell.ImageNotice}'");
             }

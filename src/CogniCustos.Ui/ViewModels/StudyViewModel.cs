@@ -268,8 +268,12 @@ public sealed class StudyViewModel : ObservableObject
 
     public bool HasHeaderSummary => _tab == 1 ? Review.HasItems : _tab == 2 ? Knowledge.HasRows : HasDocuments;
 
+    /// <summary>User test 12-06 (#1): the view switched to or from the knowledge base (the shell moves the navigation with it).</summary>
+    public event Action? ViewChanged;
+
     private void NotifyView()
     {
+        ViewChanged?.Invoke();
         OnPropertyChanged(nameof(ShowDocuments));
         OnPropertyChanged(nameof(ShowReview));
         OnPropertyChanged(nameof(ShowKnowledge));

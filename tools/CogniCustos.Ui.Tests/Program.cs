@@ -1199,7 +1199,7 @@ internal static partial class Program
             Button ButtonNamed(string name) => page.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
             Check(ButtonNamed("ReaderAsk").Classes.Contains("mini") && ButtonNamed("ReaderAsk").Classes.Contains("filled"),
                 "asking is the page's one main action");
-            Check(new[] { "ReaderClear", "ReaderOpenFile" }.All(n => ButtonNamed(n).Classes.Contains("mini") && !ButtonNamed(n).Classes.Contains("filled")),
+            Check(new[] { "ReaderOpenFile" }.All(n => ButtonNamed(n).Classes.Contains("mini") && !ButtonNamed(n).Classes.Contains("filled")),
                 "the other reader buttons are not the outlined page buttons");
             Check(page.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "ReaderQuestion").Classes.Contains("field"),
                 "the question box is not the page text box");
@@ -3761,7 +3761,7 @@ internal static partial class Program
             shell.Settings.Model.ToggleAdvancedCommand.Execute(null);
             Pump();
 
-            var item = shell.Advanced.Items.First(i => i.Title == "Point read: persona");
+            var item = shell.Advanced.Items.First(i => i.Title == "Close reading: persona");
             var row = item.Rows.First();
             Check(row.Editable, "the persona segment must be editable");
             Check(!row.Overridden, "a fresh build must not report an override");
@@ -5076,6 +5076,7 @@ internal static partial class Program
         SearchTests();
         CalendarTailTests();
         LegendHeldTests();
+        UserTest1Tests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
         // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----

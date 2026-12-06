@@ -14,11 +14,13 @@
   <UserControl.Resources>
     <!-- one page-index row: the page number then what the lecture called it -->
     <DataTemplate x:Key="ContentsRow" x:DataType="vm:ReaderSectionRow">
-      <Button Classes="cardRow" Command="{Binding Open}" Margin="0,0,0,2" Padding="4,3">
+      <!-- user test 12-06 (#8): the row passes itself, so the jump knows the page; #9: the short title, the whole one as the tip -->
+      <Button Classes="cardRow" Command="{Binding Open}" CommandParameter="{Binding}" Margin="0,0,0,2" Padding="4,3"
+              ToolTip.Tip="{Binding Title}">
         <Grid ColumnDefinitions="30,*">
           <TextBlock Grid.Column="0" Text="{Binding Page}" FontSize="12.5"
                      Foreground="{DynamicResource Text3}" VerticalAlignment="Top" Margin="0,1,0,0" />
-          <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13.5"
+          <TextBlock Grid.Column="1" Text="{Binding ShortTitle}" FontSize="13.5"
                      Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
         </Grid>
       </Button>
@@ -40,6 +42,10 @@
         </ItemsControl>
         <SelectableTextBlock Name="ReaderAnswerText" mvvm:MarkdownText.Source="{Binding Answer}" FontSize="13.5" Foreground="{DynamicResource Text2}"
                              TextWrapping="Wrap" LineHeight="20" IsVisible="{Binding IsText}" />
+        <!-- user test 12-06 (#5): 看导图 above the outline, so a long outline cannot push it out of sight -->
+        <Button Name="ReaderMapOpen" Classes="mini soft" IsVisible="{Binding IsMap}" HorizontalAlignment="Left"
+                Content="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapText}"
+                Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapCommand}" CommandParameter="{Binding}" />
         <!-- design 14, 5.3: a mind map as a foldable outline -->
         <ItemsControl Name="ReaderOutline" ItemsSource="{Binding OutlineRows}" IsVisible="{Binding IsMap}">
           <ItemsControl.ItemTemplate>
@@ -64,13 +70,10 @@
         </ItemsControl>
         <TextBlock Name="ReaderMapLabel" Text="{Binding MapLabel}" IsVisible="{Binding IsMap}" FontSize="12" Foreground="{DynamicResource Text3}" />
         <WrapPanel Orientation="Horizontal">
-          <Button Name="ReaderResultCopy" Classes="mini ghost" Content="{DynamicResource Reader.Result.Copy}" Click="OnResultCopyClicked" Margin="0,0,6,0" />
-          <Button Name="ReaderMapExport" Classes="mini ghost" Content="{DynamicResource Reader.Map.Export}" ToolTip.Tip="{DynamicResource Reader.Map.Export.Tip}"
+          <Button Name="ReaderResultCopy" Classes="mini soft" Content="{DynamicResource Reader.Result.Copy}" Click="OnResultCopyClicked" Margin="0,0,6,0" />
+          <Button Name="ReaderMapExport" Classes="mini soft" Content="{DynamicResource Reader.Map.Export}" ToolTip.Tip="{DynamicResource Reader.Map.Export.Tip}"
                   Click="OnMapExportClicked" IsVisible="{Binding IsMap}" Margin="0,0,6,0" />
-          <Button Name="ReaderMapToggleAll" Classes="mini ghost" Content="{Binding ToggleAllText}" Command="{Binding ToggleAllCommand}" IsVisible="{Binding IsMap}" Margin="0,0,6,0" />
-          <Button Name="ReaderMapOpen" Classes="mini ghost" IsVisible="{Binding IsMap}"
-                  Content="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapText}"
-                  Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapCommand}" CommandParameter="{Binding}" />
+          <Button Name="ReaderMapToggleAll" Classes="mini soft" Content="{Binding ToggleAllText}" Command="{Binding ToggleAllCommand}" IsVisible="{Binding IsMap}" Margin="0,0,6,0" />
         </WrapPanel>
         <!-- keep this explanation on the review sheet (one key point); pressing it is the consent -->
         <Panel Margin="0,4,0,0">
@@ -134,8 +137,16 @@
         <Grid RowDefinitions="Auto,Auto,Auto,*">
           <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{DynamicResource Reader.Summary}" />
           <ScrollViewer Grid.Row="1" MaxHeight="196" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
-            <TextBlock Text="{Binding Reader.Summary}" FontSize="13.5" Foreground="{DynamicResource Text2}"
-                       TextWrapping="Wrap" LineHeight="20" Margin="0,0,12,0" />
+            <StackPanel Spacing="6">
+              <TextBlock Text="{Binding Reader.Summary}" FontSize="13.5" Foreground="{DynamicResource Text2}"
+                         TextWrapping="Wrap" LineHeight="20" Margin="0,0,12,0" />
+              <!-- user test 12-06 (#12): no summary came back: say so and offer to try again -->
+              <StackPanel Name="ReaderSummaryMissing" Spacing="6" IsVisible="{Binding Reader.SummaryMissing}">
+                <TextBlock Text="{Binding Reader.SummaryMissingText}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <Button Name="ReaderRegenerate" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Reader.Regenerate}"
+                        Command="{Binding Reader.RegenerateOutlineCommand}" />
+              </StackPanel>
+            </StackPanel>
           </ScrollViewer>
 
           <TextBlock Grid.Row="2" Classes="sectionTitle" Text="{Binding Reader.OutlineHint}" Margin="0,16,0,0" />
@@ -148,7 +159,7 @@
 
       <!-- middle: the page, the box, and the ask row right under it -->
       <Grid Grid.Column="1" RowDefinitions="*,Auto" Margin="16,0,16,0">
-        <Border Grid.Row="0" Name="PageHost" Background="{DynamicResource Card}" CornerRadius="14"
+        <Border Grid.Row="0" Name="PageHost" Background="{DynamicResource Card}" CornerRadius="14" Focusable="True"
                 ClipToBounds="True" BorderBrush="{DynamicResource Hairline}" BorderThickness="1"
                 PointerPressed="OnPagePointerPressed"
                 PointerMoved="OnPagePointerMoved"
@@ -168,22 +179,29 @@
 
         <Border Grid.Row="1" Name="ReaderAskRow" Classes="surface" Padding="14,12" Margin="0,12,0,0">
           <StackPanel Spacing="8">
-            <TextBlock Classes="caption" FontSize="12.5" Text="{Binding Reader.SelectionLabel}"
-                       TextWrapping="Wrap" MinHeight="36" MaxHeight="36" />
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto">
-              <Button Grid.Column="0" Name="ReaderAsk" Classes="mini filled" Content="{Binding Reader.AskLabel}"
-                      Command="{Binding Reader.AskCommand}" VerticalAlignment="Center" />
-              <TextBox Grid.Column="1" Name="ReaderQuestion" Classes="field" Margin="10,0,10,0" FontSize="13.5"
-                       PlaceholderText="{DynamicResource Reader.AskPlaceholder}"
-                       Text="{Binding Reader.Question, Mode=TwoWay}">
-                <TextBox.KeyBindings>
-                  <KeyBinding Gesture="Enter" Command="{Binding Reader.AskCommand}" />
-                </TextBox.KeyBindings>
-              </TextBox>
-              <Button Grid.Column="2" Name="ReaderClear" Classes="mini" Content="{DynamicResource Reader.ClearSelection}"
-                      Command="{Binding Reader.ClearSelectionCommand}" VerticalAlignment="Center" />
+            <!-- user test 12-06 (#10): the selection line ends in a small × that clears it -->
+            <Grid ColumnDefinitions="*,Auto" MinHeight="36" MaxHeight="36">
+              <TextBlock Classes="caption" FontSize="12.5" Text="{Binding Reader.SelectionLabel}" TextWrapping="Wrap" />
+              <Button Grid.Column="1" Name="ReaderSelectionClear" Classes="icon" Width="36" Height="36" VerticalAlignment="Center"
+                      IsVisible="{Binding Reader.HasSelection}" Command="{Binding Reader.ClearSelectionCommand}"
+                      ToolTip.Tip="{DynamicResource Reader.ClearSelection}" AutomationProperties.Name="{DynamicResource Reader.ClearSelection}">
+                <TextBlock Classes="glyph" Text="&#xE711;" FontSize="9" />
+              </Button>
+            </Grid>
+            <!-- #10, #14: the question box (grows to 4 lines), then 提问 on the right, then the gear -->
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                <TextBox Name="ReaderQuestion" Classes="field" FontSize="13.5" AcceptsReturn="True" TextWrapping="Wrap"
+                         MinHeight="36" MaxHeight="100" MaxLength="2000" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         PlaceholderText="{DynamicResource Reader.AskPlaceholder}"
+                         Text="{Binding Reader.Question, Mode=TwoWay}" />
+                <TextBlock Name="ReaderQuestionCount" Text="{Binding Reader.QuestionCountText}" IsVisible="{Binding Reader.ShowQuestionCount}"
+                           FontSize="11.5" Foreground="{DynamicResource Text3}" HorizontalAlignment="Right" Margin="0,2,2,0" />
+              </StackPanel>
+              <Button Grid.Column="1" Name="ReaderAsk" Classes="mini filled" Content="{Binding Reader.AskLabel}"
+                      Command="{Binding Reader.AskCommand}" VerticalAlignment="Top" />
               <!-- design 14, R41: the gear to Settings › Point read; a second press when results would be lost -->
-              <Panel Grid.Column="3" Margin="6,0,0,0" VerticalAlignment="Center">
+              <Panel Grid.Column="2" Margin="6,0,0,0" VerticalAlignment="Top">
                 <Button Name="ReaderQuickManage" Classes="icon" Width="36" Height="36" Command="{Binding Reader.ManageQuickCommand}"
                         IsVisible="{Binding Reader.ManageNotArmed}" ToolTip.Tip="{Binding Reader.ManageTip}" AutomationProperties.Name="{Binding Reader.ManageTip}">
                   <TextBlock Classes="glyph" Text="{StaticResource GlyphSettings}" FontSize="14" Foreground="{DynamicResource Text2}" />
@@ -203,8 +221,15 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:ReaderQuickButton">
-                    <Button Classes="mini quick" Classes.running="{Binding IsRunning}" Margin="0,0,6,6" Content="{Binding Name}"
-                            Command="{Binding RunCommand}" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding Name}" />
+                    <Button Classes="mini quick" Classes.running="{Binding IsRunning}" Margin="0,0,6,6"
+                            Command="{Binding RunCommand}" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding Name}">
+                      <!-- user test 12-06 (#16): the key's number as a small corner mark; it takes no width, so nothing moves -->
+                      <Panel>
+                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Number}" IsVisible="{Binding HasNumber}" Opacity="{Binding NumberOpacity}" FontSize="9"
+                                   HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-7,-5,0,0" />
+                      </Panel>
+                    </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>

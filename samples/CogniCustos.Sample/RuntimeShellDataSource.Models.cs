@@ -59,11 +59,11 @@ public sealed partial class RuntimeShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply) };
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply) };
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
     }
 
     /// <summary>A provider Id as the stamp writes it: built-in · Qwen2.5 1.5B, Ollama · qwen2.5:3b, cloud · model.</summary>
@@ -122,7 +122,7 @@ public sealed partial class RuntimeShellDataSource
         s.Options.Select(o => new ModelChoice(o.Key, EngineName(o.Engine), o.Name, o.Enabled, o.DisabledWhy)).ToList(),
         s.NextInLine.Select(id => StampText(StampOf(id))).ToList(),
         s.AnsweringInstead is { } instead ? StampText(StampOf(instead)) : null, s.Borrowed, s.InUse,
-        s.Install is { } offer ? new ModelInstallOffer(offer.Key, offer.Name, offer.SizeGb, offer.SourceHost, offer.Via) : null,
+        s.Install is { } offer ? new ModelInstallOffer(offer.Key, offer.Name, offer.SizeGb, offer.SourceHost, offer.Via) { Reason = offer.Reason } : null,
         s.Cloud is { } c
             ? new ModelCloudLine(c.Configured, c.Enabled, c.Model, c.Host, StateName(c.State), c.Evidence?.Kind ?? "none", c.Evidence?.At.LocalDateTime,
                 c.Evidence is { Ok: false } e ? e.Detail : c.Evidence is { } ok ? (ok.ElapsedMs / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : string.Empty,

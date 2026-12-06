@@ -37,6 +37,22 @@ public sealed class ReaderQuickButton : ObservableObject
         set => Set(ref _isRunning, value);
     }
 
+    private bool _showNumber;
+
+    /// <summary>User test 12-06 (#16): the small number shows while a box is drawn and the page (not a text box) has the keys.</summary>
+    public bool ShowNumber
+    {
+        get => _showNumber;
+        set
+        {
+            if (Set(ref _showNumber, value && Number > 0)) OnPropertyChanged(nameof(NumberOpacity));
+        }
+    }
+
+    public bool HasNumber => Number > 0;
+
+    public double NumberOpacity => _showNumber ? 0.75 : 0;
+
     public RelayCommand RunCommand { get; }
 }
 

@@ -15,7 +15,7 @@ internal static class AppRuntime
 {
     public const string OllamaUrl = "http://127.0.0.1:11434";
     /// <summary>The default vision tag (design 07, R6); the settings' VisionModel overrides it.</summary>
-    public const string VisionModel = "qwen3-vl:2b";
+    public const string VisionModel = "qwen3-vl:2b-instruct"; // user test 12-06 (#18): the thinking 2b wrote no answer
 
     /// <summary>
     /// What happened at start-up that the student should know (a copy of old data that failed, a data

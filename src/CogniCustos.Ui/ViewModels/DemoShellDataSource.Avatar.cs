@@ -31,7 +31,7 @@ public sealed partial class DemoShellDataSource
     public void StoreAvatarBytes(byte[]? bytes) => _avatar = bytes;
 
     /// <summary>A drawn 256x256 picture in two colours, for the screenshots.</summary>
-    internal void UseDemoAvatar()
+    public void UseDemoAvatar()
     {
         var bgra = new byte[256 * 256 * 4];
         for (var y = 0; y < 256; y++)

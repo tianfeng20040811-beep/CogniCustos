@@ -14,4 +14,8 @@ public sealed record ImageAskProgress(ImageAskStage Stage, string Text = "", boo
 
 /// <summary>How a pending card's date came from a picture; neutral fields, worded by the interface.</summary>
 public sealed record CardOrigin(string Words, string Basis, DateTime Anchor, DateTime Date, string Start,
-    bool YearAssumed, bool SlashAmbiguous, bool EndAssumed, bool AmPmUnclear, bool Edited);
+    bool YearAssumed, bool SlashAmbiguous, bool EndAssumed, bool AmPmUnclear, bool Edited)
+{
+    /// <summary>"image" or "text" (pasted text, user test 12-06 #19).</summary>
+    public string Kind { get; init; } = "image";
+}

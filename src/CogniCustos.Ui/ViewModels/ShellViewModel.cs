@@ -74,6 +74,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
         // Study page: the reader says what happened, the shell records it and refreshes the page.
         Study = new StudyViewModel(_source, OpenStudyDocumentAsync);
+        Study.ViewChanged += FollowStudyView;
         Reader.DocumentOpened += (_, _) =>
         {
             Record(() =>
@@ -266,6 +267,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             new NavItem(NavPage.Calendar, "\uE787", "Nav.Calendar", "Ctrl+2", NavigateTo(NavPage.Calendar)),
             new NavItem(NavPage.Tasks, "\uE73A", "Nav.Tasks", "Ctrl+3", NavigateTo(NavPage.Tasks)),
             new NavItem(NavPage.Study, "\uE736", "Nav.Study", "Ctrl+4", NavigateTo(NavPage.Study)),
+            new NavItem(NavPage.Knowledge, "\uE8F1", "Nav.Knowledge", "", NavigateTo(NavPage.Knowledge)),
         ];
         NavAi =
         [
@@ -453,7 +455,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         foreach (var item in NavLearning.Where(i => i.Page == NavPage.Tasks)) item.Badge = Tasks.OverdueCount;
         OnPropertyChanged(nameof(TodaySummary));
     }
-    public bool IsStudyPage => _page == NavPage.Study;
+    public bool IsStudyPage => _page is NavPage.Study or NavPage.Knowledge;
     public bool IsInboxPage => _page == NavPage.Inbox;
     public bool IsSandboxPage => _page == NavPage.Sandbox;
 
@@ -507,10 +509,28 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         if (page != NavPage.Sandbox && _sandbox is not null) _sandbox.Left();
         if (page == NavPage.Sandbox) Sandbox.Refresh();
         if (page == NavPage.Tasks) Tasks.Arrive();
+        // user test 12-06 (#1): the knowledge base is its own item; Study shows its documents
+        if (page == NavPage.Knowledge && !Study.ShowKnowledge) Study.ShowKnowledgeCommand.Execute(null);
+        if (page == NavPage.Study && Study.ShowKnowledge) Study.ShowKnowledge = false;
 
         _page = page;
         UpdateNavState();
     }
+
+    /// <summary>#1: something opened the knowledge base from inside (a source tag, a review row): the navigation follows.</summary>
+    private void FollowStudyView()
+    {
+        if (_page is not (NavPage.Study or NavPage.Knowledge)) return;
+        var want = Study.ShowKnowledge ? NavPage.Knowledge : NavPage.Study;
+        if (want == _page) return;
+        _page = want;
+        UpdateNavState();
+    }
+
+    public bool IsKnowledgePage => _page == NavPage.Knowledge;
+
+    /// <summary>The study page's title, or 知识库 when it shows the knowledge base.</summary>
+    public string StudyTitle => Localizer.Get(IsKnowledgePage ? "Nav.Knowledge" : "Study.Title");
 
     private void UpdateNavState()
     {
@@ -525,6 +545,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         OnPropertyChanged(nameof(ShowStudyPlan));
         OnPropertyChanged(nameof(IsTasksPage));
         OnPropertyChanged(nameof(IsStudyPage));
+        OnPropertyChanged(nameof(IsKnowledgePage));
+        OnPropertyChanged(nameof(StudyTitle));
         OnPropertyChanged(nameof(IsInboxPage));
         OnPropertyChanged(nameof(IsSandboxPage));
     }
@@ -1348,6 +1370,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 pending.SetSources(reply?.Sources ?? [], OpenSourceAsync);
                 pending.SetUnconfirmed(reply?.Unconfirmed ?? [], OpenRawMaterial);
                 pending.SetGuide(reply?.Route?.Guide, OpenGuideTopic);
+                pending.SetChoices(reply?.Choices, Ask); // #19: "which date?" answered with a press
                 pending.Stamp = RouteText.Line(reply?.Route, reply?.Stamp);
                 pending.StampTip = RouteText.Tip(reply?.Route);
                 ShowAnswer(pending, line, note);
@@ -1855,6 +1878,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         else if (HelpOpen) CloseFloating();
         else if (Calendar.IsVisible) Calendar.Close();
         else if (Reader.MapView.IsOpen) Reader.MapView.Close(); // design 14, 5.5: the map panel before the reader
+        else if (Reader.IsOpen && Reader.HasSelection) Reader.ClearSelection(); // user test 12-06 (#10): the box before the reader
         else if (Reader.IsOpen) Reader.Close();
         else if (Advanced.IsOpen) Advanced.Close();
         else if (IsTasksPage && !SettingsOpen && Tasks.CancelPending()) { }

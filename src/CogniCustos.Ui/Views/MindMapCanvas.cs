@@ -37,7 +37,7 @@ public sealed class MindMapCanvas : Control
 
     private FormattedText Text(string text, int level, IBrush brush)
     {
-        var typeface = new Typeface(FontFamily.Default, FontStyle.Normal, level == 1 ? FontWeight.SemiBold : FontWeight.Normal);
+        var typeface = new Typeface(FontFamily.Default, FontStyle.Normal, level <= 2 ? FontWeight.SemiBold : FontWeight.Normal);
         var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, FontSizeOf(level), brush)
         {
             MaxTextWidth = MindMapLayout.MaxWidth(level) - PadX * 2,
@@ -94,13 +94,14 @@ public sealed class MindMapCanvas : Control
                     radius = 10;
                     break;
                 case 2:
+                    // user test 12-06 (#6): the second level weighs more than the third: a 1.5 border in the branch's hue, semi-bold text
                     fill = Brush($"PlanTint{box.Branch % 12 + 1}", Brushes.WhiteSmoke);
-                    border = new Pen(Brush($"PlanHue{box.Branch % 12 + 1}", Brushes.Gray), 1);
+                    border = new Pen(Brush($"PlanHue{box.Branch % 12 + 1}", Brushes.Gray), 1.5);
                     ink = Brush("Text1", Brushes.Black);
                     break;
                 default:
-                    fill = Brush("Card", Brushes.White);
-                    border = new Pen(Brush("Hairline", Brushes.LightGray), 1);
+                    // #6: the third level in its branch's tint, not white boxes that all look alike
+                    fill = Brush($"PlanTint{box.Branch % 12 + 1}", Brushes.WhiteSmoke);
                     ink = Brush("Text1", Brushes.Black);
                     break;
             }

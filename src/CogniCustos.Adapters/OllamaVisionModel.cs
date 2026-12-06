@@ -18,7 +18,7 @@ public sealed class OllamaVisionModel : IVisionModel
     private readonly string _model;
     private bool? _available;
 
-    public OllamaVisionModel(string baseUrl, string model = "qwen3-vl:2b",
+    public OllamaVisionModel(string baseUrl, string model = "qwen3-vl:2b-instruct",
         double temperature = 0.1, int numPredict = 500)
     {
         BaseUrl = baseUrl.TrimEnd('/');
@@ -104,6 +104,7 @@ public sealed class OllamaVisionModel : IVisionModel
             prompt,
             stream = false,
             images = new[] { Convert.ToBase64String(png) },
+            think = false, // user test 12-06 (#18): a thinking model otherwise spends the whole budget thinking
             options = new { temperature = Temperature, num_predict = maxTokens }
         };
 
@@ -118,7 +119,9 @@ public sealed class OllamaVisionModel : IVisionModel
         var cut = doc.RootElement.TryGetProperty("done_reason", out var reason)
             ? reason.GetString() == "length"
             : doc.RootElement.TryGetProperty("eval_count", out var count) && count.TryGetInt32(out var n) && n >= maxTokens;
-        return new VisionReading(answer.Trim(), cut);
+        var thinking = doc.RootElement.TryGetProperty("thinking", out var thought) && thought.ValueKind == JsonValueKind.String
+            ? thought.GetString()?.Length ?? 0 : 0;
+        return new VisionReading(answer.Trim(), cut) { ThinkingChars = thinking };
     }
 
     public bool IsAvailable

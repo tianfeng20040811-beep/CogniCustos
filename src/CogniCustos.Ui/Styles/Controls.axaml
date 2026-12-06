@@ -1012,9 +1012,40 @@
   <Style Selector="Button.tab.active">
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
+  <!-- user test 12-06 (#2): the chosen tab looks like the chosen navigation item; hovering keeps the colour -->
   <Style Selector="Button.tab.active /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource Card}" />
-    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Button.tab.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- user test 12-06 (#7): a light variant for a row of secondary actions that must not be overlooked -->
+  <Style Selector="Button.mini.soft /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentSoft}" />
+  </Style>
+  <Style Selector="Button.mini.soft:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftHover}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentSoftHover}" />
+  </Style>
+  <Style Selector="Button.mini.soft:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentDisabled}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentSoft}" />
+  </Style>
+
+  <!-- user test 12-06 (#15): selected text everywhere, instead of the theme's dark blue under grey words -->
+  <Style Selector="SelectableTextBlock">
+    <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBg}" />
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBg}" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource Text1}" />
   </Style>
 
   <!-- review sheet: one line per kept explanation -->

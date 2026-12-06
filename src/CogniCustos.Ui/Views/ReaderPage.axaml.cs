@@ -30,6 +30,40 @@ public partial class ReaderPage : UserControl
         {
             if (_watched?.HasSelection == true) DrawCommitted();
         };
+
+        // user test 12-06 (#6): Ctrl+wheel zooms the map around the pointer; the wheel alone scrolls
+        if (this.FindControl<ScrollViewer>("ReaderMapScroll") is { } mapScroll)
+            mapScroll.AddHandler(PointerWheelChangedEvent, (_, e) =>
+            {
+                if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || Reader is not { } reader) return;
+                e.Handled = true;
+                var before = reader.MapView.Zoom;
+                var after = Math.Round(Math.Clamp(before + (e.Delta.Y > 0 ? MindMapViewModel.ZoomStep : -MindMapViewModel.ZoomStep),
+                    MindMapViewModel.MinZoom, MindMapViewModel.MaxZoom), 2);
+                if (after == before) return;
+                var at = e.GetPosition(mapScroll);
+                var content = new Point(mapScroll.Offset.X + at.X, mapScroll.Offset.Y + at.Y);
+                reader.MapView.Zoom = after;
+                mapScroll.UpdateLayout();
+                var k = after / before;
+                mapScroll.Offset = new Vector(Math.Max(0, content.X * k - at.X), Math.Max(0, content.Y * k - at.Y));
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+        // user test 12-06 (#14): Enter asks, Shift+Enter starts a new line
+        if (this.FindControl<TextBox>("ReaderQuestion") is { } question)
+            question.AddHandler(KeyDownEvent, (_, e) =>
+            {
+                if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+                e.Handled = true;
+                if (Reader?.AskCommand is { } ask && ask.CanExecute(null)) ask.Execute(null);
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+        // user test 12-06 (#4, #11): zoom and the wheel over the page
+        WireZoom();
+
+        // user test 12-06 (#16): whether the digits reach the quick actions shows on the buttons
+        PageHost.GotFocus += (_, _) => { if (Reader is { } r) r.PageFocused = true; };
+        PageHost.LostFocus += (_, _) => { if (Reader is { } r) r.PageFocused = false; };
     }
 
     private ReaderViewModel? Reader => (DataContext as ShellViewModel)?.Reader;
@@ -273,6 +307,9 @@ public partial class ReaderPage : UserControl
         var (ax, ay) = ToNormalised(start);
         var (bx, by) = ToNormalised(end);
         Reader?.SelectRectangle(ax, ay, bx, by);
+        // user test 12-06 (#16): the keyboard goes to the page, so 1, 2, 3 run the quick actions instead of typing
+        PageHost.Focus();
+        Reader?.ShowKeyNumbers();
     }
 
     // ---------- page geometry ----------

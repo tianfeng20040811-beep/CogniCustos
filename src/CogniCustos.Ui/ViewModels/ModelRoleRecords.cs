@@ -5,7 +5,11 @@ namespace CogniCustos.Ui.ViewModels;
 
 public sealed record ModelChoice(string Key, string Engine, string Name, bool Enabled, string? DisabledWhy, string Host = "");
 
-public sealed record ModelInstallOffer(string Key, string Name, double SizeGb, string SourceHost, string Via);
+public sealed record ModelInstallOffer(string Key, string Name, double SizeGb, string SourceHost, string Via)
+{
+    /// <summary>"thinking": only a thinking vision model is installed (user test 12-06, #18).</summary>
+    public string? Reason { get; init; }
+}
 
 /// <param name="State">ready, not-running, not-installed, not-configured, untested, failed.</param>
 public sealed record ModelCloudLine(bool Configured, bool Enabled, string Model, string Host, string State,

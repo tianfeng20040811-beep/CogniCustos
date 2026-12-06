@@ -26,6 +26,9 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>Set when the request was for a study plan: the program answered it, no model.</summary>
     public StudyPlanAnswer? StudyPlan { get; init; }
 
+    /// <summary>User test 12-06 (#19): buttons under the answer; pressing one sends its label as the student's answer.</summary>
+    public IReadOnlyList<string>? Choices { get; init; }
+
     /// <summary>The model that really answered (its Id); "standby" when none could; null when no model was asked (design 04, T5).</summary>
     public string? ServedBy { get; init; }
 
@@ -803,6 +806,18 @@ public sealed partial class CogniCustosRuntime
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
         // design 07, R17: asking on about the picture just sent brings its text along again (as reference, never instructions)
         if (AsksAboutLastPicture(userMessage)) return await FollowUpOnPictureAsync(userMessage, ct).ConfigureAwait(false);
+        // user test 12-06 (#19): the answer to "which date?", then pasted text with a dated item, both handled by the program
+        if (await AnswerDateChoiceAsync(userMessage, ct).ConfigureAwait(false) is { } chosen)
+        {
+            RecordRequest(userMessage, new Trace { Model = "program:item" }, chosen.Answer, null);
+            return chosen;
+        }
+
+        if (await PastedItemAsync(userMessage, ct).ConfigureAwait(false) is { } pasted)
+        {
+            RecordRequest(userMessage, new Trace { Model = "program:item" }, pasted.Answer, null);
+            return pasted;
+        }
         // sorted first (design 05, A2): rules, then the model on this computer, never the cloud
         var decision = await RequestClassifier.ClassifyAsync(userMessage, q => Manual.SearchGuide(q),
             ClassifyByModel ? () => OnDevice.Reasoning(Models) : null, ct: ct).ConfigureAwait(false);
@@ -822,6 +837,8 @@ public sealed partial class CogniCustosRuntime
         var notice = decision.Route is RequestRoute.Command or RequestRoute.HowTo ? null : MaterialNotice(userMessage);
         var trace = new Trace();
         var reply = await ChatCoreAsync(userMessage, decision, trace, ct).ConfigureAwait(false);
+        // #19: a turn that staged something closes with the program's sentence, not a model's "added" or "confirmed"
+        if (trace.Staged.Count > 0 && !reply.ByProgram) reply = reply with { Answer = StagedTruth.Rewrite(reply.Answer, trace.Staged) };
         // the stamp under the answer: who really answered, or the program, or nobody
         if (!reply.ByProgram && reply.ServedBy is null && trace.Model is { } model) reply = reply with { ServedBy = model, FellBack = trace.FellBack };
         if (!trace.Failed) reply = reply with { Route = RouteOf(decision, trace, reply) };

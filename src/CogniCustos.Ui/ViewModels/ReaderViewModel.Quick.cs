@@ -124,7 +124,7 @@ public sealed partial class ReaderViewModel
         foreach (var action in actions.Where(a => !a.Hidden))
         {
             number++;
-            QuickButtons.Add(new ReaderQuickButton(action, number <= 9 ? number : 0, () => CanRunQuick, RunQuickAsync));
+            QuickButtons.Add(new ReaderQuickButton(action, number <= 9 ? number : 0, () => CanRunQuick, RunQuickAsync) { ShowNumber = KeysOnPage });
         }
 
         OnPropertyChanged(nameof(HasQuickButtons));
@@ -189,6 +189,8 @@ public sealed partial class ReaderViewModel
             exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
             Exchanges.Add(exchange);
             OnPropertyChanged(nameof(HasExchanges));
+            // user test 12-06 (#5): a mind map opens as the picture first; the outline stays in the log as the text version
+            if (exchange.IsMap) MapView.Open(exchange);
             ExchangeAdded?.Invoke(this, exchange);
             QuestionAnswered?.Invoke(this, exchange); // the shell records StudyAsked(path, page, name)
         }
@@ -243,5 +245,28 @@ public sealed partial class ReaderViewModel
             Map = map,
             Notes = notes,
         };
+    }
+
+    private bool _pageFocused;
+
+    /// <summary>User test 12-06 (#16): the page holds the keyboard (set by the view on focus changes).</summary>
+    public bool PageFocused
+    {
+        get => _pageFocused;
+        set
+        {
+            if (!Set(ref _pageFocused, value)) return;
+            ShowKeyNumbers();
+        }
+    }
+
+    /// <summary>A box is drawn and the page has the keys: the digits run the quick actions.</summary>
+    public bool KeysOnPage => HasSelection && _pageFocused;
+
+    /// <summary>The small numbers on the quick buttons follow <see cref="KeysOnPage"/>.</summary>
+    public void ShowKeyNumbers()
+    {
+        foreach (var button in QuickButtons) button.ShowNumber = KeysOnPage;
+        OnPropertyChanged(nameof(KeysOnPage));
     }
 }

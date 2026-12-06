@@ -420,10 +420,10 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             if (!root.TryGetProperty("from", out var from) || from.ValueKind != JsonValueKind.Object) return null;
             string S(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
             bool B(string name) => from.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
-            if (S(from, "kind") != "image") return null;
+            if (S(from, "kind") is not ("image" or "text")) return null;
             DateTime Day(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.Today;
             return new CardOrigin(S(from, "words"), S(from, "basis"), Day(S(from, "anchor")), Day(S(root, "date")), S(root, "start"),
-                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited"));
+                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited")) { Kind = S(from, "kind") };
         }
         catch (JsonException)
         {
@@ -996,11 +996,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply) };
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply) };
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
     }
 
     // ---------- helpers ----------
@@ -1153,7 +1153,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         items.Add(new AdvancedItemData("parameter", "Advanced.Vision.Title", "Advanced.Vision.Purpose",
             "CogniCustos.Adapters.OllamaVisionModel",
             [
-                Row("model", vision?.Model ?? "qwen3-vl:4b", vision is null ? PromptLanguage.L("默认", "default") : PromptLanguage.L("当前实例", "this instance")),
+                Row("model", vision?.Model ?? AppRuntime.VisionModel, vision is null ? PromptLanguage.L("默认", "default") : PromptLanguage.L("当前实例", "this instance")),
                 Row("temperature", (vision?.Temperature ?? 0.1).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
                 Row("num_predict", (vision?.NumPredict ?? 500).ToString(), PromptLanguage.L("当前实例", "this instance")),
             ]));

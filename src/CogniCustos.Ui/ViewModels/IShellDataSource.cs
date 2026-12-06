@@ -39,6 +39,9 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
     /// <summary>The card a picture turn staged (design 07); the answer then offers 「去待确认」.</summary>
     public string? PendingReference { get; init; }
 
+    /// <summary>User test 12-06 (#19): buttons under the answer; pressing one sends its label as the student's next message.</summary>
+    public IReadOnlyList<string>? Choices { get; init; }
+
     /// <summary>The materials and pages this answer used (design 06, F3), shown as tags under it.</summary>
     public IReadOnlyList<AnswerSourceInfo> Sources { get; init; } = [];
 

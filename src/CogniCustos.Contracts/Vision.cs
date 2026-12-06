@@ -28,4 +28,8 @@ public interface IVisionModel
 /// <summary>Whether pictures can be read now (design 07, R4, R6, R7).</summary>
 public enum VisionAvailability { Ready, NotRunning, NotInstalled, NotLocal }
 
-public sealed record VisionReading(string Text, bool Truncated);
+public sealed record VisionReading(string Text, bool Truncated)
+{
+    /// <summary>How much the model thought before (or instead of) answering; 0 when it did not say.</summary>
+    public int ThinkingChars { get; init; }
+}

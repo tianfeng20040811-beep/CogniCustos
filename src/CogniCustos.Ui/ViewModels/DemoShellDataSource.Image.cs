@@ -15,7 +15,7 @@ public sealed partial class DemoShellDataSource
     public TaskCompletionSource? DemoImageGate { get; set; }
 
     public Task<ImageInputInfo> ImageInputStatusAsync() =>
-        Task.FromResult(new ImageInputInfo(DemoImageState, "qwen3-vl:2b", "http://127.0.0.1:11434", DemoImageCloud));
+        Task.FromResult(new ImageInputInfo(DemoImageState, "qwen3-vl:2b-instruct", "http://127.0.0.1:11434", DemoImageCloud));
 
     public async Task<AssistantReply?> AskWithImageAsync(string instruction, byte[] png, IProgress<ImageAskProgress>? progress = null,
         CancellationToken ct = default)

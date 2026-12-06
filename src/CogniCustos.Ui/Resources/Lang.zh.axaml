@@ -180,7 +180,7 @@
   <x:String x:Key="Review.Export.Done">已导出到 {0}。</x:String>
   <x:String x:Key="Review.Export.Failed">导出失败：</x:String>
   <x:String x:Key="Review.Empty.Title">复习表还是空的</x:String>
-  <x:String x:Key="Review.Empty.Body">在点读里问完一段后，点讲解下面的“加入复习表”。这里每条只显示一句要点，考前能很快过一遍；完整讲解点开就能看。</x:String>
+  <x:String x:Key="Review.Empty.Body">在资料精读里问完一段后，点讲解下面的“加入复习表”。这里每条只显示一句要点，考前能很快过一遍；完整讲解点开就能看。</x:String>
   <x:String x:Key="Review.LoadFailed">读不到复习表：</x:String>
   <x:String x:Key="Review.SaveFailed">保存失败：</x:String>
   <x:String x:Key="Review.Error.EmptyPoint">要点不能为空。</x:String>
@@ -191,7 +191,7 @@
   <x:String x:Key="Reader.InReview">已加入复习表</x:String>
   <x:String x:Key="Reader.ReviewFailed">没能加入复习表：</x:String>
   <x:String x:Key="Prompt.LectureKeyPoint.Title">复习要点</x:String>
-  <x:String x:Key="Prompt.LectureKeyPoint.Purpose">把一段点读讲解压缩成复习表上显示的一句要点。没有模型时改为从讲解里截取一句，并标明是截取的。</x:String>
+  <x:String x:Key="Prompt.LectureKeyPoint.Purpose">把一段资料精读讲解压缩成复习表上显示的一句要点。没有模型时改为从讲解里截取一句，并标明是截取的。</x:String>
   <x:String x:Key="Prompt.LectureKeyPoint.Instruction">指令</x:String>
   <x:String x:Key="Demo.Reader.KeyPoint">考试考的是用规则去套类似情形：把规则和那个例子连在一起记。</x:String>
   <x:String x:Key="Demo.Review.P1">include 一定会执行；extend 只在条件满足时才插入。</x:String>
@@ -200,7 +200,7 @@
   <x:String x:Key="Demo.Review.P4">追踪矩阵把每条需求连到设计、代码和测试用例。</x:String>
   <x:String x:Key="Demo.Review.P5">要写：报告里写清谁负责哪部分、各自贡献多少。</x:String>
   <x:String x:Key="Demo.Review.Excerpt">演示的框选原文。真实文件里这里是当时方框底下的那些字。</x:String>
-  <x:String x:Key="Demo.Review.Answer">演示的完整讲解。真实文件里这里是点读当时给出的完整回答；复习表平时把它收起来，只显示一句要点。</x:String>
+  <x:String x:Key="Demo.Review.Answer">演示的完整讲解。真实文件里这里是资料精读当时给出的完整回答；复习表平时把它收起来，只显示一句要点。</x:String>
   <x:String x:Key="Privacy.Title">这段内容要发到云端，发送前请确认</x:String>
   <x:String x:Key="Privacy.Summary">本地检查在要发往 {0} 的内容里发现了可能敏感的信息，共 {1} 处。</x:String>
   <x:String x:Key="Privacy.Before">原文</x:String>
@@ -300,7 +300,7 @@
   <x:String x:Key="Help.Inbox">待确认：助手、邮件和网页读取提出的所有改动，逐条确认或无视。</x:String>
   <x:String x:Key="Help.Sandbox">AI 笔记：AI 给自己写下的内容和它做过的事，你可以直接改。</x:String>
   <x:String x:Key="Help.Privacy">隐私：任何内容发往云端模型之前都会先在本机检查；出站记录在“设置 → 隐私设置”里。</x:String>
-  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+6 切换页面，Enter 发送问题，Shift+Enter 换行，Esc 关闭最上层的窗口；点读里框选后，数字键 1 到 9 触发快捷操作。</x:String>
+  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+6 切换页面，Enter 发送问题，Shift+Enter 换行，Esc 关闭最上层的窗口；资料精读里框选后，数字键 1 到 9 触发快捷操作。</x:String>
   <x:String x:Key="Study.OpenFile">打开讲义</x:String>
   <x:String x:Key="Inbox.Title">待确认</x:String>
   <x:String x:Key="Inbox.Hint">AI 和自动读取只能提议，你确认之后才会写进日历和任务。点一条查看详情并决定。</x:String>
@@ -701,7 +701,7 @@
 
   <!-- 设置页 -->
   <x:String x:Key="Settings.Title">设置</x:String>
-  <x:String x:Key="Settings.Subtitle">模型、点读的快捷操作、邮件和网页来源、隐私。改动保存在这台电脑上。</x:String>
+  <x:String x:Key="Settings.Subtitle">模型、资料精读的快捷操作、邮件和网页来源、隐私。改动保存在这台电脑上。</x:String>
   <x:String x:Key="Settings.Placeholder">设置内容区（尚未实现）</x:String>
   <x:String x:Key="Section.General">通用</x:String>
   <x:String x:Key="Section.Model">模型配置</x:String>
@@ -742,8 +742,8 @@
   <x:String x:Key="Tip.CalendarPending">日历模式尚未实现</x:String>
 
   <!-- 点读 -->
-  <x:String x:Key="Tile.ReadFile">点读文件</x:String>
-  <x:String x:Key="Reader.Title">点读</x:String>
+  <x:String x:Key="Tile.ReadFile">精读文件</x:String>
+  <x:String x:Key="Reader.Title">资料精读</x:String>
   <x:String x:Key="Reader.Summary">概要</x:String>
   <x:String x:Key="Reader.Contents">页码目录</x:String>
   <x:String x:Key="Reader.Reading">正在通读整份文件…</x:String>
@@ -990,7 +990,7 @@
   <x:String x:Key="Reader.DefaultQuestion">这块内容是什么意思？为什么重要？</x:String>
   <x:String x:Key="Reader.OpenFile">换一个文件</x:String>
   <x:String x:Key="Reader.PickTitle">选择要读的文件</x:String>
-  <x:String x:Key="Reader.Empty">还没有打开文件。用右侧抽屉最下面的「点读文件」，或点上方的「换一个文件」。</x:String>
+  <x:String x:Key="Reader.Empty">还没有打开文件。用右侧抽屉最下面的「精读文件」，或点上方的「换一个文件」。</x:String>
   <x:String x:Key="Reader.OpenFailed">打不开这个文件：</x:String>
   <x:String x:Key="Reader.PageFailed">这一页渲染失败：</x:String>
   <x:String x:Key="Reader.OutlineFailed">通读失败：</x:String>
@@ -1039,14 +1039,14 @@
   <x:String x:Key="Prompt.Privacy.Purpose">任何内容离开本机之前先跑这一条。锁定：改弱它等于改弱闸门本身。</x:String>
   <x:String x:Key="Prompt.Privacy.System">系统指令</x:String>
   <x:String x:Key="Prompt.Privacy.Question">问题 + 待检文本</x:String>
-  <x:String x:Key="Prompt.LecturePersona.Title">点读：人设</x:String>
+  <x:String x:Key="Prompt.LecturePersona.Title">资料精读：人设</x:String>
   <x:String x:Key="Prompt.LecturePersona.Purpose">学长/学姐的口吻，通读与每次提问都用这一条。</x:String>
   <x:String x:Key="Prompt.LecturePersona.Persona">人设</x:String>
-  <x:String x:Key="Prompt.LectureOutline.Title">点读：通读指令</x:String>
+  <x:String x:Key="Prompt.LectureOutline.Title">资料精读：通读指令</x:String>
   <x:String x:Key="Prompt.LectureOutline.Purpose">拼在整份文件的摘录后面，要求给出概要 + 页码目录。</x:String>
   <x:String x:Key="Prompt.LectureOutline.Instruction">指令</x:String>
   <x:String x:Key="Prompt.LectureOutline.Format">输出契约</x:String>
-  <x:String x:Key="Prompt.LectureVision.Title">点读：描述选区</x:String>
+  <x:String x:Key="Prompt.LectureVision.Title">资料精读：描述选区</x:String>
   <x:String x:Key="Prompt.LectureVision.Purpose">只在选区没有文字层（扫描页、图表、照片）时使用。</x:String>
   <x:String x:Key="Prompt.LectureVision.Instruction">指令</x:String>
   <x:String x:Key="Prompt.ChatTemplate.Title">本地对话模板</x:String>
@@ -1577,7 +1577,7 @@
   <x:String x:Key="Inbox.Caution.MonthDay">"{0}"是按"月/日"读的；如果写的是"日/月"，请改日期。</x:String>
   <x:String x:Key="Inbox.Caution.Today">图里写的是"{0}"，按收到图片那天（{1}）算成 {2}；如果这是更早的消息，请先改日期。</x:String>
   <x:String x:Key="Inbox.Caution.Edited">来自图片；日期或时间你已经改过。</x:String>
-  <x:String x:Key="Inbox.Caution.EndAssumed">图里没写结束时间，先按 1 小时算。</x:String>
+  <x:String x:Key="Inbox.Caution.EndAssumed">图里没写结束时间，先按 1 小时算（结束时间是估的）。</x:String>
   <x:String x:Key="Inbox.Caution.AmPm">图里写的是"{0}"，没写上午还是下午，先照字面记成 {1}，请核对。</x:String>
   <x:String x:Key="Inbox.Tag.Image">图片</x:String>
   <x:String x:Key="Demo.Image.CardTitle">SDLC 期中测验（示例）</x:String>
@@ -1623,7 +1623,7 @@
   <x:String x:Key="Mail.Report.More">还有 {0} 封没有列出。</x:String>
   <x:String x:Key="Mail.Report.Empty">这次没有读到新邮件。</x:String>
   <x:String x:Key="Reminder.Done">完成</x:String>
-  <x:String x:Key="Prompt.LectureMindMap.Title">点读：整理成导图</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Title">资料精读：整理成导图</x:String>
   <x:String x:Key="Prompt.LectureMindMap.Purpose">快捷操作的结果形式是思维导图时使用：第一段作为 system；格式段按回答语言取中文或英文那一段，拼在指令后面。</x:String>
   <x:String x:Key="Prompt.LectureMindMap.Role">角色</x:String>
   <x:String x:Key="Prompt.LectureMindMap.FormatZh">输出格式（中文回答）</x:String>
@@ -1637,8 +1637,8 @@
   <x:String x:Key="Reader.Quick.Tip">{0}：{1}</x:String>
   <x:String x:Key="Reader.Quick.NoneShown">快捷操作都隐藏了。点上面的齿轮，到设置里打开。</x:String>
   <x:String x:Key="Reader.Quick.Manage">管理快捷操作（在设置里）</x:String>
-  <x:String x:Key="Reader.Quick.Manage.Armed">再按一次离开点读</x:String>
-  <x:String x:Key="Reader.Quick.Manage.Warn">去设置会关掉点读，讲评里还没加入复习表的内容不会保留。</x:String>
+  <x:String x:Key="Reader.Quick.Manage.Armed">再按一次离开资料精读</x:String>
+  <x:String x:Key="Reader.Quick.Manage.Warn">去设置会关掉资料精读，讲评里还没加入复习表的内容不会保留。</x:String>
   <x:String x:Key="Reader.Quick.Running">正在生成：{0}…</x:String>
   <x:String x:Key="Reader.Quick.Failed">没有生成：</x:String>
   <x:String x:Key="Reader.Quick.Status.unsupported">这个数据源不支持快捷操作。</x:String>
@@ -1665,16 +1665,16 @@
   <x:String x:Key="Reader.Map.Export.Failed">导出失败：</x:String>
   <x:String x:Key="Reader.Map.ExpandAll">全部展开</x:String>
   <x:String x:Key="Reader.Map.CollapseAll">全部收起</x:String>
-  <x:String x:Key="Section.Reader">点读</x:String>
+  <x:String x:Key="Section.Reader">资料精读</x:String>
   <x:String x:Key="Settings.Reader.Actions.Header">快捷操作</x:String>
-  <x:String x:Key="Settings.Reader.Actions.Note">在点读里框选一段文字后，提问框下面会出现这些按钮。可以改名字和指令、调整顺序、隐藏，也可以加自己的。都保存在这台电脑上。</x:String>
+  <x:String x:Key="Settings.Reader.Actions.Note">在资料精读里框选一段文字后，提问框下面会出现这些按钮。可以改名字和指令、调整顺序、隐藏，也可以加自己的。都保存在这台电脑上。</x:String>
   <x:String x:Key="Settings.Reader.Count">{0} / {1} 个</x:String>
   <x:String x:Key="Settings.Reader.Add">添加操作</x:String>
   <x:String x:Key="Settings.Reader.Add.Full">已经有 {0} 个了。先删掉一个自己加的，才能再加。</x:String>
   <x:String x:Key="Settings.Reader.Reset">恢复默认</x:String>
   <x:String x:Key="Settings.Reader.Reset.Confirm">确认恢复默认</x:String>
   <x:String x:Key="Settings.Reader.Reset.Warn">会删掉你加的操作，并把内置操作的名字、指令和顺序改回原样。阅读偏好不变。</x:String>
-  <x:String x:Key="Settings.Reader.Shown">显示在点读里</x:String>
+  <x:String x:Key="Settings.Reader.Shown">显示在资料精读里</x:String>
   <x:String x:Key="Settings.Reader.BuiltIn">内置</x:String>
   <x:String x:Key="Settings.Reader.Edited">已改</x:String>
   <x:String x:Key="Settings.Reader.Form.Text">文字</x:String>
@@ -1703,7 +1703,7 @@
   <x:String x:Key="Settings.Reader.Error.InstructionEmpty">指令不能为空。</x:String>
   <x:String x:Key="Settings.Reader.Error.InstructionLong">指令太长：最多 400 字。</x:String>
   <x:String x:Key="Settings.Reader.Error.Full">最多 12 个操作。</x:String>
-  <x:String x:Key="Settings.Reader.Error.Unsupported">这个数据源不能保存点读设置。</x:String>
+  <x:String x:Key="Settings.Reader.Error.Unsupported">这个数据源不能保存资料精读设置。</x:String>
   <x:String x:Key="Settings.Reader.SaveFailed">没有保存：</x:String>
   <x:String x:Key="Settings.Reader.Prefs.Header">阅读偏好</x:String>
   <x:String x:Key="Settings.Reader.Prefs.Note">对上面所有快捷操作生效；打字提问不受影响。这些是写给模型的要求：和某个操作的指令不一样时，听指令的；本机的小模型不一定每次都照做。</x:String>
@@ -1847,4 +1847,17 @@
   <x:String x:Key="Plan.Legend.HeldPast">日历里已经过去的：{0} 小时</x:String>
   <x:String x:Key="Plan.Legend.HeldComing">已经排好的：{0} 小时</x:String>
   <x:String x:Key="Plan.Legend.HeldDraft">这份草稿里的：{0} 小时</x:String>
+  <x:String x:Key="Settings.Roles.Install.Thinking">现在用的是思考版，识图时常常只思考不写结果，建议换成 instruct 版。</x:String>
+  <x:String x:Key="Inbox.Caution.Said">日期按你说的"{0}"。</x:String>
+  <x:String x:Key="Inbox.Caution.Written.Text">日期照原文写的"{0}"。</x:String>
+  <x:String x:Key="Inbox.Caution.Today.Text">原文写的是"{0}"，按发来那天（{1}）算成 {2}；如果这是更早的消息，请先改日期。</x:String>
+  <x:String x:Key="Inbox.Caution.Year.Text">原文没写年份，按 {0} 年算。</x:String>
+  <x:String x:Key="Inbox.Caution.EndAssumed.Text">原文没写结束时间，先按 1 小时算（结束时间是估的）。</x:String>
+  <x:String x:Key="Reader.SummaryMissing">这份文件没生成概要。</x:String>
+  <x:String x:Key="Reader.Regenerate">重新生成</x:String>
+  <x:String x:Key="Nav.Knowledge">知识库</x:String>
+  <x:String x:Key="Reader.Question.Count">已输入 {0} / {1}</x:String>
+  <x:String x:Key="Reader.Question.Full">已经 {0} 字，最多就这么长；再说多了也存不下。</x:String>
+  <x:String x:Key="Avatar.Menu.View">查看大图</x:String>
+  <x:String x:Key="Avatar.View.Size">{0} × {1} 像素</x:String>
 </ResourceDictionary>

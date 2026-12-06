@@ -15,13 +15,13 @@ internal static partial class Program
                                          + "{\"status\":\"pulling a\",\"total\":200,\"completed\":200}\n{\"status\":\"success\"}\n");
             var seen = new List<double>();
             var progress = new SyncProgress(seen.Add);
-            var ok = await OllamaPull.PullAsync("http://127.0.0.1:9", "qwen3-vl:2b", progress, CancellationToken.None, good);
-            var cut = await OllamaPull.PullAsync("http://127.0.0.1:9", "qwen3-vl:2b", null, CancellationToken.None,
+            var ok = await OllamaPull.PullAsync("http://127.0.0.1:9", "qwen3-vl:2b-instruct", progress, CancellationToken.None, good);
+            var cut = await OllamaPull.PullAsync("http://127.0.0.1:9", "qwen3-vl:2b-instruct", null, CancellationToken.None,
                 new CannedHandler("{\"status\":\"pulling a\",\"total\":200,\"completed\":50}\n"));
-            var bad = await OllamaPull.PullAsync("http://127.0.0.1:9", "qwen3-vl:2b", null, CancellationToken.None,
+            var bad = await OllamaPull.PullAsync("http://127.0.0.1:9", "qwen3-vl:2b-instruct", null, CancellationToken.None,
                 new CannedHandler("{\"error\":\"pull model manifest: file does not exist\"}\n"));
             Console.WriteLine($"      ok {ok.Ok} progress [{string.Join(",", seen)}]; ended early {cut.Ok}; error {bad.Ok} ({bad.Message})");
-            return ok.Ok && seen.SequenceEqual(new[] { 0.25, 1, 1 }) && good.LastBody!.Contains("\"stream\":true") && good.LastBody.Contains("qwen3-vl:2b")
+            return ok.Ok && seen.SequenceEqual(new[] { 0.25, 1, 1 }) && good.LastBody!.Contains("\"stream\":true") && good.LastBody.Contains("qwen3-vl:2b-instruct")
                    && !cut.Ok && !bad.Ok && bad.Message.Contains("does not exist");
         });
 
@@ -60,9 +60,9 @@ internal static partial class Program
                 var after = roles.Last![3];
                 Console.WriteLine($"      stopped offer {stopped.Install is not null}; missing offer {missing.Install?.Key} {missing.Install?.SizeGb} GB; "
                                   + $"cancel {cancelled.Ok} ({cancelled.Message}); done {done.Ok}, now {after.State} {after.Name}, offer {after.Install is not null}");
-                return stopped.Install is null && missing.Install is { Key: "ollama:qwen3-vl:2b", SizeGb: 1.9 }
-                       && !cancelled.Ok && afterCancel is null && done.Ok && changed == "qwen3-vl:2b"
-                       && SettingsStore.Load(settings).VisionModel == "qwen3-vl:2b" && after is { State: ModelState.Ready, Install: null };
+                return stopped.Install is null && missing.Install is { Key: "ollama:qwen3-vl:2b-instruct", SizeGb: 1.9 }
+                       && !cancelled.Ok && afterCancel is null && done.Ok && changed == "qwen3-vl:2b-instruct"
+                       && SettingsStore.Load(settings).VisionModel == "qwen3-vl:2b-instruct" && after is { State: ModelState.Ready, Install: null };
             }
             finally { try { Directory.Delete(root, true); } catch { } }
         });

@@ -259,7 +259,10 @@ public sealed class ModelRoleRowViewModel : ObservableObject
         ? string.Format(Localizer.Get("Settings.Roles.Install"), o.Name, o.SizeGb.ToString("0.#", CultureInfo.InvariantCulture))
         : string.Empty;
 
-    public string InstallFrom => _row?.Install is { } o ? string.Format(Localizer.Get("Settings.Roles.Install.From"), o.SourceHost) : string.Empty;
+    public string InstallFrom => _row?.Install is { } o
+        ? (o.Reason == "thinking" ? Localizer.Get("Settings.Roles.Install.Thinking") + " " : string.Empty)
+          + string.Format(Localizer.Get("Settings.Roles.Install.From"), o.SourceHost)
+        : string.Empty;
 
     public string OtherSizesText => Localizer.Get("Settings.Roles.Install.Other");
 

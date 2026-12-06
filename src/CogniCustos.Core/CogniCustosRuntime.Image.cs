@@ -34,6 +34,8 @@ public sealed partial class CogniCustosRuntime
         {
             var reading = await Vision.ReadAsync(PromptCatalog.Render(PromptKeys.ImageTranscribe), png, ImageText.MaxTokens, timeout.Token)
                 .WaitAsync(limit, ct).ConfigureAwait(false);
+            if (ImageText.KeptThinking(reading.Text, reading.Truncated, reading.ThinkingChars))
+                return new ImageReading(ImageReadOutcome.KeptThinking, string.Empty, true, Vision.ActiveModel, clock.ElapsedMilliseconds);
             var text = ImageText.Clean(reading.Text);
             return ImageText.IsNothing(text)
                 ? new ImageReading(ImageReadOutcome.NothingRead, string.Empty, false, Vision.ActiveModel, clock.ElapsedMilliseconds)
@@ -90,6 +92,7 @@ public sealed partial class CogniCustosRuntime
             case ImageReadOutcome.Cancelled: return ChatReply.Of(ImageMessages.Cancelled());
             case ImageReadOutcome.TimedOut: return ChatReply.Of(ImageMessages.TimedOut());
             case ImageReadOutcome.NothingRead: return ChatReply.Of(ImageMessages.NothingRead());
+            case ImageReadOutcome.KeptThinking: return ChatReply.Of(ImageMessages.KeptThinking(image.Model));
             case ImageReadOutcome.Failed: return ChatReply.Of(ImageMessages.Failed(image.Detail));
             case ImageReadOutcome.Unavailable: return ChatReply.Of(ImageMessages.Unavailable(image.Detail));
         }
@@ -110,11 +113,22 @@ public sealed partial class CogniCustosRuntime
 
         // F12: the one item with a date and a time, staged by the program, never by a model
         string? staged = null;
+        string? stagedSentence = null;
         var scan = ImageEvents.Find(image.Text, DateTime.Today);
+        // #19: the student named a day and the picture another: ask first, stage nothing yet
+        if (wantsChange && !onlyPicture && SaidDate(typed, DateTime.Today) is { } said && (scan.First ?? scan.Past) is { } seen
+            && said.Date.Date != seen.Date.Date)
+        {
+            var ask = AskDate(seen, said.Date, said.Words, "image", DateTime.Today, notes);
+            RecordRequest(typed, new Trace { Model = "program:item" }, ask.Answer, null);
+            return ask;
+        }
+
         if (wantsChange)
         {
             var (note, proposalId) = await StageImageItemAsync(scan, ct).ConfigureAwait(false);
-            notes.Add(note);
+            if (proposalId is null) notes.Add(note);
+            else stagedSentence = note;
             staged = proposalId;
         }
         else if (scan.First is { } hint)
@@ -141,6 +155,10 @@ public sealed partial class CogniCustosRuntime
             if (!reply.ByProgram && reply.ServedBy is null && trace.Model is { } model) reply = reply with { ServedBy = model, FellBack = trace.FellBack };
         }
 
+        // #19: the closing sentence about what was staged is the program's; a model's "already confirmed" goes
+        if (stagedSentence is not null)
+            reply = reply with { Answer = (StagedTruth.Strip(reply.Answer) + PromptLanguage.L("", " ") + stagedSentence).Trim() };
+
         if (trace.Model is { } served) trace.Model = image.Model + " → " + served;
         var asked = onlyPicture ? ImageMessages.OnlyPicture() : typed;
         Remember(asked + " " + Clipped(image.Text, RecordedSnippet), reply.Answer, trace.OwnNotes, unsent: !trace.Sent);
@@ -158,22 +176,8 @@ public sealed partial class CogniCustosRuntime
             return (ImageMessages.NoneFound(), null);
         }
 
-        var payload = ImageEvents.Payload(item);
-        if (BuiltinTools.WaitingAlready((ApprovalGate)Gate, PlannerTools.TargetScheduleAdd, payload) is not null)
-            return (ImageMessages.AlreadyPending(), null);
-        var day0 = item.Date.ToString("yyyy-MM-dd");
-        var sameDay = await Schedule.ListRangeAsync(day0, day0, ct).ConfigureAwait(false);
-        if (sameDay.Any(b => b.Start == item.Start && b.End == item.End && string.Equals(b.Title, item.Title, StringComparison.Ordinal)))
-            return (ImageMessages.AlreadyInCalendar(), null);
-
-        var when = $"{item.Date:MM/dd}（{RelativeDates.WeekdayName(item.Date)}）{item.Start}–{item.End}";
-        var summary = PromptLanguage.L($"来自图片（{DateTime.Now:MM/dd HH:mm} 添加）", $"From a picture (added {DateTime.Now:MM/dd HH:mm})")
-                      + "\n" + PromptLanguage.L("原文：", "Text: ") + item.SourceLine;
-        var proposal = ((ApprovalGate)Gate).Propose(
-            PromptLanguage.L($"图片里的安排：{day0} {item.Start}-{item.End} {item.Title}", $"From a picture: {day0} {item.Start}-{item.End} {item.Title}"),
-            summary, PlannerTools.TargetScheduleAdd, payload);
-        await Sandbox.AppendThoughtAsync($"staged an item from a picture -> {proposal.Id}", ct).ConfigureAwait(false);
-        var note = ImageMessages.Staged(when, item.Title);
-        return (scan.Timed > 1 ? note + " " + ImageMessages.More(scan.Timed) : note, proposal.Id);
+        // #19: one way of staging for pictures and pasted text; its sentence is the turn's closing sentence
+        var (note, proposalId) = await StageItemAsync(item, "image", ct).ConfigureAwait(false);
+        return (proposalId is not null && scan.Timed > 1 ? note + " " + ImageMessages.More(scan.Timed) : note, proposalId);
     }
 }

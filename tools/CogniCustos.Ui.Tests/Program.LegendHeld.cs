@@ -37,6 +37,17 @@ internal static partial class Program
             }
         });
 
+        // user test 12-06 (#19): the answer's two buttons send their label once and go away
+        Test("answer_choices_send_their_label_and_go_away", (_, _) =>
+        {
+            var message = new ChatMessage(ChatRole.Assistant, "你说的是 12/11（周五），原文写的是 11/26（周四，已经过去了）。按哪个加？");
+            var sent = new List<string>();
+            message.SetChoices(["按我说的 12/11", "按原文 11/26"], sent.Add);
+            Check(message.HasChoices && message.Choices.Count == 2, "the two buttons are not there");
+            message.Choices[0].Command.Execute(null);
+            Check(sent.SequenceEqual(["按我说的 12/11"]) && !message.HasChoices, "pressing did not send the label once and clear the buttons");
+        });
+
         // design 03, 5.8: a row of the daily automatic read carries the grey tag
         Test("privacy_portal_rows_of_the_automatic_read_carry_a_tag", (_, _) =>
         {

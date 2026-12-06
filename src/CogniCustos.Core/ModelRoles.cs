@@ -10,7 +10,11 @@ public enum ModelState { Ready, NotRunning, NotInstalled, NotConfigured, Unteste
 public sealed record ModelOption(string Key, ModelEngine Engine, string Name, bool Enabled, string? DisabledWhy);
 
 /// <param name="Via">"file" (a download into the data folder) or "ollama".</param>
-public sealed record RoleInstallOffer(string Key, string Name, double SizeGb, string SourceHost, string Via);
+public sealed record RoleInstallOffer(string Key, string Name, double SizeGb, string SourceHost, string Via)
+{
+    /// <summary>Why it is offered: null for "nothing installed", "thinking" when only a thinking vision model is (user test 12-06, #18).</summary>
+    public string? Reason { get; init; }
+}
 
 public sealed record CloudLine(bool Configured, bool Enabled, string Model, string Host, ModelState State, ModelEvidence? Evidence, int RestSeconds);
 
@@ -35,7 +39,12 @@ public sealed record RoleTestResult(bool Ok, long ElapsedMs, string Message);
 public sealed class ModelRoleService
 {
     public const string VisionUrl = "http://127.0.0.1:11434";
-    public const string RecommendedVision = "qwen3-vl:2b";
+    public const string RecommendedVision = "qwen3-vl:2b-instruct";
+
+    /// <summary>A vision tag that thinks before it answers: qwen3-vl without "instruct" in its tag (user test 12-06, #18).</summary>
+    public static bool IsThinkingVision(string? model) =>
+        model is { Length: > 0 } m && m.StartsWith("qwen3-vl", StringComparison.OrdinalIgnoreCase)
+        && !m.Contains("instruct", StringComparison.OrdinalIgnoreCase);
     public static readonly TimeSpan LocalTestCap = TimeSpan.FromSeconds(90);
     public static readonly TimeSpan VisionTestCap = TimeSpan.FromSeconds(120);
 
@@ -316,8 +325,10 @@ public sealed class ModelRoleService
         var at = _probedAt;
         (state, basis, at, detail) = WithEvidence("vision:" + model, state, basis, at, detail);
         // G14: with Ollama running here and the recommended model missing, offer to pull it
-        var offer = OllamaPull is not null && _visionTags is { Running: true } && !Has(_visionTags, RecommendedVision) && state == ModelState.NotInstalled
-            ? new RoleInstallOffer("ollama:" + RecommendedVision, RecommendedVision, RecommendedVisionGb, "ollama.com", "ollama")
+        // #18: only a thinking model is in use: it still works, but the row says so and offers the instruct one
+        var thinking = state == ModelState.Ready && IsThinkingVision(model);
+        var offer = OllamaPull is not null && _visionTags is { Running: true } && !Has(_visionTags, RecommendedVision) && (state == ModelState.NotInstalled || thinking)
+            ? new RoleInstallOffer("ollama:" + RecommendedVision, RecommendedVision, RecommendedVisionGb, "ollama.com", "ollama") { Reason = thinking ? "thinking" : null }
             : null;
         return new ModelRoleStatus(ModelRole.Vision, key, ModelEngine.Ollama, model, state, basis, at, detail, options, [], null, false, true, offer, null);
     }
@@ -328,7 +339,7 @@ public sealed class ModelRoleService
         var saved = SettingsStore.Load(_settingsPath).VisionModel;
         if (!string.IsNullOrWhiteSpace(saved)) return saved;
         if (!tags.Running) return null;
-        foreach (var wanted in new[] { "qwen3-vl:2b", "qwen3-vl:4b" })
+        foreach (var wanted in new[] { RecommendedVision, "qwen3-vl:4b-instruct", "qwen3-vl:2b", "qwen3-vl:4b" })
             if (Has(tags, wanted)) return wanted;
         return tags.Models.FirstOrDefault(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase)));
     }

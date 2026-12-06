@@ -10,6 +10,8 @@ public enum NavPage
     Calendar,
     Tasks,
     Study,
+    /// <summary>User test 12-06 (#1): the knowledge base, its own item after Study (it was Study's third tab).</summary>
+    Knowledge,
     Inbox,
     Sandbox,
 }
@@ -816,6 +818,29 @@ public sealed class ChatMessage : ObservableObject
     public System.Collections.ObjectModel.ObservableCollection<GuideChip> GuideChips { get; } = [];
 
     public bool HasGuideChips => GuideChips.Count > 0;
+
+    /// <summary>User test 12-06 (#19): the answer's buttons ("按我说的 12/11", "按原文 11/26").</summary>
+    public System.Collections.ObjectModel.ObservableCollection<ReplyChoice> Choices { get; } = [];
+
+    public bool HasChoices => Choices.Count > 0;
+
+    /// <summary>Pressing one sends its label and takes the buttons away (the question is answered).</summary>
+    public void SetChoices(IReadOnlyList<string>? labels, Action<string> send)
+    {
+        Choices.Clear();
+        foreach (var label in labels ?? [])
+        {
+            var text = label;
+            Choices.Add(new ReplyChoice(text, new CogniCustos.Ui.Mvvm.RelayCommand(() =>
+            {
+                Choices.Clear();
+                OnPropertyChanged(nameof(HasChoices));
+                send(text);
+            })));
+        }
+
+        OnPropertyChanged(nameof(HasChoices));
+    }
 
     public void SetGuide(IReadOnlyList<GuideRef>? guide, Action<GuideRef> open)
     {

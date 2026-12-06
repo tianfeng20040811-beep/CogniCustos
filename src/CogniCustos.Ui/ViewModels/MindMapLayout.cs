@@ -16,9 +16,10 @@ public sealed record MindMapPicture(IReadOnlyList<MindMapBox> Boxes, IReadOnlyLi
 /// </summary>
 public static class MindMapLayout
 {
-    public const double ColumnGap = 48;
-    public const double SiblingGap = 8;
-    public const double GroupGap = 16;
+    // user test 12-06 (#6): more room between the boxes (were 48, 8, 16)
+    public const double ColumnGap = 64;
+    public const double SiblingGap = 14;
+    public const double GroupGap = 28;
     public const double Margin = 24;
 
     public static double MaxWidth(int level) => level switch { 1 => 200, 2 => 180, _ => 240 };

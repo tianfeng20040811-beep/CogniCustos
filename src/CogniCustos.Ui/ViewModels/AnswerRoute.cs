@@ -154,6 +154,9 @@ public sealed class HelpViewModel : ObservableObject
 }
 
 /// <summary>Design 05, F23: one guide topic under an answer.</summary>
+/// <summary>One button under an answer (user test 12-06, #19).</summary>
+public sealed record ReplyChoice(string Label, CogniCustos.Ui.Mvvm.RelayCommand Command);
+
 public sealed class GuideChip
 {
     public GuideChip(GuideRef topic, Action<GuideRef> open)
