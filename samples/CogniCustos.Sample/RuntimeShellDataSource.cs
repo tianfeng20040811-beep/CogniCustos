@@ -1089,16 +1089,20 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         _rt.Schedule.AddAsync(DateTime.Today.AddDays(5).ToString("yyyy-MM-dd"), "15:00", "17:00",
             example + "AKP202w Organizational Behavior Test 1", null).GetAwaiter().GetResult();
 
+        // The card is a different event from the test above. With the test's own title a day later it looked like
+        // the same test on two days, and confirming it put a second copy on the calendar (real-window walk-through
+        // of 12-07). The meeting follows the outline task, so the samples still tell one story.
+        var meeting = example + PromptLanguage.L("小组项目讨论", "Group project meeting");
         var payload = JsonSerializer.Serialize(new
         {
             date = DateTime.Today.AddDays(6).ToString("yyyy-MM-dd"),
-            start = "15:00",
-            end = "17:00",
-            title = example + "AKP202w Organizational Behavior Test 1",
-            place = "Dewan Kuliah A",
+            start = "14:00",
+            end = "16:00",
+            title = meeting,
+            place = PromptLanguage.L("图书馆讨论室 2", "Library discussion room 2"),
         });
         // the "Sample:" in the title stays on the calendar entry if the student confirms it
-        _rt.Gate.ProposeSet(example + "AKP202w Organizational Behavior Test 1",
+        _rt.Gate.ProposeSet(meeting,
             PromptLanguage.L("示例数据，不是从邮件或网页读到的。", "Sample data, not read from any mail or page."),
             [new Change(PlannerTools.TargetScheduleAdd, payload)]);
     }
