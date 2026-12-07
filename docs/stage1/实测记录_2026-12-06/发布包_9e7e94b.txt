@@ -1,0 +1,18 @@
+完整发布包实测（12-06 深夜，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-9e7e94b-win-x64.zip，1,237,808,028 字节，SHA-256 80882b9158b9b7456f9ce3504e56304b881a6c58a68a0ef6f5a54d5db0fafdfa
+打包脚本：VC++ 运行库导入检查通过；模型 qwen2.5-1.5b-instruct-q4_k_m.gguf 1066 MB；835 个文件；隐私检查通过；新文件夹里 --check、--model-status、--measure --only machine 都是 exit 0。
+给同学的说明（README-run.txt）：去掉了草稿开头（审查 T20）；英文的邮件设置名改成和界面一致的 Settings › Mail reading。
+解压到两个空文件夹（D:\CogniCustos-tmp\pkgverify2\cpu、gpu），各用一个新的数据文件夹，设置写在 state\settings.json（内置模型、关掉云端、不用 Thunderbird、界面中文）。问题都是「用一句话介绍你自己」，--ask，没有设 DOTNET_ROLL_FORWARD。
+
+-- 一开始就用 CPU（UseGpu false）
+退出码 0，总 15.5 s，回答 6.2 s；内置 · Qwen2.5 1.5B 回答了一句自我介绍。
+程序旁边写下 native-set.txt = avx2（这台 CPU 有 AVX2，没有 AVX-512，按指令集选中，审查 S1）。
+
+-- 一开始就用显卡（UseGpu true）
+退出码 0，总 12.2 s，回答 2.9 s。
+llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU) - 7188 MiB free
+load_tensors: offloaded 29/29 layers to GPU
+native-set.txt = vulkan+avx2（vulkan-1.dll 能加载才用 Vulkan，CPU 部分用同一套 avx2，审查 S4）。
+
+插曲：第一次把设置写在数据文件夹根目录（D:\CogniCustos-tmp\pkgverify），程序没读到，两次都按默认跑了 CPU；改到 state\settings.json 后重跑，结果如上。第一次的文件夹留着没删。
+没做：别的电脑（尤其是没有 AVX2 或没有 Vulkan 驱动的电脑）、断网、SmartScreen、真实窗口点开。

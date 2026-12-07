@@ -1,0 +1,17 @@
+完整发布包实测（12-07，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-e6a5e3a-win-x64.zip，1,237,826,008 字节，SHA-256 4f402b8d401eed73186e26fae102e95f78bec40814d62e486b16c2ab891bc785
+提交：1b3252a（头像大图、AI 页名和概要跟界面语言）、c964d0e 和 e6a5e3a（图片转日程），本地分支 tf/stage1，没有推送。
+打包脚本：VC++ 运行库导入检查通过；模型 1066 MB；隐私检查通过；新文件夹里 --check、--model-status、--measure --only machine 都是 exit 0。
+同一文件夹里还有一个 1b3252a 的包：那次打包中途停了（为了和后面的修复一起打），没有做检查，不要用。
+
+-- 空文件夹验证（D:\CogniCustos-tmp\pkgverify5\cpu、gpu；内置模型、关云端、不用 Thunderbird、界面中文；--ask「用一句话介绍你自己」）
+CPU：退出码 0，总 16.2 s，回答 6.5 s，native-set.txt = avx2。
+显卡：退出码 0，总 13.0 s，回答 3.8 s，Vulkan1（RTX 4060 Laptop GPU），29/29 层，native-set.txt = vulkan+avx2。
+
+-- AI 页名和概要跟界面语言走（英文资料 + 中文界面，--reader-check，用的是这个包里的程序）
+资料：自己写的 4 页英文讲义（虚构内容：Group Dynamics、Stages of Group Development、Group Roles and Norms、Team Effectiveness），有文字层。
+内置 1.5B（显卡）：概要 2.1 s，中文；目录只给了第 1 页一条：「群体动力形成的原因」。
+Ollama qwen2.5:3b：概要 4.1 s，中文；目录 4 条：群体动力学 / 群体发展阶段 / 群体角色和规范 / 团队有效性。
+结论：两个模型都按界面语言写了中文标题和概要；但都没有照提示在括号里保留英文术语（例如「群体动力（Group Dynamics）」）。1.5B 目录只给一条是它原来就有的毛病，不是这次改的。括号里留英文要不要更强的写法（比如程序自己补），等 Fable 定。
+
+没做：别的电脑、断网、真实窗口点开；图片转日程的实图测试由主会话在这个包上跑。

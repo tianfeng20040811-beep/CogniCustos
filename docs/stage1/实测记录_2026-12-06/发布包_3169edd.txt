@@ -1,0 +1,15 @@
+完整发布包实测（12-07 夜，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-3169edd-win-x64.zip，1,237,861,093 字节，SHA-256 efde611ae219f349c03ecc3b92bdbb6dca2dddef409d7b04a074e8b94de58697
+提交：3169edd（在 24b5471 之上：漏删的假话重新删掉），本地分支 tf/stage1，没有推送。
+打包时的检查（scripts/publish-release.ps1）：837 个文件；隐私检查通过（包里没有 data、state、profile、settings.json、*.db、*.jsonl、portal-cookies.bin）；新文件夹里 --check、--model-status、--measure --only machine 退出码都是 0。
+
+空文件夹试运行（D:\CogniCustos-tmp\pkgverify10，不设 DOTNET_ROLL_FORWARD，内置 Qwen2.5 1.5B）：
+CPU：退出码 0，总时长 12.1 s，回答用 6.3 s，native-set.txt = avx2。
+显卡：退出码 0，总时长 9.1 s，回答用 2.9 s，native-set.txt = vulkan+avx2。
+
+包上跑这次修的三条（内置 1.5B，每条用新的数据文件夹，D:\cc-usertest\round3i\claims）：
+- 航班三轮：第一、二句没有生成提议（第一句模型只查了时间），模型的回答都是自称做了的话，被删掉，换成程序那句「这次没有生成新的提议」。第三句模型说「大后天（2026-12-27）你将要乘坐飞机前往槟城国际机场」，没有说已添加，但日期错（应为 12-10）。日期是模型编的，删除规则管不到，归待定第 11 条。
+- 先提第一条后说「第二个」：第一句提了 12/15 的 Quiz 2；第二句没提第二条，回答重复了程序那句「只提了第一处；其余的请手动添加」，没有假话。第二条提不上是第九节第 3 条，等第 11 条。
+- 过去的图片加提问：模型列出课的信息，程序说「已经过去了，没有提日程」。这次模型没说「请查看日历」（删得掉靠自检里的原话证明）；也没回答“要准备什么”。
+
+没做：别的电脑、断网的沙盒测试（用户来开）、真实窗口里点一遍（界面测试 415 条在开发版 3169edd 上全过）。
