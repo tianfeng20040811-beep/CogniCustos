@@ -871,6 +871,15 @@ public sealed class ChatMessage : ObservableObject
 
     public bool HasPicture => _picture is not null;
 
+    /// <summary>
+    /// User test 12-07: the picture as it was sent (PNG, at most 1600 px a side), kept in memory only, for the large view.
+    /// Design 07 R3, changed at the user's request: still never in the database or a file; gone with 新对话 or when the
+    /// program closes.
+    /// </summary>
+    public byte[]? PictureBytes { get; init; }
+
+    public bool CanViewPicture => PictureBytes is { Length: > 0 };
+
     public string PictureText
     {
         get => _pictureText;

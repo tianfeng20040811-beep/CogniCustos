@@ -109,7 +109,6 @@ public sealed partial class SettingsPage : UserControl
 
     private static ModelField? FieldOf(object? sender) => (sender as Control)?.DataContext as ModelField;
 
-    /// <summary>Double-clicking a value row starts editing it and focuses the box.</summary>
     /// <summary>
     /// Design 14, 5.6: in the quick-action form, Esc cancels the form and stops there (it must not close the whole
     /// settings page); Enter in the name box saves.
@@ -129,23 +128,35 @@ public sealed partial class SettingsPage : UserControl
         }
     }
 
-    private void OnFieldDoubleTapped(object? sender, TappedEventArgs e)
+    /// <summary>
+    /// User test 12-07: one press anywhere on a model row starts typing in it, the caret at the end; before, only a
+    /// double-click did, and the pencil opened the box without putting the caret in it. A press inside the box while
+    /// typing only moves the caret. On the press itself, so a quick press on the next row (counted as a second click) works too.
+    /// </summary>
+    private void OnFieldPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (FieldOf(sender) is not { } field) return;
+        if (FieldOf(sender) is not { } field || field.IsEditing) return;
+        if (!e.GetCurrentPoint(sender as Visual).Properties.IsLeftButtonPressed) return;
+        StartTyping(sender as Control, field);
+        e.Handled = true;
+    }
 
+    private void OnFieldPencilClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: ModelField field } pencil) return;
+        StartTyping(pencil.FindAncestorOfType<Border>(), field);
+        e.Handled = true;
+    }
+
+    private static void StartTyping(Control? row, ModelField field)
+    {
         field.BeginEdit();
         Dispatcher.UIThread.Post(() =>
         {
-            if (sender is Control control)
-            {
-                foreach (var box in control.GetVisualDescendants().OfType<TextBox>())
-                {
-                    box.Focus();
-                    box.CaretIndex = box.Text?.Length ?? 0;
-                }
-            }
+            if (row?.GetVisualDescendants().OfType<TextBox>().FirstOrDefault() is not { } box) return;
+            box.Focus();
+            box.CaretIndex = box.Text?.Length ?? 0;
         });
-        e.Handled = true;
     }
 
     private void OnFieldKeyDown(object? sender, KeyEventArgs e)

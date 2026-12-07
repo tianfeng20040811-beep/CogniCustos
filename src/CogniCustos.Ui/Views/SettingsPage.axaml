@@ -8,13 +8,13 @@
              ClipToBounds="True">
 
   <UserControl.Resources>
-    <!-- one labelled value row; double-click (or the pencil) starts editing -->
+    <!-- one labelled value row; user test 12-07: one press anywhere on it (or on the pencil) starts typing in it -->
     <DataTemplate x:Key="ModelFieldRow" x:DataType="vm:ModelField">
       <Grid ColumnDefinitions="170,*" Margin="0,0,0,8">
         <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="13.5"
                    Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
         <Border Grid.Column="1" Height="36" Background="{DynamicResource CardAlt}" CornerRadius="10"
-                DoubleTapped="OnFieldDoubleTapped">
+                Cursor="IBeam" PointerPressed="OnFieldPressed">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Grid.Column="0" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="13.5"
                        Text="{Binding DisplayValue}" IsVisible="{Binding IsReadOnly}"
@@ -29,12 +29,12 @@
                 </MultiBinding>
               </TextBlock.IsVisible>
             </TextBlock>
-            <TextBox Grid.Column="0" Margin="2" Padding="6,2" FontSize="13"
-                     Background="Transparent" BorderThickness="0"
+            <!-- user test 12-07: the row is the frame; the text stays where the shown value was -->
+            <TextBox Grid.Column="0" Classes="inline" Padding="12,0,4,0" FontSize="13.5"
                      Text="{Binding EditText, Mode=TwoWay}" IsVisible="{Binding IsEditing}"
                      KeyDown="OnFieldKeyDown" LostFocus="OnFieldLostFocus" />
-            <Button Grid.Column="1" Width="32" Height="32" Classes="fieldPencil" Margin="0,0,2,0"
-                    Command="{Binding BeginEditCommand}">
+            <Button Grid.Column="1" Name="ModelFieldPencil" Width="32" Height="32" Classes="fieldPencil" Margin="0,0,2,0"
+                    Cursor="Hand" Click="OnFieldPencilClick">
               <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="11" Foreground="{DynamicResource Text2}" />
             </Button>
           </Grid>

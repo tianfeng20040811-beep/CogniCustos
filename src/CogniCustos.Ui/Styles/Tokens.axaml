@@ -98,6 +98,11 @@
   <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
   <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
 
+  <!-- design 08, U16: the date picker's calendar icon in the grey of the other icons; the theme draws it near black (#CC000000) -->
+  <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="Text2" />
+  <!-- design 08, U17: the thin line of a scrollbar at rest in the plain grey edge colour; the theme's is dark grey (#7A7A7A) -->
+  <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="HairlineStrong" />
+
   <!-- study plan (plan section 十.1): one colour per task, by deadline; a sixth task reuses the first.
        Colour is never the only clue: every block also says its task's name. -->
   <SolidColorBrush x:Key="PlanHue1" Color="#FF4C5FD5" />

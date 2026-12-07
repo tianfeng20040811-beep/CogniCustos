@@ -137,6 +137,23 @@ public sealed partial class ShellView : UserControl
         else if (path is not null) vm.Avatar.SetFromFile(path);
     }
 
+    /// <summary>
+    /// User test 12-07: a press on the dark layer around a dialog closes it, deciding nothing, as Esc does; before, a pending
+    /// item's dialog had to be answered with one of its three buttons. A dialog the student is typing in stays open.
+    /// </summary>
+    private void OnDialogBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel { Dialog: { ClosesOnBackdrop: true } dialog }) dialog.CancelCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    /// <summary>User test 12-07: the window that says where a saved file went closes on a press outside it too.</summary>
+    private void OnSavedBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel vm) vm.CloseSavedCommand.Execute(null);
+        e.Handled = true;
+    }
+
     private void OnMailReportBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
         if (DataContext is ShellViewModel vm) vm.MailReport.Close();
@@ -195,6 +212,16 @@ public sealed partial class ShellView : UserControl
     {
         if (DataContext is ShellViewModel vm)
             _ = DocumentPicker.OpenIntoReaderAsync(vm, TopLevel.GetTopLevel(this));
+    }
+
+    /// <summary>User test 12-07: a press on a sent picture shows it large (PictureLightbox), like the profile picture.</summary>
+    private void OnQuestionPictureTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: ChatMessage message } && DataContext is ShellViewModel vm)
+        {
+            vm.OpenPicture(message);
+            e.Handled = true;
+        }
     }
 
     /// <summary>Design 07, R7, R24: ask whether a picture can be read now; only then open the file picker.</summary>

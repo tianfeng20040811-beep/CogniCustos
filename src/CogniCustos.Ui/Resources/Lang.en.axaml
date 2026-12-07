@@ -395,7 +395,7 @@
   <x:String x:Key="Settings.Model.Primary">Primary Inference Model</x:String>
   <x:String x:Key="Settings.Model.Name">Model name</x:String>
   <x:String x:Key="Settings.Model.Url">URL(OpenAI format)</x:String>
-  <x:String x:Key="Settings.Model.Api">API</x:String>
+  <x:String x:Key="Settings.Model.Api">API key</x:String>
   <x:String x:Key="Settings.Model.DocsNote">Please refer to the official documentation for the information above.</x:String>
   <x:String x:Key="Settings.Model.Advanced">Advanced settings</x:String>
   <x:String x:Key="Settings.Model.AdvancedNote">Open advanced settings to see and edit every prompt this app sends, with the parameters it sends them with. Segments marked "fixed by code" cannot be changed.</x:String>
@@ -1471,7 +1471,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Composer.Image.NotLocal">Pictures are only read on this computer. The Ollama address in Settings ({0}) is another machine, so the picture was not read and was not sent anywhere.</x:String>
   <x:String x:Key="Composer.Image.Unsupported">This build has no vision model attached.</x:String>
   <x:String x:Key="Composer.Image.OpenSettings">Open model settings</x:String>
-  <x:String x:Key="Assistant.Image.Thumb">The picture you sent</x:String>
+  <x:String x:Key="Assistant.Image.Thumb">The picture you sent; click to see it large</x:String>
   <x:String x:Key="Assistant.Image.OnlyPicture">(picture only)</x:String>
   <x:String x:Key="Assistant.Image.TextHeader">Text read from the picture ({0} characters)</x:String>
   <x:String x:Key="Assistant.Image.Expand">Show</x:String>

@@ -528,6 +528,17 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="MinHeight" Value="0" />
   </Style>
+  <!-- user test 12-07: no blue box (or grey box) around the text while typing or pointing; the pill is the frame, the caret
+       shows where the typing goes -->
+  <Style Selector="TextBox.pill:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="TextBox.pill:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
 
   <!-- ===== re-layout v2: left navigation (option A) ===== -->
   <Style Selector="Button.nav">
@@ -880,10 +891,29 @@
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
     <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
   </Style>
+  <!-- user test 12-07: no blue box while typing; a field looks as it does under the pointer, the caret shows where the words go -->
   <Style Selector="TextBox.field:focus /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="{DynamicResource Card}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
     <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <!-- user test 12-07: a box typed into inside a row (the settings' model rows): the row is the frame, so no frame of its own -->
+  <Style Selector="TextBox.inline">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="TextBox.inline:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="TextBox.inline:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
   </Style>
 
   <!-- date pickers look like the other fields, and show the same unambiguous date in both languages -->
@@ -903,6 +933,17 @@
   <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox">
     <Setter Property="Padding" Value="12,0,0,0" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <!-- user test 12-07: no blue box while typing a date either: the picker looks as it does under the pointer -->
+  <Style Selector="CalendarDatePicker:focus-within /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
   </Style>
 
   <!-- the label on an inbox item ("important mail"): red, because it asks for attention -->

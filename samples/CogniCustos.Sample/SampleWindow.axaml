@@ -18,6 +18,8 @@
     </Viewbox>
     <!-- the profile picture large: over the whole window, outside the scaled canvas -->
     <views:AvatarLightbox />
+    <!-- user test 12-07: a sent picture large, the same way (review: this, not ShellWindow, is the real window) -->
+    <views:PictureLightbox />
   </Panel>
 
 </Window>

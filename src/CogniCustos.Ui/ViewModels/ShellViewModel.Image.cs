@@ -55,6 +55,42 @@ public sealed partial class ShellViewModel
 
     public bool HasAttachment => _attachment is not null;
 
+    // ---- user test 12-07: a sent picture, large (PictureLightbox), like the profile picture's large view ----
+
+    private Avalonia.Media.Imaging.Bitmap? _viewedPicture;
+
+    /// <summary>The picture shown large: decoded from the message's in-memory copy when it opens, let go when it closes.</summary>
+    public Avalonia.Media.Imaging.Bitmap? ViewedPicture
+    {
+        get => _viewedPicture;
+        private set
+        {
+            var old = _viewedPicture;
+            if (!Set(ref _viewedPicture, value)) return;
+            old?.Dispose();
+            OnPropertyChanged(nameof(IsPictureViewOpen));
+        }
+    }
+
+    public bool IsPictureViewOpen => _viewedPicture is not null;
+
+    /// <summary>Shows a sent picture large; a message without one, or bytes that do not decode, opens nothing.</summary>
+    public void OpenPicture(ChatMessage message)
+    {
+        if (message.PictureBytes is not { Length: > 0 } png) return;
+        try
+        {
+            using var stream = new MemoryStream(png);
+            ViewedPicture = new Avalonia.Media.Imaging.Bitmap(stream);
+        }
+        catch (Exception)
+        {
+            ViewedPicture = null;
+        }
+    }
+
+    public void ClosePicture() => ViewedPicture = null;
+
     public string AttachmentNote => Localizer.Get(_imageInfo.TextGoesToCloud ? "Composer.Image.CloudNote" : "Composer.Image.LocalNote");
 
     public string ImageNotice
@@ -146,6 +182,8 @@ public sealed partial class ShellViewModel
         var question = new ChatMessage(ChatRole.User, text.Length == 0 ? Localizer.Get("Assistant.Image.OnlyPicture") : text)
         {
             Picture = image.Thumbnail,
+            // user test 12-07: a press on the small picture shows it large; the copy lives in memory only (R3, changed)
+            PictureBytes = png,
         };
         Chat.Add(question);
         var pending = new ChatMessage(ChatRole.Assistant, string.Format(Localizer.Get("Assistant.Image.Reading"), 0), isPending: true)

@@ -5079,6 +5079,7 @@ internal static partial class Program
         UserTest1Tests();
         ReaderColumnsTests();
         ReviewFix1207Tests();
+        UserTest1207Tests();
         SettingsKeptTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();

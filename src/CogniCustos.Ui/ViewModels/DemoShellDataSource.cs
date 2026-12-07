@@ -343,12 +343,14 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         var second = new CardItem(Localizer.Get("Demo.Plan2.Title"), string.Empty) { Ref = "demo-2" };
         foreach (var item in new[] { first, second })
         {
-            // the dates are relative to today (+3, +6: free days on the sample calendar)
+            // the dates are relative to today (+3, +6: free days on the sample calendar), written the one way (design 12, F16):
+            // "12月10日 周四 09:00–11:00", as the real pending entries
             var draft = PendingDraftOf(item)!;
             item.Title = draft.Title;
+            var day = draft.Date is { } date ? WhenText.Date(date) : string.Empty;
             item.When = WhenText.Range(CalendarItemView.ReadClock(draft.Start), CalendarItemView.ReadClock(draft.End),
                 draft.Start.Length == 0 && draft.End.Length == 0) is var span && span.Length > 0
-                ? $"{draft.Date:MM/dd} {span}" : $"{draft.Date:MM/dd}";
+                ? $"{day} {span}".Trim() : day;
             if (_demoEdits.ContainsKey(item.Ref!)) item.Place = draft.Place.Length == 0 ? null : draft.Place;
         }
 

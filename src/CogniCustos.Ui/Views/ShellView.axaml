@@ -1678,8 +1678,10 @@
                     <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="270"
                             Background="{DynamicResource AccentSoft}" CornerRadius="14,14,4,14" Padding="12,8">
                       <StackPanel Spacing="4">
+                      <!-- user test 12-07: a press shows the picture large (PictureLightbox) -->
                       <Image Name="QuestionPicture" MaxWidth="96" MaxHeight="96" HorizontalAlignment="Left" Source="{Binding Picture}"
-                             IsVisible="{Binding HasPicture}" ToolTip.Tip="{DynamicResource Assistant.Image.Thumb}" />
+                             IsVisible="{Binding HasPicture}" ToolTip.Tip="{DynamicResource Assistant.Image.Thumb}"
+                             Cursor="Hand" Tapped="OnQuestionPictureTapped" />
                       <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="15"
                                            Foreground="{DynamicResource Text1}" />
                       <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasPictureText}">
@@ -2026,7 +2028,8 @@
     <!-- ============================ DIALOG ============================ -->
     <!-- one surface for: incoming decision, ignore confirm, composer, note edit -->
     <Grid Grid.ColumnSpan="3" ZIndex="40" IsVisible="{Binding Dialog.IsOpen}">
-      <Border Background="#47000000" />
+      <!-- user test 12-07: a press on the dark layer closes the dialog, as Esc does -->
+      <Border Name="DialogBackdrop" Background="#47000000" PointerPressed="OnDialogBackdropPressed" />
       <Border Name="DialogCard" Classes="surface" Width="580" Padding="28,24"
               HorizontalAlignment="Center" VerticalAlignment="Center"
               BoxShadow="0 24 60 0 #33000000">
@@ -2289,7 +2292,7 @@
     <!-- above everything, the reader included: the cloud call is waiting for this answer -->
     <!-- after a course file is saved: where it went, 「打开文件夹」 selects it; several at once share this window -->
     <Grid Grid.ColumnSpan="3" ZIndex="43" Name="SavedOverlay" IsVisible="{Binding SavedOpen}">
-      <Border Background="#47000000" />
+      <Border Name="SavedBackdrop" Background="#47000000" PointerPressed="OnSavedBackdropPressed" />
       <Border Name="SavedCard" Classes="surface" Width="480" Padding="24,20"
               HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="0 24 60 0 #33000000">
         <StackPanel Spacing="12">

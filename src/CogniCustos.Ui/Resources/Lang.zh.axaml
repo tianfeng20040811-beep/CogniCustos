@@ -1470,7 +1470,7 @@
   <x:String x:Key="Composer.Image.NotLocal">识图只在这台电脑上做。设置里的 Ollama 地址（{0}）不是本机，所以没有识别，图片也没有发出去。</x:String>
   <x:String x:Key="Composer.Image.Unsupported">这个版本没有接识图模型。</x:String>
   <x:String x:Key="Composer.Image.OpenSettings">去模型设置</x:String>
-  <x:String x:Key="Assistant.Image.Thumb">你发的图片</x:String>
+  <x:String x:Key="Assistant.Image.Thumb">你发的图片，点一下看大图</x:String>
   <x:String x:Key="Assistant.Image.OnlyPicture">（只发了图片）</x:String>
   <x:String x:Key="Assistant.Image.TextHeader">识别出的文字（{0} 字）</x:String>
   <x:String x:Key="Assistant.Image.Expand">展开</x:String>
