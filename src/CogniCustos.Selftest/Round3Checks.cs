@@ -396,6 +396,12 @@ internal static partial class Program
                 var quoted = await Ask("老师的通知里写着「已为你安排好座位」，到了直接坐。", "座位的事老师怎么说的？");
                 var edit = await Ask("I've added a few linking words to it.", "Can you make this sentence flow better?");
                 var filler = await Ask("好的！已为你添加12/18的日程。", "小组展示的事怎么样了？");
+                // user test 12-07 (package 24b5471): what slipped through on 1.5B (no one named) and 3B ("已将…") with nothing staged
+                var passive = await Ask("记得提醒你，大后天去槟城国际机场的行程已经添加到日程。", "记得提醒我");
+                var held = await Ask("已将周五18号14:00-15:00的小组汇报添加到待确认列表。", "第二个");
+                // and on 7B in a picture turn ("已记录…"), and "请查看日历" after a past picture
+                var picture = StagedTruth.Strip("已记录第12周在线课程的信息。12月17日的课改到线上。");
+                var calendar = StagedTruth.StripCalendarTalk("这门课在11月26日。请查看日历以获取详细信息。");
                 (string Text, bool Own)[] units =
                 [
                     ("好的，我已经帮你把复习安排在周四下午。", true), ("Sure, I've added the revision session to your calendar.", true),
@@ -403,16 +409,25 @@ internal static partial class Program
                     ("学校已经为你们安排了期末考试。", false), ("我们学校已经安排了期末考试。", false), ("我觉得不错，学校已经为你们安排了期末考试。", false),
                     ("创建成功后，进程会进入就绪状态。", false), ("好的，已经帮你改成英文：I am a student.", false),
                     ("I've added a few linking words to it.", false), ("> 已为你添加周四的日程。", false), ("通知写着“已为你安排好周四的座位”。", false),
+                    ("记得提醒你，大后天（2026-12-27）去槟城国际机场的行程已经添加到日程。", true), ("已将周五18号14:00-15:00的小组汇报添加到待确认列表。", true),
+                    ("已记录第12周在线课程的信息。", true), ("提醒已设置好了。", true), ("已添加到日历。", true), ("好的，已保存。", true),
+                    ("It has been added to your calendar.", true),
+                    ("期末考试已经安排在12月20日上午9点。", false), ("原定的会议已经取消。", false), ("The exam has been scheduled for 20 December.", false),
+                    ("你已经把它加到日历了吗？", false), ("这个安排已经过去了。", false),
+                    ("保存后，已添加的任务会显示在任务页。", false), ("已保存的笔记在 AI 笔记页。", false),
                 ];
                 var wrong = units.Where(u => CogniCustosRuntime.OwnPlannerClaim(u.Text) != u.Own).Select(u => u.Text).ToList();
                 string Show(ChatReply r) => $"'{r.Answer.Replace("\n", "⏎")}'";
-                Console.WriteLine($"      school {Show(school)}; english {Show(english)}; process {Show(process)}; quoted {Show(quoted)}; edit {Show(edit)}; filler {Show(filler)}; wrong [{string.Join(" | ", wrong)}]");
+                Console.WriteLine($"      school {Show(school)}; english {Show(english)}; process {Show(process)}; quoted {Show(quoted)}; edit {Show(edit)}; filler {Show(filler)}; passive {Show(passive)}; held {Show(held)}; picture '{picture}'; calendar '{calendar}'; wrong [{string.Join(" | ", wrong)}]");
                 return school.Answer.StartsWith("学校已经为你们安排了期末考试：12月20日 9:00–11:00。")
                        && english.Answer.Contains("已经帮你改成英文：I am a student.")
                        && process.Answer.StartsWith("创建成功后，进程会进入就绪状态。")
                        && quoted.Answer.Contains("「已为你安排好座位」，到了直接坐。")
                        && edit.Answer.StartsWith("I've added a few linking words to it.")
                        && filler.Answer.StartsWith("这次没有生成新的提议") && !filler.Answer.Contains("好的") && !filler.Answer.Contains("12/18")
+                       && passive.Answer.Length > 0 && !passive.Answer.Contains("已经添加到日程")
+                       && held.Answer.Length > 0 && !held.Answer.Contains("添加到待确认列表")
+                       && picture == "12月17日的课改到线上。" && calendar == "这门课在11月26日。"
                        && wrong.Count == 0 && pending == 0;
             }
             finally

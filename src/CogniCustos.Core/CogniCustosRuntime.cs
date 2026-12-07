@@ -1076,6 +1076,9 @@ public sealed partial class CogniCustosRuntime
         "((好的|我)[^。！？\\n你]{0,6}" + Already + "|" + Already + "(帮|为|给)[你您])[^。！？\\n没不你]{0,30}?" + Done
         + "|(任务|提醒|日程|事件|计划)[^。！？\\n]{0,6}(添加|创建|设置)成功|(?:^|[。！!\\n]\\s*)(添加|创建)成功"
         + "|(提醒|任务|日程)设好了|(帮|给)[你您]加上了|安排上了"
+        // user test 12-07 (package 24b5471, 3B): "已将周五18号…的小组汇报添加到待确认列表"; and a sentence opening on "已添加…"
+        // ("已添加的任务会显示在任务页" describes, it does not claim)
+        + "|" + Already + "(?:将|把)[^。！？\\n]{0,30}?" + Done + "|(?:^|[。！？!\\n]\\s*)" + Already + "(?:成功)?" + Done + "(?!的)"
         + @"|\bI(?:['’]ve| have)\s+(?:(?:already|now|just|also|successfully)\s+)?(?:added|scheduled|rescheduled|created|set|deleted|removed|cancelled|canceled|booked|put|moved)\b"
         + @"[^.!?\n]{0,60}?\b(?:task|reminder|event|block|slot|session|entry|meeting|calendar|it|them)\b"
         + @"|\bsaya (?:sudah|telah|dah)\s+" + MalayDone + @"\w*",
@@ -1103,6 +1106,28 @@ public sealed partial class CogniCustosRuntime
         + @"(?:我(?!们)|已|帮你|帮您|为你|为您|给你|给您|这就|马上|I(?:'ve|’ve| have)\b|saya\b"
         + @"|(?:(?:任务|提醒|日程|事件|计划|复习)[^，,。！？\n]{0,8})?(?:(?:添加|创建|设置)成功(?!后)|设好了|安排上了|加上了))",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// User test 12-07 (package 24b5471, 1.5B): a planner item said to be in the planner already, no one named ("……的行程已经添加到
+    /// 日程", "提醒已设置好了", "It has been added to your calendar"): as much a claim as "我已添加". Not a school's arrangement passed
+    /// on ("期末考试已经安排在12月20日", "原定的会议已经取消", "The exam has been scheduled for 20 December").
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex PassiveClaim = new(
+        @"(?:行程|日程|事件|活动|提醒|任务|待办|计划|会议|航班|它|这条|这件事)[^。！？\n，,：:]{0,4}?" + Already + @"(?:被|成功)?"
+        + @"(?:(?:添加|加入|加到|加上|放进|放入|写入|记下|记录|设置|设好|排好|排到|保存)(?:到|进|入)?了?(?:你的|您的)?(?:日程|日历|待确认|提醒|任务|待办)"
+        + @"|(?:添加|加上|设置|设好|保存)好?了?(?=[\s了啦哦呢吧]*(?:[。！？!.，,\n]|$)))"
+        + @"|\b(?:it|this|that|they|these|the (?:trip|event|reminder|task|meeting|flight|item)s?)\s+(?:has|have)\s+(?:already\s+)?been\s+"
+        + @"(?:added|scheduled|put|saved|set)\b[^.!?\n]{0,40}?\b(?:calendar|schedule|to confirm|tasks?|reminders?)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// User test 12-07 (package 24b5471, 7B): "已记录第12周在线课程的信息", "好的，已保存" at a clause's start when nothing was written
+    /// (a picture turn writes no notes; a turn that wrote notes is not judged).
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex RecordClaim = new(
+        @"(?:^|(?<=[。！？!\n，,；;：:]\s*))(?:(?:好的|好|嗯|行|可以|没问题|当然|收到)[\s\p{P}]*)?(?:我(?!们))?" + Already
+        + @"(?:成功)?(?:为你|帮你|给你|为您|帮您|给您)?(?:记录|记下|保存|存下|存好|写入|收藏)(?!的)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>A claim that ends on its verb ("已为你添加", "添加成功"), for a bare claim with no object after it.</summary>
     private static readonly System.Text.RegularExpressions.Regex DoneAtEnd = new(
@@ -1142,6 +1167,9 @@ public sealed partial class CogniCustosRuntime
             tail = tail.TrimStart();
             if (OwnDoing.IsMatch(tail) && ClaimsDoneByIt.Match(tail) is { Success: true } m && m.Index < clause - lead
                 && (planner || Bare(tail, m)))
+                return true;
+            // user test 12-07 (24b5471): "……的行程已经添加到日程" with no one named, and "已记录…" when nothing was written
+            if (PassiveClaim.IsMatch(tail[..Math.Clamp(clause - lead, 0, tail.Length)]) || RecordClaim.Match(tail) is { Success: true, Index: 0 })
                 return true;
             if (cut < 0) break;
             start = cut + 1;
@@ -2033,7 +2061,8 @@ public sealed partial class CogniCustosRuntime
             // the same for the program's own staging sentence copied from earlier turns ("已放进待确认：12月10日（周四）10:00–12:00
             // 「坐飞机去槟城国际机场」…确认后才会写进日历。" with nothing staged and a time the student never gave)
             var claimed = waiting == 0 && trace.ImageBlock is null && !wroteNotes
-                          && (ClaimsDoneByIt.IsMatch(answer) || CopiedStaging.IsMatch(answer));
+                          && (ClaimsDoneByIt.IsMatch(answer) || PassiveClaim.IsMatch(answer) || RecordClaim.IsMatch(answer)
+                              || CopiedStaging.IsMatch(answer));
             // review 12-07 (#2): a sentence goes only when the assistant itself says it changed the calendar or the tasks; a
             // translation after "已经帮你改成英文：", "学校已经为你们安排了期末考试", quoted words stay. A lone "好的！" left over is empty
             if (claimed)

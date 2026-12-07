@@ -308,7 +308,8 @@ public static class StagedTruth
         var p = piece.Trim();
         if (p.StartsWith('>')) return false;
         var own = Quoted.Replace(p, " ");
-        if (!Advice.IsMatch(own)) return ClaimIn(own);
+        // user test 12-07 (24b5471): the planner claims the chat judges ("……的行程已经添加到日程", "已记录…的信息") go here too
+        if (!Advice.IsMatch(own)) return ClaimIn(own) || CogniCustosRuntime.OwnPlannerClaim(p);
         // review round 3 (RC-2): only the advice itself is kept ("我会帮你添加到日历，建议提前复习" still promises); in a clause
         // with advice, the words before and after the advice are still read
         foreach (var clause in Clause.Split(own))
@@ -384,7 +385,9 @@ public static class StagedTruth
     /// ("这是学校的 Academic Calendar（校历）", "校历上写着") and not "ask the office to confirm".
     /// </summary>
     private static readonly Regex CalendarWords = new(
-        @"(?<!校)日历[上里中]|[加放写记存排][进入到](?:你的|您的)?日历|待确认|\byour calendar\b|(?-i:\bTo confirm\b)|\bkalendar anda\b",
+        @"(?<!校)日历[上里中]|[加放写记存排][进入到](?:你的|您的)?日历|待确认|\byour calendar\b|(?-i:\bTo confirm\b)|\bkalendar anda\b"
+        // user test 12-07 (24b5471): "请查看日历以获取详细信息" after a past picture, read as if the item were there
+        + @"|(?<!校)(?:查看|看看|看一下|打开|检查)(?:一下)?(?:你的|您的)?日历|\bcheck the calendar\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
