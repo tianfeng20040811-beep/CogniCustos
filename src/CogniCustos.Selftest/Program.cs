@@ -994,7 +994,8 @@ internal static partial class Program
                 foreach (var c in cases)
                 {
                     var reply = await runtime.ChatReplyAsync(c.Ask);
-                    if (reply.Notes.Any(n => n.Contains("什么都没有写入")) != c.Note) wrong.Add(c.Ask);
+                    // user test 12-07: a bare claim is removed and the sentence becomes the answer itself
+                    if ((reply.Notes.Any(n => n.Contains("什么都没有写入")) || reply.Answer.Contains("什么都没有写入")) != c.Note) wrong.Add(c.Ask);
                     runtime.ResetConversation();
                 }
 
@@ -1055,8 +1056,9 @@ internal static partial class Program
                 var asked = await runtime.ChatReplyAsync("周四有什么安排？");
                 var vague = await runtime.ChatReplyAsync("几点？");
                 var forYou = await runtime.ChatReplyAsync("我写过什么指导？");
-                bool Said(ChatReply r) => r.Notes.Any(n => n.Contains("什么都没有写入"));
-                var ok = Said(claimed) && !Said(asked) && Said(vague) && Said(forYou)
+                // user test 12-07: a bare claim is removed and the sentence becomes the answer itself
+                bool Said(ChatReply r) => r.Notes.Any(n => n.Contains("什么都没有写入")) || r.Answer.Contains("什么都没有写入");
+                var ok = Said(claimed) && !Said(asked) && Said(vague) && Said(forYou) && !claimed.Answer.Contains("已经帮你") && asked.Answer.Contains("已经安排了周四的测验")
                          && model.Users[0].Contains("→ 20:00") && !model.Users[1].Contains("→ 20:00");
                 if (!ok) Console.WriteLine($"      claimed={string.Join(" | ", claimed.Notes)} asked={string.Join(" | ", asked.Notes)} vague={string.Join(" | ", vague.Notes)} time={model.Users[0].Contains("→ 20:00")}");
                 return ok;

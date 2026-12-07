@@ -1081,6 +1081,83 @@ public sealed partial class CogniCustosRuntime
         + @"|\bsaya (?:sudah|telah|dah)\s+" + MalayDone + @"\w*",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+    /// <summary>
+    /// User test 12-07: the program's own staging sentence ("已放进待确认：…", "Put under To confirm: …"), which only the program
+    /// writes; a model copies it from earlier turns.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex CopiedStaging = new(
+        @"已放进待确认|已放入待确认|\bPut (?:\d+ items )?under To confirm\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Its closing clause at a sentence's start ("确认后才会写进日历。", "It goes into the calendar only after you confirm it.").</summary>
+    private static readonly System.Text.RegularExpressions.Regex CopiedClosing = new(
+        @"^(?:确认后才(?:会)?(?:写进|加进|生效|标成|收进)|(?:It|They) (?:goes|go|is|are|takes|take)\b[^.!?\n]{0,40}only after you confirm)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Review 12-07 (#2): where a clause is the assistant's own doing: "我…", "已为你…", "帮你…", "I've …", "saya sudah …", or a
+    /// planner word with "设好了 / 添加成功" ("提醒设好了"); after "好的，" or "Sure, ". Not "我们学校…", not "创建成功后，…".
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex OwnDoing = new(
+        @"^(?:(?:好的|好|嗯|行|可以|没问题|当然|收到|OK|Okay|Sure|Done|Alright|Great|Baik)[\s\p{P}]*)?"
+        + @"(?:我(?!们)|已|帮你|帮您|为你|为您|给你|给您|这就|马上|I(?:'ve|’ve| have)\b|saya\b"
+        + @"|(?:(?:任务|提醒|日程|事件|计划|复习)[^，,。！？\n]{0,8})?(?:(?:添加|创建|设置)成功(?!后)|设好了|安排上了|加上了))",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>A claim that ends on its verb ("已为你添加", "添加成功"), for a bare claim with no object after it.</summary>
+    private static readonly System.Text.RegularExpressions.Regex DoneAtEnd = new(
+        @"(?:安排|添加|加入|加到|加上|记下|记录|创建|删除|取消|设置|设好|排好|排到|放进|写入|改到|改成|改为|修改了|挪到|成功|好了|上了)$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex OnlyParticles = new(@"^[了啦哦呢吧的好呀啊嘛咯\s]*$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>What may be left once the claims are gone and still says nothing ("好的！", "OK.").</summary>
+    private static readonly System.Text.RegularExpressions.Regex FillerOnly = new(
+        @"^[\s\p{P}\p{S}]*(?:(?:好的|好|嗯|行|OK|Okay|Sure|当然|没问题|收到|明白了?|Done)[\s\p{P}\p{S}]*)*$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly char[] ClauseEnds = ['，', ',', '；', ';', '：', ':'];
+
+    private static readonly char[] ClauseOrSentenceEnds = ['，', ',', '；', ';', '：', ':', '。', '！', '!', '？', '?', '.'];
+
+    /// <summary>
+    /// Review 12-07 (#2): the assistant's own claim that it changed the planner: in one clause that starts with its own doing,
+    /// a claim (<see cref="ClaimsDoneByIt"/>) that begins in that clause, about the planner (<see cref="PlannerObject"/>) or with
+    /// nothing after its verb ("好的，已为你添加。"). Quoted words and quoted lines are not the assistant's.
+    /// </summary>
+    /// <remarks>Public for the self-test.</remarks>
+    public static bool OwnPlannerClaim(string piece)
+    {
+        var p = piece.Trim();
+        if (p.Length == 0 || p[0] == '>') return false;
+        var own = StagedTruth.Unquoted(p);
+        var planner = PlannerObject.IsMatch(own);
+        for (var start = 0; start < own.Length;)
+        {
+            var cut = own.IndexOfAny(ClauseEnds, start);
+            var clause = (cut < 0 ? own.Length : cut + 1) - start;
+            var tail = own[start..];
+            var lead = tail.Length - tail.TrimStart().Length;
+            tail = tail.TrimStart();
+            if (OwnDoing.IsMatch(tail) && ClaimsDoneByIt.Match(tail) is { Success: true } m && m.Index < clause - lead
+                && (planner || Bare(tail, m)))
+                return true;
+            if (cut < 0) break;
+            start = cut + 1;
+        }
+
+        return false;
+    }
+
+    private static bool Bare(string tail, System.Text.RegularExpressions.Match claim)
+    {
+        if (!DoneAtEnd.IsMatch(claim.Value)) return false;
+        var rest = tail[(claim.Index + claim.Length)..];
+        var cut = rest.IndexOfAny(ClauseOrSentenceEnds);
+        return OnlyParticles.IsMatch(cut < 0 ? rest : rest[..cut]);
+    }
+
     /// <summary>Tools that change the student's data (as proposals).</summary>
     private static readonly HashSet<string> ChangingTools = new(StringComparer.OrdinalIgnoreCase)
         { "task.add", "task.complete", "plan.add", "schedule.add", "kb.index" };
@@ -1950,6 +2027,21 @@ public sealed partial class CogniCustosRuntime
             if (note is not null) notes.Add(note);
             // a small model may answer "done" for what is only staged: say what is still waiting
             var waiting = trace.Staged.Count;
+            // user test 12-07: nothing is waiting and the model says it added or arranged something itself ("已为你添加12/18的
+            // 日程"): that sentence goes; before, the note below was added and the claim stayed above it. A picture turn has its
+            // own rules (ChatReplyWithImageAsync); notes the model really wrote keep their "已记下"
+            // the same for the program's own staging sentence copied from earlier turns ("已放进待确认：12月10日（周四）10:00–12:00
+            // 「坐飞机去槟城国际机场」…确认后才会写进日历。" with nothing staged and a time the student never gave)
+            var claimed = waiting == 0 && trace.ImageBlock is null && !wroteNotes
+                          && (ClaimsDoneByIt.IsMatch(answer) || CopiedStaging.IsMatch(answer));
+            // review 12-07 (#2): a sentence goes only when the assistant itself says it changed the calendar or the tasks; a
+            // translation after "已经帮你改成英文：", "学校已经为你们安排了期末考试", quoted words stay. A lone "好的！" left over is empty
+            if (claimed)
+            {
+                answer = StagedTruth.Strip(answer, piece => OwnPlannerClaim(piece) || CopiedStaging.IsMatch(piece)
+                                                            || CopiedClosing.IsMatch(piece.Trim()));
+                if (FillerOnly.IsMatch(answer)) answer = string.Empty;
+            }
             if (notDone.Count > 0) notes.Add(RefusedNote(notDone));
             // where the answer came from is a list of sources now (design 06, F3), not a line among the notes
             if (cited.Count == 0 && waiting == 0 && searched)
@@ -1971,9 +2063,16 @@ public sealed partial class CogniCustosRuntime
                 notes.Add(PromptLanguage.L("这次只当作提问，没有生成提议；要改动请直接说，例如“帮我安排…”。",
                     "This was taken as a question, so no proposal was made; to change something, ask for it, e.g. \"please schedule …\"."));
             // "帮我把这句话改成英文" is a change of words, not of the planner: no note for it
-            else if (!removed && !wroteNotes && ((changing && PlannerObject.IsMatch(userMessage)) || ClaimsDoneByIt.IsMatch(answer)))
+            else if (!removed && !wroteNotes && ((changing && PlannerObject.IsMatch(userMessage)) || claimed))
                 notes.Add(PromptLanguage.L("这次没有生成新的提议，什么都没有写入（以前的提议在“待确认”里）。",
                     "No new proposal was made this time, so nothing was written (earlier ones are under To confirm)."));
+            // the whole answer was the claim: the program's last note says what happened instead
+            if (claimed && answer.Length == 0 && notes.Count > 0)
+            {
+                answer = notes[^1];
+                notes.RemoveAt(notes.Count - 1);
+            }
+
             return new ChatReply(answer, notes) { Sources = SourcesOf(cited) };
         }
 

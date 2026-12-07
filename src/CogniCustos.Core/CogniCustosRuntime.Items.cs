@@ -28,12 +28,82 @@ public sealed partial class CogniCustosRuntime
         _whichChoice = null;
         var m = message.Trim();
         if (MoveWords.IsMatch(m) || !(IsChangeRequest(m) || (m.Length <= 20 && m.IndexOfAny(['?', '？']) < 0))) return null;
+        // user test 12-07: "两个都要" after the listing: every item shown in it (all future ones), each its own proposal, from the
+        // picture; before, the message went to the model, which said "已经把这两个任务都添加到日历了" and staged nothing
+        if (AsksForAll(m, listed.Count))
+        {
+            // review 12-07 (#4): only what was really put in is counted; an item already waiting or already in the calendar
+            // is named with the reason instead
+            var staged = new List<ImageEventCandidate>();
+            var skipped = new List<string>();
+            foreach (var item in listed.Take(5))
+            {
+                var (why, id) = await StageItemAsync(item, "image", ct).ConfigureAwait(false);
+                if (id is not null) staged.Add(item);
+                else skipped.Add(PromptLanguage.L($"{StagedTruth.Line(item)}：{why}", $"{StagedTruth.Line(item)}: {why}"));
+            }
+
+            var parts = new List<string>();
+            if (staged.Count > 0) parts.Add(StagedTruth.Several(staged));
+            parts.AddRange(skipped);
+            return ChatReply.Of(string.Join("\n", parts)) with { ByProgram = true };
+        }
+
         var said = SaidDate(m, DateTime.Today);
         // a date, or the title words that set one listed item apart
         var (one, _) = Resolve(m, listed, said);
         if (one is null) return null;
         var (sentence, _) = await StageItemAsync(one, "image", ct).ConfigureAwait(false);
         return ChatReply.Of(sentence) with { ByProgram = true };
+    }
+
+    /// <summary>
+    /// User test 12-07: a word that takes in every listed item, wherever it stands ("这俩都帮我加一下", "都给我加上", "这些加上",
+    /// "add them all"); the words around it are checked by <see cref="AllFiller"/>, not by a fixed phrase.
+    /// </summary>
+    private static readonly Regex AllWords = new(
+        @"都|全|一起|这些|它们|\b(?:all|them|these)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A number of items ("两个", "俩", "三个", "3 条", "both", "three"): every item only when it is the number listed; "两个都要"
+    /// after three items does not say which two.
+    /// </summary>
+    private static readonly Regex CountWords = new(
+        @"(?<n>两|俩|二|三|四|五)(?:个|条|项|样)?|(?<![\d/:.])(?<n>[2-5])\s*(?:个|条|项)|\b(?<n>both|two|three|four|five)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static int Count(Match said) => said.Groups["n"].Value.ToLowerInvariant() switch
+    {
+        "两" or "俩" or "二" or "2" or "both" or "two" => 2,
+        "三" or "3" or "three" => 3,
+        "四" or "4" or "four" => 4,
+        _ => 5,
+    };
+
+    /// <summary>
+    /// Review 12-07 (#3): the words a "take them all" answer is made of. Only when nothing else is left is it one: "第一个和第三个都要",
+    /// "12/15 和 12/20 的都要", "那天都排满了", "都记住了", "all right, thanks", "ok that's all", "不都要" keep other words.
+    /// </summary>
+    private static readonly Regex AllFiller = new(
+        @"这两个|那两个|这几个|这俩|那俩|两个|两条|两项|这些|它们|全部|全都|一起|放进去|加进去|添加|进去|没问题|谢谢|帮我|帮忙|麻烦|好的|可以"
+        + @"|一下|给我|想要|我们|我|俩|想|都|全|要|加|添|放|记|排|进|到|日历|日程|里|上|吧|呀|啊|哦|嗯|了|请|好|行|的|这|那"
+        + @"|\b(?:both|two|all|of|them|these|please|add|yes|ok|okay|sure|the|to|my|it|calendar|thanks|i'd|i’d|i|and|want|like|would|need|just|go|ahead|take)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Blank = new(@"[\s\p{P}\p{S}]", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// "两个都要", "都加上吧", "这俩都帮我加一下", "both", "add them": every one of the <paramref name="listed"/> items, and nothing
+    /// else said.
+    /// </summary>
+    /// <remarks>Public for the self-test.</remarks>
+    public static bool AsksForAll(string message, int listed = 2)
+    {
+        var counts = CountWords.Matches(message);
+        if (counts.Any(said => Count(said) != listed)) return false;
+        var rest = CountWords.Replace(AllFiller.Replace(message, " "), " ");
+        return (counts.Count > 0 || AllWords.IsMatch(message)) && Blank.Replace(rest, "").Length == 0;
     }
 
     private static readonly Regex ChoiceLabel = new(@"^(?:按我说的|按原文|按图里的) \d{1,2}/\d{1,2}$|^Use (?:mine|the text's|the picture's): \d{1,2}/\d{1,2}$", RegexOptions.CultureInvariant);
@@ -230,6 +300,9 @@ public static class StagedTruth
     /// <summary>Quoted words (a notice's own line) are not the model's claim.</summary>
     private static readonly Regex Quoted = new(@"“[^”]*”?|「[^」]*」?|""[^""]*""?", RegexOptions.CultureInvariant);
 
+    /// <summary>The text with quoted words blanked out (a notice's own line is not the model's claim).</summary>
+    internal static string Unquoted(string text) => Quoted.Replace(text, " ");
+
     private static bool IsClaim(string piece)
     {
         var p = piece.Trim();
@@ -262,6 +335,24 @@ public static class StagedTruth
             $"已放进待确认：{ImageMessages.Day(date, DateTime.Today, "M/d")}（{RelativeDates.WeekdayName(date)}）{start}–{end} {title}。{(endAssumed ? "结束时间是估的。" : "")}确认后才会写进日历。",
             $"Put under To confirm: {ImageMessages.Day(date, DateTime.Today, "M/d")} ({RelativeDates.WeekdayName(date)}) {start}–{end} {title}. {(endAssumed ? "The end time is a guess. " : "")}It goes into the calendar only after you confirm it.");
 
+    /// <summary>
+    /// User test 12-07: several picture items staged at once ("两个都要"): "已放进待确认 2 条：", one line each as the listing
+    /// showed them, then once "确认后才会写进日历。".
+    /// </summary>
+    public static string Several(IReadOnlyList<ImageEventCandidate> items)
+    {
+        if (items.Count == 1) return Sentence(items[0].Date, items[0].Start, items[0].End, items[0].Title, items[0].EndAssumed);
+        var lines = string.Join("\n", items.Select(c => "- " + Line(c)));
+        var guessed = items.Any(c => c.EndAssumed);
+        return PromptLanguage.L(
+            $"已放进待确认 {items.Count} 条：\n{lines}\n{(guessed ? "有的结束时间是估的。" : "")}确认后才会写进日历。",
+            $"Put {items.Count} items under To confirm:\n{lines}\n{(guessed ? "Some end times are guesses. " : "")}They go into the calendar only after you confirm them.");
+    }
+
+    /// <summary>"12/18（周五）14:00–16:00 Group presentation", as the listing shows an item.</summary>
+    internal static string Line(ImageEventCandidate c) =>
+        $"{ImageMessages.Day(c.Date, DateTime.Today, "M/d")}{PromptLanguage.L($"（{RelativeDates.WeekdayName(c.Date)}）", $" ({RelativeDates.WeekdayName(c.Date)}) ")}{c.Start}–{c.End} {c.Title}";
+
     /// <summary>The model's sentences that claim something was added or confirmed go; the program's sentence for each staged item is added.</summary>
     public static string Rewrite(string answer, IEnumerable<Proposal> staged)
     {
@@ -275,7 +366,38 @@ public static class StagedTruth
         kept = kept.Trim();
         programSentence = programSentence.Trim();
         if (programSentence.Length == 0) return kept;
+        // user test 12-07: a model's sentence that the program's sentence already says ("确认后才会写进日历。" above
+        // "已放进待确认：…确认后才会写进日历。") is not said twice
+        kept = Strip(kept, piece => Repeats(piece, programSentence));
         return kept.Length == 0 ? programSentence : kept + "\n\n" + programSentence;
+    }
+
+    private static bool Repeats(string piece, string programSentence)
+    {
+        var p = piece.Trim();
+        // review 12-07 (#6): a whole sentence only; a heading line such as "Group presentation" stays
+        return p.Length >= 6 && p[^1] is '。' or '.' or '!' or '?' or '！' or '？' && programSentence.Contains(p, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// User test 12-07: words about the student's own calendar or To confirm. Review 12-07 (#5): not a school's calendar
+    /// ("这是学校的 Academic Calendar（校历）", "校历上写着") and not "ask the office to confirm".
+    /// </summary>
+    private static readonly Regex CalendarWords = new(
+        @"(?<!校)日历[上里中]|[加放写记存排][进入到](?:你的|您的)?日历|待确认|\byour calendar\b|(?-i:\bTo confirm\b)|\bkalendar anda\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// User test 12-07: when nothing was staged, the model's sentences about the calendar go as well as its claims
+    /// ("请确保你已经查看了日历上的安排" read as if the item were there); the program's closing sentence says what came of it.
+    /// Quoted words and quoted lines stay, as in <see cref="Strip(string)"/>.
+    /// </summary>
+    public static string StripCalendarTalk(string answer) => Strip(answer, piece => IsClaim(piece) || TalksOfCalendar(piece));
+
+    private static bool TalksOfCalendar(string piece)
+    {
+        var p = piece.Trim();
+        return !p.StartsWith('>') && CalendarWords.IsMatch(Quoted.Replace(p, " "));
     }
 
     /// <summary>Review T3: the closing clause names where the item goes once confirmed; a task completion names the task.</summary>
@@ -300,7 +422,10 @@ public static class StagedTruth
     /// The answer without the sentences that claim something was added or confirmed. Review T1/C3: filtered line by line,
     /// so line breaks, blank lines and Markdown lists stay as the model wrote them.
     /// </summary>
-    public static string Strip(string answer)
+    public static string Strip(string answer) => Strip(answer, IsClaim);
+
+    /// <summary>The answer without the sentences <paramref name="drop"/> picks, filtered line by line like <see cref="Strip(string)"/>.</summary>
+    public static string Strip(string answer, Func<string, bool> drop)
     {
         var output = new List<string>();
         foreach (var line in (answer ?? string.Empty).Replace("\r\n", "\n").Split('\n'))
@@ -312,7 +437,7 @@ public static class StagedTruth
             }
 
             var pieces = Regex.Split(line, @"(?<=[。！!？?])|(?<=[.])\s+").Where(s => s.Trim().Length > 0).ToList();
-            var kept = pieces.Where(s => !IsClaim(s)).ToList();
+            var kept = pieces.Where(s => !drop(s)).ToList();
             if (kept.Count == 0) continue;
             if (kept.Count == pieces.Count)
             {

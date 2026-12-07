@@ -157,6 +157,8 @@ internal static partial class Program
                        && listed.ByProgram && listed.Answer.Contains("下一条消息") && follow.ByProgram && follow.Answer.StartsWith("已放进待确认")
                        && followPayload.Contains("Group presentation") && followPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"")
                        && afterAgain == 1 && !again.Answer.StartsWith("已放进待确认")
+                       // user test 12-07: the model's "已为你添加12/18的日程" in plain chat goes; the program says nothing was written
+                       && !again.Answer.Contains("已为你添加") && again.Answer.Contains("什么都没有写入")
                        && text.Contains("再发一次") && text.Contains($"把 {d2.Month} 月 {d2.Day} 号那个加进日历");
             }
             finally
@@ -232,6 +234,224 @@ internal static partial class Program
             var empty = await new CogniCustos.Adapters.OllamaModelProvider("http://127.0.0.1:9", "probe").ListModelsAsync(quick.Token);
             Console.WriteLine($"      closed port: list {(none is null ? "none" : none.Count.ToString())}, old list {empty.Count} names, {watch.Elapsed.TotalSeconds:0.0} s");
             return none is null && empty.Count == 0;
+        });
+
+        // user test 12-07 (a): after a picture listing, a message that names no listed item goes to plain chat; there the model's
+        // "已为你添加…" only got a note under it and stayed in the answer
+        await Check("user test 12-07: plain chat with nothing staged loses the model's 'added' and keeps its other sentences and the note; a bare claim leaves the program's sentence", async () =>
+        {
+            var folder = Own("r3claim");
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                rt.AddModel(new ScriptedChatProvider(
+                    """{"action":"answer","text":"已为你添加12/18的日程。保存后，已添加的任务会显示在任务页。"}""",
+                    """{"action":"answer","text":"好的，我已经帮你把复习安排在周四下午。"}""",
+                    """{"action":"answer","text":"小组展示要准备讲稿和幻灯片。"}""",
+                    // user test 12-07: the program's staging sentence copied from earlier turns, with a made-up time, nothing staged
+                    """{"action":"answer","text":"已放进待确认：12月10日（周四）10:00–12:00「坐飞机去槟城国际机场」，地点：槟城国际机场。确认后才会写进日历。"}"""));
+                var mixed = await rt.ChatReplyAsync("12/18 的小组展示要准备什么？");
+                var bare = await rt.ChatReplyAsync("小组展示之前要复习什么？");
+                var plain = await rt.ChatReplyAsync("小组展示要准备什么？");
+                var copied = await rt.ChatReplyAsync("在大后天添加我要去坐飞机去槟城国际机场");
+                string Show(ChatReply r) => $"'{r.Answer.Replace("\n", "⏎")}' [{string.Join(" | ", r.Notes)}]";
+                Console.WriteLine($"      mixed {Show(mixed)}; bare {Show(bare)}; plain {Show(plain)}; copied {Show(copied)}; pending {rt.Gate.Pending().Count}");
+                return !mixed.Answer.Contains("已为你添加") && mixed.Answer.Contains("保存后，已添加的任务会显示在任务页。")
+                       && mixed.Notes.Any(n => n.Contains("什么都没有写入"))
+                       && bare.Answer.StartsWith("这次没有生成新的提议") && !bare.Answer.Contains("帮你") && !bare.Notes.Any(n => n.Contains("什么都没有写入"))
+                       && plain.Answer == "小组展示要准备讲稿和幻灯片。" && !plain.Notes.Any(n => n.Contains("什么都没有写入"))
+                       && copied.Answer.StartsWith("这次没有生成新的提议") && !copied.Answer.Contains("已放进待确认") && !copied.Answer.Contains("10:00")
+                       && rt.Gate.Pending().Count == 0;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Drop(folder);
+            }
+        });
+
+        // user test 12-07 (b): a past picture with a question staged nothing; the built-in 1.5B wrote "请确保你已经查看了日历上的安排"
+        await Check("user test 12-07: a picture that stages nothing loses the model's sentences about the calendar; its other words and the program's reason stay", async () =>
+        {
+            var folder = Own("r3caltalk");
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var past = DateTime.Today.AddDays(-11);
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"这节课要提前准备电脑和耳机。请确保你已经查看了日历上的安排。\n通知里写着“please add it to your calendar”。"}"""));
+                rt.Vision = new FakeVision($"ABC123 Week 9 online class\n{Long(past)}, 5:30-7pm");
+                var reply = await rt.ChatReplyWithImageAsync("帮我加进日历，要准备什么？", await rt.ReadImageAsync(TinyPng));
+                Console.WriteLine($"      '{reply.Answer.Replace("\n", "⏎")}' pending {rt.Gate.Pending().Count}");
+                return reply.Answer.StartsWith("这节课要提前准备电脑和耳机。") && !reply.Answer.Contains("日历上的安排")
+                       && reply.Answer.Contains("“please add it to your calendar”")
+                       && reply.Answer.EndsWith("已经过去了，没有提日程。") && rt.Gate.Pending().Count == 0;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Drop(folder);
+            }
+        });
+
+        // user test 12-07 (c): the model's "确认后才会写进日历。" stood above the program's sentence that ends the same way
+        await Check("user test 12-07: a model's sentence the program's closing sentence already says is not said twice; other sentences stay", () =>
+        {
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var p = new Proposal("p1", "x", "y", [new Change(PlannerTools.TargetScheduleAdd, "{\"date\":\"2026-12-18\",\"start\":\"14:00\",\"end\":\"16:00\",\"title\":\"Group presentation\"}")],
+                    ProposalStatus.Pending, DateTimeOffset.Now);
+                var twice = StagedTruth.Rewrite("确认后才会写进日历。", [p]);
+                var kept = StagedTruth.Rewrite("记得带电脑。\n确认后才会写进日历。", [p]);
+                var picture = StagedTruth.Append("好的。确认后才会写进日历。", StagedTruth.Sentence(DateTime.Today.AddDays(11), "14:00", "16:00", "Group presentation", false));
+                int Count(string s) => System.Text.RegularExpressions.Regex.Matches(s, "确认后才会写进日历").Count;
+                Console.WriteLine($"      twice '{twice.Replace("\n", "⏎")}'; kept '{kept.Replace("\n", "⏎")}'; picture '{picture.Replace("\n", "⏎")}'");
+                return Task.FromResult(twice.StartsWith("已放进待确认：") && Count(twice) == 1
+                                       && kept.StartsWith("记得带电脑。\n\n已放进待确认：") && Count(kept) == 1
+                                       && picture.StartsWith("好的。\n\n已放进待确认：") && Count(picture) == 1);
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+            }
+        });
+
+        // user test 12-07: "两个都要" after the listing went to the model, which said "我已经把这两个任务都添加到日历了" and staged nothing
+        await Check("user test 12-07: '两个都要' after a picture's listing stages every listed item from the picture; '不都要' does not", async () =>
+        {
+            var folder = Own("r3both");
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var d1 = DateTime.Today.AddDays(8);
+                var d2 = DateTime.Today.AddDays(11);
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"好的，我已经把这两个任务都添加到日历了。请确认一下是否需要添加到日程。"}"""));
+                rt.Vision = new FakeVision($"ABC123 Announcements\nQuiz 2: {Long(d1)}, 10:00-11:00am, Room DK3\nGroup presentation: {Long(d2)}, 2-4pm, Room 108");
+                var listed = await rt.ChatReplyWithImageAsync("帮我把小组展示加进日历", await rt.ReadImageAsync(TinyPng));
+                var both = await rt.ChatReplyAsync("两个都要");
+                var payloads = rt.Gate.Pending().Select(p => p.Changes[0].Payload).ToList();
+                // review 12-07 (#4): both already waiting: no "已放进待确认 2 条", each one named with why it was not put in again
+                await rt.ChatReplyWithImageAsync("帮我把小组展示加进日历", await rt.ReadImageAsync(TinyPng));
+                var again = await rt.ChatReplyAsync("两个都要");
+                var afterAgain = rt.Gate.Pending().Count;
+                await rt.ChatReplyWithImageAsync("帮我把小组展示加进日历", await rt.ReadImageAsync(TinyPng));
+                var notBoth = await rt.ChatReplyAsync("不都要");
+                var after = rt.Gate.Pending().Count;
+                Console.WriteLine($"      both '{both.Answer.Replace("\n", "⏎")}' [{string.Join(" | ", payloads)}]; again '{again.Answer.Replace("\n", "⏎")}' pending {afterAgain}; not both '{notBoth.Answer.Replace("\n", "⏎")}' pending {after}");
+                return listed.Answer.Contains("都要就回复“都要”") && both.ByProgram && both.Answer.StartsWith("已放进待确认 2 条：")
+                       && both.Answer.EndsWith("确认后才会写进日历。") && payloads.Count == 2
+                       && payloads.Any(p => p.Contains("Quiz 2") && p.Contains($"\"date\":\"{d1:yyyy-MM-dd}\"") && p.Contains("\"start\":\"10:00\""))
+                       && payloads.Any(p => p.Contains("Group presentation") && p.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"") && p.Contains("\"start\":\"14:00\"") && p.Contains("Room 108"))
+                       && again.ByProgram && !again.Answer.Contains("已放进待确认") && afterAgain == 2
+                       && again.Answer.Contains("Quiz 2, Room DK3：待确认里已经有这一条") && again.Answer.Contains("Group presentation, Room 108：待确认里已经有这一条")
+                       && !notBoth.ByProgram && !notBoth.Answer.Contains("已经把这两个") && after == 2;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Drop(folder);
+            }
+        });
+        // review 12-07 (#2): removing the model's "added" took real answers with it: a school's arrangement, a translation after
+        // "已经帮你改成英文：", a description, quoted words, an English edit; and "好的！已为你添加…" left a lone "好的！"
+        await Check("review 12-07: removing the model's 'added' keeps third-party, quoted, translation and descriptive sentences; a leftover '好的！' gives way to the note", async () =>
+        {
+            var was = PromptLanguage.Code;
+            var pending = 0;
+            // one runtime per question, so a question the program answers itself cannot shift the scripted answers
+            async Task<ChatReply> Ask(string answer, string question)
+            {
+                var folder = Own("r3keep");
+                try
+                {
+                    var rt = CogniCustosRuntime.Create(folder);
+                    rt.ClassifyByModel = false;
+                    rt.AddModel(new ScriptedChatProvider($$"""{"action":"answer","text":"{{answer}}"}"""));
+                    var reply = await rt.ChatReplyAsync(question);
+                    pending += rt.Gate.Pending().Count;
+                    return reply;
+                }
+                finally
+                {
+                    Drop(folder);
+                }
+            }
+
+            try
+            {
+                PromptLanguage.Set("zh");
+                var school = await Ask("学校已经为你们安排了期末考试：12月20日 9:00–11:00。", "期末考试是什么时候？");
+                var english = await Ask("好的，已经帮你改成英文：I am a student.", "帮我把“我是学生”翻译成英文");
+                var process = await Ask("创建成功后，进程会进入就绪状态。", "进程创建以后处于什么状态？");
+                var quoted = await Ask("老师的通知里写着「已为你安排好座位」，到了直接坐。", "座位的事老师怎么说的？");
+                var edit = await Ask("I've added a few linking words to it.", "Can you make this sentence flow better?");
+                var filler = await Ask("好的！已为你添加12/18的日程。", "小组展示的事怎么样了？");
+                (string Text, bool Own)[] units =
+                [
+                    ("好的，我已经帮你把复习安排在周四下午。", true), ("Sure, I've added the revision session to your calendar.", true),
+                    ("提醒设好了！", true), ("好的，已为你添加。", true), ("已经帮你把周四的复习，挪到周五了。", true),
+                    ("学校已经为你们安排了期末考试。", false), ("我们学校已经安排了期末考试。", false), ("我觉得不错，学校已经为你们安排了期末考试。", false),
+                    ("创建成功后，进程会进入就绪状态。", false), ("好的，已经帮你改成英文：I am a student.", false),
+                    ("I've added a few linking words to it.", false), ("> 已为你添加周四的日程。", false), ("通知写着“已为你安排好周四的座位”。", false),
+                ];
+                var wrong = units.Where(u => CogniCustosRuntime.OwnPlannerClaim(u.Text) != u.Own).Select(u => u.Text).ToList();
+                string Show(ChatReply r) => $"'{r.Answer.Replace("\n", "⏎")}'";
+                Console.WriteLine($"      school {Show(school)}; english {Show(english)}; process {Show(process)}; quoted {Show(quoted)}; edit {Show(edit)}; filler {Show(filler)}; wrong [{string.Join(" | ", wrong)}]");
+                return school.Answer.StartsWith("学校已经为你们安排了期末考试：12月20日 9:00–11:00。")
+                       && english.Answer.Contains("已经帮你改成英文：I am a student.")
+                       && process.Answer.StartsWith("创建成功后，进程会进入就绪状态。")
+                       && quoted.Answer.Contains("「已为你安排好座位」，到了直接坐。")
+                       && edit.Answer.StartsWith("I've added a few linking words to it.")
+                       && filler.Answer.StartsWith("这次没有生成新的提议") && !filler.Answer.Contains("好的") && !filler.Answer.Contains("12/18")
+                       && wrong.Count == 0 && pending == 0;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+            }
+        });
+
+        // review 12-07 (#3, #5, #6): "都要" inside other words is not "take them all"; a school's calendar is not the student's
+        // calendar; a heading line equal to a title is not a repeat
+        await Check("review 12-07: only a bare 'all of them' takes every listed item; a school's Academic Calendar and 'ask the office to confirm' stay; a heading line stays", () =>
+        {
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                string[] all = ["两个都要", "都加上吧", "没问题，都要", "全部加进日历", "两个都添加到日历", "这两个都加进去", "两个都要，谢谢", "both", "add them all", "Yes, both please",
+                    "两个我都要", "我两个都想要", "这俩都帮我加一下", "都给我加上", "I want both", "I'd like both of them", "go ahead and add both",
+                    "这些都加上", "都可以", "add them", "two of them", "两个"];
+                string[] notAll = ["12/15 和 12/20 的都要", "第一个和第三个都要", "all right, thanks", "ok that's all", "all good", "都记住了", "那天都排满了",
+                    "全部都是网课吗", "提醒我明天把作业全部交了", "我都要考试了", "不都要", "都不要", "not both", "都排上午", "两点的都要", "第二个"];
+                // the number said must be the number listed: after three items, "三个都要" is all of them and "两个都要" is not
+                (string Text, int Listed, bool All)[] counted = [("三个都要", 3, true), ("3个都加上", 3, true), ("都要", 3, true), ("all three", 3, true),
+                    ("两个都要", 3, false), ("both", 3, false), ("三个都要", 2, false)];
+                var wrongAll = all.Where(m => !CogniCustosRuntime.AsksForAll(m)).Concat(notAll.Where(m => CogniCustosRuntime.AsksForAll(m)))
+                    .Concat(counted.Where(c => CogniCustosRuntime.AsksForAll(c.Text, c.Listed) != c.All).Select(c => $"{c.Text}/{c.Listed}")).ToList();
+                var school = StagedTruth.StripCalendarTalk("这是一张学校的 Academic Calendar（校历）截图。请确保你已经查看了日历上的安排。If unsure, ask your faculty office to confirm.");
+                var english = StagedTruth.StripCalendarTalk("The class is online. Please check your calendar for it.");
+                var heading = StagedTruth.Append("Group presentation\n记得带电脑。", StagedTruth.Sentence(DateTime.Today.AddDays(11), "14:00", "16:00", "Group presentation", false));
+                Console.WriteLine($"      wrong [{string.Join(" | ", wrongAll)}]; school '{school}'; english '{english}'; heading '{heading.Replace("\n", "⏎")}'");
+                return Task.FromResult(wrongAll.Count == 0
+                                       && school == "这是一张学校的 Academic Calendar（校历）截图。If unsure, ask your faculty office to confirm."
+                                       && english == "The class is online."
+                                       && heading.StartsWith("Group presentation\n记得带电脑。\n\n已放进待确认："));
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+            }
         });
     }
 }

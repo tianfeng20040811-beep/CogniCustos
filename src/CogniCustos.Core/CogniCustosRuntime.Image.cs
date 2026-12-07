@@ -189,10 +189,11 @@ public sealed partial class CogniCustosRuntime
         }
         else if (stagedSentence is not null)
             reply = reply with { Answer = StagedTruth.Append(StagedTruth.Strip(reply.Answer), stagedSentence) };
-        // review 12-07: nothing was staged and a model answered: its "已经帮你加入日历了" or promise goes, the program's reason closes
+        // review 12-07: nothing was staged and a model answered: its "已经帮你加入日历了" or promise goes, the program's reason closes;
+        // user test 12-07: so do its sentences about the calendar ("请确保你已经查看了日历上的安排" from the built-in 1.5B)
         else if (notStaged is not null && !reply.ByProgram)
         {
-            reply = reply with { Answer = StagedTruth.Append(StagedTruth.Strip(reply.Answer), notStaged) };
+            reply = reply with { Answer = StagedTruth.Append(StagedTruth.StripCalendarTalk(reply.Answer), notStaged) };
             notes.Remove(notStaged);
         }
         // review round 3 (RC-8): a question about the picture stages nothing either; a model's "added" or "arranged" goes,

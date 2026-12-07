@@ -6,6 +6,7 @@ namespace CogniCustos.Sample;
 /// One assistant turn through the data source the window uses, printed:
 ///
 ///   CogniCustos.Sample.exe --ask "帮我安排这周的复习"
+///   CogniCustos.Sample.exe --ask "在大后天添加我要去坐飞机去槟城国际机场" --then "我是晚上7点的飞机"
 ///
 /// It uses the home folder the app uses (set COGNICUSTOS_HOME to a test folder) and its model
 /// settings. It prints the answer, the plan when the program drafted one, and what then waits under
@@ -46,12 +47,12 @@ public static class ChatAsk
         try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
 
         // design 07, F9: --image <png> sends a picture with the message (a PNG file, given as it is)
-        var imageAt = Array.IndexOf(args, "--image");
-        var imagePath = imageAt >= 0 && imageAt + 1 < args.Length ? args[imageAt + 1] : null;
-        var text = string.Join(' ', args.Skip(1).Where((a, i) => imageAt < 0 || (i + 1 != imageAt && i + 1 != imageAt + 1))).Trim();
-        if (text.Length == 0 && imagePath is null)
+        // user test 12-07: "--then <message> [--image <png>]" asks again in the same conversation, for the replies that need the
+        // turn before them ("还有这个", "我是晚上7点的飞机", "两个都要")
+        var turns = Turns(args.Skip(1).ToArray());
+        if (turns.Count == 0 || turns.Any(turn => turn.Text.Length == 0 && turn.Image is null))
         {
-            Console.WriteLine("usage: --ask <message>");
+            Console.WriteLine("usage: --ask <message> [--image <png>] [--then <message> [--image <png>]]...");
             return 1;
         }
 
@@ -65,6 +66,44 @@ public static class ChatAsk
                 lock (toolLines) toolLines.Add(line);
         };
         Console.WriteLine($"model    : {source.AnsweringModelName()}");
+
+        for (var n = 0; n < turns.Count; n++)
+        {
+            if (turns.Count > 1) Console.WriteLine($"turn     : {n + 1}");
+            if (Ask(source, turns[n].Text, turns[n].Image, toolLines) is { } failed) return failed;
+        }
+
+        Console.WriteLine($"mcp      : {(runtime.McpOn ? runtime.McpFault is { } fault ? "fell back to direct calls: " + fault : "on" : "off")}");
+
+        foreach (var item in source.PendingCard().Items.Where(i => i.Plan is not null || !string.IsNullOrEmpty(i.Heading)))
+            Console.WriteLine($"waiting  : {(item.Plan is not null ? item.Title : item.Heading)} {item.EventTime}".TrimEnd());
+        return 0;
+    }
+
+    /// <summary>The words and the picture of each turn: the first after --ask, then one after each --then.</summary>
+    private static List<(string Text, string? Image)> Turns(string[] rest)
+    {
+        var turns = new List<(string Text, string? Image)>();
+        var words = new List<string>();
+        string? image = null;
+        for (var i = 0; i <= rest.Length; i++)
+        {
+            if (i == rest.Length || rest[i] == "--then")
+            {
+                turns.Add((string.Join(' ', words).Trim(), image));
+                words.Clear();
+                image = null;
+            }
+            else if (rest[i] == "--image" && i + 1 < rest.Length) image = rest[++i];
+            else words.Add(rest[i]);
+        }
+
+        return turns;
+    }
+
+    /// <summary>One turn, printed as before; null when it ran, else the exit code.</summary>
+    private static int? Ask(RuntimeShellDataSource source, string text, string? imagePath, List<string> toolLines)
+    {
         Console.WriteLine($"asked    : {text}");
 
         var clock = Stopwatch.StartNew();
@@ -116,11 +155,11 @@ public static class ChatAsk
         }
 
         lock (toolLines)
+        {
             foreach (var line in toolLines) Console.WriteLine($"tools    : {line}");
-        Console.WriteLine($"mcp      : {(runtime.McpOn ? runtime.McpFault is { } fault ? "fell back to direct calls: " + fault : "on" : "off")}");
+            toolLines.Clear();
+        }
 
-        foreach (var item in source.PendingCard().Items.Where(i => i.Plan is not null || !string.IsNullOrEmpty(i.Heading)))
-            Console.WriteLine($"waiting  : {(item.Plan is not null ? item.Title : item.Heading)} {item.EventTime}".TrimEnd());
-        return 0;
+        return null;
     }
 }

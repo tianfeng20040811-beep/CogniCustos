@@ -141,8 +141,8 @@ public static class ImageMessages
         var exampleZh = $"{items[^1].Date.Month} 月 {items[^1].Date.Day} 号";
         if (kind == "image")
             return PromptLanguage.L(
-                $"图里有 {items.Count} 处带时间的安排，没看出你要加哪一处，所以没有提日程：\n{list}{rest}\n下一条消息直接回复要加哪天的（比如“加 {example} 那个”），或在日历页手动添加。",
-                $"The picture holds {items.Count} items with a time, and I could not tell which one you meant, so nothing was staged:\n{list}{rest}\nIn your next message, reply with the date of the one to add (for example \"add the {example} one\"), or add it on the Calendar page.");
+                $"图里有 {items.Count} 处带时间的安排，没看出你要加哪一处，所以没有提日程：\n{list}{rest}\n下一条消息直接回复要加哪天的（比如“加 {example} 那个”），都要就回复“都要”；或在日历页手动添加。",
+                $"The picture holds {items.Count} items with a time, and I could not tell which one you meant, so nothing was staged:\n{list}{rest}\nIn your next message, reply with the date of the one to add (for example \"add the {example} one\"), or \"both\" for all of them; or add it on the Calendar page.");
         return PromptLanguage.L(
             $"原文里有 {items.Count} 处带时间的安排，没看出你要加哪一处，所以没有提日程：\n{list}{rest}\n请把原文连同日期再发一次（第一行写比如“把 {exampleZh}那个加进日历”，下面贴原文），或在日历页手动添加。",
             $"The text holds {items.Count} items with a time, and I could not tell which one you meant, so nothing was staged:\n{list}{rest}\nSend the text again with the date on the first line (for example \"add the {example} one to my calendar\", then the text below it), or add it on the Calendar page.");
