@@ -1,0 +1,9 @@
+model    : Ollama · qwen2.5:3b
+asked    : 用例图里的参与者是什么？
+time     : 3.2s
+answer   : The participants in an use case diagram are external roles that can be people or other systems. Use cases describe what the system does for the participants, which are external to the system itself.
+stamp    : Ollama · qwen2.5:3b
+route    : materials · passages 1
+sorted   : question
+source   : kb-demo.pdf p.1 (keyword)
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/12 15:00–17:00

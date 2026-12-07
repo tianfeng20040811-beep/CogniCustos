@@ -56,7 +56,10 @@
 
     <!-- the month -->
     <Border Grid.Row="2" Grid.Column="0" Name="MonthCard" Classes="surface" Padding="10,8,10,10">
-      <Grid RowDefinitions="Auto,*">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <!-- design 12, F17: why the calendar could not be read, or how many deadlines could not be placed -->
+        <TextBlock Grid.Row="2" Name="CalendarLoadNote" Text="{Binding Calendar.LoadNote}" IsVisible="{Binding Calendar.HasLoadNote}"
+                   FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" Margin="6,8,6,0" />
 
         <ItemsControl Grid.Row="0" ItemsSource="{Binding Calendar.WeekdayHeaders}">
           <ItemsControl.ItemsPanel>
@@ -115,11 +118,10 @@
                           <ItemsControl Classes="dayChips" ItemsSource="{Binding Chips}"
                                         Opacity="{Binding TextOpacity}">
                             <ItemsControl.ItemTemplate>
-                              <DataTemplate x:DataType="sys:String">
-                                <!-- a cut title is shown whole when the pointer rests on it -->
-                                <Border Classes="dayChip" ToolTip.Tip="{Binding}">
-                                  <TextBlock Text="{Binding}" FontSize="12"
-                                             Foreground="{DynamicResource Text1}"
+                              <DataTemplate x:DataType="vm:DayChip">
+                                <!-- a cut title is shown whole when the pointer rests on it; a deadline is red (design 12, 5.3) -->
+                                <Border Classes="dayChip" Classes.deadline="{Binding IsDeadline}" Classes.waiting="{Binding IsWaiting}" ToolTip.Tip="{Binding Tip}">
+                                  <TextBlock Text="{Binding Shown}" FontSize="12"
                                              TextTrimming="CharacterEllipsis" />
                                 </Border>
                               </DataTemplate>
@@ -138,7 +140,7 @@
     </Border>
 
     <!-- the selected day: what is on it, then the form that adds to it -->
-    <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="2" Name="DayPanel" Classes="surface">
+    <Border Grid.Row="2" Grid.RowSpan="1" Grid.Column="2" Name="DayPanel" Classes="surface">
       <Grid RowDefinitions="Auto,*,Auto">
 
         <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{Binding Calendar.SelectedDayLong}" />
@@ -148,37 +150,84 @@
                      IsVisible="{Binding Calendar.DayIsEmpty}" />
           <ScrollViewer Name="DayEntriesScroll" VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl Name="DayEntriesList" ItemsSource="{Binding Calendar.DayEntries}">
+            <!-- design 12, 5.3: the day's calendar items in one order (deadlines first); an entry keeps its own row -->
+            <ItemsControl Name="DayEntriesList" ItemsSource="{Binding Calendar.DayRows}">
               <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:CalendarEntryRow">
-                  <Border Classes="entryRow">
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
-                      <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Classes="caption" Text="{Binding TimeText}" />
-                        <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
-                                   MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
-                      </StackPanel>
-                      <Button Grid.Column="1" Classes="icon" Width="36" Height="36"
-                              Command="{Binding EditCommand}" IsVisible="{Binding !DeleteArmed}"
-                              ToolTip.Tip="{Binding EditText}" AutomationProperties.Name="{Binding EditText}">
-                        <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="14"
-                                   Foreground="{DynamicResource Text2}" />
-                      </Button>
-                      <Button Grid.Column="2" Classes="icon" Width="36" Height="36"
-                              Command="{Binding DeleteCommand}" IsVisible="{Binding !DeleteArmed}"
-                              ToolTip.Tip="{Binding DeleteText}" AutomationProperties.Name="{Binding DeleteText}">
-                        <TextBlock Classes="glyph" Text="&#xE74D;" FontSize="14"
-                                   Foreground="{DynamicResource Text2}" />
-                      </Button>
-                      <!-- the second press is the one that deletes, so it says so in words; Cancel takes the
-                           trash button's place, so a double click cancels instead of deleting -->
-                      <Button Grid.Column="3" Classes="mini danger" VerticalAlignment="Center"
-                              Content="{Binding DeleteText}" Command="{Binding DeleteCommand}"
-                              IsVisible="{Binding DeleteArmed}" />
-                      <Button Grid.Column="4" Classes="mini" Margin="8,0,8,0" VerticalAlignment="Center"
-                              Content="{Binding CancelText}" Command="{Binding CancelDeleteCommand}"
-                              IsVisible="{Binding DeleteArmed}" />
-                    </Grid>
+                <DataTemplate x:DataType="vm:CalendarDayRow">
+                  <Border Classes="rowFrame" Classes.highlight="{Binding IsHighlighted}">
+                    <Panel>
+                      <ContentControl Content="{Binding Entry}" IsVisible="{Binding IsEntry}">
+                        <ContentControl.ContentTemplate>
+                        <DataTemplate x:DataType="vm:CalendarEntryRow">
+                          <Border Classes="entryRow">
+                            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+                              <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                <TextBlock Classes="caption" Text="{Binding TimeText}" />
+                                <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
+                                           MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                              </StackPanel>
+                              <Button Grid.Column="1" Classes="icon" Width="36" Height="36"
+                                      Command="{Binding EditCommand}" IsVisible="{Binding !DeleteArmed}"
+                                      ToolTip.Tip="{Binding EditText}" AutomationProperties.Name="{Binding EditText}">
+                                <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="14"
+                                           Foreground="{DynamicResource Text2}" />
+                              </Button>
+                              <Button Grid.Column="2" Classes="icon" Width="36" Height="36"
+                                      Command="{Binding DeleteCommand}" IsVisible="{Binding !DeleteArmed}"
+                                      ToolTip.Tip="{Binding DeleteText}" AutomationProperties.Name="{Binding DeleteText}">
+                                <TextBlock Classes="glyph" Text="&#xE74D;" FontSize="14"
+                                           Foreground="{DynamicResource Text2}" />
+                              </Button>
+                              <!-- the second press is the one that deletes, so it says so in words; Cancel takes the
+                                   trash button's place, so a double click cancels instead of deleting -->
+                              <Button Grid.Column="3" Classes="mini danger" VerticalAlignment="Center"
+                                      Content="{Binding DeleteText}" Command="{Binding DeleteCommand}"
+                                      IsVisible="{Binding DeleteArmed}" />
+                              <Button Grid.Column="4" Classes="mini" Margin="8,0,8,0" VerticalAlignment="Center"
+                                      Content="{Binding CancelText}" Command="{Binding CancelDeleteCommand}"
+                                      IsVisible="{Binding DeleteArmed}" />
+                            </Grid>
+                          </Border>
+                        </DataTemplate>
+                        </ContentControl.ContentTemplate>
+                      </ContentControl>
+                      <!-- design 12, F13: still waiting in To confirm: labelled, one way to it -->
+                      <Border Classes="entryRow waiting" Name="WaitingRow" IsVisible="{Binding IsWaiting}">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <Border Classes="tagChip portal"><TextBlock Text="{Binding WaitingTag}" /></Border>
+                              <TextBlock Classes="caption" Text="{Binding When}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap" Foreground="{DynamicResource Text2}"
+                                       MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                          </StackPanel>
+                          <Button Grid.Column="1" Name="WaitingOpenInbox" Classes="mini" Margin="8,0,8,0" VerticalAlignment="Center"
+                                  Content="{Binding InboxLabel}" Command="{Binding InboxCommand}" />
+                        </Grid>
+                      </Border>
+                      <Border Classes="entryRow deadline" IsVisible="{Binding IsDeadline}">
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                          <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Classes="caption" Text="{Binding When}" Foreground="{DynamicResource PendingInk}" />
+                            <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
+                                       MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                          </StackPanel>
+                          <Button Grid.Column="1" Name="DeadlineDone" Classes="icon" Width="36" Height="36"
+                                  Command="{Binding DoneCommand}"
+                                  ToolTip.Tip="{Binding DoneName}" AutomationProperties.Name="{Binding DoneName}">
+                            <TextBlock Classes="glyph" Text="&#xE73E;" FontSize="14"
+                                       Foreground="{DynamicResource Text2}" />
+                          </Button>
+                          <Button Grid.Column="2" Name="DeadlineOpenTasks" Classes="icon" Width="36" Height="36"
+                                  Command="{Binding OpenTasksCommand}"
+                                  ToolTip.Tip="{Binding OpenTasksName}" AutomationProperties.Name="{Binding OpenTasksName}">
+                            <TextBlock Classes="glyph" Text="&#xE73A;" FontSize="14"
+                                       Foreground="{DynamicResource Text2}" />
+                          </Button>
+                        </Grid>
+                      </Border>
+                    </Panel>
                   </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -210,11 +259,13 @@
             <Grid ColumnDefinitions="*,12,*">
               <StackPanel Grid.Column="0" Spacing="4">
                 <TextBlock Classes="caption" Text="{Binding Calendar.FormStartLabel}" />
-                <TextBox Classes="field" Text="{Binding Calendar.FormStart}" MaxLength="5" />
+                <TextBox Classes="field" Text="{Binding Calendar.FormStart}" MaxLength="5"
+                         PlaceholderText="{DynamicResource Calendar.AllDay}" />
               </StackPanel>
               <StackPanel Grid.Column="2" Spacing="4">
                 <TextBlock Classes="caption" Text="{Binding Calendar.FormEndLabel}" />
-                <TextBox Classes="field" Text="{Binding Calendar.FormEnd}" MaxLength="5" />
+                <TextBox Classes="field" Text="{Binding Calendar.FormEnd}" MaxLength="5"
+                         PlaceholderText="{DynamicResource Calendar.AllDay}" />
               </StackPanel>
             </Grid>
             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -224,6 +275,16 @@
               <Button Classes="mini" Content="{Binding Calendar.CancelText}"
                       Command="{Binding Calendar.CancelEditCommand}"
                       IsVisible="{Binding Calendar.IsEditing}" />
+            </StackPanel>
+            <!-- design 12, F18: the deleted entry was one thing with a task: does the task go too? -->
+            <StackPanel Name="CalendarPairedAsk" Spacing="6" IsVisible="{Binding Calendar.HasPairedTask}">
+              <TextBlock Text="{Binding Calendar.PairedTaskText}" FontSize="13" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Name="CalendarPairedDelete" Classes="mini" Content="{DynamicResource Calendar.Paired.Delete}"
+                        Command="{Binding Calendar.DeletePairedTaskCommand}" />
+                <Button Name="CalendarPairedKeep" Classes="mini" Content="{DynamicResource Calendar.Paired.Keep}"
+                        Command="{Binding Calendar.KeepPairedTaskCommand}" />
+              </StackPanel>
             </StackPanel>
             <!-- one line is always reserved, so a message does not push the form around -->
             <Panel MinHeight="18">

@@ -241,7 +241,8 @@ public sealed class SqliteRawStore : IRawStore
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"{SelectColumns} ORDER BY id DESC LIMIT {Math.Max(1, limit)};";
+        // design 03, RT-3: what is in the recycle bin is not found by the assistant
+        cmd.CommandText = $"{SelectColumns} WHERE status <> 'binned' ORDER BY id DESC LIMIT {Math.Max(1, limit)};";
         return ReadAll(cmd);
     }
 
@@ -254,7 +255,7 @@ public sealed class SqliteRawStore : IRawStore
         using var cmd = conn.CreateCommand();
         cmd.CommandText = $"""
             {SelectColumns}
-            WHERE title LIKE $q OR summary LIKE $q OR source LIKE $q
+            WHERE (title LIKE $q OR summary LIKE $q OR source LIKE $q) AND status <> 'binned'
             ORDER BY id DESC LIMIT {Math.Max(1, limit)};
             """;
         cmd.Parameters.AddWithValue("$q", "%" + query.Trim() + "%");
@@ -271,6 +272,52 @@ public sealed class SqliteRawStore : IRawStore
         cmd.Parameters.AddWithValue("$s", status);
         cmd.Parameters.AddWithValue("$id", key);
         return cmd.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>Design 06, F10: remember which proposal this piece became.</summary>
+    public void LinkProposal(string id, string proposalId)
+    {
+        if (!int.TryParse(id, out var key)) return;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE raw_artifacts SET proposal_id = $p WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$p", proposalId);
+        cmd.Parameters.AddWithValue("$id", key);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Design 06, F10: the piece a proposal was made from (not a binned one).</summary>
+    public RawArtifact? ForProposal(string proposalId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id FROM raw_artifacts WHERE proposal_id = $p AND status <> 'binned' ORDER BY id DESC LIMIT 1;";
+        cmd.Parameters.AddWithValue("$p", proposalId);
+        var id = cmd.ExecuteScalar();
+        return id is null || id is DBNull ? null : Get(Convert.ToString(id, System.Globalization.CultureInfo.InvariantCulture)!);
+    }
+
+    /// <summary>Deletes the row and its text file, with secure_delete on (design 03, RB-5).</summary>
+    public bool Delete(string id)
+    {
+        if (!int.TryParse(id, out var key)) return false;
+        var artifact = Get(id);
+        if (artifact is null) return false;
+        using (var conn = Open())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA secure_delete = ON; DELETE FROM raw_artifacts WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", key);
+            cmd.ExecuteNonQuery();
+        }
+
+        if (artifact.BytesPath is { } relative)
+        {
+            var path = Path.Combine(_stateDir, relative);
+            try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        return true;
     }
 
     /// <summary>The bytes are readable by the application only, never by a retrieval tool.</summary>

@@ -18,10 +18,16 @@ public sealed class CardItem
         Tag = tag;
     }
 
+    /// <summary>Design 06, F10: the kept piece this card came from (its text can be added to the knowledge base).</summary>
+    public string? RawId { get; set; }
+
     /// <summary>A short chip in front of the title: "重要邮件".</summary>
     public string? Tag { get; set; }
 
     public bool HasTag => !string.IsNullOrWhiteSpace(Tag);
+
+    /// <summary>Design 07, F12: where a calendar entry from a picture got its date (null for everything else).</summary>
+    public CardOrigin? Origin { get; set; }
 
     /// <summary>e.g. "AKP202w Organizational Behavior Test 1".</summary>
     public string Title { get; set; }
@@ -62,6 +68,15 @@ public sealed class CardItem
     /// (the small week instead of a list of rows) and "view plan" opens the plan page.
     /// </summary>
     public StudyPlanSnapshot? Plan { get; set; }
+
+    /// <summary>
+    /// Incoming items from the school portal: what the portal card draws (kind, cleaned title, course,
+    /// dates, submission, the read it came from). Null on every other row.
+    /// </summary>
+    public PortalCardInfo? Portal { get; set; }
+
+    /// <summary>A mail card's facts (design 11): sender, sent time, preview, attachments, what the proposal holds now.</summary>
+    public MailCardInfo? Mail { get; set; }
 
     /// <summary>The one-line form used in dialogs and tooltips.</summary>
     public string Summary => HasWhen ? $"{When} · {Title}" : Title;

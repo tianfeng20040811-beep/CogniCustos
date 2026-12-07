@@ -26,7 +26,7 @@ public sealed class CloudModelService
 
         Settings = SettingsStore.Load(_settingsPath);
         // Register takes (model, baseUrl, key); this call used to pass the two the other way round
-        if (IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        if (IsConfigured && Enabled) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     /// <summary>
@@ -36,7 +36,7 @@ public sealed class CloudModelService
     public void SetGuard(Func<IModelProvider, IModelProvider> guard)
     {
         _guard = guard;
-        if (IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        if (IsConfigured && Enabled) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     /// <summary>
@@ -46,7 +46,7 @@ public sealed class CloudModelService
     public void SetFactory(Func<string, string, string?, IModelProvider> factory)
     {
         _factory = factory;
-        if (IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        if (IsConfigured && Enabled) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     public AppSettings Settings { get; private set; }
@@ -102,7 +102,7 @@ public sealed class CloudModelService
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return (false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The URL must be a full http(s) address."));
 
-        Settings = Settings with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey };
+        Settings = SettingsStore.Load(_settingsPath) with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey, CloudEnabled = true };
         SettingsStore.Save(_settingsPath, Settings);
         Register(model, baseUrl, apiKey);
 
@@ -119,9 +119,31 @@ public sealed class CloudModelService
         _registered = null;
     }
 
+    /// <summary>"先问云端": off keeps the saved model but does not ask it; saved, so a restart keeps it (design 04, G9).</summary>
+    public bool Enabled => Settings.CloudEnabled;
+
+    public (bool Ok, string Message) SetEnabled(bool enabled)
+    {
+        try
+        {
+            Settings = SettingsStore.Load(_settingsPath) with { CloudEnabled = enabled };
+            SettingsStore.Save(_settingsPath, Settings);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+
+        if (enabled && IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        else Unregister();
+        return (true, enabled
+            ? PromptLanguage.L("先问云端，连不上时用本机", "The cloud is asked first; the local model when it cannot be reached")
+            : PromptLanguage.L("不再问云端，只用本机模型", "The cloud is not asked; only the local model answers"));
+    }
+
     public (bool Ok, string Message) ClearCloud()
     {
-        Settings = Settings with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null };
+        Settings = SettingsStore.Load(_settingsPath) with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null };
         SettingsStore.Save(_settingsPath, Settings);
         Unregister();
 

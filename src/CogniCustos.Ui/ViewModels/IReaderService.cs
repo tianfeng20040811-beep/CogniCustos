@@ -7,7 +7,8 @@ public sealed record ReaderPageImage(byte[] Bgra, int Width, int Height);
 public sealed record ReaderSection(int Page, string Title);
 
 /// <summary>Summary + page index, produced by reading the whole file once.</summary>
-public sealed record ReaderOutline(string Summary, IReadOnlyList<ReaderSection> Sections);
+/// <param name="Excerpt">User test round 2 (12-06): no model gave a summary; <paramref name="Summary"/> and the index are cut from the file's own text.</param>
+public sealed record ReaderOutline(string Summary, IReadOnlyList<ReaderSection> Sections, bool Excerpt = false);
 
 /// <summary>
 /// Everything the reader window needs from the outside world, behind one seam.
@@ -48,6 +49,14 @@ public interface IReaderService
     /// </summary>
     Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default) =>
         Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// Design 14: run one quick action (by id) on the text under a selection. The service looks the action up
+    /// itself (instruction, form, reading preferences): the reader hands over no prompt text.
+    /// </summary>
+    Task<ReaderActionResult> RunActionAsync(int page, double x0, double y0, double x1, double y1,
+        string actionId, CancellationToken ct = default) =>
+        Task.FromResult(new ReaderActionResult(ReaderActionStatus.Unsupported, string.Empty, string.Empty, string.Empty, 0, 0));
 
     void Close();
 }

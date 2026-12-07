@@ -6,11 +6,11 @@ namespace CogniCustos.Core;
 
 /// <summary>What one request did, for the record: looked up, proposed, answered.</summary>
 public sealed record RequestTrace(string Question, string Model, IReadOnlyList<string> Retrieved,
-    IReadOnlyList<string> Proposals, string Answer);
+    IReadOnlyList<string> Proposals, string Answer, string? Route = null);
 
 /// <summary>A stored request record. The answer is the model's own words until the student marks it checked.</summary>
 public sealed record StoredRequest(DateTimeOffset At, string Question, string Model, IReadOnlyList<string> Retrieved,
-    IReadOnlyList<string> Proposals, string Answer, int AnswerId, bool Verified);
+    IReadOnlyList<string> Proposals, string Answer, int AnswerId, bool Verified, string? Route = null);
 
 /// <summary>
 /// The sandbox partition (docs/PARTITION-MODEL.md §1.2): a text-only workspace the AI
@@ -208,6 +208,7 @@ public sealed class SandboxStore : ISandbox
             foreach (var line in trace.Retrieved) Add("retrieved", line, "source");
             foreach (var line in trace.Proposals) Add("plan", line, "staged");
             Add("answer", trace.Answer, "unverified");
+            if (!string.IsNullOrWhiteSpace(trace.Route)) Add("route", trace.Route!, "open");
             tx.Commit();
         }
         finally { _gate.Release(); }
@@ -245,10 +246,153 @@ public sealed class SandboxStore : ISandbox
                 List<string> All(string kind) => g.Where(r => r.Kind == kind).Select(r => r.Text).ToList();
                 var answer = g.FirstOrDefault(r => r.Kind == "answer");
                 DateTimeOffset.TryParse(g.First().At, out var at);
+                var route = g.FirstOrDefault(r => r.Kind == "route").Text;
                 return new StoredRequest(at, One("request"), One("model"), All("retrieved"), All("plan"),
-                    One("answer"), answer.Id, answer.Status == "verified");
+                    One("answer"), answer.Id, answer.Status == "verified", string.IsNullOrEmpty(route) ? null : route);
             })
             .ToList();
+    }
+
+    /// <summary>Request records kept: the newest 500 that are also no older than 90 days (design 05, L7).</summary>
+    public const int RequestsKept = 500;
+    public static readonly TimeSpan KeptFor = TimeSpan.FromDays(90);
+
+    /// <summary>How many request records there are.</summary>
+    public int RequestCount()
+    {
+        if (_connectionString is null) return 0;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM sandbox_entries WHERE section = $s AND kind = 'request';";
+        cmd.Parameters.AddWithValue("$s", RequestSection);
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    /// <summary>
+    /// Deletes request records beyond the newest 500 or older than 90 days, and work-log rows older than 90
+    /// days (THOUGHTS.md is rewritten from what is left). Returns how many requests were deleted.
+    /// </summary>
+    public int PruneRequests(DateTimeOffset now)
+    {
+        if (_connectionString is null) return 0;
+        _gate.Wait();
+        try
+        {
+            using var conn = Open();
+            Exec(conn, "PRAGMA secure_delete = ON;");
+            var requests = new List<(string Group, DateTimeOffset At)>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT source_ref, created_at FROM sandbox_entries WHERE section = $s AND kind = 'request' ORDER BY id DESC;";
+                cmd.Parameters.AddWithValue("$s", RequestSection);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    requests.Add((reader.IsDBNull(0) ? "" : reader.GetString(0),
+                        DateTimeOffset.TryParse(reader.GetString(1), out var at) ? at : DateTimeOffset.MinValue));
+            }
+
+            // compared as times in C#, not as strings in SQL (L7)
+            var drop = requests.Select((r, i) => (r, i)).Where(x => x.i >= RequestsKept || now - x.r.At > KeptFor)
+                .Select(x => x.r.Group).Where(g => g.Length > 0).ToList();
+            using var tx = conn.BeginTransaction();
+            foreach (var group in drop)
+            {
+                using var del = conn.CreateCommand();
+                del.Transaction = tx;
+                del.CommandText = "DELETE FROM sandbox_entries WHERE section = $s AND source_ref = $g;";
+                del.Parameters.AddWithValue("$s", RequestSection);
+                del.Parameters.AddWithValue("$g", group);
+                del.ExecuteNonQuery();
+            }
+
+            var thoughts = new List<(int Id, DateTimeOffset At)>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT id, created_at FROM sandbox_entries WHERE section = 'thoughts';";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    thoughts.Add((reader.GetInt32(0), DateTimeOffset.TryParse(reader.GetString(1), out var at) ? at : DateTimeOffset.MinValue));
+            }
+            var oldThoughts = thoughts.Where(t => now - t.At > KeptFor).Select(t => t.Id).ToList();
+            foreach (var id in oldThoughts)
+            {
+                using var del = conn.CreateCommand();
+                del.Transaction = tx;
+                del.CommandText = "DELETE FROM sandbox_entries WHERE id = $id;";
+                del.Parameters.AddWithValue("$id", id);
+                del.ExecuteNonQuery();
+            }
+            tx.Commit();
+            if (oldThoughts.Count > 0 || !ThoughtsMatch(conn)) RewriteThoughts(conn);
+            return drop.Count;
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>Deletes every request record and the whole work log (L8). Returns how many requests were deleted.</summary>
+    public int ClearRequests()
+    {
+        if (_connectionString is null) return 0;
+        _gate.Wait();
+        try
+        {
+            using var conn = Open();
+            Exec(conn, "PRAGMA secure_delete = ON;");
+            int count;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM sandbox_entries WHERE section = $s AND kind = 'request';";
+                cmd.Parameters.AddWithValue("$s", RequestSection);
+                count = Convert.ToInt32(cmd.ExecuteScalar());
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM sandbox_entries WHERE section IN ($s, 'thoughts');";
+                cmd.Parameters.AddWithValue("$s", RequestSection);
+                cmd.ExecuteNonQuery();
+            }
+            RewriteThoughts(conn);
+            return count;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private static void Exec(SqliteConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>THOUGHTS.md holds exactly the work-log lines that are still in the database.</summary>
+    private bool ThoughtsMatch(SqliteConnection conn)
+    {
+        try
+        {
+            var lines = File.Exists(ThoughtsPath) ? File.ReadAllLines(ThoughtsPath).Count(l => l.StartsWith("- [")) : 0;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM sandbox_entries WHERE section = 'thoughts';";
+            return Convert.ToInt32(cmd.ExecuteScalar()) == lines;
+        }
+        catch (IOException) { return true; }
+    }
+
+    private void RewriteThoughts(SqliteConnection conn)
+    {
+        var text = new StringBuilder("# THOUGHTS\n\n");
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT created_at, text FROM sandbox_entries WHERE section = 'thoughts' ORDER BY id;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var at = DateTimeOffset.TryParse(reader.GetString(0), out var when) ? when : DateTimeOffset.Now;
+                text.Append($"- [{at:yyyy-MM-dd HH:mm:ss}] {reader.GetString(1).Replace("\r", " ").Replace("\n", " ")}\n");
+            }
+        }
+        try { File.WriteAllText(ThoughtsPath, text.ToString(), Encoding.UTF8); }
+        catch (IOException) { /* the database is the record; the file is rewritten next time */ }
     }
 
     /// <summary>The latest entry of one section, or null when it was never written.</summary>

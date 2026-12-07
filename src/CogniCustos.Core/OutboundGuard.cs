@@ -27,7 +27,78 @@ public sealed record OutboundQuestion(
     string Endpoint,
     IReadOnlyList<OutboundFinding> Findings,
     string Original,
-    string Redacted);
+    string Redacted)
+{
+    /// <summary>Who raised it (design 05, 5.4): the rules, the local model, or nobody could check.</summary>
+    public OutboundQuestionKind Kind { get; init; } = OutboundQuestionKind.RulesFlagged;
+    public string? Category { get; init; }
+    public string? ModelId { get; init; }
+    /// <summary>For Unscreened: timeout, missing, error or long.</summary>
+    public string? Why { get; init; }
+    /// <summary>What the student typed, at most 400 characters.</summary>
+    public string? Focus { get; init; }
+    public int Seconds { get; init; }
+    public int FocusLength { get; init; }
+    public int CheckedChars { get; init; }
+}
+
+public enum OutboundQuestionKind { RulesFlagged, ModelFlagged, Unscreened }
+
+public enum ScreenKind { Skipped, Clean, Flagged, TimedOut, NoLocalModel, Failed, TooLong }
+
+public sealed record ScreenOutcome(ScreenKind Kind, string? Category, string? ModelId, int Milliseconds, int CheckedChars);
+
+/// <summary>
+/// What the student typed in this request (design 05, K2), carried like <see cref="ChatTurn"/>: entered where
+/// the typing arrives, read by the gate, restored when disposed. Only this text is shown to the local model.
+/// </summary>
+public sealed class OutboundFocus : IDisposable
+{
+    private static readonly AsyncLocal<OutboundFocus?> Slot = new();
+    private readonly OutboundFocus? _outer;
+
+    private OutboundFocus(string text, OutboundFocus? outer)
+    {
+        Text = text;
+        _outer = outer;
+    }
+
+    public static OutboundFocus? Current => Slot.Value;
+
+    public static OutboundFocus Enter(string? typedText)
+    {
+        var focus = new OutboundFocus(string.IsNullOrWhiteSpace(typedText) ? string.Empty : typedText.Trim(), Slot.Value);
+        Slot.Value = focus;
+        return focus;
+    }
+
+    public string Text { get; }
+
+    /// <summary>The gate really handed a request carrying this text to the cloud.</summary>
+    public bool Sent { get; internal set; }
+
+    /// <summary>rules, rules-flagged, model-flagged, unscreened or model-clean (the heaviest of the turn).</summary>
+    public string? Check { get; internal set; }
+    public int? CheckMs { get; internal set; }
+
+    private static readonly string[] Weight = ["rules", "model-clean", "unscreened", "model-flagged", "rules-flagged"];
+
+    internal void Mark(string check, int? ms)
+    {
+        Sent = true;
+        if (Check is null || Array.IndexOf(Weight, check) >= Array.IndexOf(Weight, Check))
+        {
+            Check = check;
+            CheckMs = ms;
+        }
+        if (_outer is not null && _outer.Text == Text) _outer.Mark(check, ms);
+    }
+
+    public void Dispose()
+    {
+        if (ReferenceEquals(Slot.Value, this)) Slot.Value = _outer;
+    }
+}
 
 /// <summary>
 /// The only party that may release flagged text: the user, through the interface. The model
@@ -76,6 +147,149 @@ public sealed class OutboundGuard
     /// <summary>Set by the interface. Null in a headless process: flagged text is then never sent.</summary>
     public IOutboundConsent? Consent { get; set; }
 
+    /// <summary>Whether the local model looks at what the student typed (K9); null or false: rules only.</summary>
+    public Func<bool>? ModelCheckOn { get; set; }
+
+    /// <summary>The local model's look (wired to <see cref="SensitiveContentChecker.ScreenAsync"/>).</summary>
+    public Func<string, CancellationToken, Task<ScreenOutcome>>? Screen { get; set; }
+
+    private readonly Dictionary<string, (ScreenOutcome Outcome, DateTimeOffset At)> _screened = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _oneScreenAtATime = new(1, 1);
+
+    /// <summary>One look per text in ten minutes (K7): the tool loop resends the same words several times.</summary>
+    private async Task<ScreenOutcome> ScreenOnceAsync(string text, CancellationToken ct)
+    {
+        var key = OutboundAudit.Hash(text);
+        lock (_sync)
+        {
+            if (_screened.TryGetValue(key, out var seen) && _now() - seen.At <= RememberFor) return seen.Outcome;
+        }
+
+        await _oneScreenAtATime.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_sync)
+            {
+                if (_screened.TryGetValue(key, out var seen) && _now() - seen.At <= RememberFor) return seen.Outcome;
+            }
+            var outcome = await Screen!(text, ct).ConfigureAwait(false);
+            lock (_sync) _screened[key] = (outcome, _now());
+            return outcome;
+        }
+        finally
+        {
+            _oneScreenAtATime.Release();
+        }
+    }
+
+    private static string WhyOf(ScreenKind kind) => kind switch
+    {
+        ScreenKind.TimedOut => "timeout",
+        ScreenKind.NoLocalModel => "missing",
+        ScreenKind.TooLong => "long",
+        _ => "error",
+    };
+
+    private static string CheckOf(ScreenKind kind) => kind switch
+    {
+        ScreenKind.TimedOut => "model-timeout",
+        ScreenKind.NoLocalModel => "model-missing",
+        ScreenKind.TooLong => "model-partial",
+        _ => "model-error",
+    };
+
+    /// <summary>Six categories in words, for the refusal sentences (the interface has its own).</summary>
+    public static string CategoryName(string? category) => category switch
+    {
+        "password" => PromptLanguage.L("密码、口令或验证码", "a password, passphrase or code"),
+        "id_number" => PromptLanguage.L("证件号码或学号", "an ID or student number"),
+        "contact" => PromptLanguage.L("电话、邮箱或住址", "a phone number, email or home address"),
+        "bank" => PromptLanguage.L("银行卡号或账户", "a bank card or account number"),
+        "health" => PromptLanguage.L("健康信息", "health information"),
+        _ => PromptLanguage.L("其他个人敏感内容", "other personal information"),
+    };
+
+    /// <summary>K1, K6–K8: the rules found nothing; the local model looks at what the student typed, if that applies.</summary>
+    private async Task<string> SendCleanAsync(string endpoint, string hash, int length, string system, string user,
+        Func<string, string, CancellationToken, Task<string>> send, CancellationToken ct)
+    {
+        var focus = OutboundFocus.Current;
+        if (focus is null || focus.Text.Length == 0 || ModelCheckOn?.Invoke() != true || Screen is null)
+            return await SendAndRecordAsync(endpoint, hash, length, flagged: false, "sent", [],
+                () => send(system, user, ct), "rules", null).ConfigureAwait(false);
+
+        var outcome = await ScreenOnceAsync(focus.Text, ct).ConfigureAwait(false);
+        if (outcome.Kind == ScreenKind.Clean)
+            return await SendAndRecordAsync(endpoint, hash, length, flagged: false, "sent", [],
+                () => send(system, user, ct), "model-clean", outcome.Milliseconds).ConfigureAwait(false);
+
+        var flagged = outcome.Kind == ScreenKind.Flagged;
+        var check = flagged ? "model-flagged" : CheckOf(outcome.Kind);
+        var reasons = flagged ? new List<string> { "local-model: " + (outcome.Category ?? "other") } : [];
+        var key = flagged ? $"model:{outcome.Category}:{OutboundAudit.Hash(focus.Text)}" : "unscreened:" + WhyOf(outcome.Kind);
+
+        var choice = Remembered(key);
+        if (choice is null)
+        {
+            if (Consent is not { } consent)
+            {
+                Record(endpoint, hash, length, flagged, "refused-no-consent", reasons, check, outcome.Milliseconds);
+                var reason = outcome.Kind switch
+                {
+                    ScreenKind.TimedOut => PromptLanguage.L("超时", "it timed out"),
+                    ScreenKind.NoLocalModel => PromptLanguage.L("没有能用的本机模型", "no local model could be used"),
+                    ScreenKind.TooLong => PromptLanguage.L("内容太长，只看了开头", "the text is long and only its start was checked"),
+                    _ => PromptLanguage.L("模型没有给出结论", "the model gave no verdict"),
+                };
+                throw new OutboundRefusedException(flagged
+                    ? PromptLanguage.L($"本机模型认为要发往云端的这段话可能含有{CategoryName(outcome.Category)}，而这里没有人能确认，所以没有发送。",
+                        $"The local model thinks what was about to go to the cloud may contain {CategoryName(outcome.Category)}, and nobody is here to confirm, so nothing was sent.")
+                    : PromptLanguage.L($"发云端前的本机模型检查这次没做成（{reason}），而这里没有人能确认，所以没有发送。",
+                        $"The local-model check before the cloud could not run this time ({reason}), and nobody is here to confirm, so nothing was sent."),
+                    "refused-no-consent");
+            }
+
+            await _oneQuestionAtATime.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                choice = Remembered(key);
+                if (choice is null)
+                {
+                    var shown = focus.Text.Length <= SensitiveContentChecker.ScreenChars ? focus.Text : focus.Text[..SensitiveContentChecker.ScreenChars];
+                    var question = new OutboundQuestion(endpoint, [], Truncate(user, 4000), Truncate(user, 4000))
+                    {
+                        Kind = flagged ? OutboundQuestionKind.ModelFlagged : OutboundQuestionKind.Unscreened,
+                        Category = outcome.Category,
+                        ModelId = outcome.ModelId,
+                        Why = flagged ? null : WhyOf(outcome.Kind),
+                        Focus = shown,
+                        Seconds = (int)Math.Round(outcome.Milliseconds / 1000.0),
+                        FocusLength = focus.Text.Length,
+                        CheckedChars = outcome.CheckedChars,
+                    };
+                    choice = await consent.AskAsync(question, ct).ConfigureAwait(false);
+                    if (choice == OutboundChoice.SendRedacted) choice = OutboundChoice.SendOriginal; // there is no redacted version here
+                    if (choice != OutboundChoice.Cancel) Remember(key, choice.Value);
+                }
+            }
+            finally
+            {
+                _oneQuestionAtATime.Release();
+            }
+        }
+
+        if (choice == OutboundChoice.Cancel)
+        {
+            Record(endpoint, hash, length, flagged, "refused-by-user", reasons, check, outcome.Milliseconds);
+            throw new OutboundRefusedException(PromptLanguage.L(
+                "没有发送：你在发送前的确认里选择了不发送。",
+                "Not sent: you chose not to send it when asked before sending."), "refused-by-user");
+        }
+
+        return await SendAndRecordAsync(endpoint, hash, length, flagged, flagged ? "sent-after-consent" : "sent-unscreened", reasons,
+            () => send(system, user, ct), check, outcome.Milliseconds, flagged ? "model-flagged" : "unscreened").ConfigureAwait(false);
+    }
+
     /// <summary>Forget remembered decisions (tests, and a future "ask me again" button).</summary>
     public void Forget()
     {
@@ -97,10 +311,7 @@ public sealed class OutboundGuard
         var length = system.Length + user.Length;
 
         if (findings.Count == 0)
-        {
-            return await SendAndRecordAsync(endpoint, hash, length, flagged: false, "sent", [],
-                () => send(system, user, ct)).ConfigureAwait(false);
-        }
+            return await SendCleanAsync(endpoint, hash, length, system, user, send, ct).ConfigureAwait(false);
 
         var reasons = findings.Select(f => $"{f.Kind}: {Mask(f.Value)}").Distinct().ToList();
         var key = string.Join("|", findings.Select(f => f.Kind + ":" + f.Value).Distinct().OrderBy(k => k, StringComparer.Ordinal));
@@ -142,11 +353,11 @@ public sealed class OutboundGuard
             case OutboundChoice.SendRedacted:
                 return await SendAndRecordAsync(endpoint, hash, length, flagged: true, "sent-redacted", reasons,
                     () => send(SensitiveContentChecker.RedactForSending(system),
-                        SensitiveContentChecker.RedactForSending(user), ct)).ConfigureAwait(false);
+                        SensitiveContentChecker.RedactForSending(user), ct), "rules", null, "rules-flagged").ConfigureAwait(false);
 
             case OutboundChoice.SendOriginal:
                 return await SendAndRecordAsync(endpoint, hash, length, flagged: true, "sent-after-consent", reasons,
-                    () => send(system, user, ct)).ConfigureAwait(false);
+                    () => send(system, user, ct), "rules", null, "rules-flagged").ConfigureAwait(false);
 
             default:
                 Record(endpoint, hash, length, flagged: true, "refused-by-user", reasons);
@@ -163,21 +374,38 @@ public sealed class OutboundGuard
     /// failed — it used to be recorded as "sent" before the request was even made.
     /// </summary>
     private async Task<string> SendAndRecordAsync(string endpoint, string hash, int length, bool flagged,
-        string decision, IReadOnlyList<string> reasons, Func<Task<string>> send)
+        string decision, IReadOnlyList<string> reasons, Func<Task<string>> send, string? check = null, int? checkMs = null,
+        string? turnCheck = null)
     {
         string reply;
+        // the turn knows it went to the cloud, and how it was checked (design 05, K11, L1)
+        OutboundFocus.Current?.Mark(turnCheck ?? check ?? "rules", checkMs);
+        // the cloud wait counts from here: the local check and any question are over (design 04, W3)
+        ChatTurn.Current?.MarkSent();
         try
         {
             reply = await send().ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
-            var detail = reasons.Concat(["attempted: " + decision, "error: " + OneLine(ex.Message)]).ToList();
-            Record(endpoint, hash, length, flagged, "send-failed", detail);
+            // it had left the device but no answer came: no reply in time, or the request was stopped (W6)
+            var detail = reasons.Concat(["attempted: " + decision,
+                "error: " + (ex is TimeoutException ? "no reply within the time limit" : "stopped before a reply")]).ToList();
+            Record(endpoint, hash, length, flagged, "sent-no-reply", detail, check, checkMs);
             throw;
         }
+        catch (Exception ex)
+        {
+            var detail = reasons.Concat(["attempted: " + decision, "error: " + OneLine(ex.Message)]).ToList();
+            Record(endpoint, hash, length, flagged, "send-failed", detail, check, checkMs);
+            throw;
+        }
+        finally
+        {
+            ChatTurn.Current?.MarkDone();
+        }
 
-        Record(endpoint, hash, length, flagged, decision, reasons);
+        Record(endpoint, hash, length, flagged, decision, reasons, check, checkMs);
         return reply;
     }
 
@@ -217,8 +445,9 @@ public sealed class OutboundGuard
         lock (_sync) _remembered[key] = (choice, _now());
     }
 
-    private void Record(string endpoint, string hash, int length, bool flagged, string decision, IReadOnlyList<string> reasons) =>
-        _audit.Record(new OutboundRecord(_now(), endpoint, hash, length, flagged, decision, reasons));
+    private void Record(string endpoint, string hash, int length, bool flagged, string decision, IReadOnlyList<string> reasons,
+        string? check = null, int? checkMs = null) =>
+        _audit.Record(new OutboundRecord(_now(), endpoint, hash, length, flagged, decision, reasons, check, checkMs));
 
     /// <summary>The audit never holds the value itself: the last two characters at most.</summary>
     private static string Mask(string value) =>

@@ -24,6 +24,9 @@ public sealed record AppSettings
     /// <summary>The interface language last chosen ("zh" / "en"); null means "use the default".</summary>
     public string? UiLanguage { get; init; }
 
+    /// <summary>Design 03, F15: read the portal once a day while the app is open. Off by default; only the student turns it on.</summary>
+    public bool PortalDailyRead { get; init; }
+
     /// <summary>
     /// Folder for the big things (database, knowledge base, models, downloaded material). Null
     /// means "inside the per-user folder"; the settings themselves never follow this.
@@ -35,6 +38,12 @@ public sealed record AppSettings
 
     /// <summary>File name of the bundled model last installed (which size the person picked).</summary>
     public string? LocalModelFile { get; init; }
+
+    /// <summary>False: the saved cloud model is kept but not asked. True by default, so older files behave as before (design 04, M13).</summary>
+    public bool CloudEnabled { get; init; } = true;
+
+    /// <summary>The Ollama model the Vision role uses; null is the recommended one, or an installed size of it (ModelRoleService.PickVisionTag).</summary>
+    public string? VisionModel { get; init; }
 
     /// <summary>False after the bundled model has been removed (or before it was ever installed).</summary>
     public bool BuiltInInstalled { get; init; } = true;
@@ -53,13 +62,34 @@ public sealed record AppSettings
     public System.Collections.Generic.List<string>? WebSources { get; init; }
 
     /// <summary>Read mail from Thunderbird's local store (the default: no protocol, no password).</summary>
-    public bool UseThunderbird { get; init; } = true;
+    public bool UseThunderbird { get; init; } = false;
+
+    /// <summary>
+    /// Whether the local model looks at what the student typed before it goes to the cloud (design 05, K9).
+    /// Null follows the machine: on when a local reasoning model is registered.
+    /// </summary>
+    public bool? OutboundModelCheck { get; init; }
+
+    /// <summary>Design F1: tools go through the in-process MCP services. Null or true = on; false = direct calls.</summary>
+    public bool? UseMcp { get; init; }
+
+    /// <summary>Where course files from the portal are saved; null is the data folder's portal-files (real portal check, 12-06).</summary>
+    public string? PortalFilesRoot { get; init; }
+
+    /// <summary>A folder chosen for one course (course code → folder); a course not listed goes under the root.</summary>
+    public System.Collections.Generic.Dictionary<string, string>? PortalCourseFolders { get; init; }
+
+    /// <summary>The courses the portal showed (course code → "code name"), so each gets a folder named after it.</summary>
+    public System.Collections.Generic.Dictionary<string, string>? PortalCourseNames { get; init; }
 
     /// <summary>
     /// Thunderbird folders the user turned off ("account/folder"). Null or empty means
     /// "read everything that was found", so a fresh profile needs no configuration.
     /// </summary>
     public System.Collections.Generic.List<string>? MutedMailFolders { get; init; }
+
+    /// <summary>The reader's quick actions and reading preferences (design 14). Null means the defaults.</summary>
+    public ReaderSettings? Reader { get; init; }
 
     /// <summary>Email accounts the daily fetch may read (advanced manual IMAP; see <see cref="EmailAccount"/>).</summary>
     public System.Collections.Generic.List<EmailAccount>? EmailAccounts { get; init; }
@@ -75,15 +105,31 @@ public sealed record AppSettings
     public string OllamaModel { get; init; } = "qwen2.5:7b";
     public string? PortalSidecarUrl { get; init; }
 
-    /// <summary>The course site's dashboard, e.g. https://elearning.usm.my/sidang2627/my/ (saved when the person signs in).</summary>
+    /// <summary>The course site's dashboard, e.g. https://elearning.usm.my/sidang2627/my/ (saved when the person saves the address).</summary>
     public string? PortalSeedUrl { get; init; }
+
+    /// <summary>
+    /// The sign-in window's browser folder (portal-profile) was in use at sign-out: it is deleted at the
+    /// next start, and this flag is then cleared.
+    /// </summary>
+    public bool PortalProfilePendingDelete { get; init; }
     public string AiName { get; init; } = "CogniCustos 助手";
+
+    /// <summary>Study plan (UC09): the student's subject colours (a word in the task names and a colour number).</summary>
+    public System.Collections.Generic.List<PlanSubjectColor>? StudyPlanColors { get; init; }
+
+    /// <summary>Study plan: how calendar entries are drawn on the plan page ("grey" or "navy").</summary>
+    public string? StudyPlanLook { get; init; }
 
     /// <summary>Any OpenAI-compatible endpoint. Ollama's /v1 shim works for testing the outbound gate.</summary>
     public string? CloudBaseUrl { get; init; }
     public string? CloudModel { get; init; } = "qwen2.5:7b";
     public string? CloudApiKey { get; init; }
 }
+
+/// <summary>A study plan subject colour: every task whose name contains the subject takes colour number Hue.</summary>
+public sealed record PlanSubjectColor(string Subject, int Hue);
+
 
 public static class SettingsStore
 {
@@ -98,30 +144,126 @@ public static class SettingsStore
         AllowTrailingCommas = true
     };
 
+    /// <summary>
+    /// User test 12-06, round 2: the language was Chinese, the app was opened again, and it was English while the
+    /// file still said "zh". The window saves on the UI thread while the daily read, the warm-up and the model
+    /// probes read on other threads; a read that met a save half-way (an empty file, or the file still open for
+    /// writing) used to come back as "nothing saved", so that start used the defaults, and the next save wrote
+    /// those defaults over every choice. Now one process reads and writes the file one at a time, a save replaces
+    /// the file in one step (a reader sees the old file or the new one, never half of it), and a file that is only
+    /// busy is read again instead of being taken for broken.
+    /// </summary>
+    private static readonly object Gate = new();
+
+    private const int BusyTries = 20;
+    private static readonly TimeSpan BusyWait = TimeSpan.FromMilliseconds(25);
+
     public static AppSettings Load(string path)
     {
-        if (!File.Exists(path)) return new AppSettings { SchemaVersion = CurrentVersion };
+        lock (Gate)
+        {
+            if (!File.Exists(path)) return new AppSettings { SchemaVersion = CurrentVersion };
 
-        try
-        {
-            var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Options)
-                           ?? new AppSettings();
-            return SettingsMigrations.Apply(settings) with { SchemaVersion = CurrentVersion };
+            string text;
+            try
+            {
+                text = ReadWhenFree(path);
+            }
+            catch (FileNotFoundException)
+            {
+                return new AppSettings { SchemaVersion = CurrentVersion };
+            }
+            catch (Exception)
+            {
+                // still busy after every try (another program holds it): the file is not broken, so no copy is kept
+                return new AppSettings { SchemaVersion = CurrentVersion };
+            }
+
+            try
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(text, Options)
+                               ?? new AppSettings();
+                return SettingsMigrations.Apply(settings) with { SchemaVersion = CurrentVersion };
+            }
+            catch (Exception)
+            {
+                // an unreadable file must not be silently thrown away: keep a copy, then start clean
+                TryKeepBroken(path);
+                return new AppSettings { SchemaVersion = CurrentVersion };
+            }
         }
-        catch (Exception)
+    }
+
+    /// <summary>
+    /// Read, change and save while holding the same gate as <see cref="Load"/> and <see cref="Save"/>, so a save made
+    /// elsewhere in this process cannot land in between and be lost. <paramref name="change"/> returns null to leave
+    /// the file as it is. Returns what is in the file afterwards.
+    /// </summary>
+    public static AppSettings Update(string path, Func<AppSettings, AppSettings?> change)
+    {
+        lock (Gate)
         {
-            // an unreadable file must not be silently thrown away: keep a copy, then start clean
-            TryKeepBroken(path);
-            return new AppSettings { SchemaVersion = CurrentVersion };
+            var current = Load(path);
+            var next = change(current);
+            if (next is null) return current;
+            Save(path, next);
+            return next with { SchemaVersion = CurrentVersion };
         }
     }
 
     public static void Save(string path, AppSettings settings)
     {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(path,
-            JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion }, Options));
+        var text = JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion }, Options);
+        lock (Gate)
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            // written beside the file, then moved over it in one step
+            var temp = path + ".saving-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8];
+            File.WriteAllText(temp, text);
+            try
+            {
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        File.Move(temp, path, overwrite: true);
+                        return;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < BusyTries)
+                    {
+                        Thread.Sleep(BusyWait); // another program is reading it right now
+                    }
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { /* a stray temp file harms nothing */ }
+            }
+        }
+    }
+
+    /// <summary>Reads the whole file, letting a save replace it meanwhile; a file busy for a moment is read again.</summary>
+    private static string ReadWhenFree(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
+                var text = reader.ReadToEnd();
+                // an empty file is what an older build leaves while it is still writing; a real empty file stays empty
+                if (text.Length > 0 || attempt >= 3) return text;
+            }
+            catch (Exception ex) when (ex is IOException and not FileNotFoundException or UnauthorizedAccessException && attempt < BusyTries)
+            {
+                // busy: try again below
+            }
+
+            Thread.Sleep(BusyWait);
+        }
     }
 
     private static void TryKeepBroken(string path)
@@ -163,68 +305,141 @@ public static class SettingsMigrations
 /// <param name="Kind"><see cref="BlockKind"/> or <see cref="TaskKind"/>.</param>
 /// <param name="At">When the block starts, or when the task is due (local time).</param>
 /// <param name="End">When the block ends; null for a task or a block without a usable end.</param>
-public sealed record DueReminder(string Kind, int Id, string Title, DateTimeOffset At, DateTimeOffset? End)
+/// <param name="ReminderKey">The key of design 12, 3.3, when the reminder came from <see cref="ReminderRules.Attention"/>.</param>
+public sealed record DueReminder(string Kind, int Id, string Title, DateTimeOffset At, DateTimeOffset? End, string? ReminderKey = null)
 {
     public const string BlockKind = "block";
     public const string TaskKind = "task";
 
     /// <summary>One key per item and time: a block moved to another time reminds again.</summary>
-    public string Key => $"{Kind}:{Id}:{At.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture)}";
+    public string Key => ReminderKey ?? $"{Kind}:{Id}:{At.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture)}";
 }
 
+/// <summary>One row of the Today list (design 12, R10); rows with <see cref="Reminding"/> are the reminder cards.</summary>
+/// <param name="Key">The key of 3.3; a row in no window uses <see cref="ItemRef"/>.</param>
+/// <param name="Kind">"block" or "task".</param>
+/// <param name="Phase">One of the phase constants on <see cref="ReminderRules"/>.</param>
+/// <param name="ItemRef">The <see cref="CalendarItem.Ref"/> it comes from.</param>
+/// <param name="At">A block's start (an all-day block: its day at 00:00); a deadline's time, or its day at 00:00.</param>
+/// <param name="Timed">The block or deadline has a clock time.</param>
+/// <param name="Reminding">In its window now and not dismissed.</param>
+/// <param name="Priority">Card order, smaller first.</param>
+/// <param name="OverdueDays">Today minus the due day; 0 when not overdue.</param>
+public sealed record AttentionItem(
+    string Key, string Kind, string Phase, string ItemRef, string Title, DateTime At, DateTime? End,
+    bool Timed, bool Reminding, int Priority, int OverdueDays);
+
 /// <summary>
-/// When something reminds the student (plan B5, proposal case T9). Pure: the caller gives the
-/// clock and remembers what it already showed, so the timer below and the demo application
-/// share one rule.
+/// When something reminds the student (design 12, 3.3; proposal case T9). Pure: the caller gives the
+/// clock and the dismissed keys, so the timer below, the demo application and the tests share one rule.
 /// </summary>
 public static class ReminderRules
 {
     /// <summary>A calendar block reminds from this long before it starts …</summary>
     public static readonly TimeSpan BlockLead = TimeSpan.FromMinutes(15);
 
-    /// <summary>… until this long after it started; later than that it is no reminder any more.</summary>
+    /// <summary>… until it ends; a block without a usable end ends this long after its start.</summary>
     public static readonly TimeSpan BlockGrace = TimeSpan.FromMinutes(5);
 
-    /// <summary>A task reminds while it is due within this long …</summary>
-    public static readonly TimeSpan TaskLead = TimeSpan.FromHours(24);
+    /// <summary>A deadline that passed still reminds for this long (O6).</summary>
+    public static readonly TimeSpan OverdueWindow = TimeSpan.FromHours(24);
 
-    /// <summary>… or at most this long overdue.</summary>
-    public static readonly TimeSpan TaskOverdue = TimeSpan.FromHours(12);
+    public const string Later = "later", Soon = "soon", Started = "started", AllDayToday = "allday-today", Before = "before",
+        DueTomorrow = "due-tomorrow", DueToday = "due-today", Overdue = "overdue";
 
-    /// <summary>Everything that should remind at <paramref name="now"/>, soonest first.</summary>
-    public static IReadOnlyList<DueReminder> Due(IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateTimeOffset now)
+    /// <summary>Everything that should remind at <paramref name="now"/>, soonest first (the old shell's view of <see cref="Attention"/>).</summary>
+    public static IReadOnlyList<DueReminder> Due(IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateTimeOffset now) =>
+        Attention(tasks, blocks, now.LocalDateTime)
+            .Where(a => a.Reminding)
+            .OrderBy(a => a.At)
+            .Select(a => new DueReminder(a.Kind, int.Parse(a.ItemRef[(a.ItemRef.IndexOf(':') + 1)..], CultureInfo.InvariantCulture), a.Title,
+                new DateTimeOffset(a.At), a.End is { } end ? new DateTimeOffset(end) : null, a.Key))
+            .ToList();
+
+    /// <summary>The Today list at <paramref name="now"/> (local time), in order. Only blocks dated today or tomorrow are looked at.</summary>
+    public static IReadOnlyList<AttentionItem> Attention(
+        IEnumerable<TaskItem> tasks, IEnumerable<ScheduleBlock> blocks, DateTime now, IReadOnlySet<string>? dismissed = null)
     {
-        var due = new List<DueReminder>();
-        foreach (var block in blocks)
+        var today = DateOnly.FromDateTime(now);
+        var tomorrow = today.AddDays(1);
+        var near = blocks.Where(b => DateOnly.TryParseExact(b.Date?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                                     && (d == today || d == tomorrow));
+        var items = CalendarItems.Build(tasks, near, DateOnly.MinValue, tomorrow);
+        // design 12, F18: a study plan block whose task is done reminds no more
+        var doneIds = tasks.Where(t => t.Done).Select(t => t.Id).ToHashSet();
+        var finished = near.Where(b => b.TaskId is { } id && doneIds.Contains(id) && StudyPlanner.IsStudyTitle(b.Title ?? string.Empty))
+            .Select(b => b.Id).ToHashSet();
+
+        var overdue = new List<(AttentionItem Row, DateTime Order)>();
+        var todays = new List<AttentionItem>();
+        var tomorrows = new List<(AttentionItem Row, int Group, DateTime Order)>();
+
+        AttentionItem Row(CalendarItem item, string kind, string phase, string? key, DateTime at, DateTime? end, bool inWindow, int priority, int overdueDays = 0)
         {
-            if (!TryParseLocal(block.Date, block.Start, out var start)) continue;
-            if (now < start - BlockLead || now > start + BlockGrace) continue;
-            DateTimeOffset? end = TryParseLocal(block.Date, block.End, out var e) && e > start ? e : null;
-            due.Add(new DueReminder(DueReminder.BlockKind, block.Id, block.Title, start, end));
+            var k = key ?? item.Ref;
+            var reminding = key is not null && inWindow && dismissed?.Contains(k) != true;
+            return new AttentionItem(k, kind, phase, item.Ref, item.Title, at, end, item.Clock == CalendarItem.Timed, reminding, priority, overdueDays);
         }
 
-        foreach (var task in tasks)
+        foreach (var item in items)
         {
-            if (task.Done || string.IsNullOrWhiteSpace(task.Due)) continue;
-            if (!DateTimeOffset.TryParse(task.Due, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var at)) continue;
-            // a deadline written as a date only is due through that day, not at its first minute
-            var last = task.Due.Trim().Length == 10 && at.TimeOfDay == TimeSpan.Zero ? at.AddDays(1) : at;
-            if (at - now > TaskLead || now - last > TaskOverdue) continue;
-            due.Add(new DueReminder(DueReminder.TaskKind, task.Id, task.Title, at, null));
+            if (item.Kind == CalendarItem.Entry && finished.Contains(item.Id)) continue;
+            var dayStart = item.Day.ToDateTime(TimeOnly.MinValue);
+            var date = item.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (item.Kind == CalendarItem.Entry)
+            {
+                if (item.Clock == CalendarItem.Timed)
+                {
+                    var s = item.Day.ToDateTime(item.Start!.Value);
+                    var e = item.End is { } en ? item.Day.ToDateTime(en) : s + BlockGrace;
+                    var stamp = $"entry:{item.Id}:{date}T{item.Start.Value.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+                    AttentionItem? row = null;
+                    if (now >= e) continue;
+                    if (now >= s - BlockLead)
+                        row = Row(item, DueReminder.BlockKind, now < s ? Soon : Started, stamp, s, item.End is null ? null : e, true, 10);
+                    else if (item.Day == tomorrow && item.PairedTaskId is not null)
+                        row = Row(item, DueReminder.BlockKind, Before, stamp + ":before", s, item.End is null ? null : e, true, 50);
+                    else if (item.Day == today)
+                        row = Row(item, DueReminder.BlockKind, Later, null, s, item.End is null ? null : e, false, 0);
+                    if (row is null) continue;
+                    if (item.Day == today) todays.Add(row);
+                    else tomorrows.Add((row, 0, s));
+                }
+                else if (item.Day == today)
+                {
+                    todays.Add(item.Clock == CalendarItem.AllDay
+                        ? Row(item, DueReminder.BlockKind, AllDayToday, $"entry:{item.Id}:{date}:allday", dayStart, null, true, 40)
+                        : Row(item, DueReminder.BlockKind, Later, null, dayStart, null, false, 0));
+                }
+                continue;
+            }
+
+            // a deadline: T is its time, or the end of its day
+            var due = item.Start is { } time
+                ? $"{date}T{time.ToString("HH:mm", CultureInfo.InvariantCulture)}"
+                : date;
+            var at = item.Start is { } t2 ? item.Day.ToDateTime(t2) : dayStart;
+            var limit = item.Start is { } t3 ? item.Day.ToDateTime(t3) : dayStart.AddDays(1);
+            if (now >= limit)
+            {
+                var days = today.DayNumber - item.Day.DayNumber;
+                overdue.Add((Row(item, DueReminder.TaskKind, Overdue, $"deadline:{item.Id}:{due}:over", at, null, now < limit + OverdueWindow, 30, days), limit));
+            }
+            else if (item.Day == today)
+                todays.Add(Row(item, DueReminder.TaskKind, DueToday, $"deadline:{item.Id}:{due}:day", at, null, true, 20));
+            else if (item.Day == tomorrow)
+                tomorrows.Add((Row(item, DueReminder.TaskKind, DueTomorrow, $"deadline:{item.Id}:{due}:before", at, null, true, 60), 1, limit));
         }
 
-        return due.OrderBy(r => r.At).ToList();
+        return overdue.OrderBy(o => o.Order).ThenBy(o => o.Row.Key, StringComparer.Ordinal).Select(o => o.Row)
+            .Concat(todays)
+            .Concat(tomorrows.OrderBy(t => t.Group).ThenBy(t => t.Order).ThenBy(t => t.Row.Key, StringComparer.Ordinal).Select(t => t.Row))
+            .ToList();
     }
 
-    private static bool TryParseLocal(string date, string time, out DateTimeOffset at)
-    {
-        at = default;
-        if (!DateTime.TryParseExact(date + " " + time, ["yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm"], CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeLocal, out var local))
-            return false;
-        at = new DateTimeOffset(local);
-        return true;
-    }
+    /// <summary>The cards: reminding rows by priority, then time, then key.</summary>
+    public static IReadOnlyList<AttentionItem> Cards(IEnumerable<AttentionItem> list) =>
+        list.Where(a => a.Reminding).OrderBy(a => a.Priority).ThenBy(a => a.At).ThenBy(a => a.Key, StringComparer.Ordinal).ToList();
 }
 
 /// <summary>
@@ -235,7 +450,7 @@ public sealed class ReminderService : IDisposable
 {
     private readonly ITaskStore _tasks;
     private readonly System.Threading.Timer _timer;
-    private readonly HashSet<int> _fired = new();
+    private readonly HashSet<string> _fired = new();
     private readonly object _sync = new();
 
     public ReminderService(ITaskStore tasks, TimeSpan? interval = null)
@@ -257,7 +472,7 @@ public sealed class ReminderService : IDisposable
             {
                 lock (_sync)
                 {
-                    if (!_fired.Add(reminder.Id)) continue;
+                    if (!_fired.Add(reminder.Key)) continue;
                 }
                 ReminderRaised?.Invoke($"提醒：#{reminder.Id} {reminder.Title}（{reminder.At:MM-dd HH:mm}）");
             }

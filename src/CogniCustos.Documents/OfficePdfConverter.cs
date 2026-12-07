@@ -18,7 +18,15 @@ namespace CogniCustos.Documents;
 /// </summary>
 public static class OfficePdfConverter
 {
+    /// <summary>Review B5 (12-07): messages in English when the UI is English (set with the prompt language).</summary>
+    public static bool English { get; set; }
+
+    private static string L(string zh, string en) => English ? en : zh;
+
     private static readonly string[] OfficeExtensions = [".doc", ".docx", ".ppt", ".pptx"];
+
+    internal const string SaveAsZh = "请用 Office 的「另存为 → PDF」导出一份，再用资料精读打开那个 PDF。";
+    internal const string SaveAsEn = "Please export a copy with Office's \"Save as → PDF\" and open that PDF in Close reading.";
 
     public static bool IsOfficeDocument(string path) =>
         OfficeExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
@@ -30,11 +38,11 @@ public static class OfficePdfConverter
     [SupportedOSPlatform("windows")]
     public static string? TryConvert(string source, string pdfPath, TimeSpan timeout, Action<string>? log = null)
     {
-        if (!OperatingSystem.IsWindows()) return "只有 Windows 上才能自动转换 Office 文件；请另存为 PDF 再打开。";
-        if (!File.Exists(source)) return "文件不存在：" + source;
+        if (!OperatingSystem.IsWindows()) return L("只有 Windows 上才能自动转换 Office 文件；请另存为 PDF 再打开。", "Office files can only be converted automatically on Windows; please save as PDF and open that.");
+        if (!File.Exists(source)) return L("文件不存在：", "File not found: ") + source;
 
         var powershell = PowershellPath();
-        if (powershell is null) return "找不到 PowerShell，无法调用 Office 转换；请另存为 PDF 再打开。";
+        if (powershell is null) return L("找不到 PowerShell，无法调用 Office 转换；请另存为 PDF 再打开。", "PowerShell was not found, so Office cannot be asked to convert; please save as PDF and open that.");
 
         var directory = Path.GetDirectoryName(pdfPath)!;
         Directory.CreateDirectory(directory);
@@ -48,8 +56,8 @@ public static class OfficePdfConverter
         if (probe.StartsWith("FAIL " + today, StringComparison.Ordinal))
         {
             log?.Invoke("office bridge already failed today; failing fast");
-            return "这台机器今天已经试过：Office 自动转换不可用（Word/PowerPoint 不接受自动化）。\n"
-                   + "请用 Office 的「另存为 → PDF」导出一份，再用点读打开那个 PDF。";
+            return L("这台机器今天已经试过：Office 自动转换不可用（Word/PowerPoint 不接受自动化）。\n" + SaveAsZh,
+                "Already tried today on this computer: automatic Office conversion is not available (Word/PowerPoint refuse automation).\n" + SaveAsEn);
         }
 
         var scriptPath = Path.Combine(directory, "office-to-pdf.ps1");
@@ -88,7 +96,7 @@ public static class OfficePdfConverter
 
             log?.Invoke("powershell: starting conversion");
             using var process = Process.Start(start);
-            if (process is null) return "无法启动 PowerShell。";
+            if (process is null) return L("无法启动 PowerShell。", "PowerShell could not be started.");
 
             if (!process.WaitForExit((int)timeout.TotalMilliseconds))
             {
@@ -96,8 +104,8 @@ public static class OfficePdfConverter
                 // point of running it out of process.
                 try { process.Kill(entireProcessTree: true); } catch { }
                 Remember(probePath, "FAIL " + today + " timeout");
-                return "Office 自动转换没有响应，已经放弃（这台机器上的 Word/PowerPoint 不接受自动化）。\n"
-                       + "请用 Office 的「另存为 → PDF」导出一份，再用点读打开那个 PDF。";
+                return L("Office 自动转换没有响应，已经放弃（这台机器上的 Word/PowerPoint 不接受自动化）。\n" + SaveAsZh,
+                    "Automatic Office conversion did not respond and was stopped (Word/PowerPoint on this computer refuse automation).\n" + SaveAsEn);
             }
 
             var text = ReadIfExists(resultPath);
@@ -111,13 +119,13 @@ public static class OfficePdfConverter
 
             Remember(probePath, "FAIL " + today + " " + Clip(text, 120).Replace('\n', ' '));
             return text.Length == 0
-                ? "转换失败：Office 没有生成 PDF（需要本机安装 Word / PowerPoint）。"
-                : "转换失败：" + Clip(text, 300);
+                ? L("转换失败：Office 没有生成 PDF（需要本机安装 Word / PowerPoint）。", "Conversion failed: Office made no PDF (Word / PowerPoint must be installed on this computer).")
+                : L("转换失败：", "Conversion failed: ") + Clip(text, 300);
         }
         catch (Exception ex)
         {
             Remember(probePath, "FAIL " + today + " " + ex.Message.Replace('\n', ' '));
-            return "转换失败：" + Innermost(ex).Message;
+            return L("转换失败：", "Conversion failed: ") + Innermost(ex).Message;
         }
         finally
         {

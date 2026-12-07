@@ -1,0 +1,11 @@
+完整发布包实测（12-07，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-befddd4-win-x64.zip，1,237,826,944 字节，SHA-256 b83c8c8caf623119737aa18fff18a947af41179edae8ea160f3b19a251bf42d7
+提交：befddd4（在 e6a5e3a 之上：提了日程后去掉模型的"安排进日历""我将为您安排"；识图不可用的原因用白话说），本地分支 tf/stage1，没有推送。
+打包脚本：新文件夹里 --check、--model-status、--measure --only machine 都是 exit 0。
+
+空文件夹验证（D:\CogniCustos-tmp\pkgverify6\cpu、gpu；内置模型、关云端、不用 Thunderbird、界面中文；--ask「用一句话介绍你自己」）
+CPU：退出码 0，总 16.5 s，回答 6.6 s，native-set.txt = avx2。
+显卡：退出码 0，总 13.0 s，回答 3.6 s，29/29 层在显卡上，native-set.txt = vulkan+avx2。
+
+页名语言的实跑记在 发布包_e6a5e3a.txt（befddd4 没有改那部分）。
+没做：别的电脑、断网、真实窗口；Ollama 关掉时的实跑由主会话在这个包上重跑。

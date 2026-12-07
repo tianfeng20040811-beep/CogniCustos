@@ -44,7 +44,7 @@
   <SolidColorBrush x:Key="CalendarToday" Color="{StaticResource CalendarTodayColor}" />
 
   <!-- reminder drawer surface: change the alpha here to make it more/less transparent -->
-  <SolidColorBrush x:Key="ReminderDrawerBackground" Color="#F2FFFFFF" />
+  <SolidColorBrush x:Key="ReminderDrawerBackground" Color="#FFFFFFFF" /> <!-- design 08, U19: opaque; at 95% the page showed through (screenshot today-list-long, 12-06) -->
   <SolidColorBrush x:Key="Ink" Color="{StaticResource InkColor}" />
   <SolidColorBrush x:Key="InkSoft" Color="{StaticResource InkSoftColor}" />
   <SolidColorBrush x:Key="InkFaint" Color="{StaticResource InkFaintColor}" />
@@ -61,6 +61,17 @@
   <SolidColorBrush x:Key="Accent" Color="{StaticResource AccentColor}" />
   <SolidColorBrush x:Key="AccentSoft" Color="{StaticResource AccentSoftColor}" />
   <SolidColorBrush x:Key="AccentDisabled" Color="#FFB9C0EC" />
+  <!-- user test 12-06 (#7): the soft button's hover, one step darker than AccentSoft -->
+  <SolidColorBrush x:Key="AccentSoftHover" Color="#FFD9DEF8" />
+  <!-- user test 12-06 (#15): selected text: one step darker than AccentSoft, so Text1 on it stays easy to read -->
+  <SolidColorBrush x:Key="SelectionBg" Color="#FFCBD2F7" />
+  <!-- design 08, G2: every disabled button looks the same: light grey, grey text (contrast at least 4.5), a thin edge -->
+  <SolidColorBrush x:Key="ButtonOffBg" Color="#FFEEF0F7" />
+  <SolidColorBrush x:Key="ButtonOffInk" Color="#FF5B6075" />
+  <SolidColorBrush x:Key="ButtonOffLine" Color="#FFE1E4EE" />
+  <!-- design 08, U6: the notice bar at the bottom of the page -->
+  <SolidColorBrush x:Key="NoticeBg" Color="#FF1F2130" />
+  <SolidColorBrush x:Key="NoticeInk" Color="#FFFFFFFF" />
   <SolidColorBrush x:Key="BadgeRed" Color="{StaticResource BadgeRedColor}" />
   <SolidColorBrush x:Key="LocalBadge" Color="{StaticResource LocalBadgeColor}" />
   <SolidColorBrush x:Key="LocalBadgeInk" Color="{StaticResource LocalBadgeInkColor}" />
@@ -86,6 +97,11 @@
   <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
   <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
   <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
+
+  <!-- design 08, U16: the date picker's calendar icon in the grey of the other icons; the theme draws it near black (#CC000000) -->
+  <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="Text2" />
+  <!-- design 08, U17: the thin line of a scrollbar at rest in the plain grey edge colour; the theme's is dark grey (#7A7A7A) -->
+  <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="HairlineStrong" />
 
   <!-- study plan (plan section 十.1): one colour per task, by deadline; a sixth task reuses the first.
        Colour is never the only clue: every block also says its task's name. -->

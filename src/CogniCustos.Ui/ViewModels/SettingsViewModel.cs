@@ -14,7 +14,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>Resource keys, in the order of the sketch. Also asserted by the tests.</summary>
     private static readonly string[] SectionKeys =
     [
-        "Section.General", "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.ChatRetrieval",
+        "Section.General", "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.ChatRetrieval",
         "Section.WebsiteBrowsing", "Section.Portal", "Section.StudentNetwork", "Section.Prompt", "Section.Hotkeys",
         "Section.Privacy", "Section.KnowledgeBase", "Section.Database", "Section.Sandbox",
         "Section.Storage", "Section.Software", "Section.Notifications", "Section.Offline",
@@ -27,7 +27,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// </summary>
     private static readonly HashSet<string> Implemented =
     [
-        "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing",
+        "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing",
         "Section.Portal", "Section.Privacy",
     ];
 
@@ -56,10 +56,19 @@ public sealed class SettingsViewModel : ObservableObject
         WebBrowsing = new WebBrowsingViewModel();
         Portal = new PortalViewModel();
         Storage = new StorageViewModel();
+        Reader = new ReaderSettingsViewModel();
     }
+
+    /// <summary>Design 14: the content of 点读 (quick actions and reading preferences).</summary>
+    public ReaderSettingsViewModel Reader { get; }
+
+    public bool ShowReader => _selected?.Key == "Section.Reader";
 
     /// <summary>The content of 隐私设置: how the cloud check works, and the outbound record.</summary>
     public PrivacyViewModel Privacy { get; }
+
+    /// <summary>Design F1: the MCP services, shown in 隐私设置 under the cloud check.</summary>
+    public McpViewModel Mcp { get; } = new();
 
     /// <summary>The content of 邮件抓取配置.</summary>
     public EmailRetrievalViewModel EmailRetrieval { get; }
@@ -67,11 +76,20 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>The content of 网页浏览配置.</summary>
     public WebBrowsingViewModel WebBrowsing { get; }
 
-    /// <summary>The content of 门户: sign in once, scan, and let the cards land in To confirm.</summary>
+    /// <summary>The content of 学校门户: address, sign-in and reading, and what the reader can and cannot do.</summary>
     public PortalViewModel Portal { get; }
 
     /// <summary>Where the big files live, and the update check.</summary>
     public StorageViewModel Storage { get; }
+
+    /// <summary>
+    /// Raised by "查看读取记录 ›" after the privacy section is selected: the page brings the portal's
+    /// reading record into view (it sits below the outbound record).
+    /// </summary>
+    public event Action? PortalLogRequested;
+
+    /// <summary>Asks the page to bring the portal's reading record into view.</summary>
+    public void ShowPortalLog() => PortalLogRequested?.Invoke();
 
     /// <summary>The content of the Model Configuration section.</summary>
     public ModelConfigurationViewModel Model { get; }
@@ -95,9 +113,20 @@ public sealed class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowWebBrowsing));
             OnPropertyChanged(nameof(ShowPortal));
             OnPropertyChanged(nameof(ShowPrivacy));
+            OnPropertyChanged(nameof(ShowReader));
             OnPropertyChanged(nameof(ShowPlaceholder));
+            if (ShowReader) Reader.Refresh();
             // the outbound record is read when its section is opened, so it is current
-            if (ShowPrivacy) Privacy.Refresh();
+            if (ShowPrivacy)
+            {
+                Privacy.Refresh();
+                _ = Privacy.ReadModelCheckAsync();
+                _ = Mcp.ReadAsync();
+            }
+            // the portal's sign-in state and last read likewise
+            if (ShowPortal) Portal.RequestRefresh();
+            // the roles table looks again on this computer when its section opens (design 04, T2)
+            if (ShowModelConfiguration) Model.Roles.RequestRefresh();
         }
     }
 
@@ -115,7 +144,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>网页浏览配置 owns the page list.</summary>
     public bool ShowWebBrowsing => _selected?.Key == "Section.WebsiteBrowsing";
 
-    /// <summary>门户 owns the seed address, the sign-in and the scan button.</summary>
+    /// <summary>学校门户 owns the address, the sign-in and the read.</summary>
     public bool ShowPortal => _selected?.Key == "Section.Portal";
 
     /// <summary>隐私设置 owns the outbound record.</summary>
@@ -123,7 +152,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>The generic placeholder only shows for sections with no form at all.</summary>
     public bool ShowPlaceholder =>
-        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy;
+        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy && !ShowReader;
 
     public void RefreshTitles()
     {
@@ -135,11 +164,16 @@ public sealed class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowWebBrowsing));
         OnPropertyChanged(nameof(ShowPortal));
         OnPropertyChanged(nameof(ShowPrivacy));
+        OnPropertyChanged(nameof(ShowReader));
         OnPropertyChanged(nameof(ShowPlaceholder));
         Model.RefreshText();
+        Reader.RefreshText();
         EmailRetrieval.RefreshText();
         WebBrowsing.RefreshText();
         Portal.RefreshText();
         Privacy.RefreshText();
+        // review T15/U14: the MCP block's state line and service names follow the language switch
+        Mcp.Relocalize();
+        _ = Mcp.ReadAsync();
     }
 }

@@ -2,7 +2,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Input.Platform;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CogniCustos.Ui.ViewModels;
 
@@ -20,6 +23,21 @@ public sealed partial class ShellView : UserControl
         // text box itself would insert a line break; this handler runs first (tunnel) and sends instead.
         foreach (var name in new[] { "InputBox", "PanelInputBox" })
             this.FindControl<TextBox>(name)?.AddHandler(KeyDownEvent, OnAskKeyDown, RoutingStrategies.Tunnel);
+        // design 07, F10: a picture pasted into either ask box, or dropped on the assistant panel or the ask pill, is attached
+        // the same way as one chosen with the picture button; pasted text is pasted as before
+        foreach (var name in new[] { "InputBox", "PanelInputBox" })
+            this.FindControl<TextBox>(name)?.AddHandler(TextBox.PastingFromClipboardEvent, OnAskPasting, RoutingStrategies.Bubble);
+        foreach (var name in new[] { "AssistantPanel", "AskPill" })
+            if (this.FindControl<Control>(name) is { } target)
+            {
+                DragDrop.SetAllowDrop(target, true);
+                target.AddHandler(DragDrop.DragOverEvent, OnPictureDragOver);
+                target.AddHandler(DragDrop.DropEvent, OnPictureDrop);
+            }
+
+        // design 08, U14: the dialog's message box works the same way; Enter presses the dialog's main button
+        this.FindControl<TextBox>("DialogComposerBox")?.AddHandler(KeyDownEvent, OnDialogComposerKeyDown, RoutingStrategies.Tunnel);
+        WireSearchBox();
 
         // The VS Code XAML previewer instantiates the view without a host window,
         // so give the designer a view-model to bind against.
@@ -32,6 +50,13 @@ public sealed partial class ShellView : UserControl
         if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
         e.Handled = true;
         if (_vm?.SubmitInputCommand is { } submit && submit.CanExecute(null)) submit.Execute(null);
+    }
+
+    private void OnDialogComposerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+        e.Handled = true;
+        if (_vm?.Dialog.Buttons.FirstOrDefault(b => b.Primary)?.Command is { } send && send.CanExecute(null)) send.Execute(null);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -95,6 +120,49 @@ public sealed partial class ShellView : UserControl
             scroll.Offset = scroll.Offset.WithY(top is { } y ? Math.Min(y, end) : end);
         }, DispatcherPriority.Background);
 
+    /// <summary>A press on the backdrop closes the mail text; the details dialog under it stays.</summary>
+    private void OnMailViewerBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel vm) vm.MailViewer.Close();
+        e.Handled = true;
+    }
+
+    /// <summary>Design 08, 5.1: 选择图片… → the file window → the picture made ready and kept.</summary>
+    private async void OnAvatarChooseClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        vm.Avatar.IsMenuOpen = false;
+        var (path, noPicker) = await AvatarPicker.PickAsync(TopLevel.GetTopLevel(this));
+        if (noPicker) vm.Avatar.SayNoPicker();
+        else if (path is not null) vm.Avatar.SetFromFile(path);
+    }
+
+    /// <summary>
+    /// User test 12-07: a press on the dark layer around a dialog closes it, deciding nothing, as Esc does; before, a pending
+    /// item's dialog had to be answered with one of its three buttons. A dialog the student is typing in stays open.
+    /// </summary>
+    private void OnDialogBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        // pre-push review 12-07: the second press of a double-click that opened the dialog, or a right or middle press,
+        // does not close it
+        e.Handled = true;
+        if (e.ClickCount > 1 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (DataContext is ShellViewModel { Dialog: { ClosesOnBackdrop: true } dialog }) dialog.CancelCommand.Execute(null);
+    }
+
+    /// <summary>User test 12-07: the window that says where a saved file went closes on a press outside it too.</summary>
+    private void OnSavedBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel vm) vm.CloseSavedCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnMailReportBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel vm) vm.MailReport.Close();
+        e.Handled = true;
+    }
+
     /// <summary>Click outside the help panel or the reminder list closes it.</summary>
     private void OnBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -147,5 +215,115 @@ public sealed partial class ShellView : UserControl
     {
         if (DataContext is ShellViewModel vm)
             _ = DocumentPicker.OpenIntoReaderAsync(vm, TopLevel.GetTopLevel(this));
+    }
+
+    /// <summary>User test 12-07: a press on a sent picture shows it large (PictureLightbox), like the profile picture.</summary>
+    private void OnQuestionPictureTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: ChatMessage message } && DataContext is ShellViewModel vm)
+        {
+            vm.OpenPicture(message);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Design 07, R7, R24: ask whether a picture can be read now; only then open the file picker.</summary>
+    private async void OnAttachImageClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        if (!await vm.PrepareImageAsync()) return;
+        var path = await ImagePicker.PickAsync(TopLevel.GetTopLevel(this));
+        if (path is null) return;
+        var (image, problem) = ImagePicker.Load(path);
+        if (image is not null) vm.AttachImage(image);
+        else vm.RefuseImage(problem!);
+    }
+
+    private static readonly string[] PictureExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"];
+
+    private static bool IsPictureFile(string? path) =>
+        path is not null && PictureExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    private bool _pastingText;
+
+    /// <summary>
+    /// Design 07, F10: Ctrl+V with a picture (or a picture file) on the clipboard attaches it; with text, the text is pasted.
+    /// The event is taken first, and the text is pasted again only when there is no picture.
+    /// </summary>
+    private async void OnAskPasting(object? sender, RoutedEventArgs e)
+    {
+        if (_pastingText || sender is not TextBox box || DataContext is not ShellViewModel vm) return;
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        e.Handled = true;
+        Bitmap? bitmap = null;
+        string? file = null;
+        try
+        {
+            if (await clipboard.TryGetTextAsync() is not { Length: > 0 })
+            {
+                bitmap = await clipboard.TryGetBitmapAsync();
+                if (bitmap is null)
+                    file = (await clipboard.TryGetFilesAsync())?.Select(f => f.TryGetLocalPath()).FirstOrDefault(IsPictureFile);
+            }
+        }
+        catch (Exception)
+        {
+            bitmap = null;
+            file = null;
+        }
+
+        if (bitmap is null && file is null)
+        {
+            _pastingText = true;
+            try { box.Paste(); }
+            finally { _pastingText = false; }
+            return;
+        }
+
+        if (!await vm.PrepareImageAsync())
+        {
+            bitmap?.Dispose();
+            return;
+        }
+
+        if (bitmap is not null)
+        {
+            using (bitmap) vm.AttachImage(ImagePicker.FromBitmap(bitmap, CogniCustos.Ui.Localization.Localizer.Get("Composer.Image.Pasted")));
+            return;
+        }
+
+        var (image, problem) = ImagePicker.Load(file!);
+        if (image is not null) vm.AttachImage(image);
+        else vm.RefuseImage(problem!);
+    }
+
+    private static string? DroppedPicture(DragEventArgs e) =>
+        e.DataTransfer.Contains(DataFormat.File)
+            ? e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).FirstOrDefault(IsPictureFile)
+            : null;
+
+    private void OnPictureDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = DroppedPicture(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    /// <summary>Design 07, F10: a picture file dropped on the assistant panel or the ask pill; the panel opens to show it.</summary>
+    private async void OnPictureDrop(object? sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (DataContext is not ShellViewModel vm || DroppedPicture(e) is not { } path) return;
+        if (!await vm.PrepareImageAsync()) return;
+        var (image, problem) = ImagePicker.Load(path);
+        if (image is not null) vm.AttachImage(image);
+        else vm.RefuseImage(problem!);
+    }
+
+    /// <summary>Design 06, F1: choose a material, then the dialog reads it and shows the preview.</summary>
+    private async void OnImportClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm) return;
+        var paths = await DocumentPicker.PickMaterialsAsync(TopLevel.GetTopLevel(this));
+        if (paths.Count > 0) await vm.ImportMaterialsAsync(paths);
     }
 }

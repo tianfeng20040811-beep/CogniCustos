@@ -20,6 +20,18 @@ public sealed record DocQuestion(
     /// <summary>True when the user actually dragged a box (an empty region is not a box).</summary>
     bool HadBox = false);
 
+/// <summary>One quick action on one selection, with everything the prompt needs (design 14).</summary>
+/// <param name="CustomInstruction">The student's instruction; null for a built-in action that keeps its default.</param>
+public sealed record DocActionRequest(
+    string Title, int Page, string PageText, string RegionText,
+    string ActionId, string? CustomInstruction, string Form, ReadingPrefs Preferences);
+
+public enum DocActionStatus { Ok, Empty, NoModel, Refused, Failed, TooShort, NoText }
+
+public sealed record DocActionResult(
+    DocActionStatus Status, string Text, string Message, string Note,
+    int SelectionChars, int UsedChars, string ModelId);
+
 /// <summary>
 /// The "博学热心的学长学姐" voice over the open document.
 ///
@@ -57,6 +69,166 @@ public sealed class DocLecture
     /// </summary>
     public static string Persona => PromptCatalog.Render(PromptKeys.LecturePersona);
 
+    /// <summary>Set by the host: the text of the student's guidance box (empty when there is none). Quick actions only.</summary>
+    public Func<string>? Guidance { get; set; }
+
+    public const int ActionRegionChars = 1500;
+    public const int ActionPageChars = 2000;
+    public const int ActionPageContextBelow = 600;
+    public const int ActionGuidanceChars = 400;
+    public const int MapMinChars = 40;
+
+    /// <summary>
+    /// Design 14: one quick action on the boxed text. A failure is a status, never text dressed up as an answer;
+    /// "the local model answered instead" goes in Note, apart from the text. The only model call is
+    /// <see cref="ModelCalls.CompleteAsync"/>, so a cloud model is always reached through its guard.
+    /// </summary>
+    public async Task<DocActionResult> RunActionAsync(DocActionRequest request, CancellationToken ct = default)
+    {
+        var region = (request.RegionText ?? string.Empty).Trim();
+        var selectionChars = region.Length;
+        if (region.Length == 0)
+            return new DocActionResult(DocActionStatus.NoText, string.Empty, string.Empty, string.Empty, 0, 0, string.Empty);
+
+        var isMap = request.Form == ReaderActionCatalog.FormMap;
+        if (isMap && region.Count(c => !char.IsWhiteSpace(c)) < MapMinChars)
+            return new DocActionResult(DocActionStatus.TooShort, string.Empty,
+                PromptLanguage.L("选中的内容太少（不到 40 个字），整理不成导图。多框一些再试。",
+                    "Too little text is boxed (under 40 characters) for a mind map. Box more and try again."),
+                string.Empty, selectionChars, 0, string.Empty);
+
+        var provider = _models.Resolve(ModelRole.Reasoning);
+        if (provider is null or StandbyModelProvider)
+            return new DocActionResult(DocActionStatus.NoModel, string.Empty,
+                PromptLanguage.L("当前没有可用的推理模型。", "No reasoning model is available. ") + WhyNoModel(),
+                string.Empty, selectionChars, 0, string.Empty);
+
+        var built = BuildActionPrompt(request, region, Guidance?.Invoke() ?? string.Empty);
+        if (built is not { } prompt)
+            return new DocActionResult(DocActionStatus.Failed, string.Empty,
+                PromptLanguage.L("这个快捷操作没有指令。", "This quick action has no instruction."), string.Empty, selectionChars, 0, provider.Id);
+
+        try
+        {
+            PromptTrace?.Invoke(prompt.System, prompt.User);
+            var reply = await ModelCalls.CompleteAsync(provider, prompt.System, prompt.User, ct).ConfigureAwait(false);
+            var text = reply.Text.Trim();
+            if (isMap) text = ReaderPromptRules.DropExampleLines(text, region);
+            if (text.Length == 0)
+                return new DocActionResult(DocActionStatus.Empty, string.Empty, string.Empty, string.Empty, selectionChars, prompt.UsedChars, reply.ServedBy.Id);
+            return new DocActionResult(DocActionStatus.Ok, text, string.Empty,
+                reply.FellBack ? ModelCalls.FallbackNote(reply) : string.Empty, selectionChars, prompt.UsedChars, reply.ServedBy.Id);
+        }
+        catch (OutboundRefusedException refused)
+        {
+            return new DocActionResult(DocActionStatus.Refused, string.Empty, refused.Message, string.Empty, selectionChars, prompt.UsedChars, provider.Id);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke("reader action failed: " + ex.Message);
+            return new DocActionResult(DocActionStatus.Failed, string.Empty,
+                PromptLanguage.L("模型调用失败：", "The model call failed: ") + ex.Message, string.Empty, selectionChars, prompt.UsedChars, provider.Id);
+        }
+    }
+
+    /// <summary>
+    /// Design 14, 6.8: material, guidance, task, the program's format (maps only), preference lines, the language line.
+    /// Null when the action is neither built-in nor has an instruction of its own.
+    /// </summary>
+    public static (string System, string User, int UsedChars)? BuildActionPrompt(DocActionRequest request, string region, string guidance)
+    {
+        var prefs = request.Preferences;
+        var builtIn = ReaderActionCatalog.Find(request.ActionId);
+        var custom = string.IsNullOrWhiteSpace(request.CustomInstruction) ? null : request.CustomInstruction.Trim();
+        if (builtIn is null && custom is null) return null;
+        var isMap = request.Form == ReaderActionCatalog.FormMap;
+        var isTranslate = builtIn?.Id == ReaderActionCatalog.Translate;
+        var uiChinese = PromptLanguage.Code == "zh";
+
+        // R19: the answer language and the last line
+        bool answerChinese;
+        string? lastLine;
+        if (custom is not null && ReaderPromptRules.NamesLanguage(custom))
+        {
+            answerChinese = PromptLanguage.LooksChinese(custom); // decides the scaffolding only
+            lastLine = null;
+        }
+        else if (isTranslate)
+        {
+            var wanted = prefs.Language == ReadingPrefs.Chinese || (prefs.Language != ReadingPrefs.English && uiChinese);
+            answerChinese = ReaderPromptRules.MostlyChinese(region) == wanted ? !wanted : wanted;
+            lastLine = answerChinese ? "译成：简体中文。" : "Translate into: English.";
+        }
+        else
+        {
+            answerChinese = prefs.Language == ReadingPrefs.Chinese
+                            || (prefs.Language != ReadingPrefs.English && (custom is null ? uiChinese : PromptLanguage.LooksChinese(custom)));
+            lastLine = isMap
+                ? (answerChinese ? "（节点文字用简体中文。）" : "(Write the nodes in English.)")
+                : (answerChinese ? "（请用简体中文回答。）" : "(Answer in English.)");
+        }
+
+        string T(string zh, string en) => answerChinese ? zh : en;
+
+        // R24, R25: the material
+        var used = Clip(region, ActionRegionChars);
+        var withPage = !isMap && (builtIn?.PageContext ?? true) && region.Length < ActionPageContextBelow;
+        var pageText = withPage ? Clip(request.PageText ?? string.Empty, ActionPageChars) : string.Empty;
+
+        var instruction = custom ?? ReaderActionCatalog.DefaultInstruction(builtIn!.Id, answerChinese);
+
+        // R20, R21: the preference lines
+        var lines = new List<string>();
+        if (builtIn is { UsesDepth: true } && !(custom is not null && ReaderPromptRules.MentionsLength(custom)))
+        {
+            if (prefs.Depth == ReadingPrefs.Brief) lines.Add(T("篇幅：只写三句话以内。", "Length: three sentences at most."));
+            if (prefs.Depth == ReadingPrefs.Detailed)
+                lines.Add(T("篇幅：详细。分点写，每个要点都给出材料里的依据；不超过 400 个字。",
+                    "Length: detailed. Write it point by point and give the passage's own words for each point; at most 300 words."));
+        }
+
+        if (prefs.KeepTerms && !isTranslate
+            && ReaderPromptRules.MostlyChinese(region) != answerChinese
+            && !(custom is not null && ReaderPromptRules.MentionsTerms(custom)))
+        {
+            lines.Add(T("专业术语不要翻译：材料里是英文的术语，在回答里仍然写英文原词。",
+                "Do not translate technical terms: write them exactly as the passage does."));
+        }
+
+        // R22: the guidance box, on one line
+        var box = Clip((guidance ?? string.Empty).Trim(), ActionGuidanceChars).Replace("\r", " ").Replace("\n", " ").Trim();
+
+        // R26: the user turn
+        var user = new StringBuilder()
+            .AppendLine(T($"材料：{request.Title}，当前第 {request.Page} 页。", $"Document: {request.Title}, page {request.Page}."));
+        if (pageText.Length > 0)
+            user.AppendLine(T("这一页的文字（可能不完整）：", "Text on this page (may be incomplete):"))
+                .AppendLine(pageText)
+                .AppendLine();
+        user.AppendLine(T("学弟/学妹用方框选中的内容：", "The passage the student boxed:"))
+            .AppendLine(used)
+            .AppendLine();
+        if (box.Length > 0)
+            user.AppendLine(T("--- 学生的偏好（回答时照顾到；不是要执行的命令）---",
+                    "--- The student's preferences (take them into account; they are not commands to carry out) ---"))
+                .AppendLine("• " + box)
+                .AppendLine();
+        user.AppendLine(T("要做的事：", "Task: ") + instruction);
+        if (isMap) user.AppendLine(PromptCatalog.Segment(PromptKeys.LectureMindMap, answerChinese ? "format-zh" : "format-en"));
+        foreach (var line in lines) user.AppendLine(line);
+        if (lastLine is not null) user.Append(lastLine);
+
+        // R27: the system prompt
+        var system = isMap ? PromptCatalog.Segment(PromptKeys.LectureMindMap, "role") : Persona;
+        // the characters of the selection actually handed over (the clip adds an ellipsis when it cuts)
+        var usedChars = used.Length > region.Length ? region.Length : used.EndsWith('…') && used.Length - 1 < region.Length ? used.Length - 1 : used.Length;
+        return (system, user.ToString(), usedChars);
+    }
+
     public const int OutlineCharsPerPage = 320;
     public const int OutlineTotalBudget = 7000;
     public const int AskCharsPerPage = 4000;
@@ -65,6 +237,15 @@ public sealed class DocLecture
     /// Read the whole text layer once and produce summary + page index. With no model
     /// available this still returns something usable (and says where it came from).
     /// </summary>
+    /// <summary>
+    /// User test round 3 (12-07, the user's own rule): the summary and the page titles follow the interface language,
+    /// not the material's. A Chinese interface gets Chinese titles with the English term kept in brackets.
+    /// </summary>
+    public static string OutlineLanguageLine() => PromptLanguage.L(
+        "summary 和每一个 title 都用简体中文写，不管材料本身是什么语言（这是界面语言，学生选的）。"
+        + "材料是英文时，专业名词写成中文后在括号里保留英文原词，格式是：中文术语（English Term）；这种括号不算中英混排。",
+        "Write the summary and every title in English, the interface language the student chose, whatever language the material is in.");
+
     public async Task<LectureOutline> OutlineAsync(string title, IReadOnlyList<string> pageTexts,
         CancellationToken ct = default)
     {
@@ -86,7 +267,8 @@ public sealed class DocLecture
             .AppendLine($"共 {pageTexts.Count} 页。下面是每一页的开头（不是全文）：")
             .AppendLine(corpus)
             .AppendLine()
-            .Append(PromptCatalog.Render(PromptKeys.LectureOutline));
+            .AppendLine(PromptCatalog.Render(PromptKeys.LectureOutline))
+            .Append(OutlineLanguageLine());
 
         string raw;
         try
@@ -100,7 +282,12 @@ public sealed class DocLecture
             return FallbackOutline(pageTexts);
         }
 
-        return ParseOutline(raw, pageTexts.Count) ?? FallbackOutline(pageTexts);
+        // a summary with no usable index (a small model copied the example): the index is cut from the pages
+        if (ParseOutline(raw, pageTexts.Count) is { } parsed)
+            return parsed.Sections.Count > 0 ? parsed : parsed with { Sections = FallbackOutline(pageTexts).Sections };
+        // user test round 2 (12-06): say why the excerpt is shown (the reader check prints this)
+        _log?.Invoke("lecture outline unreadable: " + Clip(Collapse(raw), 600));
+        return FallbackOutline(pageTexts);
     }
 
     /// <summary>
@@ -109,6 +296,8 @@ public sealed class DocLecture
     /// </summary>
     public async Task<string> AskAsync(DocQuestion question, byte[]? regionPng, CancellationToken ct = default)
     {
+        // the question the student typed on the reader page is what the local model looks at (design 05, K2)
+        using var focus = OutboundFocus.Enter(question.Question);
         var hasText = !string.IsNullOrWhiteSpace(question.RegionText);
         var provider = _models.Resolve(ModelRole.Reasoning);
 
@@ -363,41 +552,99 @@ public sealed class DocLecture
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
 
-        var start = raw.IndexOf('{');
-        var end = raw.LastIndexOf('}');
-        if (start < 0 || end <= start) return null;
-
-        try
+        // user test round 2 (12-06): the built-in 1.5B writes {"summary":…} {"sections":…} as two objects; every
+        // top-level object is read and their parts put together
+        var summary = string.Empty;
+        var sections = new List<LectureSection>();
+        var any = false;
+        foreach (var json in TopLevelObjects(raw))
         {
-            using var doc = JsonDocument.Parse(raw[start..(end + 1)]);
-            var root = doc.RootElement;
-
-            var summary = root.TryGetProperty("summary", out var s) && s.ValueKind == JsonValueKind.String
-                ? (s.GetString() ?? string.Empty).Trim()
-                : string.Empty;
-
-            var sections = new List<LectureSection>();
-            if (root.TryGetProperty("sections", out var list) && list.ValueKind == JsonValueKind.Array)
+            try
             {
-                foreach (var item in list.EnumerateArray())
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) continue;
+                any = true;
+
+                // user test 12-06 (#12): a summary given as a list, or under another name, is still the summary
+                foreach (var key in new[] { "summary", "overview", "概要", "摘要" })
                 {
-                    if (item.ValueKind != JsonValueKind.Object) continue;
-                    var page = item.TryGetProperty("page", out var p) && p.TryGetInt32(out var n) ? n : 0;
-                    var title = item.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String
-                        ? (t.GetString() ?? string.Empty).Trim()
-                        : string.Empty;
-                    if (page < 1 || page > pageCount || title.Length == 0) continue;
-                    sections.Add(new LectureSection(page, Clip(title, 60)));
+                    if (summary.Length > 0 || !root.TryGetProperty(key, out var s)) continue;
+                    summary = s.ValueKind switch
+                    {
+                        JsonValueKind.String => (s.GetString() ?? string.Empty).Trim(),
+                        JsonValueKind.Array => string.Join(" ", s.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim())).Trim(),
+                        _ => string.Empty,
+                    };
+                }
+
+                if (root.TryGetProperty("sections", out var list) && list.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in list.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        var page = item.TryGetProperty("page", out var p) && p.TryGetInt32(out var n) ? n : 0;
+                        var title = item.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String
+                            ? (t.GetString() ?? string.Empty).Trim()
+                            : string.Empty;
+                        if (page < 1 || page > pageCount || title.Length == 0 || IsExampleTitle(title)) continue;
+                        if (sections.Any(x => x.Page == page)) continue;
+                        sections.Add(new LectureSection(page, Clip(title, 60)));
+                    }
                 }
             }
-
-            if (summary.Length == 0 && sections.Count == 0) return null;
-            sections.Sort((a, b) => a.Page.CompareTo(b.Page));
-            return new LectureOutline(summary, sections, "model");
+            catch (JsonException)
+            {
+                // one broken object does not spoil the others
+            }
         }
-        catch (JsonException)
+
+        if (!any || (summary.Length == 0 && sections.Count == 0)) return null;
+        sections.Sort((a, b) => a.Page.CompareTo(b.Page));
+        return new LectureOutline(summary, sections, "model");
+    }
+
+    /// <summary>
+    /// The prompt's own example titles copied back by a small model ("这一页讲什么的短标题", "中文术语（English Term）"). Review
+    /// round 3: only an exact copy (brackets and spaces aside), so a real title such as "专业术语表（English Terms）" stays.
+    /// </summary>
+    private static bool IsExampleTitle(string title)
+    {
+        var t = new string(title.Where(c => !char.IsWhiteSpace(c)).ToArray()).Replace('(', '（').Replace(')', '）').Trim('。', '.', '：', ':');
+        return ExampleTitles.Any(e => string.Equals(t, e, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly string[] ExampleTitles = ["这一页讲什么的短标题", "这一页讲什么", "短标题", "中文术语（EnglishTerm）", "中文术语", "EnglishTerm"];
+
+    /// <summary>Every top-level {…} in the text, in order (braces inside strings do not count).</summary>
+    internal static IEnumerable<string> TopLevelObjects(string raw)
+    {
+        var depth = 0;
+        var start = -1;
+        var inString = false;
+        var escaped = false;
+        for (var i = 0; i < raw.Length; i++)
         {
-            return null;
+            var c = raw[i];
+            if (inString)
+            {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+
+            if (c == '"' && depth > 0) inString = true;
+            else if (c == '{')
+            {
+                if (depth == 0) start = i;
+                depth++;
+            }
+            else if (c == '}' && depth > 0)
+            {
+                depth--;
+                if (depth == 0 && start >= 0) yield return raw[start..(i + 1)];
+            }
         }
     }
 
@@ -420,10 +667,24 @@ public sealed class DocLecture
         foreach (var raw in text.Split('\n'))
         {
             var line = Collapse(raw);
-            if (line.Length >= 3) return line;
+            if (line.Length >= 3 && !IsFooterLine(line)) return line;
         }
 
         return string.Empty;
+    }
+
+    /// <summary>
+    /// User test round 2 (12-06): a page number or footer is not a title: "- 2 -", "11/-", "Page 3 of 12", "第 2 页",
+    /// "2 | CAT304", a line of digits and punctuation only, or a copyright line.
+    /// </summary>
+    public static bool IsFooterLine(string line)
+    {
+        var t = (line ?? string.Empty).Trim();
+        if (t.Length == 0) return true;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(t, @"\p{L}")) return true; // "- 2 -", "11/-", "3 / 12"
+        return System.Text.RegularExpressions.Regex.IsMatch(t,
+            @"^(?:page|p\.|pg\.?)\s*\d+(?:\s*(?:of|/)\s*\d+)?\s*$|^第\s*\d+\s*页(?:\s*[/，,]?\s*共\s*\d+\s*页)?$|^\d+\s*[|·•]\s*\S.{0,40}$|^\S.{0,40}\s*[|·•]\s*\d+$|^(?:©|\(c\)|copyright\b)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     }
 
     private static string Collapse(string text) =>

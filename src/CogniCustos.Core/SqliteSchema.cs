@@ -3,6 +3,18 @@ using Microsoft.Data.Sqlite;
 namespace CogniCustos.Core;
 
 /// <summary>
+/// The database was written by a newer build than this one: it is left untouched, and the app says so in
+/// one sentence instead of failing at start-up (01 section 6).
+/// </summary>
+public sealed class DatabaseTooNewException(int found, int supported)
+    : InvalidOperationException($"database schema v{found} is newer than this build (v{supported})")
+{
+    public int Found { get; } = found;
+
+    public int Supported { get; } = supported;
+}
+
+/// <summary>
 /// The one place that owns the database shape. Every store calls
 /// <see cref="EnsureUpgraded"/> before using the file, and a step only ever runs
 /// once: <c>PRAGMA user_version</c> remembers how far the file has got.
@@ -14,14 +26,12 @@ namespace CogniCustos.Core;
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 12;
+    public const int Version = 18;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
         var version = UserVersion(conn);
-        if (version > Version)
-            throw new InvalidOperationException(
-                $"database schema v{version} is newer than this build (v{Version})");
+        if (version > Version) throw new DatabaseTooNewException(version, Version);
 
         if (version == Version) return;
 
@@ -39,6 +49,12 @@ public static class SqliteSchema
         if (version < 10) Step10KnowledgeBase(conn);
         if (version < 11) Step11SearchTerms(conn);
         if (version < 12) Step12Portal(conn);
+        if (version < 13) Step13PortalLog(conn);
+        if (version < 14) Step14PortalFlow(conn);
+        if (version < 15) Step15ReminderLog(conn);
+        if (version < 16) Step16MailLog(conn);
+        if (version < 17) Step17KnowledgeIndex(conn);
+        if (version < 18) Step18SearchHistory(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -397,6 +413,268 @@ public static class SqliteSchema
             """);
 
         Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_events_site ON portal_events(site_id, active, kind);");
+    }
+
+    // ---------- v13: the portal's own record ----------
+
+    /// <summary>
+    /// What the portal reader did, kept apart from what it found (plan section 十.3, F5/F8):
+    /// - portal_reads: one row per read, its numbers and its problem (an exception type name at most);
+    /// - portal_requests: one row per request or refusal: time, host, path with the query values masked,
+    ///   result and size. Never page content. Rows older than 180 days are deleted at start-up;
+    /// - portal_cards: what an Inbox card from the portal draws, keyed by proposal id. A side table and
+    ///   not payload fields: duplicate detection compares exact payloads, so a volatile field there (the
+    ///   submission status) would stage a second card for the same deadline.
+    /// Times are ISO 8601 ("O"), as in the other tables.
+    /// </summary>
+    private static void Step13PortalLog(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS portal_reads (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                site_id         INTEGER NULL,
+                seed_host       TEXT NOT NULL,
+                started_at      TEXT NOT NULL,
+                finished_at     TEXT NULL,
+                pages_read      INTEGER NOT NULL DEFAULT 0,
+                requests        INTEGER NOT NULL DEFAULT 0,
+                events_found    INTEGER NOT NULL DEFAULT 0,
+                new_deadlines   INTEGER NOT NULL DEFAULT 0,
+                new_events      INTEGER NOT NULL DEFAULT 0,
+                time_changed    INTEGER NOT NULL DEFAULT 0,
+                files           INTEGER NOT NULL DEFAULT 0,
+                gone            INTEGER NOT NULL DEFAULT 0,
+                unchanged       INTEGER NOT NULL DEFAULT 0,
+                already_pending INTEGER NOT NULL DEFAULT 0,
+                undated         INTEGER NOT NULL DEFAULT 0,
+                problem         TEXT NOT NULL DEFAULT 'none',
+                failure         TEXT NULL,
+                partition       TEXT NOT NULL DEFAULT 'main',
+                author          TEXT NOT NULL DEFAULT 'portal',
+                source_ref      TEXT NULL,
+                representation  TEXT NOT NULL DEFAULT 'value'
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_reads_started ON portal_reads(started_at);");
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS portal_requests (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                read_id        INTEGER NULL,
+                at             TEXT NOT NULL,
+                action         TEXT NOT NULL,
+                host           TEXT NOT NULL,
+                path           TEXT NOT NULL,
+                file_name      TEXT NULL,
+                status         INTEGER NOT NULL DEFAULT 0,
+                result         TEXT NOT NULL,
+                bytes          INTEGER NOT NULL DEFAULT 0,
+                partition      TEXT NOT NULL DEFAULT 'main',
+                author         TEXT NOT NULL DEFAULT 'portal',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'value'
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_requests_at ON portal_requests(at);");
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS portal_cards (
+                proposal_id    TEXT PRIMARY KEY,
+                read_id        INTEGER NOT NULL,
+                kind           TEXT NOT NULL,
+                course         TEXT NOT NULL DEFAULT '',
+                title          TEXT NOT NULL,
+                activity       TEXT NULL,
+                due            TEXT NULL,
+                due_time       TEXT NULL,
+                end_time       TEXT NULL,
+                old_due        TEXT NULL,
+                old_time       TEXT NULL,
+                status         TEXT NULL,
+                updated_at     TEXT NOT NULL,
+                partition      TEXT NOT NULL DEFAULT 'main',
+                author         TEXT NOT NULL DEFAULT 'portal',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'value'
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_portal_cards_read ON portal_cards(read_id);");
+    }
+
+    /// <summary>Design 11 (F3): one row per mail read and one per mail read in it; the body stays in the raw zone.</summary>
+    /// <summary>
+    /// Design 06, 6.4: a review point has exactly one passage (review_item_id), the vector table for search by
+    /// meaning (empty until an embedding model exists), and the link from raw material to its proposal. Old rows stay.
+    /// </summary>
+    /// <summary>Global search (三层规划 十.2): the terms searched recently, on this computer only.</summary>
+    private static void Step18SearchHistory(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS search_history (
+                term TEXT PRIMARY KEY,
+                at   TEXT NOT NULL
+            );
+            """);
+    }
+
+    private static void Step17KnowledgeIndex(SqliteConnection conn)
+    {
+        if (!Columns(conn, "kb_passages").Contains("review_item_id"))
+            Exec(conn, "ALTER TABLE kb_passages ADD COLUMN review_item_id INTEGER NULL;");
+        Exec(conn, "CREATE UNIQUE INDEX IF NOT EXISTS idx_kb_passages_review ON kb_passages(review_item_id) WHERE review_item_id IS NOT NULL;");
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS kb_vectors (
+                passage_id INTEGER PRIMARY KEY REFERENCES kb_passages(id),
+                model      TEXT NOT NULL,
+                dim        INTEGER NOT NULL,
+                vector     BLOB NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_kb_vectors_model ON kb_vectors(model);");
+        if (!Columns(conn, "raw_artifacts").Contains("proposal_id"))
+            Exec(conn, "ALTER TABLE raw_artifacts ADD COLUMN proposal_id TEXT NULL;");
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_raw_proposal ON raw_artifacts(proposal_id);");
+        Exec(conn, "UPDATE kb_documents SET source_ref = name WHERE source_ref IS NULL AND name LIKE 'raw:%';");
+    }
+
+    private static void Step16MailLog(SqliteConnection conn) => Exec(conn, """
+        CREATE TABLE IF NOT EXISTS mail_reads (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            trigger       TEXT NOT NULL,
+            started_at    TEXT NOT NULL,
+            finished_at   TEXT NULL,
+            new_mails     INTEGER NOT NULL DEFAULT 0,
+            already_read  INTEGER NOT NULL DEFAULT 0,
+            cards         INTEGER NOT NULL DEFAULT 0,
+            routine       INTEGER NOT NULL DEFAULT 0,
+            promo         INTEGER NOT NULL DEFAULT 0,
+            unreadable    INTEGER NOT NULL DEFAULT 0,
+            left_out      INTEGER NOT NULL DEFAULT 0,
+            trouble       TEXT NOT NULL DEFAULT 'none',
+            sources       TEXT NOT NULL DEFAULT '[]',
+            failure       TEXT NULL,
+            partition TEXT NOT NULL DEFAULT 'main', author TEXT NOT NULL DEFAULT 'mail',
+            source_ref TEXT NULL, representation TEXT NOT NULL DEFAULT 'value'
+        );
+        CREATE INDEX IF NOT EXISTS idx_mail_reads_started ON mail_reads(started_at);
+        CREATE TABLE IF NOT EXISTS mail_messages (
+            key            TEXT PRIMARY KEY,
+            read_id        INTEGER NOT NULL,
+            artifact_id    TEXT NULL,
+            source_kind    TEXT NOT NULL,
+            mailbox        TEXT NOT NULL DEFAULT '',
+            folder         TEXT NOT NULL DEFAULT '',
+            subject        TEXT NOT NULL DEFAULT '',
+            sender_name    TEXT NOT NULL DEFAULT '',
+            sender_address TEXT NOT NULL DEFAULT '',
+            sent_at        TEXT NULL,
+            preview        TEXT NOT NULL DEFAULT '',
+            attachments    TEXT NOT NULL DEFAULT '[]',
+            was_html       INTEGER NOT NULL DEFAULT 0,
+            truncated      INTEGER NOT NULL DEFAULT 0,
+            label          TEXT NOT NULL,
+            category       TEXT NOT NULL DEFAULT 'notice',
+            found_date     TEXT NULL,
+            found_clock    TEXT NULL,
+            found_end      TEXT NULL,
+            found_place    TEXT NULL,
+            evidence       TEXT NULL,
+            time_kind      TEXT NOT NULL DEFAULT 'none',
+            proposed_date  TEXT NULL,
+            proposed_start TEXT NULL,
+            proposed_end   TEXT NULL,
+            proposal_id    TEXT NULL,
+            skip_reason    TEXT NULL,
+            partition TEXT NOT NULL DEFAULT 'main', author TEXT NOT NULL DEFAULT 'mail',
+            source_ref TEXT NULL, representation TEXT NOT NULL DEFAULT 'value'
+        );
+        CREATE INDEX IF NOT EXISTS idx_mail_messages_read ON mail_messages(read_id);
+        CREATE INDEX IF NOT EXISTS idx_mail_messages_proposal ON mail_messages(proposal_id);
+        """);
+
+    /// <summary>Design 12 (R6): the reminders the student closed, by key only; a ledger like ingested_messages.</summary>
+    private static void Step15ReminderLog(SqliteConnection conn) => Exec(conn, """
+        CREATE TABLE IF NOT EXISTS reminder_log (
+            key           TEXT PRIMARY KEY,
+            dismissed_at  TEXT NOT NULL
+        );
+        """);
+
+    /// <summary>
+    /// Design 03 (F3, F4): each portal event keeps its own identity, the portal's last date and time, the
+    /// student's decision and when it went missing; each portal card keeps its state and its event. Two small
+    /// tables for later steps (pages kept, a few remembered values). Old keys get the "t:" prefix of a
+    /// title key, the event type leaves the status column, and old cards take their state from the gate.
+    /// </summary>
+    private static void Step14PortalFlow(SqliteConnection conn)
+    {
+        var events = Columns(conn, "portal_events");
+        foreach (var (name, type) in new[]
+                 {
+                     ("due_time", "TEXT NULL"), ("event_type", "TEXT NULL"), ("course_ref", "TEXT NULL"), ("decision", "TEXT NULL"),
+                     ("decided_due", "TEXT NULL"), ("decided_time", "TEXT NULL"), ("decided_at", "TEXT NULL"),
+                     ("missing_since", "TEXT NULL"), ("submitted_offered", "INTEGER NOT NULL DEFAULT 0"),
+                 })
+            if (!events.Contains(name)) Exec(conn, $"ALTER TABLE portal_events ADD COLUMN {name} {type};");
+
+        var cards = Columns(conn, "portal_cards");
+        foreach (var (name, type) in new[]
+                 {
+                     ("event_id", "INTEGER NULL"), ("state", "TEXT NOT NULL DEFAULT 'waiting'"), ("reason", "TEXT NULL"),
+                     ("decided_at", "TEXT NULL"), ("binned_at", "TEXT NULL"), ("note", "TEXT NULL"),
+                     ("mine_due", "TEXT NULL"), ("mine_time", "TEXT NULL"),
+                 })
+            if (!cards.Contains(name)) Exec(conn, $"ALTER TABLE portal_cards ADD COLUMN {name} {type};");
+
+        var reads = Columns(conn, "portal_reads");
+        foreach (var (name, type) in new[]
+                 {
+                     ("trigger", "TEXT NOT NULL DEFAULT 'manual'"), ("declined", "INTEGER NOT NULL DEFAULT 0"),
+                     ("skipped_overdue", "INTEGER NOT NULL DEFAULT 0"), ("skipped_submitted", "INTEGER NOT NULL DEFAULT 0"),
+                     ("withdrawn", "INTEGER NOT NULL DEFAULT 0"), ("gone_held", "INTEGER NOT NULL DEFAULT 0"),
+                     ("covered_from", "TEXT NULL"), ("covered_to", "TEXT NULL"),
+                 })
+            if (!reads.Contains(name)) Exec(conn, $"ALTER TABLE portal_reads ADD COLUMN {name} {type};");
+
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS portal_pages (
+                raw_id         INTEGER PRIMARY KEY,
+                site_id        INTEGER NULL,
+                path           TEXT NOT NULL,
+                first_read_id  INTEGER NOT NULL,
+                last_read_id   INTEGER NOT NULL,
+                last_read_at   TEXT NOT NULL,
+                binned_at      TEXT NULL,
+                partition      TEXT NOT NULL DEFAULT 'raw',
+                author         TEXT NOT NULL DEFAULT 'portal',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'text'
+            );
+            CREATE TABLE IF NOT EXISTS portal_state (
+                key            TEXT PRIMARY KEY,
+                value          TEXT NOT NULL,
+                updated_at     TEXT NOT NULL,
+                partition      TEXT NOT NULL DEFAULT 'main',
+                author         TEXT NOT NULL DEFAULT 'portal',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'value'
+            );
+            CREATE INDEX IF NOT EXISTS idx_portal_cards_event ON portal_cards(event_id, state);
+            """);
+
+        // the old keys were course|kind|title: they become title keys, and the event type stops living in status
+        Exec(conn, "UPDATE portal_events SET key = 't:' || key WHERE substr(key, 2, 1) <> ':';");
+        Exec(conn, "UPDATE portal_events SET status = NULL;");
+        Exec(conn, """
+            UPDATE portal_cards SET state = CASE
+                (SELECT status FROM proposals WHERE proposals.id = portal_cards.proposal_id)
+                WHEN 'Pending' THEN 'waiting' WHEN 'Approved' THEN 'confirmed' ELSE 'dropped' END;
+            """);
+        Exec(conn, """
+            INSERT OR IGNORE INTO portal_pages(raw_id, path, first_read_id, last_read_id, last_read_at)
+            SELECT id, '', 0, 0, fetched_at FROM raw_artifacts WHERE kind = 'portal' AND status <> 'accepted';
+            """);
     }
 
     // ---------- helpers ----------

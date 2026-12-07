@@ -16,6 +16,24 @@ public enum DialogKind
     NoteChoice,
     NoteEdit,
     PendingEdit,
+
+    /// <summary>The school portal's "sign out and clear": asked once, because it deletes the browser folder.</summary>
+    PortalSignOut,
+
+    /// <summary>清空记录 in the privacy settings: the second step, because the rows cannot be brought back.</summary>
+    PortalLogClear,
+
+    /// <summary>Design 03, 5.5: the 30-day question about the recycle bin, also 全部清理.</summary>
+    PortalBinAsk,
+
+    /// <summary>立即删除 one recycle-bin entry.</summary>
+    PortalBinDelete,
+
+    /// <summary>清除读到的门户内容.</summary>
+    PortalClear,
+
+    /// <summary>Design 06, F6: an unconfirmed piece, shown as the application read it.</summary>
+    RawMaterial,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>
@@ -38,6 +56,7 @@ public sealed class DialogViewModel : ObservableObject
     private bool _showEditor;
     private string _editorText = string.Empty;
     private string _composerText = string.Empty;
+    private bool _bodyWithEntry;
     private InboxEntry? _entry;
     private PendingEditViewModel? _form;
 
@@ -59,6 +78,16 @@ public sealed class DialogViewModel : ObservableObject
 
     public bool IsOpen => _kind != DialogKind.None;
 
+    /// <summary>
+    /// User test 12-07: a press on the dark layer closes the dialog the way Esc does, deciding nothing; not while the student
+    /// types in it (a message, a note, a correction), so a stray press does not lose the words.
+    /// </summary>
+    // pre-push review 12-07: nor a notice opened with stays (the start-up notice is said once; the click that brings
+    // the window forward must not close it unread)
+    public bool ClosesOnBackdrop => IsOpen && !ShowComposer && !ShowEditor && !HasForm && !_stays;
+
+    private bool _stays;
+
     public string Title => _title;
 
     public string Body => _body;
@@ -76,7 +105,11 @@ public sealed class DialogViewModel : ObservableObject
 
     public bool HasForm => _form is not null;
 
-    public bool ShowBody => _entry is null && !string.IsNullOrWhiteSpace(_body);
+    /// <summary>
+    /// The body line. Next to an item it is left out (the item says it all), unless the question needs it
+    /// (a portal card: "it may appear again the next time the portal is read").
+    /// </summary>
+    public bool ShowBody => (_entry is null || _bodyWithEntry) && !string.IsNullOrWhiteSpace(_body);
 
     public bool ShowComposer
     {
@@ -104,13 +137,16 @@ public sealed class DialogViewModel : ObservableObject
 
     public void Open(DialogKind kind, string title, string body,
         IEnumerable<DialogButton> buttons, bool composer = false, bool editor = false,
-        string editorText = "", string composerText = "", InboxEntry? entry = null, PendingEditViewModel? form = null)
+        string editorText = "", string composerText = "", InboxEntry? entry = null, PendingEditViewModel? form = null,
+        bool bodyWithEntry = false, bool stays = false)
     {
         _kind = kind;
+        _stays = stays;
         _form = form;
         _title = title;
         _body = body;
         _entry = entry;
+        _bodyWithEntry = bodyWithEntry;
         ShowComposer = composer;
         ShowEditor = editor;
         EditorText = editorText;
@@ -133,8 +169,10 @@ public sealed class DialogViewModel : ObservableObject
     public void Close()
     {
         _kind = DialogKind.None;
+        _stays = false;
         _entry = null;
         _form = null;
+        _bodyWithEntry = false;
         Buttons.Clear();
         ShowComposer = false;
         ShowEditor = false;

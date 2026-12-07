@@ -10,3 +10,6 @@ artifacts/
 
 # Git Bash crash dumps (msys)
 *.stackdump
+
+# design 03, C3: pages captured from the real portal never go into the repository
+portal-fixtures/

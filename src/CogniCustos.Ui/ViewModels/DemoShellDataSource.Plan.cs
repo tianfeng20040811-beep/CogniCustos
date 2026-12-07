@@ -39,10 +39,15 @@ public sealed partial class DemoShellDataSource
 
     private List<PlanBlock>? _planBlocks;
     private List<PlanShortfall> _planShort = [];
-    private int _planRound;
 
     // kept with the draft, like the real source keeps them with its proposal
     private readonly HashSet<string> _planLeftOut = new(StringComparer.Ordinal);
+
+    // blocks moved away by "move the ones I removed": their time is not used again until a full replan (R9)
+    private readonly List<PlanBlock> _planMovedAway = [];
+
+    // blocks written into the calendar: a later plan counts them for their task (R6 Covered)
+    private readonly List<PlanBlock> _planWritten = [];
 
     // the student's subject colours (the real source keeps them in the settings on this computer)
     private readonly List<SubjectColor> _subjectColors = [];
@@ -51,6 +56,16 @@ public sealed partial class DemoShellDataSource
 
     /// <summary>No task with a deadline: the plan page's empty state.</summary>
     internal void ClearPlanTasks() => _planTasks.Clear();
+
+    /// <summary>The waiting draft was made some days ago and some of its blocks have passed (the stale note).</summary>
+    internal void AgePlanDraft(int days, int passed)
+    {
+        _planDraftedOn = PlanNow.Date.AddDays(-days);
+        _planPassed = passed;
+    }
+
+    private DateTime? _planDraftedOn;
+    private int _planPassed;
 
     /// <summary>One more task to plan (e.g. an exam tomorrow that cannot all fit).</summary>
     internal void AddPlanTask(string key, string titleKey, int dueInDays, int blocks, int minutes) =>
@@ -71,24 +86,33 @@ public sealed partial class DemoShellDataSource
         _planBlocks = blocks;
         _planShort = missing;
         _planLeftOut.Clear();
+        _planMovedAway.Clear();
         return (Snapshot(blocks, missing, staged: true), null);
     }
 
+    /// <summary>
+    /// "Plan again" (<paramref name="keep"/> null) or "move the ones I removed": drafted first, and the draft is
+    /// changed only when that placed something new; otherwise it stays as it was and the snapshot says so (R9).
+    /// </summary>
     public (StudyPlanSnapshot? Plan, string? Failure) ReplanStudy(IReadOnlyCollection<string>? keep)
     {
         if (_planBlocks is null) return (null, Localizer.Get("Plan.Gone"));
 
-        var kept = keep is null ? [] : _planBlocks.Where(b => keep.Contains(b.Key)).ToList();
-        var avoid = keep is null ? [] : _planBlocks.Where(b => !keep.Contains(b.Key)).ToList();
+        var move = keep is not null;
+        var kept = move ? _planBlocks.Where(b => keep!.Contains(b.Key)).ToList() : [];
+        var removed = move ? _planBlocks.Where(b => !keep!.Contains(b.Key)).ToList() : [];
+        var avoid = move ? removed.Concat(_planMovedAway).ToList() : [];
         var (blocks, missing) = Draft(kept, avoid);
-        _planLeftOut.Clear(); // a new draft: everything in it starts chosen
-        if (blocks.Count == 0)
-        {
-            _planBlocks = null;
-            _planShort = [];
-            return (Snapshot(blocks, missing, staged: false), null);
-        }
+        var worked = move ? blocks.Count > kept.Count : blocks.Count > 0;
+        if (!worked)
+            return (Snapshot(_planBlocks, _planShort, staged: true) with
+            {
+                Notice = Localizer.Get(move ? "Plan.Kept.Move" : "Plan.Kept.Replan"),
+            }, null);
 
+        if (move) _planMovedAway.AddRange(removed);
+        else _planMovedAway.Clear();
+        _planLeftOut.Clear(); // the removed ones moved: everything shown is chosen again
         _planBlocks = blocks;
         _planShort = missing;
         return (Snapshot(blocks, missing, staged: true), null);
@@ -127,16 +151,19 @@ public sealed partial class DemoShellDataSource
         return null;
     }
 
-    public string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen)
+    public string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen) => ConfirmStudyPlanBlocks(chosen).Failure;
+
+    /// <summary>Writes the live blocks among <paramref name="chosen"/> and says which keys were written (R7).</summary>
+    public (IReadOnlyList<string> Written, string? Failure) ConfirmStudyPlanBlocks(IReadOnlyCollection<string> chosen)
     {
-        if (_planBlocks is null) return Localizer.Get("Plan.Gone");
+        if (_planBlocks is null) return ([], Localizer.Get("Plan.Gone"));
         var plan = Snapshot(_planBlocks, _planShort, staged: true);
         var now = PlanNow;
         // only what is asked for, still chosen with the draft, and not over yet
         var writing = plan.Blocks
             .Where(b => chosen.Contains(b.Key) && b.Chosen && b.Date.Date + b.End > now)
             .ToList();
-        if (writing.Count == 0 || writing.Any(b => b.ConflictWith is not null)) return Localizer.Get("Plan.CannotConfirm");
+        if (writing.Count == 0 || writing.Any(b => b.ConflictWith is not null)) return ([], Localizer.Get("Plan.CannotConfirm"));
 
         foreach (var block in writing)
         {
@@ -144,10 +171,12 @@ public sealed partial class DemoShellDataSource
             AddCalendarEntry(block.Date, StudyPlanText.Clock(block.Start), StudyPlanText.Clock(block.End), title);
         }
 
+        _planWritten.AddRange(writing);
         _planBlocks = null;
         _planShort = [];
         _planLeftOut.Clear();
-        return null;
+        _planMovedAway.Clear();
+        return (writing.Select(b => b.Key).ToList(), null);
     }
 
     public string? DiscardStudyPlan()
@@ -156,6 +185,7 @@ public sealed partial class DemoShellDataSource
         _planBlocks = null;
         _planShort = [];
         _planLeftOut.Clear();
+        _planMovedAway.Clear();
         return null;
     }
 
@@ -165,12 +195,30 @@ public sealed partial class DemoShellDataSource
         if (LooksLikePlanRequest(instruction))
         {
             var (plan, failure) = PlanStudy();
-            return plan is null ? new AssistantReply(failure ?? string.Empty, []) : new AssistantReply(string.Empty, [], plan);
+            var route = new AnswerRoute("study-plan", "", Basis: "plan-request");
+            return plan is null ? new AssistantReply(failure ?? string.Empty, []) { Route = route }
+                : new AssistantReply(string.Empty, [], plan) { Route = route };
         }
 
         var text = await AskAsync(instruction).ConfigureAwait(false);
-        return text is null ? null : new AssistantReply(text, []);
+        // design 06, F6: a question about the group meeting mentions the sample mail that was never confirmed
+        var unconfirmed = _demoRawDone.Contains("demo-raw-1") || !instruction.Contains("组会", StringComparison.Ordinal)
+            ? []
+            : new[] { new UnconfirmedMaterialInfo("demo-raw-1", Localizer.Get("Demo.Raw.Title"), Localizer.Get("Demo.Raw.Kind")) };
+        if (unconfirmed.Length > 0) text ??= Localizer.Get("Demo.Raw.Answer");
+        return text is null ? null : new AssistantReply(text, []) { Route = new AnswerRoute("chat", "", Basis: "question"), Unconfirmed = unconfirmed };
     }
+
+    private readonly HashSet<string> _demoRawDone = [];
+
+    public RawMaterialInfo? RawMaterial(string id) => id == "demo-raw-1" && !_demoRawDone.Contains(id)
+        ? new RawMaterialInfo(id, Localizer.Get("Demo.Raw.Title"), Localizer.Get("Demo.Raw.Kind"), "demo-mail", DateTime.Today.AddHours(9),
+            Localizer.Get("Demo.Raw.Text").Length, Localizer.Get("Demo.Raw.Text"), false)
+        : null;
+
+    public Task<string?> RawAccept(string id) => Task.FromResult<string?>(_demoRawDone.Add(id) ? null : Localizer.Get("Raw.Gone"));
+
+    public bool RawDismiss(string id) => _demoRawDone.Add(id);
 
     /// <summary>The inbox row for the waiting draft, or null.</summary>
     private CardItem? PlanRow()
@@ -189,8 +237,9 @@ public sealed partial class DemoShellDataSource
     /// </summary>
     private static bool LooksLikePlanRequest(string text)
     {
-        // a stated day or time ("周三晚上", "tomorrow at 3") is a request for one entry, not a plan
-        if (text.Any(char.IsDigit) || StatedTime.IsMatch(text)) return false;
+        // a stated day or time ("周三晚上", "tomorrow at 3") is a request for one entry, not a plan; a number on its own
+        // ("3 门课", "CAT304") is not a time (R3)
+        if (StatedTime.IsMatch(text) || Regex.IsMatch(text, @"\d\s*(?:点|:\d{2}|am|pm)|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\b\d{1,2}/\d{1,2}\b", RegexOptions.IgnoreCase)) return false;
         var lower = text.ToLowerInvariant();
         return lower.Contains("学习计划") || lower.Contains("复习计划") || (lower.Contains("安排") && lower.Contains("复习"))
                || lower.Contains("study plan") || lower.Contains("plan my study") || lower.Contains("plan my revision")
@@ -213,23 +262,23 @@ public sealed partial class DemoShellDataSource
     /// </summary>
     private (List<PlanBlock> Blocks, List<PlanShortfall> Missing) Draft(IReadOnlyList<PlanBlock> keep, IReadOnlyList<PlanBlock> avoid)
     {
-        _planRound++;
         var today = PlanNow.Date;
         var rules = ReadRules(today);
         var busy = Busy(today);
         var placed = new List<PlanBlock>(keep);
         var missing = new List<PlanShortfall>();
-        var serial = 0;
 
         foreach (var task in PlannedTasks())
         {
             var due = today.AddDays(task.DueInDays);
-            var lastDay = due.AddDays(-1);
+            // late work may go on any day of the week; other work up to the day before its deadline
+            var lastDay = task.DueInDays < 0 ? today.AddDays(PlanDays - 1) : due.AddDays(-1);
             if (lastDay < today) lastDay = today;
             if (lastDay > today.AddDays(PlanDays - 1)) lastDay = today.AddDays(PlanDays - 1);
 
             var shortMinutes = 0;
-            var need = task.Blocks - placed.Count(b => b.TaskKey == task.Key);
+            // blocks already written into the calendar count for their task (R6)
+            var need = task.Blocks - placed.Count(b => b.TaskKey == task.Key) - _planWritten.Count(b => b.TaskKey == task.Key);
             for (var k = 0; k < need; k++)
             {
                 var spot = FindSpot(task, today, lastDay, placed, busy, avoid, rules);
@@ -239,8 +288,10 @@ public sealed partial class DemoShellDataSource
                     continue;
                 }
 
-                placed.Add(new PlanBlock($"b{_planRound}-{++serial}", task.Key, found.Date, found.Start,
-                    found.Start + TimeSpan.FromMinutes(task.Minutes)));
+                var end = found.Start + TimeSpan.FromMinutes(task.Minutes);
+                // a block's key is its day, time and task: the same block keeps its key after a replan
+                var key = string.Create(CultureInfo.InvariantCulture, $"{found.Date:yyyyMMdd}-{found.Start:hhmm}-{end:hhmm}-{task.Key}");
+                placed.Add(new PlanBlock(key, task.Key, found.Date, found.Start, end));
             }
 
             if (shortMinutes > 0) missing.Add(new PlanShortfall(task.Key, Localizer.Get(task.TitleKey), due, shortMinutes));
@@ -284,8 +335,12 @@ public sealed partial class DemoShellDataSource
         return null;
     }
 
+    // R13, R14: due within two weeks; late work up to 7 days (after the work on time); exams not once they are past
     private IEnumerable<DemoPlanTask> PlannedTasks() =>
-        _planTasks.Where(t => t.DueInDays >= 0 && t.DueInDays <= PlanLookAhead).OrderBy(t => t.DueInDays);
+        _planTasks.Where(t => t.DueInDays <= PlanLookAhead && t.DueInDays >= -7 && !(t.DueInDays < 0 && IsExam(t)))
+            .OrderBy(t => t.DueInDays < 0 ? 1 : 0).ThenBy(t => t.DueInDays);
+
+    private static bool IsExam(DemoPlanTask task) => (task.Blocks, task.Minutes) == (3, 90);
 
     private StudyPlanSnapshot Snapshot(IReadOnlyList<PlanBlock> blocks, IReadOnlyList<PlanShortfall> missing, bool staged)
     {
@@ -303,12 +358,30 @@ public sealed partial class DemoShellDataSource
             })
             .ToList();
         var tasks = PlannedTasks()
-            .Select(t => new PlanTask(t.Key, Localizer.Get(t.TitleKey), today.AddDays(t.DueInDays)))
+            .Select(t => new PlanTask(t.Key, Localizer.Get(t.TitleKey), today.AddDays(t.DueInDays),
+                (t.Blocks, t.Minutes) switch { (3, 90) => "exam", (2, 90) => "work", _ => "other" }, t.Blocks, t.Minutes,
+                t.DueInDays < 0 ? -t.DueInDays : null))
             .ToList();
         var shortfalls = missing.Select(m => m with { Title = Localizer.Get(_planTasks.FirstOrDefault(t => t.Key == m.TaskKey)?.TitleKey ?? m.Title) }).ToList();
 
+        // nothing to place and nothing missing, because the calendar already holds every task's time: "already planned"
+        PlanCovered? covered = null;
+        if (!staged && blocks.Count == 0 && shortfalls.Count == 0 && tasks.Count > 0)
+        {
+            var coming = _planWritten.Where(b => b.Date.Date + b.Start > PlanNow).OrderBy(b => b.Date).ThenBy(b => b.Start).ToList();
+            covered = new PlanCovered(tasks.Select(t => t.Title).ToList(), coming.Count,
+                coming.Count == 0 ? null : coming[0].Date.Date + coming[0].Start);
+        }
+
         return new StudyPlanSnapshot(today, PlanDays, PlanNow, PlanEarliest, PlanLatest, tasks, checkedBlocks, busy,
-            rules.Excluded, shortfalls, rules.Applied, rules.Unread, staged ? PlanReference : null, _subjectColors.ToList());
+            rules.Excluded, shortfalls, rules.Applied, rules.Unread, staged ? PlanReference : null, _subjectColors.ToList())
+        {
+            DraftedOn = staged ? _planDraftedOn ?? today : null,
+            Passed = staged ? _planPassed : 0,
+            Covered = covered,
+            PastExams = _planTasks.Where(t => t.DueInDays is < 0 and >= -7 && IsExam(t)).Select(t => Localizer.Get(t.TitleKey)).ToList(),
+            TooLate = _planTasks.Count(t => t.DueInDays < -7),
+        };
     }
 
     private List<PlanBusy> Busy(DateTime today)

@@ -1,0 +1,9 @@
+---
+title: Language and shortcuts
+asks: how do I change the language; switch to Chinese; what shortcuts are there; what does Escape do
+order: 180
+---
+1. The language button at the bottom left (中 / EN) switches the interface; the app opens in that language next time.
+2. Ctrl+1 to Ctrl+6 switch pages; in a text box Enter sends and Shift+Enter starts a new line.
+3. Escape closes the top-most layer: a menu, a dialog, help, the reader, in that order.
+4. Rest the mouse on text cut off with "…" to see all of it.

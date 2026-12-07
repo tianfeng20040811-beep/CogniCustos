@@ -12,7 +12,6 @@ namespace CogniCustos.Ui.ViewModels;
 /// </summary>
 public sealed class TodayViewModel : ObservableObject
 {
-    private readonly List<ReminderItem> _seed = [];
     private bool _listOpen;
 
     public TodayViewModel()
@@ -45,24 +44,22 @@ public sealed class TodayViewModel : ObservableObject
 
     public void CloseList() => IsListOpen = false;
 
-    /// <summary>Adds a user entry (from the input box or a confirmed incoming item).</summary>
-    public void Add(string text, bool urgent = false)
-    {
-        Items.Add(new ReminderItem(text, urgent));
-        NotifyContent();
-    }
+    public void OpenList() => IsListOpen = true;
 
     /// <summary>
-    /// Replaces the localised seed entries but keeps whatever the user added,
-    /// the same rule the board cards use.
+    /// The list is the data source's Today list (design 12, R10): nothing is added by hand. Rows whose key and
+    /// two sentences did not change are left alone, so an open list does not jump every half minute.
     /// </summary>
-    public void ResetSeeds(IReadOnlyList<ReminderItem> seeds)
+    public void SetRows(IReadOnlyList<ReminderItem> rows)
     {
-        for (var i = 0; i < _seed.Count && Items.Count > 0; i++) Items.RemoveAt(0);
-        for (var i = 0; i < seeds.Count; i++) Items.Insert(i, seeds[i]);
-
-        _seed.Clear();
-        _seed.AddRange(seeds);
+        var same = rows.Count == Items.Count
+                   && rows.Zip(Items).All(p => p.First.Notice?.Key == p.Second.Notice?.Key && p.First.Text == p.Second.Text
+                                               && p.First.When == p.Second.When && p.First.Urgent == p.Second.Urgent);
+        if (!same)
+        {
+            Items.Clear();
+            foreach (var row in rows) Items.Add(row);
+        }
         NotifyContent();
         OnPropertyChanged(nameof(Title));
     }

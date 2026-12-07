@@ -10,20 +10,37 @@ namespace CogniCustos.Adapters;
 /// that dsh-plugin-ollama-bridge also speaks, so the two can coexist and either can
 /// be swapped: the design is reused, not the JavaScript.
 /// </summary>
-public sealed class OllamaModelProvider : IModelProvider
+public sealed class OllamaModelProvider : IStreamingModelProvider, INetworkModel
 {
     private readonly HttpClient _http;
     private readonly string _model;
     private bool? _available;
+    private DateTimeOffset _probedAt;
 
-    public OllamaModelProvider(string baseUrl, string model, double temperature = 0.2, int numPredict = 700)
+    /// <summary>A probe answers within this long or Ollama counts as not running.</summary>
+    public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>A probe is believed for this long, then asked again (design 04, T4).</summary>
+    public static readonly TimeSpan ProbeCacheFor = TimeSpan.FromSeconds(15);
+
+    /// <summary>Replaceable so the 15 s can be tested without waiting.</summary>
+    public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
+
+    /// <param name="handler">Only for tests: answers the HTTP calls instead of a real Ollama.</param>
+    public OllamaModelProvider(string baseUrl, string model, double temperature = 0.2, int numPredict = 700,
+        HttpMessageHandler? handler = null)
     {
         BaseUrl = baseUrl.TrimEnd('/');
         _model = model;
         Temperature = temperature;
         NumPredict = numPredict;
-        _http = new HttpClient { BaseAddress = new Uri(BaseUrl + "/"), Timeout = TimeSpan.FromSeconds(120) };
+        _http = handler is null ? new HttpClient() : new HttpClient(handler);
+        _http.BaseAddress = new Uri(BaseUrl + "/");
+        _http.Timeout = TimeSpan.FromSeconds(120);
     }
+
+    /// <summary>Ollama's own counters from the last streamed answer (design 08, M3); null before one finished.</summary>
+    public ModelRunStats? LastRun { get; private set; }
 
     public string BaseUrl { get; }
 
@@ -34,21 +51,60 @@ public sealed class OllamaModelProvider : IModelProvider
     public int NumPredict { get; }
     public string Id => $"ollama:{_model}";
     public ModelRole Role => ModelRole.Reasoning;
-    public bool IsAvailable => _available ??= Probe();
+    public bool IsAvailable
+    {
+        get
+        {
+            if (_available is { } known && Clock() - _probedAt < ProbeCacheFor) return known;
+            return Probe();
+        }
+    }
 
+    /// <summary>Ollama answers /api/tags and lists this model ("x" and "x:latest" are the same, T2).</summary>
     private bool Probe()
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            var resp = _http.GetAsync("api/tags", cts.Token).GetAwaiter().GetResult();
-            _available = resp.IsSuccessStatusCode;
+            using var cts = new CancellationTokenSource(ProbeTimeout);
+            using var resp = _http.GetAsync("api/tags", cts.Token).GetAwaiter().GetResult();
+            if (!resp.IsSuccessStatusCode)
+            {
+                _available = false;
+            }
+            else
+            {
+                var json = resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult();
+                _available = Lists(json, _model);
+            }
         }
         catch
         {
             _available = false;
         }
+
+        _probedAt = Clock();
         return _available.Value;
+    }
+
+    /// <summary>The model's name is in an /api/tags answer, exactly; a missing ":tag" means ":latest".</summary>
+    public static bool Lists(string tagsJson, string model)
+    {
+        static string Full(string name) => name.Contains(':') ? name : name + ":latest";
+        try
+        {
+            using var doc = JsonDocument.Parse(tagsJson);
+            if (!doc.RootElement.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array) return false;
+            foreach (var m in models.EnumerateArray())
+            {
+                var name = m.TryGetProperty("name", out var n) ? n.GetString() : m.TryGetProperty("model", out var n2) ? n2.GetString() : null;
+                if (name is not null && string.Equals(Full(name), Full(model), StringComparison.OrdinalIgnoreCase)) return true;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return false;
     }
 
     /// <summary>Re-probe after the user changes settings.</summary>
@@ -68,15 +124,99 @@ public sealed class OllamaModelProvider : IModelProvider
             options = new { temperature = Temperature, num_predict = NumPredict }
         };
 
-        using var resp = await _http.PostAsJsonAsync("api/chat", body, ct).ConfigureAwait(false);
-        var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        HttpResponseMessage resp;
+        string text;
+        try
+        {
+            resp = await _http.PostAsJsonAsync("api/chat", body, ct).ConfigureAwait(false);
+            text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // a failed call forgets the last probe (T4)
+            _available = null;
+            throw;
+        }
+
+        using var _ = resp;
         if (!resp.IsSuccessStatusCode)
+        {
+            _available = null;
             throw new InvalidOperationException($"Ollama HTTP {(int)resp.StatusCode}: {Trim(text)}");
+        }
 
         using var doc = JsonDocument.Parse(text);
         if (doc.RootElement.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content))
             return content.GetString() ?? "";
         throw new InvalidOperationException("Ollama response carried no message.content");
+    }
+
+    /// <summary>
+    /// The same request with <c>stream = true</c>: every non-empty <c>message.content</c> piece goes to
+    /// <paramref name="onText"/> as it arrives; the last line's counters are kept in <see cref="LastRun"/>.
+    /// Only <c>content</c> counts: a thinking field is not an answer (design 08, M2).
+    /// </summary>
+    public async Task<string> CompleteAsync(string system, string user, Action<string> onText, CancellationToken ct = default)
+    {
+        LastRun = null;
+        var messages = new List<object>();
+        if (!string.IsNullOrWhiteSpace(system)) messages.Add(new { role = "system", content = system });
+        messages.Add(new { role = "user", content = user });
+        var body = new
+        {
+            model = _model,
+            stream = true,
+            messages,
+            options = new { temperature = Temperature, num_predict = NumPredict }
+        };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/chat") { Content = JsonContent.Create(body) };
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _available = null;
+            throw;
+        }
+
+        using var _ = resp;
+        if (!resp.IsSuccessStatusCode)
+        {
+            _available = null;
+            var error = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            throw new InvalidOperationException($"Ollama HTTP {(int)resp.StatusCode}: {Trim(error)}");
+        }
+
+        var answer = new StringBuilder();
+        await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            if (line.Length == 0) continue;
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out var err)) throw new InvalidOperationException("Ollama: " + Trim(err.ToString()));
+            if (root.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content)
+                && content.GetString() is { Length: > 0 } piece)
+            {
+                answer.Append(piece);
+                onText(piece);
+            }
+
+            if (root.TryGetProperty("done", out var done) && done.ValueKind == JsonValueKind.True)
+            {
+                static double Ms(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.TryGetInt64(out var ns) ? ns / 1_000_000d : 0;
+                static int Count(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
+                LastRun = new ModelRunStats(Ms(root, "load_duration"), Count(root, "prompt_eval_count"), Ms(root, "prompt_eval_duration"),
+                    Count(root, "eval_count"), Ms(root, "eval_duration"));
+                break;
+            }
+        }
+
+        return answer.ToString();
     }
 
     public async Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
@@ -93,15 +233,24 @@ public sealed class OllamaModelProvider : IModelProvider
     private static string Trim(string s) => s.Length <= 300 ? s : s[..300];
 
     /// <summary>Lists installed models, useful for the settings pane.</summary>
-    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken ct = default) =>
+        await TryListModelsAsync(ct).ConfigureAwait(false) ?? Array.Empty<string>();
+
+    /// <summary>
+    /// The installed models, or null when Ollama did not answer: not running or not installed, a wrong address, an error
+    /// status, an answer that is not Ollama's, or the timeout. An empty list means Ollama answered and has no models.
+    /// Review 12-07: the roles table took "no answer" for "running with nothing installed", so on a computer without Ollama
+    /// the vision row said not installed and offered a download that could not work.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> TryListModelsAsync(CancellationToken ct = default)
     {
         try
         {
             using var resp = await _http.GetAsync("api/tags", ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return Array.Empty<string>();
+            if (!resp.IsSuccessStatusCode) return null;
             var raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(raw);
-            if (!doc.RootElement.TryGetProperty("models", out var models)) return Array.Empty<string>();
+            if (!doc.RootElement.TryGetProperty("models", out var models)) return null;
             return models.EnumerateArray()
                 .Select(m => m.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "")
                 .Where(s => s.Length > 0)
@@ -109,7 +258,7 @@ public sealed class OllamaModelProvider : IModelProvider
         }
         catch
         {
-            return Array.Empty<string>();
+            return null;
         }
     }
 }

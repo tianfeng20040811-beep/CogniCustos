@@ -1,0 +1,15 @@
+model    : Ollama · qwen2.5:3b
+asked    : 帮我安排这周的复习
+time     : 0.1s
+answer   : Planned 12/6–12/12, 2 tasks: Sample: Review AKP202w chapters 3-4; Sample: Draft the group project outline; 4 blocks, 4 h in all.
+note     : Nothing is written yet: the plan waits under To confirm until you confirm it.
+stamp    : program
+route    : study-plan
+sorted   : plan-request
+plan     : 4 block(s), staged True, not fitted 0, guidance 1
+  12-06 09:00-10:00 Sample: Review AKP202w chapters 3-4
+  12-06 10:30-11:30 Sample: Draft the group project outline
+  12-07 09:00-10:00 Sample: Draft the group project outline
+  12-08 09:00-10:00 Sample: Draft the group project outline
+waiting  : !Plan.Inbox.Title!
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/12 15:00–17:00

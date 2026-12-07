@@ -61,7 +61,9 @@ public sealed class ModelField : ObservableObject
     public void BeginEdit()
     {
         if (IsEditing) return;
-        EditText = _value;
+        // pre-push review 12-07: a saved key shows as a run of dots; editing it starts empty, so a pasted key is not
+        // saved behind the dots (committing nothing keeps the saved key)
+        EditText = _secret ? string.Empty : _value;
         IsEditing = true;
     }
 
@@ -73,6 +75,7 @@ public sealed class ModelField : ObservableObject
         if (!IsEditing) return;
 
         var text = (EditText ?? string.Empty).Trim();
+        if (_secret) text = text.TrimStart('•').Trim();
         if (text.Length > 0) _value = text;
 
         IsEditing = false;

@@ -1,0 +1,13 @@
+完整发布包实测（12-07，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-1181367-win-x64.zip，1,237,844,436 字节，SHA-256 d8bb4868589830597ec4b1cd0c7858a998bb02eb27326c0f6b7820459a972d9e
+提交：1181367（在 79131e2 之上：Ollama 没回答时，识图那一行说"没在运行"，不再说"没装"、不再提议下载），本地分支 tf/stage1，没有推送。
+打包脚本：同 79131e2 的命令，-ReadmeFile 用的还是那份 README_clean.md；它已复制到 最新\发布包材料\README-run_源稿.md，以后打包用这一份。VC++ 运行库检查通过；模型 1066 MB；836 个文件；隐私检查通过；新文件夹里 --check、--model-status、--measure --only machine 都是 exit 0。
+和 79131e2 的包比：836 个文件，一个不少、一个不多；内容不同的 16 个都是我们自己的程序文件（Adapters、Contracts、Core、Documents、Portal.Windows、Sample、Ui 的 dll/exe/pdb，重新编译）；README-run.txt、模型、运行库都没变。
+
+空文件夹验证（D:\CogniCustos-tmp\pkgverify8\cpu、gpu；内置模型、关云端、不用 Thunderbird、界面中文；--ask「用一句话介绍你自己」；没有设 DOTNET_ROLL_FORWARD）
+CPU：退出码 0，回答 6.6 s，内置 · Qwen2.5 1.5B，native-set.txt = avx2。总时长没量到。
+显卡：退出码 0，回答 2.9 s，29/29 层在显卡上，native-set.txt = vulkan+avx2。总时长没量到。
+
+命令行 23 条检查（图片进日历、两个时间、Ollama 不在、修复批）：见 实测记录_2026-12-06\图片进日历和无Ollama_命令行_12-07.txt 第八节。和 79131e2 比，只有识图那一行从 NotInstalled 变成 NotRunning，另有两条是模型换了说法。
+
+没做：别的电脑、断网（沙盒等用户重启后跑）、真实窗口。

@@ -2,7 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:CogniCustos.Ui.Views"
         x:Class="CogniCustos.Sample.SampleWindow"
-        Title="CogniCustos — Sample"
+        Title="CogniCustos"
+        Icon="avares://CogniCustos.Ui/Assets/app.ico"
         Width="1280" Height="720"
         MinWidth="1024" MinHeight="576"
         WindowStartupLocation="CenterScreen"
@@ -10,9 +11,15 @@
         FontFamily="{StaticResource UiFont}">
 
   <!-- Same 1280x720 shell as the sandbox, this time on top of the real runtime. -->
-  <Viewbox Stretch="Uniform" StretchDirection="Both"
-           HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-    <views:ShellView Width="1280" Height="720" />
-  </Viewbox>
+  <Panel>
+    <Viewbox Stretch="Uniform" StretchDirection="Both"
+             HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <views:ShellView Width="1280" Height="720" />
+    </Viewbox>
+    <!-- the profile picture large: over the whole window, outside the scaled canvas -->
+    <views:AvatarLightbox />
+    <!-- user test 12-07: a sent picture large, the same way (review: this, not ShellWindow, is the real window) -->
+    <views:PictureLightbox />
+  </Panel>
 
 </Window>

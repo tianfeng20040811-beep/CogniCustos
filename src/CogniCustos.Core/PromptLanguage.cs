@@ -23,8 +23,11 @@ public static class PromptLanguage
     /// <summary>The language name as the model should print it.</summary>
     public static string Name => _code == "en" ? "English" : "简体中文";
 
-    public static void Set(string? culture) =>
+    public static void Set(string? culture)
+    {
         _code = (culture ?? string.Empty).StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh";
+        CogniCustos.Documents.OfficePdfConverter.English = _code == "en"; // review B5
+    }
 
     /// <summary>Pick the string for the current UI language (keeps message scaffolds in step).</summary>
     public static string L(string zh, string en) => _code == "en" ? en : zh;

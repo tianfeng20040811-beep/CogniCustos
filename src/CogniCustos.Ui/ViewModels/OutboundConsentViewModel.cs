@@ -19,7 +19,10 @@ public sealed record OutboundSpot(string Kind, string Before, string After);
 /// <param name="Endpoint">Where it would go (a URL or a provider name).</param>
 /// <param name="Original">What would be sent as written (may be long).</param>
 /// <param name="Redacted">What "send redacted" sends.</param>
-public sealed record OutboundPrompt(string Endpoint, IReadOnlyList<OutboundSpot> Spots, string Original, string Redacted);
+/// <param name="Kind">rules (the rules found places), model (the local model flagged what was typed), unscreened (no model check this time).</param>
+public sealed record OutboundPrompt(string Endpoint, IReadOnlyList<OutboundSpot> Spots, string Original, string Redacted,
+    string Kind = "rules", string? Category = null, string? Model = null, string? Why = null, string? Focus = null,
+    int Seconds = 0, int FocusLength = 0, int CheckedChars = 0);
 
 /// <summary>One row of the dialog's list: the kind in the user's language, then before and after.</summary>
 public sealed class OutboundSpotRow
@@ -113,6 +116,49 @@ public sealed class OutboundConsentViewModel : ObservableObject
 
     public string FullToggleText => Localizer.Get(_showFull ? "Privacy.HideAll" : "Privacy.ShowAll");
 
+    // ---- the three forms on one card (design 05, 5.4) ----
+
+    private string KindOf => _prompt?.Kind ?? "rules";
+
+    public bool IsRules => KindOf == "rules";
+
+    public string TitleText => Localizer.Get(KindOf switch
+    {
+        "model" => "Privacy.Model.Title",
+        "unscreened" => "Privacy.Unscreened.Title",
+        _ => "Privacy.Title",
+    });
+
+    public string NoteText => Localizer.Get(KindOf switch
+    {
+        "model" => "Privacy.Model.Note",
+        "unscreened" => "Privacy.Unscreened.Note",
+        _ => "Privacy.Note",
+    });
+
+    /// <summary>The places the rules found (rules only).</summary>
+    public bool ShowSpots => IsRules;
+
+    /// <summary>What the student typed, quoted (the model's two forms).</summary>
+    public bool ShowFocus => !IsRules;
+
+    public string FocusText => _prompt?.Focus ?? string.Empty;
+
+    public bool ShowRedacted => IsRules;
+
+    public string OriginalLabel => Localizer.Get(KindOf == "unscreened" ? "Privacy.Send" : "Privacy.SendOriginal");
+
+    /// <summary>One filled button: redacted for the rules, "don't send" for a model flag, "send" when no check ran.</summary>
+    public bool CancelIsPrimary => KindOf == "model";
+    public bool OriginalIsPrimary => KindOf == "unscreened";
+    public bool RedactedIsPrimary => IsRules;
+
+    public static string CategoryLabel(string? category)
+    {
+        var key = "Privacy.Cat." + (category ?? "other");
+        return Localizer.HasKey(key) ? Localizer.Get(key) : Localizer.Get("Privacy.Cat.other");
+    }
+
     public RelayCommand SendRedactedCommand { get; }
 
     public RelayCommand SendOriginalCommand { get; }
@@ -157,7 +203,17 @@ public sealed class OutboundConsentViewModel : ObservableObject
 
         foreach (var spot in prompt.Spots.Take(MaxSpotsShown)) Spots.Add(new OutboundSpotRow(spot));
         _hiddenSpots = Math.Max(0, prompt.Spots.Count - MaxSpotsShown);
-        Summary = string.Format(Localizer.Get("Privacy.Summary"), HostOf(prompt.Endpoint), prompt.Spots.Count);
+        var model = prompt.Model is { } id && id.Contains(':') ? id[(id.IndexOf(':') + 1)..] : prompt.Model ?? string.Empty;
+        Summary = prompt.Kind switch
+        {
+            "model" => string.Format(Localizer.Get("Privacy.Model.Summary"), HostOf(prompt.Endpoint), model, CategoryLabel(prompt.Category)),
+            "unscreened" => string.Format(Localizer.Get("Privacy.Unscreened." + (prompt.Why is "timeout" or "missing" or "long" ? prompt.Why : "error")),
+                HostOf(prompt.Endpoint), model, prompt.Why == "long" ? prompt.FocusLength : prompt.Seconds, prompt.CheckedChars),
+            _ => string.Format(Localizer.Get("Privacy.Summary"), HostOf(prompt.Endpoint), prompt.Spots.Count),
+        };
+        foreach (var name in new[] { nameof(IsRules), nameof(TitleText), nameof(NoteText), nameof(ShowSpots), nameof(ShowFocus), nameof(FocusText),
+                     nameof(ShowRedacted), nameof(OriginalLabel), nameof(CancelIsPrimary), nameof(OriginalIsPrimary), nameof(RedactedIsPrimary) })
+            OnPropertyChanged(name);
         OnPropertyChanged(nameof(MoreText));
         OnPropertyChanged(nameof(HasMore));
         OnPropertyChanged(nameof(FullToggleText));

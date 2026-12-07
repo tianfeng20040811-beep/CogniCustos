@@ -1,0 +1,26 @@
+$ --ask "最近的邮件里有什么要我处理的？"
+model    : Ollama · qwen2.5:3b
+asked    : 最近的邮件里有什么要我处理的？
+time     : 3.2s
+answer   : 试了几步还没有得出回答，什么都没有写入。请换个说法再问一次。
+waiting  : Urgent: exam system update
+waiting  : Semester 2 course registration
+waiting  : DEF204 Assignment 2: submission deadline
+waiting  : ABC101 Midterm Exam: venue and time
+waiting  : 示例：AKP202w Organizational Behavior Test 1 12/11 15:00–17:00
+
+$ --mail-read (second time)
+mail     : new 0, read before 6, cards 0, routine 0, promo 0, unreadable 0, left out 0, problem None, other None
+waiting  : [!Card.Tag.Mail!] [!Mail.Category.Exam!] Urgent: exam system update
+           from Academic Office �� academic.office@example.net �� !Portal.When.Yesterday!; attachments 0
+           facts ""; caution "!Mail.Caution.NoDate!"
+waiting  : [!Mail.Tag.Normal!] [!Mail.Category.Admin!] Semester 2 course registration
+           from Academic Office �� academic.office@example.edu �� 12/3 11:30; attachments 0
+           facts ""; caution "!Mail.Caution.NoDate!"
+waiting  : [!Card.Tag.Mail!] [!Mail.Category.Assignment!] DEF204 Assignment 2: submission deadline
+           from DEF204 Course Team �� def204@cs.example.edu �� !Portal.When.Yesterday!; attachments 2
+           facts "!Mail.Due!"; caution "!Mail.Caution.DueClock!"
+waiting  : [!Card.Tag.Mail!] [!Mail.Category.Exam!] ABC101 Midterm Exam: venue and time
+           from ABC101 Lecturer �� abc101@cs.example.edu �� !Portal.When.Yesterday!; attachments 1
+           facts "!Mail.DayFormat! 09:00�C11:00" at DK A; caution ""
+store    : tasks 2, calendar entries 1

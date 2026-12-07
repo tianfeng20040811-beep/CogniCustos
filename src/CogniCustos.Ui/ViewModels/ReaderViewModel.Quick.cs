@@ -1,0 +1,272 @@
+using System.Collections.ObjectModel;
+using CogniCustos.Ui.Localization;
+using CogniCustos.Ui.Mvvm;
+
+namespace CogniCustos.Ui.ViewModels;
+
+/// <summary>
+/// Design 14: the quick bar under the ask box. The reader still never touches a data source: the actions come
+/// through <see cref="LoadQuickActions"/>, Settings through <see cref="OpenQuickSettings"/>, the study log through
+/// <see cref="QuestionAnswered"/>.
+/// </summary>
+public sealed partial class ReaderViewModel
+{
+    private int _session;
+    private CancellationTokenSource? _actionCts;
+    private string _busyText = string.Empty;
+    private string _notice = string.Empty;
+    private bool _manageArmed;
+    private RelayCommand? _manageQuick;
+
+    /// <summary>Design 14, 5.5 (P2): the map panel.</summary>
+    public MindMapViewModel MapView { get; } = new();
+
+    private RelayCommand? _openMap;
+
+    /// <summary>"看导图" under a map result (parameter: the exchange).</summary>
+    public RelayCommand OpenMapCommand => _openMap ??= new RelayCommand(p =>
+    {
+        if (p is ReaderExchange { IsMap: true } exchange) MapView.Open(exchange);
+    });
+
+    public string OpenMapText => Localizer.Get("Reader.Map.Open");
+
+    /// <summary>Set by the shell: the quick actions as the settings hold them now.</summary>
+    public Func<IReadOnlyList<ReaderQuickAction>>? LoadQuickActions { get; set; }
+
+    /// <summary>Set by the shell: go to Settings › Point read (this closes the reader).</summary>
+    public Action? OpenQuickSettings { get; set; }
+
+    public ObservableCollection<ReaderQuickButton> QuickButtons { get; } = [];
+
+    public bool HasQuickButtons => QuickButtons.Count > 0;
+
+    public bool NoQuickButtons => QuickButtons.Count == 0;
+
+    public bool SelectionHasText => !string.IsNullOrWhiteSpace(_selectionText);
+
+    public bool CanRunQuick => _isOpen && _hasSelection && SelectionHasText && !_isAsking;
+
+    /// <summary>"正在生成：深度解析…"; empty when nothing runs.</summary>
+    public string BusyText
+    {
+        get => _busyText;
+        private set
+        {
+            if (!Set(ref _busyText, value)) return;
+            OnPropertyChanged(nameof(FooterText));
+            OnPropertyChanged(nameof(HasFooter));
+        }
+    }
+
+    /// <summary>A neutral line: "已复制。", "已导出到 …".</summary>
+    public string Notice
+    {
+        get => _notice;
+        private set
+        {
+            if (!Set(ref _notice, value)) return;
+            OnPropertyChanged(nameof(FooterText));
+            OnPropertyChanged(nameof(HasFooter));
+        }
+    }
+
+    public string FooterText => _busyText.Length > 0 ? _busyText : _notice;
+
+    public bool HasFooter => FooterText.Length > 0;
+
+    /// <summary>R41: the gear's first press when results would be lost.</summary>
+    public bool ManageArmed
+    {
+        get => _manageArmed;
+        private set
+        {
+            if (!Set(ref _manageArmed, value)) return;
+            OnPropertyChanged(nameof(ManageNotArmed));
+        }
+    }
+
+    public bool ManageNotArmed => !_manageArmed;
+
+    public string ManageTip => Localizer.Get("Reader.Quick.Manage");
+
+    public string ManageArmedText => Localizer.Get("Reader.Quick.Manage.Armed");
+
+    public RelayCommand ManageQuickCommand => _manageQuick ??= new RelayCommand(() =>
+    {
+        var wouldLose = _isAsking || Exchanges.Any(e => !e.InReview);
+        if (wouldLose && !_manageArmed)
+        {
+            ManageArmed = true;
+            Status = Localizer.Get("Reader.Quick.Manage.Warn");
+            return;
+        }
+
+        ManageArmed = false;
+        OpenQuickSettings?.Invoke();
+    });
+
+    /// <summary>Rebuilds the bar from the settings (shown actions only, in their order).</summary>
+    public void ReloadQuickActions()
+    {
+        IReadOnlyList<ReaderQuickAction> actions;
+        try
+        {
+            actions = LoadQuickActions?.Invoke() ?? ReaderActionDefaults.Set().Actions;
+        }
+        catch
+        {
+            actions = ReaderActionDefaults.Set().Actions;
+        }
+
+        QuickButtons.Clear();
+        var number = 0;
+        foreach (var action in actions.Where(a => !a.Hidden))
+        {
+            number++;
+            QuickButtons.Add(new ReaderQuickButton(action, number <= 9 ? number : 0, () => CanRunQuick, RunQuickAsync) { ShowNumber = KeysOnPage });
+        }
+
+        OnPropertyChanged(nameof(HasQuickButtons));
+        OnPropertyChanged(nameof(NoQuickButtons));
+    }
+
+    /// <summary>Every button asks again whether it can run (selection, text, a request in progress).</summary>
+    private void QuickStateChanged()
+    {
+        OnPropertyChanged(nameof(CanRunQuick));
+        OnPropertyChanged(nameof(SelectionHasText));
+        foreach (var button in QuickButtons) button.RunCommand.RaiseCanExecuteChanged();
+    }
+
+    /// <summary>The view calls it after copy or export.</summary>
+    public void SayNotice(string text) => Notice = text;
+
+    /// <summary>The view says a copy or export failed.</summary>
+    public void SayProblem(string text) => Status = text;
+
+    /// <summary>P3: the number keys. True when an action was started.</summary>
+    public bool RunQuickByNumber(int number)
+    {
+        var button = QuickButtons.FirstOrDefault(b => b.Number == number);
+        if (button is null || !CanRunQuick) return false;
+        _ = RunQuickAsync(button);
+        return true;
+    }
+
+    public async Task RunQuickAsync(ReaderQuickButton button)
+    {
+        if (_service is null || !CanRunQuick) return;
+
+        var session = _session;
+        var page = _currentPage;
+        var (x0, y0, x1, y1) = _selection;
+        var excerpt = SelectionText;
+        var title = Title;
+
+        ManageArmed = false;
+        Status = string.Empty;
+        Notice = string.Empty;
+        IsAsking = true;
+        button.IsRunning = true;
+        BusyText = string.Format(Localizer.Get("Reader.Quick.Running"), button.Name);
+
+        _actionCts?.Dispose();
+        _actionCts = new CancellationTokenSource();
+        try
+        {
+            var result = await _service.RunActionAsync(page, x0, y0, x1, y1, button.Id, _actionCts.Token).ConfigureAwait(true);
+            if (session != _session) return; // closed, or another file: drop it
+
+            if (!result.IsOk)
+            {
+                var why = result.Message.Length > 0 ? result.Message : Localizer.Get("Reader.Quick.Status." + result.Status);
+                Status = Localizer.Get("Reader.Quick.Failed") + " " + why;
+                return;
+            }
+
+            var exchange = BuildQuickExchange(page, title, button, result, excerpt);
+            exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
+            Exchanges.Add(exchange);
+            OnPropertyChanged(nameof(HasExchanges));
+            // user test 12-06 (#5): a mind map opens as the picture first; the outline stays in the log as the text version
+            if (exchange.IsMap) MapView.Open(exchange);
+            ExchangeAdded?.Invoke(this, exchange);
+            QuestionAnswered?.Invoke(this, exchange); // the shell records StudyAsked(path, page, name)
+        }
+        catch (OperationCanceledException)
+        {
+            // the reader was closed while the model was working
+        }
+        catch (Exception ex)
+        {
+            if (session == _session) Status = Localizer.Get("Reader.Quick.Failed") + " " + ex.Message;
+        }
+        finally
+        {
+            if (session == _session)
+            {
+                IsAsking = false;
+                button.IsRunning = false;
+                BusyText = string.Empty;
+            }
+        }
+    }
+
+    /// <summary>A new result in the log: the view scrolls to its first line.</summary>
+    public event EventHandler<ReaderExchange>? ExchangeAdded;
+
+    private static ReaderExchange BuildQuickExchange(int page, string title, ReaderQuickButton button, ReaderActionResult result, string excerpt)
+    {
+        var notes = new List<string>();
+        if (result.Note.Length > 0) notes.Add(result.Note);
+        MindMapParse? map = null;
+        var answer = result.Text;
+        if (button.Form == ReaderActionForms.Map)
+        {
+            var bare = System.IO.Path.GetFileNameWithoutExtension(title);
+            if (bare.Length > 30) bare = bare[..30];
+            map = MindMapOutline.Parse(result.Text, bare + " · " + string.Format(Localizer.Get("Review.Page"), page));
+            if (map is null) notes.Add(Localizer.Get("Reader.Map.Unparsed"));
+            else
+            {
+                answer = MindMapOutline.ToMarkdown(map.Root);
+                if (map.Trimmed) notes.Add(string.Format(Localizer.Get("Reader.Map.Trimmed"), MindMapOutline.MaxNodes));
+            }
+        }
+
+        if (result.UsedChars < result.SelectionChars)
+            notes.Add(string.Format(Localizer.Get("Reader.Quick.Clipped"), result.SelectionChars, result.UsedChars));
+
+        return new ReaderExchange(page, button.Name, answer, excerpt)
+        {
+            ActionId = button.Id,
+            DocumentTitle = title,
+            Map = map,
+            Notes = notes,
+        };
+    }
+
+    private bool _pageFocused;
+
+    /// <summary>User test 12-06 (#16): the page holds the keyboard (set by the view on focus changes).</summary>
+    public bool PageFocused
+    {
+        get => _pageFocused;
+        set
+        {
+            if (!Set(ref _pageFocused, value)) return;
+            ShowKeyNumbers();
+        }
+    }
+
+    /// <summary>A box is drawn and the page has the keys: the digits run the quick actions.</summary>
+    public bool KeysOnPage => HasSelection && _pageFocused;
+
+    /// <summary>The small numbers on the quick buttons follow <see cref="KeysOnPage"/>.</summary>
+    public void ShowKeyNumbers()
+    {
+        foreach (var button in QuickButtons) button.ShowNumber = KeysOnPage;
+        OnPropertyChanged(nameof(KeysOnPage));
+    }
+}

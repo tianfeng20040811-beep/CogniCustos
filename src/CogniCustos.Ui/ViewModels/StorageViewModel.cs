@@ -15,12 +15,13 @@ public sealed class StorageViewModel : ObservableObject
     private string _version = string.Empty;
     private string _status = string.Empty;
     private bool _busy;
+    private bool _copying;
     private string _available = string.Empty;
     private string _updatesFolder = string.Empty;
 
     public StorageViewModel()
     {
-        ApplyDataRootCommand = new RelayCommand(() => DataRootRequested?.Invoke(DataRootText.Trim()));
+        ApplyDataRootCommand = new RelayCommand(() => DataRootRequested?.Invoke(DataRootText.Trim()), () => !_copying);
         CheckUpdateCommand = new RelayCommand(() => UpdateRequested?.Invoke(), () => !Busy);
         OpenUpdatesCommand = new RelayCommand(() =>
         {
@@ -88,6 +89,37 @@ public sealed class StorageViewModel : ObservableObject
 
     public bool IsIdle => !_busy;
 
+    /// <summary>"应用并复制" runs: its button is off and the status line shows how far the copy is.</summary>
+    public bool IsCopying
+    {
+        get => _copying;
+        private set
+        {
+            if (!Set(ref _copying, value)) return;
+            ApplyDataRootCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public void BeginCopy()
+    {
+        IsCopying = true;
+        ReportCopy(0);
+    }
+
+    /// <summary>"正在复制…（45%）".</summary>
+    public void ReportCopy(double fraction)
+    {
+        if (!_copying) return;
+        var percent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
+        ShowStatus(string.Format(Localizer.Get("Settings.Storage.Copying"), percent));
+    }
+
+    public void EndCopy(string message)
+    {
+        IsCopying = false;
+        ShowStatus(message);
+    }
+
     public string Header => Localizer.Get("Settings.Storage.Header");
     public string Note => Localizer.Get("Settings.Storage.Note");
     public string DataLabel => Localizer.Get("Settings.Storage.DataLabel");
@@ -97,6 +129,11 @@ public sealed class StorageViewModel : ObservableObject
     public string CheckUpdateLabel => Localizer.Get(Busy
         ? "Settings.Storage.Checking"
         : "Settings.Storage.CheckUpdate");
+
+    /// <summary>Design 08, F-A5: "v1.0.14" under the settings sections; empty when the version is not known.</summary>
+    public string ProductVersion => VersionText.Length > 0 ? "v" + VersionText : string.Empty;
+
+    public bool HasProductVersion => ProductVersion.Length > 0;
 
     public string VersionLine => string.Format(Localizer.Get("Settings.Storage.Version"), VersionText);
 
@@ -138,6 +175,8 @@ public sealed class StorageViewModel : ObservableObject
         DataRootText = dataRoot;
         VersionText = version;
         OnPropertyChanged(nameof(VersionLine));
+        OnPropertyChanged(nameof(ProductVersion));
+        OnPropertyChanged(nameof(HasProductVersion));
     }
 
     public void BeginUpdate()
@@ -149,6 +188,9 @@ public sealed class StorageViewModel : ObservableObject
     public void EndUpdate(string message)
     {
         Busy = false;
+        // a failed check says nothing about a newer build: do not keep showing the last one
+        AvailableVersion = string.Empty;
+        UpdatesFolder = string.Empty;
         ShowStatus(message);
     }
 
@@ -174,5 +216,7 @@ public sealed class StorageViewModel : ObservableObject
         OnPropertyChanged(nameof(UpdateNote));
         OnPropertyChanged(nameof(CheckUpdateLabel));
         OnPropertyChanged(nameof(VersionLine));
+        OnPropertyChanged(nameof(AvailableLine));
+        OnPropertyChanged(nameof(OpenUpdatesLabel));
     }
 }

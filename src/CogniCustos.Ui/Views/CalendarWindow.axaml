@@ -178,15 +178,15 @@
               <Grid ColumnDefinitions="Auto,*" >
                 <TextBlock Grid.Column="0" Text="{Binding Calendar.FormTitleLabel}" FontSize="13" Width="44"
                            Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center" />
-                <TextBox Grid.Column="1" Text="{Binding Calendar.FormTitle}" FontSize="13" MaxLength="120" />
+                <TextBox Grid.Column="1" Classes="field" Text="{Binding Calendar.FormTitle}" FontSize="13" MaxLength="120" />
               </Grid>
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="{Binding Calendar.FormStartLabel}" FontSize="13" Width="44"
                            Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center" />
-                <TextBox Text="{Binding Calendar.FormStart}" FontSize="13" Width="80" MaxLength="5" />
+                <TextBox Classes="field" Text="{Binding Calendar.FormStart}" FontSize="13" Width="80" MaxLength="5" />
                 <TextBlock Text="{Binding Calendar.FormEndLabel}" FontSize="13"
                            Foreground="{StaticResource CalendarInk}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                <TextBox Text="{Binding Calendar.FormEnd}" FontSize="13" Width="80" MaxLength="5" />
+                <TextBox Classes="field" Text="{Binding Calendar.FormEnd}" FontSize="13" Width="80" MaxLength="5" />
               </StackPanel>
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Content="{Binding Calendar.SaveText}" Command="{Binding Calendar.SaveCommand}"

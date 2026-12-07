@@ -28,25 +28,21 @@ public static class ReaderCheck
 
         var root = AppRuntime.Home();
 
-        var runtime = CogniCustosRuntime.Create(root);
-        var ollama = new OllamaModelProvider("http://127.0.0.1:11434", "qwen2.5:7b");
-        if (ollama.IsAvailable)
+        // 12-06 (user test round 2): the same model the app would use (the settings' built-in or Ollama model), so a
+        // built-in 1.5B run shows why the outline or the answer fell back; the reader's own failures are printed
+        var (runtime, vision) = AppRuntime.Build(root, borrowLocalModel: false);
+        var resolved = runtime.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
+        if (resolved is null or StandbyModelProvider)
         {
-            runtime.AddModel(ollama);
-            Console.WriteLine("model: ollama qwen2.5:7b");
-        }
-        else
-        {
-            Console.WriteLine("model: none (Ollama not reachable) — the outline will fall back");
+            var ollama = new OllamaModelProvider("http://127.0.0.1:11434", "qwen2.5:7b");
+            if (ollama.IsAvailable) runtime.AddModel(ollama);
+            resolved = runtime.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
         }
 
-        var vision = new OllamaVisionModel("http://127.0.0.1:11434", "qwen3-vl:4b");
+        Console.WriteLine($"model: {resolved?.Id ?? "none"}{(resolved is null or StandbyModelProvider ? " — the outline will fall back" : "")}");
         Console.WriteLine($"vision: {vision.Id} available={vision.IsAvailable}");
 
-        var reader = new RuntimeReaderService(runtime, vision,
-            Environment.GetEnvironmentVariable("COGNI_DOC_DEBUG") == "1"
-                ? message => Console.WriteLine("  convert: " + message)
-                : null);
+        var reader = new RuntimeReaderService(runtime, vision, message => Console.WriteLine("  log: " + message));
 
         var sw = Stopwatch.StartNew();
         if (reader.Open(path) is { } failure)

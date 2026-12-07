@@ -14,41 +14,109 @@ namespace CogniCustos.Sample;
 /// sandbox notes become the note card. Confirming goes through the approval gate, so
 /// the write is the same one the runtime's own rules allow.
 /// </summary>
-public sealed class RuntimeShellDataSource : IShellDataSource
+public sealed partial class RuntimeShellDataSource : IShellDataSource
 {
     private readonly CogniCustosRuntime _rt;
     private readonly List<string> _notes = [];
-    private readonly CogniCustos.Contracts.IVisionModel? _vision;
+    private readonly CogniCustos.Contracts.IVisionModel? _givenVision;
     private RuntimeReaderService? _reader;
 
-    public RuntimeShellDataSource(CogniCustosRuntime runtime, CogniCustos.Contracts.IVisionModel? vision = null)
+    /// <summary>Review 3 #16a: the runtime's vision model, which Settings can replace while the app runs; else the one given.</summary>
+    private CogniCustos.Contracts.IVisionModel? _vision => _rt.Vision ?? _givenVision;
+
+    /// <param name="portalProfileDirectory">
+    /// The school portal's sign-in window folder; null is %LOCALAPPDATA%\CogniCustos\portal-profile. A check
+    /// passes a folder of its own, which must be named portal-profile as well (the only name ever deleted).
+    /// </param>
+    public RuntimeShellDataSource(CogniCustosRuntime runtime, CogniCustos.Contracts.IVisionModel? vision = null,
+        string? portalProfileDirectory = null)
     {
         _rt = runtime;
-        _vision = vision;
+        _givenVision = vision;
+        PortalProfileDirectory = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(portalProfileDirectory ?? WebView2PortalLogin.DefaultProfileDirectory));
+        if (!string.Equals(Path.GetFileName(PortalProfileDirectory), WebView2PortalLogin.ProfileFolderName,
+                StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("the sign-in window's folder must be named portal-profile", nameof(portalProfileDirectory));
+
         SeedOnce();
         LoadNotes();
+        ClearPendingPortalProfile();
         RestorePortalSession();   // a saved sign-in is reused without asking again
+
+        // deviation list A24: the assistant may start one read when the student asks; the same path as Settings ›
+        // 读取一次 (same read record and access log), answered with the sentence the Inbox shows
+        _rt.AddTool(PortalTools.Read(
+            async ct => CogniCustos.Ui.ViewModels.PortalText.ReadDone(await ReadPortalAsync(null, ct, auto: false).ConfigureAwait(false)),
+            _rt.Portal, () => DateTime.Now));
     }
 
     public string DataRoot => _rt.Root;
 
     /// <summary>The point-read window's backing store: real pages, real words, real models.</summary>
-    public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, _vision);
+    public IReaderService CreateReader() => _reader ??= new RuntimeReaderService(_rt, new CurrentVision(_rt, _givenVision));
 
     public IReadOnlyList<OutboundLogRow> OutboundRecords(int count) =>
         _rt.Audit.Recent(Math.Max(1, count))
-            .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons))
+            .Select(r => new OutboundLogRow(r.At.LocalDateTime, r.Decision, r.Provider, r.Length, r.Reasons, r.Check, r.CheckMs))
             .ToList();
 
-    /// <summary>Reminders (plan B5): calendar blocks around now and open tasks, through ReminderRules.</summary>
-    public IReadOnlyList<ReminderNotice> DueReminders(DateTime now)
+    // ---------- the calendar and the reminders from one list (design 12): translation only, the rules are in Core ----------
+
+    public int CalendarUnreadable() => CogniCustos.Core.CalendarItems.Unreadable(_rt.Tasks.ListAsync().GetAwaiter().GetResult());
+
+    public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to)
     {
-        var blocks = _rt.Schedule.ListRangeAsync(now.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        var blocks = _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
+        var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
+        var items = CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+            .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), i.Title,
+                AllDay: i.Clock == CalendarItem.AllDay && i.Kind == CalendarItem.Entry, RawTime: i.RawTime,
+                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null))
+            .ToList();
+        // design 12, F13: what waits in To confirm shows too, always labelled, after the day's own items
+        items.AddRange(CalendarWaiting.Items(_rt.Gate.Pending(), DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+            .Select(w => new CalendarItemView($"{CalendarWaiting.Kind}:{w.ProposalId}", w.Kind == "task" ? CalendarItemView.Deadline : CalendarItemView.Entry,
+                w.Day.ToDateTime(TimeOnly.MinValue), w.Start?.ToTimeSpan(), w.End?.ToTimeSpan(), w.Title, Waiting: true, ProposalId: w.ProposalId)));
+        return items;
+    }
+
+    /// <summary>The Today list (R10): today's and tomorrow's blocks and all tasks, through ReminderRules.Attention.</summary>
+    public IReadOnlyList<ReminderNotice> Attention(DateTime now)
+    {
+        var blocks = _rt.Schedule.ListRangeAsync(now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             now.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
         var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
-        return ReminderRules.Due(tasks, blocks, new DateTimeOffset(now))
-            .Select(r => new ReminderNotice(r.Key, r.Kind, r.Title, r.At.LocalDateTime, r.End?.LocalDateTime))
+        IReadOnlySet<string> dismissed;
+        try
+        {
+            dismissed = _rt.Reminders.Dismissed();
+        }
+        catch
+        {
+            dismissed = new HashSet<string>();
+        }
+
+        // design 12, O7: a waiting item's "not confirmed yet" comes after the list's own rows
+        return ReminderRules.Attention(tasks, blocks, now, dismissed)
+            .Concat(CalendarWaiting.Attention(_rt.Gate.Pending(), now, dismissed))
+            .Select(a => new ReminderNotice(a.Key, a.Kind, a.Title, a.At, a.End, a.Phase, a.ItemRef, a.Reminding, a.Timed,
+                a.Priority, a.OverdueDays, a.Kind == CalendarWaiting.Kind ? a.ItemRef[(CalendarWaiting.Kind.Length + 1)..] : null))
             .ToList();
+    }
+
+    public string? DismissReminder(string key, DateTime now)
+    {
+        try
+        {
+            _rt.Reminders.Dismiss(key, now);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex.GetType().Name;
+        }
     }
 
     // ---------- the AI notes page: the sandbox made visible (plan C1) ----------
@@ -68,8 +136,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     public IReadOnlyList<SandboxRequest> SandboxRequests(int limit) =>
         Store is { } store
-            ? store.Requests(limit).Select(r => new SandboxRequest(r.At.LocalDateTime, r.Question, r.Model, r.Retrieved,
-                r.Proposals, r.Answer, r.AnswerId, r.Verified)).ToList()
+            ? store.Requests(limit).Select(RequestRow).ToList()
             : [];
 
     public string? SandboxMarkChecked(int entryId)
@@ -116,7 +183,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         {
             var prompt = new OutboundPrompt(question.Endpoint,
                 question.Findings.Select(f => new OutboundSpot(f.Kind, f.Before, f.After)).ToList(),
-                question.Original, question.Redacted);
+                question.Original, question.Redacted,
+                question.Kind switch { OutboundQuestionKind.ModelFlagged => "model", OutboundQuestionKind.Unscreened => "unscreened", _ => "rules" },
+                question.Category, question.ModelId, question.Why, question.Focus, question.Seconds, question.FocusLength, question.CheckedChars);
 
             var answer = await ask(prompt).WaitAsync(ct).ConfigureAwait(false);
             return answer switch
@@ -164,6 +233,11 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             // refused, not defaulted (docs §6.3): say why instead of writing something else
             return (null, ex.Message);
         }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // the sheet and the knowledge base change together; this time neither changed (design 06, R10)
+            return (null, CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Knowledge"));
+        }
     }
 
     public string? ReviewUpdateKeyPoint(string id, string keyPoint)
@@ -173,9 +247,16 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         if (string.IsNullOrWhiteSpace(keyPoint))
             return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.EmptyPoint");
 
-        return _rt.Study.ReviewUpdateKeyPoint(key, keyPoint)
-            ? null
-            : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        try
+        {
+            return _rt.Study.ReviewUpdateKeyPoint(key, keyPoint)
+                ? null
+                : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Knowledge");
+        }
     }
 
     public string? ReviewRemove(string id)
@@ -183,33 +264,19 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var key))
             return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
 
-        return _rt.Study.ReviewRemove(key) ? null : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        try
+        {
+            return _rt.Study.ReviewRemove(key) ? null : CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Missing");
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            return CogniCustos.Ui.Localization.Localizer.Get("Review.Error.Knowledge");
+        }
     }
 
     private static ReviewItem ToReviewItem(ReviewItemRecord r) => new(
         r.Id.ToString(CultureInfo.InvariantCulture), r.Path, r.DocumentTitle, r.Page, r.Question, r.KeyPoint,
         r.KeyPointKind, r.Excerpt, r.Answer, r.CreatedAt.LocalDateTime);
-
-    // ---------- reminder line ----------
-
-    public IReadOnlyList<ReminderItem> Today()
-    {
-        var today = DateTime.Today;
-        var items = new List<ReminderItem>();
-
-        foreach (var task in _rt.Tasks.ListAsync().GetAwaiter().GetResult().Where(t => !t.Done))
-        {
-            var urgent = IsTodayOrOverdue(task.Due, today);
-            items.Add(new ReminderItem(Describe(task), urgent));
-        }
-
-        if (items.Count == 0)
-        {
-            items.Add(new ReminderItem(PromptLanguage.L("还没有未完成的计划——先在“待确认”里确认一条。", "No open plan items yet — confirm one in To confirm first."), false));
-        }
-
-        return items;
-    }
 
     // ---------- plan card ----------
 
@@ -235,9 +302,11 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
         _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd"))
             .GetAwaiter().GetResult()
-            .Select(b => new CalendarEntry(b.Id.ToString(),
-                DateTime.ParseExact(b.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-                b.Start, b.End, b.Title))
+            // a row whose date cannot be read is skipped, not thrown on (design 12, R16)
+            .Select(b => DateTime.TryParseExact(b.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                ? new CalendarEntry(b.Id.ToString(), day, b.Start, b.End, b.Title)
+                : null)
+            .OfType<CalendarEntry>()
             .ToList();
 
     public string? AddCalendarEntry(DateTime date, string start, string end, string title)
@@ -284,9 +353,30 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var items = new List<CardItem>();
 
-        foreach (var proposal in _rt.Gate.Pending())
+        // the study plan first: one row for the whole week, not one per block (UC09)
+        var planRow = PlanRow();
+        if (planRow is not null) items.Add(planRow);
+
+        // the school portal's cards: their facts read once, each read's cards kept together (the batch header)
+        var pending = _rt.Gate.Pending().Where(p => p.Id != planRow?.Ref).ToList();
+        var portal = PortalCardInfos(pending);
+        var mail = MailFactsOf(pending);
+
+        foreach (var proposal in InboxOrder(pending, portal, mail))
         {
             var preview = _rt.Gate.Preview(proposal.Id);
+            if (portal.TryGetValue(proposal.Id, out var portalCard))
+            {
+                items.AddRange(PortalRows(proposal, preview, portalCard));
+                continue;
+            }
+
+            // a mail card: its facts from the mail ledger (design 11, F5)
+            if (mail.TryGetValue(proposal.Id, out var mailFacts))
+            {
+                items.AddRange(MailRows(proposal, preview, mailFacts));
+                continue;
+            }
 
             var count = preview.Changes.Count;
             for (var i = 0; i < count; i++)
@@ -306,6 +396,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                 items.Add(new CardItem(change.Line, head, change.Label, status,
                     tag: proposal.Tag));
                 items[^1].Ref = proposal.Id;
+                if (i == 0) items[^1].RawId = _rt.Raw.ForProposal(proposal.Id)?.Id; // design 06, F10
 
                 if (i == 0)
                 {
@@ -314,11 +405,39 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                     items[^1].Heading = facts.Title ?? TaskName(proposal) ?? proposal.Title;
                     items[^1].EventTime = facts.Time;
                     items[^1].Place = facts.Place;
+                    // design 07, F12: an entry from a picture carries where its date came from, and the 图片 tag
+                    if (ImageOrigin(proposal) is { } origin)
+                    {
+                        items[^1].Origin = origin;
+                        items[^1].Tag ??= origin.Kind == "text" ? PromptLanguage.L("粘贴的原文", "Pasted text") : PromptLanguage.L("图片", "Picture"); // review T5
+                    }
                 }
             }
         }
 
         return (PromptLanguage.L("待确认", "To confirm"), PromptLanguage.L("没有等你决定的事。", "Nothing waiting for a decision."), items);
+    }
+
+    /// <summary>Design 07, F12: the basis kept in a schedule.add payload's "from" (written by the program for a picture), or null.</summary>
+    private static CardOrigin? ImageOrigin(Proposal proposal)
+    {
+        if (proposal.Changes is not [{ Target: PlannerTools.TargetScheduleAdd } change]) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(change.Payload);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("from", out var from) || from.ValueKind != JsonValueKind.Object) return null;
+            string S(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            bool B(string name) => from.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+            if (S(from, "kind") is not ("image" or "text")) return null;
+            DateTime Day(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.Today;
+            return new CardOrigin(S(from, "words"), S(from, "basis"), Day(S(from, "anchor")), Day(S(root, "date")), S(root, "start"),
+                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited")) { Kind = S(from, "kind") };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -340,8 +459,13 @@ public sealed class RuntimeShellDataSource : IShellDataSource
                     : null;
 
             var date = Text("date");
-            var day = DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date;
-            var time = day is null ? null : $"{day} {Text("start")}–{Text("end")}";
+            // design 12, F16: the one date format; an all-day entry says so instead of a bare dash
+            var day = DateTime.TryParse(date, out var parsed) ? WhenText.Date(parsed) : date;
+            var start = Text("start");
+            var end = Text("end");
+            var time = day is null ? null
+                : string.IsNullOrWhiteSpace(start) && string.IsNullOrWhiteSpace(end) ? $"{day} {CogniCustos.Ui.Localization.Localizer.Get("Calendar.AllDay")}"
+                : $"{day} {start}–{end}";
             var place = Text("place");
             return (Text("title"), time, string.IsNullOrWhiteSpace(place) ? null : place);
         }
@@ -370,44 +494,52 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public string? IncomingConfirmed(CardItem item)
     {
         if (string.IsNullOrEmpty(item.Ref)) return "this row has no proposal behind it";
+        // the study plan writes what the page would: the live blocks (chosen, not over)
+        if (IsStudyPlan(item))
+            return StudyPlanDraft() is { } plan ? ConfirmStudyPlan(plan.LiveBlocks.Select(b => b.Key).ToList()) : CogniCustos.Ui.Localization.Localizer.Get("Plan.Gone");
 
-        // a material card downloads inside the apply, and that download needs the portal cookies:
-        // restore them first, or every confirmation after a restart fails as "a page, not a file"
+        // after a restart the kept sign-in must be back before a material card downloads (TW, ad7a9ef)
         RestorePortalSession();
-
-        // fetch the file before the gate opens its transaction: downloading inside it holds the
-        // database lock for the whole transfer, which is what made the window freeze
-        if (_rt.Gate.Pending().FirstOrDefault(p => p.Id == item.Ref) is { } proposal &&
-            proposal.Changes.FirstOrDefault(c => c.Target == PortalProposals.TargetFile) is { } file &&
-            UrlOf(file.Payload) is { Length: > 0 } url &&
-            _rt.Portal.PrefetchAsync(url).GetAwaiter().GetResult() is { } problem)
+        var portal = IsPortalItem(item);
+        if (portal)
         {
-            return problem;
+            // a portal card's decision is remembered on its event (design 03): through the portal service
+            var decided = _rt.Portal.Confirm(item.Ref);
+            if (decided.Ok) return null;
+            Note("confirm", decided.Problem + " " + decided.Detail);
+            return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
         }
 
         var result = _rt.Gate.Approve(item.Ref);
-        return result.Ok ? null : result.Content;
+        if (result.Ok) return null;
+        if (!portal) return result.Content;
+
+        // a portal card says it in one sentence; the gate's own words go to the developer trace
+        Note("confirm", result.Content);
+        return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
     }
 
-    private static string? UrlOf(string payload)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(payload);
-            return doc.RootElement.TryGetProperty("url", out var url) ? url.GetString() : null;
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return null;
-        }
-    }
 
     public string? IncomingIgnored(CardItem item)
     {
         if (string.IsNullOrEmpty(item.Ref)) return "this row has no proposal behind it";
+        if (IsStudyPlan(item)) return DiscardStudyPlan();
+
+        var portal = IsPortalItem(item);
+        if (portal)
+        {
+            var decided = _rt.Portal.Decline(item.Ref);
+            if (decided.Ok) return null;
+            Note("ignore", decided.Problem + " " + decided.Detail);
+            return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
+        }
 
         var result = _rt.Gate.Reject(item.Ref);
-        return result.Ok ? null : result.Content;
+        if (result.Ok) return null;
+        if (!portal) return result.Content;
+
+        Note("ignore", result.Content);
+        return CogniCustos.Ui.Localization.Localizer.Get("Portal.Confirm.Failed");
     }
 
     // ---------- correcting a pending item (proposal UC10) ----------
@@ -440,7 +572,12 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     private Proposal? StillPending(CardItem item) =>
         !string.IsNullOrEmpty(item.Ref) && _rt.Gate.Get(item.Ref) is { Status: ProposalStatus.Pending } proposal ? proposal : null;
 
-    public PendingDraft? PendingDraftOf(CardItem item) => StillPending(item) is { } proposal ? DraftOf(proposal) : null;
+    /// <summary>
+    /// The form for 修改. None for a school portal card: the next read would stage the portal's version again,
+    /// so an edited card would only come back (plan section 十.3, UI-18).
+    /// </summary>
+    public PendingDraft? PendingDraftOf(CardItem item) =>
+        StillPending(item) is { } proposal && !IsPortalProposal(proposal) ? DraftOf(proposal) : null;
 
     /// <summary>One calendar entry and/or one task can be edited; anything else has no form.</summary>
     private static PendingDraft? DraftOf(Proposal proposal)
@@ -473,7 +610,8 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public string? RevisePending(CardItem item, PendingDraft draft)
     {
         if (StillPending(item) is not { } proposal) return PromptLanguage.L("这一条已经处理过了。", "This item has already been decided.");
-        if (DraftOf(proposal) is not { } before) return PromptLanguage.L("这一条没有可以修改的内容。", "There is nothing to edit in this item.");
+        if (IsPortalProposal(proposal) || DraftOf(proposal) is not { } before)
+            return PromptLanguage.L("这一条没有可以修改的内容。", "There is nothing to edit in this item.");
 
         var title = draft.Title.Trim();
         if (title.Length == 0) return PromptLanguage.L("请写标题。", "Write a title.");
@@ -481,7 +619,12 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
         var start = string.Empty;
         var end = string.Empty;
-        if (before.HasEvent)
+        // both times empty is an all-day entry (design 12, F11); one of them empty is not saved
+        var allDay = string.IsNullOrWhiteSpace(draft.Start) && string.IsNullOrWhiteSpace(draft.End);
+        if (before.HasEvent && !allDay && (string.IsNullOrWhiteSpace(draft.Start) || string.IsNullOrWhiteSpace(draft.End)))
+            return PromptLanguage.L("开始和结束要么都写，要么都留空。", "Fill in both times, or leave both empty.");
+        if (before.HasEvent && allDay && draft.Date is null) return PromptLanguage.L("请选日期。", "Pick a date.");
+        if (before.HasEvent && !allDay)
         {
             if (draft.Date is null) return PromptLanguage.L("请选日期。", "Pick a date.");
             if (ClockTime(draft.Start) is not { } from || ClockTime(draft.End) is not { } to)
@@ -499,6 +642,10 @@ public sealed class RuntimeShellDataSource : IShellDataSource
             if (renamed) node["title"] = title;
             if (IsScheduleChange(change))
             {
+                // design 07, R21: a picture's entry whose date or time changed says so instead of its old basis
+                if (node["from"] is JsonObject from
+                    && (node["date"]?.GetValue<string>() != DueText(draft.Date) || node["start"]?.GetValue<string>() != start || node["end"]?.GetValue<string>() != end))
+                    from["edited"] = true;
                 node["date"] = DueText(draft.Date);
                 node["start"] = start;
                 node["end"] = end;
@@ -547,10 +694,22 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     /// The demo borrows an installed Ollama model when nothing is set up, and the settings status
     /// only knows the configured one: the badge names the model that would really answer.
     /// </summary>
-    public string AnsweringModelName() =>
-        _rt.Models.Resolve(ModelRole.Reasoning) is { } model && model.Id.StartsWith("ollama:", StringComparison.Ordinal)
-            ? "Ollama · " + model.Id["ollama:".Length..]
-            : LocalModelStatus();
+    /// <summary>No probe here (design 04, T3): the last roles table, else what is registered.</summary>
+    public string AnsweringModelName()
+    {
+        if (_rt.ModelRoles.Last?.FirstOrDefault(r => r.Role == ModelRole.Reasoning) is { } row)
+        {
+            if (row.AnsweringInstead is { } instead) return StampText(StampOf(instead));
+            return row.Engine switch
+            {
+                ModelEngine.BuiltIn => PromptLanguage.L("内置 · ", "Built-in · ") + row.Name,
+                ModelEngine.Ollama or ModelEngine.OllamaElsewhere => "Ollama · " + row.Name,
+                _ => row.Name,
+            };
+        }
+        var local = _rt.Models.All.FirstOrDefault(p => p.Role == ModelRole.Reasoning && p is not ICloudModelProvider);
+        return local is null ? LocalModelStatus() : StampText(StampOf(local.Id));
+    }
 
     public string? EnableOllama(string model)
     {
@@ -596,8 +755,17 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     public string AppVersion() => UpdateService.CurrentVersion();
 
+    /// <summary>What happened at start-up, said once in the window (AppRuntime.StartupNotices).</summary>
+    public string? StartupNotice { get; init; }
+
     /// <summary>Moves the big files to another folder; the setting takes effect on the next start.</summary>
-    public string? ChangeDataRoot(string path)
+    public string? ChangeDataRoot(string path) => ChangeDataRootAsync(path).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// The copy runs on the thread pool with its progress; the new folder is saved only after it succeeded,
+    /// and the app should be restarted at once (what is written after the copy stays in the old folder).
+    /// </summary>
+    public async Task<string?> ChangeDataRootAsync(string path, IProgress<double>? progress = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(path)) return PromptLanguage.L("请填写一个目录。", "Enter a folder.");
         if (!Path.IsPathRooted(path))
@@ -611,12 +779,15 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         }
         catch (Exception ex)
         {
-            return PromptLanguage.L($"这个目录不能用：{ex.Message}", $"That folder cannot be used: {ex.Message}");
+            Note("data-folder", ex.GetType().Name);
+            return PromptLanguage.L("这个文件夹建不了，换一个位置试试。", "That folder cannot be created; try another place.");
         }
 
         if (!string.Equals(Path.GetFullPath(_rt.Root), path, StringComparison.OrdinalIgnoreCase))
         {
-            var moved = DataHome.MoveData(_rt.Root, path);
+            var from = _rt.Root;
+            var moved = await Task.Run(() => DataHome.MoveData(from, path, progress: progress, ct: ct), CancellationToken.None)
+                .ConfigureAwait(false);
             if (moved.Warning is not null) return moved.Warning;
         }
 
@@ -667,8 +838,14 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         return true;
     });
 
+    /// <summary>The tasks page has a date picker only: a new date keeps the deadline's clock time (design 03, TM-7).</summary>
     public string? UpdateTask(string id, string title, DateTime? due, string level) =>
-        TaskTitleProblem(title) ?? Try(() => _rt.Tasks.UpdateAsync(TaskId(id), title.Trim(), DueText(due), level).GetAwaiter().GetResult());
+        TaskTitleProblem(title) ?? Try(() =>
+        {
+            var old = _rt.Tasks.ListAsync().GetAwaiter().GetResult().FirstOrDefault(t => t.Id == TaskId(id))?.Due;
+            var text = TaskDue.WithDate(old, due is { } d ? DateOnly.FromDateTime(d) : null);
+            return _rt.Tasks.UpdateAsync(TaskId(id), title.Trim(), text, level).GetAwaiter().GetResult();
+        });
 
     public string? SetTaskDone(string id, bool done) =>
         Try(() => _rt.Tasks.SetDoneAsync(TaskId(id), done).GetAwaiter().GetResult());
@@ -679,8 +856,9 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     private static string? DueText(DateTime? due) => due?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    /// <summary>A due text as a date, with its clock time when it has one (the tasks page groups by the date part).</summary>
     private static DateTime? ParseDue(string? due) =>
-        DateTime.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date.Date : null;
+        TaskDue.TryParse(due, out var day, out var time) ? day.ToDateTime(time ?? TimeOnly.MinValue) : null;
 
     private static string? TaskTitleProblem(string title) =>
         string.IsNullOrWhiteSpace(title) ? PromptLanguage.L("请写任务内容。", "Write what the task is.")
@@ -719,7 +897,20 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     {
         var settings = SettingsStore.Load(_rt.SettingsPath);
         SettingsStore.Save(_rt.SettingsPath, settings with { UseThunderbird = enabled });
+        // switched on: its mailboxes are listed now; switched off: none of its files is looked at (design 11, R2)
+        _rt.RescanMail();
+        // design 11, R40: switched on for the first time, only the inboxes start ticked
+        _thunderbirdFirstOn = enabled && !settings.UseThunderbird && _rt.MuteAllButInboxes();
         return true;
+    }
+
+    private bool _thunderbirdFirstOn;
+
+    public bool TakeThunderbirdFirstOn()
+    {
+        var first = _thunderbirdFirstOn;
+        _thunderbirdFirstOn = false;
+        return first;
     }
 
     public void RescanMail() => _rt.RescanMail();
@@ -783,6 +974,10 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     public bool GpuEnabled() => _rt.LocalModels.UseGpu;
 
+    public string GpuDevice() => CogniCustos.Adapters.LlamaModelProvider.LastDevice ?? string.Empty;
+
+    public bool GpuPreparing() => CogniCustos.Adapters.LlamaModelProvider.GpuPreparing;
+
     public string? SetGpu(bool enabled)
     {
         _rt.LocalModels.UseGpu = enabled;
@@ -809,26 +1004,19 @@ public sealed class RuntimeShellDataSource : IShellDataSource
     public async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
         var reply = await _rt.ChatReplyAsync(instruction);
+        // a study plan: the program's own sentence and note (the same words as the AI notes' record), the picture
+        // when there is one, and the offer to plan when a view or cancel found no draft
+        if (reply.StudyPlan is { } answer)
+        {
+            var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
+        }
+
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes);
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
     }
 
     // ---------- helpers ----------
-
-    private static bool IsTodayOrOverdue(string? due, DateTime today)
-    {
-        if (string.IsNullOrWhiteSpace(due)) return false;
-        if (!DateTime.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return false;
-        return date.Date <= today;
-    }
-
-    private static string Describe(TaskItem task)
-    {
-        if (string.IsNullOrWhiteSpace(task.Due)) return task.Title;
-        return DateTime.TryParse(task.Due, CultureInfo.InvariantCulture, DateTimeStyles.None, out var due)
-            ? $"{task.Title} — due {due:MM/dd}"
-            : task.Title;
-    }
 
     private static string FormatWhen(string date, string start, string end)
     {
@@ -978,7 +1166,7 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         items.Add(new AdvancedItemData("parameter", "Advanced.Vision.Title", "Advanced.Vision.Purpose",
             "CogniCustos.Adapters.OllamaVisionModel",
             [
-                Row("model", vision?.Model ?? "qwen3-vl:4b", vision is null ? PromptLanguage.L("默认", "default") : PromptLanguage.L("当前实例", "this instance")),
+                Row("model", vision?.Model ?? AppRuntime.VisionModel, vision is null ? PromptLanguage.L("默认", "default") : PromptLanguage.L("当前实例", "this instance")),
                 Row("temperature", (vision?.Temperature ?? 0.1).ToString("0.0#"), PromptLanguage.L("当前实例", "this instance")),
                 Row("num_predict", (vision?.NumPredict ?? 500).ToString(), PromptLanguage.L("当前实例", "this instance")),
             ]));
@@ -1084,85 +1272,8 @@ public sealed class RuntimeShellDataSource : IShellDataSource
 
     public bool WebCookieSet(string host) => _rt.WebCookies.Has(host);
 
-    // ---------- the portal: sign in once, then a scan stages the confirmation cards ----------
-
-    private const string DefaultPortalSeed = "https://elearning.usm.my/sidang2627/my/";
-
-    public string PortalSeedUrl() =>
-        SettingsStore.Load(_rt.SettingsPath).PortalSeedUrl ?? DefaultPortalSeed;
-
-    public string? SetPortalSeedUrl(string url)
-    {
-        if (!Uri.TryCreate((url ?? string.Empty).Trim(), UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return PromptLanguage.L("请填写 http(s) 开头的网址。", "Enter an address that starts with http(s).");
-
-        var settings = SettingsStore.Load(_rt.SettingsPath);
-        SettingsStore.Save(_rt.SettingsPath, settings with { PortalSeedUrl = uri.ToString() });
-        return null;
-    }
-
-    public async Task<string> PortalSignInAsync()
-    {
-        if (!OperatingSystem.IsWindows())
-            return PromptLanguage.L("登录窗口只在 Windows 上可用。", "The sign-in window is Windows-only.");
-
-        var seed = PortalSeedUrl();
-        if (!Uri.TryCreate(seed, UriKind.Absolute, out var uri))
-            return PromptLanguage.L("种子地址不是有效的网址。", "The seed address is not a valid URL.");
-
-        var profile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "CogniCustos", "portal-profile");
-
-        var result = await WebView2PortalLogin.RunAsync(new PortalLoginOptions(
-            seed, profile,
-            PromptLanguage.L("登录学校门户（登录后点「完成登录」）", "Sign in to the university portal, then press Done")));
-
-        if (!result.Ok) return result.Message;
-
-        _rt.Portal.Session.Replace(result.Cookies);
-        // the session is kept between runs (DPAPI, this Windows user only) so signing in is
-        // needed only when the site actually rejects these cookies
-        PortalCookieStore.Save(PortalCookiePath, result.Cookies);
-        // signing in is this site's approval: the reader never fetches a host that is not allowed
-        _rt.WebSources.Allow(uri.Host);
-        return result.Message;
-    }
-
-    public async Task<string> PortalScanAsync()
-    {
-        RestorePortalSession();
-
-        var outcome = await _rt.Portal.ScanAsync(PortalSeedUrl());
-
-        // "no page was readable" plus a login verdict means the saved session is gone: drop it so
-        // the next attempt shows the sign-in state instead of silently retrying dead cookies
-        var refusedBecauseOfLogin = outcome.PagesRead == 0 && outcome.Notes.Any(note =>
-            note.Contains("登录", StringComparison.Ordinal)
-            || note.Contains("sign in", StringComparison.OrdinalIgnoreCase)
-            || note.Contains("log in", StringComparison.OrdinalIgnoreCase));
-
-        if (refusedBecauseOfLogin && !_rt.Portal.Session.IsEmpty)
-        {
-            PortalCookieStore.Clear(PortalCookiePath);
-            _rt.Portal.Session.Clear();
-        }
-
-        return outcome.Summary;
-    }
-
-    /// <summary>Where the saved session lives: next to the database, sealed with DPAPI.</summary>
-    private string PortalCookiePath => PortalCookieStore.PathFor(_rt.Root);
-
-    /// <summary>Puts the saved session back into memory, if there is one and the jar is empty.</summary>
-    private void RestorePortalSession()
-    {
-        if (!_rt.Portal.Session.IsEmpty) return;
-
-        var saved = PortalCookieStore.Load(PortalCookiePath);
-        if (saved.Count > 0) _rt.Portal.Session.Replace(saved);
-    }
+    // the school portal (address, sign-in kept between runs, read, download, record) is in
+    // RuntimeShellDataSource.Portal.cs
 
     /// <summary>Read one page now and report the verdict in one line.</summary>
     public async Task<string> ReadWebOnceAsync(string url)
@@ -1207,6 +1318,15 @@ public sealed class RuntimeShellDataSource : IShellDataSource
         var culture = CogniCustos.Ui.Localization.Localizer.Current;
         var result = await Voice.ListenAsync(culture, TimeSpan.FromSeconds(CogniCustos.Ui.ViewModels.ShellViewModel.ListenSeconds), ct).ConfigureAwait(false);
         return new VoiceResult(result.Ok, result.Text, result.Error, result.ElapsedMs, result.Engine);
+    }
+
+    public async Task<VoiceDictation> DictateAsync(Action<string> phrase, CancellationToken ct = default)
+    {
+        var culture = CogniCustos.Ui.Localization.Localizer.Current;
+        // the phrases come from the recogniser's thread: hand them to the UI thread
+        var result = await Voice.DictateAsync(culture, DictationLimits.Default,
+            text => Avalonia.Threading.Dispatcher.UIThread.Post(() => phrase(text)), ct).ConfigureAwait(false);
+        return new VoiceDictation((VoiceEnd)(int)result.End, result.Error);
     }
 
     public string? UseModelSpeech(bool useModel) => Voice.UseModel(useModel);

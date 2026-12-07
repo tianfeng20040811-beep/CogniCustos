@@ -1,0 +1,14 @@
+$ --model-status
+cloud      : configured=False model='qwen2.5:7b' base='' key=
+
+registered providers:
+  ollama:qwen2.5:3b              role=Reasoning    available=True
+
+resolve(reasoning) = ollama:qwen2.5:3b   → questions will use this
+
+roles:
+  Reasoning    Ollama          qwen2.5:3b           state=Ready         basis=tags
+               cloud: configured=False enabled=True state=NotConfigured
+  Embedding    None                                 state=NotInstalled  basis=none
+  SpeechToText WindowsSpeech                        state=Ready         basis=speech 系统语音识别 · 2 个引擎 · 默认麦克风可用
+  Vision       Ollama          qwen3-vl:2b          state=NotInstalled  basis=none qwen3-vl:2b

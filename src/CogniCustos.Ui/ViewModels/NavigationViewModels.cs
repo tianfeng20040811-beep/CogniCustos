@@ -10,6 +10,8 @@ public enum NavPage
     Calendar,
     Tasks,
     Study,
+    /// <summary>User test 12-06 (#1): the knowledge base, its own item after Study (it was Study's third tab).</summary>
+    Knowledge,
     Inbox,
     Sandbox,
 }
@@ -44,7 +46,7 @@ public sealed class NavItem : ObservableObject
     public string Label => Localizer.Get(_labelKey);
 
     /// <summary>Tooltip and screen-reader name: the label plus its keyboard shortcut.</summary>
-    public string Tooltip => $"{Label} · {_shortcut}";
+    public string Tooltip => string.IsNullOrEmpty(_shortcut) ? Label : $"{Label} · {_shortcut}";
 
     public bool IsActive
     {
@@ -75,10 +77,12 @@ public sealed class NavItem : ObservableObject
 }
 
 /// <summary>One entry shown in a day column of the 7-day strip.</summary>
-public sealed record StripEntry(string Time, string Title)
+public sealed record StripEntry(string Time, string Title, bool IsDeadline = false, bool IsWaiting = false)
 {
     /// <summary>The whole entry when the pointer rests on it (the title may be cut on screen).</summary>
-    public string Tip => $"{Time}  {Title}";
+    public string Tip { get; init; } = string.Empty;
+
+    public string FullTip => Tip.Length > 0 ? Tip : $"{Time}  {Title}";
 }
 
 /// <summary>
@@ -90,15 +94,26 @@ public sealed class StripDay
 {
     public const int MaxShown = 2;
 
-    public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarEntry> entries, RelayCommand open)
+    public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarItemView> items, RelayCommand open, DateTime? today = null)
     {
         Date = date.Date;
         Weekday = weekday;
-        IsToday = Date == DateTime.Today;
-        Count = entries.Count;
-        Entries = entries.Take(MaxShown).Select(e => new StripEntry(e.Start, e.Title)).ToList();
+        IsToday = Date == (today ?? DateTime.Today).Date;
+        Count = items.Count;
+        EntryCount = items.Count(i => !i.IsDeadline && !i.Waiting);
+        // the short time of 3.5 on the strip; the whole sentence when the pointer rests on it
+        Entries = items.Take(MaxShown).Select(i => new StripEntry(WhenText.Short(i), i.Title, i.IsDeadline, i.Waiting)
+        {
+            Tip = (i.IsDeadline ? WhenText.InDay(i) : WhenText.Standalone(
+                new ReminderNotice(i.Ref, ReminderCard.BlockKind, i.Title, i.Day + (i.Start ?? TimeSpan.Zero),
+                    i.End is { } e ? i.Day + e : null, Timed: !i.AllDay && i.Start is not null), today ?? DateTime.Today))
+                  + "  " + i.Title,
+        }).ToList();
         OpenCommand = open;
     }
+
+    /// <summary>The calendar entries alone (deadlines not counted): the Today summary's "N entries today".</summary>
+    public int EntryCount { get; }
 
     public DateTime Date { get; }
 
@@ -110,7 +125,7 @@ public sealed class StripDay
 
     public bool IsOtherDay => !IsToday;
 
-    /// <summary>All entries of the day, not only the ones shown.</summary>
+    /// <summary>All calendar items of the day (entries and deadlines), not only the ones shown.</summary>
     public int Count { get; }
 
     public IReadOnlyList<StripEntry> Entries { get; }
@@ -130,7 +145,7 @@ public sealed class StripDay
 /// may describe one proposal as several rows (one per place it would be written to); rows
 /// that share a reference are one entry here, so there is one card and one decision.
 /// </summary>
-public sealed class InboxEntry
+public sealed partial class InboxEntry
 {
     public InboxEntry(IReadOnlyList<CardItem> rows)
     {
@@ -147,6 +162,23 @@ public sealed class InboxEntry
         {
             Time = string.Empty;
             Place = string.Empty;
+        }
+
+        // a card from the school portal: the bridge leaves the time empty and the UI writes it from
+        // the facts, so a language switch rewords it
+        if (Head.Portal is { } portal)
+        {
+            Time = PortalWhen(portal);
+            Place = string.Empty;
+            OldTime = PortalOldWhen(portal);
+        }
+
+        // a mail card (design 11): its subject as the title, the time and place from what the proposal holds now
+        if (Head.Mail is { } mail)
+        {
+            Title = MailTitle(mail);
+            Time = MailTime(mail);
+            Place = mail.Place ?? string.Empty;
         }
 
         var details = new List<string>();
@@ -180,14 +212,15 @@ public sealed class InboxEntry
 
     public bool HasPlace => !string.IsNullOrWhiteSpace(Place);
 
-    /// <summary>An event with a time but no stated place: say so instead of leaving a gap.</summary>
-    public bool PlaceMissing => HasTime && !HasPlace;
+    /// <summary>An event with a time but no stated place: say so instead of leaving a gap (the portal never states one).</summary>
+    public bool PlaceMissing => HasTime && !HasPlace && !IsPortal
+                                && (Head.Mail is null || Head.Mail.Category is MailCategory.Exam or MailCategory.Event);
 
-    public bool HasTimeOrPlace => HasTime || HasPlace;
+    public bool HasTimeOrPlace => HasTime || HasPlace || HasOldTime;
 
-    public string? Tag => Head.Tag;
+    public string? Tag => Head.Mail is { } mail ? MailTag(mail) : Head.Tag;
 
-    public bool HasTag => Head.HasTag;
+    public bool HasTag => !string.IsNullOrWhiteSpace(Tag);
 
     public IReadOnlyList<string> Details { get; }
 
@@ -219,6 +252,245 @@ public sealed class InboxEntry
 
     public PlanThumb? PlanThumb => Head.Plan is { } plan ? PlanThumb.From(plan, onGrey: false) : null;
 
+    // ---------- a card from the school portal (plan section 十.3) ----------
+
+    /// <summary>What the portal card draws; null on every other entry.</summary>
+    public PortalCardInfo? Portal => Head.Portal;
+
+    public bool IsPortal => Head.Portal is not null;
+
+    /// <summary>The grey chip after the tag: 时间变了 / 课件 / 门户上不见了 (a new deadline has none).</summary>
+    public string? KindChip => Head.Mail is { } mail ? MailCategoryText(mail.Category) : Head.Portal?.Kind switch
+    {
+        // which way it moved: 提前了 / 推迟了; the same day with another time is still 时间变了
+        PortalCardKind.TimeChanged => Localizer.Get(Moved(Head.Portal) switch
+        {
+            < 0 => "Portal.Kind.Earlier",
+            > 0 => "Portal.Kind.Later",
+            _ => "Portal.Kind.Changed",
+        }),
+        PortalCardKind.Mismatch => Localizer.Get("Portal.Kind.Mismatch"),
+        PortalCardKind.File => Localizer.Get("Portal.Kind.File"),
+        PortalCardKind.Gone => Localizer.Get("Portal.Kind.Gone"),
+        _ => null,
+    };
+
+    public bool HasKindChip => KindChip is not null;
+
+    /// <summary>The kind chip is amber for 时间变了 (red instead when it is <see cref="KindIsUrgent"/>).</summary>
+    public bool KindIsWarn => (Head.Portal?.Kind == PortalCardKind.TimeChanged && !KindIsUrgent) || Head.Portal?.Kind == PortalCardKind.Mismatch;
+
+    /// <summary>Moved earlier, to a day within the next 7: the chip is red (01 section 5).</summary>
+    public bool KindIsUrgent => Head.Portal is { Kind: PortalCardKind.TimeChanged, Due: { } due } portal
+                                && Moved(portal) < 0 && due.Date <= DateTime.Today.AddDays(7);
+
+    /// <summary>Negative when the new date is earlier than the old one, positive when later, 0 otherwise.</summary>
+    private static int Moved(PortalCardInfo portal) =>
+        portal is { Due: { } due, OldDue: { } old } ? due.Date.CompareTo(old.Date) : 0;
+
+    /// <summary>The course code chip after the title ("ABC101").</summary>
+    public string? Course => Head.Portal?.Course;
+
+    public bool HasCourse => !string.IsNullOrWhiteSpace(Course);
+
+    /// <summary>Time-changed cards: the old date (and a calendar entry's old start), drawn struck through before the new one.</summary>
+    public string? OldTime { get; }
+
+    public bool HasOldTime => !string.IsNullOrWhiteSpace(OldTime);
+
+    /// <summary>"任务里只记日期": the card shows the portal's time of day, but a task stores the date only.</summary>
+    public string? TimeNote =>
+        Head.Portal is { } portal && !IsPortalEvent(portal) &&
+        (portal.Kind is PortalCardKind.NewDeadline or PortalCardKind.TimeChanged) &&
+        !string.IsNullOrWhiteSpace(portal.DueTime) && portal.Due is not null
+            ? Localizer.Get("Portal.DateOnly")
+            : null;
+
+    public bool HasTimeNote => TimeNote is not null;
+
+    /// <summary>The submission chip: 还没提交 / 已提交; null when the portal did not say.</summary>
+    public string? StatusText => Head.Portal?.Submission switch
+    {
+        PortalSubmission.NotSubmitted => Localizer.Get("Portal.Status.NotSubmitted"),
+        PortalSubmission.Submitted => Localizer.Get("Portal.Status.Submitted"),
+        _ => null,
+    };
+
+    public bool IsSubmitted => Head.Portal?.Submission == PortalSubmission.Submitted;
+
+    public bool HasStatus => StatusText is not null;
+
+    /// <summary>
+    /// The caption under a portal card: what confirming does ("作业 · 确认后加进任务"), the file line, the
+    /// gone line, or, when the card cannot be confirmed now, why.
+    /// </summary>
+    public string? PortalLine => Head.Portal is { } portal ? PortalCaption(portal) : null;
+
+    public bool HasPortalLine => PortalLine is not null;
+
+    /// <summary>The time strip or the submission chip is there (the details dialog's fact row).</summary>
+    public bool HasFacts => HasTimeOrPlace || HasStatus;
+
+    /// <summary>The list's row under the title: the time strip, the submission chip and the portal's line.</summary>
+    public bool HasFactRow => IsNotPlan && (HasFacts || HasPortalLine || HasMailEffect);
+
+    /// <summary>The portal card's buttons say what they do (design 03, 5.1); the shared confirm label on every other row.</summary>
+    public string PrimaryLabel => Localizer.Get(Head.Portal?.Kind switch
+    {
+        PortalCardKind.File => "Portal.Button.Download",
+        PortalCardKind.Gone => "Portal.Button.Archive",
+        PortalCardKind.TimeChanged => "Portal.Button.Retime",
+        PortalCardKind.Mismatch => "Portal.Button.UsePortal",
+        PortalCardKind.NewDeadline or PortalCardKind.NewEvent => "Portal.Button.Add",
+        _ => "Dialog.Confirm",
+    });
+
+    /// <summary>不加入 / 保持原时间 / 保持我的 / 不下载 / 保留 on a portal card; the shared ignore label elsewhere.</summary>
+    public string SecondaryLabel => Localizer.Get(Head.Portal?.Kind switch
+    {
+        PortalCardKind.Gone => "Portal.Button.Keep",
+        PortalCardKind.TimeChanged => "Portal.Button.KeepTime",
+        PortalCardKind.Mismatch => "Portal.Button.KeepMine",
+        PortalCardKind.File => "Portal.Button.NoDownload",
+        PortalCardKind.NewDeadline or PortalCardKind.NewEvent => "Portal.Button.Skip",
+        // design 02, R34: a study plan is given up, not "ignored"
+        _ => Head.Plan is not null ? "Plan.Discard" : "Dialog.Ignore",
+    });
+
+    /// <summary>The second button's pointer-rest note on a portal card: what setting it aside means.</summary>
+    public string? SecondaryTip => Head.Portal is null ? null
+        : Localizer.Get(Head.Portal.Kind == PortalCardKind.Gone ? "Portal.Tip.Keep" : "Portal.Tip.SetAside");
+
+    /// <summary>Why the card is back, or what the task says now (design 03, 5.1); null when there is nothing to add.</summary>
+    public string? PortalNote => Head.Portal is { } portal ? NoteOf(portal) : null;
+
+    public bool HasPortalNote => PortalNote is not null;
+
+    /// <summary>False when the dry run says confirming would fail: the primary button is disabled (UI-20).</summary>
+    public bool CanConfirm => Head.Portal?.CanConfirm ?? Head.Mail?.CanConfirm ?? true;
+
+    /// <summary>A portal card that cannot be confirmed now: its line says why, in amber.</summary>
+    public bool IsBlocked => (IsPortal || IsMail) && !CanConfirm;
+
+    /// <summary>
+    /// Nothing runs on this card: while "下载并收录" runs, both buttons are off. The shell builds the entries
+    /// again when a download starts or ends, so this is read fresh each time.
+    /// </summary>
+    public bool CanDecide => Download is not { IsRunning: true } && !IsConfirming;
+
+    /// <summary>The filled button works: the card can be confirmed and nothing runs on it.</summary>
+    public bool PrimaryEnabled => CanConfirm && CanDecide;
+
+    /// <summary>A file card whose download runs: its stage line and bar show.</summary>
+    public bool IsDownloading => Download is { IsRunning: true };
+
+    /// <summary>A download on this card ended without success: its sentence (and maybe one button) shows under it.</summary>
+    public bool HasDownloadFailure => Download is { IsRunning: false, HasFailure: true };
+
+    /// <summary>
+    /// 确认 was pressed on this card and the write still runs: both buttons are off and the card says
+    /// "正在处理…" until it ends. Set by the shell when it builds the entries.
+    /// </summary>
+    public bool IsConfirming { get; set; }
+
+    /// <summary>A portal card hides the renderer lines in the list; the details dialog still shows what would be written.</summary>
+    public bool ShowDetailsInList => !IsPortal && !IsMail;
+
+    /// <summary>The renderer lines under the card in the list (never on a portal card).</summary>
+    public bool ShowDetails => HasDetails && ShowDetailsInList;
+
+    /// <summary>"学校门户 · 今天 14:05 读取 · 5 条" above the first card of a read; set by the shell when it groups the inbox.</summary>
+    public string? BatchHeader { get; set; }
+
+    public bool HasBatchHeader => !string.IsNullOrEmpty(BatchHeader);
+
+    /// <summary>A running "下载并收录" on this card; the shell keeps one per reference, so a regroup keeps it.</summary>
+    public PortalDownloadView? Download { get; set; }
+
+    /// <summary>A calendar entry rather than a task: a new event, or a time change that carries an end time.</summary>
+    private static bool IsPortalEvent(PortalCardInfo portal) =>
+        portal.Kind == PortalCardKind.NewEvent ||
+        (portal.Kind == PortalCardKind.TimeChanged && !string.IsNullOrWhiteSpace(portal.EndTime));
+
+    /// <summary>"12月4日 周五" / "Fri 4 Dec": the one date format (design 12, F16).</summary>
+    private static string PortalDay(DateTime date) => WhenText.Date(date);
+
+    /// <summary>
+    /// The fact bar's time: "12/4 周五 23:59 截止" for a deadline, "12/4 周五 15:00–17:00" for an event,
+    /// the date alone when the portal gave no time; empty for a file or a gone item.
+    /// </summary>
+    private static string PortalWhen(PortalCardInfo portal)
+    {
+        if (portal.Kind is PortalCardKind.File or PortalCardKind.Gone || portal.Due is not { } due) return string.Empty;
+
+        var day = PortalDay(due);
+        if (IsPortalEvent(portal))
+        {
+            var range = string.IsNullOrWhiteSpace(portal.EndTime)
+                ? portal.DueTime ?? string.Empty
+                : $"{portal.DueTime}–{portal.EndTime}";
+            return string.IsNullOrWhiteSpace(range) ? day : $"{day} {range}";
+        }
+
+        var when = string.IsNullOrWhiteSpace(portal.DueTime) ? day : $"{day} {portal.DueTime}";
+        return string.Format(Localizer.Get("Portal.Due"), when);
+    }
+
+    private static string? PortalOldWhen(PortalCardInfo portal)
+    {
+        if (portal.Kind != PortalCardKind.TimeChanged || portal.OldDue is not { } old) return null;
+        var day = PortalDay(old);
+        return string.IsNullOrWhiteSpace(portal.OldTime) ? day : $"{day} {portal.OldTime}";
+    }
+
+    private static string PortalCaption(PortalCardInfo portal)
+    {
+        if (!portal.CanConfirm) return Localizer.Get("Portal.Card.Blocked");
+
+        return portal.Kind switch
+        {
+            PortalCardKind.Mismatch => string.Format(Localizer.Get("Portal.Line.Mismatch"),
+                When(portal.Due, portal.DueTime), When(portal.OldDue, portal.OldTime)),
+            PortalCardKind.File => Localizer.Get("Portal.Line.File"),
+            PortalCardKind.Gone => Localizer.Get("Portal.Line.Gone"),
+            PortalCardKind.TimeChanged => Localizer.Get(IsPortalEvent(portal) ? "Portal.Line.Moved" : "Portal.Line.Changed"),
+            PortalCardKind.NewEvent => string.Format(Localizer.Get("Portal.Line.Event"), ActivityWord(portal.Activity)),
+            _ => string.Format(
+                Localizer.Get(string.IsNullOrWhiteSpace(portal.DueTime) ? "Portal.Line.NoTime" : "Portal.Line.New"),
+                ActivityWord(portal.Activity)),
+        };
+    }
+
+    private static string? NoteOf(PortalCardInfo portal)
+    {
+        var mine = portal.MineDue is { } day ? string.Format(Localizer.Get("Portal.Line.Mine"), When(day, portal.MineTime)) : null;
+        var note = portal.Note switch
+        {
+            PortalCardNote.DeclinedBefore or PortalCardNote.ExpiredBefore or PortalCardNote.RemovedBefore =>
+                string.Format(Localizer.Get("Portal.Note." + portal.Note), When(portal.OldDue, portal.OldTime), When(portal.Due, portal.DueTime)),
+            PortalCardNote.KeptTimeBefore or PortalCardNote.ChangedAgain or PortalCardNote.BackOnPortal => Localizer.Get("Portal.Note." + portal.Note),
+            _ => null,
+        };
+        return note is null ? mine : mine is null ? note : note + " " + mine;
+    }
+
+    /// <summary>"12/9 周三 23:59", or the day alone.</summary>
+    private static string When(DateTime? day, string? time)
+    {
+        if (day is not { } d) return string.Empty;
+        var text = $"{d.Month}/{d.Day} {StudyPlanText.Weekday(d)}";
+        return string.IsNullOrWhiteSpace(time) ? text : $"{text} {time}";
+    }
+
+    /// <summary>作业 / 测验 / 上课, or 截止 when the portal did not say what it is.</summary>
+    private static string ActivityWord(string? activity) => Localizer.Get(activity switch
+    {
+        "assignment" => "Portal.Activity.Assignment",
+        "test" => "Portal.Activity.Test",
+        "class" => "Portal.Activity.Class",
+        _ => "Portal.Activity.Other",
+    });
+
     /// <summary>Consecutive rows with the same non-empty reference are one entry.</summary>
     public static IReadOnlyList<InboxEntry> Group(IEnumerable<CardItem> rows)
     {
@@ -242,12 +514,164 @@ public sealed class InboxEntry
     }
 }
 
+/// <summary>
+/// "下载并收录" on a file card while it runs (F6): one stage line and a fraction for the bar; the card's
+/// buttons are disabled meanwhile. The shell keeps one per card reference and feeds it the progress.
+/// </summary>
+public sealed class PortalDownloadView : ObservableObject
+{
+    private bool _isRunning;
+    private string _stageText = string.Empty;
+    private double _fraction = double.NaN;
+    private string? _failure;
+    private PortalDownloadAction _action;
+    private CancellationTokenSource? _cts;
+
+    public bool IsRunning
+    {
+        get => _isRunning;
+        private set => Set(ref _isRunning, value);
+    }
+
+    /// <summary>Cancels the running download (its 「取消」); the card then says it was cancelled.</summary>
+    public CancellationToken Token => _cts?.Token ?? CancellationToken.None;
+
+    /// <summary>The one sentence under the card after a download that did not succeed; null otherwise.</summary>
+    public string? Failure
+    {
+        get => _failure;
+        private set
+        {
+            if (!Set(ref _failure, value)) return;
+            OnPropertyChanged(nameof(HasFailure));
+            OnPropertyChanged(nameof(HasAction));
+            OnPropertyChanged(nameof(ActionLabel));
+        }
+    }
+
+    public bool HasFailure => _failure is not null;
+
+    /// <summary>The one button that goes with the sentence: 重新登录, 再试一次, or none.</summary>
+    public PortalDownloadAction Action => _action;
+
+    public bool HasAction => HasFailure && _action != PortalDownloadAction.None;
+
+    public string ActionLabel => _action switch
+    {
+        PortalDownloadAction.SignIn => Localizer.Get("Portal.SignInAgain"),
+        PortalDownloadAction.Retry => Localizer.Get("Portal.Retry"),
+        _ => string.Empty,
+    };
+
+    public void Cancel()
+    {
+        try
+        {
+            _cts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // already over
+        }
+    }
+
+    /// <summary>The sentence and its button for a download that ended without success.</summary>
+    public void Fail(string sentence, PortalDownloadAction action)
+    {
+        _action = action;
+        Failure = sentence;
+        OnPropertyChanged(nameof(Action));
+    }
+
+    /// <summary>The sentence goes (a new attempt, or the student signed in again).</summary>
+    public void ClearFailure()
+    {
+        _action = PortalDownloadAction.None;
+        Failure = null;
+        OnPropertyChanged(nameof(Action));
+    }
+
+    /// <summary>"正在下载…（1.2 MB）", "正在读取第 3/12 页", "正在收进知识库".</summary>
+    public string StageText
+    {
+        get => _stageText;
+        private set => Set(ref _stageText, value);
+    }
+
+    /// <summary>0..1; NaN while the size is unknown.</summary>
+    public double Fraction
+    {
+        get => _fraction;
+        private set
+        {
+            // NaN never equals itself, so compare by hand: a repeated NaN is no change
+            if (double.IsNaN(value) && double.IsNaN(_fraction)) return;
+            if (!Set(ref _fraction, value)) return;
+            OnPropertyChanged(nameof(HasFraction));
+            OnPropertyChanged(nameof(BarWidth));
+        }
+    }
+
+    public bool HasFraction => !double.IsNaN(_fraction);
+
+    /// <summary>The filled part of the card's 150-wide bar; empty while the size is unknown.</summary>
+    public double BarWidth => HasFraction ? PortalViewModel.BarWidth * _fraction : 0;
+
+    public void Start()
+    {
+        ClearFailure();
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        IsRunning = true;
+        Report(new PortalDownloadProgress(PortalDownloadStage.Downloading, 0, null, 0, 0));
+    }
+
+    public void Report(PortalDownloadProgress progress)
+    {
+        switch (progress.Stage)
+        {
+            case PortalDownloadStage.Downloading:
+                // "3.2 MB / 12.0 MB" when the portal said the size; only what came so far when it did not
+                StageText = progress.TotalBytes is long size && size > 0
+                    ? string.Format(Localizer.Get("Portal.Download.GettingOf"), SizeText(progress.Bytes), SizeText(size))
+                    : string.Format(Localizer.Get("Portal.Download.Getting"), SizeText(progress.Bytes));
+                Fraction = progress.TotalBytes is long total && total > 0
+                    ? Math.Clamp((double)progress.Bytes / total, 0, 1)
+                    : double.NaN;
+                break;
+            case PortalDownloadStage.Reading:
+                StageText = string.Format(Localizer.Get("Portal.Download.Reading"), progress.Page, progress.Pages);
+                Fraction = progress.Pages > 0 ? Math.Clamp((double)progress.Page / progress.Pages, 0, 1) : double.NaN;
+                break;
+            default:
+                StageText = Localizer.Get("Portal.Download.Adding");
+                Fraction = double.NaN;
+                break;
+        }
+    }
+
+    public void Stop()
+    {
+        IsRunning = false;
+        StageText = string.Empty;
+        Fraction = double.NaN;
+    }
+
+    /// <summary>"820 KB", "1.2 MB".</summary>
+    private static string SizeText(long bytes) =>
+        bytes < 1024 * 1024
+            ? Math.Max(1, (bytes + 1023) / 1024).ToString(System.Globalization.CultureInfo.InvariantCulture) + " KB"
+            : (bytes / (1024.0 * 1024.0)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+}
+
 /// <summary>Where an answer about a study plan leads: the waiting draft, a fresh try, or nowhere.</summary>
 public enum ChatPlanLink
 {
     None,
     Open,
     Start,
+    Offer,
+    Calendar,
 }
 
 public enum ChatRole
@@ -341,6 +765,8 @@ public sealed class ChatMessage : ObservableObject
             if (!Set(ref _planLink, value)) return;
             OnPropertyChanged(nameof(HasPlanOpen));
             OnPropertyChanged(nameof(HasPlanStart));
+            OnPropertyChanged(nameof(HasPlanOffer));
+            OnPropertyChanged(nameof(HasPlanCalendar));
             OnPropertyChanged(nameof(HasPlanPart));
         }
     }
@@ -351,5 +777,266 @@ public sealed class ChatMessage : ObservableObject
     /// <summary>Nothing was staged (nothing fitted): "view plan" tries again and shows why.</summary>
     public bool HasPlanStart => _planLink == ChatPlanLink.Start;
 
+    /// <summary>A view or cancel found no draft: 「排学习计划」.</summary>
+    public bool HasPlanOffer => _planLink == ChatPlanLink.Offer;
+
+    /// <summary>Every task already has its study time: 「去日历」, on the day of <see cref="PlanNext"/>.</summary>
+    public bool HasPlanCalendar => _planLink == ChatPlanLink.Calendar;
+
+    /// <summary>The next study entry still to come (for 「去日历」).</summary>
+    public DateTime? PlanNext { get; set; }
+
     public bool HasPlanPart => HasPlan || _planLink != ChatPlanLink.None;
+
+    // ---------- who answered, and the wait (design 04, T5, W4, W9) ----------
+
+    private string _stamp = string.Empty;
+    private string _waitText = string.Empty;
+    private bool _canUseLocal;
+    private bool _switching;
+
+    /// <summary>"Ollama · qwen2.5:3b" under the answer; empty: no stamp.</summary>
+    public string Stamp
+    {
+        get => _stamp;
+        set
+        {
+            if (!Set(ref _stamp, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(HasStamp));
+        }
+    }
+
+    public bool HasStamp => _stamp.Length > 0;
+
+    /// <summary>The structured stamp, kept so a language switch can reword it.</summary>
+    public AnswerStamp? StampInfo { get; set; }
+
+    /// <summary>How the request was sorted (design 05); the line under the answer is made from it and the stamp.</summary>
+    public AnswerRoute? RouteInfo { get; set; }
+
+    /// <summary>Design 05, F23: the guide topics a how-to answer came from (at most 2), each opening the help panel at it.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<GuideChip> GuideChips { get; } = [];
+
+    public bool HasGuideChips => GuideChips.Count > 0;
+
+    /// <summary>User test 12-06 (#19): the answer's buttons ("按我说的 12/11", "按原文 11/26").</summary>
+    public System.Collections.ObjectModel.ObservableCollection<ReplyChoice> Choices { get; } = [];
+
+    public bool HasChoices => Choices.Count > 0;
+
+    /// <summary>Pressing one sends its label and takes the buttons away (the question is answered).</summary>
+    public void SetChoices(IReadOnlyList<string>? labels, Action<string> send)
+    {
+        Choices.Clear();
+        foreach (var label in labels ?? [])
+        {
+            var text = label;
+            Choices.Add(new ReplyChoice(text, new CogniCustos.Ui.Mvvm.RelayCommand(() =>
+            {
+                Choices.Clear();
+                OnPropertyChanged(nameof(HasChoices));
+                send(text);
+            })));
+        }
+
+        OnPropertyChanged(nameof(HasChoices));
+    }
+
+    public void SetGuide(IReadOnlyList<GuideRef>? guide, Action<GuideRef> open)
+    {
+        GuideChips.Clear();
+        foreach (var topic in (guide ?? []).Take(2)) GuideChips.Add(new GuideChip(topic, open));
+        OnPropertyChanged(nameof(HasGuideChips));
+    }
+
+    // ---- a picture in the question (design 07, 5.2) ----
+
+    private Avalonia.Media.IImage? _picture;
+    private string _pictureText = string.Empty;
+    private bool _pictureTruncated;
+    private bool _pictureOpen;
+    private bool _canCancelImage;
+    private bool _inboxLink;
+
+    /// <summary>The small preview of the picture sent (at most 96 px); null for messages without one.</summary>
+    public Avalonia.Media.IImage? Picture
+    {
+        get => _picture;
+        set
+        {
+            if (!Set(ref _picture, value)) return;
+            OnPropertyChanged(nameof(HasPicture));
+        }
+    }
+
+    public bool HasPicture => _picture is not null;
+
+    /// <summary>
+    /// User test 12-07: the picture as it was sent (PNG, at most 1600 px a side), kept in memory only, for the large view.
+    /// Design 07 R3, changed at the user's request: still never in the database or a file; gone with 新对话 or when the
+    /// program closes.
+    /// </summary>
+    public byte[]? PictureBytes { get; init; }
+
+    public bool CanViewPicture => PictureBytes is { Length: > 0 };
+
+    public string PictureText
+    {
+        get => _pictureText;
+        set
+        {
+            if (!Set(ref _pictureText, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(HasPictureText));
+            OnPropertyChanged(nameof(PictureTextHeader));
+        }
+    }
+
+    public bool HasPictureText => _pictureText.Length > 0;
+
+    public string PictureTextHeader => string.Format(Localizer.Get("Assistant.Image.TextHeader"), _pictureText.Length);
+
+    public bool PictureTruncated
+    {
+        get => _pictureTruncated;
+        set => Set(ref _pictureTruncated, value);
+    }
+
+    public bool PictureTextOpen
+    {
+        get => _pictureOpen;
+        set
+        {
+            if (!Set(ref _pictureOpen, value)) return;
+            OnPropertyChanged(nameof(PictureToggleText));
+        }
+    }
+
+    public string PictureToggleText => Localizer.Get(_pictureOpen ? "Assistant.Image.Collapse" : "Assistant.Image.Expand");
+
+    public Mvvm.RelayCommand TogglePictureTextCommand => _togglePicture ??= new Mvvm.RelayCommand(() => PictureTextOpen = !PictureTextOpen);
+
+    private Mvvm.RelayCommand? _togglePicture;
+
+    /// <summary>The waiting bubble while a picture is read: 「取消识别」 shows.</summary>
+    public bool CanCancelImage
+    {
+        get => _canCancelImage;
+        set => Set(ref _canCancelImage, value);
+    }
+
+    /// <summary>The answer to a picture that staged a card offers 「去待确认」.</summary>
+    public bool InboxLink
+    {
+        get => _inboxLink;
+        set => Set(ref _inboxLink, value);
+    }
+
+    // ---- where the answer came from (design 06, 5.5) ----
+
+    public const int SourcesShown = 4;
+
+    private bool _allSources;
+
+    public System.Collections.ObjectModel.ObservableCollection<SourceChip> Sources { get; } = [];
+
+    public bool HasSources => Sources.Count > 0;
+
+    /// <summary>The first four, and the rest after 「还有 N 处」.</summary>
+    public IEnumerable<SourceChip> ShownSources => _allSources ? Sources : Sources.Where(s => !s.IsExtra);
+
+    public bool HasMoreSources => !_allSources && Sources.Count > SourcesShown;
+
+    public string MoreSourcesText => string.Format(Localizer.Get("Source.More"), Sources.Count - SourcesShown);
+
+    public Mvvm.RelayCommand ShowAllSourcesCommand => _showAll ??= new Mvvm.RelayCommand(() =>
+    {
+        _allSources = true;
+        OnPropertyChanged(nameof(ShownSources));
+        OnPropertyChanged(nameof(HasMoreSources));
+    });
+
+    private Mvvm.RelayCommand? _showAll;
+
+    /// <summary>Design 06, F6: "查看：标题" chips under the answer.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<UnconfirmedChip> Unconfirmed { get; } = [];
+
+    public bool HasUnconfirmed => Unconfirmed.Count > 0;
+
+    public void SetUnconfirmed(IReadOnlyList<UnconfirmedMaterialInfo> pieces, Action<UnconfirmedChip> open)
+    {
+        Unconfirmed.Clear();
+        foreach (var piece in pieces) Unconfirmed.Add(new UnconfirmedChip(piece, open));
+        OnPropertyChanged(nameof(HasUnconfirmed));
+    }
+
+    public void RemoveUnconfirmed(string id)
+    {
+        foreach (var chip in Unconfirmed.Where(c => c.Info.Id == id).ToList()) Unconfirmed.Remove(chip);
+        OnPropertyChanged(nameof(HasUnconfirmed));
+    }
+
+    public void SetSources(IReadOnlyList<AnswerSourceInfo> sources, Func<SourceChip, Task> open)
+    {
+        Sources.Clear();
+        for (var i = 0; i < sources.Count; i++) Sources.Add(new SourceChip(sources[i], i >= SourcesShown, open));
+        _allSources = false;
+        OnPropertyChanged(nameof(HasSources));
+        OnPropertyChanged(nameof(ShownSources));
+        OnPropertyChanged(nameof(HasMoreSources));
+        OnPropertyChanged(nameof(MoreSourcesText));
+    }
+
+    private string _stampTip = string.Empty;
+
+    /// <summary>What the line under the answer says, and how the request was sorted.</summary>
+    public string StampTip
+    {
+        get => _stampTip.Length > 0 ? _stampTip : Localizer.Get("Assistant.Stamp.Tip");
+        set => Set(ref _stampTip, value ?? string.Empty);
+    }
+
+    /// <summary>Rewords the line and its tip (a language switch).</summary>
+    public void RefreshStamp()
+    {
+        if (StampInfo is null) return;
+        Stamp = RouteText.Line(RouteInfo, StampInfo);
+        StampTip = RouteText.Tip(RouteInfo);
+    }
+
+    /// <summary>"已等 12 秒" / "云端已等 12 秒，最多等 45 秒".</summary>
+    public string WaitText
+    {
+        get => _waitText;
+        set
+        {
+            if (!Set(ref _waitText, value ?? string.Empty)) return;
+            OnPropertyChanged(nameof(HasWaitText));
+        }
+    }
+
+    public bool HasWaitText => _waitText.Length > 0;
+
+    public bool CanUseLocal
+    {
+        get => _canUseLocal;
+        set => Set(ref _canUseLocal, value);
+    }
+
+    public bool IsSwitching
+    {
+        get => _switching;
+        set => Set(ref _switching, value);
+    }
+
+    public RelayCommand? UseLocalCommand { get; set; }
+
+    public string? UseLocalTip { get; set; }
+
+    /// <summary>When the question was asked (the local wait counts from here).</summary>
+    public DateTime AskedAt { get; set; } = DateTime.Now;
+
+    /// <summary>The cloud request on its way for this question, if any.</summary>
+    public CloudWait? Cloud { get; set; }
+
+    public AskProgress? Progress { get; set; }
 }

@@ -44,7 +44,17 @@ public static class ModelStatus
         Console.WriteLine();
         Console.WriteLine($"resolve(reasoning) = {resolved.Id}   {(standby ? "→ NOTHING CAN ANSWER" : "→ questions will use this")}");
         if (resolved is FallbackModelProvider chain)
-            Console.WriteLine($"when the cloud cannot be reached: {string.Join(" → ", chain.Fallbacks.Select(p => p.Id))} answers instead");
+            Console.WriteLine($"when {(chain.CloudFirst ? "the cloud" : chain.Primary.Id)} cannot answer: {string.Join(" → ", chain.Fallbacks.Select(p => p.Id))} answers instead");
+
+        // the roles table, probed on this computer only (design 04, G11)
+        Console.WriteLine();
+        Console.WriteLine("roles:");
+        foreach (var row in runtime.ModelRoles.SnapshotAsync(probe: true).GetAwaiter().GetResult())
+        {
+            Console.WriteLine($"  {row.Role,-12} {row.Engine,-15} {row.Name,-20} state={row.State,-13} basis={row.Basis} {row.Detail}".TrimEnd());
+            if (row.Cloud is { } cloudLine)
+                Console.WriteLine($"  {"",-12} cloud: configured={cloudLine.Configured} enabled={cloudLine.Enabled} state={cloudLine.State}");
+        }
 
         if (standby)
         {
