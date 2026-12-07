@@ -1059,7 +1059,7 @@ public sealed partial class CogniCustosRuntime
     internal static bool MayChange(string text) =>
         IsChangeRequest(text) || (!AskingForm.IsMatch(text) && ChangeVerb.IsMatch(NounUses.Replace(text, " ")));
 
-    private const string Done = "(安排|添加|加入|加到|加上|记下|记录|创建|删除|取消|设置|设好|排好|排到|放进|写入|改到|改成|改为|修改了|挪到)";
+    private const string Done = "(安排|添加|加入|加到|加上|记下|记录|创建|删除|取消|设置|设好|排好|排到|放进|写入|改到|改成|改为|修改了|挪到|加进|加好|放到|放入|新建|设定|同步到|记在)";
 
     /// <summary>"已…" and "已经…", but not "已知".</summary>
     private const string Already = "已(?!知)经?";
@@ -1089,7 +1089,7 @@ public sealed partial class CogniCustosRuntime
     /// writes; a model copies it from earlier turns.
     /// </summary>
     private static readonly System.Text.RegularExpressions.Regex CopiedStaging = new(
-        @"已放进待确认|已放入待确认|\bPut (?:\d+ items )?under To confirm\b",
+        @"已放进待确认(?!的)|已放入待确认(?!的)|\bPut (?:\d+ items )?under To confirm\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>Its closing clause at a sentence's start ("确认后才会写进日历。", "It goes into the calendar only after you confirm it.").</summary>
@@ -1104,7 +1104,10 @@ public sealed partial class CogniCustosRuntime
     private static readonly System.Text.RegularExpressions.Regex OwnDoing = new(
         @"^(?:(?:好的|好|嗯|行|可以|没问题|当然|收到|OK|Okay|Sure|Done|Alright|Great|Baik)[\s\p{P}]*)?"
         + @"(?:我(?!们)|已|帮你|帮您|为你|为您|给你|给您|这就|马上|I(?:'ve|’ve| have)\b|saya\b"
-        + @"|(?:(?:任务|提醒|日程|事件|计划|复习)[^，,。！？\n]{0,8})?(?:(?:添加|创建|设置)成功(?!后)|设好了|安排上了|加上了))",
+        + @"|(?:(?:任务|提醒|日程|事件|计划|复习)[^，,。！？\n]{0,8})?(?:(?:添加|创建|设置)成功(?!后)|设好了|安排上了|加上了)"
+        // pre-push review 12-07: a short topic, then the assistant doing it for the student ("ABC123测验已为你添加到日历"); not a
+        // school or a teacher doing it for the class ("学校已经为你们安排了期末考试")
+        + @"|(?![^，,。！？\n]{0,12}?(?:学校|学院|院系|系里|教务|老师|教授|讲师|助教|辅导员|班长|组长|校方|官方|主办方))[^，,。！？\n]{1,12}?已经?(?:为|帮|给)(?:你|您)(?!们))",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -1131,15 +1134,30 @@ public sealed partial class CogniCustosRuntime
 
     /// <summary>A claim that ends on its verb ("已为你添加", "添加成功"), for a bare claim with no object after it.</summary>
     private static readonly System.Text.RegularExpressions.Regex DoneAtEnd = new(
-        @"(?:安排|添加|加入|加到|加上|记下|记录|创建|删除|取消|设置|设好|排好|排到|放进|写入|改到|改成|改为|修改了|挪到|成功|好了|上了)$",
+        @"(?:安排|添加|加入|加到|加上|记下|记录|创建|删除|取消|设置|设好|排好|排到|放进|写入|改到|改成|改为|修改了|挪到|加进|加好|放到|放入|新建|设定|同步到|记在|成功|好了|上了)$",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Pre-push review 12-07: a text-editing verb at a claim's end ("已经帮你改成"), then what it became, up to a colon.</summary>
+    private static readonly System.Text.RegularExpressions.Regex EditVerbEnd = new(@"(?:改成|改为|修改了)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex EditTarget = new(@"^[^：:，,。！？!?\n]{0,8}?[：:]", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Pre-push review 12-07: "已放进待确认的提议，…", "已确认的日程会…": items described, nobody served.</summary>
+    private static readonly System.Text.RegularExpressions.Regex DescribedItems = new(
+        @"^" + Already + @"(?![经为帮给])[^，,。！？!?\n]{0,12}?的(?:提议|任务|日程|事件|安排|笔记|内容|项目|条目|提醒)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Pre-push review 12-07: a condition before a passive "已添加" makes it an explanation ("确认后，日程已添加到日历").</summary>
+    private static readonly System.Text.RegularExpressions.Regex Condition = new(
+        @"确认(?:之)?后|点(?:了|击)?确认|如果|假如|要是|只要|一旦|等你|当你|\bonce\b|\bafter you\b|\bif\b|\bwhen you\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex OnlyParticles = new(@"^[了啦哦呢吧的好呀啊嘛咯\s]*$",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>What may be left once the claims are gone and still says nothing ("好的！", "OK.").</summary>
     private static readonly System.Text.RegularExpressions.Regex FillerOnly = new(
-        @"^[\s\p{P}\p{S}]*(?:(?:好的|好|嗯|行|OK|Okay|Sure|当然|没问题|收到|明白了?|Done)[\s\p{P}\p{S}]*)*$",
+        @"^[\s\p{P}\p{S}]*(?:(?:好的|好|嗯|行|OK|Okay|Sure|当然|没问题|收到|明白了?|Done|搞定了?|好啦|好了|完成了?|All set|Got it|Alright)[\s\p{P}\p{S}]*)*$",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly char[] ClauseEnds = ['，', ',', '；', ';', '：', ':'];
@@ -1157,7 +1175,8 @@ public sealed partial class CogniCustosRuntime
         var p = piece.Trim();
         if (p.Length == 0 || p[0] == '>') return false;
         var own = StagedTruth.Unquoted(p);
-        var planner = PlannerObject.IsMatch(own);
+        // pre-push review 12-07: 待确认 is the planner's own place ("已把它加入待确认")
+        var planner = PlannerObject.IsMatch(own) || own.Contains("待确认");
         for (var start = 0; start < own.Length;)
         {
             var cut = own.IndexOfAny(ClauseEnds, start);
@@ -1165,11 +1184,19 @@ public sealed partial class CogniCustosRuntime
             var tail = own[start..];
             var lead = tail.Length - tail.TrimStart().Length;
             tail = tail.TrimStart();
+            var scope = tail[..Math.Clamp(clause - lead, 0, tail.Length)];
+            // pre-push review 12-07: a text edit ("已经帮你改成英文：Group meeting on Monday …") and items described
+            // ("已放进待确认的提议，需要你点确认") are not a change to the planner
             if (OwnDoing.IsMatch(tail) && ClaimsDoneByIt.Match(tail) is { Success: true } m && m.Index < clause - lead
+                && !(EditVerbEnd.IsMatch(m.Value) && EditTarget.IsMatch(tail[(m.Index + m.Length)..]))
+                && !DescribedItems.IsMatch(scope)
                 && (planner || Bare(tail, m)))
                 return true;
-            // user test 12-07 (24b5471): "……的行程已经添加到日程" with no one named, and "已记录…" when nothing was written
-            if (PassiveClaim.IsMatch(tail[..Math.Clamp(clause - lead, 0, tail.Length)]) || RecordClaim.Match(tail) is { Success: true, Index: 0 })
+            // user test 12-07 (24b5471): "……的行程已经添加到日程" with no one named, and "已记录…" when nothing was written;
+            // pre-push review 12-07: not after a condition ("确认后，日程已添加到日历", "如果提醒已设置好了，…")
+            if (PassiveClaim.Match(scope) is { Success: true } passive && !Condition.IsMatch(own[..(start + lead + passive.Index)]))
+                return true;
+            if (RecordClaim.Match(tail) is { Success: true, Index: 0 })
                 return true;
             if (cut < 0) break;
             start = cut + 1;

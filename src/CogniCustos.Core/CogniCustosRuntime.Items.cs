@@ -62,7 +62,8 @@ public sealed partial class CogniCustosRuntime
     /// "add them all"); the words around it are checked by <see cref="AllFiller"/>, not by a fixed phrase.
     /// </summary>
     private static readonly Regex AllWords = new(
-        @"都|全|一起|这些|它们|\b(?:all|them|these)\b",
+        // pre-push review 12-07: 所有 / 每个 / everything
+        @"都|全|一起|这些|它们|所有|每个|每一个|\b(?:all|them|these|everything|every|each)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -70,7 +71,9 @@ public sealed partial class CogniCustosRuntime
     /// after three items does not say which two.
     /// </summary>
     private static readonly Regex CountWords = new(
-        @"(?<n>两|俩|二|三|四|五)(?:个|条|项|样)?|(?<![\d/:.])(?<n>[2-5])\s*(?:个|条|项)|\b(?<n>both|two|three|four|five)\b",
+        // pre-push review 12-07: a bare digit next to "all" or 都 ("add all 3", "3都要")
+        @"(?<n>两|俩|二|三|四|五)(?:个|条|项|样)?|(?<![\d/:.])(?<n>[2-5])\s*(?:个|条|项)|\b(?<n>both|two|three|four|five)\b"
+        + @"|(?<=\ball\s+)(?<n>[2-5])\b|(?<![\d/:.])(?<n>[2-5])\s*(?=都|全)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static int Count(Match said) => said.Groups["n"].Value.ToLowerInvariant() switch
@@ -86,9 +89,9 @@ public sealed partial class CogniCustosRuntime
     /// "12/15 和 12/20 的都要", "那天都排满了", "都记住了", "all right, thanks", "ok that's all", "不都要" keep other words.
     /// </summary>
     private static readonly Regex AllFiller = new(
-        @"这两个|那两个|这几个|这俩|那俩|两个|两条|两项|这些|它们|全部|全都|一起|放进去|加进去|添加|进去|没问题|谢谢|帮我|帮忙|麻烦|好的|可以"
+        @"所有的|所有|每一个|每个|这两个|那两个|这几个|这俩|那俩|两个|两条|两项|这些|它们|全部|全都|一起|放进去|加进去|添加|进去|没问题|谢谢|帮我|帮忙|麻烦|好的|可以"
         + @"|一下|给我|想要|我们|我|俩|想|都|全|要|加|添|放|记|排|进|到|日历|日程|里|上|吧|呀|啊|哦|嗯|了|请|好|行|的|这|那"
-        + @"|\b(?:both|two|all|of|them|these|please|add|yes|ok|okay|sure|the|to|my|it|calendar|thanks|i'd|i’d|i|and|want|like|would|need|just|go|ahead|take)\b",
+        + @"|\b(?:both|two|all|of|them|these|please|add|yes|ok|okay|sure|the|to|my|it|calendar|thanks|i'd|i’d|i|and|want|like|would|need|just|go|ahead|take|everything|every|each|events?|items?|pls|thx)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex Blank = new(@"[\s\p{P}\p{S}]", RegexOptions.CultureInvariant);
@@ -102,7 +105,7 @@ public sealed partial class CogniCustosRuntime
     {
         var counts = CountWords.Matches(message);
         if (counts.Any(said => Count(said) != listed)) return false;
-        var rest = CountWords.Replace(AllFiller.Replace(message, " "), " ");
+        var rest = AllFiller.Replace(CountWords.Replace(message, " "), " "); // counts first: "add all 3" needs its "all"
         return (counts.Count > 0 || AllWords.IsMatch(message)) && Blank.Replace(rest, "").Length == 0;
     }
 
@@ -263,18 +266,23 @@ public static class StagedTruth
     private static readonly Regex Claim = new(
         // 12-07: 安排进 / 排进 / 放入 / 记进 / 记到 too, and a promise to do it when the program staged it
         // review 12-07: 加好 / 排好 / 设置好; promises with 帮你 / 为您 / 让我; "let me add it", "on your calendar", "calendar is updated"
-        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|加到|加好|放进|放到|放入|创建|设好|设置好|安排好|安排了|安排进|排进|排好|写入|写进|记下|记进|记到|确认|保存)"
+        // pre-push review 12-07: 安排好 / 安排了 / 确认 only with nobody named before 已, or 为你 / 将 …: "期末考试已经安排好了"
+        // and "考场已确认为DK1" pass on the school's arrangement
+        @"已经?[^。！!？?\n]{0,24}?(?:添加|加上|加入|加进|加到|加好|放进|放到|放入|创建|设好|设置好|安排进|排进|排好|写入|写进|记下|记进|记到|保存)"
+        + @"|(?:(?:^|(?<=[，,；;：:。！!？?\n]\s*))(?:(?:好的|好|嗯|行|可以|没问题|当然|收到)[\s\p{P}]*)?(?:我)?已经?(?:为你|为您|帮你|帮您|给你|给您)?|(?<!(?:学校|学院|院系|系里|教务|老师|教授|讲师|助教|辅导员|班长|组长|校方|官方|主办方)[^。！!？?\n]{0,6})已经?(?:(?:为|帮|给)(?:你|您)(?!们)|将|把)[^。！!？?\n]{0,24}?)(?:安排好|安排了|确认)"
         + @"|(?:我将|我会|我来|我马上|马上|这就)[^。！!？?\n]{0,6}?(?:为您|为你|帮您|帮你|给您|给你)?(?:安排|添加|加上|加进|加入|放进|记下|创建)"
         + @"|(?:帮你|帮您|为你|为您|让我)[^。！!？?\n]{0,6}?(?:添加|加进|加入|加到|安排|放进)(?:[^。！!？?\n]{0,12}?(?:日历|日程)|这个|这节|这条|这场|它|该)"
-        + @"|(?:加到|加进|加入|放进|放到|放入|添加到|创建在|安排在|安排进|排进|记进|记到)[^。！!？?\n]{0,8}日[历程]|日历[^。！!？?\n]{0,6}(?:能|可以|就能|会)?(?:看到|显示|找到)|已确认"
-        + @"|\b(?:has|have|it's|it has|it is) been (?:added|scheduled|confirmed|saved|created|put)|\balready (?:added|confirmed|scheduled|in your calendar)|\bis (?:now )?(?:already )?(?:confirmed|in your calendar)"
+        + @"|(?:加到|加进|加入|放进|放到|放入|添加到|创建在|安排在|安排进|排进|记进|记到)[^。！!？?\n]{0,8}日[历程]|日历[^。！!？?\n]{0,6}(?:能|可以|就能|会)?(?:看到|显示|找到)"
+        // pre-push review 12-07: "The exam has been scheduled for 20 December", "The venue is confirmed" are the school's
+        + @"|\b(?:has|have|it's|it has|it is) been (?:added|saved|created|put)|\b(?:it|this|that|they|these|the (?:item|event|reminder|task|entry|slot|booking)s?)(?:'s| has| have| is| are)? been (?:scheduled|confirmed)"
+        + @"|\balready (?:added|in your calendar)|\b(?:it|this|that|they|these|the (?:item|event|reminder|task|entry|slot|booking)s?)(?:'s| is| are| has been| have been)? already (?:confirmed|scheduled)|\bis (?:now )?(?:already )?in your calendar|\b(?:it|this|that|they|these|the (?:item|event|reminder|task|entry|slot|booking)s?)(?:'s| is| are) (?:now )?(?:already )?confirmed"
         + @"|\bI(?:'ll| will| am going to) (?:add|schedule|put|create) (?:it|this|that|them|the (?:\w+ )?(?:event|class|item|lecture|quiz|meeting|session|exam|test))\b|\bI(?:'ll| will| am going to) (?:add|schedule|put|create)\b[^.!?\n]{0,30}\b(?:to|in|into|on) your calendar"
         + @"|\blet me (?:add|schedule|put|create) (?:it|this|that|them)\b|\b(?:is|it's|it is) (?:now )?on your calendar|\bcalendar (?:has been|is|was) updated|\b(?:adding|scheduling) (?:it|this) now"
         + @"|\byou can (?:now )?see it|\bI(?:'ve| have)? ?(?:added|scheduled|created|put)\b|\b(?:added|put|scheduled) (?:it |this |the \w+ )?(?:to|in|into|on) your calendar"
         // review round 3 (RC-3): "I'll add your ABC123 tutorial", "I'll add Quiz 2 to your schedule", "I'll schedule ..."
         + @"|\bI(?:'ll| will| am going to) (?:add|put) your\b|\bI(?:'ll| will| am going to) schedule\b|\bI(?:'ll| will| am going to) (?:add|put)\b[^.!?\n]{0,30}\b(?:to|in|into|on) your schedule"
         // review round 3 (RC-4): past tense without 已 ("我帮你添加了", "帮你加进去了", "日程添加成功")
-        + @"|(?:帮你|帮您|给你|给您|为你|为您)[^。！!？?\n]{0,8}?(?:添加|加进|加入|加上|加好|安排|放进)(?:了|去了|好了|进去了|上了)(?!吗)|添加成功|加好了(?!吗)|安排好了(?!吗)",
+        + @"|(?<!(?:学校|学院|院系|系里|教务|老师|教授|讲师|助教|辅导员|班长|组长|校方|官方|主办方)[^。！!？?\n]{0,6})(?:帮|给|为)(?:你|您)(?!们)[^。！!？?\n]{0,8}?(?:添加|加进|加入|加上|加好|安排|放进)(?:了|去了|好了|进去了|上了)(?!吗)|添加成功|加好了(?!吗)|安排好了(?!吗)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -282,7 +290,9 @@ public static class StagedTruth
     /// ("已将数据结构期中小测安排在2026年12月16日14:00至15:30"), never "这个安排已经过去了" or "考试安排在12月16日".
     /// </summary>
     private static readonly Regex AlreadyArranged = new(
-        @"已经?安排|已经?(?:将|把|为您|为你|帮您|帮你|给您|给你)[^。！!？?\n]{0,24}?安排", RegexOptions.CultureInvariant);
+        // pre-push review 12-07: a clause that names what was arranged ("ABC123期末考试已经安排在12月20日") passes on the notice
+        @"(?:^|(?<=[，,；;：:。！!？?\n]\s*))(?:(?:好的|好|嗯|行|可以|没问题|当然|收到)[\s\p{P}]*)?(?:我)?已经?安排|(?<!(?:学校|学院|院系|系里|教务|老师|教授|讲师|助教|辅导员|班长|组长|校方|官方|主办方)[^。！!？?\n]{0,6})已经?(?:将|把|(?:为|帮|给)(?:你|您)(?!们))[^。！!？?\n]{0,24}?安排|已经?安排[^。！!？?\n]{0,12}?(?:日历|日程|待确认)",
+        RegexOptions.CultureInvariant);
 
     /// <summary>Review round 3 (RC-2): a sentence is judged clause by clause, so advice beside a claim does not keep the claim.</summary>
     private static readonly Regex Clause = new(@"(?<=[，,；;])", RegexOptions.CultureInvariant);
@@ -296,6 +306,9 @@ public static class StagedTruth
         @"(?:你|您)(?:也)?可以[^。！!？?\n]{0,10}?(?:手动)?(?:添加|加进|加入|加到|放进|安排)|手动(?:添加|加进|加入|加到)|建议|需要你|你需要"
         + @"|\byou (?:can|could|may|might) (?:also )?(?:add|put|schedule)\b|\byou (?:should|need to)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Pre-push review 12-07: a list marker left on its own once its sentence went ("2.").</summary>
+    private static readonly Regex ListMarkerOnly = new(@"^(?:\d{1,2}[.)、]|[-*•]|[（(]\d{1,2}[）)])$", RegexOptions.CultureInvariant);
 
     /// <summary>Quoted words (a notice's own line) are not the model's claim.</summary>
     private static readonly Regex Quoted = new(@"“[^”]*”?|「[^」]*」?|""[^""]*""?", RegexOptions.CultureInvariant);
@@ -442,6 +455,7 @@ public static class StagedTruth
             var pieces = Regex.Split(line, @"(?<=[。！!？?])|(?<=[.])\s+").Where(s => s.Trim().Length > 0).ToList();
             var kept = pieces.Where(s => !drop(s)).ToList();
             if (kept.Count == 0) continue;
+            if (kept.Count < pieces.Count && kept.All(s => ListMarkerOnly.IsMatch(s.Trim()))) continue;
             if (kept.Count == pieces.Count)
             {
                 output.Add(line.TrimEnd());

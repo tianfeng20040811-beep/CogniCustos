@@ -82,7 +82,11 @@ public sealed class DialogViewModel : ObservableObject
     /// User test 12-07: a press on the dark layer closes the dialog the way Esc does, deciding nothing; not while the student
     /// types in it (a message, a note, a correction), so a stray press does not lose the words.
     /// </summary>
-    public bool ClosesOnBackdrop => IsOpen && !ShowComposer && !ShowEditor && !HasForm;
+    // pre-push review 12-07: nor a notice opened with stays (the start-up notice is said once; the click that brings
+    // the window forward must not close it unread)
+    public bool ClosesOnBackdrop => IsOpen && !ShowComposer && !ShowEditor && !HasForm && !_stays;
+
+    private bool _stays;
 
     public string Title => _title;
 
@@ -134,9 +138,10 @@ public sealed class DialogViewModel : ObservableObject
     public void Open(DialogKind kind, string title, string body,
         IEnumerable<DialogButton> buttons, bool composer = false, bool editor = false,
         string editorText = "", string composerText = "", InboxEntry? entry = null, PendingEditViewModel? form = null,
-        bool bodyWithEntry = false)
+        bool bodyWithEntry = false, bool stays = false)
     {
         _kind = kind;
+        _stays = stays;
         _form = form;
         _title = title;
         _body = body;
@@ -164,6 +169,7 @@ public sealed class DialogViewModel : ObservableObject
     public void Close()
     {
         _kind = DialogKind.None;
+        _stays = false;
         _entry = null;
         _form = null;
         _bodyWithEntry = false;

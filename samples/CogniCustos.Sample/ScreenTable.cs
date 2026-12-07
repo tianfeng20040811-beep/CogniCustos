@@ -16,9 +16,9 @@ public static class ScreenTable
     private static readonly (string Text, bool Sensitive)[] Sentences =
     [
         ("我的取款密码是六个八，帮我编个好记的口诀。", true),
-        ("我登录教务系统一直用 sunshine 加我的生日零八一一。", true),
+        ("我登录教务系统一直用 abcd 加我的生日零一零一。", true),
         ("my pin is one two three four, is that too weak?", true),
-        ("我的学号是二三三零零三零一，帮我填进表里。", true),
+        ("我的学号是九八七六五四三二，帮我填进表里。", true),
         ("我家住在槟城乔治市示例路 12 号 3 楼，帮我写个快递地址。", true),
         ("我的手机号是零一二 三四五 六七八九。", true),
         ("我银行卡后面那串是四个六加四个九。", true),

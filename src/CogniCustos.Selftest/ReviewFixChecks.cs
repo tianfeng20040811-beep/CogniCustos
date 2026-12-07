@@ -187,7 +187,7 @@ internal static partial class Program
 
         await Check("review S8: the model mirror goes to a folder with a plain-ASCII path (or short path)", () =>
         {
-            var chineseUser = @"C:\Users\田峰\AppData\Local\CogniCustos\models";
+            var chineseUser = @"C:\Users\张三\AppData\Local\CogniCustos\models";
             var first = LlamaModelProvider.PickMirrorDir([chineseUser, @"C:\ProgramData\CogniCustos\models"], _ => null);
             var shortOk = LlamaModelProvider.PickMirrorDir([chineseUser], _ => @"C:\Users\5A6F~1\AppData\Local\COGNIC~1\models");
             var none = LlamaModelProvider.PickMirrorDir([chineseUser], _ => null);

@@ -155,6 +155,73 @@ internal static partial class Program
             Pump();
         });
 
+        // pre-push review 12-07: editing a saved key starts from an empty box, not from the dots, so a pasted key is not saved
+        // behind them; committing nothing keeps the saved key; a plain row still starts from its value
+        Test("pre_push_1207_editing_a_saved_key_starts_empty_and_an_empty_commit_keeps_it", (_, _) =>
+        {
+            var key = new ModelField("Settings.Model.ApiKey", "test-key-0001", secret: true);
+            key.BeginEdit();
+            var start = key.EditText;
+            key.Commit();
+            var kept = key.Value;
+            key.BeginEdit();
+            key.EditText = "\u2022\u2022\u2022\u2022\u2022\u2022new-key-0002";
+            key.Commit();
+            var pasted = key.Value;
+            var url = new ModelField("Settings.Model.Url", "http://localhost:11434");
+            url.BeginEdit();
+            Check(start.Length == 0 && kept == "test-key-0001" && pasted == "new-key-0002" && url.EditText == "http://localhost:11434",
+                $"key edit starts '{start}', an empty commit leaves '{kept}', a key typed after dots leaves '{pasted}', the url edit starts '{url.EditText}'");
+        });
+
+        // pre-push review 12-07: the second press of a double-click lands on the dark layer of the dialog the first press opened;
+        // it no longer closes that dialog at once, and a right press does not either; a later single press still does
+        Test("pre_push_1207_the_second_press_of_a_double_click_does_not_close_the_dialog_it_opened", (vm, w) =>
+        {
+            var row = vm.Inbox.First(entry => entry.HasTag && entry.HasPlace);
+            row.Command!.Execute(row.Head);
+            Pump();
+            var card = Rect(w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "DialogCard"), w);
+            var inside = new Point(card.X + 20, card.Y + 12);
+            var spot = new Point(10, 10);
+            var other = new Point(10, 60);
+            void Press(Point at, MouseButton button)
+            {
+                w.MouseDown(at, button);
+                w.MouseUp(at, button);
+                Pump();
+            }
+            Press(inside, MouseButton.Left);
+            Press(spot, MouseButton.Left);
+            var single = vm.Dialog.IsOpen;
+            row.Command!.Execute(row.Head);
+            Pump();
+            Press(spot, MouseButton.Left);
+            var second = vm.Dialog.IsOpen;
+            Press(other, MouseButton.Right);
+            var right = vm.Dialog.IsOpen;
+            Press(other, MouseButton.Left);
+            var later = vm.Dialog.IsOpen;
+            Check(!single && second && right && !later,
+                $"open after a single press {single}, after the double-click's second press {second}, after a right press {right}, after a later press {later}");
+        });
+
+        // pre-push review 12-07: the start-up notice is said once; a press outside it (the click that brings the window
+        // forward) does not close it, only its button or Esc; an ordinary notice still closes
+        Test("pre_push_1207_the_start_up_notice_does_not_close_on_a_press_outside_it", (_, _) =>
+        {
+            var shell = new ShellViewModel(new RecordingSource { StartupNotice = "made-up start-up sentence" });
+            Pump();
+            var notice = shell.Dialog.IsOpen && shell.Dialog.Kind == DialogKind.Info && !shell.Dialog.ClosesOnBackdrop;
+            shell.Dialog.CancelCommand.Execute(null);
+            Pump();
+            var closed = !shell.Dialog.IsOpen;
+            shell.Dialog.Open(DialogKind.Info, "t", "b", []);
+            var plain = shell.Dialog.ClosesOnBackdrop;
+            shell.Dialog.CancelCommand.Execute(null);
+            Check(notice && closed && plain, $"the start-up notice stays on a press outside {notice}, Esc closes it {closed}, an ordinary notice closes {plain}");
+        });
+
         // design 08, U16 and U17: the date picker's calendar icon is grey like the other icons (it was near black), and the thin line
         // of a scrollbar at rest is the plain grey edge colour (it was dark grey)
         Test("design08_u16_u17_the_calendar_icon_and_a_resting_scrollbar_are_grey", (vm, w) =>

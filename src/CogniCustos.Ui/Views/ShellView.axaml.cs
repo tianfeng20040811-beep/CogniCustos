@@ -143,8 +143,11 @@ public sealed partial class ShellView : UserControl
     /// </summary>
     private void OnDialogBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (DataContext is ShellViewModel { Dialog: { ClosesOnBackdrop: true } dialog }) dialog.CancelCommand.Execute(null);
+        // pre-push review 12-07: the second press of a double-click that opened the dialog, or a right or middle press,
+        // does not close it
         e.Handled = true;
+        if (e.ClickCount > 1 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (DataContext is ShellViewModel { Dialog: { ClosesOnBackdrop: true } dialog }) dialog.CancelCommand.Execute(null);
     }
 
     /// <summary>User test 12-07: the window that says where a saved file went closes on a press outside it too.</summary>

@@ -422,7 +422,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         }
 
         if (!string.IsNullOrWhiteSpace(notice))
-            Dialog.Open(DialogKind.Info, Localizer.Get("Startup.NoticeTitle"), notice, BuildDialogButtons(DialogKind.Info));
+            Dialog.Open(DialogKind.Info, Localizer.Get("Startup.NoticeTitle"), notice, BuildDialogButtons(DialogKind.Info), stays: true);
     }
 
     public SettingsViewModel Settings { get; }

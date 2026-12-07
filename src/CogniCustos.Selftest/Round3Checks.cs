@@ -468,5 +468,90 @@ internal static partial class Program
                 PromptLanguage.Set(was);
             }
         });
+
+        // pre-push review 12-07: explanations and translations stay and the claims that slipped through go; a school's
+        // arrangement in a picture stays and a list number left alone goes; a date days away, a Chinese period word and a span
+        // over midnight; "add all 3" and "每个都要" take every listed item
+        await Check("pre-push review 12-07: claims go and explanations stay; picture dates, period words and midnight; more ways to say 'all'", async () =>
+        {
+            var was = PromptLanguage.Code;
+            var pending = 0;
+            async Task<ChatReply> Ask(string answer, string question)
+            {
+                var folder = Own("r3push");
+                try
+                {
+                    var rt = CogniCustosRuntime.Create(folder);
+                    rt.ClassifyByModel = false;
+                    rt.AddModel(new ScriptedChatProvider($$"""{"action":"answer","text":"{{answer}}"}"""));
+                    var reply = await rt.ChatReplyAsync(question);
+                    pending += rt.Gate.Pending().Count;
+                    return reply;
+                }
+                finally
+                {
+                    Drop(folder);
+                }
+            }
+
+            try
+            {
+                PromptLanguage.Set("zh");
+                // kept: a translation after "已经帮你改成英文：", and sentences that explain what a confirm does
+                var english = await Ask("已经帮你改成英文：Group meeting on Monday at 10am.", "帮我把这句话翻译成英文");
+                var after = await Ask("确认后，日程已添加到日历，你可以在日历页看到。", "点了确认以后会怎样？");
+                var ifSet = await Ask("如果提醒已设置好了，你会在前一天收到通知。", "提醒什么时候会响？");
+                var held = await Ask("已放进待确认的提议，需要你点确认才生效。", "待确认是什么意思？");
+                // removed: 加进, a topic first, 安排上, a leading 搞定, 加入待确认
+                var added = await Ask("好的，已经帮你加进日历了。", "小组展示的事怎么样了？");
+                var topic = await Ask("ABC123测验已为你添加到日历。", "小组展示的事怎么样了？");
+                var arranged = await Ask("周五的复习已经帮你安排上了。", "小组展示的事怎么样了？");
+                var done = await Ask("搞定！已经帮你把它放进日历。", "小组展示的事怎么样了？");
+                var putIn = await Ask("已把它加入待确认。", "小组展示的事怎么样了？");
+                // a picture turn: the school's arrangement and a confirmed venue stay; the model's own arranging goes, and so does
+                // the list number it leaves behind
+                var notice = StagedTruth.Strip("这是一则考试通知：ABC123期末考试已经安排在12月20日上午9点，地点DK1，请带学生证和计算器。");
+                var venue = StagedTruth.Strip("The venue has been confirmed as DK1.");
+                var slot = StagedTruth.Strip("已安排在12月16日14:00。");
+                var confirmed = StagedTruth.Strip("好的，已经为你确认了时间。");
+                var list = StagedTruth.Strip("1. 时间：周五\n2. 我已经为你添加到日历。\n3. 地点：DK1");
+                // picture dates: a later anchor does not push a date days away a year ahead; 晚上 and 下午 say pm; a span over
+                // midnight ends at 23:59 and says so
+                var today = new DateTime(2026, 12, 7);
+                var revision = ImageEvents.Find("Revision class 14 December, 2pm-4pm\nFinal exam 20 January 2027, 9am-12pm", today);
+                var evening = ImageEvents.Find("线代小测\n2026年12月18日 晚上8:00-9:00", today).First;
+                var afternoon = ImageEvents.Find("ABC123 讲座\n2026年12月18日 下午2:00-4:00", today).First;
+                var night = ImageEvents.Find("Hackathon session 18 December 2026 10pm-2am", today).First;
+                // the listing's follow-up
+                (string Text, int Listed, bool All)[] asks = [("add all 3", 3, true), ("所有的都加上", 3, true), ("每个都要", 3, true), ("add everything", 3, true),
+                    ("三个都要", 3, true), ("都可以", 2, true), ("这些都加上", 2, true), ("两个都要", 3, false), ("第二个", 3, false),
+                    ("第一个和第三个都要", 3, false), ("每个都不要", 3, false), ("all except the first", 3, false), ("都不用了", 2, false), ("add all 2", 3, false)];
+                var wrongAll = asks.Where(a => CogniCustosRuntime.AsksForAll(a.Text, a.Listed) != a.All).Select(a => $"{a.Text}/{a.Listed}").ToList();
+                string Show(ChatReply r) => $"'{r.Answer.Replace("\n", "⏎")}'";
+                string Slot(ImageEventCandidate? c) => c is null ? "none" : $"{c.Date:yyyy-MM-dd} {c.Start}-{c.End} assumed {c.EndAssumed} unclear {c.AmPmUnclear}";
+                Console.WriteLine($"      english {Show(english)}; after {Show(after)}; if {Show(ifSet)}; held {Show(held)}; added {Show(added)}; topic {Show(topic)}; "
+                                  + $"arranged {Show(arranged)}; done {Show(done)}; put in {Show(putIn)}; notice '{notice}'; venue '{venue}'; slot '{slot}'; "
+                                  + $"confirmed '{confirmed}'; list '{list.Replace("\n", "⏎")}'; revision {string.Join(",", revision.All.Select(c => c.Date.ToString("yyyy-MM-dd")))}; "
+                                  + $"evening {Slot(evening)}; afternoon {Slot(afternoon)}; night {Slot(night)}; wrong all [{string.Join(" | ", wrongAll)}]");
+                return english.Answer.Contains("Group meeting on Monday at 10am.")
+                       && after.Answer.StartsWith("确认后，日程已添加到日历")
+                       && ifSet.Answer.StartsWith("如果提醒已设置好了")
+                       && held.Answer.StartsWith("已放进待确认的提议")
+                       && !added.Answer.Contains("加进日历") && !topic.Answer.Contains("添加到日历") && !arranged.Answer.Contains("安排上了")
+                       && !done.Answer.Contains("搞定") && !done.Answer.Contains("放进日历") && !putIn.Answer.Contains("加入待确认")
+                       && notice == "这是一则考试通知：ABC123期末考试已经安排在12月20日上午9点，地点DK1，请带学生证和计算器。"
+                       && venue == "The venue has been confirmed as DK1." && slot.Length == 0 && confirmed.Length == 0
+                       && list == "1. 时间：周五\n3. 地点：DK1"
+                       && revision.First?.Date == new DateTime(2026, 12, 14) && revision.All.Any(c => c.Date == new DateTime(2027, 1, 20))
+                       && evening is { Start: "20:00", End: "21:00", AmPmUnclear: false }
+                       && afternoon is { Start: "14:00", End: "16:00", AmPmUnclear: false }
+                       && night is { Start: "22:00", End: "23:59", EndAssumed: true }
+                       && wrongAll.Count == 0 && pending == 0;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+            }
+        });
     }
 }

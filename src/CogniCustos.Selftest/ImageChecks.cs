@@ -215,10 +215,13 @@ internal static partial class Program
         {
             string[] pure = ["加进去", "放进去", "帮我添加到日历", "加上", "存进日历", "add it", "Add it to my calendar, thanks", "能帮我加进日历吗", "帮我加进日历"];
             string[] more = ["帮我加进日历，顺便告诉我要准备什么", "这是什么课？", "不用加", "帮我把小组展示加进日历"];
-            string[] claims = ["已经加好了。", "已经帮你排好了。", "已为你设置好提醒。", "好的，帮你添加这个讲座。", "让我为您添加这个讲座。", "讲座已安排在周四。",
+            string[] claims = ["已经加好了。", "已经帮你排好了。", "已为你设置好提醒。", "好的，帮你添加这个讲座。", "让我为您添加这个讲座。", "讲座已为你安排在周四。",
                 "Let me add this to your calendar.", "Done! The lecture is now on your calendar.", "Your calendar has been updated.", "Sure, adding it now."];
             string[] advice = ["建议你加入学习小组。", "你可以在日历页手动添加。", "“请大家把讲座加入日历。”", "> Please add the class to your calendar.",
-                "You can add it on the Calendar page.", "我会建议你加入学习小组。", "其余两项你可以手动加进日历。", "确认后才会写进日历。", "I'll add a few tips: bring your laptop."];
+                "You can add it on the Calendar page.", "我会建议你加入学习小组。", "其余两项你可以手动加进日历。", "确认后才会写进日历。", "I'll add a few tips: bring your laptop.",
+                // pre-push review 12-07: with nobody named, "已安排在周四" passes on the notice, as in the chat; a school arranging it
+                // for the class is the school's
+                "讲座已安排在周四。", "学校已经为你们安排了补课。"];
             var missedPure = pure.Where(p => !CogniCustosRuntime.OnlyAsksToAdd(p)).ToList();
             var wrongPure = more.Where(CogniCustosRuntime.OnlyAsksToAdd).ToList();
             var missed = claims.Where(c => !StagedTruth.Claims(c)).ToList();

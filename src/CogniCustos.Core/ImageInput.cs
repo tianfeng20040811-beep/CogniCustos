@@ -203,7 +203,8 @@ public static class ImageEvents
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex ColonTime = new(
-        @"(?<s>\d{1,2}[:：]\d{2})\s*(?<sa>am|pm|AM|PM)?(?:\s*(?:-|–|~|至|到|to)\s*(?<e>\d{1,2}[:：]\d{2})\s*(?<ea>am|pm|AM|PM)?)?",
+        // pre-push review 12-07: "晚上8:00-9:00", "下午 2:30-4:00": the period word in front says am or pm
+        @"(?:(?<p>上午|中午|下午|傍晚|晚上|凌晨|早上|早晨)\s*)?(?<s>\d{1,2}[:：]\d{2})\s*(?<sa>am|pm|AM|PM)?(?:\s*(?:-|–|~|至|到|to)\s*(?<e>\d{1,2}[:：]\d{2})\s*(?<ea>am|pm|AM|PM)?)?",
         RegexOptions.CultureInvariant);
 
     /// <summary>User test 12-06 (#19): "5.30pm to 7pm", "5.30-7pm", "5pm–7pm" (a dot, or no minutes, with am/pm).</summary>
@@ -342,7 +343,10 @@ public static class ImageEvents
             DateTime? anchor = placed is not null
                 ? placed.Count == 0 ? null : placed.MinBy(a => Math.Abs(a.Pos - m.Index)).Date
                 : anchors!.Count == 0 ? null : anchors[0];
-            if (anchor is { } a && FromAnchor(a, month, day) is { } near)
+            // pre-push review 12-07: an anchor later in the notice ("Final exam 20 January 2027") does not push a date that is
+            // days away ("Revision class 14 December") a year ahead
+            if (anchor is { } a && FromAnchor(a, month, day) is { } near
+                && !(near > today.AddDays(300) && rolled is { } soon && soon <= today.AddDays(300)))
             {
                 found.Add((shown, near));
                 continue;
@@ -522,7 +526,14 @@ public static class ImageEvents
 
     private static bool Heading(string bare) => bare.Length <= 40 && !Narrative.IsMatch(bare);
 
+    /// <summary>Pre-push review 12-07: a span that crosses midnight ("10pm-2am") ends at 23:59 that day, and says the end is assumed.</summary>
     private static (string Text, string Start, string End, bool EndAssumed, bool AmPmUnclear)? TimeOf(string line)
+    {
+        var t = TimeOfRaw(line);
+        return t is { } v && string.CompareOrdinal(v.End, v.Start) <= 0 ? (v.Text, v.Start, "23:59", true, v.AmPmUnclear) : t;
+    }
+
+    private static (string Text, string Start, string End, bool EndAssumed, bool AmPmUnclear)? TimeOfRaw(string line)
     {
         // #19: a span with a dot or without minutes ("5.30pm to 7pm", "5:30-7pm"): both ends, the end's am/pm for a start without one
         if (DotTime.Match(line) is { Success: true } dt)
@@ -546,13 +557,26 @@ public static class ImageEvents
 
         var m = ColonTime.Match(line);
         if (!m.Success) return null;
-        var s = Clock(m.Groups["s"].Value, m.Groups["sa"].Value);
-        if (s is null) return null;
-        var e = m.Groups["e"].Success ? Clock(m.Groups["e"].Value, m.Groups["ea"].Success ? m.Groups["ea"].Value : m.Groups["sa"].Value) : null;
         var hour = int.Parse(m.Groups["s"].Value.Split(':', '：')[0]);
-        var unclear = !m.Groups["sa"].Success && hour is >= 1 and <= 6;
+        var said = m.Groups["p"].Success ? m.Groups["p"].Value : null;
+        var s = Clock(m.Groups["s"].Value, m.Groups["sa"].Success ? m.Groups["sa"].Value : PeriodAmPm(said, hour));
+        if (s is null) return null;
+        var e = !m.Groups["e"].Success ? null
+            : Clock(m.Groups["e"].Value, m.Groups["ea"].Success ? m.Groups["ea"].Value
+                : m.Groups["sa"].Success ? m.Groups["sa"].Value
+                : PeriodAmPm(said, int.Parse(m.Groups["e"].Value.Split(':', '：')[0])));
+        var unclear = !m.Groups["sa"].Success && said is null && hour is >= 1 and <= 6;
         return (m.Value, s, e ?? PlusHour(s), e is null, unclear);
     }
+
+    /// <summary>Pre-push review 12-07: am or pm from a Chinese period word ("晚上8:00" is 20:00, "凌晨12:30" is 00:30).</summary>
+    private static string PeriodAmPm(string? period, int hour) => period switch
+    {
+        null => string.Empty,
+        "下午" or "傍晚" or "晚上" => hour is >= 1 and <= 11 ? "pm" : string.Empty,
+        "中午" => hour is >= 1 and <= 4 ? "pm" : string.Empty,
+        _ => hour == 12 ? "am" : string.Empty,
+    };
 
     private static string? Clock(string hm, string ampm)
     {
