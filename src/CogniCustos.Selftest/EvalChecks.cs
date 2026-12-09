@@ -91,4 +91,51 @@ internal static partial class Program
             }
         });
     }
-}
+
+    /// <summary>Design 35, E1 step 5: --demo-data twice with --reset gives the same counts and only made-up domains.</summary>
+    private static async Task DemoDataChecksAsync()
+    {
+        await Check("demo: --demo-data run twice with --reset gives the same counts, refuses without --reset, only made-up domains", async () =>
+        {
+            var root = RepoRoot();
+            if (root is null) { Console.WriteLine("      not in a repository: skipped"); return true; }
+            var config = AppContext.BaseDirectory.Contains($"{Path.DirectorySeparatorChar}Release{Path.DirectorySeparatorChar}") ? "Release" : "Debug";
+            var exe = Path.Combine(root, "samples", "CogniCustos.Sample", "bin", config, "net8.0-windows", "CogniCustos.Sample.exe");
+            if (!File.Exists(exe)) { Console.WriteLine($"      {exe} not built"); return false; }
+
+            // not under %TEMP%: that is inside %LOCALAPPDATA%, which the command refuses
+            var folder = Path.Combine(AppContext.BaseDirectory, "demo-data-test");
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            try
+            {
+                async Task<(int Code, string[] Log)> RunAsync(params string[] extra)
+                {
+                    var info = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
+                    info.ArgumentList.Add("--demo-data");
+                    info.ArgumentList.Add(folder);
+                    foreach (var e in extra) info.ArgumentList.Add(e);
+                    info.Environment["DOTNET_ROLL_FORWARD"] = "LatestMajor";
+                    info.Environment.Remove("COGNICUSTOS_HOME");
+                    using var process = System.Diagnostics.Process.Start(info)!;
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
+                    var log = Path.Combine(folder, "demo-data.log");
+                    return (process.ExitCode, File.Exists(log) ? await File.ReadAllLinesAsync(log) : []);
+                }
+
+                static string Line(string[] log, string head) => log.FirstOrDefault(l => l.StartsWith(head, StringComparison.Ordinal)) ?? "(none)";
+                var first = await RunAsync("--reset");
+                var refused = await RunAsync();
+                var second = await RunAsync("--reset");
+                Console.WriteLine($"      exit {first.Code} / {refused.Code} / {second.Code}; {Line(first.Log, "counts")} | {Line(second.Log, "counts")}");
+                return first.Code == 0 && refused.Code == 2 && second.Code == 0
+                       && Line(first.Log, "counts") == Line(second.Log, "counts")
+                       && Line(second.Log, "counts") != "(none)"
+                       && Line(second.Log, "domains").Contains("none other than", StringComparison.Ordinal)
+                       && second.Log.LastOrDefault() == "demo data: OK";
+            }
+            finally
+            {
+                try { Directory.Delete(folder, true); } catch (IOException) { }
+            }
+        });
+    }}

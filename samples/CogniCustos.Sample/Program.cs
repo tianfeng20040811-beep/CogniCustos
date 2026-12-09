@@ -99,6 +99,7 @@ internal static class Program
 
         if (args.Contains("--screen-table")) return ScreenTable.Run();
         if (Array.IndexOf(args, "--eval-screen") >= 0) return EvalScreen.Run(args.Skip(Array.IndexOf(args, "--eval-screen")).ToArray());
+        if (Array.IndexOf(args, "--demo-data") >= 0) return DemoData.Run(args); // design 35, E1
 
         if (Array.IndexOf(args, "--kb-import") >= 0) return KbImport.Run(args.Skip(Array.IndexOf(args, "--kb-import")).ToArray());
 
