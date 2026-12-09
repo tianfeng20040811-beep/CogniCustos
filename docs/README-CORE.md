@@ -1,6 +1,6 @@
 # CogniCustos — 可运行骨架（架构验证版）
 
-> **已经可以下载运行了**：最新发布 [ver1.0.16_261201](../../releases/tag/ver1.0.16_261201)（Windows x64，免安装）。
+> **已经可以下载运行了**：最新发布 [ver1.0.17_261201](../../releases/tag/ver1.0.17_261201)（Windows x64，免安装）。
 > 下面的说明保留为「从源码构建与自检」的参考。
 
 这不是产品，也不是本学期的完成版本。它是**一个能跑的“系统与操作层面”的主体**，用来验证：
@@ -42,8 +42,14 @@ Get-ChildItem artifacts/pack/CogniCustos -Recurse -File -Filter 'Microsoft.Web.W
 Get-ChildItem artifacts/pack/CogniCustos/runtimes -Directory |
   Where-Object { $_.Name -ne 'win-x64' } | Remove-Item -Recurse -Force
 
+# 开发/演示入口不是给用户的：它启动的是演示数据（AKP202w 等），点开会被当成真实内容
+# （CogniCustos.Ui.dll 要留着，Sample 依赖它；去掉的是能启动的 exe 与其配置）
+Get-ChildItem artifacts/pack/CogniCustos -File |
+  Where-Object { $_.Name -like 'CogniCustos.Ui.exe' -or $_.Name -like 'CogniCustos.Ui.deps.json' -or $_.Name -like 'CogniCustos.Ui.runtimeconfig.json' } |
+  Remove-Item -Force
+
 # 包里只有一个顶层文件夹，解开即用
-tar -a -c -f artifacts/CogniCustos-ver1.0.16_261201-win-x64.zip -C artifacts/pack CogniCustos
+tar -a -c -f artifacts/CogniCustos-ver1.0.17_261201-win-x64.zip -C artifacts/pack CogniCustos
 ```
 
 `Directory.Build.props` 已经在 Release 下关掉 `DebugType`（此前 pdb 占了 100 MB）；其余两项在 publish 之后清，因为 NuGet 的原生包会把所有平台的 `runtimes/` 一起复制。清理后从发布目录直接跑一次 `--check` 再打包，确认没有删到需要的文件。

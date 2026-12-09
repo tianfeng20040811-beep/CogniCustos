@@ -22,7 +22,7 @@ public sealed partial class SampleWindow : Window
 
         var shell = new ShellViewModel(_source);
         DataContext = shell;
-        Title = $"CogniCustos — Sample · {_source.DataRoot}";
+        Title = $"CogniCustos · {_source.DataRoot}";
 
         // today's fetch runs after the window is up (a slow page must not delay opening);
         // what it proposed shows on To confirm when it ends
