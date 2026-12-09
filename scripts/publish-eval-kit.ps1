@@ -60,8 +60,18 @@ try {
     [IO.File]::WriteAllLines((Join-Path $kit 'COMMIT.txt'), $note, (New-Object Text.UTF8Encoding $false))
     $zip = Join-Path $Out "CogniCustos-eval-kit-$commit.zip"
     if (Test-Path $zip) { Remove-Item $zip -Force }
+    # entry names with forward slashes: ZipFile.CreateFromDirectory on Windows PowerShell 5.1 writes backslashes
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::CreateFromDirectory($kit, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in (Get-ChildItem $kit -Recurse -File | Sort-Object FullName)) {
+            $name = 'eval-kit/' + $file.FullName.Substring($kit.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $name, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $archive.Dispose()
+    }
     $count = (Get-ChildItem $kit -Recurse -File).Count
     Write-Host "eval kit: $zip ($count files, $((Get-Item $zip).Length) bytes)"
 } finally {
