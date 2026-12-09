@@ -655,7 +655,7 @@ internal static class Measure
     }
 
     /// <summary>The build's informational version without anything after '+' that could be a path; the commit when the SDK added one.</summary>
-    private static string BuildId()
+    internal static string BuildId()
     {
         var info = typeof(Measure).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "";

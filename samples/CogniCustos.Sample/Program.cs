@@ -98,6 +98,7 @@ internal static class Program
         if (Array.IndexOf(args, "--guidance") >= 0) return ChatAsk.SetGuidance(string.Join(' ', args.Skip(Array.IndexOf(args, "--guidance") + 1)));
 
         if (args.Contains("--screen-table")) return ScreenTable.Run();
+        if (Array.IndexOf(args, "--eval-screen") >= 0) return EvalScreen.Run(args.Skip(Array.IndexOf(args, "--eval-screen")).ToArray());
 
         if (Array.IndexOf(args, "--kb-import") >= 0) return KbImport.Run(args.Skip(Array.IndexOf(args, "--kb-import")).ToArray());
 

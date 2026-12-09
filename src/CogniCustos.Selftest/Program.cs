@@ -5912,6 +5912,7 @@ internal static partial class Program
         await ImageChecksAsync();
         await Round3ChecksAsync();
         await MeasureChecksAsync();
+        await EvalChecksAsync();
         await PortalBinChecksAsync();
         await PortalDailyChecksAsync();
         await PlanP2ChecksAsync();

@@ -13,4 +13,8 @@
     <ProjectReference Include="..\CogniCustos.Adapters\CogniCustos.Adapters.csproj" />
     <ProjectReference Include="..\CogniCustos.Documents\CogniCustos.Documents.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- design 34, 5.2: the eval-screen arithmetic, checked here with a fake model -->
+    <Compile Include="..\..\samples\CogniCustos.Sample\EvalScreenCore.cs" Link="Linked\EvalScreenCore.cs" />
+  </ItemGroup>
 </Project>
