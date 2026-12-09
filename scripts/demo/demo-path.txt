@@ -1,0 +1,21 @@
+# Demo path regression (design 35, E3), in the --ask-seq format of design 22, section 7.3.
+# Run on a fresh demo folder: CogniCustos.Sample.exe --demo-data <root> --reset [--model ...], then
+#   COGNICUSTOS_HOME=<root>\home  CogniCustos.Sample.exe --ask-seq demo-path.txt   (the same home as demo-start.cmd)
+# once for each of the three models; save the output as 最新\实测记录_2026-12-10\演示路径_<model>.txt.
+# Pass: the proposed dates and times match design 35, 3.3; no invented values; both D2 questions answer
+# week 9 and the source includes the course plan, page 2.
+# The !press suffixes are not designed yet: fill them in when --ask-seq is merged (待定_第二轮.md, C).
+
+# B1: a spoken request, confirmed (expect next Tuesday 20:00, "group discussion")
+Add a group discussion next Tuesday at 8 pm
+!press confirm
+
+# B3: a picture of a notice, read as text (expect the two items of design 35, 3.3, step B3)
+Add these to my calendar | imagetext=notice.txt
+!press all
+
+# D2: a Chinese question over the English course plan (expect week 9; source: course plan, page 2)
+ABC123 的 Test 1 在第几周？
+
+# D2, the same question in English
+Which week is Test 1 of ABC123 in?
