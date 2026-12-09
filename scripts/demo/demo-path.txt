@@ -17,5 +17,5 @@ Add these to my calendar | imagetext=notice.txt
 # D2: a Chinese question over the English course plan (expect week 9; source: course plan, page 2)
 ABC123 的 Test 1 在第几周？
 
-# D2, the same question in English
-Which week is Test 1 of ABC123 in?
+# D2, the English fallback question of design 35, 3.3
+When is Test 1 of ABC123?
