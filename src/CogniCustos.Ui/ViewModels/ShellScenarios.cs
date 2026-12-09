@@ -9,10 +9,55 @@ namespace CogniCustos.Ui.ViewModels;
 /// </summary>
 public static class ShellScenarios
 {
+    /// <summary>Design 08, U20: the states that are another state with the assistant open.</summary>
+    private static readonly HashSet<string> WithAssistant = new(StringComparer.Ordinal)
+    {
+        "tasks-assistant", "inbox-assistant-zh", "sandbox-assistant-zh", "study-assistant-zh", "calendar-assistant-zh",
+        "home-plan-assistant-zh", "home-portal-assistant",
+    };
+
     public static void Apply(ShellViewModel vm, string state)
     {
         // Every state starts from home with no status line.
         vm.GoHomeCommand.Execute(null);
+
+        // design 08, U20 (G1): each page with the assistant open, built from the page's own state
+        if (WithAssistant.Contains(state))
+        {
+            Apply(vm, state.Replace("-assistant", string.Empty, StringComparison.Ordinal));
+            if (!vm.AssistantOpen) vm.ToggleAssistantCommand.Execute(null);
+            return;
+        }
+
+        switch (state)
+        {
+            case "settings-email-zh":
+                Apply(vm, "settings-email");
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                return;
+            case "settings-email-off-zh":
+                Apply(vm, "settings-email");
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                if (vm.Settings.EmailRetrieval.UseThunderbird) vm.Settings.EmailRetrieval.ToggleThunderbirdCommand.Execute(null);
+                return;
+            case "settings-privacy":
+                vm.ToggleSettingsCommand.Execute(null);
+                Select(vm, "Section.Privacy");
+                return;
+            case "notice-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ShowNotice(Localizer.Get("Mail.Toast.On"));
+                return;
+            case "notice-settings-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ToggleSettingsCommand.Execute(null);
+                vm.ShowNotice(Localizer.Get("Calendar.Done.Task"));
+                return;
+        }
+
+        // the school portal's states have their own setup (they share the demo portal's hooks)
+        if (ApplyPortal(vm, state)) return;
+        if (ApplyMail(vm, state)) return;
 
         switch (state)
         {
@@ -94,7 +139,12 @@ public static class ShellScenarios
                 vm.Today.ToggleList();
                 break;
             case "today-list-long":
-                vm.Today.ResetSeeds(LongSeeds());
+                // twelve made-up tasks due today: the list comes from the sample's own data (design 12, F12)
+                (vm.Source as DemoShellDataSource)?.AddSampleTasksDueToday(12, Localizer.Get("Demo.Task.2"));
+                vm.ReloadBoards();
+                vm.Today.ToggleList();
+                break;
+            case "today-list-en":
                 vm.Today.ToggleList();
                 break;
             case "language-menu":
@@ -113,6 +163,18 @@ public static class ShellScenarios
             case "study-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.Navigate(NavPage.Study);
+                break;
+            // design 06, F7: the knowledge tab with a material's passages, and a search with its marked words
+            case "knowledge-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowKnowledgeCommand.Execute(null);
+                break;
+            case "knowledge-search-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowKnowledgeCommand.Execute(null);
+                vm.Study.Knowledge.Query = "用例";
                 break;
             case "study-assistant":
                 vm.Navigate(NavPage.Study);
@@ -230,10 +292,21 @@ public static class ShellScenarios
             case "reminder-zh":
                 // what the student sees at 14:50 with a test at 15:00 and a draft due tomorrow
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
-                vm.ShowReminder(new ReminderNotice("task:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Reminder.Task"),
-                    DateTime.Today.AddDays(1), null));
-                vm.ShowReminder(new ReminderNotice("block:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
-                    DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)));
+                PinReminders(vm, 2);
+                break;
+            case "reminder":
+                PinReminders(vm, 2);
+                break;
+            case "reminder-more-zh":
+                // five reminders: three cards and "还有 2 条提醒" (design 12, R9)
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                PinReminders(vm, 5);
+                break;
+            case "calendar-deadline-zh":
+                // a reminder brought the student to today: the deadline row first, marked (design 12, R8)
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Calendar);
+                vm.Calendar.Reveal(DateTime.Today, "deadline:t2");
                 break;
             case "sandbox":
                 vm.Navigate(NavPage.Sandbox);
@@ -264,6 +337,61 @@ public static class ShellScenarios
                 break;
             case "reader":
                 OpenReader(vm);
+                break;
+            // design 08, U20: the profile picture and its menu
+            case "search-zh":
+            case "search-recent-zh":
+            case "search-none-zh":
+            case "search-assistant-zh":
+            {
+                // global search (三层规划 十.2): the panel in its four states
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                if (state == "search-assistant-zh") vm.AssistantOpen = true;
+                vm.Search.Focused = true;
+                if (state == "search-assistant-zh") vm.Search.RequestFocus();
+                vm.Search.Query = state switch { "search-recent-zh" => string.Empty, "search-none-zh" => "斑马", _ => "SDLC" };
+                if (vm.Search.HasText) vm.Search.RunAsync().Wait(2000);
+                break;
+            }
+            case "avatar-menu-zh":
+            case "avatar-set-zh":
+            case "avatar-set-menu":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                if (state.StartsWith("avatar-set", StringComparison.Ordinal) && vm.Source is DemoShellDataSource avatarDemo)
+                {
+                    avatarDemo.UseDemoAvatar();
+                    vm.Avatar.Reload();
+                }
+
+                if (state.EndsWith("menu", StringComparison.Ordinal) || state == "avatar-menu-zh") vm.Avatar.IsMenuOpen = true;
+                break;
+            // design 14, 5.7: the quick bar and Settings › Point read
+            case "reader-quick":
+            case "reader-quick-zh":
+            case "reader-map-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
+                vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == (state == "reader-map-zh" ? ReaderActionIds.MindMap : ReaderActionIds.Explain)))
+                    .GetAwaiter().GetResult();
+                break;
+            case "reader-mapview-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
+                vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == ReaderActionIds.MindMap)).GetAwaiter().GetResult();
+                vm.Reader.OpenMapCommand.Execute(vm.Reader.Exchanges.LastOrDefault());
+                break;
+            case "settings-reader-zh":
+            case "settings-reader-edit-zh":
+            case "settings-reader":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.Reader");
+                vm.Settings.Reader.AddCommand.Execute(null);
+                vm.Settings.Reader.EditName = Localizer.Get("Demo.Reader.Quick.Custom.Name");
+                vm.Settings.Reader.EditInstruction = Localizer.Get("Demo.Reader.Quick.Custom.Instruction");
+                vm.Settings.Reader.SaveEditCommand.Execute(null);
+                if (state == "settings-reader-edit-zh") vm.Settings.Reader.Rows[0].EditCommand.Execute(null);
                 break;
             case "reader-ask":
                 OpenReader(vm);
@@ -316,6 +444,29 @@ public static class ShellScenarios
                 }
 
                 break;
+            case "plan-stale-zh":
+                // a draft made two days ago, three of its blocks over by now
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                (vm.Source as DemoShellDataSource)?.AgePlanDraft(2, 3);
+                vm.StudyPlan.Open();
+                break;
+            case "plan-covered-zh":
+                // every block written, then asked again: the week already has its study time
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                if (vm.StudyPlan.Plan is { } drafted) vm.Source.ConfirmStudyPlanBlocks(drafted.LiveBlocks.Select(b => b.Key).ToList());
+                vm.StudyPlan.Close();
+                vm.PlanStudyCommand.Execute(null);
+                break;
+            case "plan-late-zh":
+                // a report two days late, a quiz yesterday, a task long overdue
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                (vm.Source as DemoShellDataSource)?.AddPlanTask("p5", "Demo.PlanTask.Late", -2, 2, 90);
+                (vm.Source as DemoShellDataSource)?.AddPlanTask("p6", "Demo.PlanTask.OldQuiz", -1, 3, 90);
+                (vm.Source as DemoShellDataSource)?.AddPlanTask("p7", "Demo.PlanTask.Late", -10, 2, 90);
+                vm.PlanStudyCommand.Execute(null);
+                break;
             case "plan-empty-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 (vm.Source as DemoShellDataSource)?.ClearPlanTasks();
@@ -357,6 +508,214 @@ public static class ShellScenarios
                 vm.StudyPlan.BackCommand.Execute(null);
                 break;
         }
+    }
+
+    // ---- the school portal (plan section 十.3) ----
+
+    /// <summary>
+    /// The school portal's states. Each is shown in Chinese with "-zh", in English with "-en" or no suffix.
+    /// The settings card: no address, signed out, signed in, reading, the results and the problems, the
+    /// sign-out question; the portal cards in To confirm, a download under way, the details dialog of a
+    /// file card, the keep question, the today page; and the reading record in the privacy section.
+    /// </summary>
+    public static IReadOnlyList<string> PortalStates { get; } =
+    [
+        "portal-noseed", "portal-signedout", "portal-signedin", "portal-reading", "portal-done", "portal-nochange",
+        "portal-partial", "portal-expired", "portal-offline", "portal-unrecognised", "portal-signout",
+        "inbox-portal", "inbox-portal-download", "dialog-portal-file", "dialog-portal-keep", "home-portal",
+        "privacy-portal-log",
+    ];
+
+    /// <summary>Mail reading (design 11, 6.7): "-zh" Chinese, "-en" English.</summary>
+    public static IReadOnlyList<string> MailStates { get; } =
+        ["inbox-mail", "inbox-mail-reading", "inbox-mail-nothing", "inbox-mail-failed", "dialog-mail", "mail-original", "mail-original-html",
+         "settings-mail", "settings-mail-notset"];
+
+    private static bool ApplyMail(ShellViewModel vm, string state)
+    {
+        var name = state;
+        string? language = null;
+        if (state.EndsWith("-zh", StringComparison.Ordinal)) { name = state[..^3]; language = Localizer.Chinese; }
+        else if (state.EndsWith("-en", StringComparison.Ordinal)) { name = state[..^3]; language = Localizer.English; }
+        if (!MailStates.Contains(name) || vm.Source is not DemoShellDataSource demo) return false;
+        if (language is not null) vm.SetLanguageCommand.Execute(language);
+        if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
+
+        void Read(DemoShellDataSource.MailDemoRead? next = null)
+        {
+            demo.MailNextRead = next;
+            var read = vm.ReadMailCoreAsync();
+            for (var i = 0; i < 50 && !read.IsCompleted; i++) System.Threading.Thread.Sleep(10);
+        }
+
+        InboxEntry Mail(string start) => vm.Inbox.First(e => e.IsMail && e.Mail!.Subject.StartsWith(start, StringComparison.Ordinal));
+
+        switch (name)
+        {
+            case "inbox-mail":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                break;
+            case "inbox-mail-reading":
+                vm.Navigate(NavPage.Inbox);
+                demo.MailHoldRead = new TaskCompletionSource();
+                _ = vm.ReadMailCoreAsync();
+                break;
+            case "inbox-mail-nothing":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                Read();
+                break;
+            case "inbox-mail-failed":
+                vm.Navigate(NavPage.Inbox);
+                Read(DemoShellDataSource.MailDemoRead.FolderMissing);
+                break;
+            case "dialog-mail":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                var exam = Mail("ABC101");
+                exam.Command?.Execute(exam.Head);
+                break;
+            case "mail-original":
+            case "mail-original-html":
+                vm.Navigate(NavPage.Inbox);
+                Read();
+                var mail = Mail(name == "mail-original" ? "ABC101" : "Urgent");
+                mail.Command?.Execute(mail.Head);
+                vm.OpenMailOriginalCommand.Execute(mail);
+                break;
+            case "settings-mail":
+                vm.OpenSettingsSection("Section.EmailRetrieval");
+                break;
+            case "settings-mail-notset":
+                demo.MailDemoFresh();
+                vm.RefreshMailStatus();
+                vm.OpenSettingsSection("Section.EmailRetrieval");
+                break;
+        }
+
+        return true;
+    }
+
+    private static bool ApplyPortal(ShellViewModel vm, string state)
+    {
+        var name = state;
+        string? language = null;
+        if (state.EndsWith("-zh", StringComparison.Ordinal))
+        {
+            name = state[..^3];
+            language = Localizer.Chinese;
+        }
+        else if (state.EndsWith("-en", StringComparison.Ordinal))
+        {
+            name = state[..^3];
+            language = Localizer.English;
+        }
+
+        if (!PortalStates.Contains(name)) return false;
+
+        if (language is not null) vm.SetLanguageCommand.Execute(language);
+        if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
+
+        // the demo portal starts each state from the same place: made-up site, read yesterday, at once
+        var demo = vm.Source as DemoShellDataSource;
+        switch (name)
+        {
+            case "portal-noseed":
+                demo?.PortalDemoFresh();
+                break;
+            case "portal-signedout":
+                demo?.PortalDemoReturning();
+                break;
+            default:
+                demo?.PortalDemoSignedIn();
+                break;
+        }
+
+        vm.ResetPortal();
+        vm.ReloadBoards(); // the cards of an earlier state leave with the demo's list
+
+        switch (name)
+        {
+            case "portal-noseed":
+            case "portal-signedout":
+            case "portal-signedin":
+                OpenSettingsAt(vm, "Section.Portal");
+                break;
+            case "portal-reading":
+                // a read that waits after its fifth page: the bar, "已读 5 页（最多 24 页）" and 取消
+                if (demo is not null) demo.PortalHoldAtPage = 5;
+                OpenSettingsAt(vm, "Section.Portal");
+                _ = vm.ReadPortalAsync();
+                break;
+            case "portal-done":
+            case "portal-nochange":
+            case "portal-partial":
+            case "portal-expired":
+            case "portal-offline":
+            case "portal-unrecognised":
+                if (demo is not null)
+                {
+                    demo.PortalNextRead = name switch
+                    {
+                        "portal-nochange" => DemoShellDataSource.PortalDemoRead.NoChange,
+                        "portal-partial" => DemoShellDataSource.PortalDemoRead.Partial,
+                        "portal-expired" => DemoShellDataSource.PortalDemoRead.Expired,
+                        "portal-offline" => DemoShellDataSource.PortalDemoRead.Offline,
+                        "portal-unrecognised" => DemoShellDataSource.PortalDemoRead.NotRecognised,
+                        _ => DemoShellDataSource.PortalDemoRead.News,
+                    };
+                }
+
+                OpenSettingsAt(vm, "Section.Portal");
+                _ = vm.ReadPortalAsync();
+                break;
+            case "portal-signout":
+                OpenSettingsAt(vm, "Section.Portal");
+                vm.Settings.Portal.SignOutCommand.Execute(null);
+                break;
+            case "inbox-portal":
+                _ = vm.ReadPortalAsync();
+                vm.Navigate(NavPage.Inbox);
+                break;
+            case "inbox-portal-download":
+                // "下载并收录" pressed on the file card; the download waits on its fourth page
+                _ = vm.ReadPortalAsync();
+                if (demo is not null) demo.PortalHoldDownload = true;
+                vm.Navigate(NavPage.Inbox);
+                if (vm.Inbox.FirstOrDefault(e => e.Portal?.Kind == PortalCardKind.File) is { } file)
+                    vm.ConfirmIncomingCommand.Execute(file);
+                break;
+            case "dialog-portal-file":
+                _ = vm.ReadPortalAsync();
+                vm.Navigate(NavPage.Inbox);
+                OpenPortalRow(vm, PortalCardKind.File);
+                break;
+            case "dialog-portal-keep":
+                _ = vm.ReadPortalAsync();
+                vm.Navigate(NavPage.Inbox);
+                if (vm.Inbox.FirstOrDefault(e => e.Portal?.Kind == PortalCardKind.Gone) is { } gone)
+                    vm.IgnoreIncomingCommand.Execute(gone);
+                break;
+            case "home-portal":
+                _ = vm.ReadPortalAsync();
+                break;
+            case "privacy-portal-log":
+                // after a read, "查看读取记录 ›" from the portal card
+                _ = vm.ReadPortalAsync();
+                OpenSettingsAt(vm, "Section.Portal");
+                vm.Settings.Portal.ViewLogCommand.Execute(null);
+                break;
+        }
+
+        return true;
+    }
+
+    /// <summary>Click the portal card of this kind, as the student would, to open its details.</summary>
+    private static void OpenPortalRow(ShellViewModel vm, PortalCardKind kind)
+    {
+        var item = vm.Cards[1].Items.FirstOrDefault(i => i.Portal?.Kind == kind);
+        item?.Command?.Execute(item);
     }
 
     /// <summary>Click the last suggested block, as the student would, to leave it out.</summary>
@@ -407,14 +766,29 @@ public static class ShellScenarios
         button?.Command.Execute(null);
     }
 
-    private static IReadOnlyList<ReminderItem> LongSeeds()
+    /// <summary>
+    /// Reminders that match the sample calendar: the entry today 15:00–17:00 (as at 14:50) and the sample task due today;
+    /// more than two adds made-up ones so the "还有 N 条" line shows.
+    /// </summary>
+    private static void PinReminders(ShellViewModel vm, int count)
     {
-        var items = new List<ReminderItem>(12);
-        for (var i = 1; i <= 12; i++)
+        if (vm.Source is not DemoShellDataSource demo) return;
+        var today = DateTime.Today;
+        var all = new List<ReminderNotice>
         {
-            items.Add(new ReminderItem($"{i:00}  {Localizer.Get("Demo.TodayNormal")}", i % 4 == 0));
-        }
-
-        return items;
+            new("entry:1:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Plan1.Title"), today.AddHours(15), today.AddHours(17),
+                ReminderNotice.Soon, "entry:1", Priority: 10),
+            new("deadline:t2:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Task.2"), today, null,
+                ReminderNotice.DueToday, "deadline:t2", Timed: false, Priority: 20),
+            new("deadline:t1:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Task.1"), today.AddDays(-1), null,
+                ReminderNotice.Overdue, "deadline:t1", Timed: false, Priority: 30, OverdueDays: 1),
+            new("entry:2:demo", ReminderCard.BlockKind, Localizer.Get("Demo.Strip1"), today.AddDays(1).AddHours(10), today.AddDays(1).AddHours(12),
+                ReminderNotice.Before, "entry:2", Priority: 50),
+            new("deadline:t3:demo", ReminderCard.TaskKind, Localizer.Get("Demo.Task.3"), today.AddDays(3), null,
+                ReminderNotice.DueTomorrow, "deadline:t3", Timed: false, Priority: 60),
+        };
+        demo.Pinned.Clear();
+        demo.Pinned.AddRange(all.Take(count));
+        vm.CheckReminders(DateTime.Now);
     }
 }

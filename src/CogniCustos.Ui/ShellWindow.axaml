@@ -18,9 +18,15 @@
     16:9 windows fill exactly; other aspect ratios are letterboxed (the window
     background shows), by decision — see docs/UI-SANDBOX.md.
   -->
-  <Viewbox Stretch="Uniform" StretchDirection="Both"
-           HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-    <views:ShellView Width="1280" Height="720" />
-  </Viewbox>
+  <Panel>
+    <Viewbox Stretch="Uniform" StretchDirection="Both"
+             HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <views:ShellView Width="1280" Height="720" />
+    </Viewbox>
+    <!-- the profile picture large: over the whole window, outside the scaled canvas -->
+    <views:AvatarLightbox />
+    <!-- user test 12-07: a sent picture large, the same way -->
+    <views:PictureLightbox />
+  </Panel>
 
 </Window>

@@ -1,0 +1,49 @@
+open: use-case-relations.pdf · 1 pages · page 1
+rect: 0.05,0.05 → 0.95,0.6   question: (default)
+---- system ----
+你是整理提纲的工具。只输出提纲，不要寒暄，不要解释。材料里没有的内容不要写。
+---- user ----
+Document: use-case-relations.pdf, page 1.
+The passage the student boxed:
+Use Case Relationships Include: a base use case always performs the behaviour of the included use case. For example, Place Order always includes Validate Payment. Extend: an extending use case adds behaviour to a base use case only when a condition holds. For example, Apply Discount extends Place Order when a voucher is entered. Generalization: a child use case inherits the behaviour of a parent use case and may add or override steps. Pay by Card and Pay by Wallet are children of Pay. Actors can also be generalized: a Premium Member is a kind of Member.
+
+Task: Turn the boxed passage into a mind-map outline.
+How to write it: an indented dash list. The first line is the topic of the passage and is the only line without indentation; main points go under it, indented two spaces; details are indented two more spaces. At most three levels, 30 lines in total, 8 words per line. Output the list only: no opening line, no explanation, no code block.
+Format example (unrelated content, look at the indentation only):
+- States of water
+  - Solid
+    - Ice
+  - Liquid
+  - Gas
+    - Steam
+(Write the nodes in English.)
+---- end prompt ----
+action : mindmap
+status : ok
+trace  : page 1, selection 559 chars, used 559, page text 0, form map, model ollama:qwen2.5:3b, 6732 ms
+text (6777 ms, 240 chars):
+- Use Case Relationships
+  - Base Use Case
+    - Performs Behaviour
+  - Extend
+    - Adds Behaviour
+    - Condition Holds
+  - Generalization
+    - Inherits Behaviour
+    - Adds or Overrides Steps
+  - Actors
+    - Generalized
+      - Kind of
+outline: 12 nodes, root added False, trimmed False
+- Use Case Relationships
+  - Base Use Case
+    - Performs Behaviour
+  - Extend
+    - Adds Behaviour
+    - Condition Holds
+  - Generalization
+    - Inherits Behaviour
+    - Adds or Overrides Steps
+  - Actors
+    - Generalized
+    - Kind of

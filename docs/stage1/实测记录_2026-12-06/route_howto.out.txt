@@ -1,0 +1,12 @@
+model    : Ollama · qwen2.5:3b
+asked    : 怎么添加日程？
+time     : 1.3s
+answer   : 1. 在「今天」页点「新增日程」，或者打开「日历」点要加的那一天。
+2. 填「标题」「开始」「结束」，点「添加」。日历和「今天」马上能看到。
+3. 也可以让助手加：在助手里说，例如“周五下午三点到五点小组讨论，帮我记到日历”。助手只提出一条提议，放进「待确认」。
+note     : From the guide: "添加、修改、删除日程"
+stamp    : Ollama · qwen2.5:3b
+route    : how-to · guide 1
+sorted   : howto-guide
+guide    : 添加、修改、删除日程
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/12 15:00–17:00

@@ -30,13 +30,16 @@ public sealed class LocalModelService
     private readonly ModelRouter _router;
     private Func<string, string, IModelProvider> _ollamaFactory;
     private readonly string _modelsRoot;
+    private readonly string _bundledRoot;
 
+    /// <param name="bundledModelsRoot">The models folder that ships beside the program (default: its "models" folder).</param>
     public LocalModelService(ModelRouter router, string settingsPath, string modelsRoot,
-        Func<string, string, IModelProvider>? ollamaFactory = null)
+        Func<string, string, IModelProvider>? ollamaFactory = null, string? bundledModelsRoot = null)
     {
         _router = router;
         _settingsPath = settingsPath;
         _modelsRoot = modelsRoot;
+        _bundledRoot = bundledModelsRoot ?? Path.Combine(AppContext.BaseDirectory, "models");
         _ollamaFactory = ollamaFactory ?? ((url, model) => new StandbyOllamaProvider(url, model));
 
         Settings = SettingsStore.Load(_settingsPath);
@@ -50,14 +53,56 @@ public sealed class LocalModelService
     /// </summary>
     public BuiltInModelInstaller Installer
     {
-        get => new(_modelsRoot,
-            LocalModelCatalog.ByFileName(Settings.LocalModelFile) ?? LocalModelCatalog.Default);
+        get => new(_modelsRoot, ActiveChoice);
         private init { }
     }
 
-    /// <summary>The model the settings currently point at (the default when nothing was picked yet).</summary>
+    /// <summary>The built-in model that would run: the file found first (design 04, B3), else the one the settings name.</summary>
     public LocalModelChoice ActiveChoice =>
-        LocalModelCatalog.ByFileName(Settings.LocalModelFile) ?? LocalModelCatalog.Default;
+        FindBuiltIn()?.Choice ?? LocalModelCatalog.ByFileName(Settings.LocalModelFile) ?? LocalModelCatalog.Default;
+
+    /// <summary>One built-in model file on this computer; <see cref="Bundled"/>: it ships beside the program.</summary>
+    public sealed record BuiltInFile(LocalModelChoice Choice, string Path, bool Bundled, long Bytes);
+
+    /// <summary>
+    /// B3: by name in this order (the settings' file, the default 1.5B, the rest from small to large), each first in the
+    /// data folder's models\builtin, then beside the program. Nothing is copied.
+    /// </summary>
+    public BuiltInFile? FindBuiltIn()
+    {
+        var order = new List<LocalModelChoice>();
+        if (LocalModelCatalog.ByFileName(Settings.LocalModelFile) is { } saved) order.Add(saved);
+        order.Add(LocalModelCatalog.Default);
+        order.AddRange(LocalModelCatalog.All.OrderBy(c => c.SizeGb));
+        foreach (var choice in order.Distinct())
+            if (Locate(choice) is { } found) return found;
+        return null;
+    }
+
+    /// <summary>Every catalog model found on this computer (the roles table's choices).</summary>
+    public IReadOnlyList<BuiltInFile> InstalledBuiltIns() =>
+        LocalModelCatalog.All.Select(Locate).OfType<BuiltInFile>().ToList();
+
+    private BuiltInFile? Locate(LocalModelChoice choice)
+    {
+        foreach (var (root, bundled) in new[] { (_modelsRoot, false), (_bundledRoot, true) })
+        {
+            var path = System.IO.Path.Combine(root, "builtin", choice.FileName);
+            try
+            {
+                if (File.Exists(path)) return new BuiltInFile(choice, path, bundled, new FileInfo(path).Length);
+            }
+            catch (Exception)
+            {
+                // an unreadable place is not a model
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Ollama on this computer (127.0.0.1, localhost, ::1); another address is another computer (M14).</summary>
+    public bool OllamaIsLocal => ModelPlacement.IsLoopback(OllamaBaseUrl);
 
     /// <summary>
     /// Downloads the chosen model and remembers it. The previous file is left on disk (it may be
@@ -70,7 +115,9 @@ public sealed class LocalModelService
         var (ok, message) = await installer.InstallAsync(progress, ct).ConfigureAwait(false);
         if (ok)
         {
-            Settings = Settings with { LocalModelFile = choice.FileName, BuiltInInstalled = true };
+            // read the file again first: the language, the data folder and the chosen model are written
+            // elsewhere, and saving the copy loaded at start-up would erase them (TW 3bfceb3/15fc2e5/e36d82e)
+            Settings = SettingsStore.Load(_settingsPath) with { LocalModelFile = choice.FileName, BuiltInInstalled = true };
             SettingsStore.Save(_settingsPath, Settings);
         }
 
@@ -102,17 +149,67 @@ public sealed class LocalModelService
     /// </summary>
     public IModelProvider? RegisterSaved()
     {
-        IModelProvider? provider = null;
+        var before = _router.All.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var chain = Reorder();
+        return chain.FirstOrDefault(p => !before.Contains(p.Id));
+    }
+
+    /// <summary>
+    /// The local models in order (design 04, B2, M13): the chosen one first, then the built-in model whenever its file
+    /// is found, as the last fallback. The cloud model stays in front; providers already registered are kept, so a
+    /// loaded built-in model is not loaded twice.
+    /// </summary>
+    private Func<IModelProvider, IModelProvider>? _elsewhereGuard;
+
+    /// <summary>
+    /// Design 04, M14 / G15: an Ollama address that is not this computer is wrapped so every call passes the outbound
+    /// check, like the cloud; wrapped, it is no longer an on-device model (not the pre-send check model).
+    /// </summary>
+    public void SetElsewhereGuard(Func<IModelProvider, IModelProvider> guard) => _elsewhereGuard = guard;
+
+    public IReadOnlyList<IModelProvider> Reorder()
+    {
+        var existing = _router.All;
+        IModelProvider Reuse(IModelProvider p) => existing.FirstOrDefault(e => e.Id == p.Id && e is not ICloudModelProvider) ?? p;
+
+        var chain = new List<IModelProvider>();
+        IModelProvider? chosen = null;
         if (Source == LocalModelSource.Ollama && !string.IsNullOrWhiteSpace(OllamaModel) && !IsHostedModel(OllamaModel))
-            provider = _ollamaFactory(OllamaBaseUrl, OllamaModel);
-        else if (Source == LocalModelSource.BuiltIn && Installer.IsInstalled && BuiltInFactory is not null)
-            provider = BuiltInFactory(Installer.ModelPath, UseGpu);
+            chosen = !OllamaIsLocal && _elsewhereGuard is { } guard
+                ? guard(_ollamaFactory(OllamaBaseUrl, OllamaModel))   // G15: content to another computer is checked first
+                : Reuse(_ollamaFactory(OllamaBaseUrl, OllamaModel));
+        var builtIn = FindBuiltIn() is { } file && BuiltInFactory is not null ? Reuse(BuiltInFactory(file.Path, UseGpu)) : null;
+        if (Source == LocalModelSource.BuiltIn && builtIn is not null) chosen = builtIn;
 
-        if (provider is null) return null;
-        if (_router.All.Any(p => p.Id == provider.Id)) return null;
+        if (chosen is not null) chain.Add(chosen);
+        if (builtIn is not null && !ReferenceEquals(builtIn, chosen)) chain.Add(builtIn);
+        _router.ReplaceLocal(ModelRole.Reasoning, chain);
+        return chain;
+    }
 
-        _router.Add(provider);
-        return provider;
+    /// <summary>The roles table chose a built-in model: saved, used from the next call; no file is deleted (M4, M5).</summary>
+    public (bool Ok, string Message) ChooseBuiltIn(string catalogId)
+    {
+        if (LocalModelCatalog.ById(catalogId) is not { } choice || Locate(choice) is null)
+            return (false, PromptLanguage.L("这个内置模型在这台电脑上找不到。", "This built-in model is not on this computer."));
+        Settings = SettingsStore.Load(_settingsPath) with { LocalModelSource = "builtin", LocalModelFile = choice.FileName, BuiltInInstalled = true };
+        SettingsStore.Save(_settingsPath, Settings);
+        Source = LocalModelSource.BuiltIn;
+        Reorder();
+        return (true, PromptLanguage.L($"推理改用内置 · {choice.Name}", $"Reasoning now uses built-in · {choice.Name}"));
+    }
+
+    /// <summary>The roles table chose an Ollama model: saved, used from the next call; the built-in file stays (M5).</summary>
+    public (bool Ok, string Message) ChooseOllama(string model)
+    {
+        model = (model ?? string.Empty).Trim();
+        if (model.Length == 0 || IsHostedModel(model))
+            return (false, PromptLanguage.L("这个名字不能当本机模型用。", "This name cannot be used as a local model."));
+        Settings = SettingsStore.Load(_settingsPath) with { LocalModelSource = "ollama", OllamaModel = model };
+        SettingsStore.Save(_settingsPath, Settings);
+        Source = LocalModelSource.Ollama;
+        Reorder();
+        return (true, PromptLanguage.L($"推理改用 Ollama · {model}", $"Reasoning now uses Ollama · {model}"));
     }
 
     /// <summary>Hardware acceleration for the bundled model (Vulkan on AMD/Intel, CUDA on NVIDIA).</summary>
@@ -122,7 +219,7 @@ public sealed class LocalModelService
         set
         {
             if (Settings.UseGpu == value) return;
-            Settings = Settings with { UseGpu = value };
+            Settings = SettingsStore.Load(_settingsPath) with { UseGpu = value };
             SettingsStore.Save(_settingsPath, Settings);
         }
     }
@@ -143,7 +240,8 @@ public sealed class LocalModelService
 
     public string OllamaModel => Settings.OllamaModel;
 
-    public bool BuiltInInstalled => Settings.BuiltInInstalled && Installer.IsInstalled;
+    /// <summary>A built-in model file is found (the file decides, not the setting, design 04, T1).</summary>
+    public bool BuiltInInstalled => FindBuiltIn() is not null;
 
     public string BuiltInPath => Installer.Folder;
 
@@ -179,7 +277,7 @@ public sealed class LocalModelService
         var deleted = DeleteBuiltIn(out var deletedMessage);
         if (!deleted) return (false, deletedMessage);
 
-        Settings = Settings with
+        Settings = SettingsStore.Load(_settingsPath) with
         {
             LocalModelSource = "ollama",
             OllamaModel = model,
@@ -189,7 +287,8 @@ public sealed class LocalModelService
         SettingsStore.Save(_settingsPath, Settings);
         Source = LocalModelSource.Ollama;
 
-        _router.ReplaceRole(ModelRole.Reasoning, _ollamaFactory(OllamaBaseUrl, model));
+        // the cloud stays where it is; a copy beside the program, if any, stays the last fallback (design 04, M13, B2)
+        Reorder();
 
         var note = deletedMessage.Length > 0 ? PromptLanguage.L($"；{deletedMessage}", $"; {deletedMessage}") : "";
         return (true, PromptLanguage.L($"已切换到 Ollama 模型 {model}{note}", $"Switched to the Ollama model {model}{note}"));
@@ -198,16 +297,15 @@ public sealed class LocalModelService
     /// <summary>Go back to the bundled model. Refused when it is not installed (it was removed).</summary>
     public (bool Ok, string Message) UseBuiltIn()
     {
-        if (!Installer.IsInstalled)
+        if (FindBuiltIn() is null)
             return (false, PromptLanguage.L("内置模型尚未安装；请先在设置页下载，或继续使用 Ollama。",
                 "The bundled model is not installed; download it in Settings first, or keep using Ollama."));
 
-        Settings = Settings with { LocalModelSource = "builtin", BuiltInInstalled = true };
+        Settings = SettingsStore.Load(_settingsPath) with { LocalModelSource = "builtin", BuiltInInstalled = true };
         SettingsStore.Save(_settingsPath, Settings);
         Source = LocalModelSource.BuiltIn;
 
-        _router.ReplaceRole(ModelRole.Reasoning,
-            BuiltInFactory is null ? null : BuiltInFactory(Installer.ModelPath, UseGpu));
+        Reorder();
 
         return (true, PromptLanguage.L("已切换回内置本地模型", "Switched back to the bundled local model"));
     }
@@ -219,7 +317,7 @@ public sealed class LocalModelService
         var (ok, message) = await Installer.InstallAsync(progress, ct).ConfigureAwait(false);
         if (!ok) return (false, message);
 
-        Settings = Settings with { BuiltInInstalled = true };
+        Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = true };
         SettingsStore.Save(_settingsPath, Settings);
         return (true, message);
     }
@@ -231,7 +329,7 @@ public sealed class LocalModelService
 
         if (!Directory.Exists(BuiltInPath))
         {
-            Settings = Settings with { BuiltInInstalled = false };
+            Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = false };
             SettingsStore.Save(_settingsPath, Settings);
             message = PromptLanguage.L("没有可删除的内置模型", "There is no bundled model to delete");
             return true;
@@ -252,10 +350,13 @@ public sealed class LocalModelService
             return false;
         }
 
-        Settings = Settings with { BuiltInInstalled = false };
+        Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = false };
         SettingsStore.Save(_settingsPath, Settings);
         message = PromptLanguage.L($"已删除内置模型（释放 {Math.Round(bytes / 1024d / 1024d, 1)} MB）",
             $"Deleted the bundled model (freed {Math.Round(bytes / 1024d / 1024d, 1)} MB)");
+        // only the downloaded copy goes; the one that ships beside the program stays and still answers (B6)
+        if (FindBuiltIn() is { Bundled: true })
+            message += PromptLanguage.L("；程序旁边随包带的那份没有删，仍然可用", "; the copy that ships beside the program was not deleted and still works");
 
         if (Source == LocalModelSource.BuiltIn)
         {
@@ -302,7 +403,7 @@ public sealed class LocalModelService
 /// reports unavailable instead of pretending to answer. The desktop app injects the real
 /// Ollama adapter; tests inject their own.
 /// </summary>
-internal sealed class StandbyOllamaProvider : IModelProvider
+internal sealed class StandbyOllamaProvider : IModelProvider, INetworkModel
 {
     public StandbyOllamaProvider(string baseUrl, string model)
     {
@@ -322,4 +423,16 @@ internal sealed class StandbyOllamaProvider : IModelProvider
 
     public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
         => Task.FromResult("(Ollama provider not wired in this process)");
+}
+
+/// <summary>Where a model runs (design 04, M14).</summary>
+public static class ModelPlacement
+{
+    /// <summary>localhost, or an address that is the loopback (127.0.0.1, ::1).</summary>
+    public static bool IsLoopback(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return false;
+        if (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        return System.Net.IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip) && System.Net.IPAddress.IsLoopback(ip);
+    }
 }

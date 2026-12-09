@@ -142,6 +142,19 @@
     <Style Selector="Border.banner.sand TextBlock.bannerText">
       <Setter Property="Foreground" Value="{DynamicResource NoteInk}" />
     </Style>
+    <Style Selector="TextBlock.planMessage">
+      <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+    </Style>
+    <Style Selector="TextBlock.planMessage.notice">
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    </Style>
+    <!-- the neutral strip: past exams, work too late to plan -->
+    <Style Selector="Border.banner.grey">
+      <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    </Style>
+    <Style Selector="Border.banner.grey TextBlock.bannerText">
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    </Style>
     <Style Selector="TextBlock.bannerText">
       <Setter Property="FontSize" Value="13" />
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -288,7 +301,7 @@
   <Grid Name="PlanRoot" RowDefinitions="Auto,Auto,Auto,Auto,*">
 
     <!-- A: back, title, "to confirm"; on the right the three decisions -->
-    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" MinHeight="36">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" MinHeight="36" Margin="{Binding SearchReserve}">
       <Button Grid.Column="0" Name="PlanBack" Classes="mini" Width="36" Padding="0"
               HorizontalContentAlignment="Center" Command="{Binding StudyPlan.BackCommand}"
               ToolTip.Tip="{DynamicResource Plan.Back}" AutomationProperties.Name="{DynamicResource Plan.Back}">
@@ -300,6 +313,10 @@
               IsVisible="{Binding StudyPlan.IsStaged}">
         <TextBlock Text="{DynamicResource Plan.Tag}" />
       </Border>
+      <!-- the window and how many tasks have a block in it (R7) -->
+      <TextBlock Grid.Column="3" Name="PlanRange" Text="{Binding StudyPlan.RangeText}" FontSize="13" Margin="12,0,12,0"
+                 Foreground="{DynamicResource Text2}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 ToolTip.Tip="{Binding StudyPlan.RangeText}" IsVisible="{Binding StudyPlan.ShowGrid}" />
       <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
                   IsVisible="{Binding StudyPlan.IsStaged}">
         <!-- discarding cannot be undone: the first press turns red and asks for a second -->
@@ -321,8 +338,16 @@
     <StackPanel Grid.Row="1" Spacing="4" Margin="0,8,0,0">
       <TextBlock Name="PlanCaption" Classes="caption" Text="{DynamicResource Plan.Caption}"
                  TextTrimming="CharacterEllipsis" IsVisible="{Binding StudyPlan.IsStaged}" />
-      <TextBlock Name="PlanMessage" Text="{Binding StudyPlan.Message}" IsVisible="{Binding StudyPlan.HasMessage}"
+      <!-- a draft from an earlier day says so (R11) -->
+      <TextBlock Name="PlanStale" Text="{Binding StudyPlan.StaleText}" IsVisible="{Binding StudyPlan.HasStale}"
+                 FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource NoteInk}" />
+      <!-- design 02, F2-1 (5.3): why the draft cannot be confirmed yet, each kind counted -->
+      <TextBlock Name="PlanCannot" Text="{Binding StudyPlan.CannotText}" IsVisible="{Binding StudyPlan.HasCannot}"
                  FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+      <!-- an error is red; the source's notice (a draft kept as it was, a top-up) is grey -->
+      <TextBlock Name="PlanMessage" Classes="planMessage" Classes.notice="{Binding StudyPlan.MessageIsNotice}"
+                 Text="{Binding StudyPlan.Message}" IsVisible="{Binding StudyPlan.HasMessage}"
+                 FontSize="13" TextWrapping="Wrap" />
     </StackPanel>
 
     <!-- C: total, one chip per task (a click picks its subject's colour), the guidance the plan followed -->
@@ -368,6 +393,8 @@
                   <TextBlock Classes="due" Classes.soon="{Binding IsSoon}" Text="{Binding DueText}" />
                 </StackPanel>
                 <TextBlock Classes="due soon" Text="{Binding ShortText}" IsVisible="{Binding ShowShort}" />
+                <!-- design 02, F2-4: none in the draft yet, a trial could place it (not red) -->
+                <TextBlock Classes="due" Text="{Binding NotYetText}" IsVisible="{Binding NotYet}" />
               </StackPanel>
             </Button>
           </DataTemplate>
@@ -392,8 +419,16 @@
       </Button>
     </Grid>
 
-    <!-- D: problems, only when there are some -->
+    <!-- D: problems, only when there are some: conflicts, did not fit, guidance not read, too late, past exams;
+         three at most, the rest folded into one line -->
     <StackPanel Grid.Row="3" Spacing="8" Margin="0,10,0,0" IsVisible="{Binding StudyPlan.HasProblems}">
+      <Border Name="PlanConflicts" Classes="banner red" IsVisible="{Binding StudyPlan.HasConflicts}">
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE7BA;" FontSize="13" Foreground="{DynamicResource PendingInk}" />
+          <TextBlock Grid.Column="1" Classes="bannerText" Text="{Binding StudyPlan.ConflictText}"
+                     ToolTip.Tip="{Binding StudyPlan.ConflictText}" />
+        </Grid>
+      </Border>
       <Border Name="PlanUnplaced" Classes="banner red" IsVisible="{Binding StudyPlan.HasUnplaced}">
         <Grid ColumnDefinitions="Auto,*,Auto">
           <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE7BA;" FontSize="13" Foreground="{DynamicResource PendingInk}" />
@@ -413,13 +448,26 @@
                   Content="{DynamicResource Plan.EditGuidance}" Command="{Binding StudyPlan.GuidanceCommand}" />
         </Grid>
       </Border>
-      <Border Name="PlanConflicts" Classes="banner red" IsVisible="{Binding StudyPlan.HasConflicts}">
-        <Grid ColumnDefinitions="Auto,*">
-          <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE7BA;" FontSize="13" Foreground="{DynamicResource PendingInk}" />
-          <TextBlock Grid.Column="1" Classes="bannerText" Text="{Binding StudyPlan.ConflictText}"
-                     ToolTip.Tip="{Binding StudyPlan.ConflictText}" />
+      <Border Name="PlanTooLate" Classes="banner grey" IsVisible="{Binding StudyPlan.HasTooLate}">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE823;" FontSize="13" Foreground="{DynamicResource Text2}" />
+          <TextBlock Grid.Column="1" Classes="bannerText" Text="{Binding StudyPlan.TooLateText}"
+                     ToolTip.Tip="{Binding StudyPlan.TooLateText}" />
+          <Button Grid.Column="2" Name="PlanTooLateGo" Classes="bannerLink" Foreground="{DynamicResource Text1}"
+                  Content="{DynamicResource Plan.Empty.GoTasks}" Command="{Binding StudyPlan.GoTasksCommand}"
+                  AutomationProperties.Name="{DynamicResource Plan.Empty.GoTasks}" />
         </Grid>
       </Border>
+      <Border Name="PlanPastExams" Classes="banner grey" IsVisible="{Binding StudyPlan.HasPastExams}">
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Classes="glyph" Text="&#xE73E;" FontSize="13" Foreground="{DynamicResource Text2}" />
+          <TextBlock Grid.Column="1" Classes="bannerText" Text="{Binding StudyPlan.PastExamsText}"
+                     ToolTip.Tip="{Binding StudyPlan.PastExamsText}" />
+        </Grid>
+      </Border>
+      <TextBlock Name="PlanStripsMore" Text="{Binding StudyPlan.MoreStripsText}" IsVisible="{Binding StudyPlan.HasMoreStrips}"
+                 FontSize="13" Foreground="{DynamicResource Text2}" Margin="12,0,0,0"
+                 ToolTip.Tip="{Binding StudyPlan.MoreStripsTip}" />
     </StackPanel>
 
     <!-- E: the week -->
@@ -511,7 +559,7 @@
                 <DataTemplate x:DataType="vm:PlanHourMark">
                   <TextBlock Text="{Binding Label}" IsVisible="{Binding ShowLabel}" Margin="{Binding LabelMargin}"
                              Width="36" HorizontalAlignment="Left" VerticalAlignment="Top" TextAlignment="Right"
-                             FontSize="11" Foreground="{DynamicResource Text3}" />
+                             FontSize="12" Foreground="{DynamicResource Text3}" />
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -588,6 +636,9 @@
                                     Background="{Binding Fill, Converter={x:Static mvvm:ResourceBrush.Instance}}"
                                     BorderBrush="{Binding Line, Converter={x:Static mvvm:ResourceBrush.Instance}}">
                               <Panel>
+                                <!-- design 02, R35: an entry still waiting in To confirm has a dashed outline -->
+                                <Rectangle Name="PlanBusyWaiting" IsVisible="{Binding IsWaiting}" RadiusX="7" RadiusY="7" StrokeThickness="1"
+                                           StrokeDashArray="4,3" Stroke="{DynamicResource HairlineStrong}" />
                                 <Border Width="3" CornerRadius="2" HorizontalAlignment="Left" Margin="3,4,0,4"
                                         IsVisible="{Binding HasBar}"
                                         Background="{Binding Bar, Converter={x:Static mvvm:ResourceBrush.Instance}}" />
@@ -617,7 +668,7 @@
                           <Grid ColumnDefinitions="*,*" VerticalAlignment="Top" Margin="{Binding Margin}"
                                 Height="{Binding Height}">
                             <Button Name="PlanBlock" Classes="planBlock" Classes.removed="{Binding IsRemoved}"
-                                    Classes.conflict="{Binding IsConflict}" Classes.compact="{Binding Compact}"
+                                    Classes.conflict="{Binding IsProblem}" Classes.compact="{Binding Compact}"
                                     Grid.Column="{Binding Column}" Grid.ColumnSpan="{Binding ColumnSpan}"
                                     Command="{Binding ToggleCommand}"
                                     AutomationProperties.Name="{Binding AccessibleName}">
@@ -643,7 +694,7 @@
                                              Classes.removed="{Binding IsRemoved}" Classes.wraps="{Binding TitleWraps}"
                                              Text="{Binding Title}" MaxLines="{Binding TitleLines}" />
                                   <TextBlock Classes="blockTime" Classes.removed="{Binding IsRemoved}"
-                                             Classes.conflict="{Binding IsConflict}" Text="{Binding SecondLine}"
+                                             Classes.conflict="{Binding IsProblem}" Text="{Binding SecondLine}"
                                              IsVisible="{Binding ShowSecondLine}" />
                                 </StackPanel>
                                 <Border IsVisible="{Binding ShowCheck}" Width="15" Height="15" CornerRadius="8"
@@ -654,7 +705,7 @@
                                         StrokeLineCap="Round" StrokeJoin="Round"
                                         HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
-                                <Border IsVisible="{Binding IsConflict}" CornerRadius="8" BorderThickness="1.5"
+                                <Border IsVisible="{Binding IsProblem}" CornerRadius="8" BorderThickness="1.5"
                                         BorderBrush="{DynamicResource PendingInk}" />
                                 <Border Classes="hoverRing" CornerRadius="8" BorderThickness="1.5"
                                         BorderBrush="{Binding Hue, Converter={x:Static mvvm:ResourceBrush.Instance}}" />
@@ -788,6 +839,21 @@
                    TextWrapping="Wrap" />
         <Button Name="PlanGoTasks" Classes="mini" HorizontalAlignment="Center" Margin="0,12,0,0"
                 Content="{DynamicResource Plan.Empty.GoTasks}" Command="{Binding StudyPlan.GoTasksCommand}" />
+      </StackPanel>
+    </Border>
+
+    <!-- every task already has its study time in the calendar (R6 Covered) -->
+    <Border Grid.Row="4" Name="PlanCovered" Classes="surface" IsVisible="{Binding StudyPlan.IsCovered}" Width="520"
+            Padding="26" Margin="0,24,0,0" HorizontalAlignment="Center" VerticalAlignment="Top">
+      <StackPanel Spacing="4" HorizontalAlignment="Center">
+        <TextBlock Classes="glyph" Text="&#xE73E;" FontSize="30" Foreground="{DynamicResource Text3}" />
+        <TextBlock Text="{DynamicResource Plan.Covered.Title}" FontSize="15" FontWeight="SemiBold" Margin="0,10,0,0"
+                   Foreground="{DynamicResource Text1}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+        <TextBlock Name="PlanCoveredText" Classes="caption" Text="{Binding StudyPlan.CoveredText}" HorizontalAlignment="Center"
+                   TextWrapping="Wrap" TextAlignment="Center" />
+        <Button Name="PlanGoCalendar" Classes="mini" HorizontalAlignment="Center" Margin="0,12,0,0"
+                Content="{DynamicResource Plan.GoCalendar}" Command="{Binding StudyPlan.GoCalendarCommand}"
+                AutomationProperties.Name="{DynamicResource Plan.GoCalendar}" />
       </StackPanel>
     </Border>
   </Grid>

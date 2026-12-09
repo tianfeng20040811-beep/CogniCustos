@@ -1,0 +1,11 @@
+完整发布包实测（12-07，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-79131e2-win-x64.zip，1,237,843,920 字节，SHA-256 f342604ea7eec50f69e7b91bd1193b91eb79dab223e41b6f2a6ae1d6fc783e71
+提交：79131e2（在 574db68 之上：第三轮复查续，年份和参照日期、按标题独有的词挑、列出后下一条消息说日期就提、只说添加且已提时由程序回答、已添加说法补全、云端识图模型不列、目录只丢原样抄的示例），本地分支 tf/stage1，没有推送。
+打包脚本：同 befddd4 的命令，加 -ReadmeFile（另一会话的 README_clean.md，内容和 befddd4 包里的 README-run.txt 一字不差）；VC++ 运行库检查通过；模型 1066 MB；836 个文件；隐私检查通过；新文件夹里 --check、--model-status、--measure --only machine 都是 exit 0。
+和 befddd4 的包比：836 个文件，一个不少、一个不多；内容不同的 25 个都是我们自己的程序文件（Adapters、Contracts、Core、Documents、Portal.Windows、Sample、Ui 的 dll/exe/pdb，共 16 个，重新编译）和 source\ 下 9 个改过的 .cs（befddd4 之后 3dfe504、574db68、79131e2 改的）；README-run.txt、模型、运行库都没变。
+
+空文件夹验证（D:\CogniCustos-tmp\pkgverify7\cpu、gpu；内置模型、关云端、不用 Thunderbird、界面中文；--ask「用一句话介绍你自己」；没有设 DOTNET_ROLL_FORWARD）
+CPU：退出码 0，总 9.2 s，回答 6.0 s，内置 · Qwen2.5 1.5B，native-set.txt = avx2。
+显卡：退出码 0，总 8.2 s，回答 2.5 s，29/29 层在显卡上（RTX 4060，Vulkan），native-set.txt = vulkan+avx2。
+
+没做：别的电脑、断网、真实窗口；图片转日程这一批的实跑（要识图模型）由主会话在这个包上做。

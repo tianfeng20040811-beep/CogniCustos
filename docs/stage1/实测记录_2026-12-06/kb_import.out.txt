@@ -1,0 +1,3 @@
+read     : kb-demo.pdf -> None, pages 3, passages 3
+added    : #1 kb-demo.pdf (3 pages, 3 passages)
+stored   : 1 material(s)

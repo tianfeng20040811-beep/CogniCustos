@@ -19,19 +19,26 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
     private readonly string? _apiKey;
     private readonly string _model;
 
-    public OpenAiCompatibleProvider(string baseUrl, string model, string? apiKey, double temperature = 0.2)
+    /// <param name="replyCap">The whole request, both paths included, ends after this long (design 04, W2; tests pass a short one).</param>
+    public OpenAiCompatibleProvider(string baseUrl, string model, string? apiKey, double temperature = 0.2, TimeSpan? replyCap = null)
     {
         var normalized = baseUrl.TrimEnd('/');
         Endpoint = normalized;
         _model = model;
         Temperature = temperature;
+        ReplyCap = replyCap ?? CloudTiming.Reply;
         _apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey;
-        _http = new HttpClient { BaseAddress = new Uri(normalized + "/"), Timeout = TimeSpan.FromSeconds(120) };
+        // 5 s to connect (W1); the reply cap is enforced per call below, so the client itself never times out
+        var handler = new SocketsHttpHandler { ConnectTimeout = CloudTiming.Connect };
+        _http = new HttpClient(handler) { BaseAddress = new Uri(normalized + "/"), Timeout = Timeout.InfiniteTimeSpan };
         if (_apiKey is not null)
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
     }
 
     public string Endpoint { get; }
+
+    /// <summary>How long one request may wait for its whole answer.</summary>
+    public TimeSpan ReplyCap { get; }
 
     /// <summary>Sampling temperature this instance sends (was a literal in the request body).</summary>
     public double Temperature { get; }
@@ -78,6 +85,22 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
         ms + " ms · " + (reply.Length > 60 ? reply[..60] + "…" : reply);
 
     public async Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+    {
+        using var cap = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cap.CancelAfter(ReplyCap);
+        try
+        {
+            return await CompleteCoreAsync(system, user, cap.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && cap.IsCancellationRequested)
+        {
+            // the cap fired, not the caller: no answer in time (W2)
+            throw new TimeoutException(PromptLanguage.L($"云端 {(int)ReplyCap.TotalSeconds} 秒没有回答（{Endpoint}）",
+                $"The cloud gave no answer in {(int)ReplyCap.TotalSeconds} s ({Endpoint})"));
+        }
+    }
+
+    private async Task<string> CompleteCoreAsync(string system, string user, CancellationToken ct)
     {
         var messages = new List<object>();
         if (!string.IsNullOrWhiteSpace(system)) messages.Add(new { role = "system", content = system });

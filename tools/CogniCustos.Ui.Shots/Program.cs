@@ -23,9 +23,27 @@ internal static class Program
     [
         "home", "settings", "help",
         "toast", "settings-zh", "settings-deep", "appearance", "calendar", "dialog-incoming", "dialog-note", "dialog-compose", "dialog-revise-zh", "sandbox", "sandbox-zh", "sandbox-edit-zh", "settings-privacy-zh", "help-zh", "cards-full", "settings-model", "settings-model-zh", "settings-ollama", "settings-email", "settings-web", "today-list", "today-list-long", "language-menu", "reader", "reader-ask", "advanced",
-        "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
-        "inbox", "study", "chat", "home-zh", "assistant", "assistant-zh", "calendar-zh", "calendar-assistant", "inbox-zh", "study-zh", "study-assistant", "study-empty", "review-zh", "review-cover-zh", "review-open", "reader-review-zh", "privacy-zh", "reminder-zh", "ask-multiline-zh", "chat-note-zh", "chat-markdown-zh", "tasks", "tasks-zh", "tasks-edit-zh", "tasks-delete-zh", "tasks-assistant-zh",
+        "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "plan-stale-zh", "plan-covered-zh", "plan-late-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
+        "inbox", "study", "chat", "home-zh", "assistant", "assistant-zh", "calendar-zh", "calendar-assistant", "inbox-zh", "study-zh", "knowledge-zh", "knowledge-search-zh", "study-assistant", "study-empty", "review-zh", "review-cover-zh", "review-open", "reader-review-zh", "privacy-zh", "inbox-mail-zh", "inbox-mail-en", "inbox-mail-reading-zh", "inbox-mail-nothing-zh", "inbox-mail-failed-zh", "dialog-mail-zh", "dialog-mail-en", "mail-original-zh", "mail-original-html-zh", "settings-mail-zh", "settings-mail-en", "settings-mail-notset-zh", "reminder-zh", "reminder-more-zh", "calendar-deadline-zh", "today-list-en", "ask-multiline-zh", "chat-note-zh", "chat-markdown-zh", "tasks", "tasks-zh", "tasks-edit-zh", "tasks-delete-zh", "tasks-assistant-zh",
+        // the school portal (plan section 十.3): the settings card in each state, the cards in To confirm, the record
+        "portal-noseed-zh", "portal-signedout-zh", "portal-signedin-zh", "portal-reading-zh", "portal-done-zh", "portal-nochange-zh",
+        "portal-partial-zh", "portal-expired-zh", "portal-offline-zh", "portal-unrecognised-zh", "portal-signout-zh", "portal-done-en",
+        "inbox-portal-zh", "inbox-portal-en", "inbox-portal-download-zh", "dialog-portal-file-zh", "dialog-portal-keep-zh",
+        "home-portal-zh", "privacy-portal-log-zh",
+        // design 08, U20: the assistant open on each page (G1), the mail settings in Chinese, notices
+        "tasks-assistant", "inbox-assistant-zh", "sandbox-assistant-zh", "study-assistant-zh", "calendar-assistant-zh",
+        "home-plan-assistant-zh", "home-portal-assistant", "settings-email-zh", "settings-email-off-zh", "settings-privacy",
+        "notice-zh", "notice-settings-zh",
+        // design 14, 5.7
+        "reader-quick", "reader-quick-zh", "reader-map-zh", "settings-reader-zh", "settings-reader-edit-zh",
+        "avatar-menu-zh", "avatar-set-zh", "avatar-set-menu", "reader-mapview-zh",
+        // global search (三层规划 十.2)
+        "search-zh", "search-recent-zh", "search-none-zh", "search-assistant-zh",
     ];
+
+    /// <summary>Only the states whose names start with one of these (CC_SHOTS_ONLY, comma-separated), for a quick look at one area.</summary>
+    private static readonly string[] Only =
+        (Environment.GetEnvironmentVariable("CC_SHOTS_ONLY") ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     [STAThread]
     public static int Main(string[] args)
@@ -49,6 +67,7 @@ internal static class Program
 
         foreach (var state in States)
         {
+            if (Only.Length > 0 && !Only.Any(prefix => state.StartsWith(prefix, StringComparison.Ordinal))) continue;
             failures += Snap(outDir, state, width, height) ? 0 : 1;
         }
 

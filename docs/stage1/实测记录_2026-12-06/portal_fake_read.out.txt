@@ -1,0 +1,15 @@
+portal   : read 7 pages, new 2, changed 0, files 1, gone 0, problem None
+essay    : confirmed
+waiting  : 2 portal card(s) left in To confirm
+model    : Ollama · qwen2.5:3b
+asked    : /tasks
+time     : 0.0s
+answer   : #2 [ ] Sample: Draft the group project outline  due 2026-12-09
+#1 [ ] Sample: Review AKP202w chapters 3-4  due 2026-12-07
+#3 [ ] ABC101 · Essay 1  due 2026-12-10 23:59
+stamp    : program
+route    : command
+sorted   : slash
+waiting  : Quiz 2
+waiting  : Course Planner
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/12 15:00–17:00

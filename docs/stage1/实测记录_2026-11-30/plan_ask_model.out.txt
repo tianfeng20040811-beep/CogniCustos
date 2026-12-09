@@ -1,0 +1,8 @@
+model    : Ollama · qwen2.5:3b
+asked    : 周三晚上安排两小时复习
+time     : 9.3s
+answer   : I made 2 proposals; they are waiting for you in To confirm.
+waiting  : !Plan.Inbox.Title!
+waiting  : 复习 12/02 21:00–23:00
+waiting  : 复习 12/02 19:00–21:00
+waiting  : Sample: AKP202w Organizational Behavior Test 1 12/06 15:00–17:00

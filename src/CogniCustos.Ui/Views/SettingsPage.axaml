@@ -8,13 +8,13 @@
              ClipToBounds="True">
 
   <UserControl.Resources>
-    <!-- one labelled value row; double-click (or the pencil) starts editing -->
+    <!-- one labelled value row; user test 12-07: one press anywhere on it (or on the pencil) starts typing in it -->
     <DataTemplate x:Key="ModelFieldRow" x:DataType="vm:ModelField">
       <Grid ColumnDefinitions="170,*" Margin="0,0,0,8">
         <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="13.5"
                    Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
         <Border Grid.Column="1" Height="36" Background="{DynamicResource CardAlt}" CornerRadius="10"
-                DoubleTapped="OnFieldDoubleTapped">
+                Cursor="IBeam" PointerPressed="OnFieldPressed">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Grid.Column="0" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="13.5"
                        Text="{Binding DisplayValue}" IsVisible="{Binding IsReadOnly}"
@@ -29,12 +29,12 @@
                 </MultiBinding>
               </TextBlock.IsVisible>
             </TextBlock>
-            <TextBox Grid.Column="0" Margin="2" Padding="6,2" FontSize="13"
-                     Background="Transparent" BorderThickness="0"
+            <!-- user test 12-07: the row is the frame; the text stays where the shown value was -->
+            <TextBox Grid.Column="0" Classes="inline" Padding="12,0,4,0" FontSize="13.5"
                      Text="{Binding EditText, Mode=TwoWay}" IsVisible="{Binding IsEditing}"
                      KeyDown="OnFieldKeyDown" LostFocus="OnFieldLostFocus" />
-            <Button Grid.Column="1" Width="32" Height="32" Classes="fieldPencil" Margin="0,0,2,0"
-                    Command="{Binding BeginEditCommand}">
+            <Button Grid.Column="1" Name="ModelFieldPencil" Width="32" Height="32" Classes="fieldPencil" Margin="0,0,2,0"
+                    Cursor="Hand" Click="OnFieldPencilClick">
               <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="11" Foreground="{DynamicResource Text2}" />
             </Button>
           </Grid>
@@ -152,12 +152,12 @@
                                      Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
                           <Border IsVisible="{Binding ShowLockedBadge}" Background="#FFF4E7D6"
                                   CornerRadius="4" Padding="5,0">
-                            <TextBlock Text="{DynamicResource Advanced.Locked}" FontSize="11"
+                            <TextBlock Text="{DynamicResource Advanced.Locked}" FontSize="12"
                                        Foreground="#FF8A5A1E" />
                           </Border>
                           <Border IsVisible="{Binding ShowOverrideBadge}" Background="#FFDDEBE6"
                                   CornerRadius="4" Padding="5,0">
-                            <TextBlock Text="{DynamicResource Advanced.Overridden}" FontSize="11"
+                            <TextBlock Text="{DynamicResource Advanced.Overridden}" FontSize="12"
                                        Foreground="#FF2E6B5A" />
                           </Border>
                         </StackPanel>
@@ -238,15 +238,24 @@
     <!-- body: section list + content -->
     <Grid Grid.Row="1" ColumnDefinitions="260,*" Margin="40,0,40,24">
 
-      <ListBox Grid.Column="0" Name="SettingsSections" Classes="settings" Margin="0,0,20,0"
-               ItemsSource="{Binding Settings.Sections}"
-               SelectedItem="{Binding Settings.Selected, Mode=TwoWay}">
-        <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="vm:SettingsSectionViewModel">
-            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+      <Grid Grid.Column="0" RowDefinitions="*,Auto" Margin="0,0,20,0">
+        <ListBox Grid.Row="0" Name="SettingsSections" Classes="settings"
+                 ItemsSource="{Binding Settings.Sections}"
+                 SelectedItem="{Binding Settings.Selected, Mode=TwoWay}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:SettingsSectionViewModel">
+              <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <!-- design 08, F-A5: the product name and version (no language key: a name and a number) -->
+        <StackPanel Grid.Row="1" Name="SettingsProduct" Orientation="Horizontal" Spacing="8" Margin="12,12,0,0">
+          <Image Source="avares://CogniCustos.Ui/Assets/app.png" Width="20" Height="20" VerticalAlignment="Center" />
+          <TextBlock Text="CogniCustos" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Settings.Storage.ProductVersion}" IsVisible="{Binding Settings.Storage.HasProductVersion}" FontSize="12"
+                     Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Grid>
 
       <Border Grid.Column="1" Name="SettingsContent" Classes="surface" Padding="28,22">
         <Grid RowDefinitions="Auto,Auto,*">
@@ -288,68 +297,116 @@
               <TextBlock Text="{DynamicResource Settings.Email.Note}" FontSize="13"
                          Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
 
+              <!-- the mail folder (design 11, 5.4): saving does not read -->
+              <Border Name="MailFolderCard" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="{DynamicResource Mail.Folder.Title}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                  <TextBlock Text="{DynamicResource Mail.Folder.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBox Grid.Column="0" Name="MailFolderPath" Classes="field" Text="{Binding Settings.EmailRetrieval.FolderPath, Mode=TwoWay}"
+                             PlaceholderText="{DynamicResource Mail.Folder.Placeholder}" />
+                    <Button Grid.Column="1" Name="MailFolderSave" Classes="mini filled" MinHeight="36" Content="{DynamicResource Mail.Folder.Save}"
+                            Command="{Binding Settings.EmailRetrieval.SaveFolderCommand}" IsEnabled="{Binding Settings.EmailRetrieval.CanSaveFolder}" />
+                    <Button Grid.Column="2" Name="MailFolderClear" Classes="mini" MinHeight="36" Content="{DynamicResource Mail.Folder.Clear}"
+                            Command="{Binding Settings.EmailRetrieval.ClearFolderCommand}" IsVisible="{Binding Settings.EmailRetrieval.FolderIsSet}" />
+                  </Grid>
+                  <TextBlock Name="MailFolderState" Text="{Binding Settings.EmailRetrieval.FolderStateText}" FontSize="13"
+                             Classes="mailStatus" Classes.warn="{Binding Settings.EmailRetrieval.FolderStateIsWarn}" />
+                  <TextBlock Name="MailFolderNote" Text="{Binding Settings.EmailRetrieval.FolderNoteText}" FontSize="13" TextWrapping="Wrap"
+                             Classes="mailStatus" Classes.warn="{Binding Settings.EmailRetrieval.FolderNoteIsWarn}"
+                             IsVisible="{Binding Settings.EmailRetrieval.HasFolderNote}" />
+                </StackPanel>
+              </Border>
+
               <Border Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
                 <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                    <TextBlock Grid.Column="0" Text="{Binding Settings.EmailRetrieval.ThunderbirdHeader}"
-                               FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
-                               VerticalAlignment="Center" />
+                  <!-- design 08, U13: a check box says whether reading is on; the button's fixed words did not -->
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <CheckBox Grid.Column="0" Name="UseThunderbirdBox" IsChecked="{Binding Settings.EmailRetrieval.ThunderbirdOn, Mode=TwoWay}"
+                              VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Settings.EmailRetrieval.ThunderbirdHeader}"
+                                 FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                    </CheckBox>
                     <Button Grid.Column="1" Classes="mini"
                             Content="{Binding Settings.EmailRetrieval.RescanLabel}"
                             Command="{Binding Settings.EmailRetrieval.RescanCommand}" />
-                    <Button Grid.Column="2" Classes="mini"
-                            Content="{Binding Settings.EmailRetrieval.UseThunderbirdLabel}"
-                            Command="{Binding Settings.EmailRetrieval.ToggleThunderbirdCommand}"
-                            ToolTip.Tip="{Binding Settings.EmailRetrieval.UseThunderbird}" />
                   </Grid>
-                  <TextBlock Text="{Binding Settings.EmailRetrieval.ThunderbirdStatus}" FontSize="13"
-                             Foreground="{DynamicResource Text1}" />
+                  <TextBlock Name="MailTotals" Text="{Binding Settings.EmailRetrieval.StatusLine}" FontSize="13"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
                   <TextBlock Text="{Binding Settings.EmailRetrieval.ThunderbirdNote}" FontSize="13"
                              Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
 
                   <TextBlock Text="{DynamicResource Settings.Email.Folders}" FontSize="13"
                              Foreground="{DynamicResource Text2}" Margin="0,4,0,0"
-                             IsVisible="{Binding Settings.EmailRetrieval.HasMailFolders}" />
+                             IsVisible="{Binding Settings.EmailRetrieval.ShowMailboxList}" />
 
-                  <ItemsControl ItemsSource="{Binding Settings.EmailRetrieval.Mailboxes}">
+                  <!-- design 08, U3: one card per mailbox; the second line says what is read and where -->
+                  <ItemsControl Name="MailboxCards" ItemsSource="{Binding Settings.EmailRetrieval.Mailboxes}"
+                                IsVisible="{Binding Settings.EmailRetrieval.ShowMailboxList}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
-                        <StackPanel Margin="0,4,0,0">
-                          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                            <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}"
-                                      VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                              <TextBlock Text="{Binding Mailbox}" FontSize="13" Foreground="{DynamicResource Text1}" />
-                              <TextBlock Text="{Binding FolderSummary}" FontSize="11.5" Foreground="{DynamicResource Text2}" />
-                            </StackPanel>
-                            <TextBlock Grid.Column="2" Text="{Binding Server}" FontSize="11.5"
-                                       Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
-                            <Button Grid.Column="3" Classes="chipGhost"
-                                    Content="{DynamicResource Settings.Email.OnlyThis}"
-                                    Command="{Binding OnlyCommand}" />
-                          </Grid>
+                        <Border Background="{DynamicResource Card}" CornerRadius="10" Padding="12,8" Margin="0,4,0,0">
+                          <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                              <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Center"
+                                        AutomationProperties.Name="{Binding Mailbox}" />
+                              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{Binding Mailbox}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Mailbox}" />
+                                <TextBlock Classes="mailboxLine" Text="{Binding SummaryLine}" FontSize="13" Foreground="{DynamicResource Text2}"
+                                           TextWrapping="Wrap" />
+                              </StackPanel>
+                              <Button Grid.Column="2" Classes="chipGhost" VerticalAlignment="Center"
+                                      Content="{DynamicResource Settings.Email.OnlyThis}"
+                                      Command="{Binding OnlyCommand}" IsVisible="{Binding ShowOnly}" />
+                            </Grid>
 
-                          <ItemsControl ItemsSource="{Binding Folders}" Margin="26,0,0,0">
-                            <ItemsControl.ItemTemplate>
-                              <DataTemplate>
-                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1,0,0">
-                                  <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}"
-                                            VerticalAlignment="Center" />
-                                  <TextBlock Grid.Column="1" Text="{Binding Folder}" FontSize="12.5"
-                                             Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
-                                  <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="11.5"
-                                             Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
-                                </Grid>
-                              </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                          </ItemsControl>
-                        </StackPanel>
+                            <ItemsControl ItemsSource="{Binding Folders}" Margin="28,0,0,0" IsVisible="{Binding ShowFolders}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                  <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="0,1,0,0">
+                                    <TextBlock FontSize="13" Foreground="{DynamicResource Text2}">
+                                      <Run Text="{Binding Folder}" /><Run Text=" · " /><Run Text="{Binding SizeText}" />
+                                    </TextBlock>
+                                  </CheckBox>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </StackPanel>
+                        </Border>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
                 </StackPanel>
               </Border>
 
+              <!-- read now, the last read, and what it can and cannot do: each sentence true (R34) -->
+              <TextBlock Text="{DynamicResource Mail.Thunderbird.Limit}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                <Button Grid.Column="0" Name="MailReadNow" Classes="mini filled" MinHeight="36" Content="{Binding Settings.EmailRetrieval.ReadNowLabel}"
+                        Command="{Binding Settings.EmailRetrieval.ReadNowCommand}" IsEnabled="{Binding Settings.EmailRetrieval.CanReadNow}" />
+                <TextBlock Grid.Column="1" Name="MailLastRead" Text="{Binding Settings.EmailRetrieval.LastReadText}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Name="MailSeeInbox" Classes="link" FontSize="13" Content="{Binding Settings.EmailRetrieval.SeeInboxText}"
+                        Command="{Binding Settings.EmailRetrieval.SeeInboxCommand}" IsVisible="{Binding Settings.EmailRetrieval.HasSeeInbox}" />
+                <!-- design 11, F10: the same "这次读到的邮件" link as the To confirm status line -->
+                <Button Grid.Column="3" Name="SettingsMailReportLink" Classes="link" FontSize="13" Content="{Binding MailReportLinkText}"
+                        Command="{Binding OpenMailReportCommand}" IsVisible="{Binding HasMailReportLink}" />
+              </Grid>
+              <TextBlock Text="{DynamicResource Mail.Auto.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <StackPanel Name="MailClaims" Spacing="4">
+                <TextBlock Text="{DynamicResource Mail.Can.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                <ItemsControl ItemsSource="{Binding Settings.EmailRetrieval.Claims}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" Margin="0,1" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <!-- the manual server entry is not offered: nothing reads with it (design 11, R35); its code stays -->
+              <StackPanel Spacing="12" IsVisible="{Binding Settings.EmailRetrieval.ShowManualAccounts}">
               <Button Classes="chipGhost" HorizontalAlignment="Left"
                       Content="{Binding Settings.EmailRetrieval.AdvancedLabel}"
                       Command="{Binding Settings.EmailRetrieval.ToggleAdvancedCommand}" />
@@ -429,6 +486,7 @@
                              IsVisible="{Binding Settings.EmailRetrieval.HasAddStatus}" />
                 </StackPanel>
               </Border>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 
@@ -440,6 +498,38 @@
                          Foreground="{DynamicResource Text1}" />
               <TextBlock Text="{DynamicResource Privacy.Section.How}" FontSize="13.5" LineHeight="20"
                          Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+
+              <!-- design 05, 5.5: the local model's look at what was typed, switched here; it saves on click -->
+              <StackPanel Spacing="4" IsVisible="{Binding Settings.Privacy.ShowModelCheck}">
+                <CheckBox Name="PrivacyModelCheck" IsChecked="{Binding Settings.Privacy.ModelCheckOn}">
+                  <TextBlock Text="{DynamicResource Privacy.ModelCheck.Toggle}" FontSize="13.5" TextWrapping="Wrap" />
+                </CheckBox>
+                <TextBlock Name="PrivacyModelCheckState" Text="{Binding Settings.Privacy.ModelCheckState}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource Privacy.ModelCheck.Scope}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              </StackPanel>
+
+              <!-- design F1: the tools go through in-process MCP services; listed here so they can be pointed at -->
+              <StackPanel Name="McpBlock" Spacing="4" Margin="0,6,0,0" IsVisible="{Binding Settings.Mcp.Show}">
+                <TextBlock Text="{DynamicResource Mcp.Header}" FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Text1}" />
+                <TextBlock Text="{DynamicResource Mcp.Note}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <CheckBox Name="McpToggle" IsChecked="{Binding Settings.Mcp.On}">
+                  <TextBlock Text="{DynamicResource Mcp.Toggle}" FontSize="13.5" TextWrapping="Wrap" />
+                </CheckBox>
+                <TextBlock Name="McpState" Text="{Binding Settings.Mcp.State}" FontSize="13"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <ItemsControl Name="McpRows" ItemsSource="{Binding Settings.Mcp.Rows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" Margin="8,1,0,1" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding Settings.Mcp.Message}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              </StackPanel>
 
               <!-- 数据目录与更新：大文件放哪，以及检查新版本 -->
               <StackPanel Spacing="6" Margin="0,6,0,0">
@@ -454,7 +544,7 @@
                           Content="{Binding Settings.Storage.ApplyLabel}"
                           Command="{Binding Settings.Storage.ApplyDataRootCommand}" />
                 </Grid>
-                <TextBlock Text="{Binding Settings.Storage.DataRootCurrent}" FontSize="12" Opacity="0.7"
+                <TextBlock Text="{Binding Settings.Storage.DataRootCurrent}" FontSize="12" Foreground="{DynamicResource Text2}"
                            TextWrapping="Wrap" />
                 <TextBlock Text="{Binding Settings.Storage.VersionLine}" FontSize="13" Margin="0,6,0,0"
                            Foreground="{DynamicResource Text1}" />
@@ -464,7 +554,8 @@
                 <TextBlock Text="{Binding Settings.Storage.UpdateNote}" FontSize="13"
                            Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Name="CheckUpdate" Classes="mini filled" HorizontalAlignment="Left"
+                  <!-- design 08, U18: an outlined button; checking for updates is not this page's main action -->
+                  <Button Name="CheckUpdate" Classes="mini" HorizontalAlignment="Left"
                           Content="{Binding Settings.Storage.CheckUpdateLabel}"
                           IsEnabled="{Binding Settings.Storage.IsIdle}"
                           Command="{Binding Settings.Storage.CheckUpdateCommand}" />
@@ -513,6 +604,196 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+
+              <!-- the school portal's reading record (F8): every request to the portal, below the outbound record.
+                   "查看读取记录 ›" on the portal card brings it into view (SettingsPage.axaml.cs). -->
+              <StackPanel Name="PortalAccessBlock" Spacing="12" Margin="0,18,0,0">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0" Name="PortalAccessTitle" Text="{DynamicResource Privacy.Portal.Title}" FontSize="16"
+                             FontWeight="SemiBold" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Button Name="PortalAccessClear" Classes="dangerOutline" Content="{DynamicResource Privacy.Portal.Clear}"
+                            Command="{Binding Settings.Privacy.PortalClearCommand}" />
+                    <Button Name="PortalAccessRefresh" Classes="mini" Content="{DynamicResource Privacy.Log.Refresh}"
+                            Command="{Binding Settings.Privacy.PortalRefreshCommand}" />
+                  </StackPanel>
+                </Grid>
+                <TextBlock Text="{DynamicResource Privacy.Portal.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Settings.Privacy.PortalMessage}" IsVisible="{Binding Settings.Privacy.HasPortalMessage}"
+                           FontSize="13" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+                <TextBlock Name="PortalAccessEmpty" Text="{DynamicResource Privacy.Portal.Empty}"
+                           IsVisible="{Binding Settings.Privacy.PortalIsEmpty}"
+                           FontSize="13.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <ItemsControl Name="PortalAccessRecords" ItemsSource="{Binding Settings.Privacy.PortalRecords}" Grid.IsSharedSizeScope="True">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PortalAccessItem">
+                      <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1" Padding="0,8">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="PortalAccessResult" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                          <Border Grid.Column="1" Classes="accessChip" Classes.failed="{Binding Failed}"
+                                  Margin="0,0,12,0" VerticalAlignment="Top" HorizontalAlignment="Left">
+                            <TextBlock Text="{Binding ResultText}" />
+                          </Border>
+                          <StackPanel Grid.Column="2" Spacing="1">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <!-- design 03, 5.8: the daily automatic read's rows -->
+                              <Border Name="PortalAutoTag" IsVisible="{Binding IsAuto}" Background="{DynamicResource Hairline}" CornerRadius="4"
+                                      Padding="5,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AutoText}" FontSize="11.5" Foreground="{DynamicResource Text2}" />
+                              </Border>
+                              <TextBlock Text="{Binding ActionText}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <TextBlock Classes="accessWhere" Text="{Binding Where}" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- 点读 (design 14, 5.6): the quick actions and the reading preferences -->
+          <ScrollViewer Grid.Row="2" Name="SettingsReader" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+                        IsVisible="{Binding Settings.ShowReader}">
+            <StackPanel Spacing="10">
+              <TextBlock Text="{Binding Settings.Reader.Header}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+              <TextBlock Text="{Binding Settings.Reader.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.Message}" IsVisible="{Binding Settings.Reader.HasMessage}" FontSize="13"
+                         Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+
+              <!-- tools: count, add, restore -->
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Name="ReaderActionCount" Text="{Binding Settings.Reader.CountText}" FontSize="13" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                <Button Name="ReaderActionAdd" Classes="mini filled" Content="{Binding Settings.Reader.AddText}" Command="{Binding Settings.Reader.AddCommand}" />
+                <Button Name="ReaderActionReset" Classes="mini" Content="{Binding Settings.Reader.ResetText}" Command="{Binding Settings.Reader.ResetCommand}"
+                        IsVisible="{Binding Settings.Reader.ResetNotArmed}" />
+                <Button Name="ReaderActionResetConfirm" Classes="mini danger" Content="{Binding Settings.Reader.ResetConfirmText}" Command="{Binding Settings.Reader.ResetCommand}"
+                        IsVisible="{Binding Settings.Reader.ResetArmed}" />
+              </StackPanel>
+              <TextBlock Text="{Binding Settings.Reader.AddFullText}" IsVisible="{Binding Settings.Reader.IsFull}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.ResetWarn}" IsVisible="{Binding Settings.Reader.ResetArmed}" FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+
+              <!-- the form for adding or editing -->
+              <Border Name="ReaderActionForm" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,14" IsVisible="{Binding Settings.Reader.IsEditing}">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="{Binding Settings.Reader.FormTitle}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding Settings.Reader.NameLabel}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Settings.Reader.NameCounter}" FontSize="12" Classes="counter"
+                               Classes.over="{Binding Settings.Reader.NameOver}" />
+                  </Grid>
+                  <TextBox Name="ReaderActionName" Classes="field" Text="{Binding Settings.Reader.EditName, Mode=TwoWay}" KeyDown="OnReaderFormKeyDown" />
+                  <TextBlock Text="{Binding Settings.Reader.NameHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding Settings.Reader.InstructionLabel}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Settings.Reader.InstructionCounter}" FontSize="12" Classes="counter"
+                               Classes.over="{Binding Settings.Reader.InstructionOver}" />
+                  </Grid>
+                  <TextBox Name="ReaderActionInstruction" Classes="field" Height="96" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                           Text="{Binding Settings.Reader.EditInstruction, Mode=TwoWay}" KeyDown="OnReaderFormKeyDown" />
+                  <TextBlock Text="{Binding Settings.Reader.InstructionHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Settings.Reader.FormLabel}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                  <Border Classes="tabStrip" HorizontalAlignment="Left">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                      <Button Name="ReaderActionFormText" Classes="tab" Classes.active="{Binding Settings.Reader.EditFormIsText}" Content="{Binding Settings.Reader.TextFormText}"
+                              Command="{Binding Settings.Reader.SetFormCommand}" CommandParameter="text" IsEnabled="{Binding Settings.Reader.CanChangeForm}" />
+                      <Button Name="ReaderActionFormMap" Classes="tab" Classes.active="{Binding Settings.Reader.EditFormIsMap}" Content="{Binding Settings.Reader.MapFormText}"
+                              Command="{Binding Settings.Reader.SetFormCommand}" CommandParameter="map" IsEnabled="{Binding Settings.Reader.CanChangeForm}" />
+                    </StackPanel>
+                  </Border>
+                  <TextBlock Text="{Binding Settings.Reader.FormFixedText}" IsVisible="{Binding Settings.Reader.FormFixed}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Settings.Reader.MapNoteText}" IsVisible="{Binding Settings.Reader.EditFormIsMap}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Settings.Reader.Error}" IsVisible="{Binding Settings.Reader.HasError}" FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Name="ReaderActionSave" Classes="mini filled" Content="{Binding Settings.Reader.SaveText}" Command="{Binding Settings.Reader.SaveEditCommand}" />
+                    <Button Name="ReaderActionCancel" Classes="mini" Content="{Binding Settings.Reader.CancelText}" Command="{Binding Settings.Reader.CancelEditCommand}" />
+                    <Button Name="ReaderActionRestore" Classes="mini" Content="{Binding Settings.Reader.RestoreText}" Command="{Binding Settings.Reader.RestoreBuiltInCommand}"
+                            IsVisible="{Binding Settings.Reader.CanRestoreBuiltIn}" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+
+              <!-- the list -->
+              <ItemsControl Name="ReaderActionList" ItemsSource="{Binding Settings.Reader.Rows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ReaderActionRow">
+                    <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="52" Margin="0,2,0,2">
+                      <CheckBox Grid.Column="0" Name="ReaderActionShown" IsChecked="{Binding IsShown, Mode=TwoWay}" IsEnabled="{Binding CanToggle}"
+                                ToolTip.Tip="{Binding ShownTip}" AutomationProperties.Name="{Binding ShownTip}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                          <Border Classes="fallbackTag"><TextBlock Text="{Binding FormLabel}" /></Border>
+                          <Border Classes="fallbackTag" IsVisible="{Binding BuiltIn}"><TextBlock Text="{Binding BuiltInText}" /></Border>
+                          <Border Classes="fallbackTag" IsVisible="{Binding Edited}"><TextBlock Text="{Binding EditedText}" /></Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Preview}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Name="ReaderActionUp" Classes="icon" Width="36" Height="36" Command="{Binding MoveUpCommand}" IsEnabled="{Binding CanMoveUp}"
+                                ToolTip.Tip="{Binding MoveUpTip}" AutomationProperties.Name="{Binding MoveUpTip}">
+                          <TextBlock Classes="glyph" Text="{StaticResource GlyphChevronUp}" FontSize="12" />
+                        </Button>
+                        <Button Name="ReaderActionDown" Classes="icon" Width="36" Height="36" Command="{Binding MoveDownCommand}" IsEnabled="{Binding CanMoveDown}"
+                                ToolTip.Tip="{Binding MoveDownTip}" AutomationProperties.Name="{Binding MoveDownTip}">
+                          <TextBlock Classes="glyph" Text="{StaticResource GlyphChevronDown}" FontSize="12" />
+                        </Button>
+                        <Button Name="ReaderActionEdit" Classes="icon" Width="36" Height="36" Command="{Binding EditCommand}"
+                                ToolTip.Tip="{Binding EditTip}" AutomationProperties.Name="{Binding EditTip}">
+                          <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="13" />
+                        </Button>
+                        <Panel IsVisible="{Binding CanDelete}">
+                          <Button Name="ReaderActionDelete" Classes="icon" Width="36" Height="36" Command="{Binding DeleteCommand}" IsVisible="{Binding DeleteNotArmed}"
+                                  ToolTip.Tip="{Binding DeleteTip}" AutomationProperties.Name="{Binding DeleteTip}">
+                            <TextBlock Classes="glyph" Text="&#xE711;" FontSize="13" />
+                          </Button>
+                          <Button Name="ReaderActionDeleteConfirm" Classes="mini danger" Content="{Binding DeleteConfirmText}" Command="{Binding DeleteCommand}" IsVisible="{Binding DeleteArmed}" />
+                        </Panel>
+                      </StackPanel>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,8,0,8" />
+
+              <!-- reading preferences -->
+              <TextBlock Text="{Binding Settings.Reader.PrefsHeader}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+              <TextBlock Text="{Binding Settings.Reader.PrefsNote}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.LanguageLabel}" FontSize="13" Foreground="{DynamicResource Text1}" Margin="0,4,0,0" />
+              <Border Classes="tabStrip" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button Name="ReaderPrefLangAuto" Classes="tab" Classes.active="{Binding Settings.Reader.LanguageIsAuto}" Content="{Binding Settings.Reader.LanguageAutoText}"
+                          Command="{Binding Settings.Reader.SetLanguageCommand}" CommandParameter="auto" />
+                  <Button Name="ReaderPrefLangZh" Classes="tab" Classes.active="{Binding Settings.Reader.LanguageIsChinese}" Content="{Binding Settings.Reader.LanguageChineseText}"
+                          Command="{Binding Settings.Reader.SetLanguageCommand}" CommandParameter="zh" />
+                  <Button Name="ReaderPrefLangEn" Classes="tab" Classes.active="{Binding Settings.Reader.LanguageIsEnglish}" Content="{Binding Settings.Reader.LanguageEnglishText}"
+                          Command="{Binding Settings.Reader.SetLanguageCommand}" CommandParameter="en" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="{Binding Settings.Reader.LanguageHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Settings.Reader.DepthLabel}" FontSize="13" Foreground="{DynamicResource Text1}" Margin="0,4,0,0" />
+              <Border Classes="tabStrip" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button Name="ReaderPrefDepthBrief" Classes="tab" Classes.active="{Binding Settings.Reader.DepthIsBrief}" Content="{Binding Settings.Reader.DepthBriefText}"
+                          Command="{Binding Settings.Reader.SetDepthCommand}" CommandParameter="brief" />
+                  <Button Name="ReaderPrefDepthStandard" Classes="tab" Classes.active="{Binding Settings.Reader.DepthIsStandard}" Content="{Binding Settings.Reader.DepthStandardText}"
+                          Command="{Binding Settings.Reader.SetDepthCommand}" CommandParameter="standard" />
+                  <Button Name="ReaderPrefDepthDetailed" Classes="tab" Classes.active="{Binding Settings.Reader.DepthIsDetailed}" Content="{Binding Settings.Reader.DepthDetailedText}"
+                          Command="{Binding Settings.Reader.SetDepthCommand}" CommandParameter="detailed" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="{Binding Settings.Reader.DepthHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <CheckBox Name="ReaderPrefKeepTerms" IsChecked="{Binding Settings.Reader.KeepTerms, Mode=TwoWay}" Margin="0,4,0,0">
+                <TextBlock Text="{Binding Settings.Reader.KeepTermsText}" FontSize="13" TextWrapping="Wrap" />
+              </CheckBox>
             </StackPanel>
           </ScrollViewer>
 
@@ -533,7 +814,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="6">
                           <TextBlock Text="{Binding Host}" FontSize="13" Foreground="{DynamicResource Text1}" />
                           <Border Background="{DynamicResource CardAlt}" CornerRadius="4" Padding="5,0">
-                            <TextBlock Text="{Binding ApprovedLabel}" FontSize="11"
+                            <TextBlock Text="{Binding ApprovedLabel}" FontSize="12"
                                        Foreground="{Binding ApprovedBrush}" />
                           </Border>
                         </StackPanel>
@@ -590,41 +871,384 @@
             </StackPanel>
           </ScrollViewer>
 
-          <!-- 门户: sign in once, then a scan turns the course site into confirmation cards -->
-          <ScrollViewer Grid.Row="2" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+          <!-- 学校门户 (plan section 十.3): three steps joined by a line, one filled button at a time, the read's
+               progress and its result in numbers, one sentence for a problem, and what the reader can and cannot do.
+               The section's name is the card title above, so the card starts with its one-line lead. -->
+          <ScrollViewer Grid.Row="2" Name="PortalSection" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
                         IsVisible="{Binding Settings.ShowPortal}">
-            <StackPanel Spacing="12">
-              <TextBlock Text="{DynamicResource Settings.Portal.Header}" FontSize="16" FontWeight="SemiBold"
-                         Foreground="{DynamicResource Text1}" />
-              <TextBlock Text="{Binding Settings.Portal.Note}" FontSize="13"
+            <StackPanel Spacing="16">
+              <TextBlock Name="PortalLead" Text="{DynamicResource Settings.Portal.Note}" FontSize="13"
                          Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <TextBlock Name="PortalNotAvailable" Text="{DynamicResource Portal.Error.NotAvailable}" FontSize="13.5"
+                         Foreground="{DynamicResource Text1}" TextWrapping="Wrap" IsVisible="{Binding Settings.Portal.NotAvailable}" />
 
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBox Classes="field" Grid.Column="0" FontSize="13"
-                         PlaceholderText="{DynamicResource Settings.Portal.SeedWatermark}"
-                         Text="{Binding Settings.Portal.Seed, Mode=TwoWay}" />
-                <Button Grid.Column="1" Classes="mini" Content="{DynamicResource Settings.Portal.SaveSeed}"
-                        Command="{Binding Settings.Portal.SaveSeedCommand}" />
+              <Grid Name="PortalSteps" ColumnDefinitions="28,14,*" RowDefinitions="Auto,Auto,Auto">
+                <!-- the line joining the dots: from the first dot down to the third -->
+                <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Classes="stepLine" Margin="0,14,0,0" />
+
+                <!-- ① the portal address -->
+                <Border Grid.Row="0" Grid.Column="0" Name="PortalDot1" Classes="stepDot"
+                        Classes.done="{Binding Settings.Portal.Step1.IsDone}" Classes.now="{Binding Settings.Portal.Step1.IsNow}">
+                  <Panel>
+                    <TextBlock Classes="glyph" FontSize="12" Text="{StaticResource GlyphCheck}" IsVisible="{Binding Settings.Portal.Step1.IsDone}" />
+                    <TextBlock Text="{Binding Settings.Portal.Step1.Number}" IsVisible="{Binding !Settings.Portal.Step1.IsDone}" />
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Row="0" Grid.Column="2" Spacing="8" Margin="0,3,0,24">
+                  <TextBlock Classes="stepTitle" Text="{DynamicResource Portal.Step.Address}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                    <TextBox Grid.Column="0" Name="PortalSeedBox" Classes="field" FontSize="13"
+                             PlaceholderText="{DynamicResource Settings.Portal.SeedWatermark}"
+                             Text="{Binding Settings.Portal.Seed, Mode=TwoWay}" />
+                    <Button Grid.Column="1" Name="PortalSave" Classes="mini" Classes.filled="{Binding Settings.Portal.SaveIsPrimary}"
+                            Content="{DynamicResource Settings.Portal.SaveSeed}" IsEnabled="{Binding Settings.Portal.CanSave}"
+                            Command="{Binding Settings.Portal.SaveSeedCommand}" />
+                    <TextBlock Grid.Column="2" Name="PortalSaved" Classes="savedNote" Text="{DynamicResource Portal.Saved}"
+                               IsVisible="{Binding Settings.Portal.ShowSaved}" />
+                  </Grid>
+                  <TextBlock Name="PortalSeedMessage" Text="{Binding Settings.Portal.SeedMessage}"
+                             IsVisible="{Binding Settings.Portal.HasSeedMessage}"
+                             FontSize="13" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- ② signing in: the state, one button, and the way to forget the sign-in on this computer -->
+                <Border Grid.Row="1" Grid.Column="0" Name="PortalDot2" Classes="stepDot"
+                        Classes.done="{Binding Settings.Portal.Step2.IsDone}" Classes.now="{Binding Settings.Portal.Step2.IsNow}">
+                  <Panel>
+                    <TextBlock Classes="glyph" FontSize="12" Text="{StaticResource GlyphCheck}" IsVisible="{Binding Settings.Portal.Step2.IsDone}" />
+                    <TextBlock Text="{Binding Settings.Portal.Step2.Number}" IsVisible="{Binding !Settings.Portal.Step2.IsDone}" />
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Row="1" Grid.Column="2" Spacing="8" Margin="0,3,0,24">
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Classes="stepTitle" Text="{DynamicResource Portal.Step.SignIn}" />
+                    <Border Name="PortalLoginChip" Classes="loginChip" Classes.on="{Binding Settings.Portal.IsSignedIn}"
+                            Classes.expired="{Binding Settings.Portal.IsExpired}" IsVisible="{Binding Settings.Portal.Available}">
+                      <TextBlock Text="{Binding Settings.Portal.LoginText}" />
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button Name="PortalSignIn" Classes="mini" Classes.filled="{Binding Settings.Portal.SignInIsPrimary}"
+                            Content="{Binding Settings.Portal.SignInLabel}" IsEnabled="{Binding Settings.Portal.CanSignIn}"
+                            Command="{Binding Settings.Portal.SignInCommand}" />
+                    <Button Name="PortalSignOut" Classes="dangerOutline" Content="{DynamicResource Portal.SignOut}"
+                            IsVisible="{Binding Settings.Portal.ShowSignOut}" IsEnabled="{Binding Settings.Portal.CanSignOut}"
+                            Command="{Binding Settings.Portal.SignOutCommand}" VerticalAlignment="Center" />
+                  </StackPanel>
+                  <TextBlock Name="PortalActionMessage" Text="{Binding Settings.Portal.ActionMessage}"
+                             IsVisible="{Binding Settings.Portal.HasActionMessage}"
+                             FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- ③ reading: the button, or the progress and 取消 while it runs; then what came of it -->
+                <Border Grid.Row="2" Grid.Column="0" Name="PortalDot3" Classes="stepDot"
+                        Classes.done="{Binding Settings.Portal.Step3.IsDone}" Classes.now="{Binding Settings.Portal.Step3.IsNow}">
+                  <Panel>
+                    <TextBlock Classes="glyph" FontSize="12" Text="{StaticResource GlyphCheck}" IsVisible="{Binding Settings.Portal.Step3.IsDone}" />
+                    <TextBlock Text="{Binding Settings.Portal.Step3.Number}" IsVisible="{Binding !Settings.Portal.Step3.IsDone}" />
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Row="2" Grid.Column="2" Spacing="10" Margin="0,3,0,0">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Classes="stepTitle" Text="{DynamicResource Portal.Step.Read}" />
+                    <TextBlock Grid.Column="1" Name="PortalLastRead" Text="{Binding Settings.Portal.LastReadText}" FontSize="12.5"
+                               Foreground="{DynamicResource Text2}" VerticalAlignment="Center"
+                               IsVisible="{Binding Settings.Portal.Available}" />
+                  </Grid>
+                  <Button Name="PortalRead" Classes="mini" Classes.filled="{Binding Settings.Portal.ReadIsPrimary}"
+                          HorizontalAlignment="Left" Content="{Binding Settings.Portal.ReadLabel}"
+                          IsEnabled="{Binding Settings.Portal.CanRead}" IsVisible="{Binding Settings.Portal.ShowReadButton}"
+                          Command="{Binding Settings.Portal.ReadCommand}" />
+                  <StackPanel Name="PortalProgress" Orientation="Horizontal" Spacing="12" IsVisible="{Binding Settings.Portal.IsReading}">
+                    <Border Width="150" Height="6" CornerRadius="3" Background="{DynamicResource CardAlt}" VerticalAlignment="Center">
+                      <Border Name="PortalProgressFill" HorizontalAlignment="Left" Width="{Binding Settings.Portal.ProgressWidth}"
+                              CornerRadius="3" Background="{DynamicResource Accent}" />
+                    </Border>
+                    <TextBlock Name="PortalProgressText" Text="{Binding Settings.Portal.ProgressText}" FontSize="13"
+                               Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                    <Button Name="PortalCancel" Classes="mini" Content="{DynamicResource Portal.Cancel}"
+                            Command="{Binding Settings.Portal.CancelCommand}" />
+                  </StackPanel>
+                  <TextBlock Name="PortalError" Text="{Binding Settings.Portal.ErrorText}" IsVisible="{Binding Settings.Portal.HasError}"
+                             FontSize="13.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                  <TextBlock Name="PortalNoChange" Text="{Binding Settings.Portal.NoChangeText}"
+                             IsVisible="{Binding Settings.Portal.ShowNoChange}"
+                             FontSize="13.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                  <WrapPanel Name="PortalResult" IsVisible="{Binding Settings.Portal.ShowResultRow}">
+                    <ItemsControl Name="PortalCounts" ItemsSource="{Binding Settings.Portal.Counts}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <WrapPanel />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PortalCountBlock">
+                          <Border Classes="countBlock">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                              <TextBlock Classes="countNumber" Text="{Binding Number}" />
+                              <TextBlock Classes="countLabel" Text="{Binding Label}" />
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Name="PortalSeeInbox" Classes="textLink" Content="{Binding Settings.Portal.SeeInboxText}"
+                            IsVisible="{Binding Settings.Portal.ShowSeeInbox}" Command="{Binding Settings.Portal.SeeInboxCommand}"
+                            Margin="2,1,0,8" VerticalAlignment="Top" />
+                  </WrapPanel>
+                  <TextBlock Name="PortalPartial" Text="{Binding Settings.Portal.PartialText}" IsVisible="{Binding Settings.Portal.ShowPartial}"
+                             FontSize="13" Foreground="{DynamicResource CloudBadgeInk}" TextWrapping="Wrap" />
+                  <TextBlock Name="PortalStillWaiting" Text="{Binding Settings.Portal.StillWaitingText}" IsVisible="{Binding Settings.Portal.ShowStillWaiting}"
+                             FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Name="PortalRange" Text="{Binding Settings.Portal.RangeText}" IsVisible="{Binding Settings.Portal.ShowRange}"
+                             FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <!-- design 03, C2: what this read did not bring up, and gone items held back -->
+                  <TextBlock Name="PortalSkipped" Text="{Binding Settings.Portal.SkippedText}" IsVisible="{Binding Settings.Portal.ShowSkipped}"
+                             FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Name="PortalGoneHeld" Text="{Binding Settings.Portal.GoneHeldText}" IsVisible="{Binding Settings.Portal.ShowGoneHeld}"
+                             FontSize="12.5" Foreground="{DynamicResource CloudBadgeInk}" TextWrapping="Wrap" />
+                </StackPanel>
               </Grid>
 
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Classes="mini filled" Content="{Binding Settings.Portal.SignInText}"
-                        Command="{Binding Settings.Portal.SignInCommand}" />
-                <Button Classes="mini filled" Content="{Binding Settings.Portal.ScanText}"
-                        Command="{Binding Settings.Portal.ScanCommand}" />
+              <!-- where course files are saved (real portal check, 12-06): the folder, open it, change it (type, choose or
+                   drop a folder), and a folder per course; files already downloaded are not moved -->
+              <Border Height="1" Background="{DynamicResource Hairline}" IsVisible="{Binding Settings.Portal.Files.Available}" />
+              <StackPanel Name="PortalFiles" Spacing="8" IsVisible="{Binding Settings.Portal.Files.Available}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0" Name="PortalFilesRoot" Text="{Binding Settings.Portal.Files.RootLine}" FontSize="13.5"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Name="PortalFilesOpen" Classes="mini" Content="{DynamicResource Portal.Files.Open}"
+                          Command="{Binding Settings.Portal.Files.OpenCommand}" Margin="8,0,0,0" />
+                </Grid>
+                <Border Name="PortalFilesDrop" DragDrop.AllowDrop="True" CornerRadius="10" BorderThickness="1"
+                        BorderBrush="{DynamicResource HairlineStrong}" Padding="10,8">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="{DynamicResource Portal.Files.Hint}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                      <TextBox Grid.Column="0" Name="PortalFilesPath" Classes="field" Text="{Binding Settings.Portal.Files.Draft}" MinHeight="36" />
+                      <Button Grid.Column="1" Name="PortalFilesPick" Classes="mini" Margin="8,0,0,0"
+                              Content="{DynamicResource Portal.Files.Pick}" Command="{Binding Settings.Portal.Files.PickCommand}" />
+                      <Button Grid.Column="2" Name="PortalFilesApply" Classes="mini" Margin="8,0,0,0"
+                              Content="{DynamicResource Portal.Files.Apply}" Command="{Binding Settings.Portal.Files.ApplyCommand}" />
+                      <Button Grid.Column="3" Name="PortalFilesDefault" Classes="mini" Margin="8,0,0,0"
+                              Content="{DynamicResource Portal.Files.Default}" Command="{Binding Settings.Portal.Files.DefaultCommand}"
+                              IsVisible="{Binding !Settings.Portal.Files.IsDefault}" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+                <TextBlock Name="PortalFilesMessage" Text="{Binding Settings.Portal.Files.Message}" FontSize="13" TextWrapping="Wrap"
+                           IsVisible="{Binding Settings.Portal.Files.HasMessage}" Classes="okNote"
+                           Classes.failed="{Binding Settings.Portal.Files.Failed}" />
+                <TextBlock Text="{DynamicResource Portal.Files.Courses}" FontSize="13" Foreground="{DynamicResource Text2}"
+                           IsVisible="{Binding Settings.Portal.Files.HasCourses}" />
+                <ItemsControl Name="PortalCourseFolders" ItemsSource="{Binding Settings.Portal.Files.Courses}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PortalCourseRow">
+                      <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,6" DragDrop.AllowDrop="True" Background="Transparent">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                          <TextBlock Text="{Binding Name}" FontSize="13.5" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Folder}" FontSize="12" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="mini" Margin="8,0,0,0" Content="{DynamicResource Portal.Files.Pick}"
+                                Command="{Binding PickCommand}" />
+                        <Button Grid.Column="2" Classes="mini" Margin="8,0,0,0" Content="{DynamicResource Portal.Files.Default}"
+                                Command="{Binding DefaultCommand}" IsVisible="{Binding Chosen}" />
+                        <Button Grid.Column="3" Classes="mini" Margin="8,0,0,0" Content="{DynamicResource Portal.Files.Open}"
+                                Command="{Binding OpenCommand}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
               </StackPanel>
 
-              <TextBlock Text="{Binding Settings.Portal.Status}" FontSize="13"
-                         Foreground="{DynamicResource Text1}" TextWrapping="Wrap"
-                         IsVisible="{Binding Settings.Portal.HasStatus}" />
+              <!-- what the reader can and cannot do: the six lines decided 11-30 and the two about what stays on this computer (01 section 5), each true today -->
+              <Border Height="1" Background="{DynamicResource Hairline}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Text="{DynamicResource Portal.Can.Title}" FontSize="15" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Name="PortalViewLog" Classes="textLink" Content="{DynamicResource Portal.ViewLog}"
+                        Command="{Binding Settings.Portal.ViewLogCommand}" />
+              </Grid>
+              <Grid Name="PortalClaims" ColumnDefinitions="*,24,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+                <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.1}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="0" Grid.Column="2" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.2}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="1" Grid.Column="0" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.3}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="1" Grid.Column="2" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.4}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="2" Grid.Column="0" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.5}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="2" Grid.Column="2" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.6}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="3" Grid.Column="0" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.7}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+                <Grid Grid.Row="3" Grid.Column="2" ColumnDefinitions="Auto,*">
+                  <TextBlock Classes="glyph tickGlyph" Text="{StaticResource GlyphCheck}" />
+                  <TextBlock Grid.Column="1" Text="{DynamicResource Portal.Can.8}" FontSize="13.5" LineHeight="20"
+                             Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                </Grid>
+              </Grid>
+
+              <!-- design 03, 5.3: the daily read; ticking needs a session, unticking is always possible -->
+              <StackPanel Name="PortalDailyBlock" Spacing="4" Margin="0,4,0,0">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                  <CheckBox Grid.Column="0" Name="PortalDaily" IsChecked="{Binding PortalDailyOn, Mode=TwoWay}" IsEnabled="{Binding PortalDailyEnabled}"
+                            Content="{DynamicResource Portal.Daily.Check}" FontSize="13.5" />
+                  <TextBlock Grid.Column="1" Name="PortalDailyState" Text="{Binding PortalDailyStateText}" FontSize="12.5" VerticalAlignment="Center"
+                             TextWrapping="Wrap" Classes="mailStatus" Classes.warn="{Binding PortalDailyStateIsWarn}" />
+                </Grid>
+                <TextBlock Name="PortalDailyNote" Text="{DynamicResource Portal.Daily.Note}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              </StackPanel>
+
+              <!-- design 03, 5.4: what is kept on this computer, the recycle bin, and clearing everything read from the portal -->
+              <StackPanel Name="PortalStored" Spacing="6" Margin="0,8,0,0">
+                <TextBlock Text="{DynamicResource Portal.Stored.Title}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                <TextBlock Text="{DynamicResource Portal.Stored.SignIn}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Name="PortalStoredPages" Text="{Binding PortalBin.StoredPages}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Name="PortalStoredCards" Text="{Binding PortalBin.StoredCards}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource Portal.Stored.Log}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource Portal.Stored.Cloud}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                  <Button Name="PortalBinLink" Classes="textLink" Content="{Binding PortalBin.BinLink}" Command="{Binding PortalBin.ToggleBinCommand}" />
+                  <Button Name="PortalClear" Classes="textLink muted" Content="{DynamicResource Portal.Clear.Link}" Command="{Binding PortalBin.ClearCommand}" />
+                </StackPanel>
+
+                <StackPanel Name="PortalBin" Spacing="6" IsVisible="{Binding PortalBin.BinOpen}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{DynamicResource Portal.Bin.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Name="PortalBinPurgeAll" Classes="textLink" Foreground="{DynamicResource BadgeRed}"
+                            Content="{DynamicResource Portal.Bin.PurgeAll}" Command="{Binding PortalBin.PurgeAllCommand}"
+                            IsVisible="{Binding PortalBin.HasBin}" IsEnabled="{Binding PortalBin.CanAct}" />
+                  </Grid>
+                  <TextBlock Name="PortalBinEmpty" Text="{DynamicResource Portal.Bin.Empty}" FontSize="13" Foreground="{DynamicResource Text2}"
+                             IsVisible="{Binding PortalBin.BinEmpty}" />
+                  <ItemsControl Name="PortalBinList" ItemsSource="{Binding PortalBin.Bin}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:BinItem">
+                        <Border Background="{DynamicResource CardAlt}" CornerRadius="10" Padding="12,8" Margin="0,0,0,6">
+                          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                            <Border Grid.Column="0" Classes="tagChip" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding KindText}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                              <TextBlock Text="{Binding Title}" FontSize="13" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis"
+                                         ToolTip.Tip="{Binding Title}" />
+                              <TextBlock Text="{Binding Since}" FontSize="12.5" Foreground="{DynamicResource Text2}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Name="BinRestore" Classes="mini" MinHeight="36" Content="{DynamicResource Portal.Bin.Restore}"
+                                    IsVisible="{Binding IsCard}" IsEnabled="{Binding CanRestore}" Command="{Binding RestoreCommand}" />
+                            <Button Grid.Column="3" Name="BinDelete" Classes="mini danger" MinHeight="36" Content="{DynamicResource Portal.Bin.Delete}"
+                                    Command="{Binding DeleteCommand}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 
           <!-- Model Configuration: the first real settings form -->
-          <ScrollViewer Grid.Row="2" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+          <ScrollViewer Grid.Row="2" Name="ModelSectionScroll" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
                         IsVisible="{Binding Settings.ShowModelConfiguration}">
             <StackPanel Spacing="12">
-              <TextBlock Text="{Binding Settings.Model.PrimaryHeader}" FontSize="16" FontWeight="SemiBold"
+              <!-- which model each role uses (design 04, 5.1): inserted above the existing controls, which stay as they were -->
+              <StackPanel Name="ModelRolesTable" Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding Settings.Model.Roles.Header}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Name="ModelRolesRecheck" Classes="mini" MinHeight="36" Content="{Binding Settings.Model.Roles.RecheckText}"
+                          Command="{Binding Settings.Model.Roles.RecheckCommand}" IsEnabled="{Binding Settings.Model.Roles.CanRecheck}" />
+                </Grid>
+                <TextBlock Text="{Binding Settings.Model.Roles.Caption}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Settings.Model.Roles.EmptyText}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap"
+                           IsVisible="{Binding Settings.Model.Roles.IsEmpty}" />
+                <ItemsControl Name="ModelRoleRows" ItemsSource="{Binding Settings.Model.Roles.Rows}" IsVisible="{Binding Settings.Model.Roles.HasRows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ModelRoleRowViewModel">
+                      <Border Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="14,12" Margin="0,0,0,8">
+                        <StackPanel Spacing="6">
+                          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <StackPanel Grid.Column="0">
+                              <TextBlock Text="{Binding RoleName}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+                              <TextBlock Text="{Binding Purpose}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Classes="statusChip" Classes.ok="{Binding StateOk}" Classes.warn="{Binding StateWarn}"
+                                    Classes.off="{Binding StateOff}" IsVisible="{Binding HasState}" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding StateText}" />
+                            </Border>
+                            <Button Grid.Column="2" Classes="mini" MinHeight="36" Content="{Binding TestText}" Command="{Binding TestCommand}"
+                                    IsEnabled="{Binding CanTest}" VerticalAlignment="Center" />
+                          </Grid>
+                          <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice, Mode=TwoWay}" IsEnabled="{Binding CanChoose}"
+                                    HorizontalAlignment="Left" MinWidth="320" MaxWidth="420" MinHeight="36" />
+                          <TextBlock Text="{Binding Detail}" FontSize="12.5" TextWrapping="Wrap" Classes="mailStatus" Classes.warn="{Binding DetailIsWarn}" />
+                          <TextBlock Text="{Binding Chain}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" IsVisible="{Binding HasChain}" />
+                          <StackPanel Spacing="4" IsVisible="{Binding HasInstall}">
+                            <WrapPanel>
+                              <Button Classes="mini filled" MinHeight="36" Content="{Binding InstallText}" Command="{Binding InstallCommand}"
+                                      IsEnabled="{Binding CanInstall}" Margin="0,0,10,4" />
+                              <Button Classes="link" FontSize="13" Content="{Binding OtherSizesText}" Command="{Binding OtherSizesCommand}"
+                                      IsVisible="{Binding HasOtherSizes}" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding InstallFrom}" FontSize="12" Foreground="{DynamicResource Text2}" />
+                          </StackPanel>
+                          <WrapPanel IsVisible="{Binding IsInstalling}">
+                            <TextBlock Text="{Binding ProgressText}" FontSize="13" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Classes="mini" MinHeight="36" Content="{Binding CancelInstallText}" Command="{Binding CancelInstallCommand}" />
+                          </WrapPanel>
+                          <!-- the cloud line: optional, asked first while ticked (M2) -->
+                          <StackPanel Spacing="6" IsVisible="{Binding HasCloud}">
+                            <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,4" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                              <TextBlock Text="{Binding CloudLabel}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+                              <Border Grid.Column="1" Classes="statusChip" Classes.ok="{Binding CloudStateOk}" Classes.warn="{Binding CloudStateWarn}"
+                                      Classes.off="{Binding CloudStateOff}" IsVisible="{Binding CloudHasState}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CloudStateText}" />
+                              </Border>
+                              <Button Grid.Column="2" Classes="mini" MinHeight="36" Content="{Binding CloudTestText}" Command="{Binding CloudTestCommand}"
+                                      IsEnabled="{Binding CanCloudTest}" />
+                            </Grid>
+                            <CheckBox Content="{Binding CloudToggleText}" IsChecked="{Binding CloudEnabled, Mode=TwoWay}" IsEnabled="{Binding CloudConfigured}" FontSize="13" />
+                            <TextBlock Text="{Binding CloudDetail}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Text="{Binding CloudHint}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                              <Button Grid.Column="1" Classes="link" FontSize="13" Content="{Binding CloudConfigureText}" Command="{Binding ConfigureCloudCommand}" />
+                            </Grid>
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <TextBlock Name="ModelCloudHeader" Text="{Binding Settings.Model.PrimaryHeader}" FontSize="16" FontWeight="SemiBold"
                          Foreground="{DynamicResource Text1}" />
               <ItemsControl ItemsSource="{Binding Settings.Model.Fields}"
                             ItemTemplate="{StaticResource ModelFieldRow}" />
@@ -729,6 +1353,9 @@
                   <TextBlock Text="{Binding Settings.Model.GpuLabel}" FontSize="13" Foreground="{DynamicResource Text1}" />
                   <TextBlock Text="{Binding Settings.Model.GpuNoteText}" FontSize="13"
                              Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <!-- user test 12-06 (#22): which card the built-in model ran on -->
+                  <TextBlock Name="GpuDeviceLine" Text="{Binding Settings.Model.GpuNote}" IsVisible="{Binding Settings.Model.GpuNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                             FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
                 </StackPanel>
                 <Button Grid.Column="1" Classes="mini" VerticalAlignment="Center"
                         Command="{Binding Settings.Model.ToggleGpuCommand}">

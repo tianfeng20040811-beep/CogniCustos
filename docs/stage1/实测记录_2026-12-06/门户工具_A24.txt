@@ -1,0 +1,56 @@
+偏离清单 A24：门户做成只读的 MCP 工具（portal.status、portal.read），12-06 晚，这台笔记本，Debug 版
+数据文件夹：D:\cc_a24（临时），设置：本机 Ollama qwen2.5:3b，关掉云端，不用 Thunderbird。
+先用 --portal-fake-read 读一次本进程里的假门户（127.0.0.1），并确认了 Essay 1：读 8 页，新 2 条，课件 1 份，待确认里剩 2 张门户卡。没有碰真门户。
+
+== 第一版：工具只列在工具表里（没有程序先查） ==
+time     : 6.2s
+answer   : {"action":"audit.recent","args:{}}
+time     : 0.5s
+answer   : {"action":"audit.recent","args:{}}
+time     : 0.2s
+answer   : {"action":"audit.recent","args:{}}
+三次都是同一个错的调用（工具选错、格式也不对），回答区直接显示了这段 JSON。
+
+== 改：问题里提到门户时，程序先经 MCP 调 portal.status，把结果附在问题后面，模型只负责说 ==
+-- 界面语言英文（命令行默认）：
+model    : Ollama · qwen2.5:3b
+asked    : 门户上最近有什么作业要交？
+time     : 1.8s
+answer   : The school portal shows that you have the following assignments and tests due from today on:
+- Thu 10 Dec: ABC101 assignment: Essay 1 (already in the tasks)
+- Sun 13 Dec: ABC101 assignment: Lab Report 3 (not in the tasks)
+- Wed 16 Dec: ABC101 test: Quiz 2 (waiting in To confirm)
+
+No course files are listed among the assignments and tests. If you need any further assistance, feel free to ask.
+stamp    : Ollama · qwen2.5:3b
+route    : chat
+sorted   : question
+tools    : mcp: 6 services, 24 tools, in-process
+（第 5、6 次同样的回答，1.5 秒。）
+-- 界面语言中文（UiLanguage zh-CN）：
+model    : Ollama · qwen2.5:3b
+asked    : 门户上最近有什么作业要交？
+time     : 2.0s
+answer   : 上次读取门户后，今天以后要交的作业和测验如下：
+- 12月10日 周四 23:59 ABC101 作业：Essay 1（已在任务里）
+- 12月13日 周日 17:00 ABC101 作业：Lab Report 3（没有放进任务）
+- 12月16日 周三 ABC101 测验：Quiz 2 closes（在待确认里）
+stamp    : Ollama · qwen2.5:3b
+route    : chat
+sorted   : question
+tools    : mcp: 6 services, 24 tools, in-process
+model    : Ollama · qwen2.5:3b
+asked    : 门户上最近有什么作业要交？
+time     : 1.5s
+answer   : 上次读取门户时，你有以下作业和测验要交：
+- 12月10日 周四 23:59 ABC101 作业：Essay 1（已在任务里）
+- 12月13日 周日 17:00 ABC101 作业：Lab Report 3（没有放进任务）
+- 12月16日 周三 ABC101 测验：Quiz 2 closes（在待确认里）
+stamp    : Ollama · qwen2.5:3b
+route    : chat
+sorted   : question
+tools    : mcp: 6 services, 24 tools, in-process
+
+对照假门户：Essay 1 已确认（在任务里）；Quiz 2 在待确认；Lab Report 3 读到了但没出卡（没进任务）。回答和这些一致，没有多编。
+注意：标题照门户原样，假门户日历事件的标题本身就是 "Quiz 2 closes"；测验页链接里 Moodle 隐藏的 "Quiz" 字样也会进标题（自检里是 "Test 1 Quiz"），这是原来的取标题方式，没有改，记进待定。
+没做：portal.read 的真实联网读取（要真门户和用户登录）；断网只在自检里用一个没人听的端口模拟。

@@ -1,0 +1,12 @@
+完整发布包实测（12-07 晚，这台笔记本）
+包：D:\CogniCustos-release\clean\CogniCustos-ver1.0.14_261201-dev-24b5471-win-x64.zip，1,237,859,285 字节，SHA-256 92620d84fdbb5d41bca97e8ee16b684b2a2dd5095a97e5fe629f2a9ecdf980c7
+提交：0b89d22（对话：「都要」的多种说法、只删助手自己说改了日历的句子、学校的日历句子留下、命令行 --then 多轮）和 24b5471（窗口：打字时没有蓝框、模型配置栏点一下就能输入、弹窗点外面就关、发出的图片看大图、U16/U17、示例卡日期写法），在 1181367 之上，本地分支 tf/stage1，没有推送。
+打包脚本：同 1181367 的命令，-ReadmeFile 用 D:\CogniCustos-tmp\readme-1207\README-run.md。打包时的检查：隐私（不带数据、设置、数据库）通过；新文件夹里 --check、--model-status、--measure --only machine 退出码都是 0。837 个文件（1181367 是 836 个，多出的那个没逐个查）。
+
+空文件夹验证（D:\CogniCustos-tmp\pkgverify9\cpu、gpu；内置模型、关云端、不用 Thunderbird、界面中文；--ask「用一句话介绍你自己」；不设 DOTNET_ROLL_FORWARD）：
+CPU：退出码 0，总时长 12.2 s，回答 6.5 s，内置 · Qwen2.5 1.5B，native-set.txt = avx2。
+显卡：退出码 0，总时长 9.1 s，回答 2.9 s，native-set.txt = vulkan+avx2。
+
+命令行：23 条老检查，和 15 条日常说法（内置 1.5B、Ollama qwen2.5 3B、7B 各一遍），见 图片进日历和无Ollama_命令行_12-07.txt 第九节。
+
+没做：别的电脑、断网（沙盒等用户重启后跑）、真实窗口里点一遍（界面测试 415 条在开发版上全过）。

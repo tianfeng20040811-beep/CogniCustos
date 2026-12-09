@@ -1,0 +1,29 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.AvatarLightbox"
+             x:DataType="vm:ShellViewModel"
+             IsVisible="{Binding Avatar.IsViewOpen}">
+
+  <!--
+    User test 12-06: the profile picture large. It sits on the window, outside the 1280x720 Viewbox, so the dark
+    layer covers the whole window (the letterbox bars too) and the picture's side is 75 % of the window's shorter
+    side, worked out again when the window changes size. A press on the dark layer or Escape closes it.
+  -->
+  <Panel>
+    <Border Name="AvatarLightboxBackdrop" Background="#99000000" PointerPressed="OnBackdropPressed" />
+    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+      <Border Name="AvatarLightboxFrame" CornerRadius="14" ClipToBounds="True" BoxShadow="0 24 60 0 #66000000"
+              HorizontalAlignment="Center">
+        <Image Name="AvatarLightboxImage" Source="{Binding Avatar.Image}" Stretch="UniformToFill"
+               RenderOptions.BitmapInterpolationMode="HighQuality" />
+      </Border>
+      <TextBlock Name="AvatarLightboxSize" Text="{Binding Avatar.ViewSizeText}" FontSize="13" Foreground="#F2FFFFFF"
+                 HorizontalAlignment="Center" />
+      <TextBlock Name="AvatarLightboxSmall" Text="{Binding Avatar.SmallPictureText}" IsVisible="{Binding Avatar.IsSmallPicture}"
+                 FontSize="12.5" Foreground="#F2FFE7A8" HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" />
+      <TextBlock Name="AvatarLightboxHint" Text="{DynamicResource Avatar.View.Hint}" FontSize="12" Foreground="#B3FFFFFF"
+                 HorizontalAlignment="Center" />
+    </StackPanel>
+  </Panel>
+</UserControl>

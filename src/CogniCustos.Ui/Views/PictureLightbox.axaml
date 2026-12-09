@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.PictureLightbox"
+             x:DataType="vm:ShellViewModel"
+             IsVisible="{Binding IsPictureViewOpen}">
+
+  <!--
+    User test 12-07: a picture sent to the assistant, large, like the profile picture's large view (AvatarLightbox). It
+    covers the whole window; the whole picture shows (not cropped), at most 90 % of the window's width, 80 % of its
+    height and twice the picture's own pixels. A press on the dark layer or Escape closes it.
+  -->
+  <Panel>
+    <Border Name="PictureLightboxBackdrop" Background="#99000000" PointerPressed="OnBackdropPressed" />
+    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+      <Border Name="PictureLightboxFrame" CornerRadius="10" ClipToBounds="True" BoxShadow="0 24 60 0 #66000000"
+              HorizontalAlignment="Center">
+        <Image Name="PictureLightboxImage" Source="{Binding ViewedPicture}" Stretch="Uniform"
+               RenderOptions.BitmapInterpolationMode="HighQuality" />
+      </Border>
+      <TextBlock Name="PictureLightboxHint" Text="{DynamicResource Avatar.View.Hint}" FontSize="12" Foreground="#B3FFFFFF"
+                 HorizontalAlignment="Center" />
+    </StackPanel>
+  </Panel>
+</UserControl>

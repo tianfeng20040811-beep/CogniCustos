@@ -51,6 +51,23 @@ public interface IModelProvider
     Task<float[]> EmbedAsync(string text, CancellationToken ct = default);
 }
 
+/// <summary>A model reached at a network address (Ollama, an OpenAI-compatible server).</summary>
+public interface INetworkModel { string BaseUrl { get; } }
+
+/// <summary>A provider that can hand its answer over piece by piece, so the first piece can be timed (design 08, F-M2).</summary>
+public interface IStreamingModelProvider : IModelProvider
+{
+    /// <param name="onText">Called for every non-empty piece of text, in order.</param>
+    Task<string> CompleteAsync(string system, string user, Action<string> onText, CancellationToken ct = default);
+}
+
+/// <summary>What Ollama reported at the end of one streamed answer (its own counters; durations in milliseconds).</summary>
+public sealed record ModelRunStats(double LoadMs, int PromptTokens, double PromptMs, int EvalTokens, double EvalMs)
+{
+    /// <summary>Generated tokens per second, from Ollama's own counters; null when it reported no time.</summary>
+    public double? TokensPerSecond => EvalMs > 0 ? EvalTokens / (EvalMs / 1000d) : null;
+}
+
 public interface IModelRouter
 {
     IReadOnlyList<IModelProvider> All { get; }
@@ -221,8 +238,20 @@ public interface IRawStore
     /// <summary>Application-only path to the bytes; no tool is allowed to expose this.</summary>
     string? ReadText(string id);
 
-    /// <summary>Application-only status change (kept / accepted / expired).</summary>
+    /// <summary>Application-only status change (kept / accepted / expired / binned).</summary>
     bool SetStatus(string id, string status);
+
+    /// <summary>Design 06, F10: the proposal made from this piece (so its card can offer the text). Default: not kept.</summary>
+    void LinkProposal(string id, string proposalId) { }
+
+    /// <summary>Design 06, F10: the piece a proposal was made from; null when none or not kept.</summary>
+    RawArtifact? ForProposal(string proposalId) => null;
+
+    /// <summary>
+    /// Deletes a row and its text file. The store only adds; a deletion happens only in a clean-up the student agreed to
+    /// (design 03, RB-5). Stores that cannot delete say false.
+    /// </summary>
+    bool Delete(string id) => false;
 
     /// <summary>
     /// Optional model summary for R1. Null (or a failing summarizer) means the store falls
@@ -257,11 +286,15 @@ public interface IRawStore
 /// One match. <paramref name="Page"/> and <paramref name="DocumentId"/> say where it came from, for
 /// the source line under an answer; <paramref name="Text"/> is the whole passage, for the model.
 /// </summary>
-public sealed record KnowledgeHit(string Source, string Snippet, double Score, int? Page = null, long? DocumentId = null, string? Text = null);
+/// <param name="PassageId">The stored passage (design 06, F3); null for hits that are not passages (the app's own docs).</param>
+/// <param name="Via">keyword, vector or both: which search found it.</param>
+public sealed record KnowledgeHit(string Source, string Snippet, double Score, int? Page = null, long? DocumentId = null, string? Text = null,
+    long? PassageId = null, string? Via = null);
 
 /// <summary>One stored material. <paramref name="Kind"/>: material, textbook, summary or web.</summary>
 public sealed record KnowledgeDocument(
-    long Id, string Name, string Kind, string? Path, int Pages, IReadOnlyList<int> EmptyPages, int Passages, DateTimeOffset ImportedAt);
+    long Id, string Name, string Kind, string? Path, int Pages, IReadOnlyList<int> EmptyPages, int Passages, DateTimeOffset ImportedAt,
+    string Author = "user", string? SourceRef = null, string Representation = "original", int Vectors = 0);
 
 /// <summary>Material to store: its pages' text, and the provenance every stored row carries.</summary>
 public sealed record MaterialImport(
@@ -290,6 +323,9 @@ public sealed record Reminder(string Id, string Text, DateTimeOffset DueAt, bool
 /// <summary>Result of the local check that runs before anything is sent to a cloud model.</summary>
 public sealed record SensitiveCheckResult(bool Flagged, IReadOnlyList<string> Reasons, string RedactedPreview)
 {
+    /// <summary>Design 05, F16: true only when the local model really looked and gave a verdict.</summary>
+    public bool ModelLooked { get; init; }
+
     public static SensitiveCheckResult Clean(string text) =>
         new(false, Array.Empty<string>(), text.Length <= 200 ? text : text[..200] + "…");
 }
@@ -311,7 +347,9 @@ public sealed record OutboundRecord(
     int Length,
     bool Flagged,
     string Decision,
-    IReadOnlyList<string> Reasons);
+    IReadOnlyList<string> Reasons,
+    string? Check = null,
+    int? CheckMs = null);
 
 public interface IOutboundAudit
 {
@@ -331,4 +369,13 @@ public interface ISelfDocs
     Task<int> IndexAsync(CancellationToken ct = default);
     IReadOnlyList<KnowledgeHit> Search(string query, int topK = 5);
     string Root { get; }
+}
+
+/// <summary>A prompt plus its answer room does not fit the local model's context window (design 04, B4).</summary>
+public sealed class PromptTooLongException(int tokens, int limit)
+    : Exception($"the prompt needs {tokens} tokens; the model holds {limit}")
+{
+    public int Tokens { get; } = tokens;
+
+    public int Limit { get; } = limit;
 }

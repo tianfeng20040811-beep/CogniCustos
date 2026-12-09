@@ -38,54 +38,135 @@ public sealed class SensitiveContentChecker : ISensitiveContentChecker
     };
 
     private readonly IModelRouter _models;
-    private readonly bool _useModel;
+    private readonly Func<bool> _useModel;
+    private DateTimeOffset? _warmAt;
 
-    public SensitiveContentChecker(IModelRouter models, bool useModel = false)
+    /// <summary>The local model looks at most this much of what the student typed (design 05, K2).</summary>
+    public const int ScreenChars = 400;
+    public static readonly TimeSpan ScreenLimitWarm = TimeSpan.FromSeconds(8);
+    public static readonly TimeSpan ScreenLimitCold = TimeSpan.FromSeconds(25);
+    public static readonly TimeSpan WarmWindow = TimeSpan.FromMinutes(4);
+
+    public SensitiveContentChecker(IModelRouter models, bool useModel = false) : this(models, () => useModel) { }
+
+    public SensitiveContentChecker(IModelRouter models, Func<bool> useModel)
     {
         _models = models;
         _useModel = useModel;
     }
 
-    public async Task<SensitiveCheckResult> CheckAsync(string text, CancellationToken ct = default)
+    public TimeSpan WarmLimit { get; set; } = ScreenLimitWarm;
+    public TimeSpan ColdLimit { get; set; } = ScreenLimitCold;
+    public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
+
+    private static readonly string[] Categories = ["password", "id_number", "contact", "bank", "health", "other"];
+
+    /// <summary>K4: one line, NO or YES:category; anything else is null (not done). Read strictly.</summary>
+    public static (bool Flagged, string? Category)? ParseVerdict(string? reply)
+    {
+        if (string.IsNullOrWhiteSpace(reply)) return null;
+        var line = reply.Replace("\r", "").Split('\n')[0].Trim().TrimStart('"', '\'', '*', '`', ' ', '“').Trim();
+        var upper = line.ToUpperInvariant();
+        if (upper.StartsWith("NO") && (upper.Length == 2 || !char.IsLetter(upper[2]))) return (false, null);
+        if (upper.StartsWith("YES") && (upper.Length == 3 || !char.IsLetter(upper[3])))
+        {
+            var lower = line.ToLowerInvariant();
+            var found = Categories.Select(c => (c, At: lower.IndexOf(c, StringComparison.Ordinal))).Where(x => x.At >= 0)
+                .OrderBy(x => x.At).Select(x => x.c).FirstOrDefault();
+            if (found is null && lower.Contains("bank")) found = "bank";
+            return (true, found ?? "other");
+        }
+        if (line.StartsWith("否") || line.StartsWith("没有")) return (false, null);
+        if (line.StartsWith("是")) return (true, "other");
+        return null;
+    }
+
+    /// <summary>
+    /// K2–K5: the model on this computer looks at the first 400 characters of what the student typed,
+    /// within 8 seconds when it ran lately and 25 otherwise. Never a cloud model, a hosted name or another computer.
+    /// </summary>
+    public async Task<ScreenOutcome> ScreenAsync(string text, CancellationToken ct = default)
+    {
+        var model = OnDevice.Reasoning(_models);
+        if (model is null) return new ScreenOutcome(ScreenKind.NoLocalModel, null, null, 0, 0);
+        text ??= string.Empty;
+        var part = text.Length <= ScreenChars ? text : ClipSafely(text, ScreenChars);
+        var warm = _warmAt is { } at && Clock() - at <= WarmWindow;
+        var limit = warm ? WarmLimit : ColdLimit;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stop.CancelAfter(limit);
+        try
+        {
+            var reply = await model.CompleteAsync(PromptCatalog.Segment(PromptKeys.GuardPrivacy, "system"),
+                PromptCatalog.Segment(PromptKeys.GuardPrivacy, "question") + "\n" + part, stop.Token)
+                .WaitAsync(limit, ct).ConfigureAwait(false);
+            var ms = (int)clock.ElapsedMilliseconds;
+            if (ParseVerdict(reply) is not { } verdict) return new ScreenOutcome(ScreenKind.Failed, null, model.Id, ms, part.Length);
+            _warmAt = Clock();
+            if (verdict.Flagged) return new ScreenOutcome(ScreenKind.Flagged, verdict.Category, model.Id, ms, part.Length);
+            return new ScreenOutcome(part.Length < text.Length ? ScreenKind.TooLong : ScreenKind.Clean, null, model.Id, ms, part.Length);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested && (clock.Elapsed >= limit || stop.IsCancellationRequested))
+        {
+            stop.Cancel(); // nothing keeps running in the background
+            return new ScreenOutcome(ScreenKind.TimedOut, null, model.Id, (int)clock.ElapsedMilliseconds, part.Length);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return new ScreenOutcome(ScreenKind.Failed, null, model.Id, (int)clock.ElapsedMilliseconds, part.Length);
+        }
+    }
+
+    /// <summary>The fixed sentence used to load the local model (design 05, K13). It holds nothing the student wrote.</summary>
+    public const string WarmUpText = "The weather is nice today.";
+
+    /// <summary>
+    /// Design 05, K13: let the local model answer one fixed sentence so the first real check is warm.
+    /// True when it gave a verdict (the warm clock then starts); false with no local model, a timeout or a failure.
+    /// </summary>
+    public async Task<bool> WarmUpAsync(CancellationToken ct = default)
+    {
+        var outcome = await ScreenAsync(WarmUpText, ct).ConfigureAwait(false);
+        return outcome.Kind is ScreenKind.Clean or ScreenKind.Flagged or ScreenKind.TooLong;
+    }
+
+    /// <summary>The rules alone: no model is asked (the gateway's preview, design 05 K2).</summary>
+    public static SensitiveCheckResult CheckRules(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return SensitiveCheckResult.Clean(text ?? "");
+        var reasons = RuleReasons(text);
+        return new SensitiveCheckResult(reasons.Count > 0, reasons, Redact(text));
+    }
 
+    private static List<string> RuleReasons(string text)
+    {
         var reasons = new List<string>();
         foreach (var (name, pattern) in Rules)
         {
             var m = pattern.Match(text);
             if (m.Success) reasons.Add($"{name}: {Mask(m.Value)}");
         }
+        return reasons;
+    }
 
-        if (_useModel)
+    public async Task<SensitiveCheckResult> CheckAsync(string text, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return SensitiveCheckResult.Clean(text ?? "");
+
+        var reasons = RuleReasons(text);
+        var looked = false;
+
+        // the second opinion stays on the device and runs only when the rules found nothing (K1, K3)
+        if (reasons.Count == 0 && _useModel())
         {
-            // the second opinion must stay on the device: a cloud model is never asked whether
-            // text may go to the cloud
-            var provider = _models.All.FirstOrDefault(p =>
-                p.Role == ModelRole.Reasoning && p.IsAvailable && p is not ICloudModelProvider && p is not StandbyModelProvider);
-            if (provider is not null)
-            {
-                try
-                {
-                    var reply = await provider.CompleteAsync(
-                        PromptCatalog.Segment(PromptKeys.GuardPrivacy, "system"),
-                        PromptCatalog.Segment(PromptKeys.GuardPrivacy, "question")
-                        + "\n\n" + Truncate(text, MaxCheckedChars),
-                        ct).ConfigureAwait(false);
-                    var head = reply.Trim().ToUpperInvariant();
-                    if (head.StartsWith("YES"))
-                        reasons.Add("local-model: " + Truncate(reply.Trim(), 80));
-                }
-                catch
-                {
-                    // A model that cannot answer must not make the gate look clean-by-model;
-                    // the rule layer already ran, so the decision stays rule-based.
-                }
-            }
+            var outcome = await ScreenAsync(text, ct).ConfigureAwait(false);
+            if (outcome.Kind == ScreenKind.Flagged) reasons.Add("local-model: " + outcome.Category);
+            looked = outcome.Kind is ScreenKind.Flagged or ScreenKind.Clean or ScreenKind.TooLong;
         }
 
         var redacted = Redact(text);
-        return new SensitiveCheckResult(reasons.Count > 0, reasons, redacted);
+        return new SensitiveCheckResult(reasons.Count > 0, reasons, redacted) { ModelLooked = looked };
     }
 
     /// <summary>

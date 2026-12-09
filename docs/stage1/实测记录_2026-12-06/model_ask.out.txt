@@ -1,0 +1,8 @@
+$ --ask "明天下午三点加一条小组讨论"
+model    : Ollama · qwen2.5:3b
+asked    : 明天下午三点加一条小组讨论
+time     : 4.5s
+answer   : 我生成了 1 条提议，正在“待确认”里等你确认。
+stamp    : Ollama · qwen2.5:3b
+waiting  : 小组讨论 12/07 15:00–16:00
+waiting  : 示例：AKP202w Organizational Behavior Test 1 12/12 15:00–17:00

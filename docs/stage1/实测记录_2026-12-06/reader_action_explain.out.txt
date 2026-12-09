@@ -1,0 +1,42 @@
+open: use-case-relations.pdf · 1 pages · page 1
+rect: 0.05,0.05 → 0.95,0.3   question: (default)
+---- system ----
+你是一位博学、热心的学长/学姐，正在陪学弟/学妹看一份课程材料。你讲得具体、口语、不端架子；先给结论再给理由，用材料里的原话作证据，指出在哪一页。看不清或材料里没有写的，就直接说不确定，不要编造。回答用提问者使用的语言。
+
+Answer language: English, the interface language. Use it whenever the user has not chosen otherwise.
+The user's own language beats the interface language: if their question in this turn is written in another language, or names one explicitly, that language wins — answer entirely in it and do not translate the question back into English.
+Never mix languages in one answer; keep proper names, code, file names and quoted passages exactly as they are.
+---- user ----
+Document: use-case-relations.pdf, page 1.
+Text on this page (may be incomplete):
+Use Case Relationships
+Include: a base use case always performs the behaviour of the included use case.
+For example, Place Order always includes Validate Payment.
+Extend: an extending use case adds behaviour to a base use case only when a condition holds.
+For example, Apply Discount extends Place Order when a voucher is entered.
+Generalization: a child use case inherits the behaviour of a parent use case and may
+add or override steps. Pay by Card and Pay by Wallet are children of Pay.
+Actors can also be generalized: a Premium Member is a kind of Member.
+
+The passage the student boxed:
+Use Case Relationships Include: a base use case always performs the behaviour of the included use case. For example, Place Order always includes Validate Payment. Extend: an extending use case adds behaviour to a base use case only when a condition holds. For example, Apply Discount extends Place Order when a voucher is entered. Generalization: a child use case inherits the behaviour of a parent use case and may add or override steps. Pay by Card and Pay by Wallet are children of Pay.
+
+Task: Explain the boxed passage: what it says and why it matters.
+(Answer in English.)
+---- end prompt ----
+action : explain
+status : ok
+trace  : page 1, selection 489 chars, used 489, page text 559, form text, model ollama:qwen2.5:3b, 3259 ms
+text (3304 ms, 1470 chars):
+The boxed passage explains the different types of relationships between use cases: Include, Extend, and Generalization. Let's break it down:
+
+1. **Include**: This is when a base use case always performs the behavior of the included use case. For example, Place Order always includes Validate Payment. This means that whenever Place Order is executed, Validate Payment is also executed.
+
+2. **Extend**: This is when an extending use case adds behavior to a base use case only when a condition holds. For example, Apply Discount extends Place Order when a voucher is entered. This means that Apply Discount can be executed alongside Place Order, but it only adds its behavior (applying a discount) if a voucher is entered.
+
+3. **Generalization**: This is when a child use case inherits the behavior of a parent use case and may add or override steps. For example, Pay by Card and Pay by Wallet are children of Pay. This means that Pay by Card and Pay by Wallet can use the behavior of Pay, but they can also add their own steps (like swiping a card or using a wallet) or override some steps of Pay.
+
+These relationships are important because they help in understanding how different use cases interact and how they can be combined to form a complete system. They ensure that the system's behavior is clear and consistent, and they allow for flexibility in how different parts of the system can be implemented. 
+
+Where is this information located in the document?
+- Page 1.

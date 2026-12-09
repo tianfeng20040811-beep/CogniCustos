@@ -1,0 +1,23 @@
+$ --mail-demo <temp>\mail
+01-exam.eml          card, exam, important; D6 09:00-11:00 at DK A; no caution
+02-assignment.eml    card, assignment, important; due D9 23:59; caution: due clock
+03-registration.eml  card, admin, not important; no date, task only; caution: no date
+04-urgent.eml        card, exam, important; no date; no tags, addresses or script in the text
+05-bookstore.eml     no card (promo)
+06-thanks.eml        no card (routine)
+
+$ --mail-read
+mail     : new 6, read before 0, cards 4, routine 1, promo 1, unreadable 0, left out 0, problem None, other None
+waiting  : [!Card.Tag.Mail!] [!Mail.Category.Exam!] Urgent: exam system update
+           from Academic Office ¡¤ academic.office@example.net ¡¤ !Portal.When.Yesterday!; attachments 0
+           facts ""; caution "!Mail.Caution.NoDate!"
+waiting  : [!Mail.Tag.Normal!] [!Mail.Category.Admin!] Semester 2 course registration
+           from Academic Office ¡¤ academic.office@example.edu ¡¤ 12/3 11:30; attachments 0
+           facts ""; caution "!Mail.Caution.NoDate!"
+waiting  : [!Card.Tag.Mail!] [!Mail.Category.Assignment!] DEF204 Assignment 2: submission deadline
+           from DEF204 Course Team ¡¤ def204@cs.example.edu ¡¤ !Portal.When.Yesterday!; attachments 2
+           facts "!Mail.Due!"; caution "!Mail.Caution.DueClock!"
+waiting  : [!Card.Tag.Mail!] [!Mail.Category.Exam!] ABC101 Midterm Exam: venue and time
+           from ABC101 Lecturer ¡¤ abc101@cs.example.edu ¡¤ !Portal.When.Yesterday!; attachments 1
+           facts "!Mail.DayFormat! 09:00¨C11:00" at DK A; caution ""
+store    : tasks 2, calendar entries 1

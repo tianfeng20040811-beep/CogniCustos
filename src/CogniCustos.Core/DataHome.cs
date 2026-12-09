@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace CogniCustos.Core;
 
 /// <summary>What <see cref="DataHome.Prepare"/> decided: where the data is, and whether it moved.</summary>
@@ -14,11 +16,18 @@ public sealed record DataHomeResult(string Root, bool Migrated, string? MovedFro
 /// A data folder left next to the program (the old layout) is copied over once, on first start.
 /// It is copied rather than moved: if anything goes wrong the old folder is still there, and a
 /// marker file in the new folder records where it came from.
+///
+/// Every copy goes into a staging folder first and only then into place, so a copy that stops half way
+/// leaves nothing behind: the first-start copy is tried again at the next start, and "apply and copy"
+/// can simply be pressed again (01 section 6 of the 12-05 designs).
 /// </summary>
 public static class DataHome
 {
     public const string FolderName = "CogniCustos";
     public const string MarkerFileName = "migrated-from.txt";
+
+    /// <summary>Where a copy is put together before it moves into place; removed whether it worked or not.</summary>
+    public const string StagingFolderName = ".copying";
 
     /// <summary>Set to a folder to run on a different home (tests, portable use).</summary>
     public const string RootVariable = "COGNICUSTOS_HOME";
@@ -45,6 +54,8 @@ public static class DataHome
     {
         root = Path.GetFullPath(root);
         Directory.CreateDirectory(root);
+        var staging = Path.Combine(root, StagingFolderName);
+        TryDeleteFolder(staging); // what a copy that did not finish left last time
 
         if (string.IsNullOrWhiteSpace(legacyRoot)) return new DataHomeResult(root, false, null, null);
 
@@ -54,7 +65,11 @@ public static class DataHome
 
         try
         {
-            CopyFolder(legacyRoot, root);
+            // all or nothing: the copy is put together aside and moved in only once it is complete, so a
+            // copy that fails leaves the new home empty and the next start tries again
+            CopyFolder(legacyRoot, staging, null);
+            MoveContents(staging, root);
+            TryDeleteFolder(staging);
             File.WriteAllText(Path.Combine(root, MarkerFileName),
                 $"{DateTimeOffset.Now:O}{Environment.NewLine}from: {legacyRoot}{Environment.NewLine}");
             log?.Invoke($"data moved from {legacyRoot} to {root}");
@@ -62,10 +77,11 @@ public static class DataHome
         }
         catch (Exception ex)
         {
-            log?.Invoke("data move failed: " + ex.Message);
+            TryDeleteFolder(staging);
+            log?.Invoke("data move failed: " + ex.GetType().Name);
             return new DataHomeResult(root, false, null, PromptLanguage.L(
-                $"旧数据目录里的内容没能复制过来（{ex.Message}）；原目录仍保留在 {legacyRoot}。",
-                $"The old data folder could not be copied ({ex.Message}); it is still at {legacyRoot}."));
+                $"旧版本的数据这次没能复制过来，下次启动会再试一次；原来的数据还在 {legacyRoot}。",
+                $"The data of the earlier version could not be copied this time; the next start tries again. It is still at {legacyRoot}."));
         }
     }
 
@@ -102,10 +118,43 @@ public static class DataHome
             }
         }
 
+        // the program's own data folder first; among the neighbours, the one whose database was written
+        // last (a folder's own time does not change when the database inside it is written)
         return candidates
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(folder => Directory.GetLastWriteTimeUtc(folder))
+            .OrderByDescending(folder => SameFolder(folder, beside))
+            .ThenByDescending(LastDataWrite)
             .FirstOrDefault();
+    }
+
+    private static DateTime LastDataWrite(string folder)
+    {
+        string[] files =
+        [
+            Path.Combine(folder, "state", "cognicustos.db"), Path.Combine(folder, "cognicustos.db"),
+            Path.Combine(folder, "state", "settings.json"), Path.Combine(folder, "settings.json"),
+        ];
+        var times = files.Where(File.Exists).Select(File.GetLastWriteTimeUtc).ToList();
+        return times.Count == 0 ? Directory.GetLastWriteTimeUtc(folder) : times.Max();
+    }
+
+    /// <summary>
+    /// The configured data folder can be used: it is there and holds the database. When it is not (a drive
+    /// not plugged in, a folder deleted, another disk on that letter), the app starts on the default
+    /// folder instead of creating an empty one there.
+    /// </summary>
+    public static bool HoldsData(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder)) return false;
+        try
+        {
+            var full = Path.GetFullPath(folder);
+            return Directory.Exists(full) && File.Exists(Path.Combine(full, "state", "cognicustos.db"));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -120,28 +169,54 @@ public static class DataHome
 
     /// <summary>
     /// Copies the data to another folder (a different drive, typically). The old folder is left
-    /// untouched, so switching back is only a setting change.
+    /// untouched. The target must be empty (or not there yet); the copy is put together in a staging
+    /// folder and moved in only when complete, so a failure leaves the target as it was and pressing
+    /// again works. A database is copied through SQLite's backup, so a copy taken while the app runs is
+    /// consistent. <paramref name="progress"/> gets 0..1 by bytes.
     /// </summary>
-    public static DataHomeResult MoveData(string from, string to, Action<string>? log = null)
+    public static DataHomeResult MoveData(string from, string to, Action<string>? log = null,
+        IProgress<double>? progress = null, CancellationToken ct = default)
     {
         from = Path.GetFullPath(from);
         to = Path.GetFullPath(to);
 
         if (SameFolder(from, to) || !Directory.Exists(from)) return new DataHomeResult(to, false, null, null);
 
-        Directory.CreateDirectory(to);
+        if (Inside(to, from))
+            return new DataHomeResult(to, false, null, PromptLanguage.L(
+                "新的数据文件夹不能放在现在的数据文件夹里面，没有复制。",
+                "The new data folder cannot be inside the current one; nothing was copied."));
+
+        var staging = Path.Combine(to, StagingFolderName);
+        if (Directory.Exists(to) && Directory.EnumerateFileSystemEntries(to)
+                .Any(e => !string.Equals(Path.GetFileName(e), StagingFolderName, StringComparison.OrdinalIgnoreCase)))
+            return new DataHomeResult(to, false, null, PromptLanguage.L(
+                "这个文件夹里已经有东西，没有复制。请选一个空文件夹。",
+                "That folder is not empty, so nothing was copied. Choose an empty folder."));
+
         try
         {
-            CopyFolder(from, to);
+            Directory.CreateDirectory(to);
+            TryDeleteFolder(staging);
+            CopyFolder(from, staging, progress, ct);
+            MoveContents(staging, to);
+            TryDeleteFolder(staging);
             log?.Invoke($"data copied from {from} to {to}");
             return new DataHomeResult(to, true, from, null);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            TryDeleteFolder(staging);
+            return new DataHomeResult(to, false, null, PromptLanguage.L(
+                "已取消，没有复制，也没有换数据文件夹。", "Cancelled. Nothing was copied and the data folder is unchanged."));
+        }
         catch (Exception ex)
         {
-            log?.Invoke("data copy failed: " + ex.Message);
+            TryDeleteFolder(staging);
+            log?.Invoke("data copy failed: " + ex.GetType().Name);
             return new DataHomeResult(to, false, null, PromptLanguage.L(
-                $"数据没能复制过去（{ex.Message}）；原目录仍在 {from}。",
-                $"The data could not be copied ({ex.Message}); it is still at {from}."));
+                $"数据没能复制过去，新文件夹里没有留下复制了一半的文件；数据文件夹没有换，原来的数据还在 {from}。",
+                $"The data could not be copied; no half copy was left in the new folder. The data folder is unchanged and the data is still at {from}."));
         }
     }
 
@@ -165,18 +240,112 @@ public static class DataHome
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
             StringComparison.OrdinalIgnoreCase);
 
-    private static void CopyFolder(string from, string to)
+    /// <summary>
+    /// Folders in the data folder that are not data and are never copied. portal-profile is the school
+    /// portal's sign-in window (WebView2PortalLogin.ProfileFolderName): it stays at its fixed place, holds the
+    /// live sign-in and may be in use, and 退出并清除 deletes only that one folder, so a copy would outlive it.
+    /// </summary>
+    public static IReadOnlyList<string> NotDataFolders { get; } = ["portal-profile", "portal-cookies.bin"];
+
+    private static void CopyFolder(string from, string to, IProgress<double>? progress, CancellationToken ct = default)
     {
+        var files = new List<(string File, string Relative, long Size)>();
         foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(from, file);
-            var target = Path.Combine(to, relative);
+            var top = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+            if (NotDataFolders.Contains(top, StringComparer.OrdinalIgnoreCase)) continue;
+            if (string.Equals(top, StagingFolderName, StringComparison.OrdinalIgnoreCase)) continue;
+            // the journal belongs to the open database; the backup below takes a consistent copy instead
+            if (file.EndsWith(".db-journal", StringComparison.OrdinalIgnoreCase)) continue;
+            files.Add((file, relative, new FileInfo(file).Length));
+        }
 
-            // a database file must not be copied while it is open elsewhere; the copy below is a
-            // plain byte copy, and the app has not opened anything yet at this point
+        var total = Math.Max(1L, files.Sum(f => f.Size));
+        long done = 0;
+        progress?.Report(0);
+        Directory.CreateDirectory(to);
+        foreach (var (file, relative, size) in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            var target = Path.Combine(to, relative);
             var folder = Path.GetDirectoryName(target);
             if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
-            File.Copy(file, target, overwrite: false);
+            CopyOne(file, target);
+            done += size;
+            progress?.Report(Math.Min(1.0, (double)done / total));
+        }
+    }
+
+    /// <summary>
+    /// One file. A database goes through SQLite's online backup, which is consistent even while the app has it
+    /// open; anything that is not a readable database is copied byte for byte.
+    /// </summary>
+    private static void CopyOne(string file, string target)
+    {
+        if (file.EndsWith(".db", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using (var source = new SqliteConnection(new SqliteConnectionStringBuilder
+                       { DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+                using (var copy = new SqliteConnection(new SqliteConnectionStringBuilder
+                       { DataSource = target, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+                {
+                    source.Open();
+                    copy.Open();
+                    source.BackupDatabase(copy);
+                }
+
+                return;
+            }
+            catch (SqliteException)
+            {
+                // not a database after all (or an unreadable one): fall back to the plain copy below
+                try { if (File.Exists(target)) File.Delete(target); } catch (IOException) { }
+            }
+        }
+
+        File.Copy(file, target, overwrite: false);
+    }
+
+    /// <summary>
+    /// Moves what the staging folder holds into <paramref name="to"/>: a folder that is not there yet moves
+    /// whole, one that is there is merged file by file; a file already there is kept (never overwritten).
+    /// </summary>
+    private static void MoveContents(string staging, string to)
+    {
+        foreach (var directory in Directory.EnumerateDirectories(staging))
+        {
+            var target = Path.Combine(to, Path.GetFileName(directory));
+            if (!Directory.Exists(target)) Directory.Move(directory, target);
+            else MoveContents(directory, target);
+        }
+
+        foreach (var file in Directory.EnumerateFiles(staging))
+        {
+            var target = Path.Combine(to, Path.GetFileName(file));
+            if (!File.Exists(target)) File.Move(file, target);
+        }
+    }
+
+    /// <summary><paramref name="inner"/> is <paramref name="outer"/> or a folder below it.</summary>
+    private static bool Inside(string inner, string outer)
+    {
+        var a = Path.TrimEndingDirectorySeparator(Path.GetFullPath(inner)) + Path.DirectorySeparatorChar;
+        var b = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outer)) + Path.DirectorySeparatorChar;
+        return a.StartsWith(b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void TryDeleteFolder(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception)
+        {
+            // a folder still in use is removed at the next start
         }
     }
 }

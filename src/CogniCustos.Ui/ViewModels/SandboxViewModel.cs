@@ -15,7 +15,12 @@ public sealed record SandboxSection(string Key, string Text, DateTime? UpdatedAt
 
 /// <summary>What one request did: asked, looked up, proposed, answered.</summary>
 public sealed record SandboxRequest(DateTime At, string Question, string Model, IReadOnlyList<string> Retrieved,
-    IReadOnlyList<string> Proposals, string Answer, int AnswerId, bool Checked);
+    IReadOnlyList<string> Proposals, string Answer, int AnswerId, bool Checked)
+{
+    /// <summary>Who answered and how the request was sorted (design 05, L9); null on older records.</summary>
+    public AnswerStamp? Stamp { get; init; }
+    public AnswerRoute? Route { get; init; }
+}
 
 /// <summary>One section on the page: what the AI (or the user) wrote there, editable in place.</summary>
 public sealed class SandboxSectionRow : ObservableObject
@@ -122,7 +127,19 @@ public sealed class SandboxRequestRow
 
     public string Question => Request.Question;
 
-    public string ModelLine => string.Format(Localizer.Get("Sandbox.Model"), Request.Model);
+    // a request the program answered itself (a study plan) names no model
+    public string ModelLine => Request.Model.StartsWith("program", StringComparison.Ordinal)
+        ? Localizer.Get("Sandbox.Program")
+        : string.Format(Localizer.Get("Sandbox.Model"), Request.Model);
+
+    /// <summary>The same line as under the answer; older records without a route keep <see cref="ModelLine"/>.</summary>
+    public bool HasRoute => Request.Route is not null && RouteLine.Length > 0;
+
+    public bool NoRoute => !HasRoute;
+
+    public string RouteLine => Request.Route is null ? string.Empty : RouteText.Line(Request.Route, Request.Stamp);
+
+    public string BasisLine => Request.Route is null ? string.Empty : RouteText.Basis(Request.Route);
 
     public bool HasRetrieved => Request.Retrieved.Count > 0;
 
@@ -182,6 +199,82 @@ public sealed class SandboxViewModel : ObservableObject
         });
         SaveGuidanceCommand = new RelayCommand(SaveGuidance);
         CancelGuidanceCommand = new RelayCommand(() => IsEditingGuidance = false);
+        ClearCommand = new RelayCommand(Clear);
+        CancelClearCommand = new RelayCommand(DisarmClear);
+    }
+
+    private int _count;
+    private bool _clearArmed;
+    private string? _cleared;
+    private Avalonia.Threading.DispatcherTimer? _disarm;
+
+    /// <summary>"显示最近 30 条，共 N 条。只保留 90 天内的最近 500 条。", or what the last clearing removed.</summary>
+    public string CountText => _cleared ?? string.Format(Localizer.Get("Sandbox.Requests.Count"), Requests.Count, _count);
+
+    public bool CanClear => _count > 0 || Requests.Count > 0;
+
+    public bool ClearArmed
+    {
+        get => _clearArmed;
+        private set
+        {
+            if (!Set(ref _clearArmed, value)) return;
+            OnPropertyChanged(nameof(ClearLabel));
+            OnPropertyChanged(nameof(ClearWarn));
+        }
+    }
+
+    public string ClearLabel => Localizer.Get(_clearArmed ? "Sandbox.Clear.Armed" : "Sandbox.Clear");
+
+    public string ClearWarn => _clearArmed ? string.Format(Localizer.Get("Sandbox.Clear.Warn"), Math.Max(_count, Requests.Count)) : string.Empty;
+
+    public RelayCommand ClearCommand { get; }
+    public RelayCommand CancelClearCommand { get; }
+
+    /// <summary>Two presses (L8): the first arms the button for 8 seconds, the second deletes.</summary>
+    private void Clear()
+    {
+        if (!CanClear) return;
+        if (!ClearArmed)
+        {
+            ClearArmed = true;
+            try
+            {
+                _disarm?.Stop();
+                _disarm = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                _disarm.Tick += (_, _) => DisarmClear();
+                _disarm.Start();
+            }
+            catch (InvalidOperationException) { /* no dispatcher (tests): the arming simply stays */ }
+            return;
+        }
+
+        DisarmClear();
+        var (removed, failure) = _source.SandboxClearRequests();
+        if (failure is not null)
+        {
+            Message = failure;
+            return;
+        }
+
+        Refresh();
+        _cleared = string.Format(Localizer.Get("Sandbox.Cleared"), removed);
+        OnPropertyChanged(nameof(CountText));
+    }
+
+    public void DisarmClear()
+    {
+        _disarm?.Stop();
+        ClearArmed = false;
+    }
+
+    /// <summary>Leaving the page puts the count back in place of "cleared" and disarms the button.</summary>
+    public void Left()
+    {
+        DisarmClear();
+        if (_cleared is null) return;
+        _cleared = null;
+        OnPropertyChanged(nameof(CountText));
     }
 
     public ObservableCollection<SandboxSectionRow> Sections { get; } = [];
@@ -284,8 +377,14 @@ public sealed class SandboxViewModel : ObservableObject
         Requests.Clear();
         foreach (var request in requests.OrderByDescending(r => r.At))
             Requests.Add(new SandboxRequestRow(request, this));
+        try { _count = _source.SandboxRequestCount(); }
+        catch (Exception) { _count = Requests.Count; }
         OnPropertyChanged(nameof(HasRequests));
         OnPropertyChanged(nameof(NoRequests));
+        OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(CanClear));
+        OnPropertyChanged(nameof(ClearLabel));
+        OnPropertyChanged(nameof(ClearWarn));
     }
 
     public void RefreshText() => Refresh();

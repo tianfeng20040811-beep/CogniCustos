@@ -31,9 +31,11 @@ public static class ThunderbirdMail
 
     private const int MaxBodyChars = 4000;
 
+    /// <summary>Thunderbird's profiles; COGNICUSTOS_THUNDERBIRD_ROOT points tests at a made-up one (design 11, R33).</summary>
     public static string ProfilesRoot =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Thunderbird", "Profiles");
+        Environment.GetEnvironmentVariable("COGNICUSTOS_THUNDERBIRD_ROOT") is { Length: > 0 } root
+            ? root
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Thunderbird", "Profiles");
 
     /// <summary>Profiles that actually exist on this machine.</summary>
     public static IReadOnlyList<string> DiscoverProfiles(string? root = null)
@@ -169,9 +171,15 @@ public static class ThunderbirdMail
         return folders.OrderByDescending(f => f.Bytes).ToList();
     }
 
-    /// <summary>The newest messages of one mbox, newest first.</summary>
+    /// <summary>The newest messages of one mbox, newest first (the tuple older callers use).</summary>
     public static IReadOnlyList<(string MessageId, string Subject, string From, DateTime Date, string Body)> ReadRecent(
-        string mboxPath, int max = 20)
+        string mboxPath, int max = 20) =>
+        ReadRecentParsed(mboxPath, max)
+            .Select(m => (m.MessageId, m.Subject, m.FromRaw, m.SentAt?.UtcDateTime ?? DateTime.MinValue, m.Body))
+            .ToList();
+
+    /// <summary>The newest messages of one mbox, read whole (design 11, F1), newest first.</summary>
+    public static IReadOnlyList<ParsedMail> ReadRecentParsed(string mboxPath, int max = 20)
     {
         if (!File.Exists(mboxPath)) return [];
 
@@ -190,25 +198,22 @@ public static class ThunderbirdMail
             .Where(s => s.Trim().Length > 0)
             .ToList();
 
-        var messages = new List<(string MessageId, string Subject, string From, DateTime Date, string Body)>();
+        var messages = new List<ParsedMail>();
         foreach (var segment in segments)
         {
-            var headerEnd = segment.IndexOf("\n\n", StringComparison.Ordinal);
-            if (headerEnd <= 0) continue;
-
-            var headers = segment[..headerEnd];
-            var body = segment[(headerEnd + 2)..];
-
-            var subject = DecodeHeader(Header(headers, "Subject") ?? "(无主题)");
-            var from = DecodeHeader(Header(headers, "From") ?? "");
-            var date = ParseDate(Header(headers, "Date") ?? Header(headers, "Received"));
-
-            var messageId = (Header(headers, "Message-ID") ?? "").Trim().Trim('<', '>');
-            messages.Add((messageId, subject, from, date, ReadableBody(headers, body)));
+            if (segment.IndexOf("\n\n", StringComparison.Ordinal) <= 0) continue;
+            try
+            {
+                messages.Add(MailMessageParser.Parse(segment));
+            }
+            catch
+            {
+                // one message that cannot be read does not stop the others
+            }
         }
 
         return messages
-            .OrderByDescending(m => m.Date)
+            .OrderByDescending(m => m.SentAt ?? DateTimeOffset.MinValue)
             .Take(max)
             .ToList();
     }
@@ -427,8 +432,10 @@ public static class ThunderbirdMail
 /// The email source the daily fetch really uses: Thunderbird's folders, newest first.
 /// No account setup, no protocol, no credentials — just what the user already has.
 /// </summary>
-public sealed class ThunderbirdMailSource : IInfoSource
+public sealed class ThunderbirdMailSource : IInfoSource, IMailSourceReport
 {
+    public MailSourceReport LastReport { get; private set; } = new("thunderbird", "Thunderbird", 0, 0, 0, MailTrouble.None);
+
     private readonly int _perFolder;
     private readonly Func<bool> _enabled;
 
@@ -461,23 +468,34 @@ public sealed class ThunderbirdMailSource : IInfoSource
         var items = new List<FetchedItem>();
         if (!_enabled()) return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
 
-        foreach (var folder in _selected())
+        var selected = _selected().ToList();
+        if (selected.Count == 0)
+        {
+            var any = ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles()).Count > 0;
+            LastReport = new MailSourceReport("thunderbird", "Thunderbird", 0, 0, 0, any ? MailTrouble.NoMailboxSelected : MailTrouble.ThunderbirdMissing);
+            return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
+        }
+
+        foreach (var folder in selected)
         {
             ct.ThrowIfCancellationRequested();
 
-            foreach (var message in ThunderbirdMail.ReadRecent(folder.Path, _perFolder))
+            foreach (var message in ThunderbirdMail.ReadRecentParsed(folder.Path, _perFolder))
             {
                 // Message-ID is the natural identity; without one, the folder + date +
                 // subject still separates two different mails well enough
+                var date = message.SentAt?.UtcDateTime ?? DateTime.MinValue;
                 var key = message.MessageId.Length > 0
                     ? "mail:" + message.MessageId
-                    : $"mail:{folder.Account}/{folder.Folder}|{message.Date:O}|{message.Subject}";
+                    : $"mail:{folder.Account}/{folder.Folder}|{date:O}|{message.Subject}";
 
                 items.Add(new FetchedItem("email", $"Thunderbird · {folder.Label}/{folder.Folder}",
-                    message.Subject, message.Body, null, key, message.From, message.Date));
+                    message.Subject, message.Body, null, key, message.FromRaw.Length > 0 ? message.FromRaw : null,
+                    message.SentAt?.LocalDateTime, message, null, folder.Label, folder.Folder));
             }
         }
 
+        LastReport = new MailSourceReport("thunderbird", "Thunderbird", items.Count, 0, 0, MailTrouble.None);
         return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
     }
 }

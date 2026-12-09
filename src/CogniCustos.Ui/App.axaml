@@ -14,7 +14,12 @@
   </Application.Resources>
 
   <Application.Styles>
-    <FluentTheme />
+    <!-- design 08, U4: check boxes, selected text and focus use the app's accent, not the system blue -->
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#FF4C5FD5" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
     <StyleInclude Source="avares://CogniCustos.Ui/Styles/Controls.axaml" />
   </Application.Styles>
 

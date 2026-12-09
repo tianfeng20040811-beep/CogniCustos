@@ -126,6 +126,12 @@ public static class UpdateService
                     PromptLanguage.L($"发现新版本 {latest}，但这个发布没有 zip 包。",
                         $"A newer release ({latest}) exists but it has no zip asset."));
 
+            // the tag becomes a folder name: refuse anything that is not one plain name
+            if (tag is "." or ".." || tag.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                return new UpdateCheckResult(false, current, latest, null,
+                    PromptLanguage.L("最新发布的版本号不能用作文件夹名，没有下载。",
+                        "The latest release tag cannot be used as a folder name; nothing was downloaded."));
+
             var folder = Path.Combine(Path.GetFullPath(updatesRoot), tag);
             var zipPath = Path.Combine(folder, "package.zip");
             Directory.CreateDirectory(folder);
@@ -147,8 +153,15 @@ public static class UpdateService
 
             // the package carries its own "CogniCustos/" top level, so unpacking it anywhere gives
             // one complete program folder; the tag folder above it is the version, not a wrapper
+            // start from an empty tag folder (only the zip just downloaded): a half-finished earlier
+            // unpack or an old "app" folder would make the extract fail or end up inside the program
+            foreach (var entry in Directory.GetFileSystemEntries(folder))
+            {
+                if (string.Equals(Path.GetFileName(entry), "package.zip", StringComparison.OrdinalIgnoreCase)) continue;
+                if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                else File.Delete(entry);
+            }
             var program = Path.Combine(folder, "CogniCustos");
-            if (Directory.Exists(program)) Directory.Delete(program, recursive: true);
 
             ZipFile.ExtractToDirectory(zipPath, folder);
 

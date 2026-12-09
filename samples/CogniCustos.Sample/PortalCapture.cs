@@ -13,6 +13,18 @@ namespace CogniCustos.Sample;
 /// </summary>
 internal static class PortalCapture
 {
+    /// <summary>True when the folder or any folder above it holds a ".git" folder or file (a work tree or a worktree link).</summary>
+    public static bool InsideGitWorkTree(string folder)
+    {
+        for (var dir = new DirectoryInfo(Path.GetFullPath(folder)); dir is not null; dir = dir.Parent)
+        {
+            var git = Path.Combine(dir.FullName, ".git");
+            if (Directory.Exists(git) || File.Exists(git)) return true;
+        }
+
+        return false;
+    }
+
     public static int Run(string[] args)
     {
         // the console is GBK on a Chinese Windows; without this the Chinese lines print as garbage
@@ -24,11 +36,22 @@ internal static class PortalCapture
             return 2;
         }
 
+        // design 03, C3 (PT11): captured pages hold real course content, so the folder is always named, and never one
+        // inside a git work tree (where it could be committed by accident)
         var index = Array.IndexOf(args, "--portal-capture");
-        var target = index + 1 < args.Length && !args[index + 1].StartsWith("--", StringComparison.Ordinal)
-            ? args[index + 1]
-            : "portal-fixtures";
-        var outDir = Path.GetFullPath(target);
+        if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+        {
+            Console.WriteLine("--portal-capture <folder>: name a folder outside any repository for the captured pages.");
+            return 2;
+        }
+
+        var outDir = Path.GetFullPath(args[index + 1]);
+        if (InsideGitWorkTree(outDir))
+        {
+            Console.WriteLine("Refused: that folder is inside a git work tree; captured pages must not end up in a repository.");
+            return 2;
+        }
+
         Directory.CreateDirectory(outDir);
 
         // USM runs Moodle under a course-site prefix: "/my/" at the host root does not exist,
@@ -41,21 +64,18 @@ internal static class PortalCapture
         var profileIndex = Array.IndexOf(args, "--portal-profile");
         var profile = profileIndex >= 0 && profileIndex + 1 < args.Length
             ? Path.GetFullPath(args[profileIndex + 1])
-            : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CogniCustos", "portal-profile");
+            : WebView2PortalLogin.DefaultProfileDirectory;
 
         Console.WriteLine("等一下会打开一个浏览器窗口：在里面登录，登录成功后点「完成登录」。");
         Console.WriteLine($"  种子地址：{seed}");
         Console.WriteLine($"  样本目录：{outDir}");
         Console.WriteLine($"  浏览器档案：{profile}（第二次运行通常不用再登录）");
 
-        var login = WebView2PortalLogin.RunAsync(new PortalLoginOptions(
-            seed,
-            profile,
-            "登录学校门户（登录后点「完成登录」）")).GetAwaiter().GetResult();
+        var login = WebView2PortalLogin.RunAsync(new PortalLoginOptions(seed, profile, PortalLoginTexts.Default))
+            .GetAwaiter().GetResult();
 
-        Console.WriteLine("登录：" + login.Message);
+        // the end and the cookie names (never values): this is the command line, where they help diagnose a sign-in
+        Console.WriteLine($"登录：{login.End} {login.Diagnostics}");
         if (!login.Ok) return 2;
 
         var session = new PortalSession();
@@ -67,7 +87,8 @@ internal static class PortalCapture
         var labels = seedHost.Split('.', StringSplitOptions.RemoveEmptyEntries);
         if (labels.Length >= 3) allowed.Add(string.Join('.', labels[^2..]));
 
-        var reader = new PortalReader(new PortalFetcher(), () => allowed, session);
+        // the same spacing as the app: one request at a time, 300-500 ms apart
+        var reader = new PortalReader(new PortalFetcher(), () => allowed, session, new PortalThrottle());
         var scan = new PortalCrawler(reader).ScanAsync(seed).GetAwaiter().GetResult();
         Console.WriteLine("抓取：" + scan.Summary);
         foreach (var note in scan.Notes) Console.WriteLine("  说明：" + note);
@@ -76,7 +97,7 @@ internal static class PortalCapture
         {
             Console.WriteLine("没有读到任何页面——Cookie 很可能没有被门户接受。");
             Console.WriteLine("  会话主机：" + (session.IsEmpty ? "(空)" : string.Join(", ", session.Hosts)));
-            Console.WriteLine("  已知 Cookie：" + login.Message);
+            Console.WriteLine("  已知 Cookie：" + login.Diagnostics);
             Console.WriteLine("  请把这几行发给我，我按 Cookie 的 domain/path 判断是被过滤了还是登录没生效。");
         }
 

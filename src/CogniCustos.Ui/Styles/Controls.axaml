@@ -2,6 +2,27 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <!-- ===== flat icon button ===== -->
+  <!-- global search (三层规划 十.2): result and recent rows; the chosen one has the today tint -->
+  <Style Selector="Button.searchRow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.searchRow /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.searchRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+  <Style Selector="Button.searchRow.selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+  <Style Selector="TextBlock.late">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+
   <Style Selector="Button.icon">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -223,6 +244,31 @@
 
   <Style Selector="Button.chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="#FFF0F4F3" />
+  </Style>
+
+  <!-- a source under an answer (design 06, 5.5): white, a hairline edge, one line, 32 high -->
+  <Style Selector="Button.sourceChip">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="MaxWidth" Value="276" />
+    <Setter Property="Padding" Value="10,4" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.sourceChip /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.sourceChip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <!-- a material in the knowledge-base list (design 06, 5.1); the selected one is tinted -->
+  <Style Selector="Border.kbRow.selected">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
   </Style>
 
   <!-- a text-only action (show more, import, only this one): the link colour, 32 high to hit -->
@@ -482,6 +528,17 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="MinHeight" Value="0" />
   </Style>
+  <!-- user test 12-07: no blue box (or grey box) around the text while typing or pointing; the pill is the frame, the caret
+       shows where the typing goes -->
+  <Style Selector="TextBox.pill:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="TextBox.pill:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
 
   <!-- ===== re-layout v2: left navigation (option A) ===== -->
   <Style Selector="Button.nav">
@@ -621,10 +678,52 @@
   <Style Selector="Button.mini.filled:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="#FF3F51BF" />
   </Style>
-  <!-- the main action when it cannot be used yet: clearly off, not a broken blue button -->
-  <Style Selector="Button.mini.filled:disabled /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource AccentDisabled}" />
-    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  <!-- design 08, G2: a button that cannot be used looks the same in every class, the main action too:
+       light grey, grey text, a thin edge (not a pale blue with white text nobody can read) -->
+  <Style Selector="Button.mini:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.mini.filled:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.mini.danger:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.mini.ghost:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.primaryAction:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.secondaryAction:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.tab:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.chipGhost:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.dangerOutline:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ButtonOffBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource ButtonOffInk}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ButtonOffLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <!-- design 06, F7: a search result line (shared with the global search): two lines, a soft tint when pointed at -->
+  <Style Selector="Button.searchRow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="MinHeight" Value="46" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.searchRow /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.searchRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+  <!-- a passage the student came to from a search result -->
+  <Style Selector="Border.passage.marked">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+
+  <!-- design 08, U6: the notice bar; the whole bar is the button that closes it -->
+  <Style Selector="Button.noticeBar">
+    <Setter Property="Padding" Value="14,9" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{DynamicResource NoticeInk}" />
+  </Style>
+  <Style Selector="Button.noticeBar /template/ ContentPresenter#PART_ContentPresenter, Button.noticeBar:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.noticeBar:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource NoticeBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource NoticeInk}" />
+  </Style>
+
+  <!-- icon and link buttons have no surface: only the text or glyph turns grey -->
+  <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.link:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
   </Style>
 
   <!-- a whole day column of the 7-day strip is one button -->
@@ -658,6 +757,13 @@
   </Style>
   <Style Selector="Button.dayColumn.today Border.stripChip">
     <Setter Property="Background" Value="{DynamicResource TodayChip}" />
+  </Style>
+  <!-- a deadline on the 7-day strip (design 12, 5.2) -->
+  <Style Selector="Border.stripChip.deadline">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+  </Style>
+  <Style Selector="Button.dayColumn.today Border.stripChip.deadline">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
   </Style>
   <Style Selector="Border.surface.note">
     <Setter Property="Background" Value="{DynamicResource NoteBg}" />
@@ -694,6 +800,24 @@
     <Setter Property="Padding" Value="6,1" />
     <Setter Property="Margin" Value="0,0,0,2" />
   </Style>
+  <Style Selector="Border.dayChip TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <!-- design 12, F13: a waiting item: clear background, a thin border, quieter text -->
+  <Style Selector="Border.dayChip.waiting">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.dayChip.waiting TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Border.dayChip.deadline">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+  </Style>
+  <Style Selector="Border.dayChip.deadline TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
   <Style Selector="TextBlock.dayMore">
     <Setter Property="FontSize" Value="11" />
     <Setter Property="Foreground" Value="{DynamicResource Text3}" />
@@ -701,7 +825,8 @@
   </Style>
   <!-- the count is the compact form of the chips: hidden until the month is narrow -->
   <Style Selector="TextBlock.dayCount">
-    <Setter Property="FontSize" Value="10" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Margin" Value="4,0,0,0" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
     <Setter Property="IsVisible" Value="False" />
   </Style>
@@ -720,7 +845,21 @@
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Padding" Value="12,8,4,8" />
+  </Style>
+  <!-- a deadline row: a 3-wide red bar on the left -->
+  <Style Selector="Border.entryRow.deadline">
+    <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+  </Style>
+  <!-- the frame around a day row: transparent until a reminder marks it, so nothing jumps -->
+  <Style Selector="Border.rowFrame">
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1.5" />
+    <Setter Property="CornerRadius" Value="11" />
     <Setter Property="Margin" Value="0,0,0,8" />
+  </Style>
+  <Style Selector="Border.rowFrame.highlight">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
 
   <!-- the destructive second press -->
@@ -752,10 +891,29 @@
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
     <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
   </Style>
+  <!-- user test 12-07: no blue box while typing; a field looks as it does under the pointer, the caret shows where the words go -->
   <Style Selector="TextBox.field:focus /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="{DynamicResource Card}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
     <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <!-- user test 12-07: a box typed into inside a row (the settings' model rows): the row is the frame, so no frame of its own -->
+  <Style Selector="TextBox.inline">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="TextBox.inline:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="TextBox.inline:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
   </Style>
 
   <!-- date pickers look like the other fields, and show the same unambiguous date in both languages -->
@@ -775,6 +933,17 @@
   <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox">
     <Setter Property="Padding" Value="12,0,0,0" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <!-- user test 12-07: no blue box while typing a date either: the picker looks as it does under the pointer -->
+  <Style Selector="CalendarDatePicker:focus-within /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
   </Style>
 
   <!-- the label on an inbox item ("important mail"): red, because it asks for attention -->
@@ -884,9 +1053,40 @@
   <Style Selector="Button.tab.active">
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
+  <!-- user test 12-06 (#2): the chosen tab looks like the chosen navigation item; hovering keeps the colour -->
   <Style Selector="Button.tab.active /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource Card}" />
-    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Button.tab.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- user test 12-06 (#7): a light variant for a row of secondary actions that must not be overlooked -->
+  <Style Selector="Button.mini.soft /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentSoft}" />
+  </Style>
+  <Style Selector="Button.mini.soft:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftHover}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentSoftHover}" />
+  </Style>
+  <Style Selector="Button.mini.soft:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentDisabled}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentSoft}" />
+  </Style>
+
+  <!-- user test 12-06 (#15): selected text everywhere, instead of the theme's dark blue under grey words -->
+  <Style Selector="SelectableTextBlock">
+    <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBg}" />
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBg}" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource Text1}" />
   </Style>
 
   <!-- review sheet: one line per kept explanation -->
@@ -1032,6 +1232,27 @@
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
   </Style>
 
+  <!-- design 14, 5.1: the reader's quick bar; six fit one row at 1280x720 -->
+  <Style Selector="Button.mini.quick">
+    <Setter Property="Padding" Value="10,0" />
+  </Style>
+  <Style Selector="Button.mini.quick:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+  </Style>
+  <Style Selector="Button.mini.quick.running:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <Style Selector="TextBlock.counter">
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+  </Style>
+  <Style Selector="TextBlock.counter.over">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+
   <!-- the small week: a cell per day, grey on white cards and white in grey bubbles -->
   <Style Selector="Border.thumbCell">
     <Setter Property="Width" Value="28" />
@@ -1051,6 +1272,331 @@
     <Setter Property="BorderThickness" Value="1.5" />
     <!-- the outline is drawn inside the cell: less padding keeps today's bars 20 wide like the others -->
     <Setter Property="Padding" Value="2.5,3.5,2.5,0" />
+  </Style>
+
+  <!-- ===== school portal (plan section 十.3) ===== -->
+  <!-- its tag is blue like the study plan's: a look, not an alarm (red stays for urgent mail) -->
+  <Style Selector="Border.tagChip.portal">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+  </Style>
+  <Style Selector="Border.tagChip.portal TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- what kind of change a portal card is: grey, amber when a time moved -->
+  <Style Selector="Border.kindChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.kindChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Border.kindChip.warn">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.kindChip.warn TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+  <!-- moved earlier, into the coming week -->
+  <Style Selector="Border.kindChip.urgent">
+    <Setter Property="Background" Value="{DynamicResource BadgeRed}" />
+  </Style>
+  <Style Selector="Border.kindChip.urgent TextBlock">
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+
+  <!-- the course code after a portal card's title: outlined, quieter than the tags -->
+  <Style Selector="Border.courseChip">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="6,1" />
+  </Style>
+  <Style Selector="Border.courseChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+
+  <!-- submitted or not, as the portal says: amber "not yet", green "submitted" -->
+  <Style Selector="Border.statusChip">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="9,3" />
+  </Style>
+  <Style Selector="Border.statusChip TextBlock">
+    <Setter Property="FontSize" Value="12.5" />
+  </Style>
+  <Style Selector="Border.statusChip.warn">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.statusChip.warn TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+  <!-- not installed / not set up / not tried yet: a quiet outline, never red (design 04, 5.2) -->
+  <Style Selector="Border.statusChip.off">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.statusChip.off TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Border.modelBadge.none">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.modelBadge.none TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+  <Style Selector="Border.statusChip.ok">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.statusChip.ok TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+
+  <!-- a time change: the old date struck through and faint, an arrow, then the new one (class fact) -->
+  <Style Selector="Border.factStrip TextBlock.factOld">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="TextDecorations" Value="Strikethrough" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.factStrip TextBlock.factArrow">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- "任务里只记日期" after the portal's time of day -->
+  <Style Selector="Border.factStrip TextBlock.factNote">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- the line under a portal card: what confirming does; amber when it cannot be confirmed now -->
+  <Style Selector="TextBlock.portalLine">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="TextBlock.portalLine.blocked">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+
+  <!-- a mail card's caution line (shared with design 07): what the program filled in by rule -->
+  <Style Selector="TextBlock.cautionLine">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <!-- the mail status line on To confirm: amber when a read did not work -->
+  <Style Selector="TextBlock.mailStatus">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="TextBlock.mailStatus.warn">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+  <Style Selector="TextBlock.mailFactLabel">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="Margin" Value="0,2" />
+  </Style>
+  <Style Selector="SelectableTextBlock.mailFact">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Margin" Value="0,2" />
+  </Style>
+
+  <!-- above the first card of one portal read: "学校门户 · 今天 14:05 读取 · 5 条" -->
+  <Style Selector="TextBlock.batchHeader">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="Margin" Value="4,0,0,0" />
+  </Style>
+
+  <!-- the three steps of the portal card: a dot per step (ticked, current, still to come) joined by a line -->
+  <Style Selector="Border.stepDot">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.stepDot TextBlock">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.stepDot.done">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.stepDot.done TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+  <Style Selector="Border.stepDot.now">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Border.stepDot.now TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Border.stepLine">
+    <Setter Property="Width" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource Hairline}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.stepTitle">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- the sign-in state: grey not signed in, green signed in, amber expired -->
+  <Style Selector="Border.loginChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="9,3" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.loginChip TextBlock">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Border.loginChip.on">
+    <Setter Property="Background" Value="{DynamicResource LocalBadge}" />
+  </Style>
+  <Style Selector="Border.loginChip.on TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+  </Style>
+  <Style Selector="Border.loginChip.expired">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+  </Style>
+  <Style Selector="Border.loginChip.expired TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
+  </Style>
+
+  <!-- "已保存" after the portal address -->
+  <Style Selector="TextBlock.savedNote">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- one number of a read's result: "2 新的截止" -->
+  <Style Selector="Border.countBlock">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Margin" Value="0,0,8,8" />
+  </Style>
+  <Style Selector="Border.countBlock TextBlock.countNumber">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.countBlock TextBlock.countLabel">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- a link that reads as part of the text ("去待确认看看（5）›", "查看读取记录 ›"); muted for sign-out -->
+  <Style Selector="Button.textLink">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4,0" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.textLink /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="Button.textLink:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <Style Selector="Button.textLink:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+  </Style>
+  <!-- a secondary action that removes something (sign out and clear): an outlined button in red text, a pale red on
+       hover; never filled, so the step keeps its one filled button (design 01, 5; real portal check 12-06) -->
+  <!-- a refusal under a field (the save folder could not be used): the alert colour -->
+  <Style Selector="TextBlock.okNote">
+    <Setter Property="Foreground" Value="{DynamicResource OkInk}" />
+  </Style>
+  <Style Selector="TextBlock.okNote.failed">
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+  </Style>
+
+  <Style Selector="Button.dangerOutline">
+    <Setter Property="Background" Value="{DynamicResource Card}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.dangerOutline /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.dangerOutline:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />
+  </Style>
+
+  <Style Selector="Button.textLink.muted">
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+
+  <!-- what the portal reader can and cannot do: a green tick before each line -->
+  <Style Selector="TextBlock.tickGlyph">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource LocalBadgeInk}" />
+    <Setter Property="Margin" Value="0,4,8,0" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+  </Style>
+
+  <!-- the result of one portal request in the privacy section; a request that got nothing is outlined -->
+  <Style Selector="Border.accessChip">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.accessChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+  </Style>
+  <Style Selector="Border.accessChip.failed">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Text3}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="7,1" />
+  </Style>
+  <Style Selector="Border.accessChip.failed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="TextBlock.accessWhere">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
   </Style>
 
 </Styles>

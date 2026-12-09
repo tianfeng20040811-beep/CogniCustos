@@ -23,12 +23,34 @@ public sealed record UpdateOutcome(bool HasUpdate, string Current, string Latest
 /// study plan is answered with the drafted <paramref name="Plan"/>: the panel then writes the
 /// answer itself and shows the small week with "view plan".
 /// </summary>
-public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, StudyPlanSnapshot? Plan = null);
+/// <summary>
+/// An answer for the assistant panel and the notes shown above it. <paramref name="Plan"/>: the program answered a
+/// study-plan request with this picture; <paramref name="OfferPlan"/>: a view or cancel found no draft, so the
+/// answer offers 「排学习计划」.
+/// </summary>
+public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, StudyPlanSnapshot? Plan = null, bool OfferPlan = false)
+{
+    /// <summary>Who really answered (design 04, T5); null: no stamp (a failed call).</summary>
+    public AnswerStamp? Stamp { get; init; }
+
+    /// <summary>How the request was sorted and what was done (design 05, L1); null: the stamp alone.</summary>
+    public AnswerRoute? Route { get; init; }
+
+    /// <summary>The card a picture turn staged (design 07); the answer then offers 「去待确认」.</summary>
+    public string? PendingReference { get; init; }
+
+    /// <summary>User test 12-06 (#19): buttons under the answer; pressing one sends its label as the student's next message.</summary>
+    public IReadOnlyList<string>? Choices { get; init; }
+
+    /// <summary>The materials and pages this answer used (design 06, F3), shown as tags under it.</summary>
+    public IReadOnlyList<AnswerSourceInfo> Sources { get; init; } = [];
+
+    /// <summary>Design 06, F6: unconfirmed material the answer mentioned, each with a "查看" chip.</summary>
+    public IReadOnlyList<UnconfirmedMaterialInfo> Unconfirmed { get; init; } = [];
+}
 
 public interface IShellDataSource
 {
-    IReadOnlyList<ReminderItem> Today();
-
     (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard();
 
     // ---------- calendar: the user's own entries ----------
@@ -103,6 +125,27 @@ public interface IShellDataSource
         return text is null ? null : new AssistantReply(text, []);
     }
 
+    /// <summary>The same question with its cloud wait reported and the switch to the local model wired (design 04, W4).</summary>
+    Task<AssistantReply?> AskReplyAsync(string instruction, AskProgress progress) => AskReplyAsync(instruction);
+
+    // ---------- which model each role uses (design 04, G8) ----------
+
+    Task<IReadOnlyList<ModelRoleRow>> ModelRolesAsync(bool probe = true) => Task.FromResult<IReadOnlyList<ModelRoleRow>>([]);
+
+    Task<string?> SetModelChoiceAsync(string role, string key) =>
+        Task.FromResult<string?>(CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported"));
+
+    string? SetCloudEnabled(bool enabled) => CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported");
+
+    Task<ModelTestResult> TestModelRoleAsync(string role, bool cloudLine, CancellationToken ct = default) =>
+        Task.FromResult(new ModelTestResult(false, 0, CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported")));
+
+    Task<string?> InstallRoleModelAsync(string role, string key, IProgress<double> progress, CancellationToken ct = default) =>
+        Task.FromResult<string?>(CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Unsupported"));
+
+    /// <summary>The Ollama address Core really uses (the window used to say "fixed").</summary>
+    string OllamaAddress() => "http://127.0.0.1:11434";
+
     /// <summary>What the settings page shows on the "Small local model" row.</summary>
     string LocalModelStatus();
 
@@ -133,6 +176,16 @@ public interface IShellDataSource
     /// <summary>Saves a new data folder and copies the existing data there. Null on success.</summary>
     string? ChangeDataRoot(string path) => null;
 
+    /// <summary>
+    /// The same off the UI thread, with the copy's progress (0..1): the new folder is saved only once the copy
+    /// has succeeded. Null on success, else one sentence.
+    /// </summary>
+    Task<string?> ChangeDataRootAsync(string path, IProgress<double>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult(ChangeDataRoot(path));
+
+    /// <summary>One sentence about something that happened at start-up (a data folder that could not be found); null when nothing did.</summary>
+    string? StartupNotice => null;
+
     /// <summary>The running build's version, as "major.minor.build".</summary>
     string AppVersion() => string.Empty;
 
@@ -161,6 +214,12 @@ public interface IShellDataSource
     (string Status, bool Available, bool Enabled) ThunderbirdMail();
 
     bool SetUseThunderbird(bool enabled);
+
+    /// <summary>Design 11, F10: the mails newly read in one read (its <c>ReadId</c>), at most <paramref name="limit"/>.</summary>
+    IReadOnlyList<MailReadItem> MailReadItems(string readId, int limit) => [];
+
+    /// <summary>Design 11, R40: true once after Thunderbird was switched on for the first time and only inboxes were ticked.</summary>
+    bool TakeThunderbirdFirstOn() => false;
 
     /// <summary>Mailbox folders found in Thunderbird, with the on/off state.</summary>
     IReadOnlyList<MailFolderInfo> MailFolders();
@@ -207,6 +266,12 @@ public interface IShellDataSource
 
     /// <summary>Is the bundled model running on the GPU?</summary>
     bool GpuEnabled();
+
+    /// <summary>User test 12-06 (#22): the graphics card the built-in model ran on; empty until it ran on one.</summary>
+    string GpuDevice() => string.Empty;
+
+    /// <summary>12-06: the built-in model is getting the graphics card ready for its first answer (may take about a minute once per computer).</summary>
+    bool GpuPreparing() => false;
 
     /// <summary>Turn hardware acceleration on/off. Null on success, else the reason.</summary>
     string? SetGpu(bool enabled);
@@ -263,6 +328,86 @@ public interface IShellDataSource
     /// <summary>The latest request records, newest first, at most <paramref name="limit"/>.</summary>
     IReadOnlyList<SandboxRequest> SandboxRequests(int limit) => [];
 
+    // ---------- a picture in the chat (proposal UC03; design 07) ----------
+
+    /// <summary>Asked before a picture is attached or sent: fresh, not a remembered answer.</summary>
+    Task<ImageInputInfo> ImageInputStatusAsync() => Task.FromResult(ImageInputInfo.Unsupported);
+
+    /// <summary>One message with a picture (PNG bytes, already scaled): read on this computer first, then answered.</summary>
+    Task<AssistantReply?> AskWithImageAsync(string instruction, byte[] png,
+        IProgress<ImageAskProgress>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult<AssistantReply?>(new AssistantReply(CogniCustos.Ui.Localization.Localizer.Get("Composer.Image.Unsupported"), []));
+
+    // ---------- where portal course files are saved (real portal check, 12-06) ----------
+
+    PortalFilesInfo PortalFiles() => PortalFilesInfo.NotAvailable;
+
+    /// <summary>Null puts it back to the default; null on success, else why not.</summary>
+    string? SetPortalFilesRoot(string? folder) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Unsupported");
+
+    string? SetPortalCourseFolder(string code, string? folder) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Unsupported");
+
+    /// <summary>Opens a folder in the file manager, with one file selected when given.</summary>
+    void OpenFolder(string folder, string? selectFile) { }
+
+    // ---------- knowledge base (proposal UC04, UC05; design 06 F1-F3) ----------
+
+    /// <summary>Every material, newest first.</summary>
+    IReadOnlyList<KnowledgeDocumentInfo> KnowledgeDocuments() => [];
+
+    /// <summary>One material as it is now; null when it is no longer stored (a source tag clicked later).</summary>
+    KnowledgeDocumentInfo? KnowledgeDocument(string documentId) => null;
+
+    /// <summary>Reads files off the UI thread and writes nothing; the source keeps what it read until confirm or discard.</summary>
+    Task<KnowledgeImportPreview> KnowledgeReadAsync(IReadOnlyList<string> paths,
+        IProgress<KnowledgeReadProgress>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult(KnowledgeImportPreview.NotAvailable);
+
+    /// <summary>The student pressed confirm: everything this preview read successfully goes into the knowledge base.</summary>
+    Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, CancellationToken ct = default) =>
+        Task.FromResult(new KnowledgeImportResult([], [], CogniCustos.Ui.Localization.Localizer.Get("Knowledge.Error.Unsupported")));
+
+    void KnowledgeDiscard(string previewId) { }
+
+    /// <summary>Null on success, else why not.</summary>
+    string? KnowledgeDelete(string documentId) => CogniCustos.Ui.Localization.Localizer.Get("Knowledge.Error.Unsupported");
+
+    /// <summary>The local-model check before the cloud (design 05, K9); not on the UI thread.</summary>
+    OutboundCheckInfo OutboundModelCheck() => OutboundCheckInfo.Unsupported;
+
+    /// <summary>Switch it on or off; null on success, else why not.</summary>
+    string? SetOutboundModelCheck(bool on) => CogniCustos.Ui.Localization.Localizer.Get("Privacy.ModelCheck.Unsupported");
+
+    /// <summary>Global search (三层规划 十.2): the student's own things matching the words; not on the UI thread.</summary>
+    IReadOnlyList<SearchResult> Search(string query) => [];
+
+    /// <summary>Recent searches, newest first (at most 8 kept).</summary>
+    IReadOnlyList<string> RecentSearches() => [];
+
+    /// <summary>Keep a term after a result was opened (a flagged term is not kept).</summary>
+    void RememberSearch(string term) { }
+
+    /// <summary>Remove one recent search, or all of them when null.</summary>
+    void ForgetSearch(string? term) { }
+
+    /// <summary>Design F1: the MCP tool services and the switch; not on the UI thread (reading can start them).</summary>
+    McpInfo McpState() => McpInfo.Unsupported;
+
+    /// <summary>Tools through MCP (on) or called directly (off); null on success, else why not.</summary>
+    string? SetMcp(bool on) => null;
+
+    /// <summary>How many request records there are (design 05, L9).</summary>
+    int SandboxRequestCount() => 0;
+
+    /// <summary>Deletes every request record and the work log (L8): how many were removed, or why not.</summary>
+    (int Removed, string? Failure) SandboxClearRequests() => (0, CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Clear.Unsupported"));
+
+    /// <summary>The guide's topics in the interface language, in order (design 05, U8); empty: no guide.</summary>
+    IReadOnlyList<GuideTopicInfo> GuideTopics() => [];
+
+    /// <summary>One guide topic in the interface language; null when it cannot be read.</summary>
+    GuideTopicText? GuideTopic(string id) => null;
+
     /// <summary>The user marks something the AI wrote as checked. Null on success, else the reason.</summary>
     string? SandboxMarkChecked(int entryId) =>
         CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
@@ -315,6 +460,19 @@ public interface IShellDataSource
     /// </summary>
     string? ConfirmStudyPlan(IReadOnlyCollection<string> chosen) =>
         CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
+
+    /// <summary>
+    /// The same, saying which of the blocks were really written (the done toast counts them, R7). The default
+    /// trusts <see cref="ConfirmStudyPlan"/>: every chosen key on success, none on failure.
+    /// </summary>
+    (IReadOnlyList<string> Written, string? Failure) ConfirmStudyPlanBlocks(IReadOnlyCollection<string> chosen)
+    {
+        var failure = ConfirmStudyPlan(chosen);
+        return (failure is null ? chosen.ToList() : [], failure);
+    }
+
+    /// <summary>A one-time notice (a draft withdrawn because every block in it was over): taking it clears it.</summary>
+    string? TakeStudyPlanNotice() => null;
 
     /// <summary>Drop the waiting draft (the proposal is rejected). Null on success.</summary>
     string? DiscardStudyPlan() => CogniCustos.Ui.Localization.Localizer.Get("Plan.Error.Unsupported");
@@ -415,17 +573,105 @@ public interface IShellDataSource
     /// <summary>Whether a session cookie is currently held for that domain.</summary>
     bool WebCookieSet(string host);
 
-    /// <summary>The course-site dashboard the portal reads (empty until set).</summary>
+    // ---------- the school portal (plan section 十.3) ----------
+    // Every portal problem comes back as a value (PortalProblem); the UI words it from Lang keys.
+
+    /// <summary>The saved portal address, or the suggested default when none is saved (pre-fills the box).</summary>
     string PortalSeedUrl() => string.Empty;
 
-    /// <summary>Remember a new seed address. Null on success, else the reason it was refused.</summary>
-    string? SetPortalSeedUrl(string url) => "portal not wired";
+    /// <summary>Remember a new portal address. Null on success, else one sentence.</summary>
+    string? SetPortalSeedUrl(string url) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Error.NotAvailable");
 
-    /// <summary>Open the sign-in window once and keep the session in memory; returns a status line.</summary>
-    Task<string> PortalSignInAsync() => Task.FromResult("portal not wired");
+    /// <summary>What the settings card shows.</summary>
+    PortalStatusInfo PortalStatus() => PortalStatusInfo.NotWired;
 
-    /// <summary>Read the portal, extract the dated events, and stage one confirmation card per event.</summary>
-    Task<string> PortalScanAsync() => Task.FromResult("portal not wired");
+    /// <summary>Open the sign-in window; the session stays in memory. Cancelling the token closes the window.</summary>
+    Task<PortalSignInResult> PortalSignInAsync(CancellationToken ct) =>
+        Task.FromResult(new PortalSignInResult(PortalSignInOutcome.Unsupported));
+
+    /// <summary>
+    /// Forget the session and delete the sign-in window's browser folder (only a folder named
+    /// portal-profile). Refused while the sign-in window is open; a folder in use is deleted at the next start.
+    /// </summary>
+    Task<PortalSignOutResult> PortalSignOutAsync() =>
+        Task.FromResult(new PortalSignOutResult(PortalSignOutOutcome.NotAvailable));
+
+    /// <summary>
+    /// Read the portal once and stage the cards, off the UI thread: only the portal's own site, at most
+    /// 24 pages and 60 requests. A portal problem is in the result, never thrown; a cancelled read
+    /// stages nothing.
+    /// </summary>
+    Task<PortalReadResult> PortalReadAsync(IProgress<PortalReadProgress>? progress = null,
+        CancellationToken ct = default) => Task.FromResult(PortalReadResult.NotWired);
+
+    /// <summary>"下载并收录" on a file card: download, read and import off the UI thread, then approve the card.</summary>
+    Task<PortalDownloadResult> PortalDownloadAsync(CardItem item, IProgress<PortalDownloadProgress>? progress = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(new PortalDownloadResult(false, null, 0, PortalProblem.NotAvailable));
+
+    /// <summary>The newest portal access-log rows, at most <paramref name="count"/>, any order (the privacy section sorts them).</summary>
+    IReadOnlyList<PortalAccessRow> PortalAccessLog(int count) => [];
+
+    /// <summary>清空记录 (asked twice in the shell): deletes every portal request row. False when it could not.</summary>
+    bool ClearPortalAccessLog() => false;
+
+    // ---------- design 03, F13 and F14: not taken, the recycle bin, deletion with consent ----------
+
+    /// <summary>Portal cards the student did not take, still out of the recycle bin.</summary>
+    IReadOnlyList<PortalSetAsideRow> PortalSetAside() => [];
+
+    /// <summary>放回待确认 (from "Not taken" or the bin), by the card's proposal id.</summary>
+    PortalActionResult PortalPutBack(string reference) => new(false, PortalProblem.NotAvailable);
+
+    /// <summary>The recycle bin: cards and the page text of each read.</summary>
+    IReadOnlyList<PortalBinRow> PortalBin() => [];
+
+    /// <summary>Deletes exactly these bin entries for good (立即删除, 清理, 全部清理).</summary>
+    PortalActionResult PortalBinDelete(IReadOnlyCollection<string> ids) => new(false, PortalProblem.NotAvailable);
+
+    /// <summary>清除读到的门户内容: every portal card not confirmed and every page read; Busy while a read runs.</summary>
+    PortalActionResult PortalClearContent() => new(false, PortalProblem.NotAvailable);
+
+    /// <summary>The numbers in "what is kept on this computer".</summary>
+    PortalStoredInfo PortalStored() => PortalStoredInfo.Empty;
+
+    /// <summary>Runs the portal's check when it is due (first call, then hourly or when the day changes) and says what came of it.</summary>
+    PortalTickInfo PortalTick(DateTime now) => PortalTickInfo.Nothing;
+
+    /// <summary>Design 06, F7: a material's passages, a page at a time, optionally one page only, with one passage marked.</summary>
+    KnowledgePassagePage KnowledgePassages(string documentId, int? page = null, int skip = 0, int take = 40, string? highlight = null)
+        => KnowledgePassagePage.Empty;
+
+    /// <summary>Design 06, F7: a keyword search over every material (by meaning when there are vectors, F9).</summary>
+    Task<IReadOnlyList<KnowledgeSearchRow>> KnowledgeSearchAsync(string query, bool byMeaning = false, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<KnowledgeSearchRow>>([]);
+
+    /// <summary>Design 06, F6: an unconfirmed piece's original, read by the application; null when it is gone.</summary>
+    RawMaterialInfo? RawMaterial(string id) => null;
+
+    /// <summary>Design 06, F6: 收进知识库. Null on success, else why not.</summary>
+    Task<string?> RawAccept(string id) => Task.FromResult<string?>(CogniCustos.Ui.Localization.Localizer.Get("Raw.Gone"));
+
+    /// <summary>Design 06, F6: 不收，以后别提. False when the piece is gone.</summary>
+    bool RawDismiss(string id) => false;
+
+    /// <summary>The 30-day question was answered (any answer); it is asked again 30 days later.</summary>
+    void PortalBinAnswered(DateTime now) { }
+
+    // ---------- design 03, F15: the daily read ----------
+
+    /// <summary>Turns the daily read on or off. Null on success, else why not.</summary>
+    string? SetPortalDailyRead(bool on) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Error.NotAvailable");
+
+    /// <summary>Whether the daily read is on, whether it can be turned on, and what it is doing today.</summary>
+    PortalDailyInfo PortalDaily() => PortalDailyInfo.NotAvailable;
+
+    /// <summary>The sign-in card was shown (once a day, three times at most until a sign-in works).</summary>
+    void PortalSignInReminded(DateTime now) { }
+
+    /// <summary>The daily read: the same read as 读取一次, marked automatic in the record.</summary>
+    Task<PortalReadResult> PortalAutoReadAsync(IProgress<PortalReadProgress>? progress = null, CancellationToken ct = default)
+        => PortalReadAsync(progress, ct);
 
     /// <summary>Which speech recogniser the microphone button would use, and why not when not.</summary>
     VoiceInfo SpeechStatus();
@@ -437,14 +683,87 @@ public interface IShellDataSource
     Task<VoiceResult> ListenAsync(CancellationToken ct = default);
 
     /// <summary>
+    /// User test 12-06 (#17): listen on for up to a minute, each phrase handed to <paramref name="phrase"/> as it comes.
+    /// Default: one utterance, the way <see cref="ListenAsync"/> hears it.
+    /// </summary>
+    async Task<VoiceDictation> DictateAsync(Action<string> phrase, CancellationToken ct = default)
+    {
+        var once = await ListenAsync(ct).ConfigureAwait(true);
+        if (once.Ok) { phrase(once.Text); return new VoiceDictation(VoiceEnd.Silence); }
+        return ct.IsCancellationRequested ? new VoiceDictation(VoiceEnd.UserStopped) : new VoiceDictation(VoiceEnd.Failed, once.Error);
+    }
+
+    /// <summary>
     /// Switch between the system recogniser and a local ASR model. Null on success, else the
     /// reason the switch was refused (for example "no model installed").
     /// </summary>
     string? UseModelSpeech(bool useModel);
 
-    /// <summary>
-    /// What should remind the student at <paramref name="now"/> (plan B5): asked every half
-    /// minute; the shell shows each one once per run, until it is dismissed.
-    /// </summary>
-    IReadOnlyList<ReminderNotice> DueReminders(DateTime now) => [];
+    // ---------- mail reading (design 11): mail files on this computer, one read at a time ----------
+
+    /// <summary>How mail reading is set up and how the last read went.</summary>
+    MailStatusInfo MailStatus() => MailStatusInfo.NotWired;
+
+    /// <summary>Reads the mail sources once (not the web, not the daily marker).</summary>
+    /// <summary>User test 12-06 (#25): read again, judging the last 14 days' mails that never made a card. Default: an ordinary read.</summary>
+    Task<MailReadResult> MailRecheckAsync(CancellationToken ct = default) => MailReadAsync(ct);
+
+    Task<MailReadResult> MailReadAsync(CancellationToken ct = default) => Task.FromResult(MailReadResult.NotWired);
+
+    /// <summary>Saves (or clears, with null) the mail folder; None: saved. Does not read.</summary>
+    MailProblem SetMailFolder(string? path) => MailProblem.NotAvailable;
+
+    /// <summary>The kept text of one mail, shown to the student as it is (no model).</summary>
+    MailOriginal? MailOriginalOf(string key) => null;
+
+    // ---------- the calendar and the reminders from one list (design 12, R1) ----------
+
+    /// <summary>Everything the calendar shows from <paramref name="from"/> to <paramref name="to"/> (both inclusive), in display order.</summary>
+    /// <summary>Design 12, F17: open tasks left off the calendar because their deadline cannot be read.</summary>
+    int CalendarUnreadable() => 0;
+
+    IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to) =>
+        CalendarItemView.Ordered(CalendarEntries(from, to).Select(CalendarItemView.FromEntry));
+
+    /// <summary>The Today list at <paramref name="now"/>, in order; rows with Reminding are the reminder cards.</summary>
+    IReadOnlyList<ReminderNotice> Attention(DateTime now) => [];
+
+    /// <summary>The student pressed 知道了 or 去日历 on this reminder. Null on success.</summary>
+    string? DismissReminder(string key, DateTime now) => null;
+
+    // ---------- the profile picture (design 08, 6.1) ----------
+
+    /// <summary>The stored profile picture as PNG bytes, or null when there is none.</summary>
+    byte[]? AvatarPng() => null;
+
+    /// <summary>Store a new picture (a 256x256 PNG the UI already cropped). Null on success, else the reason.</summary>
+    string? SaveAvatar(byte[] png) => CogniCustos.Ui.Localization.Localizer.Get("Avatar.Error.Unsupported");
+
+    /// <summary>Delete the stored picture file. Null on success, else the reason.</summary>
+    string? RemoveAvatar() => CogniCustos.Ui.Localization.Localizer.Get("Avatar.Error.Unsupported");
+
+    // ---------- reader quick actions and reading preferences (design 14) ----------
+    // The student's own configuration, kept in the settings file on this computer.
+
+    /// <summary>Every quick action in the student's order (hidden ones included) and the reading preferences.</summary>
+    ReaderActionSet ReaderActions() => ReaderActionDefaults.Set();
+
+    /// <summary>Replace the list; the order is the position. Null on success, else the reason (nothing is written then).</summary>
+    string? SaveReaderActions(IReadOnlyList<ReaderQuickAction> actions) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Settings.Reader.Error.Unsupported");
+
+    /// <summary>Back to the six built-in actions; the reading preferences stay. Null on success.</summary>
+    string? ResetReaderActions() => CogniCustos.Ui.Localization.Localizer.Get("Settings.Reader.Error.Unsupported");
+
+    /// <summary>Keep the reading preferences. Null on success.</summary>
+    string? SaveReadingPreferences(ReadingPreferences preferences) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Settings.Reader.Error.Unsupported");
+
+    /// <summary>User test round 2 (12-06): the reader's three columns as the student left them (collapsed one, widths).</summary>
+    ReaderLayout ReaderLayout() => CogniCustos.Ui.ViewModels.ReaderLayout.Default;
+
+    /// <summary>Keep the reader's columns for the next start. Failing to keep them never breaks the reader.</summary>
+    void SaveReaderLayout(ReaderLayout layout)
+    {
+    }
 }

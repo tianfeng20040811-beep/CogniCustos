@@ -108,7 +108,7 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,Auto,*">
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,28">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="{Binding SearchReserve28}">
       <StackPanel Grid.Column="0" Spacing="4">
         <TextBlock Classes="pageTitle" Text="{DynamicResource Tasks.Title}" />
         <TextBlock Classes="caption" FontSize="14" Text="{Binding Tasks.Summary}" />

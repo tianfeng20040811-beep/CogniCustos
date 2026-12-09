@@ -45,6 +45,7 @@ public sealed class StudyPlanViewModel : ObservableObject
     private int _firstHour = ShownFrom;
     private int _lastHour = ShownTo;
     private string _message = string.Empty;
+    private bool _messageIsNotice;
 
     public StudyPlanViewModel(IShellDataSource source)
     {
@@ -55,6 +56,12 @@ public sealed class StudyPlanViewModel : ObservableObject
         ConfirmCommand = new RelayCommand(() => Confirm(), () => CanConfirm);
         GuidanceCommand = new RelayCommand(() => GuidanceRequested?.Invoke());
         GoTasksCommand = new RelayCommand(() => TasksRequested?.Invoke());
+        GoCalendarCommand = new RelayCommand(() =>
+        {
+            var next = _plan?.Covered?.Next;
+            Close();
+            CalendarRequested?.Invoke(next);
+        });
         Colors = new PlanColorEditor(ApplyColor);
         Looks = new PlanLookPicker(ApplyLook);
         OpenLooksCommand = new RelayCommand(() =>
@@ -85,6 +92,9 @@ public sealed class StudyPlanViewModel : ObservableObject
     /// <summary>The empty state's "go to tasks".</summary>
     public event Action? TasksRequested;
 
+    /// <summary>"去日历" on the already-planned card: the month, on the day of the next study entry (null: today).</summary>
+    public event Action<DateTime?>? CalendarRequested;
+
     /// <summary>A new draft is on screen: the view scrolls the hours to <see cref="ScrollTargetY"/>.</summary>
     public event Action? ScrollToPlannedHours;
 
@@ -94,6 +104,7 @@ public sealed class StudyPlanViewModel : ObservableObject
     public RelayCommand ConfirmCommand { get; }
     public RelayCommand GuidanceCommand { get; }
     public RelayCommand GoTasksCommand { get; }
+    public RelayCommand GoCalendarCommand { get; }
 
     /// <summary>The colour panel a legend chip opens (a subject's colour is kept for later plans).</summary>
     public PlanColorEditor Colors { get; }
@@ -185,7 +196,7 @@ public sealed class StudyPlanViewModel : ObservableObject
 
         if (draft is null) return (false, Localizer.Get("Plan.Gone"));
         Show(draft);
-        if (ChosenConflicts > 0 || Chosen.Count == 0) return (false, null);
+        if (ChosenBlocking > 0 || Chosen.Count == 0) return (false, null);
 
         var failure = Confirm();
         return (failure is null, failure);
@@ -212,34 +223,40 @@ public sealed class StudyPlanViewModel : ObservableObject
 
     private int ChosenConflicts => Chosen.Count(b => b.ConflictWith is not null);
 
-    private void Show(StudyPlanSnapshot plan)
+    // design 02, F2-1: the other two kinds that stop a confirm
+    private int ChosenGuidance => Chosen.Count(b => b.ConflictWith is null && b.Issue == PlanIssues.Guidance);
+    private int ChosenAfterDue => Chosen.Count(b => b.ConflictWith is null && b.Issue == PlanIssues.AfterDue);
+    private int ChosenBlocking => ChosenConflicts + ChosenGuidance + ChosenAfterDue;
+
+    /// <summary>F2-1, 5.3: "还不能确认：有 2 段和日历重叠；有 1 段和指导不符。"</summary>
+    public string CannotText
     {
-        _plan = Normalize(plan);
-        DiscardArmed = false;
-        Message = string.Empty;
-        Rebuild();
-        ScrollToPlannedHours?.Invoke();
+        get
+        {
+            if (_plan is not { IsStaged: true } || CanConfirm) return string.Empty;
+            var parts = new List<string>();
+            if (Chosen.Count == 0) parts.Add(Localizer.Get("Plan.Cannot.None"));
+            if (ChosenConflicts > 0) parts.Add(StudyPlanText.Counted("Plan.Cannot.Conflicts", ChosenConflicts, ChosenConflicts));
+            if (ChosenGuidance > 0) parts.Add(StudyPlanText.Counted("Plan.Cannot.Guidance", ChosenGuidance, ChosenGuidance));
+            if (ChosenAfterDue > 0) parts.Add(StudyPlanText.Counted("Plan.Cannot.AfterDue", ChosenAfterDue, ChosenAfterDue));
+            return Localizer.Get("Plan.Cannot.Lead") + string.Join(Localizer.Get("Plan.Cannot.Join"), parts) + Localizer.Get("Plan.Cannot.End");
+        }
     }
 
-    /// <summary>
-    /// A source that counts waiting proposals as busy time may hand back this draft's own blocks
-    /// among the calendar entries, and then mark the blocks as overlapping themselves. Those copies
-    /// are not calendar entries: they are dropped, and a block keeps a conflict only with a real entry.
-    /// </summary>
-    private static StudyPlanSnapshot Normalize(StudyPlanSnapshot plan)
-    {
-        static bool Same(PlanBusy b, PlanBlock x) => b.Date.Date == x.Date.Date && b.Start == x.Start && b.End == x.End;
-        var own = plan.Busy.Where(b => plan.Blocks.Any(x => Same(b, x))).ToList();
-        if (own.Count == 0) return plan;
+    public bool HasCannot => CannotText.Length > 0;
 
-        var busy = plan.Busy.Except(own).ToList();
-        var blocks = plan.Blocks.Select(x =>
-        {
-            if (x.ConflictWith is null) return x;
-            var real = busy.FirstOrDefault(b => b.Date.Date == x.Date.Date && b.Start < x.End && x.Start < b.End);
-            return x with { ConflictWith = real?.Title };
-        }).ToList();
-        return plan with { Busy = busy, Blocks = blocks };
+    /// <summary>
+    /// Draw a snapshot as it is: its busy time is the calendar only (the source never hands back the draft's own
+    /// blocks there), so an entry at exactly the same time as a block is a real conflict (R16). Its notice, if
+    /// any, is the one sentence this operation has to say (shown in the message line, in the notice colour).
+    /// </summary>
+    private void Show(StudyPlanSnapshot plan)
+    {
+        _plan = plan;
+        DiscardArmed = false;
+        SetMessage(plan.Notice ?? string.Empty, notice: plan.Notice is not null);
+        Rebuild();
+        ScrollToPlannedHours?.Invoke();
     }
 
     // ---------- the decisions ----------
@@ -321,7 +338,7 @@ public sealed class StudyPlanViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    public bool CanConfirm => _plan is { IsStaged: true } && Chosen.Count > 0 && ChosenConflicts == 0;
+    public bool CanConfirm => _plan is { IsStaged: true } && Chosen.Count > 0 && ChosenBlocking == 0;
 
     /// <summary>Write the chosen blocks. Null on success, else the reason (also shown on the page).</summary>
     private string? Confirm()
@@ -329,30 +346,36 @@ public sealed class StudyPlanViewModel : ObservableObject
         DiscardArmed = false;
         if (_plan is not { IsStaged: true }) return Localizer.Get("Plan.Gone");
         var chosen = Chosen;
-        if (chosen.Count == 0 || ChosenConflicts > 0) return Localizer.Get("Plan.CannotConfirm");
+        if (chosen.Count == 0 || ChosenBlocking > 0) return CannotText.Length > 0 ? CannotText : Localizer.Get("Plan.CannotConfirm");
 
+        IReadOnlyList<string> written;
         string? failure;
         try
         {
-            failure = _source.ConfirmStudyPlan(chosen.Select(b => b.Key).ToList());
+            (written, failure) = _source.ConfirmStudyPlanBlocks(chosen.Select(b => b.Key).ToList());
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            (written, failure) = ([], ex.Message);
         }
 
         if (failure is not null)
         {
+            // the page reads the draft again, so what stood in the way is marked on it
+            if (ReadDraft() is { } again) Show(again);
             Message = failure;
             return failure;
         }
 
-        var first = chosen.Min(b => b.Date).Date;
+        // the toast counts what the source really wrote (R7), and goes to its first day
+        var keys = written.ToHashSet(StringComparer.Ordinal);
+        var wrote = chosen.Where(b => keys.Contains(b.Key)).ToList();
+        var first = (wrote.Count > 0 ? wrote : chosen).Min(b => b.Date).Date;
         _plan = null;
         Colors.Close();
         IsOpen = false;
         Changed?.Invoke();
-        Written?.Invoke(first, chosen.Count);
+        Written?.Invoke(first, written.Count);
         return null;
     }
 
@@ -443,28 +466,114 @@ public sealed class StudyPlanViewModel : ObservableObject
 
     // ---------- what the page shows ----------
 
+    /// <summary>An error (red) or, when <see cref="MessageIsNotice"/>, a notice from the source (grey).</summary>
     public string Message
     {
         get => _message;
-        private set
+        private set => SetMessage(value, notice: false);
+    }
+
+    private void SetMessage(string text, bool notice)
+    {
+        var changed = Set(ref _message, text, nameof(Message));
+        if (_messageIsNotice != notice)
         {
-            if (!Set(ref _message, value)) return;
-            OnPropertyChanged(nameof(HasMessage));
+            _messageIsNotice = notice;
+            OnPropertyChanged(nameof(MessageIsNotice));
+            OnPropertyChanged(nameof(MessageIsError));
         }
+
+        if (changed) OnPropertyChanged(nameof(HasMessage));
     }
 
     public bool HasMessage => _message.Length > 0;
 
+    /// <summary>The message is the source's notice (a draft kept as it was, a top-up), not an error.</summary>
+    public bool MessageIsNotice => _messageIsNotice;
+
+    public bool MessageIsError => !_messageIsNotice;
+
     /// <summary>A proposal waits for this draft: the "to confirm" tag and the three decisions show.</summary>
     public bool IsStaged => _plan is { IsStaged: true };
 
-    /// <summary>No task with a deadline in the next two weeks: the empty state instead of the grid.</summary>
-    public bool IsEmpty => _plan is { HasTasks: false };
+    /// <summary>Nothing staged because every task already has its study time (R6 Covered): the card with 「去日历」.</summary>
+    public bool IsCovered => _plan is { IsStaged: false, Covered: not null };
 
-    public bool ShowGrid => _plan is { HasTasks: true };
+    public string CoveredText => _plan?.Covered is { } covered ? StudyPlanText.Covered(covered) : string.Empty;
+
+    /// <summary>No task with a deadline in the next two weeks: the empty state instead of the grid.</summary>
+    public bool IsEmpty => _plan is { HasTasks: false } && !IsCovered;
+
+    public bool ShowGrid => _plan is { HasTasks: true } && !IsCovered;
 
     /// <summary>Nothing was staged although there are tasks: only "plan again" makes sense.</summary>
-    public bool ShowRetry => _plan is { HasTasks: true, IsStaged: false };
+    public bool ShowRetry => _plan is { HasTasks: true, IsStaged: false } && !IsCovered;
+
+    /// <summary>"12/5–12/11 · 4 项任务" beside the tag (R7: the window, the tasks with a live block).</summary>
+    public string RangeText => _plan is null ? string.Empty : StudyPlanText.RangeLine(_plan);
+
+    /// <summary>"这份草稿是 11/27 排的，其中 3 段已经过去。": a draft from an earlier day (R11).</summary>
+    public string StaleText
+    {
+        get
+        {
+            if (_plan is not { IsStaged: true, DraftedOn: { } drafted } plan || drafted.Date >= plan.Now.Date) return string.Empty;
+            var day = StudyPlanText.ShortDate(drafted);
+            return plan.Passed > 0
+                ? StudyPlanText.Counted("Plan.Stale", plan.Passed, day, plan.Passed)
+                : string.Format(Localizer.Get("Plan.Stale.None"), day);
+        }
+    }
+
+    public bool HasStale => StaleText.Length > 0;
+
+    public string PastExamsText => _plan is { PastExamList.Count: > 0 } plan
+        ? string.Format(Localizer.Get("Plan.PastExams"), StudyPlanText.Names(plan.PastExamList))
+        : string.Empty;
+
+    public string TooLateText => _plan is { TooLate: > 0 } plan
+        ? StudyPlanText.Counted("Plan.TooLate", plan.TooLate, plan.TooLate, 7)
+        : string.Empty;
+
+    // the D row (5.2): conflicts, did not fit, guidance not read, too late, past exams; three at most, the rest folded
+    private IReadOnlyList<(string Key, string Text)> Strips
+    {
+        get
+        {
+            var list = new List<(string, string)>();
+            if (ChosenConflicts > 0) list.Add(("conflicts", ConflictText));
+            if (ChosenGuidance > 0)
+                list.Add(("guidance", StudyPlanText.Counted("Plan.Issues.Guidance", ChosenGuidance, ChosenGuidance, Localizer.Get("Plan.Replan"))));
+            if (ChosenAfterDue > 0)
+                list.Add(("afterdue", StudyPlanText.Counted("Plan.Issues.AfterDue", ChosenAfterDue, ChosenAfterDue, Localizer.Get("Plan.Replan"))));
+            if (_plan is { Unplaced.Count: > 0 }) list.Add(("unplaced", UnplacedText));
+            if (_plan is not null && _plan.Unread.Count + _plan.OneDay.Count > 0) list.Add(("unread", UnreadText));
+            if (TooLateText.Length > 0) list.Add(("toolate", TooLateText));
+            if (PastExamsText.Length > 0) list.Add(("pastexams", PastExamsText));
+            if (_plan is { MoreFits: > 0 } more) list.Add(("morefits", PlanMoreFits.Text(more.MoreFits))); // design 02, R20
+            return list;
+        }
+    }
+
+    private bool StripShown(string key)
+    {
+        var strips = Strips;
+        var at = strips.Select(s => s.Key).ToList().IndexOf(key);
+        return at >= 0 && at < MaxStrips;
+    }
+
+    /// <summary>The D row shows this many strips; the others fold into "还有 N 条提示".</summary>
+    public const int MaxStrips = 3;
+
+    public bool HasPastExams => StripShown("pastexams");
+
+    public bool HasTooLate => StripShown("toolate");
+
+    public bool HasMoreStrips => Strips.Count > MaxStrips;
+
+    public string MoreStripsText => HasMoreStrips ? StudyPlanText.Counted("Plan.Strips.More", Strips.Count - MaxStrips, Strips.Count - MaxStrips) : string.Empty;
+
+    public string MoreStripsTip => string.Join(Environment.NewLine, Strips.Skip(MaxStrips).Select(s => s.Text));
 
     /// <summary>How many day columns the grid has (the snapshot's days; 7).</summary>
     public int DayCount => Math.Max(1, _plan?.Days ?? 7);
@@ -512,7 +621,10 @@ public sealed class StudyPlanViewModel : ObservableObject
         get
         {
             var lines = _plan?.Guidance ?? [];
-            if (lines.Count == 0) return Localizer.Get("Plan.Guidance.None");
+            // R32: with no time guidance the label still says what is in force
+            if (lines.Count == 0)
+                return _plan is null ? Localizer.Get("Plan.Guidance.None") : string.Format(Localizer.Get("Plan.Guidance.Default"),
+                    StudyPlanText.Clock(_plan.Earliest), StudyPlanText.Clock(_plan.Latest), StudyPlanText.Hours(_plan.DailyMinutes));
             if (_legendLevel >= 1) return string.Format(Localizer.Get("Plan.Guidance.Count"), lines.Count);
             var shown = string.Format(Localizer.Get("Plan.Guidance"), string.Join(" · ", lines.Take(2)));
             // Chinese counts all of them ("等 3 条"), English the rest ("and 1 more")
@@ -527,7 +639,11 @@ public sealed class StudyPlanViewModel : ObservableObject
         get
         {
             var lines = _plan?.Guidance ?? [];
-            return lines.Count == 0 ? Localizer.Get("Plan.Guidance.Tip") : string.Join(Environment.NewLine, lines);
+            if (lines.Count == 0 || _plan is null) return Localizer.Get("Plan.Guidance.Tip");
+            // R32: the first line is what is in force now
+            var now = string.Format(Localizer.Get("Plan.Guidance.InForce"),
+                StudyPlanText.Clock(_plan.Earliest), StudyPlanText.Clock(_plan.Latest), StudyPlanText.Hours(_plan.DailyMinutes));
+            return now + Environment.NewLine + string.Join(Environment.NewLine, lines);
         }
     }
 
@@ -537,33 +653,47 @@ public sealed class StudyPlanViewModel : ObservableObject
         {
             if (_plan is null || _plan.Unplaced.Count == 0) return string.Empty;
             var today = _plan.Now.Date;
-            if (_plan.Unplaced.Count == 1) return StudyPlanText.Shortfall(_plan.Unplaced[0], today);
-            var list = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unplaced.Select(m =>
-                string.Format(Localizer.Get("Plan.UnplacedItem"), m.Title, StudyPlanText.Hours(m.MinutesLeft))));
+            // design 02, R23: with a reason worked out, the item says it (no free time / held back by a guidance line)
+            if (_plan.Unplaced.Count == 1)
+                return _plan.Unplaced[0].Reason is null ? StudyPlanText.Shortfall(_plan.Unplaced[0], _plan) : StudyPlanText.UnplacedItem(_plan.Unplaced[0]);
+            var list = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unplaced.Select(StudyPlanText.UnplacedItem));
             return string.Format(Localizer.Get("Plan.UnplacedMany"), _plan.Unplaced.Count, list);
         }
     }
 
-    public bool HasUnplaced => _plan is { Unplaced.Count: > 0 };
+    public bool HasUnplaced => StripShown("unplaced");
 
     public string UnreadText
     {
         get
         {
-            if (_plan is null || _plan.Unread.Count == 0) return string.Empty;
-            var quoted = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unread.Select(u => string.Format(Localizer.Get("Plan.Quote"), u)));
-            return string.Format(Localizer.Get(_plan.Unread.Count == 1 ? "Plan.Unread" : "Plan.Unread.Many"), quoted);
+            if (_plan is null || _plan.Unread.Count + _plan.OneDay.Count == 0) return string.Empty;
+            var parts = new List<string>();
+            if (_plan.Unread.Count > 0)
+            {
+                var quoted = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.Unread.Select(u => string.Format(Localizer.Get("Plan.Quote"), u)));
+                parts.Add(string.Format(Localizer.Get(_plan.Unread.Count == 1 ? "Plan.Unread" : "Plan.Unread.Many"), quoted));
+            }
+
+            // R30: a sentence about one day is not a weekly rule; the student frees that day on the grid
+            if (_plan.OneDay.Count > 0)
+            {
+                var quoted = string.Join(Localizer.Get("Plan.ListSeparator"), _plan.OneDay.Select(u => string.Format(Localizer.Get("Plan.Quote"), u)));
+                parts.Add(string.Format(Localizer.Get("Plan.OneDay"), quoted));
+            }
+
+            return string.Join(" ", parts);
         }
     }
 
-    public bool HasUnread => _plan is { Unread.Count: > 0 };
+    public bool HasUnread => StripShown("unread");
 
     public string ConflictText => StudyPlanText.Counted("Plan.Conflicts", ChosenConflicts, ChosenConflicts);
 
-    public bool HasConflicts => ChosenConflicts > 0;
+    public bool HasConflicts => ChosenConflicts > 0 && StripShown("conflicts");
 
-    /// <summary>At least one problem strip shows (did not fit, guidance not understood, conflicts).</summary>
-    public bool HasProblems => HasUnplaced || HasUnread || HasConflicts;
+    /// <summary>At least one strip shows in the D row.</summary>
+    public bool HasProblems => Strips.Count > 0;
 
     /// <summary>Today and the six days after it, one column each.</summary>
     public ObservableCollection<PlanDayColumn> Days { get; } = [];
@@ -692,6 +822,13 @@ public sealed class StudyPlanViewModel : ObservableObject
     /// <summary>The language changed: the draft is read again (its sample titles follow the language) and redrawn.</summary>
     public void RefreshText()
     {
+        if (_plan is { IsStaged: false } && IsOpen)
+        {
+            // an unstaged picture carries the old language's sentences: plan mode closes instead
+            Close();
+            _plan = null;
+        }
+
         if (_plan is { IsStaged: true } && ReadDraft() is { } again) _plan = again;
         if (_plan is not null) Rebuild();
         Colors.RefreshText();
@@ -707,7 +844,17 @@ public sealed class StudyPlanViewModel : ObservableObject
         OnPropertyChanged(nameof(CanConfirm));
         OnPropertyChanged(nameof(ConflictText));
         OnPropertyChanged(nameof(HasConflicts));
+        OnPropertyChanged(nameof(CannotText));
+        OnPropertyChanged(nameof(HasCannot));
         OnPropertyChanged(nameof(HasProblems));
+        OnPropertyChanged(nameof(HasUnplaced));
+        OnPropertyChanged(nameof(HasUnread));
+        OnPropertyChanged(nameof(HasPastExams));
+        OnPropertyChanged(nameof(HasTooLate));
+        OnPropertyChanged(nameof(HasMoreStrips));
+        OnPropertyChanged(nameof(MoreStripsText));
+        OnPropertyChanged(nameof(MoreStripsTip));
+        OnPropertyChanged(nameof(RangeText));
         ConfirmCommand.RaiseCanExecuteChanged();
     }
 
@@ -739,8 +886,14 @@ public sealed class StudyPlanViewModel : ObservableObject
         OnPropertyChanged(nameof(DayCount));
         OnPropertyChanged(nameof(IsStaged));
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(IsCovered));
+        OnPropertyChanged(nameof(CoveredText));
         OnPropertyChanged(nameof(ShowGrid));
         OnPropertyChanged(nameof(ShowRetry));
+        OnPropertyChanged(nameof(StaleText));
+        OnPropertyChanged(nameof(HasStale));
+        OnPropertyChanged(nameof(PastExamsText));
+        OnPropertyChanged(nameof(TooLateText));
         OnPropertyChanged(nameof(GuidanceText));
         OnPropertyChanged(nameof(GuidanceTip));
         OnPropertyChanged(nameof(UnplacedText));
@@ -769,8 +922,21 @@ public sealed class StudyPlanViewModel : ObservableObject
         {
             var miss = plan.Unplaced.FirstOrDefault(m => m.TaskKey == task.Key);
             var chosenColour = PlanColors.Match(task.Title, plan.Colors) is not null;
+            // design 02, F2-4: in the draft, already in the calendar (past, to come); none in the draft but still needed: "not planned yet"
+            var drafted = plan.Blocks.Where(b => b.TaskKey == task.Key).Sum(b => (int)(b.End - b.Start).TotalMinutes);
+            var notYet = drafted == 0 && miss is null && plan.Reference is not null && task.PastMinutes + task.ComingMinutes < task.NeedMinutes;
             Legend.Add(new PlanLegendChip(task.Key, task.Title, plan.HueOf(task.Key), chosenColour,
-                StudyPlanText.Due(task.Due, today), (task.Due.Date - today).Days <= 1, miss?.MinutesLeft ?? 0, OpenColors));
+                StudyPlanText.Due(task.Due, today, task.DaysLate), task.DaysLate is not null || (task.Due.Date - today).Days <= 1,
+                miss?.MinutesLeft ?? 0, OpenColors)
+            {
+                DuePhrase = StudyPlanText.DuePhrase(task, today),
+                EffortText = StudyPlanText.Effort(task),
+                HeldText = string.Join(Environment.NewLine,
+                    string.Format(Localizer.Get("Plan.Legend.HeldPast"), StudyPlanText.Hours(task.PastMinutes)),
+                    string.Format(Localizer.Get("Plan.Legend.HeldComing"), StudyPlanText.Hours(task.ComingMinutes)),
+                    string.Format(Localizer.Get("Plan.Legend.HeldDraft"), StudyPlanText.Hours(drafted))),
+                NotYet = notYet,
+            });
         }
     }
 
@@ -805,7 +971,7 @@ public sealed class StudyPlanViewModel : ObservableObject
         var day = new PlanDayColumn(date, isToday);
 
         // deadlines: the first task due that day, and "+N" for the others
-        var due = plan.Tasks.Where(t => t.Due.Date == date).ToList();
+        var due = plan.Tasks.Where(t => t.Due.Date == date && t.DaysLate is null).ToList();
         if (due.Count > 0)
             day.SetDeadlines(due[0].Title, "PlanHue" + plan.HueOf(due[0].Key).ToString(CultureInfo.InvariantCulture),
                 due.Count - 1, string.Join(Environment.NewLine, due.Select(t =>
@@ -827,9 +993,12 @@ public sealed class StudyPlanViewModel : ObservableObject
             day.Washes.Add(new PlanWashBox(first, pastEnd, string.Empty, Localizer.Get("Plan.Wash.Past")));
         }
 
+        // R32: the stripes outside the hours say whether that is the default or which sentence of the student's
         var outside = string.Format(Localizer.Get("Plan.Wash.Outside"), StudyPlanText.Clock(plan.Earliest), StudyPlanText.Clock(plan.Latest));
-        AddWash(day, first, plan.Earliest, pastEnd, string.Empty, outside);
-        AddWash(day, plan.Latest, last, pastEnd, string.Empty, outside);
+        AddWash(day, first, plan.Earliest, pastEnd, string.Empty,
+            plan.EarliestLine is { } early ? string.Format(Localizer.Get("Plan.Wash.Guidance"), early) : outside);
+        AddWash(day, plan.Latest, last, pastEnd, string.Empty,
+            plan.LatestLine is { } late ? string.Format(Localizer.Get("Plan.Wash.Guidance"), late) : outside);
         foreach (var gap in plan.Excluded.Where(x => x.Date.Date == date))
         {
             var from = gap.From < first ? first : gap.From;
@@ -844,10 +1013,10 @@ public sealed class StudyPlanViewModel : ObservableObject
         var blocks = plan.Blocks.Where(b => b.Date.Date == date).OrderBy(b => b.Start).ToList();
 
         // what is already in the calendar: two side by side at most, a third folds into the lane that
-        // reaches furthest (which then covers both). A source that counts waiting proposals as busy
-        // time may hand back this draft's own blocks: those are not calendar entries.
+        // reaches furthest (which then covers both). The source's busy time is the calendar only: an
+        // entry at exactly a block's time is a real one and the block shows the conflict (R16)
         var busy = plan.Busy
-            .Where(b => b.Date.Date == date && !blocks.Any(x => x.Start == b.Start && x.End == b.End))
+            .Where(b => b.Date.Date == date)
             .OrderBy(b => b.Start).ThenBy(b => b.End).ToList();
         var lanes = new PlanBusyBox?[2];
         var placed = new List<PlanBusyBox>();
@@ -861,7 +1030,9 @@ public sealed class StudyPlanViewModel : ObservableObject
                 continue;
             }
 
-            var placedBox = new PlanBusyBox(entry.Start, entry.End, entry.Title, lane, BusyLook);
+            var placedBox = entry.Waiting
+                ? new PlanBusyBox(entry.Start, entry.End, string.Format(Localizer.Get("Plan.Busy.Waiting"), entry.Title), lane, PlanBusyLook.Waiting) { IsWaiting = true }
+                : new PlanBusyBox(entry.Start, entry.End, entry.Title, lane, BusyLook);
             lanes[lane] = placedBox;
             placed.Add(placedBox);
         }
@@ -883,7 +1054,7 @@ public sealed class StudyPlanViewModel : ObservableObject
             var ofTask = plan.Blocks.Where(b => b.TaskKey == block.TaskKey).OrderBy(b => b.Date).ThenBy(b => b.Start).ToList();
             var hue = plan.HueOf(block.TaskKey).ToString(CultureInfo.InvariantCulture);
             var item = new PlanBlockItem(block, title, "PlanHue" + hue, "PlanTint" + hue,
-                task is null ? string.Empty : StudyPlanText.Due(task.Due, plan.Now.Date),
+                task is null ? string.Empty : StudyPlanText.DuePhrase(task, plan.Now.Date),
                 ofTask.IndexOf(block) + 1, ofTask.Count, IsOver(block), Toggle)
             {
                 Chosen = block.Chosen && !IsOver(block),
@@ -1004,6 +1175,9 @@ public sealed class PlanWashBox : PlanBox
 /// </summary>
 public sealed record PlanBusyLook(string Key, string Fill, string Line, string? Bar, string Ink, string TimeInk)
 {
+    /// <summary>Design 02, R35: still waiting in To confirm: white, no bar, quiet text; the page draws a dashed outline.</summary>
+    public static readonly PlanBusyLook Waiting = new("waiting", "Card", "Card", null, "Text3", "Text3");
+
     /// <summary>Solid grey with a grey side bar: clearly there, never mistaken for a coloured study block.</summary>
     public static readonly PlanBusyLook Grey = new("grey", "PlanBusyGreyFill", "PlanBusyGreyLine", "PlanBusyGreyBar",
         "PlanBusyGreyInk", "PlanBusyGreyTime");
@@ -1039,6 +1213,9 @@ public sealed class PlanBusyBox : PlanBox
     public string Fill => _look.Fill;
 
     public string Line => _look.Line;
+
+    /// <summary>Design 02, R35 (F3-4): another proposal's entry still waiting: dashed outline, "待确认：…".</summary>
+    public bool IsWaiting { get; init; }
 
     public string? Bar => _look.Bar;
 
@@ -1109,6 +1286,7 @@ public sealed class PlanBlockItem : PlanBox
         Hue = hue;
         Tint = tint;
         Conflict = block.ConflictWith;
+        Issue = block.ConflictWith is null ? block.Issue : null;
         IsOver = isOver;
         TipTitle = $"{title} · {StudyPlanText.Weekday(Date)} {TimeText}";
         _tipDue = string.Format(Localizer.Get("Plan.Tip.Due"), dueText, of, ordinal);
@@ -1164,14 +1342,25 @@ public sealed class PlanBlockItem : PlanBox
     /// <summary>Only a chosen block's overlap matters: a removed one is not written.</summary>
     public bool IsConflict => _chosen && Conflict is not null;
 
+    /// <summary>Design 02, F2-1: against the guidance, or after the deadline (<see cref="PlanIssues"/>).</summary>
+    public string? Issue { get; }
+
+    public bool IsIssue => _chosen && Issue is not null;
+
+    /// <summary>Anything that stops a confirm looks the same: light red, the reason on the second line.</summary>
+    public bool IsProblem => IsConflict || IsIssue;
+
+    private string IssueStateKey => Issue == PlanIssues.AfterDue ? "Plan.State.AfterDue" : "Plan.State.Guidance";
+
     /// <summary>Resource name of the fill: the task tint, white when removed, light red on a conflict.</summary>
-    public string Fill => IsRemoved ? "Card" : IsConflict ? "PlanClash" : Tint;
+    public string Fill => IsRemoved ? "Card" : IsProblem ? "PlanClash" : Tint;
 
     public bool ShowBar => !IsRemoved;
 
-    public bool ShowCheck => !_compact && _chosen && !IsConflict;
+    public bool ShowCheck => !_compact && _chosen && !IsProblem;
 
-    public string SecondLine => IsConflict ? string.Format(Localizer.Get("Plan.Overlap"), Conflict) : TimeText;
+    public string SecondLine => IsConflict ? string.Format(Localizer.Get("Plan.Overlap"), Conflict)
+        : IsIssue ? Localizer.Get(IssueStateKey) : TimeText;
 
     public bool ShowSecondLine => Height >= 36 && !_compact;
 
@@ -1188,7 +1377,7 @@ public sealed class PlanBlockItem : PlanBox
         get
         {
             var lines = new List<string> { _tipDue };
-            if (IsConflict) lines.Add(SecondLine);
+            if (IsProblem) lines.Add(SecondLine);
             if (IsOver) lines.Add(Localizer.Get("Plan.Tip.Over"));
             else if (IsRemoved) lines.Add(Localizer.Get("Plan.Tip.Removed"));
             return string.Join(Environment.NewLine, lines);
@@ -1201,7 +1390,8 @@ public sealed class PlanBlockItem : PlanBox
         {
             TipTitle,
             TipBody.Replace(Environment.NewLine, Localizer.Get("Plan.Separator")),
-            Localizer.Get(IsOver ? "Plan.State.Over" : IsRemoved ? "Plan.State.Removed" : IsConflict ? "Plan.State.Conflict" : "Plan.State.Chosen"),
+            Localizer.Get(IsOver ? "Plan.State.Over" : IsRemoved ? "Plan.State.Removed" : IsConflict ? "Plan.State.Conflict"
+                : IsIssue ? IssueStateKey : "Plan.State.Chosen"),
         });
 
     protected override void HeightChanged()
@@ -1439,12 +1629,30 @@ public sealed class PlanLegendChip : ObservableObject
 
     public bool ShowShort => _level < StudyPlanViewModel.TightestLegend && IsShort;
 
+    /// <summary>"明天截止", "已过截止 2 天": the first line of the tip.</summary>
+    public string DuePhrase { get; init; } = string.Empty;
+
+    /// <summary>"按考试类估计：共 4.5 小时（3 段 × 1.5 小时）": the tip's second line (R12).</summary>
+    public string EffortText { get; init; } = string.Empty;
+
+    /// <summary>Design 02, F2-4: the three lines of what is already held: past in the calendar, to come, in this draft.</summary>
+    public string HeldText { get; init; } = string.Empty;
+
+    /// <summary>F2-4: none of it in the draft, but it still needs time: "· 还没排" (not red).</summary>
+    public bool NotYet { get; init; }
+
+    public string NotYetText => NotYet ? Localizer.Get("Plan.Legend.NotYet") : string.Empty;
+
     public string Tip
     {
         get
         {
-            var what = IsShort ? $"{FullTitle} {ShortText}" : string.Format(Localizer.Get("Plan.Legend.Tip"), FullTitle, DueText);
-            return what + Environment.NewLine + Localizer.Get("Plan.Color.Hint");
+            var what = IsShort ? $"{FullTitle} {ShortText}" : string.Format(Localizer.Get("Plan.Legend.Tip"), FullTitle, DuePhrase.Length > 0 ? DuePhrase : DueText);
+            var lines = new List<string> { what };
+            if (EffortText.Length > 0) lines.Add(EffortText);
+            if (HeldText.Length > 0) lines.Add(HeldText);
+            lines.Add(Localizer.Get("Plan.Color.Hint"));
+            return string.Join(Environment.NewLine, lines);
         }
     }
 

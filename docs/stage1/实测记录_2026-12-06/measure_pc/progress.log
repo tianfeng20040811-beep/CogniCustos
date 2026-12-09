@@ -1,0 +1,106 @@
+model: ollama:qwen2.5:3b on Ollama 0.40.19, 10 run(s) per sentence
+cold S1 run 1/10  ttft 2008 ms
+cold S2 run 1/10  ttft 1956 ms
+cold S3 run 1/10  ttft 1989 ms
+cold S4 run 1/10  ttft 1966 ms
+cold S5 run 1/10  ttft 1961 ms
+cold S1 run 2/10  ttft 1961 ms
+cold S2 run 2/10  ttft 1933 ms
+cold S3 run 2/10  ttft 1965 ms
+cold S4 run 2/10  ttft 1968 ms
+cold S5 run 2/10  ttft 1979 ms
+cold S1 run 3/10  ttft 1981 ms
+cold S2 run 3/10  ttft 2876 ms
+cold S3 run 3/10  ttft 2033 ms
+cold S4 run 3/10  ttft 1939 ms
+cold S5 run 3/10  ttft 1948 ms
+cold S1 run 4/10  ttft 1964 ms
+cold S2 run 4/10  ttft 1959 ms
+cold S3 run 4/10  ttft 1944 ms
+cold S4 run 4/10  ttft 1958 ms
+cold S5 run 4/10  ttft 1955 ms
+cold S1 run 5/10  ttft 1972 ms
+cold S2 run 5/10  ttft 2588 ms
+cold S3 run 5/10  ttft 1986 ms
+cold S4 run 5/10  ttft 1943 ms
+cold S5 run 5/10  ttft 1935 ms
+cold S1 run 6/10  ttft 1975 ms
+cold S2 run 6/10  ttft 1950 ms
+cold S3 run 6/10  ttft 1952 ms
+cold S4 run 6/10  ttft 1950 ms
+cold S5 run 6/10  ttft 1959 ms
+cold S1 run 7/10  ttft 1998 ms
+cold S2 run 7/10  ttft 2013 ms
+cold S3 run 7/10  ttft 1969 ms
+cold S4 run 7/10  ttft 1950 ms
+cold S5 run 7/10  ttft 1949 ms
+cold S1 run 8/10  ttft 1943 ms
+cold S2 run 8/10  ttft 2539 ms
+cold S3 run 8/10  ttft 1963 ms
+cold S4 run 8/10  ttft 1947 ms
+cold S5 run 8/10  ttft 1949 ms
+cold S1 run 9/10  ttft 1959 ms
+cold S2 run 9/10  ttft 2222 ms
+cold S3 run 9/10  ttft 1984 ms
+cold S4 run 9/10  ttft 2192 ms
+cold S5 run 9/10  ttft 1960 ms
+cold S1 run 10/10  ttft 1935 ms
+cold S2 run 10/10  ttft 2205 ms
+cold S3 run 10/10  ttft 1985 ms
+cold S4 run 10/10  ttft 1948 ms
+cold S5 run 10/10  ttft 1955 ms
+warm S1 run 1/10  ttft 29 ms  total 276 ms
+warm S2 run 1/10  ttft 25 ms  total 441 ms
+warm S3 run 1/10  ttft 39 ms  total 416 ms
+warm S4 run 1/10  ttft 27 ms  total 2712 ms
+warm S5 run 1/10  ttft 27 ms  total 459 ms
+warm S1 run 2/10  ttft 24 ms  total 270 ms
+warm S2 run 2/10  ttft 24 ms  total 464 ms
+warm S3 run 2/10  ttft 36 ms  total 418 ms
+warm S4 run 2/10  ttft 24 ms  total 3234 ms
+warm S5 run 2/10  ttft 27 ms  total 329 ms
+warm S1 run 3/10  ttft 24 ms  total 222 ms
+warm S2 run 3/10  ttft 27 ms  total 604 ms
+warm S3 run 3/10  ttft 24 ms  total 420 ms
+warm S4 run 3/10  ttft 24 ms  total 4175 ms
+warm S5 run 3/10  ttft 25 ms  total 328 ms
+warm S1 run 4/10  ttft 34 ms  total 273 ms
+warm S2 run 4/10  ttft 24 ms  total 544 ms
+warm S3 run 4/10  ttft 24 ms  total 417 ms
+warm S4 run 4/10  ttft 24 ms  total 3911 ms
+warm S5 run 4/10  ttft 24 ms  total 328 ms
+warm S1 run 5/10  ttft 24 ms  total 271 ms
+warm S2 run 5/10  ttft 27 ms  total 569 ms
+warm S3 run 5/10  ttft 26 ms  total 423 ms
+warm S4 run 5/10  ttft 45 ms  total 2195 ms
+warm S5 run 5/10  ttft 24 ms  total 329 ms
+warm S1 run 6/10  ttft 24 ms  total 269 ms
+warm S2 run 6/10  ttft 27 ms  total 521 ms
+warm S3 run 6/10  ttft 39 ms  total 419 ms
+warm S4 run 6/10  ttft 27 ms  total 2439 ms
+warm S5 run 6/10  ttft 33 ms  total 329 ms
+warm S1 run 7/10  ttft 30 ms  total 195 ms
+warm S2 run 7/10  ttft 27 ms  total 558 ms
+warm S3 run 7/10  ttft 24 ms  total 419 ms
+warm S4 run 7/10  ttft 26 ms  total 2951 ms
+warm S5 run 7/10  ttft 25 ms  total 434 ms
+warm S1 run 8/10  ttft 25 ms  total 286 ms
+warm S2 run 8/10  ttft 28 ms  total 563 ms
+warm S3 run 8/10  ttft 29 ms  total 447 ms
+warm S4 run 8/10  ttft 27 ms  total 2597 ms
+warm S5 run 8/10  ttft 34 ms  total 353 ms
+warm S1 run 9/10  ttft 32 ms  total 282 ms
+warm S2 run 9/10  ttft 40 ms  total 508 ms
+warm S3 run 9/10  ttft 28 ms  total 442 ms
+warm S4 run 9/10  ttft 26 ms  total 3956 ms
+warm S5 run 9/10  ttft 24 ms  total 331 ms
+warm S1 run 10/10  ttft 27 ms  total 215 ms
+warm S2 run 10/10  ttft 27 ms  total 515 ms
+warm S3 run 10/10  ttft 24 ms  total 421 ms
+warm S4 run 10/10  ttft 26 ms  total 4390 ms
+warm S5 run 10/10  ttft 25 ms  total 330 ms
+retrieval: 200 passages stored (keyword)
+retrieval 200: 200 searches timed
+retrieval: 2000 passages stored (keyword)
+retrieval 2000: 200 searches timed
+done: 20261206-0530-pc

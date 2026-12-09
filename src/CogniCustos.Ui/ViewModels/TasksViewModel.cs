@@ -224,6 +224,8 @@ public sealed class TasksViewModel : ObservableObject
         if (due is not { } date) return string.Empty;
         var days = (date.Date - today).Days;
         var when = date.ToString(Localizer.Get("Tasks.DateFormat"), CultureInfo.GetCultureInfo(Localizer.Current));
+        // a deadline with its clock time shows it (design 03, TM-7): 23:59 and 09:00 are a whole day apart
+        if (date.TimeOfDay != TimeSpan.Zero) when += " " + date.ToString("HH:mm", CultureInfo.InvariantCulture);
         var relative = days switch
         {
             0 => Localizer.Get("Tasks.Today"),
@@ -354,6 +356,9 @@ public sealed class TasksViewModel : ObservableObject
     private List<string> Ids() => Groups.SelectMany(g => g.Rows).Concat(DoneRows).Select(r => r.Id).ToList();
 
     private void Focus(TaskFocusTarget target, string id = "") => FocusRequested?.Invoke(new TaskFocus(target, id));
+
+    /// <summary>Scroll one task into view (去任务页 on a calendar deadline row, design 12, 5.3).</summary>
+    public void Reveal(string id) => Focus(TaskFocusTarget.Reveal, id);
 
     /// <summary>Show the reason when a write was refused; otherwise read again and tell the shell.</summary>
     private bool Write(string? failure)

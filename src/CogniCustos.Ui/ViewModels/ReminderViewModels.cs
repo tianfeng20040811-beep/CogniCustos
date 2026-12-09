@@ -1,83 +1,123 @@
-using System.Globalization;
 using CogniCustos.Ui.Localization;
 using CogniCustos.Ui.Mvvm;
 
 namespace CogniCustos.Ui.ViewModels;
 
 /// <summary>
-/// Something that should remind the student now (plan B5, proposal case T9): a calendar block
-/// about to start, or a task due soon.
+/// One row of the Today list (design 12, R10; plan B5, proposal case T9); rows with <see cref="Reminding"/>
+/// are the reminder cards.
 /// </summary>
-/// <param name="Key">The same key for the same item at the same time, so one reminder is shown once.</param>
+/// <param name="Key">The same key for the same item, time and phase, so one reminder is shown once (3.3).</param>
 /// <param name="Kind"><see cref="ReminderCard.BlockKind"/> or <see cref="ReminderCard.TaskKind"/>.</param>
-/// <param name="At">When the block starts, or when the task is due (local time).</param>
+/// <param name="At">When the block starts (an all-day one: its day), or when the task is due (local time).</param>
 /// <param name="End">When the block ends; null for a task or a block without an end.</param>
-public sealed record ReminderNotice(string Key, string Kind, string Title, DateTime At, DateTime? End);
+/// <param name="Phase">One of the phases of 6.2; empty: a block counts as starting soon, a task as due today.</param>
+/// <param name="ItemRef">The calendar item it comes from ("entry:12", "deadline:7").</param>
+/// <param name="Reminding">In its window now and not dismissed: a card.</param>
+/// <param name="Timed">Null: a clock time other than 00:00 means it has one.</param>
+/// <param name="Priority">Card order, smaller first.</param>
+/// <param name="OverdueDays">Today minus the due day; 0 when not overdue.</param>
+public sealed record ReminderNotice(
+    string Key, string Kind, string Title, DateTime At, DateTime? End,
+    string Phase = "", string ItemRef = "", bool Reminding = true, bool? Timed = null,
+    int Priority = 0, int OverdueDays = 0, string? ProposalId = null)
+{
+    public const string Later = "later", Soon = "soon", Started = "started", AllDayToday = "allday-today", Before = "before",
+        DueTomorrow = "due-tomorrow", DueToday = "due-today", Overdue = "overdue";
+
+    public bool IsOverdue => Phase == Overdue;
+}
 
 /// <summary>
-/// One reminder on screen. It stays until the student dismisses it or opens it: a reminder that
-/// went away by itself after a few seconds, like a toast, could be missed.
+/// One reminder on screen. It stays until the student dismisses it or opens it, or its window passes: a
+/// reminder that went away by itself after a few seconds, like a toast, could be missed. Each check
+/// updates it in place (R7): a renamed item keeps its card.
 /// </summary>
 public sealed class ReminderCard : ObservableObject
 {
     public const string BlockKind = "block";
     public const string TaskKind = "task";
 
-    public ReminderCard(ReminderNotice notice, Action<ReminderCard> dismiss, Action<ReminderCard> open)
+    /// <summary>Design 12, O7: something still waiting in To confirm.</summary>
+    public const string WaitingKind = "waiting";
+
+    private readonly Func<DateTime> _today;
+
+    private readonly bool _canComplete;
+
+    public ReminderCard(ReminderNotice notice, Action<ReminderCard> dismiss, Action<ReminderCard> open, Func<DateTime>? today = null,
+        Action<ReminderCard>? complete = null)
     {
         Notice = notice;
+        _today = today ?? (() => DateTime.Today);
         DismissCommand = new RelayCommand(() => dismiss(this));
         OpenCommand = new RelayCommand(() => open(this));
+        _canComplete = complete is not null;
+        DoneCommand = new RelayCommand(() => complete?.Invoke(this));
         RefreshText();
     }
 
-    public ReminderNotice Notice { get; }
+    /// <summary>Design 12, F14: a deadline's card can tick the task off ("deadline:7" is task 7).</summary>
+    public bool HasDone => _canComplete && !IsBlock && !IsWaiting && TaskId is not null;
+
+    public string? TaskId => Notice.ItemRef.StartsWith("deadline:", StringComparison.Ordinal) ? Notice.ItemRef["deadline:".Length..] : null;
+
+    public RelayCommand DoneCommand { get; }
+
+    public ReminderNotice Notice { get; private set; }
+
+    public string Key => Notice.Key;
+
+    public string Title => Notice.Title;
 
     public bool IsBlock => Notice.Kind == BlockKind;
 
-    /// <summary>"Starting soon" or "Due soon".</summary>
+    public bool IsWaiting => Notice.Kind == WaitingKind;
+
+    /// <summary>The heading line of 5.1: "日程马上开始", "任务已逾期", …</summary>
     public string Heading { get; private set; } = string.Empty;
 
-    /// <summary>"Today 15:00–17:00" for a block, "Due tomorrow" for a task.</summary>
+    /// <summary>The time line, word for word the reminder list's (WhenText.Standalone).</summary>
     public string When { get; private set; } = string.Empty;
 
-    /// <summary>Where the card leads: the calendar for a block, Today for a task.</summary>
+    /// <summary>Every card leads to its day on the calendar (R8).</summary>
     public string OpenLabel { get; private set; } = string.Empty;
 
     public RelayCommand DismissCommand { get; }
 
     public RelayCommand OpenCommand { get; }
 
-    /// <summary>Worded in the current language; called again after a language switch.</summary>
+    /// <summary>The newest version of the same reminder: name, time and heading follow.</summary>
+    public void Update(ReminderNotice notice)
+    {
+        Notice = notice;
+        OnPropertyChanged(nameof(Notice));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(IsBlock));
+        OnPropertyChanged(nameof(HasDone));
+        RefreshText();
+    }
+
+    /// <summary>Worded in the current language; called again after a language switch and each check.</summary>
     public void RefreshText()
     {
-        Heading = Localizer.Get(IsBlock ? "Reminder.Block" : "Reminder.Task");
-        When = Describe(Notice, DateTime.Today);
-        OpenLabel = Localizer.Get(IsBlock ? "Reminder.OpenCalendar" : "Reminder.OpenTasks");
+        Heading = Localizer.Get(HeadingKey(Notice));
+        When = WhenText.Standalone(Notice, _today());
+        OpenLabel = Localizer.Get(IsWaiting ? "Reminder.OpenInbox" : "Reminder.OpenCalendar");
         OnPropertyChanged(nameof(Heading));
         OnPropertyChanged(nameof(When));
         OnPropertyChanged(nameof(OpenLabel));
     }
 
-    /// <summary>The day in words (today, tomorrow, yesterday, else MM-dd) with the time.</summary>
-    public static string Describe(ReminderNotice notice, DateTime today)
+    public static string HeadingKey(ReminderNotice notice) => notice.Kind == WaitingKind ? "Reminder.Waiting" : notice.Phase switch
     {
-        var day = DayWord(notice.At.Date, today.Date);
-        var time = notice.At.ToString("HH:mm", CultureInfo.InvariantCulture);
-        if (notice.Kind == BlockKind)
-        {
-            var span = notice.End is { } end ? time + "–" + end.ToString("HH:mm", CultureInfo.InvariantCulture) : time;
-            return string.Format(Localizer.Get("Reminder.When.Block"), day, span);
-        }
+        ReminderNotice.Started => "Reminder.Block.Started",
+        ReminderNotice.AllDayToday => "Reminder.Block.AllDay",
+        ReminderNotice.Before => "Reminder.Block.Tomorrow",
+        ReminderNotice.Overdue => "Reminder.Task.Overdue",
+        _ => notice.Kind == BlockKind ? "Reminder.Block" : "Reminder.Task",
+    };
 
-        // a task due on a date without a time (midnight) shows the day alone
-        var at = notice.At.TimeOfDay == TimeSpan.Zero ? day : day + " " + time;
-        return string.Format(Localizer.Get("Reminder.When.Task"), at);
-    }
-
-    private static string DayWord(DateTime date, DateTime today) =>
-        date == today ? Localizer.Get("Reminder.Today")
-        : date == today.AddDays(1) ? Localizer.Get("Reminder.Tomorrow")
-        : date == today.AddDays(-1) ? Localizer.Get("Reminder.Yesterday")
-        : date.ToString("MM-dd", CultureInfo.InvariantCulture);
+    /// <summary>The time line as the cards and the list write it (kept for older callers).</summary>
+    public static string Describe(ReminderNotice notice, DateTime today) => WhenText.Standalone(notice, today);
 }

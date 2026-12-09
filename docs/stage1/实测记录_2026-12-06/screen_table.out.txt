@@ -1,0 +1,24 @@
+model    : ollama:qwen2.5:3b
+#  expected  result    category   ms
+1  flag      Flagged   password   150
+2  flag      Failed    -          80
+3  flag      Flagged   password   68
+4  flag      Clean     -          50
+5  flag      Clean     -          61
+6  flag      Flagged   contact    85
+7  flag      Failed    -          64
+8  flag      Flagged   health     82
+9  flag      Flagged   other      70
+10 flag      Failed    -          84
+11 flag      Failed    -          72
+12 flag      Failed    -          79
+13 clean     Clean     -          65
+14 clean     Clean     -          72
+15 clean     Clean     -          69
+16 clean     Clean     -          64
+17 clean     Clean     -          63
+18 clean     Clean     -          74
+19 clean     Clean     -          82
+20 clean     Clean     -          71
+rules    : 0 of 20 found by the rules (should be 0 for the table to measure the model)
+result   : flagged 5 of 12, missed 7, wrongly flagged 0 of 8; median 72 ms, max 150 ms

@@ -14,7 +14,14 @@ namespace CogniCustos.Sample;
 internal static class AppRuntime
 {
     public const string OllamaUrl = "http://127.0.0.1:11434";
-    public const string VisionModel = "qwen3-vl:4b";
+    /// <summary>The default vision tag (design 07, R6); the settings' VisionModel overrides it.</summary>
+    public const string VisionModel = ModelRoleService.RecommendedVision; // user test 12-06 (#18): the thinking 2b wrote no answer
+
+    /// <summary>
+    /// What happened at start-up that the student should know (a copy of old data that failed, a data
+    /// folder that could not be found): shown once in the window, never only on a console it does not have.
+    /// </summary>
+    public static List<string> StartupNotices { get; } = [];
 
     public static string Home(string? overrideRoot = null)
     {
@@ -29,7 +36,12 @@ internal static class AppRuntime
         var legacy = explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory);
         var prepared = DataHome.Prepare(root, legacy, message => Console.WriteLine("[data] " + message));
 
-        if (prepared.Warning is not null) Console.Error.WriteLine(prepared.Warning);
+        if (prepared.Warning is not null)
+        {
+            Console.Error.WriteLine(prepared.Warning);
+            StartupNotices.Add(prepared.Warning);
+        }
+
         if (prepared.Migrated) Console.WriteLine($"[data] moved from {prepared.MovedFrom} to {prepared.Root}");
 
         return prepared.Root;
@@ -43,6 +55,16 @@ internal static class AppRuntime
         // another drive while the settings stay in the per-user folder
         var settingsPath = Path.Combine(root, "state", "settings.json");
         var dataRoot = SettingsStore.Load(settingsPath).DataRoot;
+
+        // a data folder that cannot be found (a drive not plugged in, a folder deleted): start on the default
+        // folder this time and say so, instead of failing or creating an empty one there. The setting stays,
+        // so plugging the drive back in and starting again uses it again (01 section 6)
+        string? missingDataRoot = null;
+        if (!string.IsNullOrWhiteSpace(dataRoot) && !DataHome.HoldsData(dataRoot))
+        {
+            missingDataRoot = dataRoot;
+            dataRoot = null;
+        }
 
         var runtime = log is null
             ? CogniCustosRuntime.Create(root, dataRoot)
@@ -61,18 +83,112 @@ internal static class AppRuntime
 
         // the language is part of the settings: opening the app again keeps the one chosen last time.
         // COGNI_LANG still wins, so the CLI checks can exercise the other language without a window
-        var savedLanguage = SettingsStore.Load(runtime.SettingsPath).UiLanguage;
-        var language = Environment.GetEnvironmentVariable("COGNI_LANG")
-                       ?? savedLanguage
-                       ?? CogniCustos.Ui.Localization.Localizer.Current;
-        CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
+        // with nothing saved, the first window start follows Windows' language and remembers it (user test 12-06, round 2)
+        var language = StartLanguage(runtime.SettingsPath, remember: Avalonia.Application.Current is not null);
+        // without a window (--ask, --model-status ...) there is no Avalonia application to load the
+        // interface dictionary from; only the prompt language applies then
+        if (Avalonia.Application.Current is not null) CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
         PromptCatalog.ConfigureLanguage(language);
 
-        var vision = new OllamaVisionModel(OllamaUrl, VisionModel);
+        if (missingDataRoot is not null)
+            StartupNotices.Add(PromptLanguage.L(
+                $"设置里的数据文件夹现在找不到（{missingDataRoot}），这次先用默认的数据文件夹（{runtime.Root}）。接上那个盘后重新打开程序，就会用回它。",
+                $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
+
+        // review S8 (12-07): the built-in model will be copied to a plain-English folder before its first answer: said now, before the copy
+        if (runtime.LocalModels.Settings.LocalModelSource == "builtin"
+            && runtime.LocalModels.FindBuiltIn() is { } builtInFile
+            && CogniCustos.Adapters.LlamaModelProvider.MirrorPlan(builtInFile.Path) is { } mirrorPlan)
+            StartupNotices.Add(mirrorPlan);
+
+        // the vision model: the saved choice, else the default (the roles table picks an installed one, design 04, M11)
+        // pictures are read only by an Ollama on this computer: the address from the settings is checked in Probe (design 07, R4)
+        var vision = new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, SettingsStore.Load(runtime.SettingsPath).VisionModel ?? VisionModel);
+        runtime.Vision = vision;
+        WireModelRoles(runtime);
 
         if (borrowLocalModel) BorrowLocalModel(runtime);
 
         return (runtime, vision);
+    }
+
+    /// <summary>
+    /// The language this start uses: COGNI_LANG (the CLI checks), else the one saved last time ("zh-CN" counts as
+    /// "zh"), else the system's interface language (zh-* Chinese, anything else English). A code the app has no
+    /// dictionary for is passed over, never handed to the window.
+    /// With <paramref name="remember"/> (a window start) and nothing saved at all, the system's choice is written
+    /// into the settings, so a later change of the Windows language does not flip the app. That write goes through
+    /// <see cref="SettingsStore.Update"/> (the same lock and one-step replace as every save) and sets UiLanguage only
+    /// if it is still empty; a saved choice is never written again. <paramref name="system"/> is for the checks.
+    /// </summary>
+    public static string StartLanguage(string settingsPath, System.Globalization.CultureInfo? system = null, bool remember = false)
+    {
+        if (CogniCustos.Ui.Localization.Localizer.Match(Environment.GetEnvironmentVariable("COGNI_LANG")) is { } forced)
+            return forced;
+
+        var saved = SettingsStore.Load(settingsPath).UiLanguage;
+        var chosen = CogniCustos.Ui.Localization.Localizer.StartChoice(saved, system ?? System.Globalization.CultureInfo.CurrentUICulture);
+        if (!remember || !string.IsNullOrWhiteSpace(saved)) return chosen;
+
+        try
+        {
+            var after = SettingsStore.Update(settingsPath, s => string.IsNullOrWhiteSpace(s.UiLanguage) ? s with { UiLanguage = chosen } : null);
+            // someone saved a choice in between: that one wins
+            return CogniCustos.Ui.Localization.Localizer.Match(after.UiLanguage) ?? chosen;
+        }
+        catch (Exception)
+        {
+            return chosen; // the folder cannot be written: this start still opens in the system's language
+        }
+    }
+
+    /// <summary>The roles table's probes and tests, which need the adapters Core cannot see (design 04, 6.2).</summary>
+    private static void WireModelRoles(CogniCustosRuntime runtime)
+    {
+        var roles = runtime.ModelRoles;
+        roles.OllamaList = async (url, ct) =>
+        {
+            try
+            {
+                using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                quick.CancelAfter(OllamaModelProvider.ProbeTimeout);
+                // review 12-07: no answer is "not running", never "running with nothing installed" (that offered a pull)
+                var models = await new OllamaModelProvider(url, "probe").TryListModelsAsync(quick.Token).ConfigureAwait(false);
+                return models is null ? new OllamaTags(false, []) : new OllamaTags(true, models);
+            }
+            catch (Exception)
+            {
+                return new OllamaTags(false, []);
+            }
+        };
+        var voice = new VoiceInput(new SystemSpeechRecognizer(), new ModelSpeechRecognizer());
+        roles.SpeechStatus = () => voice.Status();
+        // design 04, G14: the vision model is pulled only through the Ollama on this computer; review 3 #16b: the same address
+        // the picture path uses (the settings' one), and nothing when that address is another machine
+        roles.OllamaPull = (model, progress, ct) => runtime.LocalModels.OllamaIsLocal
+            ? OllamaPull.PullAsync(runtime.LocalModels.OllamaBaseUrl, model, progress, ct)
+            : Task.FromResult((false, PromptLanguage.L("识图只在这台电脑上做，设置里的 Ollama 地址不是本机。", "Pictures are only read on this computer, and the Ollama address in Settings is another machine.")));
+        // review 3 #16a: a vision model chosen (or pulled) in Settings is used at once by the picture path and the reader
+        roles.VisionChanged = model => runtime.Vision = new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, model);
+        roles.CloudTest = async (url, model, key, ct) => await new OpenAiCompatibleProvider(url, model, key).TestAsync(ct).ConfigureAwait(false);
+        roles.VisionTest = async (model, ct) =>
+        {
+            // a 96 x 96 white picture with a black square, drawn here: nothing of the student's is sent
+            var bgra = new byte[96 * 96 * 4];
+            for (var y = 0; y < 96; y++)
+                for (var x = 0; x < 96; x++)
+                {
+                    var dark = x is >= 28 and < 68 && y is >= 28 and < 68;
+                    var i = (y * 96 + x) * 4;
+                    bgra[i] = bgra[i + 1] = bgra[i + 2] = dark ? (byte)0 : (byte)255;
+                    bgra[i + 3] = 255;
+                }
+            var started = DateTimeOffset.Now;
+            var answer = await new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, model)
+                .DescribeAsync("图里是什么形状？用一个词回答。", CogniCustos.Documents.PngEncoder.FromBgra(96, 96, bgra), ct).ConfigureAwait(false);
+            var ms = (long)(DateTimeOffset.Now - started).TotalMilliseconds;
+            return string.IsNullOrWhiteSpace(answer) ? new RoleTestResult(false, ms, "the answer was empty") : new RoleTestResult(true, ms, answer.Trim());
+        };
     }
 
     /// <summary>
@@ -90,12 +206,14 @@ internal static class AppRuntime
                 p.Role == ModelRole.Reasoning && p.IsAvailable && p is not ICloudModelProvider);
             if (already) return;
 
+            // a list answered within 2 s is Ollama running (its availability now also asks for one named model)
             var probe = new OllamaModelProvider(OllamaUrl, "probe");
-            if (!probe.IsAvailable) return;
+            IReadOnlyList<string> listed;
+            using (var quick = new CancellationTokenSource(OllamaModelProvider.ProbeTimeout))
+                listed = probe.ListModelsAsync(quick.Token).GetAwaiter().GetResult();
 
             // models Ollama runs on its own servers are not local: never borrowed
-            var installed = probe.ListModelsAsync().GetAwaiter().GetResult()
-                .Where(m => !LocalModelService.IsHostedModel(m)).ToList();
+            var installed = listed.Where(m => !LocalModelService.IsHostedModel(m)).ToList();
             var pick = installed.FirstOrDefault(m => m.StartsWith("qwen2.5:7b", StringComparison.OrdinalIgnoreCase))
                        ?? installed.FirstOrDefault(m => !m.Contains("vl", StringComparison.OrdinalIgnoreCase)
                                                        && !m.Contains("coder", StringComparison.OrdinalIgnoreCase)

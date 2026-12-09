@@ -30,6 +30,44 @@ public partial class ReaderPage : UserControl
         {
             if (_watched?.HasSelection == true) DrawCommitted();
         };
+
+        // user test 12-06 (#6): Ctrl+wheel zooms the map around the pointer; the wheel alone scrolls
+        if (this.FindControl<ScrollViewer>("ReaderMapScroll") is { } mapScroll)
+            mapScroll.AddHandler(PointerWheelChangedEvent, (_, e) =>
+            {
+                if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || Reader is not { } reader) return;
+                e.Handled = true;
+                // review B2 (12-07): like the page, one step per full notch; a sideways swipe is no zoom
+                var direction = MapWheelStep(e.Delta.Y);
+                if (direction == 0) return;
+                var before = reader.MapView.Zoom;
+                var after = Math.Round(Math.Clamp(before + (direction > 0 ? MindMapViewModel.ZoomStep : -MindMapViewModel.ZoomStep),
+                    MindMapViewModel.MinZoom, MindMapViewModel.MaxZoom), 2);
+                if (after == before) return;
+                var at = e.GetPosition(mapScroll);
+                var content = new Point(mapScroll.Offset.X + at.X, mapScroll.Offset.Y + at.Y);
+                reader.MapView.Zoom = after;
+                mapScroll.UpdateLayout();
+                var k = after / before;
+                mapScroll.Offset = new Vector(Math.Max(0, content.X * k - at.X), Math.Max(0, content.Y * k - at.Y));
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+        // user test 12-06 (#14): Enter asks, Shift+Enter starts a new line
+        if (this.FindControl<TextBox>("ReaderQuestion") is { } question)
+            question.AddHandler(KeyDownEvent, (_, e) =>
+            {
+                if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+                e.Handled = true;
+                if (Reader?.AskCommand is { } ask && ask.CanExecute(null)) ask.Execute(null);
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+        // user test 12-06 (#4, #11): zoom and the wheel over the page
+        WireZoom();
+        WireLayout(); // user test round 2: the three columns
+
+        // user test 12-06 (#16): whether the digits reach the quick actions shows on the buttons
+        PageHost.GotFocus += (_, _) => { if (Reader is { } r) r.PageFocused = true; };
+        PageHost.LostFocus += (_, _) => { if (Reader is { } r) r.PageFocused = false; };
     }
 
     private ReaderViewModel? Reader => (DataContext as ShellViewModel)?.Reader;
@@ -43,10 +81,171 @@ public partial class ReaderPage : UserControl
     /// <summary>Watch the view-model so a page change (which clears the box) also hides the band.</summary>
     private void WatchReader()
     {
-        if (_watched is not null) _watched.PropertyChanged -= OnReaderPropertyChanged;
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged -= OnReaderPropertyChanged;
+            _watched.ExchangeAdded -= OnExchangeAdded;
+        }
 
         _watched = Reader;
-        if (_watched is not null) _watched.PropertyChanged += OnReaderPropertyChanged;
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged += OnReaderPropertyChanged;
+            _watched.ExchangeAdded += OnExchangeAdded;
+        }
+    }
+
+    // ---------- design 14, R6 (P3): number keys 1 to 9 run the quick actions ----------
+
+    private TopLevel? _keyRoot;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _keyRoot = TopLevel.GetTopLevel(this);
+        _keyRoot?.AddHandler(KeyDownEvent, OnRootKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _keyRoot?.RemoveHandler(KeyDownEvent, OnRootKeyDown);
+        _keyRoot = null;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// <summary>
+    /// A digit with no modifier, while the reader is open, the focus is not in a text box and nothing lies on top
+    /// (the send check, a dialog, help, the avatar menu): the quick action with that number.
+    /// </summary>
+    private void OnRootKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not ShellViewModel shell || !shell.Reader.IsOpen || !IsEffectivelyVisible || shell.Reader.MapView.IsOpen) return; // review U2
+        if (e.KeyModifiers != KeyModifiers.None) return;
+        var number = e.Key switch
+        {
+            >= Key.D1 and <= Key.D9 => e.Key - Key.D1 + 1,
+            >= Key.NumPad1 and <= Key.NumPad9 => e.Key - Key.NumPad1 + 1,
+            _ => 0,
+        };
+        if (number == 0) return;
+        if (_keyRoot?.FocusManager?.GetFocusedElement() is TextBox) return;
+        // review B4 (12-07): the avatar's large picture covers the reader too
+        if (shell.Outbound.IsOpen || shell.Dialog.IsOpen || shell.HelpOpen || shell.Avatar.IsMenuOpen || shell.Avatar.IsViewOpen) return;
+        if (shell.Reader.RunQuickByNumber(number)) e.Handled = true;
+    }
+
+    // ---------- design 14, 5.5 (P2): the map panel ----------
+
+    /// <summary>"适应宽度": the whole picture's width into the panel.</summary>
+    private void OnMapFitClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (Reader is not { } reader || this.FindControl<MindMapCanvas>("ReaderMapCanvas") is not { Picture: { } picture }) return;
+        var viewport = this.FindControl<ScrollViewer>("ReaderMapScroll")?.Viewport.Width ?? 0;
+        reader.MapView.Fit(picture.Size.Width, viewport);
+    }
+
+    /// <summary>"存成图片": the whole map at twice the size, the "not checked" line under it, as a PNG the student places.</summary>
+    private async void OnMapSaveImageClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (Reader is not { } reader || reader.MapView.Root is not { } root) return;
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
+        try
+        {
+            var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+            {
+                Title = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.PickTitle"),
+                SuggestedFileName = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.FileName") + ".png",
+                DefaultExtension = "png",
+                FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("PNG") { Patterns = ["*.png"] }],
+            });
+            if (file is null) return;
+            var png = RenderMap(root, reader.MapView.Label);
+            await using (var stream = await file.OpenWriteAsync())
+                await stream.WriteAsync(png);
+            reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Done"), file.Name));
+        }
+        catch (Exception ex)
+        {
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Failed") + " " + ex.Message);
+        }
+    }
+
+    /// <summary>The whole map (not the visible part) at twice the size, with the label line; for saving and for tests.</summary>
+    public static byte[] RenderMap(MindMapNode root, string label)
+    {
+        var canvas = new MindMapCanvas { Root = root };
+        var caption = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(24, 0, 24, 16), Foreground = Avalonia.Media.Brushes.Gray };
+        var panel = new StackPanel { Background = Avalonia.Media.Brushes.White, Children = { canvas, caption } };
+        panel.Measure(Size.Infinity);
+        panel.Arrange(new Rect(panel.DesiredSize));
+        var size = panel.DesiredSize;
+        using var bitmap = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2)), new Vector(192, 192));
+        bitmap.Render(panel);
+        using var output = new MemoryStream();
+        bitmap.Save(output);
+        return output.ToArray();
+    }
+
+    // ---------- design 14: results in the log ----------
+
+    /// <summary>A new result: scroll the log so its first line is in view.</summary>
+    private void OnExchangeAdded(object? sender, ReaderExchange exchange)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (this.FindControl<ItemsControl>("ReaderLogList") is not { } list) return;
+            var index = list.Items.IndexOf(exchange);
+            if (index < 0 || list.ContainerFromIndex(index) is not Control row) return;
+            row.BringIntoView(new Rect(0, 0, row.Bounds.Width, Math.Min(row.Bounds.Height, 40)));
+        }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    /// <summary>复制: a text result as it is; a map as the outline plus the "not checked" line.</summary>
+    private async void OnResultCopyClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is not ReaderExchange exchange || Reader is not { } reader) return;
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, exchange.CopyText);
+            reader.SayNotice(CogniCustos.Ui.Localization.Localizer.Get("Reader.Result.Copied"));
+        }
+        catch (Exception ex)
+        {
+            reader.SayProblem(ex.Message);
+        }
+    }
+
+    /// <summary>导出: the outline as a Markdown file the student places (UTF-8 with BOM, like the review sheet).</summary>
+    private async void OnMapExportClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is not ReaderExchange { Map: { } map } exchange || Reader is not { } reader) return;
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
+        var bare = System.IO.Path.GetFileNameWithoutExtension(exchange.DocumentTitle);
+        var name = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.FileName") + "_" + bare + "_p" + exchange.Page;
+        foreach (var c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        try
+        {
+            var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+            {
+                Title = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.PickTitle"),
+                SuggestedFileName = name + ".md",
+                DefaultExtension = "md",
+                FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] }],
+            });
+            if (file is null) return;
+            await using (var stream = await file.OpenWriteAsync())
+            await using (var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(true)))
+            {
+                await writer.WriteAsync(MindMapOutline.BuildExport(map.Root, exchange.DocumentTitle, exchange.Page, DateTime.Today));
+            }
+
+            reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Done"), file.Name));
+        }
+        catch (Exception ex)
+        {
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Failed") + " " + ex.Message);
+        }
     }
 
     private void OnReaderPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -113,6 +312,9 @@ public partial class ReaderPage : UserControl
         var (ax, ay) = ToNormalised(start);
         var (bx, by) = ToNormalised(end);
         Reader?.SelectRectangle(ax, ay, bx, by);
+        // user test 12-06 (#16): the keyboard goes to the page, so 1, 2, 3 run the quick actions instead of typing
+        PageHost.Focus();
+        Reader?.ShowKeyNumbers();
     }
 
     // ---------- page geometry ----------

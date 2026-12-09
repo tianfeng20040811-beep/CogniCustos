@@ -447,7 +447,27 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         set => Set(ref _ollamaModelText, value);
     }
 
-    public string OllamaAddress => "http://127.0.0.1:11434";
+    private string _ollamaAddress = "http://127.0.0.1:11434";
+
+    /// <summary>The address Core really uses (design 04, T8: it used to say "fixed").</summary>
+    public string OllamaAddress => _ollamaAddress;
+
+    public void SetOllamaAddress(string address)
+    {
+        if (string.IsNullOrWhiteSpace(address) || address == _ollamaAddress) return;
+        _ollamaAddress = address;
+        OnPropertyChanged(nameof(OllamaAddress));
+    }
+
+    /// <summary>Which model each role uses (design 04, G8): the table at the top of this section.</summary>
+    public ModelRolesViewModel Roles { get; } = new();
+
+    /// <summary>The view brings the roles table, or the cloud form, into view.</summary>
+    public event Action<string>? ScrollRequested;
+
+    public void RequestScrollToRoles() => ScrollRequested?.Invoke("roles");
+
+    public void RequestScrollToCloud() => ScrollRequested?.Invoke("cloud");
 
     public string OllamaTitleLabel => Localizer.Get("Settings.Model.OllamaTitle");
     public string OllamaAddressLabel => Localizer.Get("Settings.Model.OllamaAddress");
@@ -552,6 +572,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(RemoveLabel));
         OnPropertyChanged(nameof(OllamaTitleLabel));
         OnPropertyChanged(nameof(OllamaAddressLabel));
+        Roles.RefreshText();
         OnPropertyChanged(nameof(OllamaModelLabel));
         OnPropertyChanged(nameof(OllamaWindowNote));
         OnPropertyChanged(nameof(OllamaEnableLabel));

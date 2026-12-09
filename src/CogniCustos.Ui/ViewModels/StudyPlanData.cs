@@ -6,8 +6,28 @@ namespace CogniCustos.Ui.ViewModels;
 // The study plan (proposal UC09) as the interface sees it. A data source turns its own plan into
 // these records; the plan page, the inbox card and the assistant's answer are all drawn from them.
 
-/// <summary>One task the plan makes time for. The order of the list is the colour order (by deadline).</summary>
-public sealed record PlanTask(string Key, string Title, DateTime Due);
+/// <summary>
+/// One task the plan makes time for. The order of the list is the colour order (by deadline).
+/// <paramref name="Kind"/> is "exam", "work" or "other" (the default estimate, R12); <paramref name="DaysLate"/>
+/// is null before the deadline, 0 when it passed today, N when N days ago.
+/// </summary>
+public sealed record PlanTask(string Key, string Title, DateTime Due,
+    string Kind = "other",
+    int Blocks = 0, int BlockMinutes = 0,
+    int? DaysLate = null)
+{
+    /// <summary>Design 02, F2-4 (legend tip): study time for it already in the calendar and already past, in minutes.</summary>
+    public int PastMinutes { get; init; }
+
+    /// <summary>F2-4: study time for it already in the calendar and still to come, in minutes.</summary>
+    public int ComingMinutes { get; init; }
+
+    /// <summary>The time it needs in all (R12), in minutes.</summary>
+    public int NeedMinutes => Blocks * BlockMinutes;
+}
+
+/// <summary>"Already planned" (R6 Covered): the tasks that have their time, how many entries are still to come, the next one.</summary>
+public sealed record PlanCovered(IReadOnlyList<string> Tasks, int Coming, DateTime? Next);
 
 /// <summary>
 /// One suggested study block. <paramref name="ConflictWith"/> names the calendar entry the block
@@ -16,19 +36,36 @@ public sealed record PlanTask(string Key, string Title, DateTime Due);
 /// choice with the draft, so a restart or a confirmation from the inbox respects it too.
 /// </summary>
 public sealed record PlanBlock(string Key, string TaskKey, DateTime Date, TimeSpan Start, TimeSpan End,
-    string? ConflictWith = null, bool Chosen = true)
+    string? ConflictWith = null, bool Chosen = true, string? Issue = null)
 {
     public int Minutes => (int)Math.Round((End - Start).TotalMinutes);
 }
 
 /// <summary>Something already in the calendar on one of the plan's days.</summary>
-public sealed record PlanBusy(DateTime Date, TimeSpan Start, TimeSpan End, string Title);
+public sealed record PlanBusy(DateTime Date, TimeSpan Start, TimeSpan End, string Title)
+{
+    /// <summary>Design 02, R35 (F3-4): another proposal's entry still waiting in To confirm: drawn dashed, "待确认：…".</summary>
+    public bool Waiting { get; init; }
+}
 
 /// <summary>Time the student's guidance keeps free, with the guidance line that says so.</summary>
 public sealed record PlanExcluded(DateTime Date, TimeSpan From, TimeSpan To, string Reason);
 
 /// <summary>A task whose time did not all fit before its deadline.</summary>
-public sealed record PlanShortfall(string TaskKey, string Title, DateTime Due, int MinutesLeft);
+/// <summary>Design 02, R20: how many more blocks a top-up would add to a waiting draft (set by the source; 0 when not known).</summary>
+public static class PlanMoreFits
+{
+    public static string Text(int count) => count <= 0 ? string.Empty
+        : StudyPlanText.Counted("Plan.MoreFits", count, count, CogniCustos.Ui.Localization.Localizer.Get("Plan.Replan"));
+}
+
+public sealed record PlanShortfall(string TaskKey, string Title, DateTime Due, int MinutesLeft)
+{
+    /// <summary>Design 02, R23: "no-time", "guidance" (with <see cref="Line"/>), "guidances"; null: not worked out.</summary>
+    public string? Reason { get; init; }
+
+    public string? Line { get; init; }
+}
 
 /// <summary>
 /// A study plan with everything needed to draw it: the days it covers, what is already in the
@@ -41,7 +78,9 @@ public sealed record PlanShortfall(string TaskKey, string Title, DateTime Due, i
 /// a block that is already over is never written (the page also guards this).</item>
 /// <item><paramref name="Busy"/> holds the calendar only, never this draft's own blocks (a planner
 /// that treats waiting proposals as busy time must leave this one out here).</item>
-/// <item>Block keys are not reused within one reference: a new draft gets new keys.</item>
+/// <item>A block's key is its day, time and task: the same block keeps its key when the draft is planned again
+/// (the reference does not change), so a key may come back after a replan.</item>
+/// <item><paramref name="Notice"/> is one sentence this one operation has to tell the student (shown once).</item>
 /// <item><paramref name="Guidance"/> are the guidance lines the plan followed, and each
 /// <see cref="PlanExcluded.Reason"/> is the line that keeps that time free; lines about time that
 /// were not understood go to <paramref name="Unread"/>.</item>
@@ -62,8 +101,46 @@ public sealed record StudyPlanSnapshot(
     IReadOnlyList<string> Guidance,
     IReadOnlyList<string> Unread,
     string? Reference,
-    IReadOnlyList<SubjectColor>? Colors = null)
+    IReadOnlyList<SubjectColor>? Colors = null,
+    DateTime? DraftedOn = null,
+    int Passed = 0,
+    IReadOnlyList<string>? PastExams = null,
+    int TooLate = 0,
+    PlanCovered? Covered = null,
+    string? Notice = null)
 {
+    /// <summary>Design 02, R30: guidance sentences about one day only; they are not weekly rules.</summary>
+    public IReadOnlyList<string> OneDay { get; init; } = [];
+
+    /// <summary>R32: the daily limit in force (the default 3 hours when no sentence changed it).</summary>
+    public int DailyMinutes { get; init; } = 180;
+
+    /// <summary>R32: the sentence that moved the earliest / latest hour; null while it is the default.</summary>
+    public string? EarliestLine { get; init; }
+
+    public string? LatestLine { get; init; }
+
+    /// <summary>Design 02, R20 (F2-4): blocks a top-up would add to a waiting draft; 0 when none or not known.</summary>
+    public int MoreFits { get; init; }
+
+    /// <summary>
+    /// The blocks that count (R7): chosen and not over. Every number the student sees (card, facts, answer,
+    /// small week, total, confirmation) is counted from these.
+    /// </summary>
+    public IReadOnlyList<PlanBlock> LiveBlocks => Blocks.Where(b => b.Chosen && b.Date.Date + b.End > Now).ToList();
+
+    /// <summary>The tasks that have a live block, by deadline.</summary>
+    public IReadOnlyList<PlanTask> LiveTasks
+    {
+        get
+        {
+            var keys = LiveBlocks.Select(b => b.TaskKey).ToHashSet(StringComparer.Ordinal);
+            return Tasks.Where(t => keys.Contains(t.Key)).ToList();
+        }
+    }
+
+    public IReadOnlyList<string> PastExamList => PastExams ?? [];
+
     /// <summary>A proposal waits in the inbox for this draft.</summary>
     public bool IsStaged => Reference is not null;
 
@@ -119,17 +196,71 @@ public static class StudyPlanText
     public static string ShortDate(DateTime date) => date.ToString("M/d", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// When something is due, said the way a student says it: today, tomorrow, the weekday within
-    /// this week, "next Mon" within the week after, else the date.
+    /// When something is due (R17): today, tomorrow, the weekday within 6 days, else the date (12/14); never
+    /// "next Mon" (said on a Saturday it reads as the day after tomorrow). Past it: "已过 N 天" or "今天已过".
     /// </summary>
-    public static string Due(DateTime due, DateTime today)
+    public static string Due(DateTime due, DateTime today, int? daysLate = null)
     {
+        if (daysLate is { } late)
+            return late == 0 ? Localizer.Get("Plan.Due.LateToday") : string.Format(Localizer.Get("Plan.Due.Late"), late);
         var days = (due.Date - today.Date).Days;
         if (days == 0) return Localizer.Get("Plan.Due.Today");
         if (days == 1) return Localizer.Get("Plan.Due.Tomorrow");
         if (days > 1 && days < 7) return Weekday(due);
-        if (days >= 7 && days < 14) return string.Format(Localizer.Get("Plan.Due.NextWeek"), Weekday(due));
-        return ShortDate(due);
+        return WhenText.Date(due); // design 12, F16: the one date format
+    }
+
+    /// <summary>"明天截止" / "due tomorrow", or how late it is (R17).</summary>
+    public static string DuePhrase(PlanTask task, DateTime today)
+    {
+        if (task.DaysLate is { } late)
+            return late == 0 ? Localizer.Get("Plan.DuePhrase.LateToday") : Counted("Plan.DuePhrase.Late", late, late);
+        return string.Format(Localizer.Get("Plan.DuePhrase"), Due(task.Due, today));
+    }
+
+    /// <summary>"按考试类估计：共 4.5 小时（3 段 × 1.5 小时）": the default estimate, said as one (R12).</summary>
+    public static string Effort(PlanTask task) =>
+        task.Blocks <= 0 || task.BlockMinutes <= 0
+            ? string.Empty
+            : string.Format(Localizer.Get("Plan.Effort." + (task.Kind is "exam" or "work" ? task.Kind : "other")),
+                Hours(task.Blocks * task.BlockMinutes), task.Blocks, Hours(task.BlockMinutes));
+
+    /// <summary>"12/5–12/11": the plan window (R7), never the first and last block.</summary>
+    public static string Range(StudyPlanSnapshot plan) => $"{ShortDate(plan.From)}–{ShortDate(plan.Last)}";
+
+    /// <summary>"12/5–12/11 · 4 项任务" (the page's range line); only the dates while no block is live.</summary>
+    public static string RangeLine(StudyPlanSnapshot plan)
+    {
+        var tasks = plan.LiveTasks.Count;
+        return tasks == 0 ? Range(plan) : $"{Range(plan)} · {Counted("Plan.TaskCount", tasks, tasks)}";
+    }
+
+    /// <summary>"A、B、C、D 等 6 项" / "A; B; C; D and 2 more": at most four names.</summary>
+    public static string Names(IReadOnlyList<string> names)
+    {
+        var sep = Localizer.Get("Plan.ListSeparator");
+        if (names.Count <= 4) return string.Join(sep, names);
+        return string.Format(Localizer.Get("Plan.Names.More"), string.Join(sep, names.Take(4)), names.Count - 4, names.Count);
+    }
+
+    /// <summary>"12/2 周三 19:00" / "Wed 12/2 19:00".</summary>
+    public static string When(DateTime at) =>
+        string.Format(Localizer.Get("Plan.When"), ShortDate(at), Weekday(at), at.ToString("HH:mm", CultureInfo.InvariantCulture));
+
+    /// <summary>The "already planned" sentence (5.5 Covered): who has their time, how many still to come, the next one.</summary>
+    public static string Covered(PlanCovered covered) =>
+        Sentences(new[]
+        {
+            string.Format(Localizer.Get("Plan.Covered"), Names(covered.Tasks)),
+            covered.Coming > 0 && covered.Next is { } next ? Counted("Plan.Covered.Coming", covered.Coming, covered.Coming, When(next)) : string.Empty,
+            Localizer.Get("Plan.Covered.End"),
+        });
+
+    /// <summary>The blocks of tasks past their deadline among the live ones.</summary>
+    public static int LateBlocks(StudyPlanSnapshot plan)
+    {
+        var late = plan.Tasks.Where(t => t.DaysLate is not null).Select(t => t.Key).ToHashSet(StringComparer.Ordinal);
+        return plan.LiveBlocks.Count(b => late.Contains(b.TaskKey));
     }
 
     public static int Minutes(IEnumerable<PlanBlock> blocks) => blocks.Sum(b => b.Minutes);
@@ -146,51 +277,84 @@ public static class StudyPlanText
         string.Join(Localizer.Current.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? string.Empty : " ",
             parts.Where(p => p.Length > 0));
 
-    /// <summary>"8 个时间段 · 共 11.5 小时": the title of the inbox card (the blocks still chosen).</summary>
+    /// <summary>"8 个时间段 · 共 11.5 小时": the title of the inbox card (the live blocks, R7).</summary>
     public static string InboxTitle(StudyPlanSnapshot plan)
     {
-        var chosen = plan.ChosenBlocks;
-        return Counted("Plan.Inbox.Title", chosen.Count, chosen.Count, Hours(Minutes(chosen)));
-    }
-
-    /// <summary>"11/30 – 12/5 · 都排在截止日期之前", or how many tasks did not fit.</summary>
-    public static string InboxFacts(StudyPlanSnapshot plan)
-    {
-        if (plan.Unplaced.Count > 0) return Counted("Plan.Inbox.Short", plan.Unplaced.Count, plan.Unplaced.Count);
-        var chosen = plan.ChosenBlocks;
-        if (chosen.Count == 0) return string.Empty;
-        var first = chosen.Min(b => b.Date);
-        var last = chosen.Max(b => b.Date);
-        var span = first == last ? ShortDate(first) : $"{ShortDate(first)} – {ShortDate(last)}";
-        return string.Format(Localizer.Get("Plan.Inbox.Facts"), span);
+        var live = plan.LiveBlocks;
+        return Counted("Plan.Inbox.Title", live.Count, live.Count, Hours(Minutes(live)));
     }
 
     /// <summary>
-    /// The assistant's answer when it was asked for a plan (written by the program, no model).
+    /// The card's facts (5.2): "12/5–12/11 · 4 项任务 · 都排在截止之前"; "其中 N 段是给已过截止的任务" when some are
+    /// late; "有 N 项排不下" when some did not fit.
+    /// </summary>
+    public static string InboxFacts(StudyPlanSnapshot plan)
+    {
+        var parts = new List<string> { RangeLine(plan) };
+        var late = LateBlocks(plan);
+        if (late > 0) parts.Add(Counted("Plan.Facts.Late", late, late));
+        else if (plan.LiveBlocks.Count > 0) parts.Add(Localizer.Get("Plan.Facts.Before"));
+        if (plan.Unplaced.Count > 0) parts.Add(Counted("Plan.Inbox.Short", plan.Unplaced.Count, plan.Unplaced.Count));
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>
+    /// The assistant's answer for a source without a runtime (the demo): the same words as the program's (5.5).
     /// <paramref name="reopened"/>: a draft was already waiting, so this is that one, not a new one.
     /// </summary>
     public static string Reply(StudyPlanSnapshot plan, bool reopened = false)
     {
-        if (!plan.HasTasks) return Localizer.Get("Plan.Reply.NoTasks");
-        if (plan.Blocks.Count == 0) return Localizer.Get("Plan.Reply.NoneFit");
+        if (plan.Covered is { } covered) return Covered(covered);
+        if (!plan.HasTasks)
+            return Sentences(new[]
+            {
+                Localizer.Get("Plan.Reply.NoTasks"),
+                plan.PastExamList.Count > 0 ? string.Format(Localizer.Get("Plan.PastExams"), Names(plan.PastExamList)) : string.Empty,
+                plan.TooLate > 0 ? Counted("Plan.TooLate", plan.TooLate, plan.TooLate, 7) : string.Empty,
+            });
+        var live = plan.LiveBlocks;
+        if (live.Count == 0)
+        {
+            var items = string.Join(Localizer.Get("Plan.ListSeparator"), plan.Unplaced.Select(UnplacedItem));
+            return string.Format(Localizer.Get("Plan.Reply.NoneFit"), items);
+        }
 
-        var chosen = plan.ChosenBlocks;
+        var tasks = plan.LiveTasks;
         var parts = new List<string>
         {
-            Counted(reopened ? "Plan.Reply.Waiting" : "Plan.Reply", chosen.Count, chosen.Count, Hours(Minutes(chosen))),
+            reopened
+                ? Counted("Plan.Reply.Waiting", live.Count, Range(plan), live.Count, Hours(Minutes(live)))
+                : Counted("Plan.Reply", live.Count, Range(plan), Counted("Plan.TaskCount", tasks.Count, tasks.Count),
+                    Names(tasks.Select(t => t.Title).ToList()), live.Count, Hours(Minutes(live))),
         };
+        var late = LateBlocks(plan);
+        if (late > 0) parts.Add(Counted("Plan.Facts.Late", late, late) + Localizer.Get("Plan.Stop"));
         if (plan.Unplaced.Count > 0) parts.Add(Counted("Plan.Reply.Short", plan.Unplaced.Count, plan.Unplaced.Count));
         if (plan.Unread.Count > 0) parts.Add(Localizer.Get("Plan.Reply.Unread"));
         return Sentences(parts);
     }
 
+    /// <summary>Design 02, R23 (F2-4): "期末考试还差 3 小时（被指导“每天最多 1 小时”挡住）".</summary>
+    public static string UnplacedItem(PlanShortfall m) => m.Reason switch
+    {
+        "no-time" => string.Format(Localizer.Get("Plan.UnplacedItem.NoTime"), m.Title, Hours(m.MinutesLeft)),
+        "guidance" when m.Line is not null => string.Format(Localizer.Get("Plan.UnplacedItem.Guidance"), m.Title, Hours(m.MinutesLeft), m.Line),
+        "guidances" => string.Format(Localizer.Get("Plan.UnplacedItem.Guidances"), m.Title, Hours(m.MinutesLeft)),
+        _ => string.Format(Localizer.Get("Plan.UnplacedItem"), m.Title, Hours(m.MinutesLeft)),
+    };
+
     /// <summary>The note above that answer: nothing is written until the student confirms.</summary>
     public static string? ReplyNote(StudyPlanSnapshot plan) =>
         plan.IsStaged ? Localizer.Get("Plan.Reply.Note") : null;
 
-    /// <summary>"期末考试（明天截止）还差 3 小时排不下。…"</summary>
-    public static string Shortfall(PlanShortfall miss, DateTime today) =>
-        string.Format(Localizer.Get("Plan.Unplaced"), miss.Title, Due(miss.Due, today), Hours(miss.MinutesLeft));
+    /// <summary>"期末考试（明天截止）按默认 4.5 小时算，还差 3 小时排不下。…"</summary>
+    public static string Shortfall(PlanShortfall miss, StudyPlanSnapshot plan)
+    {
+        var task = plan.TaskOf(miss.TaskKey);
+        var phrase = task is null ? string.Format(Localizer.Get("Plan.DuePhrase"), Due(miss.Due, plan.Now.Date)) : DuePhrase(task, plan.Now.Date);
+        var need = task is null ? miss.MinutesLeft : task.Blocks * task.BlockMinutes;
+        return string.Format(Localizer.Get("Plan.Unplaced"), miss.Title, phrase, Hours(miss.MinutesLeft), Hours(need));
+    }
 }
 
 /// <summary>One day of the small week picture: weekday, today's outline, a bar per block, a deadline dot.</summary>
@@ -229,19 +393,26 @@ public sealed class PlanThumb
         for (var i = 0; i < plan.Days; i++)
         {
             var date = plan.From.Date.AddDays(i);
-            var bars = plan.Blocks
-                .Where(b => b.Date.Date == date && b.Chosen)
+            var bars = plan.LiveBlocks
+                .Where(b => b.Date.Date == date)
                 .OrderBy(b => b.Start)
                 .Take(MaxBars)
                 .Select(b => "PlanHue" + plan.HueOf(b.TaskKey).ToString(CultureInfo.InvariantCulture))
                 .ToList();
-            var deadline = plan.Tasks.Any(t => t.Due.Date == date);
+            var deadline = plan.Tasks.Any(t => t.Due.Date == date && t.DaysLate is null);
             days.Add(new PlanThumbDay(StudyPlanText.WeekdayShort(date), date == plan.Now.Date, bars, deadline));
         }
 
-        return new PlanThumb(days, onGrey, plan.ChosenBlocks.Count);
+        return new PlanThumb(days, onGrey, plan.LiveBlocks.Count);
     }
 
     /// <summary>Screen-reader name: "7 days, 8 blocks".</summary>
     public string AccessibleName => StudyPlanText.Counted("Plan.Thumb.Name", _blocks, Days.Count, _blocks);
+}
+
+/// <summary>Design 02, F2-1: the two block problems besides a calendar overlap.</summary>
+public static class PlanIssues
+{
+    public const string Guidance = "guidance";
+    public const string AfterDue = "after-due";
 }

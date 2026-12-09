@@ -1,0 +1,40 @@
+第 22 条：内置模型用哪张显卡（2026-12-06，这台笔记本，示例程序 Debug 版，临时数据文件夹，设置：内置 Qwen2.5 1.5B、硬件加速开）
+
+== 改之前（发布包 D:\cc_pkg_test，写死 Vulkan0）==
+ggml_vulkan: 0 = Intel(R) RaptorLake-S Mobile Graphics Controller (Intel Corporation) | uma: 1 | fp16: 1 | bf16: 0 | fp
+ggml_vulkan: 1 = NVIDIA GeForce RTX 4060 Laptop GPU (NVIDIA) | uma: 0 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | sh
+llama_prepare_model_devices: using device Vulkan0 (Intel(R) RaptorLake-S Mobile Graphics Controller) (unknown id) - 154
+load_tensors: offloaded 29/29 layers to GPU
+time     : 8.6s
+
+== 改之后，第一次（新文件夹，ggml-cpu.dll 由程序补上；第一次要编译 Vulkan 着色器，所以慢）==
+ggml_vulkan: 0 = Intel(R) RaptorLake-S Mobile Graphics Controller (Intel Corporation) | uma: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 327
+ggml_vulkan: 1 = NVIDIA GeForce RTX 4060 Laptop GPU (NVIDIA) | uma: 0 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix 
+llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU) (0000:01:00.0) - 7188 MiB free
+load_tensors: offloaded 29/29 layers to GPU
+time     : 58.4s
+answer   : 你好！有什么可以帮助你的吗？
+
+== 改之后，第二次 ==
+model    : Built-in · Qwen2.5 1.5B
+llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU) (0000:01:00.0) - 7188 MiB free
+load_tensors: offloaded 29/29 layers to GPU
+time     : 1.8s
+answer   : 我是CogniCustos，一个为学生提供学习辅助的AI助手。
+
+中间发现的问题：只拷 vulkan 文件夹时没有 ggml-cpu.dll，llama.dll 载不进来（The native library cannot be correctly loaded）。以前能用是因为先跑过一次 CPU 留下了这个文件。已改：用 GPU 时从 avx2（没有就 native）补拷 ggml-cpu.dll。
+
+== 关掉再开会不会再等（主会话问，12-06 补测）==
+上面的“第一次”和“第二次”本来就是两次单独启动的程序（不是同一次运行里的第二问），第二次 1.8 秒。
+再用提交 449eb20 打的干净发布包，解压到一个新的空文件夹 D:\cc_pkg_clean（程序旁边原本没有 ggml*.dll，新的数据文件夹，开显卡、内置模型），连着启动两次：
+-- 第 1 次启动
+llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU) (0000:01:00.0) - 7188 MiB free
+load_tensors: offloaded 29/29 layers to GPU
+time     : 6.1s
+-- 第 2 次启动
+llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU) (0000:01:00.0) - 7188 MiB free
+load_tensors: offloaded 29/29 layers to GPU
+time     : 1.8s
+结论：显卡驱动的着色器缓存跨启动保留，也不跟程序所在的文件夹走（换了文件夹第一次也只要 6.1 秒，其中含第一次把底层库拷到程序旁边）。所以只有一台电脑第一次用显卡（或者显卡驱动更新以后）要等将近一分钟。按主会话的规则，只加提示，不做后台预热。
+另外：干净包在新文件夹里一开始就开显卡能正常加载，程序自己补上了 ggml-cpu.dll（9b075b6 的修正在发布包里也成立）。
+没测到的：把驱动缓存清掉、重现那一分钟（要动系统的缓存文件夹，没做），所以提示在真实那一分钟里显示出来，只由界面测试验证。

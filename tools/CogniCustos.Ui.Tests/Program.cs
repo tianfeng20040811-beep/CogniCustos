@@ -19,7 +19,7 @@ namespace CogniCustos.Ui.Tests;
 /// Headless regression suite. Every assertion here exists because it once broke
 /// or because a reviewer would reasonably expect it to hold.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private const string XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
     private static int _failures;
@@ -59,7 +59,7 @@ internal static class Program
             }
 
             // 17 from the sketch + "门户" (the portal section added with the WebView2 sign-in work)
-            Check(SettingsViewModel.Keys.Count == 18, $"expected 18 sections, got {SettingsViewModel.Keys.Count}");
+            Check(SettingsViewModel.Keys.Count == 19, $"expected 19 sections, got {SettingsViewModel.Keys.Count}");
         });
 
         Test("every_key_resolves_in_both_languages", (_, _) =>
@@ -450,7 +450,8 @@ internal static class Program
             Check(Math.Abs(drawer.MaxHeight - 274) < 0.1, $"drawer cap should be 274, got {drawer.MaxHeight}");
             Check(drawer.Bounds.Height <= 274.5, $"drawer taller than its cap: {drawer.Bounds.Height}");
             Check(list.ItemsPanelRoot is VirtualizingStackPanel, "the reminder list must virtualise");
-            Check(vm.Today.Items.Count == 12, "the long fixture should have 12 rows");
+            // the list is the sample's own list now (design 12, R10): the twelve tasks and what else is due
+            Check(vm.Today.Items.Count >= 12, "the long fixture should have at least 12 rows");
             // Virtualised: the panel must be the virtualising one (how many rows are
             // realised depends on when the scroll host measures, so that is not asserted).
             var realised = list.GetVisualDescendants().OfType<ListBoxItem>().Count();
@@ -507,7 +508,8 @@ internal static class Program
             }
 
             // the demo data: today 1, tomorrow 2, a free day, and one day with more than fits
-            Check(vm.Strip[0].Count == 1 && vm.Strip[1].Count == 2 && vm.Strip[2].Count == 0,
+            Check(vm.Strip[0].EntryCount == 1 && vm.Strip[1].Count == 2 && vm.Strip[2].Count == 0, // entries only: today also has a deadline (design 12, R4)
+                
                 "the strip does not show the demo entries on their days");
             var busy = vm.Strip[5];
             Check(busy.Count == 3 && busy.Entries.Count == StripDay.MaxShown && busy.HasMore && busy.MoreText == "+1",
@@ -541,7 +543,7 @@ internal static class Program
             cal.FormEnd = "21:00";
             cal.SaveCommand.Execute(null);
             Pump();
-            Check(vm.Strip[0].Count == 2, "today's column did not count the new entry");
+            Check(vm.Strip[0].EntryCount == 2, "today's column did not count the new entry");
             Check(vm.TodaySummary != summaryBefore, "today's summary did not follow the new entry");
         });
 
@@ -562,7 +564,8 @@ internal static class Program
             Check(!vm.PendingIsEmpty, "the demo starts with pending items");
 
             var list = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "PendingPreviewList");
-            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsVisible).ToList();
+            // the narrow layout (assistant open, design 08 U5) is in the template too, hidden: count what is shown
+            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
             Check(buttons.Count == vm.PendingPreview.Sum(e => e.CanRevise ? 3 : 2), "every pending row needs confirm and ignore, and edit when it can be edited");
             Check(buttons.All(b => b.Bounds.Height >= 36), "an inline decision button is under 36 high");
 
@@ -574,7 +577,7 @@ internal static class Program
             PumpConfirmation(vm);
             Check(pending.Items.Count == countBefore - 1 && !pending.Items.Contains(first),
                 "confirm did not take the item out of pending");
-            Check(vm.Cards[0].Items.Any(i => i.Title == first.Title), "the confirmed item did not reach the calendar card");
+            Check(vm.Cards[0].Items.Any(i => i.Title == (first.Heading ?? first.Title)), "the confirmed item did not reach the calendar card");
             Check(vm.PendingPreview.All(e => e.Head != first), "the today page still lists the confirmed item");
             Check(vm.PendingCount == countBefore - 1, "the count next to the title did not follow");
 
@@ -629,10 +632,15 @@ internal static class Program
             Check(vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                 "the reminders button does not show the count");
             Check(pill.Bounds.Height >= 36, "the reminders button is under 36 high");
-            vm.Today.Add("one more", urgent: false);
+            // the list is the data's list (design 12, R10): a made-up task due today adds a row, and the count follows
+            var before = vm.Today.Items.Count;
+            vm.Tasks.NewTitle = "one more";
+            vm.Tasks.NewDue = DateTime.Today;
+            vm.Tasks.AddCommand.Execute(null);
             Pump();
-            Check(vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                "the count did not follow a new reminder");
+            Check(vm.Today.Items.Count == before + 1
+                  && vm.RemindersText.Contains(vm.Today.Items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                "the count did not follow the list");
             pill.Command!.Execute(pill.CommandParameter);
             Pump();
             Check(vm.Today.IsListOpen, "the reminders button did not open the list");
@@ -672,14 +680,13 @@ internal static class Program
             Pump();
             Check(vm.Settings.Selected?.Key == "Section.EmailRetrieval", "selection was reset by the language switch");
             Check(vm.Settings.SelectedTitle == Localizer.Get("Section.EmailRetrieval"), "selection title went stale");
-            Check(vm.Settings.SelectedTitle == "邮件抓取配置", $"unexpected title: {vm.Settings.SelectedTitle}");
+            Check(vm.Settings.SelectedTitle == "邮件读取", $"unexpected title: {vm.Settings.SelectedTitle}"); // renamed by design 11, 5.6
         });
 
         // ---- regression C: user rows ----
         Test("language_switch_keeps_user_rows", (vm, w) =>
         {
-            // a reminder the user added, and a conversation line: both must survive the switch
-            vm.Today.Add("kept row");
+            // a conversation line must survive the switch (the reminder list is the data's, read again: design 12)
             var input = InputBox(w);
             input.Focus();
             input.Text = "kept question";
@@ -692,7 +699,6 @@ internal static class Program
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
             Check(vm.Today.Items.Count == before, $"rows lost: {before} -> {vm.Today.Items.Count}");
-            Check(vm.Today.Items.Any(i => i.Text == "kept row"), "user reminder disappeared");
             Check(vm.Chat.Count == chatBefore && vm.Chat.Any(m => m.Text == "kept question"),
                 "the conversation was lost on a language switch");
         });
@@ -906,7 +912,7 @@ internal static class Program
         Test("settings_lists_only_sections_that_do_something", (vm, _) =>
         {
             var listed = vm.Settings.Sections.Select(section => section.Key).ToList();
-            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
+            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
                 $"unexpected sections: {string.Join(", ", listed)}");
             Check(vm.Settings.Selected?.Key == "Section.Model", "settings must open on a section with content");
             foreach (var section in vm.Settings.Sections)
@@ -1037,6 +1043,13 @@ internal static class Program
                 ("settings-email", () => ShellScenarios.Apply(vm, "settings-email")),
                 ("settings-web", () => ShellScenarios.Apply(vm, "settings-web")),
                 ("settings-privacy-zh", () => ShellScenarios.Apply(vm, "settings-privacy-zh")),
+                ("reader-quick", () => ShellScenarios.Apply(vm, "reader-quick")),
+                ("reader-map-zh", () => ShellScenarios.Apply(vm, "reader-map-zh")),
+                ("settings-reader-zh", () => ShellScenarios.Apply(vm, "settings-reader-zh")),
+                ("settings-reader-edit-zh", () => ShellScenarios.Apply(vm, "settings-reader-edit-zh")),
+                ("avatar-menu-zh", () => ShellScenarios.Apply(vm, "avatar-menu-zh")),
+                ("reader-mapview-zh", () => ShellScenarios.Apply(vm, "reader-mapview-zh")),
+                ("avatar-set-menu", () => ShellScenarios.Apply(vm, "avatar-set-menu")),
                 ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
                 ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
                 ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
@@ -1046,6 +1059,9 @@ internal static class Program
                 ("reminder-zh", () => ShellScenarios.Apply(vm, "reminder-zh")),
                 ("privacy-zh", () => ShellScenarios.Apply(vm, "privacy-zh")),
             };
+            // the school portal's screens (plan section 十.3), in Chinese
+            steps = steps.Concat(ShellScenarios.PortalStates.Select(s => (s + "-zh", (Action)(() => ShellScenarios.Apply(vm, s + "-zh")))))
+                .ToArray();
 
             var looked = 0;
             var dead = new List<string>();
@@ -1183,7 +1199,7 @@ internal static class Program
             Button ButtonNamed(string name) => page.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
             Check(ButtonNamed("ReaderAsk").Classes.Contains("mini") && ButtonNamed("ReaderAsk").Classes.Contains("filled"),
                 "asking is the page's one main action");
-            Check(new[] { "ReaderClear", "ReaderOpenFile" }.All(n => ButtonNamed(n).Classes.Contains("mini") && !ButtonNamed(n).Classes.Contains("filled")),
+            Check(new[] { "ReaderOpenFile" }.All(n => ButtonNamed(n).Classes.Contains("mini") && !ButtonNamed(n).Classes.Contains("filled")),
                 "the other reader buttons are not the outlined page buttons");
             Check(page.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "ReaderQuestion").Classes.Contains("field"),
                 "the question box is not the page text box");
@@ -1560,10 +1576,10 @@ internal static class Program
         Test("reminders_due_now_show_once_and_stay_until_dismissed", (_, _) =>
         {
             var source = new RecordingSource();
-            var shell = new ShellViewModel(source);
             var now = DateTime.Today.AddHours(14).AddMinutes(50);
-            source.Due.Add(new ReminderNotice("block:1:x", ReminderCard.BlockKind, "Exam (Dewan Kuliah A)",
-                DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)));
+            var shell = new ShellViewModel(source, () => now);
+            source.Due.Add(new ReminderNotice("entry:1:x", ReminderCard.BlockKind, "Exam (Dewan Kuliah A)",
+                DateTime.Today.AddHours(15), DateTime.Today.AddHours(17), ReminderNotice.Soon, "entry:1", Priority: 10));
             shell.CheckReminders(now);
             Check(shell.DueReminders.Count == 1 && shell.HasDueReminders, "a due reminder was not shown");
             var card = shell.DueReminders[0];
@@ -1574,30 +1590,37 @@ internal static class Program
             Check(shell.DueReminders.Count == 1, "the same reminder was shown twice");
             card.DismissCommand.Execute(null);
             Check(shell.DueReminders.Count == 0 && !shell.HasDueReminders, "dismissing did not remove the card");
+            Check(source.Dismissed.Contains("entry:1:x"), "the dismissal was not recorded (R6)");
             shell.CheckReminders(now.AddMinutes(1));
             Check(shell.DueReminders.Count == 0, "a dismissed reminder came back");
 
-            source.Due.Add(new ReminderNotice("task:2:y", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null));
+            // a task reminder also opens the calendar on its day (R8)
+            source.Due.Add(new ReminderNotice("deadline:2:d:before", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null,
+                ReminderNotice.DueTomorrow, "deadline:2", Timed: false, Priority: 60));
             shell.CheckReminders(now.AddMinutes(2));
             var task = shell.DueReminders.Single();
             Check(task.When == string.Format(Localizer.Get("Reminder.When.Task"), Localizer.Get("Reminder.Tomorrow")),
                 $"a task due tomorrow reads wrong: {task.When}");
             shell.Navigate(NavPage.Study);
             task.OpenCommand.Execute(null);
-            Check(shell.DueReminders.Count == 0 && shell.IsTasksPage, "opening a task reminder must lead to the tasks page");
+            Check(shell.DueReminders.Count == 0 && shell.IsCalendarPage && shell.Calendar.SelectedDate == DateTime.Today.AddDays(1),
+                "opening a task reminder must lead to its day on the calendar");
 
+            // the most urgent first, at most three (R9)
             for (var i = 0; i < 5; i++)
-                shell.ShowReminder(new ReminderNotice($"task:{10 + i}", ReminderCard.TaskKind, $"t{i}", DateTime.Today.AddDays(1), null));
-            Check(shell.DueReminders.Count == ShellViewModel.RemindersShown && shell.DueReminders[0].Notice.Title == "t4",
-                "the newest reminders must be on top, at most three on screen");
+                source.Due.Add(new ReminderNotice($"deadline:{10 + i}:x", ReminderCard.TaskKind, $"t{i}", DateTime.Today.AddDays(1), null,
+                    ReminderNotice.DueTomorrow, $"deadline:{10 + i}", Timed: false, Priority: 60 - i));
+            shell.CheckReminders(now.AddMinutes(3));
+            Check(shell.DueReminders.Count == ShellViewModel.RemindersShown && shell.DueReminders[0].Title == "t4" && shell.ReminderOverflow == 2,
+                "the most urgent reminders must be on top, at most three on screen");
 
             // something already due when the app starts is shown at once, not after the first tick
             var early = new RecordingSource();
-            early.Due.Add(new ReminderNotice("block:9:z", ReminderCard.BlockKind, "Lecture", DateTime.Now.AddMinutes(10), null));
+            early.Due.Add(new ReminderNotice("entry:9:z", ReminderCard.BlockKind, "Lecture", DateTime.Now.AddMinutes(10), null, ReminderNotice.Soon, "entry:9"));
             Check(new ShellViewModel(early).DueReminders.Count == 1, "a reminder due at start-up waits for the timer");
 
             source.DueFails = true;
-            shell.CheckReminders(now.AddMinutes(3)); // must not throw
+            shell.CheckReminders(now.AddMinutes(4)); // must not throw
             Check(shell.DueReminders.Count == ShellViewModel.RemindersShown, "a failing source changed what is on screen");
         });
 
@@ -1613,7 +1636,7 @@ internal static class Program
             Check(vm.DueReminders.Count == 2 && vm.DueReminders[0].IsBlock, "the test that starts soon must be on top");
             var texts = stack.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty).ToList();
             Check(texts.Contains(Localizer.Get("Reminder.Block")) && texts.Contains(vm.DueReminders[0].When)
-                  && texts.Contains(Localizer.Get("Demo.Reminder.Block")), "the reminder is not on screen in words");
+                  && texts.Contains(Localizer.Get("Demo.Plan1.Title")), "the reminder is not on screen in words");
 
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
@@ -1656,6 +1679,9 @@ internal static class Program
                 ("settings-email", () => ShellScenarios.Apply(vm, "settings-email")),
                 ("settings-web", () => ShellScenarios.Apply(vm, "settings-web")),
                 ("settings-privacy", () => { ShellScenarios.Apply(vm, "settings"); vm.Settings.Selected = vm.Settings.Sections.First(x => x.Key == "Section.Privacy"); }),
+                ("reader-quick", () => ShellScenarios.Apply(vm, "reader-quick")),
+                ("settings-reader", () => ShellScenarios.Apply(vm, "settings-reader")),
+                ("avatar-set-menu", () => ShellScenarios.Apply(vm, "avatar-set-menu")),
                 ("dialog-incoming", () => ShellScenarios.Apply(vm, "dialog-incoming")),
                 ("dialog-note", () => ShellScenarios.Apply(vm, "dialog-note")),
                 ("dialog-compose", () => ShellScenarios.Apply(vm, "dialog-compose")),
@@ -1665,9 +1691,11 @@ internal static class Program
                     vm.Dialog.Buttons.First(b => b.Text == Localizer.Get("Dialog.Revise")).Command.Execute(null);
                 }),
                 ("reader-ask", () => ShellScenarios.Apply(vm, "reader-ask")),
-                ("reminder", () => vm.ShowReminder(new ReminderNotice("block:en", ReminderCard.BlockKind, Localizer.Get("Demo.Reminder.Block"),
-                    DateTime.Today.AddHours(15), DateTime.Today.AddHours(17)))),
+                ("reminder", () => ShellScenarios.Apply(vm, "reminder")),
             };
+            // the school portal's screens (plan section 十.3): the settings card in every state, the cards, the record
+            steps = steps.Concat(ShellScenarios.PortalStates.Select(s => (s, (Action)(() => ShellScenarios.Apply(vm, s))))).ToArray(); // and the mail screens (design 11, 8.2)
+            steps = steps.Concat(ShellScenarios.MailStates.Where(s => s != "inbox-mail-reading").Select(s => (s, (Action)(() => ShellScenarios.Apply(vm, s))))).ToArray();
 
             var leaks = new List<string>();
             foreach (var (state, apply) in steps)
@@ -1696,8 +1724,8 @@ internal static class Program
             Check(panel.IsEffectivelyVisible, "the help panel did not open");
             var texts = panel.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty).ToList();
             Check(!texts.Contains(Localizer.Get("Help.Placeholder")), "the help panel still shows the placeholder");
-            foreach (var key in new[] { "Help.Today", "Help.Calendar", "Help.Study", "Help.Inbox", "Help.Sandbox", "Help.Privacy", "Help.Keys" })
-                Check(texts.Contains(Localizer.Get(key)), $"the help panel misses {key}");
+            // design 05: the demo carries a guide, so the panel lists its topics (the page notes are the fallback)
+            Check(texts.Contains(Localizer.Get("Demo.Guide.T1.Title")) && texts.Contains(Localizer.Get("Help.Keys")), "the help panel does not list the guide");
             var close = panel.GetVisualDescendants().OfType<Button>().First();
             Check(close.Bounds.Height >= 36, "the close button is under 36 high");
             close.Command!.Execute(null);
@@ -2033,7 +2061,7 @@ internal static class Program
 
         Test("drawer_mail_button_reads_and_relists", (_, _) =>
         {
-            var source = new RecordingSource();
+            var source = new RecordingSource { MailStatusAnswer = MailStatusInfo.NotWired with { Available = true, FolderPath = @"C:\mail", FolderName = "mail", FolderFiles = 3 } };
             var shell = new ShellViewModel(source);
             Pump();
 
@@ -2044,8 +2072,9 @@ internal static class Program
                 System.Threading.Thread.Sleep(16);
             }
 
-            Check(source.FetchCalls == 1, $"the mail button did not fetch (calls={source.FetchCalls})");
-            Check(shell.Toast.Contains("fetched"), $"the result was not reported: '{shell.Toast}'");
+            // design 11 (R4, R28): the button reads mail only, through MailReadAsync, and the status line tells the result
+            Check(source.MailReadCalls == 1 && source.FetchCalls == 0, $"the mail button did not read mail once (calls={source.MailReadCalls})");
+            Check(shell.MailStatusText == MailText.LastRead(source.MailReadAnswer, DateTime.Now), $"the status line is '{shell.MailStatusText}'");
         });
 
         // ---- reasoning record list and thought trace (two independent entries) ----
@@ -2328,10 +2357,14 @@ internal static class Program
 
             Check(!vm.Dialog.IsOpen, "the dialog stayed open after confirming");
             Check(!pending.Items.Contains(item), "the confirmed item stayed in the pending card");
-            Check(vm.Cards[0].Items.Count == planBefore + 1, "the plan card did not receive the item");
-            Check(vm.Cards[0].Items[^1].Title == item.Title, "the plan entry has the wrong title");
-            Check(vm.Cards[0].Items[^1].When == item.When, "the plan entry lost its date/time line");
-            Check(vm.Today.Items.Count == lineBefore + 1, "the reminder line did not receive the item");
+            // design 12 (F9, F12): nothing is added by hand; the sample calendar has it on its day (today + 3),
+            // read again; the reminder list changes only for today or tomorrow, so not here
+            Check(vm.Cards[0].Items.Count == planBefore + 1 && vm.Cards[0].Items.Any(i => i.Title == (item.Heading ?? item.Title)),
+                "the plan card does not show the confirmed item from the data");
+            // the first sample card is mail 01: its exam on today + 6 (design 11, 6.7)
+            vm.Calendar.ShowDay(DateTime.Today.AddDays(6), string.Empty);
+            Check(vm.Calendar.DayRows.Any(r => r.Title == (item.Heading ?? item.Title)), "the confirmed item is not on its calendar day");
+            Check(vm.Today.Items.Count == lineBefore, "the reminder list grew by a row made up by hand");
         });
 
         Test("incoming_item_ignore_asks_first", (vm, _) =>
@@ -2646,7 +2679,8 @@ internal static class Program
             var days = cal.Weeks.SelectMany(week => week.Days).ToList();
 
             var today = days.First(d => d.IsToday);
-            Check(today.Chips.Count == 1 && today.EntryCount == 1, "today's cell does not show its entry");
+            // today has the sample entry and the sample task due today: the deadline first (design 12, R4)
+            Check(today.Chips.Count == 2 && today.EntryCount == 2 && today.Chips[0].IsDeadline, "today's cell does not show its entry and deadline");
             var busy = days.First(d => d.Date.Date == DateTime.Today.AddDays(5));
             Check(busy.EntryCount == 3 && busy.Chips.Count == CalendarDay.MaxChips && busy.HasMore && busy.MoreText == "+1",
                 "a day with more entries than fit must show the first titles and a +N");
@@ -2718,7 +2752,7 @@ internal static class Program
 
             Check(cal.DayEntries.Count == 1 && cal.DayEntries[0].Title == "Tutorial", "the form did not add the entry");
             var cell = cal.Weeks.SelectMany(week => week.Days).First(d => d.Date.Date == day);
-            Check(cell.Chips.Count == 1 && cell.Chips[0] == "Tutorial", "the month cell does not show the new entry");
+            Check(cell.Chips.Count == 1 && cell.Chips[0].Title == "Tutorial", "the month cell does not show the new entry");
             Check(vm.Strip[2].Count == 1, "the today page's strip did not follow");
 
             // delete: the first press arms and says so in words, the second deletes
@@ -3388,7 +3422,7 @@ internal static class Program
             var exam = vm.Inbox[0];
             Check(exam.HasTag && exam.Tag == Localizer.Get("Card.Tag.Mail"), "the exam item lost its tag");
             Check(exam.HasTime && exam.HasPlace && !exam.PlaceMissing, "the exam item must carry a time and a place");
-            Check(exam.Place == Localizer.Get("Demo.Incoming.Place"), $"unexpected place '{exam.Place}'");
+            Check(exam.Place == "DK A", $"unexpected place '{exam.Place}'");
             var group = vm.Inbox[1];
             Check(group.HasTime && !group.HasPlace && group.PlaceMissing,
                 "an item with a time but no place must say that the place is not stated");
@@ -3727,7 +3761,7 @@ internal static class Program
             shell.Settings.Model.ToggleAdvancedCommand.Execute(null);
             Pump();
 
-            var item = shell.Advanced.Items.First(i => i.Title == "Point read: persona");
+            var item = shell.Advanced.Items.First(i => i.Title == "Close reading: persona");
             var row = item.Rows.First();
             Check(row.Editable, "the persona segment must be editable");
             Check(!row.Overridden, "a fresh build must not report an override");
@@ -3844,7 +3878,7 @@ internal static class Program
             Pump();
 
             Check(shell.InputText == "明天下午三点开会", $"the words did not land: '{shell.InputText}'");
-            Check(shell.HasVoiceHint, "the press left no trace of what happened");
+            Check(!shell.HasVoiceHint, "a quiet stop after speech should say nothing (user test 12-06, #17); the words in the box are the trace");
             Check(!shell.IsListening, "the button is still capturing after the result arrived");
         });
 
@@ -3887,7 +3921,7 @@ internal static class Program
             Check(source.VoiceCancelled, "the recogniser was never cancelled");
             Check(shell.MicGlyph == "\uE720", "the button did not go back to the microphone");
             Check(shell.MicBackground.Contains("CFCFD8"), "the colour did not go back");
-            Check(SaysStop(shell.VoiceHint), $"stopping left no trace: {shell.VoiceHint}");
+            Check(!shell.HasVoiceHint, $"stopping by hand should say nothing (user test 12-06, #17): {shell.VoiceHint}");
             Check(shell.InputText.Length == 0, "a stopped capture added text anyway");
         });
 
@@ -4261,7 +4295,10 @@ internal static class Program
             vm.SubmitInputCommand.Execute(null);
             Pump();
             var answer = vm.Chat[^1];
-            Check(!answer.IsPending && answer.Text.StartsWith("排了一份草稿", StringComparison.Ordinal), $"unexpected answer: {answer.Text}");
+            // the program's sentence (5.5): the window, how many tasks and which, how many blocks and hours
+            Check(!answer.IsPending && answer.Text.StartsWith("排了 ", StringComparison.Ordinal) && answer.Text.Contains("项任务：", StringComparison.Ordinal)
+                  && answer.Text.Contains($"{StudyPlanText.ShortDate(DateTime.Today)}–{StudyPlanText.ShortDate(DateTime.Today.AddDays(6))}", StringComparison.Ordinal),
+                $"unexpected answer: {answer.Text}");
             Check(answer.HasNote && answer.Note!.Contains("还没有写入"), "the answer does not say that nothing is written yet");
             Check(answer.HasPlan && answer.Plan!.OnGrey, "the answer has no small week (on the grey bubble)");
             Check(CountEntries(vm) == before && vm.StudyPlanWaiting, "the request wrote into the calendar or staged nothing");
@@ -4430,7 +4467,13 @@ internal static class Program
             Pump();
             Check(vm.Dialog.IsOpen && vm.Dialog.Entry is { IsPlan: true } shown && shown.DisplayTitle == card.DisplayTitle,
                 "the ignore dialog does not show the plan as its card does");
-            Check(!vm.Dialog.ShowBody, "the ignore dialog repeats the plan as a line of text");
+            // design 02, R34: its own question and one sentence about the blocks, never the plan repeated as a line
+            Check(vm.Dialog.Title == Localizer.Get("Plan.DiscardTitle") && vm.Dialog.ShowBody
+                  && vm.Dialog.Body == string.Format(Localizer.Get("Plan.DiscardBody"), card.Head.Plan!.Blocks.Count(b => b.Chosen)),
+                $"the discard question is not worded as R34: {vm.Dialog.Title} / {vm.Dialog.Body}");
+            Check(vm.Dialog.Buttons.Count == 2 && vm.Dialog.Buttons[0].Text == Localizer.Get("Plan.Discard") && vm.Dialog.Buttons[0].Danger,
+                "the discard question does not offer a red 放弃 and 取消");
+            Check(card.SecondaryLabel == Localizer.Get("Plan.Discard"), "the plan card's second button is not 放弃");
             var yes = vm.Dialog.Buttons.First(b => b.Primary);
             yes.Command.Execute(null);
             Pump();
@@ -4600,11 +4643,11 @@ internal static class Program
             vm.InputText = "帮我安排这周的复习";
             vm.SubmitInputCommand.Execute(null);
             Pump();
-            Check(vm.Chat[^1].Text.StartsWith("排了一份草稿", StringComparison.Ordinal), $"unexpected first answer: {vm.Chat[^1].Text}");
+            Check(vm.Chat[^1].Text.StartsWith("排了 ", StringComparison.Ordinal), $"unexpected first answer: {vm.Chat[^1].Text}");
             vm.InputText = "帮我安排这周的复习";
             vm.SubmitInputCommand.Execute(null);
             Pump();
-            Check(vm.Chat[^1].Text.StartsWith("已经有一份草稿", StringComparison.Ordinal), $"asking again did not say the draft was waiting: {vm.Chat[^1].Text}");
+            Check(vm.Chat[^1].Text.StartsWith("今天已经排过一份学习计划草稿", StringComparison.Ordinal), $"asking again did not say the draft was waiting: {vm.Chat[^1].Text}");
             Check(!vm.Chat[^1].Text.Contains("。 "), "the Chinese answer puts a space between sentences");
         });
 
@@ -4615,7 +4658,7 @@ internal static class Program
             var confirm = Find<Button>(w, "PlanConfirm");
             Check(!confirm.IsEffectivelyEnabled, "confirm is available over a conflict");
             var presenter = confirm.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
-            Check(presenter.Background is ISolidColorBrush { Color: var c } && c == Color.Parse("#FFB9C0EC"),
+            Check(presenter.Background is ISolidColorBrush { Color: var c } && c == Color.Parse("#FFEEF0F7"),   // design 08, G2: the one disabled look (ButtonOffBg)
                 $"the unavailable confirm is drawn like an available one: {presenter.Background}");
 
             // a one-line block name is cut where the line is full, not at the last space
@@ -4657,6 +4700,308 @@ internal static class Program
             vm.StudyPlan.Legend[0].PickColorCommand.Execute(null);
             Check(vm.StudyPlan.Colors.IsOpen && !vm.StudyPlan.Looks.IsOpen, "both panels are open at once");
         });
+        Test("data_folder_copy_runs_with_progress_and_says_restart_only_after_it_worked", (_, _) =>
+        {
+            var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var source = new RecordingSource { DataRootGate = gate };
+            var shell = new ShellViewModel(source);
+            Pump();
+            var storage = shell.Settings.Storage;
+            storage.DataRootText = "D:\\made-up-data";
+            storage.ApplyDataRootCommand.Execute(null);
+            Pump();
+            Check(storage.IsCopying && !storage.ApplyDataRootCommand.CanExecute(null), "the copy does not show it runs, or the button can be pressed again");
+            Check(storage.Status == string.Format(Localizer.Get("Settings.Storage.Copying"), 45), $"the copy's progress is not shown: {storage.Status}");
+            storage.ApplyDataRootCommand.Execute(null);
+            Pump();
+            Check(source.DataRootsAsked.Count == 1, "a second press started a second copy");
+
+            // a failure: its sentence, and the button works again (nothing was saved)
+            gate.SetResult("made-up failure sentence");
+            PumpUntil(() => !storage.IsCopying, "the copy to end");
+            Check(storage.Status == "made-up failure sentence" && storage.ApplyDataRootCommand.CanExecute(null), "the failure is not said, or the button stays off");
+
+            // success: the restart sentence
+            source.DataRootGate = null;
+            storage.ApplyDataRootCommand.Execute(null);
+            PumpUntil(() => !storage.IsCopying, "the second copy to end");
+            Check(storage.Status == Localizer.Get("Settings.Storage.Restart"), $"success does not ask for a restart: {storage.Status}");
+        });
+
+        Test("startup_notice_is_said_once_in_a_dialog", (_, _) =>
+        {
+            var quiet = new ShellViewModel(new RecordingSource());
+            Pump();
+            Check(!quiet.Dialog.IsOpen, "a dialog opened with nothing to say");
+            var shell = new ShellViewModel(new RecordingSource { StartupNotice = "made-up start-up sentence" });
+            Pump();
+            Check(shell.Dialog.IsOpen && shell.Dialog.Kind == DialogKind.Info && shell.Dialog.Body == "made-up start-up sentence"
+                  && shell.Dialog.Title == Localizer.Get("Startup.NoticeTitle"), "the start-up notice is not shown");
+        });
+
+        Test("confirm_that_finishes_later_removes_the_card_it_confirmed", (_, _) =>
+        {
+            using var hold = new ManualResetEventSlim(false);
+            var source = new RecordingSource { HoldConfirm = hold };
+            source.ExtraRows.Add(new CardItem("Second item", "11/29 9am – 10am", "From example.org") { Ref = "p2" });
+            var shell = new ShellViewModel(source);
+            Pump();
+            var pending = shell.Cards[1];
+            var first = pending.Items.First(i => i.Ref == "p1");
+            var second = pending.Items.First(i => i.Ref == "p2");
+
+            shell.ConfirmIncomingCommand.Execute(first);
+            Pump();
+            // the card being written says so and its buttons are off at once; the other card is untouched
+            var writing = shell.Inbox.FirstOrDefault(e => e.Rows.Contains(first));
+            Check(writing is { IsConfirming: true, PrimaryEnabled: false, CanDecide: false },
+                "the confirmed card's buttons did not go grey while it was written");
+            Check(shell.Inbox.FirstOrDefault(e => e.Rows.Contains(second)) is { IsConfirming: false, CanDecide: true },
+                "the other card was greyed out too");
+            // while the first is still being written, the student ignores the second
+            shell.IgnoreIncomingCommand.Execute(second);
+            Pump();
+            Check(shell.Dialog.Kind == DialogKind.IgnoreConfirm, "the ignore question did not open during a confirmation");
+            shell.Dialog.Buttons.First(b => b.Primary).Command.Execute(null);
+            Pump();
+            // a second confirm while one runs only says so
+            shell.ConfirmIncomingCommand.Execute(first);
+            Pump();
+            hold.Set();
+            PumpConfirmation(shell);
+
+            var left = pending.Items.Select(i => i.Ref).ToList();
+            Check(source.Confirmed.Count == 1 && source.Confirmed[0] == first, $"confirmed {source.Confirmed.Count} time(s)");
+            Check(source.Ignored.Contains(second), "the second card was not ignored");
+            Check(!left.Contains("p1") && !left.Contains("p2"), $"cards still pending: {string.Join(",", left)}");
+        });
+
+        Test("plan_numbers_count_only_blocks_still_chosen_and_not_over", (_, _) =>
+        {
+            Localizer.SetLanguage(Localizer.Chinese);
+            try
+            {
+                var plan = PlanSnapshot(
+                [
+                    new("over", "t1", DateTime.Today, TimeSpan.FromHours(9), TimeSpan.FromHours(10)),
+                    new("left", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5), Chosen: false),
+                    new("a", "t1", DateTime.Today.AddDays(2), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                    new("b", "t2", DateTime.Today.AddDays(3), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                ]);
+                Check(plan.LiveBlocks.Select(b => b.Key).SequenceEqual(["a", "b"]), "live blocks are not the chosen ones still to come");
+                Check(StudyPlanText.InboxTitle(plan) == "2 个时间段 · 共 3 小时", $"the card counts more than the live blocks: {StudyPlanText.InboxTitle(plan)}");
+                var range = $"{StudyPlanText.ShortDate(DateTime.Today)}–{StudyPlanText.ShortDate(DateTime.Today.AddDays(6))}";
+                Check(StudyPlanText.InboxFacts(plan) == $"{range} · 2 项任务 · 都排在截止之前", $"the facts are not the window and the tasks: {StudyPlanText.InboxFacts(plan)}");
+                Check(PlanThumb.From(plan, onGrey: false).Days.Sum(d => d.Bars.Count) == 2, "the small week draws blocks that are left out or over");
+                Check(StudyPlanText.Reply(plan).StartsWith($"排了 {range}，2 项任务：", StringComparison.Ordinal), $"the answer counts otherwise: {StudyPlanText.Reply(plan)}");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
+            }
+        });
+
+        Test("plan_older_draft_says_when_it_was_made", (_, _) =>
+        {
+            var source = new RecordingSource
+            {
+                PlanDraft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))]) with
+                {
+                    DraftedOn = DateTime.Today.AddDays(-2), Passed = 3,
+                },
+            };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                Localizer.SetLanguage(Localizer.Chinese);
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var expected = $"这份草稿是 {StudyPlanText.ShortDate(DateTime.Today.AddDays(-2))} 排的，其中 3 段已经过去。";
+                Check(shell.StudyPlan.StaleText == expected && Find<TextBlock>(window, "PlanStale").IsEffectivelyVisible,
+                    $"an older draft does not say when it was made: {shell.StudyPlan.StaleText}");
+                Check(Find<TextBlock>(window, "PlanRange").Text!.Contains("1 项任务", StringComparison.Ordinal), "the range line does not count the tasks");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_past_exams_and_late_tasks_are_listed", (_, _) =>
+        {
+            var source = new RecordingSource
+            {
+                PlanDraft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))],
+                    late: true) with { PastExams = ["Quiz 1"], TooLate = 2 },
+            };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var plan = shell.StudyPlan;
+                Check(plan.HasPastExams && plan.PastExamsText.Contains("Quiz 1", StringComparison.Ordinal), "a past exam is not named");
+                Check(plan.HasTooLate && plan.TooLateText.StartsWith("2 unfinished tasks", StringComparison.Ordinal), $"work too late is not counted: {plan.TooLateText}");
+                Check(Find<Button>(window, "PlanTooLateGo").IsEffectivelyVisible, "the too-late strip has no way to the tasks page");
+                Check(StudyPlanText.InboxFacts(plan.Plan!).Contains("1 block is for a task past its deadline", StringComparison.Ordinal),
+                    $"the facts still say all before their deadlines: {StudyPlanText.InboxFacts(plan.Plan!)}");
+                var chip = plan.Legend.Single(c => c.TaskKey == "t2");
+                Check(chip.DueText == "2 d late" && chip.IsSoon, $"a late task's chip does not say how late in red: {chip.DueText}");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_already_covered_leads_to_the_calendar", (_, _) =>
+        {
+            var next = DateTime.Today.AddDays(2).AddHours(19);
+            var covered = PlanSnapshot([]) with { Reference = null, Covered = new PlanCovered(["Essay"], 2, next) };
+            var source = new RecordingSource { PlanDraft = covered };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.PlanStudyCommand.Execute(null);
+                Pump();
+                var plan = shell.StudyPlan;
+                Check(plan.IsCovered && !plan.ShowGrid && !plan.ShowRetry && Find<Border>(window, "PlanCovered").IsEffectivelyVisible,
+                    "an already-planned week does not show its card");
+                Check(plan.CoveredText.StartsWith("These already have enough study time in your calendar: Essay.", StringComparison.Ordinal)
+                      && plan.CoveredText.Contains("2 blocks are still to come", StringComparison.Ordinal), $"the card's words: {plan.CoveredText}");
+                Find<Button>(window, "PlanGoCalendar").Command!.Execute(null);
+                Pump();
+                Check(!shell.ShowStudyPlan && shell.Calendar.SelectedDate.Date == next.Date, "去日历 does not open the day of the next entry");
+
+                // the assistant: the same card offers 去日历 instead of 查看计划
+                source.NextReply = new AssistantReply("These already have enough study time in your calendar: Essay.", [], covered);
+                shell.InputText = "plan my revision";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Check(shell.Chat[^1] is { HasPlanCalendar: true, HasPlanOpen: false, HasPlanStart: false }, "the answer does not lead to the calendar");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_replan_that_places_nothing_keeps_the_draft_and_says_so", (_, _) =>
+        {
+            var draft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))]);
+            var source = new RecordingSource { PlanDraft = draft, ReplanResult = draft with { Notice = "No new blocks came out this time (there is no free time); the draft is unchanged." } };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                shell.StudyPlan.ReplanCommand.Execute(null);
+                Pump();
+                Check(shell.StudyPlan.IsStaged && shell.StudyPlan.Message.StartsWith("No new blocks", StringComparison.Ordinal)
+                      && shell.StudyPlan.MessageIsNotice, "a kept draft does not say so in the notice colour");
+                Check(shell.StudyPlan.Plan!.Blocks.Count == 1, "the draft changed");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_answer_uses_the_sources_sentence_and_offers_to_plan", (_, _) =>
+        {
+            var draft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))]);
+            var source = new RecordingSource { NextReply = new AssistantReply("Planned the week (the program's own words).", ["Nothing is written yet."], draft) };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.InputText = "plan my revision";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Check(shell.Chat[^1].Text == "Planned the week (the program's own words)." && shell.Chat[^1].Note == "Nothing is written yet."
+                      && shell.Chat[^1].HasPlanOpen, $"the bubble does not use the source's sentence and note: {shell.Chat[^1].Text}");
+
+                source.NextReply = new AssistantReply("No study plan draft is waiting for you.", [], null, OfferPlan: true);
+                shell.InputText = "cancel my study plan";
+                shell.SubmitInputCommand.Execute(null);
+                Pump();
+                Check(shell.Chat[^1] is { HasPlanOffer: true, HasPlan: false }, "a view or cancel with no draft does not offer to plan");
+                var offer = window.GetVisualDescendants().OfType<Button>().LastOrDefault(b => b.Name == "AnswerPlanOffer" && b.IsEffectivelyVisible);
+                Check(offer is not null && offer.Content as string == Localizer.Get("Plan.Entry"), "the offer is not the 排学习计划 button");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_expired_draft_notice_is_shown_once", (_, _) =>
+        {
+            var source = new RecordingSource { PlanNotice = "The earlier study plan draft (made on 12/1) had only blocks that are already over, so it was withdrawn." };
+            var shell = new ShellViewModel(source);
+            Pump();
+            shell.ReloadBoards();
+            Check(shell.Toast.StartsWith("The earlier study plan draft", StringComparison.Ordinal), $"the withdrawn draft is not said: {shell.Toast}");
+            shell.ReloadBoards();
+            Check(source.PlanNotice is null, "the notice was not taken");
+        });
+
+        Test("plan_done_toast_counts_what_was_written", (_, _) =>
+        {
+            var draft = PlanSnapshot(
+            [
+                new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                new("b", "t1", DateTime.Today.AddDays(2), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+                new("c", "t2", DateTime.Today.AddDays(3), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5)),
+            ]);
+            var source = new RecordingSource { PlanDraft = draft, PlanWrites = ["b"] };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                shell.StudyPlan.ConfirmCommand.Execute(null);
+                Pump();
+                Check(shell.Toast == StudyPlanText.Counted("Plan.Done", 1, 1), $"the toast counts what was asked, not what was written: {shell.Toast}");
+                Check(shell.Calendar.SelectedDate.Date == DateTime.Today.AddDays(2), "the calendar does not go to the first day written");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("plan_legend_says_the_estimate_and_how_late", (_, _) =>
+        {
+            var source = new RecordingSource { PlanDraft = PlanSnapshot([new("a", "t1", DateTime.Today.AddDays(1), TimeSpan.FromHours(9), TimeSpan.FromHours(10.5))], late: true) };
+            var (shell, window) = PlanShell(source);
+            try
+            {
+                Localizer.SetLanguage(Localizer.Chinese);
+                shell.OpenStudyPlanCommand.Execute(null);
+                Pump();
+                var exam = shell.StudyPlan.Legend.Single(c => c.TaskKey == "t1");
+                var late = shell.StudyPlan.Legend.Single(c => c.TaskKey == "t2");
+                Check(exam.Tip.Contains("按考试类估计：共 4.5 小时（3 段 × 1.5 小时）", StringComparison.Ordinal), $"the estimate is not said: {exam.Tip}");
+                Check(late.DueText == "已过 2 天" && late.Tip.Contains("已过截止 2 天", StringComparison.Ordinal), $"how late is not said: {late.DueText} / {late.Tip}");
+                Check(StudyPlanText.Due(DateTime.Today.AddDays(8), DateTime.Today) == WhenText.Date(DateTime.Today.AddDays(8))
+                      && !StudyPlanText.Due(DateTime.Today.AddDays(8), DateTime.Today).Contains("下", StringComparison.Ordinal),
+                    "a deadline a week away is still said as \"next Mon\"");
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.English);
+                window.Close();
+                Pump();
+            }
+        });
+
         Test("plan_guards_a_snapshot_that_breaks_the_rules", (_, _) =>
         {
             var today = DateTime.Today;
@@ -4665,8 +5010,9 @@ internal static class Program
             {
                 new("old", "t", today.AddDays(-1), TimeSpan.FromHours(10), TimeSpan.FromHours(11)),
                 new("gone", "t", today, TimeSpan.FromHours(9), TimeSpan.FromHours(10)),
-                // marked as overlapping its own copy among the calendar entries
-                new("ok", "t", today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), ConflictWith: "Essay"),
+                // a calendar entry at exactly the same time: a real conflict now (R16), never taken for the block itself
+                new("clash", "t", today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), ConflictWith: "Essay"),
+                new("ok", "t", today.AddDays(2), TimeSpan.FromHours(14), TimeSpan.FromHours(15)),
             };
             var busy = new List<PlanBusy> { new(today.AddDays(1), TimeSpan.FromHours(14), TimeSpan.FromHours(15), "Essay") };
             var source = new RecordingSource
@@ -4691,13 +5037,12 @@ internal static class Program
                 Check(items.Single(b => b.Key == "old").IsOver && items.Single(b => b.Key == "gone").IsOver && !items.Single(b => b.Key == "ok").IsOver,
                     "blocks already over are not marked");
                 Check(!items.Single(b => b.Key == "old").ToggleCommand.CanExecute(null), "a block already over can be chosen");
-                Check(plan.Days.SelectMany(d => d.Busy).All(b => b.Title != "Essay"), "the draft's own block is drawn as a calendar entry");
-                Check(!items.Single(b => b.Key == "ok").IsConflict && !plan.HasConflicts, "the draft's own block counts as a conflict");
-                Check(plan.CanConfirm && plan.TotalText.StartsWith("1 ", StringComparison.Ordinal), $"only one block can be written: {plan.TotalText}");
+                Check(plan.Days.SelectMany(d => d.Busy).Any(b => b.Title == "Essay"), "the calendar entry at the block's own time is hidden");
+                Check(items.Single(b => b.Key == "clash").IsConflict && plan.HasConflicts, "the entry at the same time is not a conflict");
+                Check(!plan.CanConfirm && !plan.ConfirmCommand.CanExecute(null), "confirm can be pressed over a conflict");
                 plan.ConfirmCommand.Execute(null);
                 Pump();
-                Check(source.PlanConfirmed.Count == 1 && source.PlanConfirmed[0].SequenceEqual(["ok"]),
-                    $"confirm asked for {string.Join(",", source.PlanConfirmed.SelectMany(c => c))}");
+                Check(source.PlanConfirmed.Count == 0, $"confirm asked for {string.Join(",", source.PlanConfirmed.SelectMany(c => c))}");
             }
             finally
             {
@@ -4705,8 +5050,75 @@ internal static class Program
                 Pump();
             }
         });
+        // ---- the school portal (plan section 十.3): Program.Portal.cs ----
+        PortalTests();
+        // ---- mail reading (design 11): Program.Mail.cs ----
+        MailTests();
+        // ---- the calendar and the reminders from one list (design 12): Program.Calendar.cs ----
+        CalendarTests();
+        // ---- models (design 04): Program.Models.cs ----
+        ModelTests();
+        // ---- request routes, the guide, the AI notes' records (design 05): Program.Routes.cs ----
+        RouteTests();
+        GuideChipTests();
+        MailTodayTests();
+        MailReportTests();
+        ReminderDoneTests();
+        ReaderQuickTests();
+        AvatarTests();
+        ReaderKeyTests();
+        WaitingTests();
+        MapViewTests();
+        PlanIssueTests();
+        CardRawTests();
+        McpTests();
+        GuidanceLabelTests();
+        SearchTests();
+        CalendarTailTests();
+        LegendHeldTests();
+        UserTest1Tests();
+        ReaderColumnsTests();
+        ReviewFix1207Tests();
+        UserTest1207Tests();
+        SettingsKeptTests();
+        // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
+        KnowledgeTests();
+        // ---- portal course files, the download window, sign-out (real portal check 12-06): Program.PortalFiles.cs ----
+        PortalFileTests();
+        // ---- a picture in the chat (design 07): Program.Image.cs ----
+        ImageTests();
+        PolishTests();
+        PortalBinTests();
+        PortalDailyTests();
+        KnowledgeFullTests();
+        ImageCardTests();
+        PolishP2Tests();
+        StudyKnowledgeTests();
+        RawMaterialTests();
+        PortalReadLinesTests();
+
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>A made-up draft for the plan tests: an exam due in 4 days, and (with <paramref name="late"/>) coursework 2 days late.</summary>
+    private static StudyPlanSnapshot PlanSnapshot(IReadOnlyList<PlanBlock> blocks, bool late = false)
+    {
+        var today = DateTime.Today;
+        var tasks = new List<PlanTask> { new("t1", "SDLC Quiz", today.AddDays(4), "exam", 3, 90) };
+        tasks.Add(late ? new PlanTask("t2", "Lab Report", today.AddDays(-2), "work", 2, 90, 2) : new PlanTask("t2", "Essay", today.AddDays(5), "work", 2, 90));
+        var all = late ? blocks.Append(new PlanBlock("late", "t2", today.AddDays(2), TimeSpan.FromHours(14), TimeSpan.FromHours(15.5))).ToList() : blocks.ToList();
+        return new StudyPlanSnapshot(today, 7, today.AddHours(10.5), TimeSpan.FromHours(9), TimeSpan.FromHours(22),
+            tasks, all, [], [], [], [], [], "r1") { DraftedOn = today };
+    }
+
+    private static (ShellViewModel Shell, ShellWindow Window) PlanShell(RecordingSource source)
+    {
+        var shell = new ShellViewModel(source);
+        var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+        window.Show();
+        Pump();
+        return (shell, window);
     }
 
     // ---------- assertions ----------
@@ -4733,7 +5145,7 @@ internal static class Program
     private static void Test(string name, Action<ShellViewModel, ShellWindow> body,
         int width = 1280, int height = 720)
     {
-        if (!string.IsNullOrEmpty(Only) && !name.StartsWith(Only, StringComparison.Ordinal)) return;
+        if (!string.IsNullOrEmpty(Only) && !Only.Split(',').Any(o => name.StartsWith(o.Trim(), StringComparison.Ordinal))) return;
 
         // Every test starts from English so the order of tests cannot matter.
         Localizer.SetLanguage(Localizer.English);
@@ -4846,8 +5258,23 @@ internal static class Program
 }
 
 /// <summary>Records what the shell asks for, so the seam can be asserted without a runtime.</summary>
-internal sealed class RecordingSource : IShellDataSource
+internal sealed partial class RecordingSource : IShellDataSource
 {
+    // ---- the data folder: a copy the test holds open, and a start-up notice ----
+
+    public TaskCompletionSource<string?>? DataRootGate { get; set; }
+
+    public List<string> DataRootsAsked { get; } = [];
+
+    public string? StartupNotice { get; set; }
+
+    public async Task<string?> ChangeDataRootAsync(string path, IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        DataRootsAsked.Add(path);
+        progress?.Report(0.45);
+        return DataRootGate is { } gate ? await gate.Task : null;
+    }
+
     // ---- a study plan draft handed in by the test, to check how the page treats it ----
 
     public StudyPlanSnapshot? PlanDraft { get; set; }
@@ -4871,6 +5298,32 @@ internal sealed class RecordingSource : IShellDataSource
         PlanDraft = null;
         return null;
     }
+
+    /// <summary>Set: the source writes only these of the chosen keys (the done toast must count what was written).</summary>
+    public IReadOnlyCollection<string>? PlanWrites { get; set; }
+
+    public (IReadOnlyList<string> Written, string? Failure) ConfirmStudyPlanBlocks(IReadOnlyCollection<string> chosen)
+    {
+        PlanConfirmed.Add(chosen.ToList());
+        PlanDraft = null;
+        return (PlanWrites is { } only ? chosen.Where(only.Contains).ToList() : chosen.ToList(), null);
+    }
+
+    /// <summary>The one-time notice the shell takes once (a withdrawn draft).</summary>
+    public string? PlanNotice { get; set; }
+
+    public string? TakeStudyPlanNotice()
+    {
+        var notice = PlanNotice;
+        PlanNotice = null;
+        return notice;
+    }
+
+    /// <summary>Set: what 重新排 / 给取消的换个时间 hands back (e.g. the same draft with a notice).</summary>
+    public StudyPlanSnapshot? ReplanResult { get; set; }
+
+    public (StudyPlanSnapshot? Plan, string? Failure) ReplanStudy(IReadOnlyCollection<string>? keep) =>
+        (ReplanResult ?? PlanDraft, ReplanResult is null && PlanDraft is null ? "no draft" : null);
 
     public int NewConversations { get; private set; }
 
@@ -4909,14 +5362,75 @@ internal sealed class RecordingSource : IShellDataSource
 
     public Task<AssistantReply?> AskReplyAsync(string instruction) => Task.FromResult(NextReply);
 
-    /// <summary>What DueReminders answers, whatever the time; DueFails makes it throw.</summary>
+    // ---------- models (design 04): the question's progress, the roles table ----------
+
+    public AskProgress? LastProgress { get; private set; }
+
+    /// <summary>Holds the answer until set, so the waiting bubble can be looked at.</summary>
+    public TaskCompletionSource<AssistantReply?>? AskGate { get; set; }
+
+    public bool SwitchedToLocal { get; private set; }
+
+    public Task<AssistantReply?> AskReplyAsync(string instruction, AskProgress progress)
+    {
+        LastProgress = progress;
+        progress.SwitchToLocal = () => SwitchedToLocal = true;
+        return AskGate?.Task ?? Task.FromResult(NextReply);
+    }
+
+    public List<ModelRoleRow> RolesAnswer { get; } = [];
+
+    public List<(string Role, string Key)> ChoicesMade { get; } = [];
+
+    public string? ChoiceRefusal { get; set; }
+
+    public Task<IReadOnlyList<ModelRoleRow>> ModelRolesAsync(bool probe = true) => Task.FromResult<IReadOnlyList<ModelRoleRow>>(RolesAnswer.ToList());
+
+    public Task<string?> SetModelChoiceAsync(string role, string key)
+    {
+        ChoicesMade.Add((role, key));
+        return Task.FromResult(ChoiceRefusal);
+    }
+
+    /// <summary>What Attention answers, whatever the time; DueFails makes it throw. A dismissed key comes back not reminding.</summary>
     public List<ReminderNotice> Due { get; } = [];
 
     public bool DueFails { get; set; }
 
-    public IReadOnlyList<ReminderNotice> DueReminders(DateTime now) =>
-        DueFails ? throw new InvalidOperationException("the store went away") : Due.ToList();
+    /// <summary>The keys DismissReminder was given (design 12, R6).</summary>
+    public List<string> Dismissed { get; } = [];
+
+    public IReadOnlyList<ReminderNotice> Attention(DateTime now)
+    {
+        if (DueFails) throw new InvalidOperationException("the store went away");
+        // without set rows, the open tasks due today or before are the list (like a real source, not reminding)
+        var rows = Due.Count > 0 ? Due.ToList()
+            : TaskList.Where(t => !t.Done && t.Due is { } d && d.Date <= now.Date).OrderBy(t => t.Due)
+                .Select(t => new ReminderNotice($"deadline:{t.Id}", ReminderCard.TaskKind, t.Title, t.Due!.Value, null,
+                    t.Due.Value.Date < now.Date ? ReminderNotice.Overdue : ReminderNotice.DueToday, $"deadline:{t.Id}", Reminding: false, Timed: false))
+                .ToList();
+        return rows.Select(n => Dismissed.Contains(n.Key) ? n with { Reminding = false } : n).ToList();
+    }
+
+    public string? DismissReminder(string key, DateTime now)
+    {
+        Dismissed.Add(key);
+        return null;
+    }
+
+    /// <summary>What CalendarItems answers (the days in range); empty: what the calendar entries give.</summary>
+    public List<CalendarItemView> Items { get; } = [];
+
+    public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to) =>
+        CalendarFails ? throw new IOException("disk busy") :
+        CalendarItemView.Ordered(Items
+            .Where(i => i.Day.Date >= from.Date && i.Day.Date <= to.Date)
+            .Where(i => !(i.IsDeadline && TaskList.Any(t => t.Id == i.Id && t.Done)))
+            .Concat(((IShellDataSource)this).CalendarEntries(from, to).Select(CalendarItemView.FromEntry).Where(e => Items.All(i => i.Ref != e.Ref))));
     public List<CardItem> Confirmed { get; } = [];
+
+    private bool Decided(string? reference) =>
+        reference is not null && Confirmed.Concat(Ignored).Any(c => c.Ref == reference);
     public List<CardItem> Ignored { get; } = [];
     public List<(CardItem Item, string Text)> Edited { get; } = [];
 
@@ -4925,8 +5439,21 @@ internal sealed class RecordingSource : IShellDataSource
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard() =>
         ("plan", "", [new CardItem("Planned item", "11/27 3pm – 5pm")]);
 
-    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard() =>
-        ("Incoming", "", [new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" }]);
+    /// <summary>How often the pending card was read (a reload reads it again).</summary>
+    public int PendingReads { get; private set; }
+
+    public (string Title, string Empty, IReadOnlyList<CardItem> Items) PendingCard()
+    {
+        PendingReads++;
+        // the school portal's staged cards (Program.Portal.cs) come first, as the newest proposals
+        return ("Incoming", "",
+        [
+            .. PortalRows,
+            // a decided card leaves the source's list, as in the real one (the shell reads it again after a decision)
+            .. new[] { new CardItem(Revisions.Count > 0 ? Revisions[^1].Title : "Incoming item", "11/28 3pm – 5pm", "From example.org") { Ref = "p1" } }
+                .Concat(ExtraRows).Where(r => !Decided(r.Ref)),
+        ]);
+    }
 
     /// <summary>What the edit form starts from; null: nothing in the item can be edited.</summary>
     public PendingDraft? Draft { get; set; } = new("Incoming item", DateTime.Today.AddDays(2), "15:00", "17:00", "Hall A",
@@ -4949,15 +5476,26 @@ internal sealed class RecordingSource : IShellDataSource
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) NoteCard() =>
         ("Notes", "", [new CardItem("A note")]);
 
+    /// <summary>Set by a test to hold a confirmation open until the test releases it.</summary>
+    public ManualResetEventSlim? HoldConfirm { get; set; }
+
+    /// <summary>More ordinary pending rows after the first one.</summary>
+    public List<CardItem> ExtraRows { get; } = [];
+
     public string? IncomingConfirmed(CardItem item)
     {
+        HoldConfirm?.Wait(TimeSpan.FromSeconds(10));
         Confirmed.Add(item);
+        PortalRows.Remove(item); // a decided portal card is no longer pending
+        ExtraRows.Remove(item);
         return null;
     }
 
     public string? IncomingIgnored(CardItem item)
     {
         Ignored.Add(item);
+        PortalRows.Remove(item);
+        ExtraRows.Remove(item);
         return null;
     }
 
@@ -5041,6 +5579,42 @@ internal sealed class RecordingSource : IShellDataSource
 
     public int FetchCalls { get; private set; }
 
+    // ---------- mail (design 11): every answer set by the test ----------
+
+    public MailStatusInfo MailStatusAnswer { get; set; } = MailStatusInfo.NotWired with { Available = true };
+
+    public MailReadResult MailReadAnswer { get; set; } = new("m1", DateTime.Now, false, 3, 0, 1, 1, 1, 0, 0, false,
+        MailProblem.None, MailProblem.None, MailNextStep.None);
+
+    public int MailReadCalls { get; private set; }
+
+    /// <summary>Holds a read until it is set.</summary>
+    public TaskCompletionSource? MailReadGate { get; set; }
+
+    public MailProblem MailFolderAnswer { get; set; } = MailProblem.None;
+
+    public List<string?> MailFoldersSaved { get; } = [];
+
+    public MailOriginal? MailOriginalAnswer { get; set; }
+
+    public MailStatusInfo MailStatus() => MailStatusAnswer;
+
+    public async Task<MailReadResult> MailReadAsync(CancellationToken ct = default)
+    {
+        MailReadCalls++;
+        if (MailReadGate is { } gate) await gate.Task;
+        MailStatusAnswer = MailStatusAnswer with { LastRead = MailReadAnswer };
+        return MailReadAnswer;
+    }
+
+    public MailProblem SetMailFolder(string? path)
+    {
+        MailFoldersSaved.Add(path);
+        return MailFolderAnswer;
+    }
+
+    public MailOriginal? MailOriginalOf(string key) => MailOriginalAnswer;
+
     public string FetchNow()
     {
         FetchCalls++;
@@ -5101,6 +5675,10 @@ internal sealed class RecordingSource : IShellDataSource
 
     public bool GpuEnabled() => Gpu;
 
+    public bool Preparing { get; set; }
+
+    public bool GpuPreparing() => Preparing;
+
     public string? SetGpu(bool enabled)
     {
         Gpu = enabled;
@@ -5115,7 +5693,7 @@ internal sealed class RecordingSource : IShellDataSource
         return null;
     }
 
-    public IReaderService CreateReader() => Reader;
+    public IReaderService CreateReader() => ReaderOverride ?? Reader;
 
     public PromptEditResult SavePromptOverride(string promptKey, string segmentId, string text) =>
         new(null, text, true);

@@ -25,7 +25,10 @@ public sealed class ApprovalGate : IApprovalGate
     private readonly Dictionary<string, Func<SqliteConnection, SqliteTransaction, string, ToolResult>> _dbAppliers =
         new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Applied outside a transaction (file-backed targets, e.g. the knowledge base).</summary>
+    /// <summary>
+    /// Applied outside a transaction (file-backed targets, e.g. the knowledge base): such a change is
+    /// always alone in its set, and it runs before the set's short "approved" transaction opens.
+    /// </summary>
     private readonly Dictionary<string, Func<string, ToolResult>> _appliers =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -155,6 +158,12 @@ public sealed class ApprovalGate : IApprovalGate
                 return ToolResult.Fail(
                     "a change set with a file-backed target cannot be applied atomically; propose it alone");
 
+            // A lone file-backed change runs before any transaction is open: it writes through its own
+            // connection (the knowledge base, for a course file), which would otherwise wait on this
+            // set's write lock. Only the decision itself is then recorded, in one short transaction.
+            if (proposal.Changes.Count == 1 && !_dbAppliers.ContainsKey(proposal.Changes[0].Target))
+                return ApproveFileBacked(proposal);
+
             using var conn = Open();
             using var tx = conn.BeginTransaction();
             try
@@ -194,6 +203,50 @@ public sealed class ApprovalGate : IApprovalGate
         }
     }
 
+    /// <summary>
+    /// The one file-backed change of a set, outside any transaction; on success the set is marked
+    /// Approved, on failure it stays Pending with the same failure text as before. Called under the lock.
+    /// </summary>
+    private ToolResult ApproveFileBacked(Proposal proposal)
+    {
+        var change = proposal.Changes[0];
+        ToolResult result;
+        try
+        {
+            result = _appliers[change.Target](change.Payload);
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Fail($"change set failed: {ex.Message}; nothing was written");
+        }
+
+        if (!result.Ok)
+            return ToolResult.Fail($"change '{change.Target}' failed: {result.Content}; nothing was written");
+
+        try
+        {
+            using var conn = Open();
+            using var tx = conn.BeginTransaction();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE proposals SET status = 'Approved', decided_at = $d WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$d", DateTimeOffset.Now.ToString("O"));
+                cmd.Parameters.AddWithValue("$id", proposal.Id);
+                cmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Fail($"change '{change.Target}' was carried out, but the decision could not be recorded: {ex.Message}");
+        }
+
+        Export();
+        return ToolResult.Ok0($"approved {proposal.Id} ({proposal.Changes.Count} change(s))");
+    }
+
     public ToolResult Reject(string id)
     {
         lock (_sync)
@@ -214,6 +267,65 @@ public sealed class ApprovalGate : IApprovalGate
 
             Export();
             return ToolResult.Ok0($"rejected {id}");
+        }
+    }
+
+    /// <summary>
+    /// A rejected proposal waits again, under the same id (design 03: a set-aside portal card comes back when the portal
+    /// changes). Not part of <see cref="IApprovalGate"/>: only the portal flow uses it.
+    /// </summary>
+    public ToolResult Reopen(string id)
+    {
+        lock (_sync)
+        {
+            var proposal = Get(id);
+            if (proposal is null) return ToolResult.Fail($"no proposal '{id}'");
+            if (proposal.Status != ProposalStatus.Rejected)
+                return ToolResult.Fail($"proposal '{id}' is {proposal.Status}, not rejected");
+
+            using var conn = Open();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "UPDATE proposals SET status = 'Pending', decided_at = NULL WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+
+            Export();
+            return ToolResult.Ok0($"reopened {id}");
+        }
+    }
+
+    /// <summary>
+    /// Deletes proposals and their changes for good, on a connection with secure_delete on, and rewrites the export at once
+    /// (design 03, RB-5). Only for portal cards the student agreed to delete; not part of <see cref="IApprovalGate"/>.
+    /// </summary>
+    public int Purge(IReadOnlyCollection<string> ids)
+    {
+        if (ids.Count == 0) return 0;
+        lock (_sync)
+        {
+            var deleted = 0;
+            using var conn = Open();
+            using (var pragma = conn.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA secure_delete = ON;";
+                pragma.ExecuteNonQuery();
+            }
+
+            using var tx = conn.BeginTransaction();
+            foreach (var id in ids)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "DELETE FROM proposal_changes WHERE proposal_id = $id; DELETE FROM proposals WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$id", id);
+                deleted += cmd.ExecuteNonQuery() > 0 ? 1 : 0;
+            }
+
+            tx.Commit();
+            Export();
+            return deleted;
         }
     }
 

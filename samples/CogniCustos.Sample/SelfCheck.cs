@@ -9,7 +9,7 @@ namespace CogniCustos.Sample;
 /// read what the shell would show, then confirm an incoming item the way the dialog
 /// does and verify the row really landed in SQLite. Run with <c>--check</c>.
 /// </summary>
-internal static class SelfCheck
+internal static partial class SelfCheck
 {
     /// <summary>A model that always gives the same four-line answer, longer than the old 120-character cut.</summary>
     private sealed class FixedAnswerModel : IModelProvider
@@ -50,7 +50,9 @@ internal static class SelfCheck
             var runtime = CogniCustosRuntime.Create(root);
             var source = new RuntimeShellDataSource(runtime);
 
-            var line = source.Today();
+            var line = source.Attention(DateTime.Now);
+            // 12-07: one day for the before/after count, so a check that crosses midnight compares the same 30 days
+            var checkDay = DateTime.Today;
             var plan = source.CalendarCard();
             var pending = source.PendingCard();
             var notes = source.NoteCard();
@@ -61,7 +63,7 @@ internal static class SelfCheck
             Console.WriteLine($"notes    : {notes.Items.Count} paragraphs");
 
             var before = runtime.Schedule
-                .ListRangeAsync(DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddDays(30).ToString("yyyy-MM-dd"))
+                .ListRangeAsync(checkDay.ToString("yyyy-MM-dd"), checkDay.AddDays(30).ToString("yyyy-MM-dd"))
                 .GetAwaiter().GetResult().Count;
 
             var item = pending.Items.FirstOrDefault();
@@ -74,7 +76,7 @@ internal static class SelfCheck
             source.IncomingConfirmed(item);
 
             var after = runtime.Schedule
-                .ListRangeAsync(DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddDays(30).ToString("yyyy-MM-dd"))
+                .ListRangeAsync(checkDay.ToString("yyyy-MM-dd"), checkDay.AddDays(30).ToString("yyyy-MM-dd"))
                 .GetAwaiter().GetResult().Count;
             var stillPending = runtime.Gate.Pending().Count;
 
@@ -137,19 +139,68 @@ internal static class SelfCheck
                                              && r.Reasons.Contains("student_id: ******32"));
             Console.WriteLine($"privacy  : outbound records {records.Count}, ok {privacyOk}");
 
-            // reminders (plan B5): a block starting in ten minutes is due, one in three hours is not
-            var clock = DateTime.Now;
-            var soon = clock.AddMinutes(10);
-            var later = clock.AddHours(3);
+            // the calendar and the reminders from one list (design 12, 8.4), at a fixed noon so nothing straddles midnight
+            var clock = DateTime.Today.AddHours(12);
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            runtime.Schedule.AddAsync(soon.ToString("yyyy-MM-dd", inv), soon.ToString("HH:mm", inv), soon.AddMinutes(50).ToString("HH:mm", inv),
-                "check: starts soon", null).GetAwaiter().GetResult();
-            runtime.Schedule.AddAsync(later.ToString("yyyy-MM-dd", inv), later.ToString("HH:mm", inv), later.AddMinutes(50).ToString("HH:mm", inv),
-                "check: starts later", null).GetAwaiter().GetResult();
-            var reminders = source.DueReminders(clock);
-            var reminderOk = reminders.Any(r => r.Kind == "block" && r.Title == "check: starts soon")
-                             && reminders.All(r => r.Title != "check: starts later");
-            Console.WriteLine($"reminder : due now {reminders.Count} ({string.Join("; ", reminders.Select(r => $"{r.Kind} {r.At:HH:mm} {r.Title}"))}), ok {reminderOk}");
+            var todayText = clock.ToString("yyyy-MM-dd", inv);
+            var soonId = runtime.Schedule.AddAsync(todayText, "12:10", "13:00", "check: starts soon", null).GetAwaiter().GetResult();
+            runtime.Schedule.AddAsync(todayText, "15:00", "15:50", "check: starts later", null).GetAwaiter().GetResult();
+            runtime.Schedule.AddAsync(todayText, "18:00", "19:00", "check: exam", null).GetAwaiter().GetResult();
+            runtime.Tasks.AddAsync("check: exam", todayText).GetAwaiter().GetResult();
+            source.AddTask("check: due today", clock.Date);
+            var dueTask = source.Tasks().Single(t => t.Title == "check: due today");
+
+            // 2. what reminds and what is only listed
+            var list = source.Attention(clock);
+            var soonRow = list.SingleOrDefault(r => r.Title == "check: starts soon");
+            var laterRow = list.SingleOrDefault(r => r.Title == "check: starts later");
+            var dueRow = list.SingleOrDefault(r => r.Title == "check: due today");
+            var windowsOk = soonRow is { Reminding: true, Phase: ReminderNotice.Soon } && laterRow is { Reminding: false }
+                            && dueRow is { Phase: ReminderNotice.DueToday, Reminding: true };
+
+            // 3. the list and the calendar say the same (I1, I2); the pair is one item
+            var items = source.CalendarItems(clock.Date, clock.Date);
+            var sameNames = list.Where(r => r.ItemRef.Length > 0 && r.At.Date == clock.Date).All(r => items.Any(i => i.Ref == r.ItemRef && i.Title == r.Title));
+            var notOver = items.Where(i => !(i.Start is { } s && clock.Date + (i.End ?? s) <= clock))
+                .All(i => list.Any(r => r.ItemRef == i.Ref));
+            var exams = items.Where(i => i.Title == "check: exam").ToList();
+            var pairs = items.Count(i => i.PairedRef is not null);
+            var calendarOk = sameNames && notOver && exams.Count == 1 && exams[0].PairedRef is not null;
+            Console.WriteLine($"calendar : items today {items.Count}, deadlines {items.Count(i => i.IsDeadline)}, pairs {pairs}, ok {calendarOk}");
+
+            // 4. a dismissal is kept in the database: a second source on the same folder agrees
+            var dismissedOk = soonRow is not null && source.DismissReminder(soonRow.Key, clock) is null;
+            var again = new RuntimeShellDataSource(runtime).Attention(clock);
+            var afterRestart = again.Count(r => r.Reminding);
+            var restartOk = again.Single(r => r.Title == "check: starts soon").Reminding == false
+                            && again.Single(r => r.Title == "check: due today").Reminding;
+
+            // 5. deleted and done: gone from both
+            source.DeleteCalendarEntry(soonId.ToString(inv));
+            source.SetTaskDone(dueTask.Id, true);
+            var afterWrites = source.Attention(clock);
+            var itemsAfter = source.CalendarItems(clock.Date, clock.Date);
+            var followsOk = afterWrites.All(r => r.Title is not ("check: starts soon" or "check: due today"))
+                            && itemsAfter.All(i => i.Title is not ("check: starts soon" or "check: due today"));
+
+            // 6. nothing unconfirmed reminds; once confirmed it does
+            // 12-07: timed against the check's own noon clock, not the wall clock. "Now + 20 minutes" wrapped past
+            // midnight from 23:40 on (start 00:xx, already over), so a package checked late in the evening failed
+            var waitingSet = runtime.Gate.ProposeSet("check: waiting", "made up", new[]
+            {
+                new Change("schedule.add", $$"""{"date":"{{todayText}}","start":"{{clock.AddMinutes(20).ToString("HH:mm", inv)}}","end":"23:59","title":"check: waiting"}"""),
+            });
+            // design 12, F13: while it waits it shows only labelled as waiting (never as a confirmed entry)
+            var hiddenWhileWaiting = source.Attention(clock).Where(r => r.Title == "check: waiting").All(r => r.Kind == ReminderCard.WaitingKind)
+                                     && source.CalendarItems(clock.Date, clock.Date).Where(i => i.Title == "check: waiting").All(i => i.Waiting);
+            var waitingCard = source.PendingCard().Items.First(i => i.Ref == waitingSet.Id);
+            var confirmedWaiting = source.IncomingConfirmed(waitingCard) is null;
+            var shownOnceConfirmed = source.CalendarItems(clock.Date, clock.Date).Any(i => i.Title == "check: waiting" && !i.Waiting)
+                                     && source.Attention(clock).Any(r => r.Title == "check: waiting");
+            var reminderOk = windowsOk && calendarOk && dismissedOk && restartOk && followsOk && hiddenWhileWaiting && confirmedWaiting && shownOnceConfirmed;
+            Console.WriteLine($"reminder : listed {list.Count}, reminding {list.Count(r => r.Reminding)}, after dismiss {source.Attention(clock).Count(r => r.Reminding)}, after restart {afterRestart}, ok {reminderOk}");
+            if (!reminderOk)
+                Console.WriteLine($"           windows {windowsOk}, calendar {calendarOk}, dismissed {dismissedOk}, restart {restartOk}, follows {followsOk}, hidden {hiddenWhileWaiting}, confirmed {confirmedWaiting && shownOnceConfirmed}");
 
             // tasks (proposal UC06) through the demo data source
             var addedTask = source.AddTask("check: write the report", DateTime.Today.AddDays(2)) is null;
@@ -239,7 +290,7 @@ internal static class SelfCheck
             PromptCatalog.ConfigureLanguage("en-US");
             var englishSource = new RuntimeShellDataSource(CogniCustosRuntime.Create(Path.Combine(root, "english")));
             var english = new List<string>();
-            english.AddRange(englishSource.Today().Select(r => r.Text));
+            english.AddRange(englishSource.Attention(DateTime.Now).Select(r => r.Title));
             foreach (var card in new[] { englishSource.CalendarCard(), englishSource.PendingCard(), englishSource.NoteCard() })
             {
                 english.Add(card.Title);
@@ -254,7 +305,76 @@ internal static class SelfCheck
             Console.WriteLine($"english  : {english.Count} texts, with Chinese {chinese.Count}{(englishOk ? "" : ": " + string.Join(" | ", chinese.Take(5)))}, ok {englishOk}");
             PromptCatalog.ConfigureLanguage("zh-CN");
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk;
+            // UC09: the study plan through the data source the window uses (real runtime, real SQLite)
+            var planRt = CogniCustosRuntime.Create(Path.Combine(root, "plan"));
+            var planSource = new RuntimeShellDataSource(planRt);
+            string PlanDay(int offset) => DateTime.Today.AddDays(offset).ToString("yyyy-MM-dd");
+            planRt.Tasks.AddPlannedAsync("SDLC 测验", PlanDay(5), "short", null).GetAwaiter().GetResult();
+            planRt.Tasks.AddPlannedAsync("读第 3 章", PlanDay(4), "short", null).GetAwaiter().GetResult();
+            var (draft1, planFailure) = planSource.PlanStudy();
+            var staged = planFailure is null && draft1 is { IsStaged: true } && draft1.Blocks.Count > 0;
+            var planRows = planSource.PendingCard().Items.Where(i => i.Ref == draft1?.Reference).ToList();
+            var rowOk = staged && planRows is [{ Plan: not null }] && planSource.PendingCard().Items[0].Plan is not null;
+            var leftKey = staged ? draft1!.Blocks[0].Key : "";
+            var leftTask = staged ? draft1!.Blocks[0].TaskKey : "";
+            var leftOk = staged && planSource.SetStudyPlanChoice(draft1!.Reference!, leftKey, false) is null
+                         && planSource.StudyPlanDraft()?.Blocks.Single(b => b.Key == leftKey).Chosen == false
+                         // the choice is on the proposal: a new data source object (a restart) still reads it left out
+                         && new RuntimeShellDataSource(planRt).StudyPlanDraft()?.Blocks.Single(b => b.Key == leftKey).Chosen == false;
+            // the choices stay in the settings, and a model setting saved later does not undo them
+            var colourOk = planSource.SetSubjectColor("SDLC", 5) is null && planSource.SetStudyPlanBusyLook("navy") is null;
+            planRt.LocalModels.UseGpu = !planRt.LocalModels.UseGpu;
+            planRt.LocalModels.UseGpu = !planRt.LocalModels.UseGpu;
+            colourOk = colourOk && planSource.SubjectColors().Any(c => c is { Subject: "SDLC", Hue: 5 }) && planSource.StudyPlanBusyLook() == "navy";
+            var chosenCount = staged ? draft1!.Blocks.Count - 1 : -1;
+            // confirming every key writes only the live ones, and says how many it wrote (R7)
+            var (wroteKeys, confirmFailure) = staged ? planSource.ConfirmStudyPlanBlocks(draft1!.Blocks.Select(b => b.Key).ToList()) : ([], "not staged");
+            var confirmOk = confirmFailure is null && planSource.StudyPlanDraft() is null;
+            var studyBlocks = planRt.Schedule.ListRangeAsync(PlanDay(0), PlanDay(7)).GetAwaiter().GetResult().Count(b => b.TaskId is not null);
+            // asking the assistant again: the program plans only what is missing (the block left out, and what did not fit before)
+            var planAnswer = planSource.AskReplyAsync("帮我安排这周的复习").GetAwaiter().GetResult();
+            var againOk = planAnswer?.Plan is { IsStaged: true } replanned
+                          && replanned.Blocks.Count(b => b.TaskKey == leftTask) == 1
+                          && replanned.Blocks.All(b => b.TaskKey == leftTask || draft1!.Unplaced.Any(u => u.TaskKey == b.TaskKey))
+                          && planAnswer.Answer.StartsWith("排了 ", StringComparison.Ordinal)
+                          && planSource.SandboxRequests(1).FirstOrDefault()?.Model.StartsWith("program", StringComparison.Ordinal) == true;
+            // everything written: asking once more is "already planned", not "nothing fits"
+            var secondKeys = planSource.StudyPlanDraft()?.LiveBlocks.Select(b => b.Key).ToList() ?? [];
+            var secondOk = planSource.ConfirmStudyPlanBlocks(secondKeys).Failure is null;
+            // the runtime's own sample task is not this check's: ticked off, so only the two made-up tasks remain
+            foreach (var other in planRt.Tasks.ListAsync().GetAwaiter().GetResult().Where(x => x.Title is not ("SDLC 测验" or "读第 3 章") && !x.Done))
+                planRt.Tasks.CompleteAsync(other.Id).GetAwaiter().GetResult();
+            var coveredAnswer = planSource.AskReplyAsync("帮我安排这周的复习").GetAwaiter().GetResult();
+            var coveredOk = secondOk && coveredAnswer?.Plan is { IsStaged: false, Covered: not null }
+                            && coveredAnswer.Answer.StartsWith("这几项在日历里已经排够学习时间了", StringComparison.Ordinal);
+            // "取消学习计划" with no draft: the answer has no plan picture and offers to plan one
+            var cancelAnswer = planSource.AskReplyAsync("取消学习计划").GetAwaiter().GetResult();
+            var cancelOk = cancelAnswer is { Plan: null, OfferPlan: true };
+            var planOk = staged && rowOk && leftOk && colourOk && confirmOk && studyBlocks == chosenCount && wroteKeys.Count == chosenCount
+                         && againOk && coveredOk && cancelOk && planSource.StudyPlanDraft() is null;
+            Console.WriteLine($"plan     : staged {staged}, inbox row {rowOk}, left out {leftOk}, colours kept {colourOk}, wrote {studyBlocks}/{chosenCount} (said {wroteKeys.Count}), asked again {againOk}, covered {coveredOk}, cancel offers {cancelOk}, ok {planOk}");
+
+            // the school portal through the bridge, against a made-up Moodle on 127.0.0.1 (SelfCheck.Portal.cs)
+            var portalOk = PortalChecks(root);
+            var mailOk = MailChecks(root);
+            var modelsOk = ModelRoleChecks(root);
+            var routesOk = RouteChecks(root);
+            var knowledgeOk = KnowledgeChecks(root);
+            var imageOk = ImageChecks(root);
+            var readerOk = ReaderActionChecks(root); // design 14, 8.3
+            var settingsKeptOk = RestartChecks(root); // user test 12-06, round 2: settings survive a restart
+            // design 08, 8.3: the measuring pipeline with a made-up streaming model and a small corpus
+            var measureOk = Measure.DryRun(Path.Combine(root, "measure"), out var measureSummary);
+            Console.WriteLine($"measure  : {measureSummary}, ok {measureOk}");
+            // design 03, C3: the capture tool refuses a folder inside a git work tree
+            var fakeRepo = Path.Combine(root, "capture-repo");
+            Directory.CreateDirectory(Path.Combine(fakeRepo, ".git"));
+            Directory.CreateDirectory(Path.Combine(root, "capture-plain"));
+            var captureOk = PortalCapture.InsideGitWorkTree(Path.Combine(fakeRepo, "portal-fixtures"))
+                            && (!PortalCapture.InsideGitWorkTree(Path.Combine(root, "capture-plain")) || PortalCapture.InsideGitWorkTree(root));
+            Console.WriteLine($"capture  : refuses a folder in a repository {captureOk}");
+
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && measureOk && captureOk && readerOk && settingsKeptOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

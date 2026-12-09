@@ -18,7 +18,7 @@ public sealed class OllamaVisionModel : IVisionModel
     private readonly string _model;
     private bool? _available;
 
-    public OllamaVisionModel(string baseUrl, string model = "qwen3-vl:4b",
+    public OllamaVisionModel(string baseUrl, string model = "qwen3-vl:2b-instruct",
         double temperature = 0.1, int numPredict = 500)
     {
         BaseUrl = baseUrl.TrimEnd('/');
@@ -32,42 +32,106 @@ public sealed class OllamaVisionModel : IVisionModel
     public double Temperature { get; }
     public int NumPredict { get; }
     public string Id => $"ollama-vision:{_model}";
-    public string Model => _model;
+    public string Model => _active ?? _model;
+
+    /// <summary>The tag the settings asked for (Model may be an installed size of the same name, design 07 R6).</summary>
+    public string ConfiguredModel => _model;
+
+    public string ActiveModel => Model;
+
+    private string? _active;
+
+    /// <summary>
+    /// Design 07, R4, R6, R7: only an Ollama on this computer and a tag that is not hosted (no request otherwise);
+    /// not running; the tag itself, else an installed size of the same name; else not installed. Asked fresh.
+    /// </summary>
+    public VisionAvailability Probe()
+    {
+        if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || !uri.IsLoopback || CogniCustos.Core.LocalModelService.IsHostedModel(_model))
+        {
+            _available = false;
+            return VisionAvailability.NotLocal;
+        }
+
+        string raw;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var resp = _http.GetAsync("api/tags", cts.Token).GetAwaiter().GetResult();
+            if (!resp.IsSuccessStatusCode) { _available = false; return VisionAvailability.NotRunning; }
+            raw = resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult();
+        }
+        catch
+        {
+            _available = false;
+            return VisionAvailability.NotRunning;
+        }
+
+        if (OllamaModelProvider.Lists(raw, _model))
+        {
+            _active = _model;
+            _available = true;
+            return VisionAvailability.Ready;
+        }
+
+        // another size of the same model, not a hosted one: the first by name (the same choice as the Settings row, review 3 #16c)
+        var names = new List<string>();
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.TryGetProperty("models", out var models))
+                foreach (var m in models.EnumerateArray())
+                    if (m.TryGetProperty("name", out var n) && n.GetString() is { } name) names.Add(name);
+        }
+        catch (JsonException) { }
+
+        var other = CogniCustos.Core.ModelRoleService.PickVisionTag(_model, names);
+        _active = other;
+        _available = other is not null;
+        return other is null ? VisionAvailability.NotInstalled : VisionAvailability.Ready;
+    }
+
+    /// <summary>One picture with an output limit (R8); Truncated when Ollama stopped at the limit.</summary>
+    public async Task<VisionReading> ReadAsync(string prompt, byte[] png, int maxTokens, CancellationToken ct = default)
+    {
+        if (png.Length == 0) throw new ArgumentException("empty image", nameof(png));
+        var body = new
+        {
+            model = Model,
+            prompt,
+            stream = false,
+            images = new[] { Convert.ToBase64String(png) },
+            think = false, // user test 12-06 (#18): a thinking model otherwise spends the whole budget thinking
+            options = new { temperature = Temperature, num_predict = maxTokens }
+        };
+
+        using var resp = await _http.PostAsJsonAsync("api/generate", body, ct).ConfigureAwait(false);
+        var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Ollama vision HTTP {(int)resp.StatusCode}: {Trim(text)}");
+
+        using var doc = JsonDocument.Parse(text);
+        var answer = doc.RootElement.TryGetProperty("response", out var response) ? response.GetString() ?? string.Empty
+            : throw new InvalidOperationException("Ollama vision response carried no 'response'");
+        var cut = doc.RootElement.TryGetProperty("done_reason", out var reason)
+            ? reason.GetString() == "length"
+            : doc.RootElement.TryGetProperty("eval_count", out var count) && count.TryGetInt32(out var n) && n >= maxTokens;
+        var thinking = doc.RootElement.TryGetProperty("thinking", out var thought) && thought.ValueKind == JsonValueKind.String
+            ? thought.GetString()?.Length ?? 0 : 0;
+        return new VisionReading(answer.Trim(), cut) { ThinkingChars = thinking };
+    }
 
     public bool IsAvailable
     {
         get
         {
-            _available ??= Probe();
+            // remembered until asked again (the reader uses it); the picture path calls Probe() each time
+            _available ??= Probe() == VisionAvailability.Ready;
             return _available.Value;
         }
     }
 
     public void ResetAvailability() => _available = null;
-
-    private bool Probe()
-    {
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            using var resp = _http.GetAsync("api/tags", cts.Token).GetAwaiter().GetResult();
-            if (!resp.IsSuccessStatusCode) return false;
-
-            var raw = resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult();
-            using var doc = JsonDocument.Parse(raw);
-            if (!doc.RootElement.TryGetProperty("models", out var models)) return false;
-
-            // Only claim availability when the configured model is really installed.
-            var wanted = _model.Split(':')[0];
-            return models.EnumerateArray().Any(m =>
-                m.TryGetProperty("name", out var n) &&
-                (n.GetString() ?? string.Empty).StartsWith(wanted, StringComparison.OrdinalIgnoreCase));
-        }
-        catch
-        {
-            return false;
-        }
-    }
 
     public async Task<string> DescribeAsync(string prompt, byte[] png, CancellationToken ct = default)
     {
@@ -76,7 +140,7 @@ public sealed class OllamaVisionModel : IVisionModel
         // Ollama takes base64 in the "images" array of /api/generate.
         var body = new
         {
-            model = _model,
+            model = Model,
             prompt,
             stream = false,
             images = new[] { Convert.ToBase64String(png) },

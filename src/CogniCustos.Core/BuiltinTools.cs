@@ -33,6 +33,15 @@ public static class BuiltinTools
     /// a call with the arguments written another way ("09:00" and "上午九点"; F2, 2026-11-28), which the
     /// chat loop's own repeat check cannot see; the payload is the same once the tool has read them.
     /// </summary>
+    /// <summary>
+    /// Design 12, R14 (F15): a deadline the app cannot read (<see cref="TaskDue.TryParse"/>) would be treated as none
+    /// everywhere; refuse it so the model writes it again as a date.
+    /// </summary>
+    internal static ToolResult? UnreadableDue(string? due) =>
+        string.IsNullOrWhiteSpace(due) || TaskDue.TryParse(due, out _, out _)
+            ? null
+            : ToolResult.Fail($"cannot read the due date '{due}'; write it as yyyy-MM-dd (optionally with HH:mm), or leave it out");
+
     internal static Proposal? WaitingAlready(IApprovalGate gate, string target, string payload) =>
         gate.Pending().FirstOrDefault(p => p.Changes.Count == 1
                                            && string.Equals(p.Changes[0].Target, target, StringComparison.OrdinalIgnoreCase)
@@ -81,6 +90,7 @@ public static class BuiltinTools
                 due = RelativeDates.Normalize(due, DateTime.Today); // "Friday" / "周五前" becomes the date
                 args.TryGetValue("level", out var rawLevel);
                 if (string.IsNullOrWhiteSpace(title)) return ToolResult.Fail("title is required");
+                if (UnreadableDue(due) is { } refusal) return refusal;
 
                 if (!SqliteTaskStore.TryNormalizeLevel(rawLevel, out var level))
                 return ToolResult.Fail($"unknown level '{rawLevel}' (expected long | mid | short)");
@@ -108,7 +118,7 @@ public static class BuiltinTools
                 var p = gate.Propose(PromptLanguage.L($"完成任务 #{id}：{target.Title}", $"Complete task #{id}: {target.Title}"),
                     PromptLanguage.L("标记为完成", "Mark as done"), TargetTasksComplete, payload);
                 await sandbox.AppendThoughtAsync($"proposed completing #{id} -> {p.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.");
+                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.", p);
             });
 
         yield return new DelegateTool(
@@ -172,7 +182,7 @@ public static class BuiltinTools
                 var p = gate.Propose(PromptLanguage.L($"收录到知识库：{source}", $"Index into knowledge base: {source}"),
                     PromptLanguage.L($"{text!.Length} 字", $"{text!.Length} chars"), TargetKbIndex, payload);
                 await sandbox.AppendThoughtAsync($"proposed indexing '{source}' -> {p.Id}").ConfigureAwait(false);
-                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.");
+                return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.", p);
             });
 
         yield return new DelegateTool(

@@ -13,7 +13,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// One question and the answer the lecture gave, kept in the reader's log. The answer can be
 /// kept on the review sheet; the button under it says whether it already is.
 /// </summary>
-public sealed class ReaderExchange : ObservableObject
+public sealed partial class ReaderExchange : ObservableObject
 {
     private bool _isSaving;
     private bool _inReview;
@@ -83,6 +83,26 @@ public sealed class ReaderSectionRow
     public int Page { get; }
     public string Title { get; }
     public RelayCommand Open { get; }
+
+    /// <summary>User test 12-06 (#9): what the index shows; the whole title is the tooltip.</summary>
+    public string ShortTitle => Shorten(Title, Localizer.Current == Localizer.Chinese);
+
+    /// <summary>"中文 / English" keeps the interface language's half; Chinese over 16 characters, English over 32, ends in "…".</summary>
+    public static string Shorten(string title, bool chinese)
+    {
+        var t = (title ?? string.Empty).Trim();
+        var halves = t.Split([" / ", "／", " | "], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (halves.Length == 2)
+        {
+            var han = halves.FirstOrDefault(h => h.Any(c => c >= 0x4E00 && c <= 0x9FFF));
+            var latin = halves.FirstOrDefault(h => !h.Any(c => c >= 0x4E00 && c <= 0x9FFF));
+            t = (chinese ? han ?? latin : latin ?? han) ?? t;
+        }
+
+        var isHan = t.Any(c => c >= 0x4E00 && c <= 0x9FFF);
+        var max = isHan ? 16 : 32;
+        return t.Length <= max ? t : t[..max].TrimEnd() + "…";
+    }
 }
 
 /// <summary>
@@ -93,7 +113,7 @@ public sealed class ReaderSectionRow
 /// against a drawn demo document and the sample runs it against PDFium plus the models.
 /// Rendering and the outline call are slow, so they never block the UI thread.
 /// </summary>
-public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
+public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewModel
 {
     private readonly Func<IReaderService> _factory;
 
@@ -135,7 +155,11 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     public bool IsOpen
     {
         get => _isOpen;
-        private set => Set(ref _isOpen, value);
+        private set
+        {
+            if (!Set(ref _isOpen, value)) return;
+            QuickStateChanged();
+        }
     }
 
     // ---------- what the shell records for the study page ----------
@@ -182,7 +206,9 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         var point = string.Empty;
         try
         {
-            if (service is not null)
+            // design 14, R40b: a mind map's key point is its topic and second level, without another model call
+            if (exchange.Map is { } map) point = MindMapOutline.KeyPoint(map);
+            else if (service is not null)
                 point = (await service.KeyPointAsync(exchange.Question, exchange.Answer).ConfigureAwait(true))?.Trim() ?? string.Empty;
         }
         catch (Exception)
@@ -276,6 +302,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         {
             if (!Set(ref _isReading, value)) return;
             OnPropertyChanged(nameof(OutlineHint));
+            OnPropertyChanged(nameof(SummaryMissing));
         }
     }
 
@@ -287,6 +314,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
             if (!Set(ref _isAsking, value)) return;
             AskCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(AskLabel));
+            QuickStateChanged();
         }
     }
 
@@ -312,10 +340,48 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         {
             if (!Set(ref _summary, value)) return;
             OnPropertyChanged(nameof(HasSummary));
+            OnPropertyChanged(nameof(SummaryMissing));
         }
     }
 
     public bool HasSummary => !string.IsNullOrWhiteSpace(_summary);
+
+    private bool _outlineRead;
+
+    /// <summary>
+    /// User test 12-06 (#12): the pass finished without a summary: say so, with "regenerate", never a blank.
+    /// Round 2: the same when what shows is only cut from the file (no model gave a summary), said plainly.
+    /// </summary>
+    public bool SummaryMissing => _outlineRead && !IsReading && (!HasSummary || _excerpt);
+
+    public string SummaryMissingText => Localizer.Get(_excerpt && HasSummary ? "Reader.SummaryExcerpt" : "Reader.SummaryMissing");
+
+    private bool _excerpt;
+
+    public RelayCommand RegenerateOutlineCommand => _regenerate ??= new RelayCommand(() => _ = RegenerateOutlineAsync());
+
+    /// <summary>
+    /// Review B7 (12-07): an excerpt never shows without its label. While the pass runs it is taken away (the
+    /// "reading" hint shows); if the pass gives nothing, the excerpt comes back with its label and the button.
+    /// </summary>
+    public async Task RegenerateOutlineAsync()
+    {
+        var session = _session;
+        var keptSummary = Summary;
+        var keptExcerpt = _excerpt;
+        _outlineRead = false;
+        if (_excerpt) Summary = string.Empty;
+        OnPropertyChanged(nameof(SummaryMissing));
+        await ReadOutlineAsync().ConfigureAwait(true);
+        if (session != _session || _outlineRead || IsReading) return;
+        _excerpt = keptExcerpt;
+        Summary = keptSummary;
+        _outlineRead = true;
+        OnPropertyChanged(nameof(SummaryMissing));
+        OnPropertyChanged(nameof(SummaryMissingText));
+    }
+
+    private RelayCommand? _regenerate;
 
     public string OutlineHint => Localizer.Get(_isReading ? "Reader.Reading" : "Reader.Contents");
 
@@ -328,10 +394,28 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     public string Question
     {
         get => _question;
-        set => Set(ref _question, value);
+        set
+        {
+            // #14: never more than the study log keeps (dictated text too)
+            var v = value ?? string.Empty;
+            if (v.Length > QuestionLimit) v = v[..QuestionLimit];
+            if (!Set(ref _question, v)) return;
+            OnPropertyChanged(nameof(QuestionCountText));
+            OnPropertyChanged(nameof(ShowQuestionCount));
+        }
     }
 
     // ---------- selection ----------
+
+    /// <summary>User test 12-06 (#14): what the study log keeps of a question (StudyLog.MaxQuestionChars).</summary>
+    public const int QuestionLimit = 2000;
+
+    /// <summary>"已输入 1850 / 2000", shown from 1800 characters on; at the limit it says nothing more fits.</summary>
+    public string QuestionCountText => (Question?.Length ?? 0) >= QuestionLimit
+        ? string.Format(Localizer.Get("Reader.Question.Full"), QuestionLimit)
+        : string.Format(Localizer.Get("Reader.Question.Count"), Question?.Length ?? 0, QuestionLimit);
+
+    public bool ShowQuestionCount => (Question?.Length ?? 0) > 1800;
 
     public bool HasSelection
     {
@@ -341,6 +425,8 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
             if (!Set(ref _hasSelection, value)) return;
             ClearSelectionCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(SelectionLabel));
+            QuickStateChanged();
+            ShowKeyNumbers(); // user test 12-06 (#16)
         }
     }
 
@@ -349,7 +435,11 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     public string SelectionText
     {
         get => _selectionText;
-        private set => Set(ref _selectionText, value);
+        private set
+        {
+            if (!Set(ref _selectionText, value)) return;
+            QuickStateChanged();
+        }
     }
 
     /// <summary>What the box currently covers, in words, for the row above the button.</summary>
@@ -411,20 +501,37 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
             return failure;
         }
 
+        _session++;
+        // review U12: a quick action still running for the old file and its map panel go, as on Close
+        MapView.Close();
+        _actionCts?.Cancel();
+        _actionCts?.Dispose();
+        _actionCts = null;
+        IsAsking = false;
+        BusyText = string.Empty;
+        foreach (var button in QuickButtons) button.IsRunning = false;
+        // review U9: words dictated for the old file do not carry over
+        Question = string.Empty;
+        VoiceHint = string.Empty;
+        ManageArmed = false;
+        Notice = string.Empty;
         Title = _service.Title;
         PageCount = _service.PageCount;
         var first = Math.Clamp(startPage, 1, Math.Max(1, PageCount));
         CurrentPage = first;
         Summary = string.Empty;
+        _outlineRead = false;
         Status = string.Empty;
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
         Contents.Clear();
         ClearSelection();
+        if (!string.Equals(DocumentPath, path, StringComparison.OrdinalIgnoreCase)) ResetZoom(); // #4: another file starts from "fit"
         DocumentPath = path;
         IsOpen = true;
 
         ShowPage(first);
+        ReloadQuickActions();
         DocumentOpened?.Invoke(this, EventArgs.Empty);
         return null;
     }
@@ -479,7 +586,11 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
 
     private void ApplyOutline(ReaderOutline outline)
     {
+        _excerpt = outline.Excerpt;
         Summary = outline.Summary;
+        _outlineRead = true;
+        OnPropertyChanged(nameof(SummaryMissing));
+        OnPropertyChanged(nameof(SummaryMissingText));
         Contents.Clear();
         foreach (var section in outline.Sections)
             Contents.Add(new ReaderSectionRow(section.Page, section.Title, JumpCommand));
@@ -497,6 +608,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         if (target == _currentPage && _pageBitmap is not null) return;
 
         CurrentPage = target;
+        ManageArmed = false;
         ClearSelection();
         ShowPage(target);
         PageShown?.Invoke(this, target);
@@ -507,7 +619,10 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         if (_service is null) return;
         try
         {
-            var image = _service.Render(page, 1400);
+            // user test 12-06 (#4): sharper when zoomed. Review U3: the service takes the page's long edge, so a portrait
+            // page asks for width × height/width
+            var ratio = PageBitmap is { } shown && shown.PixelSize.Width > 0 ? Math.Max(1.0, (double)shown.PixelSize.Height / shown.PixelSize.Width) : 1.0;
+            var image = _service.Render(page, (int)Math.Ceiling(_renderWidth * ratio));
             PageBitmap = image is null ? null : ToBitmap(image);
             Status = image is null ? Localizer.Get("Reader.PageFailed") : string.Empty;
         }
@@ -536,6 +651,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         }
 
         _selection = (left, top, right, bottom);
+        ManageArmed = false;
         HasSelection = true;
 
         try
@@ -561,15 +677,19 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     {
         if (_service is null || !IsOpen || IsAsking) return;
 
+        ManageArmed = false;
         IsAsking = true;
         var page = _currentPage;
         var question = Question.Trim();
         var (x0, y0, x1, y1) = _selection;
         var excerpt = SelectionText;
+        // review B3 (12-07): the file this question was asked in; another file opened meanwhile drops the answer
+        var session = _session;
 
         try
         {
             var answer = await _service.AskAsync(page, x0, y0, x1, y1, question).ConfigureAwait(true);
+            if (session != _session) return;
             var exchange = new ReaderExchange(page, question, answer, excerpt);
             exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
             Exchanges.Add(exchange);
@@ -579,11 +699,11 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         }
         catch (Exception ex)
         {
-            Status = Localizer.Get("Reader.AskFailed") + " " + ex.Message;
+            if (session == _session) Status = Localizer.Get("Reader.AskFailed") + " " + ex.Message;
         }
         finally
         {
-            IsAsking = false;
+            if (session == _session) IsAsking = false;
         }
     }
 
@@ -595,6 +715,17 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         _outlineCts?.Dispose();
         _outlineCts = null;
 
+        // design 14, R3: closing gives up a quick action in progress; its result is dropped
+        MapView.Close();
+        _session++;
+        _actionCts?.Cancel();
+        _actionCts?.Dispose();
+        _actionCts = null;
+        BusyText = string.Empty;
+        Notice = string.Empty;
+        ManageArmed = false;
+        foreach (var button in QuickButtons) button.IsRunning = false;
+
         _service?.Close();
         _service = null;
 
@@ -602,6 +733,7 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
         IsOpen = false;
         Title = string.Empty;
         Summary = string.Empty;
+        _outlineRead = false;
         Contents.Clear();
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
@@ -618,8 +750,12 @@ public sealed class ReaderViewModel : ObservableObject, ILocalizedViewModel
     public void RefreshText()
     {
         OnPropertyChanged(nameof(AskLabel));
+        RefreshLayoutText();
         OnPropertyChanged(nameof(SelectionLabel));
         OnPropertyChanged(nameof(OutlineHint));
+        if (_isOpen) ReloadQuickActions(); // built-in names follow the language
+        MapView.RefreshText();
+        foreach (var exchange in Exchanges) exchange.RefreshText();
         OnAllPropertiesChanged();
     }
 
