@@ -166,8 +166,9 @@
   <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Microsoft YaHei UI, Segoe UI</FontFamily>
 
   <FontFamily x:Key="UiFont">Inter, Microsoft YaHei UI, Segoe UI</FontFamily>
-  <!-- Windows icon font. Segoe MDL2 Assets ships on Win10/11, Fluent Icons on Win11. -->
-  <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+  <!-- Windows icon font. Segoe MDL2 Assets ships on Win10/11, Fluent Icons on Win11; a stripped
+       image without either falls back to a symbol face instead of showing empty boxes. -->
+  <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI Symbol</FontFamily>
 
   <!-- ============ Icon glyphs (MDL2 code points) ============ -->
   <x:String x:Key="GlyphMenu">&#xE700;</x:String>

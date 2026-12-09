@@ -199,25 +199,33 @@ internal static partial class Program
         {
             var dir = Path.Combine(AppContext.BaseDirectory, "s8-模型-" + Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(dir);
+            // the plain-path half needs a folder whose whole path is ASCII: the program folder (aa07a1e), else the temp folder;
+            // a computer where neither is (a Chinese user name and a Chinese program folder) skips that half and says so
+            var plainDir = new[] { AppContext.BaseDirectory, Path.GetTempPath() }.FirstOrDefault(d => d.All(c => c < 128));
+            var ascii = plainDir is null ? null : Path.Combine(plainDir, "s8-plain-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
             try
             {
-                var ascii = Path.Combine(Path.GetTempPath(), "s8-plain-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
-                File.WriteAllBytes(ascii, new byte[16]);
+                string? plain = null;
+                if (ascii is not null)
+                {
+                    File.WriteAllBytes(ascii, new byte[16]);
+                    plain = LlamaModelProvider.MirrorPlan(ascii);
+                }
+                else Console.WriteLine("      neither the program folder nor the temp folder is a plain-ASCII path: the plain-path half is skipped");
                 var chinese = Path.Combine(dir, "x-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
                 File.WriteAllBytes(chinese, new byte[16]);
-                var plain = LlamaModelProvider.MirrorPlan(ascii);
                 var missing = LlamaModelProvider.MirrorPlan(Path.Combine(dir, "missing.gguf"));
                 var plan = LlamaModelProvider.MirrorPlan(chinese);
                 var shortPath = new System.Text.StringBuilder(1024);
                 var aliasLength = GetShortPathNameW(chinese, shortPath, 1024);
                 var hasAscii = aliasLength > 0 && shortPath.ToString().All(c => c < 128);
-                File.Delete(ascii);
-                Console.WriteLine($"      ascii {plain ?? "(none)"}; missing {missing ?? "(none)"}; chinese folder (8.3 alias ascii {hasAscii}): {plan ?? "(none)"}");
+                Console.WriteLine($"      ascii {(ascii is null ? "(skipped)" : plain ?? "(none)")}; missing {missing ?? "(none)"}; chinese folder (8.3 alias ascii {hasAscii}): {plan ?? "(none)"}");
                 // with an ASCII 8.3 alias nothing is copied, so nothing is said; without one the notice names the copy
                 return Task.FromResult(plain is null && missing is null && (hasAscii ? plan is null : plan is not null && plan.Contains("MB")));
             }
             finally
             {
+                try { if (ascii is not null) File.Delete(ascii); } catch { }
                 try { Directory.Delete(dir, true); } catch { }
             }
         });
@@ -258,7 +266,7 @@ internal static partial class Program
             var was = PromptLanguage.Code;
             try
             {
-                var missing = Path.Combine(Path.GetTempPath(), "cc-b5-" + Guid.NewGuid().ToString("N") + ".docx");
+                var missing = Path.Combine(AppContext.BaseDirectory, "cc-b5-" + Guid.NewGuid().ToString("N") + ".docx");
                 var pdf = Path.ChangeExtension(missing, ".pdf");
                 PromptLanguage.Set("en");
                 var en = CogniCustos.Documents.OfficePdfConverter.TryConvert(missing, pdf, TimeSpan.FromSeconds(5)) ?? string.Empty;
