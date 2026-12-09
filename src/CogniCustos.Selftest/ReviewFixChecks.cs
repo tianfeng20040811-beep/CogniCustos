@@ -201,7 +201,7 @@ internal static partial class Program
             Directory.CreateDirectory(dir);
             try
             {
-                var ascii = Path.Combine(Path.GetTempPath(), "s8-plain-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
+                var ascii = Path.Combine(AppContext.BaseDirectory, "s8-plain-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
                 File.WriteAllBytes(ascii, new byte[16]);
                 var chinese = Path.Combine(dir, "x-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
                 File.WriteAllBytes(chinese, new byte[16]);
@@ -258,7 +258,7 @@ internal static partial class Program
             var was = PromptLanguage.Code;
             try
             {
-                var missing = Path.Combine(Path.GetTempPath(), "cc-b5-" + Guid.NewGuid().ToString("N") + ".docx");
+                var missing = Path.Combine(AppContext.BaseDirectory, "cc-b5-" + Guid.NewGuid().ToString("N") + ".docx");
                 var pdf = Path.ChangeExtension(missing, ".pdf");
                 PromptLanguage.Set("en");
                 var en = CogniCustos.Documents.OfficePdfConverter.TryConvert(missing, pdf, TimeSpan.FromSeconds(5)) ?? string.Empty;
