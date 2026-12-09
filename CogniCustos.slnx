@@ -13,6 +13,7 @@
     <Project Path="src/CogniCustos.Ui/CogniCustos.Ui.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/CogniCustos.Report/CogniCustos.Report.csproj" />
     <Project Path="tools/CogniCustos.Ui.Shots/CogniCustos.Ui.Shots.csproj" />
     <Project Path="tools/CogniCustos.Ui.Tests/CogniCustos.Ui.Tests.csproj" />
   </Folder>

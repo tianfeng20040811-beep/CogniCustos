@@ -138,4 +138,22 @@ internal static partial class Program
                 try { Directory.Delete(folder, true); } catch (IOException) { }
             }
         });
-    }}
+    }
+
+    /// <summary>Design 36, 5.1: the schema report lists the version the code upgrades to, and every table once.</summary>
+    private static async Task ReportChecksAsync()
+    {
+        await Check("report: schema lists SqliteSchema.Version, the same table count as sqlite_master, and a note for every step", () =>
+        {
+            var root = RepoRoot();
+            var source = root is null ? null : Path.Combine(root, "src", "CogniCustos.Core", "SqliteSchema.cs");
+            var text = CogniCustos.Report.SchemaReport.Render(source, out var summary);
+            Console.WriteLine("      " + summary);
+            var m = System.Text.RegularExpressions.Regex.Match(summary, @"sqlite_master tables (\d+), listed (\d+)");
+            var steps = CogniCustos.Report.SchemaReport.Steps(source);
+            return Task.FromResult(text.Contains($"Schema version: **{SqliteSchema.Version}**", StringComparison.Ordinal)
+                                   && m.Success && m.Groups[1].Value == m.Groups[2].Value
+                                   && (root is null || (steps.Count == SqliteSchema.Version && steps.All(s => s.Note.Length > 0))));
+        });
+    }
+}

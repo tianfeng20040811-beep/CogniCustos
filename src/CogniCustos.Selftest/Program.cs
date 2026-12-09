@@ -5914,6 +5914,7 @@ internal static partial class Program
         await MeasureChecksAsync();
         await EvalChecksAsync();
         await DemoDataChecksAsync();
+        await ReportChecksAsync();
         await PortalBinChecksAsync();
         await PortalDailyChecksAsync();
         await PlanP2ChecksAsync();

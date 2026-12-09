@@ -16,5 +16,7 @@
   <ItemGroup>
     <!-- design 34, 5.2: the eval-screen arithmetic, checked here with a fake model -->
     <Compile Include="..\..\samples\CogniCustos.Sample\EvalScreenCore.cs" Link="Linked\EvalScreenCore.cs" />
+    <!-- design 36, 5.1: the schema report's version matches the code -->
+    <Compile Include="..\..\tools\CogniCustos.Report\SchemaReport.cs" Link="Linked\SchemaReport.cs" />
   </ItemGroup>
 </Project>
