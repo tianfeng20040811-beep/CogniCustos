@@ -842,6 +842,86 @@ public sealed class ChatMessage : ObservableObject
         OnPropertyChanged(nameof(HasChoices));
     }
 
+    private string? _translateTo;
+    private bool _translating;
+    private bool _translateFailed;
+    private Func<Task<AnswerTranslation?>>? _translate;
+
+    /// <summary>Design 23, R19: "zh" or "en" while the answer offers a translation; null when it does not (or once translated).</summary>
+    public string? TranslateTo
+    {
+        get => _translateTo;
+        private set
+        {
+            if (!Set(ref _translateTo, value)) return;
+            OnPropertyChanged(nameof(CanTranslate));
+            OnPropertyChanged(nameof(TranslateToChinese));
+            OnPropertyChanged(nameof(TranslateToEnglish));
+        }
+    }
+
+    public bool CanTranslate => _translateTo is not null;
+    public bool TranslateToChinese => _translateTo == "zh";
+    public bool TranslateToEnglish => _translateTo == "en";
+
+    /// <summary>The button is grey and "正在翻译…" shows while it runs.</summary>
+    public bool IsTranslating
+    {
+        get => _translating;
+        private set
+        {
+            if (Set(ref _translating, value)) OnPropertyChanged(nameof(CanPressTranslate));
+        }
+    }
+
+    public bool CanPressTranslate => !_translating;
+
+    /// <summary>"翻译没有成功，原文还在。": the answer is unchanged and the button stays.</summary>
+    public bool TranslateFailed
+    {
+        get => _translateFailed;
+        private set => Set(ref _translateFailed, value);
+    }
+
+    public CogniCustos.Ui.Mvvm.RelayCommand? TranslateCommand { get; private set; }
+
+    /// <summary>Offer the translation; the call gives the translated text and the note (T5), or null when it failed.</summary>
+    public void SetTranslate(string? to, Func<Task<AnswerTranslation?>>? translate)
+    {
+        _translate = translate;
+        TranslateCommand = new CogniCustos.Ui.Mvvm.RelayCommand(() => _ = TranslateAsync());
+        OnPropertyChanged(nameof(TranslateCommand));
+        TranslateFailed = false;
+        TranslateTo = translate is null || to is not ("zh" or "en") ? null : to;
+    }
+
+    public async Task TranslateAsync()
+    {
+        if (_translate is null || _translating || _translateTo is null) return;
+        IsTranslating = true;
+        TranslateFailed = false;
+        AnswerTranslation? done = null;
+        try
+        {
+            done = await _translate().ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+            done = null; // the original stays, and the student is told
+        }
+
+        IsTranslating = false;
+        if (done is null || string.IsNullOrWhiteSpace(done.Text))
+        {
+            TranslateFailed = true;
+            return;
+        }
+
+        Text = done.Text;
+        Note = done.Note;
+        TranslateTo = null;
+    }
+
     public void SetGuide(IReadOnlyList<GuideRef>? guide, Action<GuideRef> open)
     {
         GuideChips.Clear();

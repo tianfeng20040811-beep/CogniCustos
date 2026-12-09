@@ -65,6 +65,8 @@ public static class PromptKeys
     public const string RouteClassify = "route.classify";
     public const string HelpAnswer = "help.answer";
     public const string ImageTranscribe = "image.transcribe";
+    public const string KbKeywords = "kb.keywords";
+    public const string AnswerTranslate = "answer.translate";
 
     public const string GroupPrompt = "prompt";
     public const string GroupParameter = "parameter";
@@ -211,6 +213,39 @@ public static class PromptCatalog
                 new("format", "Prompt.ImageTranscribe.Format", """
                     只输出抄出来的内容，不要开场白，不要代码块。只有图里一个字都没有时，才整段只输出 [无文字]；抄出了文字就不要再写 [无文字]。
                     """, PromptSegmentKind.Locked),
+            ],
+            []),
+
+        // design 23, R8: a question in one language turned into search words of the other; the program reads one line
+        new(
+            PromptKeys.KbKeywords,
+            PromptKeys.GroupPrompt,
+            "Prompt.KbKeywords.Title",
+            "Prompt.KbKeywords.Purpose",
+            "CogniCustosRuntime.ModelKeywordsAsync（第一遍和词表都没查到时）",
+            [
+                new("en", "Prompt.KbKeywords.En",
+                    "You turn a student's question into search keywords. Output 3 to 6 English keywords that a course document would use for this topic, on one line, separated by commas. No sentences, no explanation, no Chinese.",
+                    PromptSegmentKind.Locked),
+                new("zh", "Prompt.KbKeywords.Zh",
+                    "你把学生的问题变成检索词。只输出 3 到 6 个中文关键词（课程资料里会用的说法），写在一行，用逗号隔开。不写句子，不解释，不写英文。",
+                    PromptSegmentKind.Locked),
+            ],
+            []),
+
+        // design 23, R19: the answer translated when the student presses the button under it
+        new(
+            PromptKeys.AnswerTranslate,
+            PromptKeys.GroupPrompt,
+            "Prompt.AnswerTranslate.Title",
+            "Prompt.AnswerTranslate.Purpose",
+            "CogniCustosRuntime.TranslateAnswerAsync（回答下面的翻译按钮）",
+            [
+                new("zh", "Prompt.AnswerTranslate.Zh",
+                    "把下面的文字译成指定的语言。只输出译文。课程代码、文件名、代码保持原样。", PromptSegmentKind.Editable),
+                new("en", "Prompt.AnswerTranslate.En",
+                    "Translate the text below into the language named at the end. Output the translation only. Keep course codes, file names and code as they are.",
+                    PromptSegmentKind.Editable),
             ],
             []),
 

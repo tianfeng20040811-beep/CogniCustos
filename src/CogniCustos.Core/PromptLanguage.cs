@@ -32,6 +32,28 @@ public static class PromptLanguage
     /// <summary>Pick the string for the current UI language (keeps message scaffolds in step).</summary>
     public static string L(string zh, string en) => _code == "en" ? en : zh;
 
+    /// <summary>Design 25, S5: this turn's answer language, set where a chat turn starts; it flows with the turn's awaits only.</summary>
+    private static readonly AsyncLocal<string?> Answer = new();
+
+    /// <summary>The language of the sentences the program writes into this turn's answer: "zh" or "en" ("zh" for anything else); undone on Dispose.</summary>
+    public static IDisposable AnswerIn(string? code)
+    {
+        var before = Answer.Value;
+        Answer.Value = code == "en" ? "en" : code is null ? null : "zh";
+        return new Restore(before);
+    }
+
+    /// <summary>This turn's answer language; the interface language outside a chat turn.</summary>
+    public static string AnswerCode => Answer.Value ?? _code;
+
+    /// <summary>Pick the string for this turn's answer language: sentences the program writes into the answer bubble (R13).</summary>
+    public static string A(string zh, string en) => AnswerCode == "en" ? en : zh;
+
+    private sealed class Restore(string? before) : IDisposable
+    {
+        public void Dispose() => Answer.Value = before;
+    }
+
     /// <summary>
     /// A cheap language guess for the *question*, used to tell the model when the person has
     /// switched language themselves: any CJK character means Chinese in practice for this app.

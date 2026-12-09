@@ -62,6 +62,9 @@ public static class ChatAsk
         var toolLines = new List<string>();
         runtime.Log += line =>
         {
+            // design 23, R11: how the materials were looked up
+            if (line.StartsWith("knowledge retrieval: ", StringComparison.Ordinal)) Console.WriteLine($"kb       : {line["knowledge retrieval: ".Length..]}");
+            if (line.StartsWith("answer language: ", StringComparison.Ordinal) || line.StartsWith("language retry failed", StringComparison.Ordinal)) Console.WriteLine($"lang     : {line}");
             if (line.StartsWith("tool ", StringComparison.Ordinal) && line.Contains("->") || line.StartsWith("mcp", StringComparison.Ordinal))
                 lock (toolLines) toolLines.Add(line);
         };
@@ -129,6 +132,7 @@ public static class ChatAsk
         Console.WriteLine($"time     : {clock.Elapsed.TotalSeconds:0.0}s");
         Console.WriteLine($"answer   : {reply?.Answer}");
         foreach (var note in reply?.Notes ?? []) Console.WriteLine($"note     : {note}");
+        if (reply?.TranslateTo is { } to) Console.WriteLine($"translate: button offered, to {to}");
         // who really answered (design 04, T5): the engine and the name, or the program, or nobody
         if (reply?.Stamp is { } stamp)
             Console.WriteLine($"stamp    : {stamp.Engine switch { "builtin" => "内置 · " + stamp.Name, "ollama" => "Ollama · " + stamp.Name, "cloud" => "云端 · " + stamp.Name, "program" => "program", "none" => "no model", _ => stamp.Name }}{(stamp.FellBack ? " (fell back)" : "")}");

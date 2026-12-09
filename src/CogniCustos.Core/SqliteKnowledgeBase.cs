@@ -60,6 +60,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
     /// </summary>
     internal KnowledgeDocument Import(SqliteConnection conn, SqliteTransaction tx, MaterialImport material)
     {
+        _scripts = null;
         if (material.Name.Trim().Length == 0) throw new ArgumentException("a material needs a name", nameof(material));
         var (passages, empty) = Cut(material.Pages);
         if (passages.Count == 0) throw new InvalidOperationException("no readable text");
@@ -211,6 +212,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
     /// </summary>
     internal bool MirrorReviewItem(SqliteConnection conn, SqliteTransaction tx, ReviewItemRecord item)
     {
+        _scripts = null;
         var text = ReviewText(item);
         var docId = ReviewDocument(conn, tx, item.Path, item.DocumentTitle);
         string docName;
@@ -276,6 +278,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
     /// <summary>The point was deleted from the sheet: its passage goes, and the lecture's material when it was the last.</summary>
     internal bool RemoveReviewItem(SqliteConnection conn, SqliteTransaction tx, long reviewItemId)
     {
+        _scripts = null;
         long docId;
         long id;
         using (var find = conn.CreateCommand())
@@ -358,6 +361,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             using var tx = conn.BeginTransaction();
             var removed = Remove(conn, tx, documentId);
             tx.Commit();
+            _scripts = null;
             return removed;
         }
     }
@@ -507,6 +511,17 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         var namesFile = terms.Any(title.Contains);
         var asked = terms.Where(t => !SearchTerms.IsRequestWord(t) && !(namesFile && SearchTerms.IsOverviewWord(t))).ToList();
         var rest = asked.Where(t => body.Contains(t) || !title.Contains(t)).ToList();
+
+        // A term in a script the passage does not use can never be found in it: a Chinese question about an English
+        // handout ("ABC123 的 Test 1 在第几周？") lost on its Chinese words alone (real-window walk-through, 12-07).
+        // Those terms are left out only while two or more terms the passage could hold remain, so one shared acronym
+        // in a mostly Chinese question ("SDLC 的瀑布模型有什么缺点") is still not a match.
+        var hasCjk = text.Any(SearchTerms.IsCjk);
+        var hasLetters = text.Any(c => char.IsLetter(c) && !SearchTerms.IsCjk(c));
+        var fitting = rest.Where(t => SearchTerms.Fits(t, hasCjk, hasLetters)).ToList();
+        // Design 23, R2: numbers alone ("2026 年 3 月 15 日" against an English page) say nothing about a topic.
+        if (fitting.Count >= 2 && fitting.Count < rest.Count && fitting.Any(t => !t.All(char.IsDigit))) rest = fitting;
+
         if (rest.Count > 0)
         {
             var found = rest.Where(body.Contains).ToList();
@@ -517,6 +532,134 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         if (asked.Count == 0) asked = terms.ToList();
         var named = asked.Where(t => body.Contains(t) || title.Contains(t)).ToList();
         return (named, (double)named.Count / asked.Count);
+    }
+
+    /// <summary>Design 23, R4: whether the citable materials hold a mostly Chinese one, a mostly English one; null until asked again after a change.</summary>
+    private volatile Tuple<bool, bool>? _scripts;
+
+    /// <summary>
+    /// Design 23, R4: each citable material's first 2000 characters: mostly Chinese (the 30% line the reader uses), or
+    /// else mostly English when it has 20 letters or more. Kept in memory until a material is added, changed or removed.
+    /// </summary>
+    public (bool Chinese, bool English) Scripts()
+    {
+        if (_scripts is { } known) return (known.Item1, known.Item2);
+        var heads = new Dictionary<long, System.Text.StringBuilder>();
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT d.id, d.visibility, p.text FROM kb_passages p JOIN kb_documents d ON d.id = p.doc_id
+                ORDER BY d.id, p.page, p.id;
+                """;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (!Visibility.CanBeCited(r.GetString(1))) continue;
+                var id = r.GetInt64(0);
+                if (!heads.TryGetValue(id, out var head)) heads[id] = head = new System.Text.StringBuilder();
+                if (head.Length < 2000) head.Append(r.GetString(2)).Append('\n');
+            }
+        }
+
+        var chinese = false;
+        var english = false;
+        foreach (var head in heads.Values)
+        {
+            var text = head.Length > 2000 ? head.ToString(0, 2000) : head.ToString();
+            if (ReaderPromptRules.MostlyChinese(text)) chinese = true;
+            else if (text.Count(c => char.IsLetter(c) && !SearchTerms.IsCjk(c)) >= 20) english = true;
+        }
+
+        _scripts = Tuple.Create(chinese, english);
+        return (chinese, english);
+    }
+
+    /// <summary>
+    /// Design 23, R6: the search again, widened by the glossary rows and the model's search words, for when the first
+    /// one found nothing. Units: the question's own words (less those a found row stands for), each topic row, each
+    /// word the model gave. A passage counts when its coverage reaches <see cref="SearchTerms.Enough"/> and it holds at
+    /// least one row or model word; question rows only order the passages (coverage, then question rows, then bm25).
+    /// </summary>
+    public Task<IReadOnlyList<KnowledgeHit>> SearchWidenedAsync(string query, GlossaryMatch glossary, IReadOnlyList<string> keywords,
+        int topK = 3, CancellationToken ct = default)
+    {
+        var terms = SearchTerms.ForQuery(query).Where(t => !glossary.Covered.Contains(t)).ToList();
+        var topics = glossary.Groups.Where(g => g.Topic).ToList();
+        var questions = glossary.Groups.Where(g => !g.Topic).ToList();
+        var words = terms.Concat(glossary.Groups.SelectMany(g => g.QueryWords())).Concat(keywords.SelectMany(k => k.Split(' ')))
+            .Where(w => w.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (words.Count == 0 || topK <= 0 || topics.Count + keywords.Count == 0) return Task.FromResult<IReadOnlyList<KnowledgeHit>>([]);
+
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank, p.id
+                FROM kb_search
+                JOIN kb_passages p ON p.id = kb_search.rowid
+                JOIN kb_documents d ON d.id = p.doc_id
+                WHERE kb_search MATCH $q
+                ORDER BY rank
+                LIMIT 100;
+                """;
+            cmd.Parameters.AddWithValue("$q", string.Join(" OR ", words.Select(t => "\"" + t.Replace("\"", "") + "\"")));
+
+            var found = new List<(KnowledgeHit Hit, int Questions, double Rank)>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!Visibility.CanBeCited(reader.GetString(4))) continue;
+                var text = reader.GetString(3);
+                var name = reader.GetString(1);
+                var (matched, coverage) = MatchWidened(terms, topics, keywords, text, name);
+                if (matched.Count == 0 || coverage < SearchTerms.Enough) continue;
+                var index = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
+                var asking = questions.Count(q => q.FoundIn(text, index) is not null);
+                found.Add((new KnowledgeHit(name, Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
+                    reader.GetInt64(6), "keyword"), asking, reader.GetDouble(5)));
+            }
+
+            IReadOnlyList<KnowledgeHit> hits = found
+                .OrderByDescending(f => f.Hit.Score)
+                .ThenByDescending(f => f.Questions)
+                .ThenBy(f => f.Rank)
+                .Take(topK)
+                .Select(f => f.Hit)
+                .ToList();
+            return Task.FromResult(hits);
+        }
+    }
+
+    /// <summary>R6 for one passage: the words found (for the snippet) and the coverage; empty when no row or model word is in it.</summary>
+    private static (List<string> Matched, double Coverage) MatchWidened(IReadOnlyList<string> terms, IReadOnlyList<GlossaryGroup> topics,
+        IReadOnlyList<string> keywords, string text, string name)
+    {
+        var body = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
+        var title = SearchTerms.ForIndex(Path.GetFileNameWithoutExtension(name)).ToHashSet(StringComparer.Ordinal);
+        var hasCjk = text.Any(SearchTerms.IsCjk);
+        var hasLetters = text.Any(c => char.IsLetter(c) && !SearchTerms.IsCjk(c));
+
+        // (what it is, whether the passage could hold it, what of it the passage holds, a plain number)
+        var units = new List<(bool Widened, bool Fits, string? Found, bool Number)>();
+        foreach (var t in terms.Where(t => !SearchTerms.IsRequestWord(t) && (body.Contains(t) || !title.Contains(t))))
+            units.Add((false, SearchTerms.Fits(t, hasCjk, hasLetters), body.Contains(t) ? t : null, t.All(char.IsDigit)));
+        foreach (var g in topics)
+            units.Add((true, g.ToEnglish ? hasLetters : hasCjk, g.FoundIn(text, body), false));
+        foreach (var k in keywords)
+        {
+            var hit = k.All(SearchTerms.IsCjk) ? text.Contains(k, StringComparison.Ordinal) : k.Split(' ').All(body.Contains);
+            units.Add((true, SearchTerms.Fits(k, hasCjk, hasLetters), hit ? k : null, false));
+        }
+
+        // R1 and R2 as in the first search: words this passage's script cannot hold leave, while two or more remain and not only numbers
+        var fitting = units.Where(u => u.Fits).ToList();
+        if (fitting.Count >= 2 && fitting.Count < units.Count && fitting.Any(u => !u.Number)) units = fitting;
+        if (units.Count == 0 || !units.Any(u => u.Widened && u.Found is not null)) return ([], 0);
+        var matched = units.Where(u => u.Found is not null).Select(u => u.Found!.Split(' ')[0]).ToList();
+        return (matched, (double)matched.Count / units.Count);
     }
 
     // ---------- the old file-backed store ----------
@@ -701,6 +844,16 @@ public static class SearchTerms
 {
     /// <summary>The share of a question's terms a passage must contain to count as relevant.</summary>
     public const double Enough = 0.34;
+
+    /// <summary>The Chinese characters the terms are cut from (the same range <see cref="Terms"/> reads).</summary>
+    public static bool IsCjk(char ch) => ch is >= '一' and <= '鿿';
+
+    /// <summary>
+    /// Whether a passage could hold the term at all: a Chinese term needs Chinese characters in the passage, a term
+    /// with letters needs letters other than Chinese ones; a number fits anywhere.
+    /// </summary>
+    public static bool Fits(string term, bool passageHasCjk, bool passageHasLetters) =>
+        term.Any(IsCjk) ? passageHasCjk : !term.Any(char.IsLetter) || passageHasLetters;
 
     private const string Particles = "的了是什么怎吗呢啊吧呀啥哪";
 

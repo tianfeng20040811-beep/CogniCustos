@@ -1001,6 +1001,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     /// the answer, cut at 120 characters (from the first sample, where the answer went to one status
     /// line), so a note placed in front of an answer hid the answer itself.
     /// </summary>
+    /// <summary>Design 23, R19: the translate button under an answer; the note above it becomes T5.</summary>
+    public async Task<AnswerTranslation?> TranslateAnswerAsync(string answer, string to, string? model) =>
+        await _rt.TranslateAnswerAsync(answer, to, model).ConfigureAwait(false) is { } text
+            ? new AnswerTranslation(text, CogniCustosRuntime.TranslatedNote())
+            : null;
+
     public async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
         var reply = await _rt.ChatReplyAsync(instruction);
@@ -1009,11 +1015,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
     }
 
     // ---------- helpers ----------

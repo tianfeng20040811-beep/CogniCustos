@@ -77,9 +77,10 @@ internal static partial class Program
                 rt.Knowledge.Import(new MaterialImport("SAD lecture 3.pdf", "material", Pdf, pages));
                 rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"晴天。"}"""));
                 var reply = await rt.ChatReplyAsync("今天天气怎么样？");
-                var note = reply.Notes.FirstOrDefault(n => n.Contains("知识库里没有找到"));
+                // design 23, R14: the not-found note is T1 now, first above the answer, without the keyword sentence
+                var note = reply.Notes.FirstOrDefault(n => n.Contains("你的资料里没查到相关内容"));
                 Console.WriteLine($"      {note}");
-                return note is not null && note.Contains("按关键词查找") && !reply.Notes.Any(n => n.Contains("资料库")) && reply.Sources.Count == 0;
+                return note is not null && reply.Notes[0] == note && !note.Contains("按关键词查找") && !reply.Notes.Any(n => n.Contains("资料库")) && reply.Sources.Count == 0;
             }
             finally { Drop(folder); }
         });

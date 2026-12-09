@@ -47,6 +47,12 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>The materials and pages this answer was given (design 06, R28), in the order used; the program writes them, not the model.</summary>
     public IReadOnlyList<AnswerSource> Sources { get; init; } = [];
 
+    /// <summary>Design 23, R19: the answer stayed in the wrong language after one try again: "zh" or "en" offers a translation under it.</summary>
+    public string? TranslateTo { get; init; }
+
+    /// <summary>Design 23, R11: how the materials were looked up this turn ("1 passage(s), stage=glossary, keywords-ms=0"); null when not.</summary>
+    public string? Retrieval { get; init; }
+
     /// <summary>Design 06, F6: unconfirmed material the answer mentioned (id, title, kind), so the student can look at it.</summary>
     public IReadOnlyList<(string Id, string Title, string Kind)> Unconfirmed { get; init; } = [];
 
@@ -807,6 +813,8 @@ public sealed partial class CogniCustosRuntime
     public async Task<ChatReply> ChatReplyAsync(string userMessage, ChatTurn? turn, CancellationToken ct = default)
     {
         using var entered = ChatTurn.Enter(turn);
+        // design 25, S5: the program's sentences in this answer follow the question's language (design 23, R15)
+        using var answerIn = PromptLanguage.AnswerIn(AnswerLanguage.Of(userMessage));
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
         // review round 3 (RC-1): the answer to a picture's listing ("加 12/18 那个") stages the named item from that picture
         if (await AnswerWhichAsync(userMessage, ct).ConfigureAwait(false) is { } which)
@@ -1253,18 +1261,73 @@ public sealed partial class CogniCustosRuntime
                || System.Text.RegularExpressions.Regex.IsMatch(t, @"\b(it|its|they|them)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
-    private async Task<(IReadOnlyList<KnowledgeHit> Used, bool Searched)> FindMaterialAsync(string question, bool lookup, CancellationToken ct)
+    /// <summary>What the materials search found this turn (design 23, 3.1–3.2).</summary>
+    /// <param name="Empty">The knowledge base holds nothing at all.</param>
+    /// <param name="Words">The words searched: the question's, then the glossary's and the model's (T2).</param>
+    /// <param name="Line">The record line: "N passage(s), stage=…, keywords-ms=…" (R11).</param>
+    private sealed record MaterialFind(IReadOnlyList<KnowledgeHit> Used, bool Searched, bool Empty, IReadOnlyList<string> Words, string? Line)
     {
-        if (!lookup || Knowledge.Documents().Count == 0) return ([], false);
+        public static readonly MaterialFind Nothing = new([], false, false, [], null);
+    }
+
+    /// <summary>Design 23, decision 6: how long the model may take for search words, and two time-outs in a row stop asking.</summary>
+    internal static TimeSpan KeywordWait { get; set; } = TimeSpan.FromSeconds(6);
+    private int _keywordTimeouts;
+    private bool _keywordsOff;
+
+    private async Task<MaterialFind> FindMaterialAsync(string question, bool lookup, CancellationToken ct)
+    {
+        if (!lookup) return MaterialFind.Nothing;
+        if (Knowledge.Documents().Count == 0) return MaterialFind.Nothing with { Empty = true };
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         // a follow-up ("那 extend 呢？", or a bare "几点？") is searched with the last question that had content
         var vague = SearchTerms.ForQuery(question).Count == 0;
         var query = (IsFollowUp(question) || vague) && LastContentQuestion() is { } before ? before + " " + question : question;
         // nothing to look for ("几点？"): not a search, so nothing is said about the materials either
-        if (SearchTerms.ForQuery(query).Count == 0) return ([], false);
+        var asked = SearchTerms.ForQuery(query);
+        if (asked.Count == 0) return MaterialFind.Nothing;
         var hits = await Knowledge.SearchAsync(query, 3, ct).ConfigureAwait(false);
-        Log?.Invoke($"knowledge retrieval: {hits.Count} passage(s) in {clock.ElapsedMilliseconds} ms");
+        var stage = hits.Count > 0 ? "first" : "none";
+        var words = asked.ToList();
+        long keywordsMs = 0;
+        string? modelWords = null;
+
+        // R3–R10: nothing found, and the question and the materials are in different scripts: the glossary, then the model
+        if (hits.Count == 0 && KnowledgeStore is { } kb)
+        {
+            var (chinese, english) = kb.Scripts();
+            var fromChinese = query.Count(SearchTerms.IsCjk) >= 2 && english;
+            var fromEnglish = asked.Any(t => t.Any(c => c is >= 'a' and <= 'z')) && chinese;
+            var glossary = fromChinese || fromEnglish ? StudyGlossary.Match(query, fromChinese, fromEnglish) : GlossaryMatch.None;
+            if (glossary.HasTopic)
+            {
+                words.AddRange(glossary.Groups.Where(g => g.Topic).SelectMany(g => g.Sayings));
+                hits = await kb.SearchWidenedAsync(query, glossary, [], 3, ct).ConfigureAwait(false);
+                if (hits.Count > 0) stage = "glossary";
+            }
+
+            var language = AnswerLanguage.Of(question);
+            var target = language == "zh" && english ? "en" : language == "en" && chinese ? "zh" : null;
+            if (hits.Count == 0 && target is not null && !_keywordsOff && SettingsStore.Load(SettingsPath).KbModelKeywords != false
+                && OnDevice.Reasoning(Models) is { } local)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var keywords = await ModelKeywordsAsync(local, question, target, ct).ConfigureAwait(false);
+                keywordsMs = watch.ElapsedMilliseconds;
+                modelWords = keywords.Count == 0 ? "(none)" : string.Join("|", keywords.Take(8));
+                if (keywords.Count > 0)
+                {
+                    words.AddRange(keywords);
+                    hits = await kb.SearchWidenedAsync(query, glossary, keywords, 3, ct).ConfigureAwait(false);
+                    if (hits.Count > 0) stage = "model";
+                }
+            }
+        }
+
+        // 12-10 ruling: the words the model gave go on the record line, at most 8 (the student's words never do)
+        var line = $"{hits.Count} passage(s), stage={stage}, keywords-ms={keywordsMs}" + (modelWords is null ? "" : $", model-words={modelWords}");
+        Log?.Invoke($"knowledge retrieval: {line} in {clock.ElapsedMilliseconds} ms");
 
         var used = new List<KnowledgeHit>();
         var size = 0;
@@ -1276,7 +1339,155 @@ public sealed partial class CogniCustosRuntime
             size += length;
         }
 
-        return (used, true);
+        return new MaterialFind(used, true, false, words.Distinct(StringComparer.Ordinal).ToList(), line);
+    }
+
+    /// <summary>
+    /// Design 23, R7–R9: the local model turns the question into search words of the other language, once, within
+    /// <see cref="KeywordWait"/>; a streaming model is stopped at the first line break or 120 characters. A time-out, a
+    /// failure or nothing usable is no words, never an error.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> ModelKeywordsAsync(IModelProvider model, string question, string target, CancellationToken ct)
+    {
+        var system = PromptCatalog.Segment(PromptKeys.KbKeywords, target);
+        var user = question.Trim();
+        if (user.Length > 200) user = user[..200];
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(KeywordWait);
+        var text = new StringBuilder();
+        var enough = false;
+        try
+        {
+            if (model is IStreamingModelProvider streaming)
+            {
+                await streaming.CompleteAsync(system, user, piece =>
+                {
+                    lock (text)
+                    {
+                        text.Append(piece);
+                        var so = text.ToString().TrimStart();
+                        if (enough || (!so.Contains('\n') && so.Length < 120)) return;
+                        enough = true;
+                    }
+
+                    limit.Cancel();
+                }, limit.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                text.Append(await model.CompleteAsync(system, user, limit.Token).ConfigureAwait(false));
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !enough)
+        {
+            if (++_keywordTimeouts >= 2)
+            {
+                _keywordsOff = true;
+                Log?.Invoke("knowledge: the model timed out twice for search words; not asked again in this run");
+            }
+            else Log?.Invoke("knowledge: the model took too long for search words");
+            return [];
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // stopped on purpose at the first line: what came is the answer
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log?.Invoke("knowledge: search words failed: " + ex.Message);
+            return [];
+        }
+
+        _keywordTimeouts = 0;
+        string said;
+        lock (text) said = text.ToString();
+        return SearchKeywords(said, target, question);
+    }
+
+    /// <summary>
+    /// Design 23, R9: the first line with text, cut at commas, 、, semicolons and slashes. English: index words of Latin
+    /// letters only, two or longer; Chinese: pieces of 2 to 8 Chinese characters. Asking words, question rows of the
+    /// glossary and words the question already has are dropped; six at most.
+    /// </summary>
+    public static IReadOnlyList<string> SearchKeywords(string output, string target, string question)
+    {
+        var line = (output ?? string.Empty).Replace("\r", "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
+        var own = SearchTerms.ForQuery(question ?? string.Empty).ToHashSet(StringComparer.Ordinal);
+        var parts = System.Text.RegularExpressions.Regex.Split(line, "[,，、;；/]");
+        var words = target == "en"
+            ? parts.SelectMany(p => SearchTerms.ForIndex(p)).Where(w => w.Length >= 2 && w.All(c => c is >= 'a' and <= 'z')).Where(w => !own.Contains(w))
+            : parts.Select(p => p.Trim().Trim('。', '.', '"', '“', '”')).Where(p => p.Length is >= 2 and <= 8 && p.All(SearchTerms.IsCjk))
+                .Where(p => !(question ?? string.Empty).Contains(p, StringComparison.Ordinal));
+        return words.Where(w => !SearchTerms.IsRequestWord(w) && !SearchTerms.IsOverviewWord(w) && !StudyGlossary.IsQuestionWord(w))
+            .Distinct(StringComparer.Ordinal).Take(6).ToList();
+    }
+
+    /// <summary>
+    /// Design 23, R12–R13: the program's own answer when a named course or file has nothing in the materials (T2), or the
+    /// knowledge base is empty (T3); null when the model may answer: no course code and no file named, or the course
+    /// is in the tasks, the calendar or To confirm (the model can answer from those with its tools).
+    /// </summary>
+    private async Task<string?> NotFoundAnswerAsync(string question, MaterialFind find, CancellationToken ct)
+    {
+        var code = CourseCodes.First(question);
+        var asked = SearchTerms.ForIndex(question).ToHashSet(StringComparer.Ordinal);
+        var named = !find.Empty && Knowledge.Documents().Any(d =>
+        {
+            var words = SearchTerms.ForIndex(Path.GetFileNameWithoutExtension(d.Name)).Where(w => w.Length >= 2).ToList();
+            return words.Count > 0 && words.All(asked.Contains);
+        });
+        if (code is null && !named) return null;
+        if (code is not null && Search is not null)
+        {
+            var elsewhere = await Search.SearchAsync(code, ct: ct).ConfigureAwait(false);
+            if (elsewhere.Any(h => h.Kind is SearchKind.Task or SearchKind.Calendar or SearchKind.Pending)) return null;
+        }
+
+        if (find.Empty)
+            return code is null ? null : PromptLanguage.A(
+                $"知识库里还没有资料，我没有 {code} 的内容，所以不猜。先在知识库里导入课程资料，再问一次。",
+                $"Your knowledge base is empty, so I have nothing on {code} and will not guess. Import the course material into the knowledge base, then ask again.");
+        var searched = string.Join(PromptLanguage.A("、", ", "), find.Words.Take(10));
+        return PromptLanguage.A(
+            $"你的资料里没查到和这个问题有关的内容，所以我不猜。查过的词：{searched}。可以这样试：用资料里出现过的词再问一次；或者打开知识库，看这份资料有没有导入。",
+            $"I found nothing about this in your materials, so I will not guess. Words searched: {searched}. Try asking again with a word that appears in the material, or open the knowledge base to check that the material was imported.");
+    }
+
+    /// <summary>Design 23, T4: the interface language, like the other notes.</summary>
+    private static string NotInLanguage(string expected) => PromptLanguage.L(
+        $"模型这次没有用{(expected == "en" ? "英文" : "中文")}回答。",
+        $"The model did not answer in {(expected == "en" ? "English" : "Chinese")} this time.");
+
+    /// <summary>Design 23, T5: shown above a translated answer.</summary>
+    public static string TranslatedNote() => PromptLanguage.L("下面是模型翻译的版本，可能和原文有出入。",
+        "This is the model's translation; it may differ from the original.");
+
+    /// <summary>
+    /// Design 23, R19: the answer alone translated into "zh" or "en" by the model that answered (or the reasoning model);
+    /// through <see cref="ModelCalls"/>, so a cloud model still passes the check before anything leaves. Null on failure.
+    /// </summary>
+    public async Task<string?> TranslateAnswerAsync(string answer, string to, string? model = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(answer)) return null;
+        var provider = (model is null ? null : Models.All.FirstOrDefault(p => p.Id == model)) ?? Models.Resolve(ModelRole.Reasoning);
+        if (provider is StandbyModelProvider) return null;
+        var target = to == "en" ? "en" : "zh";
+        var user = answer.Trim() + "\n\n" + (target == "en" ? "Translate into: English." : "译成：简体中文。");
+        try
+        {
+            var reply = await ModelCalls.CompleteAsync(provider, PromptCatalog.Segment(PromptKeys.AnswerTranslate, target), user, ct,
+                Models as ModelRouter).ConfigureAwait(false);
+            var raw = reply.Text ?? string.Empty;
+            var call = AgentProtocol.Parse(raw, _ => false);
+            if (call is not null) raw = call.Kind == AgentProtocol.Kind.Answer ? call.Text : string.Empty;
+            var text = ToolSyntax.Remove(raw).Item1.Trim();
+            return text.Length == 0 ? null : text;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log?.Invoke("translate failed: " + ex.Message);
+            return null;
+        }
     }
 
     private static string MaterialBlock(IReadOnlyList<KnowledgeHit> used)
@@ -1329,16 +1540,10 @@ public sealed partial class CogniCustosRuntime
             $"This turn held materials, web text or your notes, so for safety it did not {string.Join(" or ", what)}; ask in a separate message (cloud: start with /cloud).");
     }
 
-    /// <summary>R32: one wording; the second sentence only while the knowledge base is searched by keywords (R23).</summary>
-    private string NothingFound()
-    {
-        var first = PromptLanguage.L("知识库里没有找到相关内容，这个回答来自模型本身。",
-            "Nothing about this was found in your knowledge base; the answer is the model's own.");
-        return KnowledgeStore?.RetrievalMode == "keyword"
-            ? first + PromptLanguage.L("知识库是按关键词查找的，换成资料里出现过的词再问一次，可能就找得到。",
-                " The knowledge base is searched by keywords; asking again with words from your materials may find it.")
-            : first;
-    }
+    /// <summary>Design 23, R14 (T1): nothing was found and the model answers anyway; the interface language, like the other notes.</summary>
+    private static string NothingFound() => PromptLanguage.L(
+        "你的资料里没查到相关内容。下面是模型自己的说法，没有出处，可能不对：",
+        "Nothing about this was found in your materials. What follows is the model's own answer; it has no source and may be wrong:");
 
     /// <summary>R28: one tag per material and page, in the order used; a material no longer stored is left out.</summary>
     private IReadOnlyList<AnswerSource> SourcesOf(IReadOnlyList<KnowledgeHit> cited)
@@ -1884,6 +2089,8 @@ public sealed partial class CogniCustosRuntime
         public string? Model { get; set; }
 
         public bool FellBack { get; set; }
+        /// <summary>Design 23, R17-R18 on a how-to answer (12-10 ruling): still in the wrong language after the one retry.</summary>
+        public bool GuideLanguageWrong { get; set; }
 
         public List<string> Retrieved { get; } = [];
 
@@ -2038,9 +2245,11 @@ public sealed partial class CogniCustosRuntime
         if (background.Length > 0) asked = background + "\n" + PromptLanguage.L("--- 现在 ---", "--- Now ---") + "\n" + asked;
         // the student's own materials: code finds the passages, the model words the answer, code names the sources
         // a turn with a picture does not look in the knowledge base: the picture's text is the reference (design 07, R13)
-        var (used, searched) = trace.ImageBlock is null
+        var find = trace.ImageBlock is null
             ? await FindMaterialAsync(userMessage, decision.Lookup, ct).ConfigureAwait(false)
-            : ([], false);
+            : MaterialFind.Nothing;
+        var used = find.Used;
+        var searched = find.Searched;
         if (used.Count > 0) asked += "\n\n" + MaterialBlock(used);
         if (trace.ImageBlock is { } picture)
             asked += "\n\n" + picture + (trace.ImageStaged ? "\n" + ImageMessages.AlreadyStaged()
@@ -2060,6 +2269,25 @@ public sealed partial class CogniCustosRuntime
                 portalFacts = true;
             }
         }
+
+        // design 23, R12: a course or a file the student named, nothing found in the materials or anywhere else: the program
+        // says so instead of letting the model guess
+        if (decision.Lookup && trace.ImageBlock is null && used.Count == 0 && (find.Searched || find.Empty)
+            && !PortalTools.IsPortalQuestion(userMessage)
+            && await NotFoundAnswerAsync(userMessage, find, ct).ConfigureAwait(false) is { } unguessed)
+        {
+            trace.Model = "program:kb";
+            Log?.Invoke("knowledge: nothing found for a named course or file, the program answered");
+            return ChatReply.Of(unguessed) with { ByProgram = true, Retrieval = find.Line };
+        }
+
+        // design 23, R15–R16: the answer's language follows the question; the last line of what the model reads says so
+        var expected = AnswerLanguage.Of(userMessage);
+        var languageNamed = AnswerLanguage.Named(userMessage);
+        // design 23, section 8: the line broke the tool call of a change request on the built-in 1.5B (12-10 matrix, regression
+        // r1), so it goes only on questions (the classifier held changes); the check and the one retry below still apply
+        var lastLineOn = !languageNamed && decision.HoldChanges;
+        string LastLine(string user) => lastLineOn ? user + "\n\n" + AnswerLanguage.ChatLine(expected) : user;
 
         // once someone else's text is in the context, nothing acts this turn without the student
         var tainted = used.Count > 0 || trace.ImageBlock is not null || portalFacts;
@@ -2100,8 +2328,9 @@ public sealed partial class CogniCustosRuntime
             }
             if (notDone.Count > 0) notes.Add(RefusedNote(notDone));
             // where the answer came from is a list of sources now (design 06, F3), not a line among the notes
-            if (cited.Count == 0 && waiting == 0 && searched)
-                notes.Add(NothingFound());
+            // design 23, R14: not when the model used tools or had the portal's facts; first, above the answer
+            if (cited.Count == 0 && waiting == 0 && searched && made.Count == 0 && !portalFacts)
+                notes.Insert(0, NothingFound());
             if (removed && waiting == 0)
                 notes.Add(PromptLanguage.L("回答里有没执行的工具指令，已去掉；什么都没有写入。",
                     "The answer held tool commands that were not run; they were removed and nothing was written."));
@@ -2129,7 +2358,41 @@ public sealed partial class CogniCustosRuntime
                 notes.RemoveAt(notes.Count - 1);
             }
 
-            return new ChatReply(answer, notes) { Sources = SourcesOf(cited) };
+            return new ChatReply(answer, notes) { Sources = SourcesOf(cited), Retrieval = find.Line };
+        }
+
+        // design 23, R17–R19: an answer in the wrong language is asked once again with a stronger last line; still wrong,
+        // it is shown with a note and a translate button. Not for a turn that staged proposals, nor one naming a language.
+        async Task<ChatReply> Checked(string text)
+        {
+            // 12-10 ruling: a reply that is only our own language line ("回答语言：…") counts as empty and is asked again;
+            // a reply that opens with it shows without it
+            var own = AnswerLanguage.WithoutOwnLine(text);
+            var onlyLine = own.Length == 0 && text.Trim().Length > 0;
+            if (!onlyLine) text = own;
+            var first = Noted(text);
+            if (!onlyLine && (languageNamed || trace.Staged.Count > 0)) return first;
+            var context = userMessage + "\n" + string.Join("\n", cited.Select(h => h.Text ?? h.Snippet)) + "\n" + trace.ImageBlock;
+            if (!onlyLine && !AnswerLanguage.Wrong(first.Answer, expected, context)) return first;
+            string? again = null;
+            try
+            {
+                var retry = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(), workingUser + "\n\n" + AnswerLanguage.StrongLine(expected), ct,
+                    Models as ModelRouter).ConfigureAwait(false);
+                var parsed = AgentProtocol.Parse(retry.Text, name => _registry.Find(name) is not null, name => _registry.Find(name)?.Describe().Parameters);
+                // a tool call, nothing, or a failure: the first answer stands (no tool runs here)
+                again = parsed is null ? retry.Text?.Trim() : parsed.Kind == AgentProtocol.Kind.Answer ? parsed.Text : null;
+                again = again is null ? null : AnswerLanguage.WithoutOwnLine(again);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log?.Invoke("language retry failed: " + ex.Message);
+            }
+
+            Log?.Invoke($"answer language: expected {expected}, asked again{(string.IsNullOrWhiteSpace(again) ? " without a usable answer" : "")}");
+            var second = string.IsNullOrWhiteSpace(again) ? first : Noted(again);
+            if (!AnswerLanguage.Wrong(second.Answer, expected, context)) return second;
+            return second with { Notes = [.. second.Notes, NotInLanguage(expected)], TranslateTo = expected };
         }
 
         // once a model has answered a step, what happened stays on record even if a later step fails
@@ -2139,7 +2402,7 @@ public sealed partial class CogniCustosRuntime
             string raw;
             try
             {
-                var reply = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(), workingUser, ct, Models as ModelRouter).ConfigureAwait(false);
+                var reply = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(), LastLine(workingUser), ct, Models as ModelRouter).ConfigureAwait(false);
                 raw = reply.Text;
                 answered = true;
                 trace.Model = reply.ServedBy.Id;
@@ -2166,10 +2429,10 @@ public sealed partial class CogniCustosRuntime
             var call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null,
                 name => _registry.Find(name)?.Describe().Parameters);
             if (call is null)
-                return Noted(raw.Trim());
+                return await Checked(raw.Trim()).ConfigureAwait(false);
 
             if (call.Kind == AgentProtocol.Kind.Answer)
-                return Noted(call.Text);
+                return await Checked(call.Text).ConfigureAwait(false);
 
             // Small models repeat a call they already made (F2: qwen2.5:1.5b staged the same two plan items
             // twice and never reached the calendar block). The same call again in this turn is not run
