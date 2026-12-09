@@ -89,7 +89,7 @@ internal static class Program
             return false;
         }
 
-        var path = Path.Combine(outDir, $"{state}-{width}x{height}.png");
+        var path = Path.Combine(outDir, $"{state}{ShotsLanguage.Suffix(state)}-{width}x{height}.png");
         frame.Save(path, new PngBitmapEncoderOptions());
         Console.WriteLine($"OK   {state} -> {path}");
         frame.Dispose();
@@ -100,7 +100,7 @@ internal static class Program
     {
         var vm = new ShellViewModel();
         // Every state starts from English; the zh states switch inside ShellScenarios.
-        vm.ApplyLanguage(Localizer.English);
+        vm.ApplyLanguage(ShotsLanguage.For(state)); // English unless CC_SHOTS_LANG says otherwise
 
         var window = new ShellWindow(vm) { Width = width, Height = height };
         window.Show();
