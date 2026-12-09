@@ -5,7 +5,7 @@
         [-SelftestLog f] [-UitestLog f] [-CheckLog f] [-ReleaseCheck f]
 
   H-b: stops when the work tree has changes or HEAD is not -Commit (the final package's commit).
-  Writes 03_数据库设计.md, 05_实现事实.md, 数字出处.csv, 09_谁做了什么_证据.md, 界面截图\ and 04_界面截图清单.md;
+  Writes 03_数据库设计.md, 05_实现事实.md (with 05_技术对照.md from -Out appended when present), 数字出处.csv, 09_谁做了什么_证据.md, 界面截图\ and 04_界面截图清单.md;
   exports every .mmd in -Out to .png when mermaid-cli (mmdc) is installed, otherwise keeps the .mmd only.
   Logs not given are looked up in -Records as selftest.txt, uitest.txt, check.txt, release-check.txt;
   a number with no log is written [UNVERIFIED] by the tool, never 0.
@@ -71,6 +71,17 @@ if ($check) { $factArgs += @('--check-log', $check) }
 if ($release) { $factArgs += @('--release-check', $release) }
 & $report @factArgs
 if ($LASTEXITCODE -ne 0) { Fail 5 "facts failed" }
+# Design 36, ruling 3: the hand-written table "proposal table 4 -> now -> why" goes into 05 as well.
+# It is kept in -Out as 05_技术对照.md (or the draft 05_技术对照_草稿.md) and appended unchanged.
+$tech = @('05_技术对照.md', '05_技术对照_草稿.md') | ForEach-Object { Join-Path $Out $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($tech) {
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    $facts = Join-Path $Out '05_实现事实.md'
+    [System.IO.File]::AppendAllText($facts, "`n`n" + [System.IO.File]::ReadAllText($tech, $utf8), $utf8)
+    Write-Host "   appended $(Split-Path -Leaf $tech)"
+} else {
+    Write-Host "   no 05_技术对照.md in -Out: the technology table is not in 05"
+}
 
 Write-Host "04: interface screenshots (1280x720, made-up data)"
 $shotDir = Join-Path $Out '界面截图'
