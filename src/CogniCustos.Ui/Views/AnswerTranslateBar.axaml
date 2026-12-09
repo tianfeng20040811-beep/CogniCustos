@@ -1,0 +1,19 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.AnswerTranslateBar"
+             x:DataType="vm:ChatMessage">
+  <!-- design 23, R19: under the sources; the same look as the answer's choice buttons; grey while it runs -->
+  <StackPanel Spacing="2" Margin="0,4,0,0" IsVisible="{Binding CanTranslate}">
+    <WrapPanel Orientation="Horizontal">
+      <Button Name="AnswerTranslateZh" Classes="mini" Margin="0,0,8,4" Content="{DynamicResource Assistant.Translate.ToChinese}"
+              IsVisible="{Binding TranslateToChinese}" IsEnabled="{Binding CanPressTranslate}" Command="{Binding TranslateCommand}" />
+      <Button Name="AnswerTranslateEn" Classes="mini" Margin="0,0,8,4" Content="{DynamicResource Assistant.Translate.ToEnglish}"
+              IsVisible="{Binding TranslateToEnglish}" IsEnabled="{Binding CanPressTranslate}" Command="{Binding TranslateCommand}" />
+    </WrapPanel>
+    <TextBlock Name="AnswerTranslateBusy" Text="{DynamicResource Assistant.Translate.Busy}" IsVisible="{Binding IsTranslating}"
+               FontSize="12" Foreground="{DynamicResource Text2}" />
+    <TextBlock Name="AnswerTranslateFailed" Text="{DynamicResource Assistant.Translate.Failed}" IsVisible="{Binding TranslateFailed}"
+               FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>

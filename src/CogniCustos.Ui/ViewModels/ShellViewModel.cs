@@ -1407,6 +1407,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 pending.SetUnconfirmed(reply?.Unconfirmed ?? [], OpenRawMaterial);
                 pending.SetGuide(reply?.Route?.Guide, OpenGuideTopic);
                 pending.SetChoices(reply?.Choices, Ask); // #19: "which date?" answered with a press
+                pending.SetTranslate(reply?.TranslateTo, TranslatorFor(reply)); // design 23, R19
                 pending.Stamp = RouteText.Line(reply?.Route, reply?.Stamp);
                 pending.StampTip = RouteText.Tip(reply?.Route);
                 ShowAnswer(pending, line, note);

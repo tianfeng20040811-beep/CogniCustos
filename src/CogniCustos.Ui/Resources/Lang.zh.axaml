@@ -1891,4 +1891,17 @@
   <x:String x:Key="Settings.Model.GpuDevice">用的是：{0}</x:String>
   <x:String x:Key="Settings.Model.GpuRestart">重新打开程序后生效。</x:String>
   <x:String x:Key="Assistant.Wait.GpuFirst">第一次用显卡要先准备，大约一分钟，之后会快很多</x:String>
+  <!-- 第二轮 23 -->
+  <x:String x:Key="Assistant.Translate.ToChinese">翻成中文</x:String>
+  <x:String x:Key="Assistant.Translate.ToEnglish">翻成英文</x:String>
+  <x:String x:Key="Assistant.Translate.Busy">正在翻译…</x:String>
+  <x:String x:Key="Assistant.Translate.Failed">翻译没有成功，原文还在。</x:String>
+  <x:String x:Key="Prompt.KbKeywords.Title">资料检索：译成检索词</x:String>
+  <x:String x:Key="Prompt.KbKeywords.Purpose">问题和资料不是同一种语言、第一遍和对照词表都没查到时，本机模型把问题译成资料那种语言的检索词。只用这台电脑上的模型。</x:String>
+  <x:String x:Key="Prompt.KbKeywords.En">译成英文检索词</x:String>
+  <x:String x:Key="Prompt.KbKeywords.Zh">译成中文检索词</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.Title">回答的翻译</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.Purpose">回答的语言不对时，回答下面的翻译按钮用这一段。</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.Zh">译成中文</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.En">译成英文</x:String>
 </ResourceDictionary>

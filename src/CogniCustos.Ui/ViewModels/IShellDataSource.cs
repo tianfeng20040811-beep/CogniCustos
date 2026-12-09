@@ -47,7 +47,16 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
 
     /// <summary>Design 06, F6: unconfirmed material the answer mentioned, each with a "查看" chip.</summary>
     public IReadOnlyList<UnconfirmedMaterialInfo> Unconfirmed { get; init; } = [];
+
+    /// <summary>Design 23, R19: the answer stayed in the wrong language: "zh" or "en" puts a translate button under it.</summary>
+    public string? TranslateTo { get; init; }
+
+    /// <summary>The model that wrote the answer (its id), so a translation is asked of the same one; null: the reasoning model.</summary>
+    public string? AnsweredBy { get; init; }
 }
+
+/// <summary>Design 23, R19: an answer translated, and the note that replaces the old ones above it (T5).</summary>
+public sealed record AnswerTranslation(string Text, string Note);
 
 public interface IShellDataSource
 {
@@ -119,6 +128,9 @@ public interface IShellDataSource
     /// not, unconfirmed material that looks relevant. The assistant panel shows the whole answer and
     /// the notes as a label beside it. A source that only answers <see cref="AskAsync"/> has no notes.
     /// </summary>
+    /// <summary>Design 23, R19: the answer alone translated into "zh" or "en"; null when it failed (the original stays).</summary>
+    Task<AnswerTranslation?> TranslateAnswerAsync(string answer, string to, string? model) => Task.FromResult<AnswerTranslation?>(null);
+
     async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
         var text = await AskAsync(instruction).ConfigureAwait(false);
