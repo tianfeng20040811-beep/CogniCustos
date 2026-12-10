@@ -73,6 +73,9 @@ public sealed record AppSettings
     /// <summary>Design F1: tools go through the in-process MCP services. Null or true = on; false = direct calls.</summary>
     public bool? UseMcp { get; init; }
 
+    /// <summary>Design 23, R7: a question not found in another language's materials may ask the local model for search words. Null or true = on; only this file turns it off.</summary>
+    public bool? KbModelKeywords { get; init; }
+
     /// <summary>Where course files from the portal are saved; null is the data folder's portal-files (real portal check, 12-06).</summary>
     public string? PortalFilesRoot { get; init; }
 

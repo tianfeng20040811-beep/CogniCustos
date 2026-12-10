@@ -240,6 +240,7 @@ public sealed partial class ShellViewModel
         pending.CanCancelImage = false;
         pending.InboxLink = reply?.PendingReference is not null;
         pending.SetChoices(reply?.Choices, Ask); // #19: the picture's date and the student's differ
+        pending.SetTranslate(reply?.TranslateTo, TranslatorFor(reply)); // design 23, R19
         ShowAnswer(pending, reply?.Answer ?? Localizer.Get("Assistant.NoAnswer"),
             reply is null || reply.Notes.Count == 0 ? null : string.Join("\n", reply.Notes));
     }

@@ -47,7 +47,7 @@ public sealed partial class CogniCustosRuntime
                     trace.Retrieved.AddRange(notes.Select(n => n.Source));
                     var from = PromptLanguage.L("出自程序自带的说明和代码：", "From the app's own notes and code: ")
                                + string.Join(PromptLanguage.L("；", "; "), notes.Select(n => n.Source));
-                    return new ChatReply(answer, [from]);
+                    return new ChatReply(answer, trace.GuideLanguageWrong ? [from, NotInLanguage(AnswerLanguage.Of(userMessage))] : [from]);
                 }
             }
 
@@ -81,7 +81,7 @@ public sealed partial class CogniCustosRuntime
                 // the topics named above the answer (design 05, 5.2 when the chips are not built)
                 var from = PromptLanguage.L("出自使用说明：", "From the guide: ")
                            + string.Join(PromptLanguage.L("、", ", "), trace.Guide.Select(g => PromptLanguage.L($"《{g.Title}》", $"\"{g.Title}\"")));
-                return new ChatReply(answer, [from]);
+                return new ChatReply(answer, trace.GuideLanguageWrong ? [from, NotInLanguage(AnswerLanguage.Of(userMessage))] : [from]);
             }
         }
 
@@ -98,6 +98,23 @@ public sealed partial class CogniCustosRuntime
     /// <summary>One model call, no tools; null when the reply is a tool call, empty, or the call failed.</summary>
     private async Task<string?> AskGuideModelAsync(IModelProvider provider, string question, string guideBlock, Trace trace, CancellationToken ct)
     {
+        // design 23, R16: the answer's language follows the question, said on the last line; R17-R18 (12-10 ruling): the
+        // how-to answer is checked too and asked again once with the stronger line; still wrong gives T4 (no translate
+        // button: the guide answer keeps its topic tags as it is)
+        if (AnswerLanguage.Named(question)) return await AskGuideOnceAsync(provider, question, guideBlock, null, trace, ct).ConfigureAwait(false);
+        var expected = AnswerLanguage.Of(question);
+        var first = await AskGuideOnceAsync(provider, question, guideBlock, AnswerLanguage.GuideLine(expected), trace, ct).ConfigureAwait(false);
+        var context = question + "\n" + guideBlock;
+        if (first is null || !AnswerLanguage.Wrong(first, expected, context)) return first;
+        var again = await AskGuideOnceAsync(provider, question, guideBlock, AnswerLanguage.StrongLine(expected), trace, ct).ConfigureAwait(false);
+        Log?.Invoke($"answer language: expected {expected}, asked again{(again is null ? " without a usable answer" : "")} (how-to)");
+        var kept = again ?? first;
+        trace.GuideLanguageWrong = AnswerLanguage.Wrong(kept, expected, context);
+        return kept;
+    }
+
+    private async Task<string?> AskGuideOnceAsync(IModelProvider provider, string question, string guideBlock, string? lastLine, Trace trace, CancellationToken ct)
+    {
         var guidance = GuidanceBlock(forRequest: false, forCloud: true, trace);
         var user = new StringBuilder();
         if (guidance.Length > 0) user.Append(guidance).Append("\n\n");
@@ -105,6 +122,8 @@ public sealed partial class CogniCustosRuntime
         // topic, or said the guide had nothing (12-06)
         user.Append(PromptLanguage.L("--- 使用说明 ---", "--- The guide ---")).Append('\n').Append(guideBlock).Append("\n\n");
         user.Append(PromptLanguage.L("学生的问题：", "The student's question: ")).Append(question.Trim());
+        // design 23, R16: the answer's language follows the question, said on the last line
+        if (lastLine is not null) user.Append("\n\n").Append(lastLine);
 
         try
         {

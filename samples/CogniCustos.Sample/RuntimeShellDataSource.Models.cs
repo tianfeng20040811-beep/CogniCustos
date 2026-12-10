@@ -59,11 +59,11 @@ public sealed partial class RuntimeShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
     }
 
     /// <summary>A provider Id as the stamp writes it: built-in · Qwen2.5 1.5B, Ollama · qwen2.5:3b, cloud · model.</summary>

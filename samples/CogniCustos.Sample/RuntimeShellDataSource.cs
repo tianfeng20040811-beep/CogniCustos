@@ -1001,6 +1001,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     /// the answer, cut at 120 characters (from the first sample, where the answer went to one status
     /// line), so a note placed in front of an answer hid the answer itself.
     /// </summary>
+    /// <summary>Design 23, R19: the translate button under an answer; the note above it becomes T5.</summary>
+    public async Task<AnswerTranslation?> TranslateAnswerAsync(string answer, string to, string? model) =>
+        await _rt.TranslateAnswerAsync(answer, to, model).ConfigureAwait(false) is { } text
+            ? new AnswerTranslation(text, CogniCustosRuntime.TranslatedNote())
+            : null;
+
     public async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
         var reply = await _rt.ChatReplyAsync(instruction);
@@ -1009,11 +1015,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices };
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
     }
 
     // ---------- helpers ----------
@@ -1089,16 +1095,20 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         _rt.Schedule.AddAsync(DateTime.Today.AddDays(5).ToString("yyyy-MM-dd"), "15:00", "17:00",
             example + "AKP202w Organizational Behavior Test 1", null).GetAwaiter().GetResult();
 
+        // The card is a different event from the test above. With the test's own title a day later it looked like
+        // the same test on two days, and confirming it put a second copy on the calendar (real-window walk-through
+        // of 12-07). The meeting follows the outline task, so the samples still tell one story.
+        var meeting = example + PromptLanguage.L("小组项目讨论", "Group project meeting");
         var payload = JsonSerializer.Serialize(new
         {
             date = DateTime.Today.AddDays(6).ToString("yyyy-MM-dd"),
-            start = "15:00",
-            end = "17:00",
-            title = example + "AKP202w Organizational Behavior Test 1",
-            place = "Dewan Kuliah A",
+            start = "14:00",
+            end = "16:00",
+            title = meeting,
+            place = PromptLanguage.L("图书馆讨论室 2", "Library discussion room 2"),
         });
         // the "Sample:" in the title stays on the calendar entry if the student confirms it
-        _rt.Gate.ProposeSet(example + "AKP202w Organizational Behavior Test 1",
+        _rt.Gate.ProposeSet(meeting,
             PromptLanguage.L("示例数据，不是从邮件或网页读到的。", "Sample data, not read from any mail or page."),
             [new Change(PlannerTools.TargetScheduleAdd, payload)]);
     }

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Design 36, 5.1: facts for the course report, produced from the code and the logs instead of
+    copied by hand. A console tool only; the release script publishes the Sample, never this.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>CogniCustos.Report</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CogniCustos.Core\CogniCustos.Core.csproj" />
+  </ItemGroup>
+
+</Project>

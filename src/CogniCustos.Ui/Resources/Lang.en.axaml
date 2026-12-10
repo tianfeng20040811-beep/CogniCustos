@@ -1892,4 +1892,17 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Settings.Model.GpuDevice">Running on: {0}</x:String>
   <x:String x:Key="Settings.Model.GpuRestart">It takes effect after the app is opened again.</x:String>
   <x:String x:Key="Assistant.Wait.GpuFirst">Using the graphics card for the first time needs some preparation, about a minute; it is much faster after that</x:String>
+  <!-- 第二轮 23 -->
+  <x:String x:Key="Assistant.Translate.ToChinese">Translate to Chinese</x:String>
+  <x:String x:Key="Assistant.Translate.ToEnglish">Translate to English</x:String>
+  <x:String x:Key="Assistant.Translate.Busy">Translating…</x:String>
+  <x:String x:Key="Assistant.Translate.Failed">The translation failed; the original is still shown.</x:String>
+  <x:String x:Key="Prompt.KbKeywords.Title">Materials search: search words</x:String>
+  <x:String x:Key="Prompt.KbKeywords.Purpose">When the question and the materials are in different languages and neither the first search nor the glossary found anything, the model on this computer turns the question into search words in the materials' language. Only a model on this computer is used.</x:String>
+  <x:String x:Key="Prompt.KbKeywords.En">English search words</x:String>
+  <x:String x:Key="Prompt.KbKeywords.Zh">Chinese search words</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.Title">Translating an answer</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.Purpose">Used by the translate button under an answer that came in the wrong language.</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.Zh">Into Chinese</x:String>
+  <x:String x:Key="Prompt.AnswerTranslate.En">Into English</x:String>
 </ResourceDictionary>

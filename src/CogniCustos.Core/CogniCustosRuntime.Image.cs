@@ -87,6 +87,8 @@ public sealed partial class CogniCustosRuntime
 
     private async Task<ChatReply> ChatReplyWithImageAsync(string userMessage, ImageReading image, bool followUp, CancellationToken ct)
     {
+        // design 25, S5: the program's sentences in this answer follow the question's language
+        using var answerIn = PromptLanguage.AnswerIn(AnswerLanguage.Of(userMessage));
         switch (image.Outcome)
         {
             case ImageReadOutcome.Cancelled: return ChatReply.Of(ImageMessages.Cancelled());

@@ -29,6 +29,6 @@ public sealed partial class RuntimeShellDataSource
         var reading = await _rt.ReadImageAsync(png, ct).ConfigureAwait(false);
         if (reading.Ok) progress?.Report(new ImageAskProgress(ImageAskStage.Read, reading.Text, reading.Truncated));
         var reply = await _rt.ChatReplyWithImageAsync(instruction, reading, CancellationToken.None).ConfigureAwait(false);
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { PendingReference = reply.ImageProposalId, Choices = reply.Choices };
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { PendingReference = reply.ImageProposalId, Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
     }
 }

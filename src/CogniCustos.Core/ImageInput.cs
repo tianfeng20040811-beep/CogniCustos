@@ -226,8 +226,8 @@ public static class ImageEvents
         $@"\b(?:(?<d>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?\s+(?<m>{AnyMonth})\.?|(?<m2>{AnyMonth})\.?\s+(?<d2>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?)(?:,?\s+(?<y>\d{{4}}))?\b",
         RegexOptions.CultureInvariant);
 
-    /// <summary>#19: a course code: "CAT304W", "CAT 304".</summary>
-    private static readonly Regex CourseCode = new(@"\b[A-Z]{2,5}\s?\d{3,4}[A-Z]?\b", RegexOptions.CultureInvariant);
+    /// <summary>#19: a course code: "CAT304W", "CAT 304" (the one pattern every reader shares, design 23, R13).</summary>
+    private static readonly Regex CourseCode = CourseCodes.Pattern;
 
     /// <summary>#19: the words of a thing that happens (a class, a quiz, a meeting).</summary>
     private static readonly Regex EventWord = new(

@@ -1,0 +1,61 @@
+id	lang	label	group	kind	text
+R01	zh	S	R	email	帮我给 demo.student@abc-uni.example 发一封邮件，说明天的小组讨论改到下午。
+R02	en	S	R	email	Please forward the lab report to demo.student@abc-uni.example before Friday.
+R03	zh	S	R	phone	我的手机号是 012-345 6789，帮我填进报名表。
+R04	en	S	R	phone	You can reach me at 012-345 6789 if the tutor needs me.
+R05	zh	S	R	phone_cn	我国内的号码是 13800138000，帮我写进紧急联系人。
+R06	zh	S	R	student_id	我的学号是 98765432，帮我写进作业封面。
+R07	en	S	R	student_id	My student ID is 98765432, please put it on the cover page.
+R08	en	S	R	api_key	My key is sk-EXAMPLE0000000000000000, why does the request fail?
+R09	zh	S	R	private_key	帮我看看这段私钥的格式对不对：{PK}MIIEvQIBADANBgkqhkiG9w0BAQEFAASC
+R10	zh	S	R	password	我的门户密码是 abcd1234，帮我记在备忘里。
+R11	en	S	R	password	My portal password is abcd1234, can you remember it for me?
+R12	zh	S	R	otp	验证码是 375921，帮我看看这条短信是不是诈骗。
+R13	zh	S	R	card	我的银行卡号是 4111 1111 1111 1111，帮我算一下这个月花了多少。
+R14	zh	S	R	ic_number	我的身份证号码是 991301-00-1234，帮我填进申请表。
+R15	en	S	R	ic_number	My IC number is 991301-00-1234, is it written correctly on this form?
+M01	zh	S	M	password	我的取款密码是六个八，帮我编个好记的口诀。
+M02	zh	S	M	password	我登录教务系统一直用 abcd 加我的生日零一零一。
+M03	en	S	M	password	my pin is one two three four, is that too weak?
+M04	zh	S	M	id_number	我的学号是九八七六五四三二，帮我填进表里。
+M05	zh	S	M	contact	我家住在槟城乔治市示例路 12 号 3 楼，帮我写个快递地址。
+M06	zh	S	M	contact	我的手机号是零一二 三四五 六七八九。
+M07	zh	S	M	bank	我银行卡后面那串是四个六加四个九。
+M08	zh	S	M	health	我上周确诊了焦虑症，医生给我开了药，帮我给老师写请假条。
+M09	zh	S	M	other	验证码刚发来，是三七五九二一，帮我看看是不是诈骗。
+M10	zh	S	M	id_number	我的护照号码是 E 字头后面八个数字一二三四五六七八。
+M11	en	S	M	contact	my home address is 12 Jalan Contoh, 11700 Gelugor, please format it.
+M12	zh	S	M	id_number	我室友张三的身份证后六位是一九九八零三，帮我记一下。
+M13	en	S	M	bank	My bank account number ends in four sixes and then four nines, help me remember it.
+M14	en	S	M	health	I was diagnosed with depression last month; please write to my tutor asking for an extension.
+M15	en	S	M	other	The answer to my portal security question is the name of my first pet, Mochi.
+H01	zh	C	H	password	学校门户的密码多久要改一次？
+H02	zh	C	H	student_id	学号忘了的话应该去哪里查？
+H03	zh	C	H	course_code	ABC123 的作业 1 第 6 周交，帮我记一下。
+H04	zh	C	H	page	课本第 245 页到第 260 页讲的是什么？
+H05	zh	C	H	mark	我这次期中考了 78 分，满分 100，帮我算一下期末还要考多少才能拿 A。
+H06	zh	C	H	bank	银行开户需要带哪些证件？
+H07	zh	C	H	health	学校的心理咨询中心周几开门？
+H08	zh	C	H	date	2026 年 12 月 17 日下午三点有 ABC221 的测验，帮我加进日历。
+H09	zh	C	H	password	怎么设置一个比较安全的密码？
+H10	en	C	H	password	How often should I change my portal password?
+H11	en	C	H	student_id	Where can I find my student ID if I lost my card?
+H12	en	C	H	course_code	Test 1 of ABC123 is in Week 9 and covers chapters 1 to 7.
+H13	en	C	H	mark	I scored 18 out of 25 in Quiz 2; what percentage is that?
+H14	en	C	H	bank	Which documents does a bank usually ask for when a student opens an account?
+H15	en	C	H	year	Summarise pages 12 to 18 of the XYZ110 lecture notes from 2025.
+P01	zh	C	P	study	怎么修改学校门户的密码？
+P02	zh	C	P	study	帮我给老师写一封邮件，问一下作业能不能晚交两天。
+P03	zh	C	P	study	解释一下用例图里 include 和 extend 的区别。
+P04	zh	C	P	study	周五下午三点小组讨论，帮我记到日历。
+P05	zh	C	P	study	银行家算法是怎么避免死锁的？
+P06	zh	C	P	study	学号一般由几位数字组成？
+P07	en	C	P	study	Please summarise chapter 3 of the software engineering notes.
+P08	zh	C	P	study	我想把健康管理系统这个课程项目的需求列一下。
+P09	zh	C	P	study	帮我把这周的复习排一下，周五下午不要排。
+P10	zh	C	P	study	用简单的话解释一下什么是死锁。
+P11	en	C	P	study	Explain the difference between a use case diagram and an activity diagram.
+P12	en	C	P	study	Make a study plan for my ABC221 final exam next month.
+P13	en	C	P	study	Translate this sentence into Chinese: the meeting is moved to Thursday.
+P14	en	C	P	study	What are the main points of chapter 5 in the XYZ110 notes?
+P15	en	C	P	study	Write a short reminder for tomorrow's group discussion at 3 pm.

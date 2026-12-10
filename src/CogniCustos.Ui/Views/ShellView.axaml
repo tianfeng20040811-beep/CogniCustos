@@ -1728,6 +1728,7 @@
                         <Button Name="AnswerSourcesMore" Classes="chipGhost" HorizontalAlignment="Left" FontSize="13"
                                 Content="{Binding MoreSourcesText}" IsVisible="{Binding HasMoreSources}"
                                 Command="{Binding ShowAllSourcesCommand}" />
+                        <views:AnswerTranslateBar />
                         <!-- design 05, F23: a how-to answer names the guide topics it came from; one opens the help panel there -->
                         <TextBlock Name="AnswerGuideHeading" Text="{DynamicResource Guide.Heading}" FontSize="12"
                                    Foreground="{DynamicResource Text2}" Margin="0,4,0,0" IsVisible="{Binding HasGuideChips}" />

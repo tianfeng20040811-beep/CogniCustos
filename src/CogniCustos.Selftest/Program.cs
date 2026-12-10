@@ -164,7 +164,7 @@ internal static partial class Program
                 runtime.ResetConversation();
                 await runtime.ChatReplyAsync("重新开始");
                 var fresh = model.Users[^1];
-                var ok = second.Contains("下周有什么考试") && second.Contains("周三有 SDLC 测验") && second.EndsWith("几点")
+                var ok = second.Contains("下周有什么考试") && second.Contains("周三有 SDLC 测验") && second.EndsWith("几点\n\n" + AnswerLanguage.ChatLine("zh"))
                          && !late.Contains("下周有什么考试") && late.Contains("第 6 个问题") && late.Length < 2600
                          && !fresh.Contains("第 7 个问题") && fresh.StartsWith("重新开始");
                 if (!ok) Console.WriteLine($"      second={second.Replace('\n', ' ')} late={late.Length} fresh={fresh}");
@@ -1153,7 +1153,7 @@ internal static partial class Program
                 var ok = empty.Notes.Count == 0
                          && prompt.Contains("[1] SAD lecture 3.pdf 第 2 页") && prompt.Contains("系统外部的角色")
                          && asked.Sources.Any(s => s.Name == "SAD lecture 3.pdf" && s.Page == null && s.PassageId is not null) && !asked.Notes.Any(n => n.Contains("SAD lecture 3.pdf"))
-                         && unrelated.Notes.Any(n => n.Contains("没有找到")) && !unrelatedPrompt.Contains("[1] SAD lecture")
+                         && unrelated.Notes.Any(n => n.Contains("没查到相关内容")) && !unrelatedPrompt.Contains("[1] SAD lecture")
                          && action.Notes is [var only] && only.Contains("什么都没有写入") && !actionPrompt.Contains("SAD lecture")
                          && followUp.Contains("[1] SAD lecture 3.pdf") && vaguePrompt.Contains("[1] SAD lecture 3.pdf");
                 if (!ok)
@@ -1469,6 +1469,35 @@ internal static partial class Program
             }
         });
 
+        await Check("knowledge: a Chinese question finds an English handout; one shared acronym is still not a match", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "kbmix-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.Knowledge.Import(new MaterialImport("planner.pdf", "material", null,
+                [
+                    "Course Planner ABC123 Week 1: Introduction to systems analysis Week 2: Requirements elicitation",
+                    "Assessment Assignment 1 is due in week 6 Test 1 is in week 9",
+                ]));
+                runtime.Knowledge.Import(new MaterialImport("phases.txt", "material", null,
+                    ["SDLC phases: planning, analysis, design, implementation and maintenance."]));
+                var mixed = await runtime.Knowledge.SearchAsync("ABC123 的 Test 1 在第几周？");
+                var english = await runtime.Knowledge.SearchAsync("When is Test 1 of ABC123?");
+                var acronym = await runtime.Knowledge.SearchAsync("SDLC 的瀑布模型有什么缺点");
+                var chinese = await runtime.Knowledge.SearchAsync("学生宿舍费用什么时候缴纳");
+                var ok = mixed.Any(h => h.Page == 2) && mixed.Count == english.Count
+                         && acronym.Count == 0 && chinese.Count == 0;
+                if (!ok) Console.WriteLine($"      mixed={mixed.Count} english={english.Count} acronym={acronym.Count} chinese={chinese.Count}");
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
+        });
+
         await Check("knowledge: passages end at sentences and stay within the limit", () =>
         {
             var sentences = string.Concat(Enumerable.Repeat("这是一句话，用来测试分段。", 120));
@@ -1700,6 +1729,7 @@ internal static partial class Program
             return first.Contains("日期换算") && first.Contains(friday) && !first.Contains("时间换算")
                    && second.Contains("日期换算") && second.Contains("时间换算：下午两点到四点 → 14:00–16:00")
                    // the earlier turns go in front; the current message ends it, with no hint of its own
+                   // (design 23, section 8: a change request gets no answer-language line)
                    && third.EndsWith("把复习排进计划", StringComparison.Ordinal) && !third.Contains("日期换算");
         });
 
@@ -1894,7 +1924,7 @@ internal static partial class Program
             var t = rt.Tools.Find("cloud.ask")!;
             var r = await t.InvokeAsync(new Dictionary<string, string> { ["text"] = "解释一下 RAG" });
             var audit = rt.Audit.Recent(5);
-            return r.Ok && r.Content == "STUB_REPLY" && audit.Any(a => a.Decision == "sent");
+            return r.Ok && r.Content == "STUB_OK" && audit.Any(a => a.Decision == "sent");
         });
 
         await Check("gate-outbound: flagged text with nobody to ask is refused and audited", async () =>
@@ -5148,7 +5178,7 @@ internal static partial class Program
                 return saved && nothingSent && !refused.Contains("98765432")
                        && cloud.Users.Count >= 2 && !leaked
                        && cloud.Users.Any(u => u.Contains("[STUDENT_ID]")) && cloud.Users.Any(u => u.Contains("[EMAIL]"))
-                       && answered == "STUB_REPLY"
+                       && answered == "STUB_OK"
                        && audit.Contains("refused-no-consent") && audit.Count(d => d == "sent-redacted") >= 2
                        && runtime.Models.Resolve(ModelRole.Reasoning) is GuardedModelProvider;
             }
@@ -5217,7 +5247,7 @@ internal static partial class Program
                 runtime.Outbound.Screen = null; // design 05: the local-model check is tested on its own
                 runtime.ClassifyByModel = false; // design 05: sorting is tested on its own
                 var cloud = new FailingCloud();
-                var local = new LocalStub("LOCAL_ANSWER");
+                var local = new LocalStub("LOCAL_OK");
                 runtime.CloudModels.SetFactory((url, model, key) => cloud);
                 runtime.AddModel(local);
                 runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
@@ -5233,8 +5263,8 @@ internal static partial class Program
                 await runtime.ChatAsync("第三个问题");
 
                 Console.WriteLine($"      first='{Trim(first)}' attempts={attemptsAfterFirst}/{attemptsAfterSecond}/{cloud.Attempts}");
-                return first.EndsWith("LOCAL_ANSWER") && first.Contains("cloud:failing")
-                       && first.Contains(local.Id) && second.EndsWith("LOCAL_ANSWER")
+                return first.EndsWith("LOCAL_OK") && first.Contains("cloud:failing")
+                       && first.Contains(local.Id) && second.EndsWith("LOCAL_OK")
                        && attemptsAfterFirst == 1 && attemptsAfterSecond == 1 && cloud.Attempts == 2
                        && local.Calls == 3
                        && runtime.Models.Resolve(ModelRole.Reasoning) is FallbackModelProvider chain
@@ -5257,13 +5287,13 @@ internal static partial class Program
             {
                 var runtime = CogniCustosRuntime.Create(own);
                 runtime.Outbound.Screen = null; // design 05: the local-model check is tested on its own
-                var local = new LocalStub("LOCAL_ANSWER");
+                var local = new LocalStub("LOCAL_OK");
                 runtime.CloudModels.SetFactory((url, model, key) => new FailingCloud());
                 runtime.AddModel(local);
                 runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
                 var reply = await runtime.ChatReplyAsync("解释一下 SDLC");
                 Console.WriteLine($"      answer '{reply.Answer}'; notes {reply.Notes.Count}");
-                return reply.Answer == "LOCAL_ANSWER" && reply.Notes.Count == 1 && reply.Notes[0].Contains(local.Id);
+                return reply.Answer == "LOCAL_OK" && reply.Notes.Count == 1 && reply.Notes[0].Contains(local.Id);
             }
             finally
             {
@@ -5279,14 +5309,14 @@ internal static partial class Program
             {
                 var runtime = CogniCustosRuntime.Create(own);
                 var cloud = new CapturingCloud();
-                var local = new LocalStub("LOCAL_ANSWER");
+                var local = new LocalStub("LOCAL_OK");
                 runtime.CloudModels.SetFactory((url, model, key) => cloud);
                 runtime.AddModel(local);
                 runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
                 runtime.Outbound.Consent = new ScriptedConsent(OutboundChoice.Cancel);
 
                 var answer = await runtime.ChatAsync("我的学号是 98765432，帮我总结");
-                return cloud.Users.Count == 0 && local.Calls == 0 && !answer.Contains("LOCAL_ANSWER")
+                return cloud.Users.Count == 0 && local.Calls == 0 && !answer.Contains("LOCAL_OK")
                        && runtime.Audit.Recent(5).Any(r => r.Decision == "refused-by-user");
             }
             finally
@@ -5344,10 +5374,10 @@ internal static partial class Program
         {
             var router = new ModelRouter();
             router.Add(new FailingCloud());
-            router.Add(new LocalStub("LOCAL_ANSWER"));
+            router.Add(new LocalStub("LOCAL_OK"));
             var answer = await new DocLecture(router).AskAsync(
                 new DocQuestion("f.pdf", 1, "page text", "选中的句子", "这是什么？", true), null);
-            return answer.EndsWith("LOCAL_ANSWER") && answer.Contains("cloud:failing") && answer.Contains("local:stub");
+            return answer.EndsWith("LOCAL_OK") && answer.Contains("cloud:failing") && answer.Contains("local:stub");
         });
 
         await Check("local model: the saved choice is registered at startup, the bundled one only when installed", () =>
@@ -5912,9 +5942,13 @@ internal static partial class Program
         await ImageChecksAsync();
         await Round3ChecksAsync();
         await MeasureChecksAsync();
+        await EvalChecksAsync();
+        await DemoDataChecksAsync();
+        await ReportChecksAsync();
         await PortalBinChecksAsync();
         await PortalDailyChecksAsync();
         await PlanP2ChecksAsync();
+        await RetrievalLanguageChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {
@@ -7161,7 +7195,7 @@ internal static partial class Program
         public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
         {
             Users.Add(user);
-            return Task.FromResult("STUB_REPLY");
+            return Task.FromResult("STUB_OK");
         }
 
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
@@ -7176,7 +7210,7 @@ internal static partial class Program
         public bool IsAvailable => true;
 
         public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
-            => Task.FromResult("STUB_REPLY");
+            => Task.FromResult("STUB_OK");
 
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
             => Task.FromResult(Array.Empty<float>());
