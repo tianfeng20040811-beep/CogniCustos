@@ -29,6 +29,12 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>User test 12-06 (#19): buttons under the answer; pressing one sends its label as the student's answer.</summary>
     public IReadOnlyList<string>? Choices { get; init; }
 
+    /// <summary>Design 22, R19: buttons that carry an action id (pressing one calls ChatChoiceAsync, no model).</summary>
+    public IReadOnlyList<ChatAction>? Actions { get; init; }
+
+    /// <summary>Design 22, 4.1: the proposal ids staged in this turn, one card each (at most five shown).</summary>
+    public IReadOnlyList<string>? Cards { get; init; }
+
     /// <summary>The model that really answered (its Id); "standby" when none could; null when no model was asked (design 04, T5).</summary>
     public string? ServedBy { get; init; }
 
@@ -78,9 +84,10 @@ public sealed record AnswerSource(long DocumentId, string Name, string Kind, str
         {
             var pages = group.Where(s => s.Page is not null).Select(s => s.Page!.Value).Distinct().Order().ToList();
             return pages.Count == 0 ? group.Key
-                : PromptLanguage.L($"{group.Key} 第 {string.Join("、", pages)} 页", $"{group.Key} p.{string.Join(", ", pages)}");
+                : PromptLanguage.A($"{group.Key} 第 {string.Join("、", pages)} 页", $"{group.Key} p. {string.Join(", ", pages)}");
         });
-        return PromptLanguage.L("参考资料：", "From your materials: ") + string.Join(PromptLanguage.L("；", "; "), named);
+        // design 25, 4.5 and S5: 出处 / Sources, in the language of the question
+        return PromptLanguage.A("出处：", "Sources: ") + string.Join(PromptLanguage.A("；", "; "), named);
     }
 }
 
@@ -205,11 +212,21 @@ public sealed partial class CogniCustosRuntime
     public async Task<MailReadOutcome> RunMailReadAsync(CancellationToken ct = default, bool recheckRecent = false)
     {
         var none = new MailReadOutcome(0, DateTimeOffset.Now, "manual", 0, 0, 0, 0, 0, 0, 0, MailTrouble.None, []);
-        if (!_mailGate.Wait(0)) return none with { Trouble = MailTrouble.Busy };
+        // design 39, Z1 (R3): a refused mail read is a row in the read record, never in mail_reads
+        if (!_mailGate.Wait(0))
+        {
+            PortalReadLog.Refusal(Portal?.Log, "mail-read", null, "refused-busy", DateTimeOffset.Now);
+            return none with { Trouble = MailTrouble.Busy };
+        }
+
         try
         {
-            var mail = BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher).Where(s => s.Kind == "email").ToList();
-            if (mail.Count == 0) return none with { Trouble = MailTrouble.NotSetUp };
+            var mail = BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log).Where(s => s.Kind == "email").ToList();
+            if (mail.Count == 0)
+            {
+                PortalReadLog.Refusal(Portal?.Log, "mail-read", null, "refused-not-set-up", DateTimeOffset.Now);
+                return none with { Trouble = MailTrouble.NotSetUp };
+            }
             try
             {
                 var result = await Poller.RunSourcesAsync(mail, DateTime.Today, ct, recheckRecent ? "recheck" : "manual", recheckRecent).ConfigureAwait(false);
@@ -238,7 +255,7 @@ public sealed partial class CogniCustosRuntime
         if (string.IsNullOrWhiteSpace(path))
         {
             SettingsStore.Save(SettingsPath, settings with { InboxPath = null });
-            Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+            Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log));
             return MailTrouble.None;
         }
 
@@ -263,7 +280,7 @@ public sealed partial class CogniCustosRuntime
         if (Inside(full, Root) || Inside(full, settingsFolder)) return MailTrouble.Failed;
 
         SettingsStore.Save(SettingsPath, settings with { InboxPath = full });
-        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log));
         return MailTrouble.None;
     }
 
@@ -275,9 +292,13 @@ public sealed partial class CogniCustosRuntime
     public async Task<PollResult?> RunWebFetchAsync(CancellationToken ct = default)
     {
         var settings = SettingsStore.Load(SettingsPath);
-        if (settings.WebSources is not { Count: > 0 }) return null;
+        if (settings.WebSources is not { Count: > 0 })
+        {
+            PortalReadLog.Refusal(Portal?.Log, "web-read", null, "refused-no-pages", DateTimeOffset.Now); // design 39, Z1
+            return null;
+        }
 
-        var web = BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher)
+        var web = BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log)
             .Where(s => s.Kind == "web")
             .ToList();
         if (web.Count == 0) return null;
@@ -307,7 +328,7 @@ public sealed partial class CogniCustosRuntime
         MailFolders = SettingsStore.Load(SettingsPath).UseThunderbird
             ? ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles())
             : [];
-        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log));
     }
 
     /// <summary>The Thunderbird source (the settings page switches folders on it).</summary>
@@ -350,7 +371,7 @@ public sealed partial class CogniCustosRuntime
         else if (!muted.Contains(key)) muted.Add(key);
 
         SettingsStore.Save(SettingsPath, settings with { MutedMailFolders = muted });
-        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log));
         return true;
     }
 
@@ -368,7 +389,7 @@ public sealed partial class CogniCustosRuntime
             .Distinct()
             .ToList();
         SettingsStore.Save(SettingsPath, settings with { MutedMailFolders = muted });
-        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log));
         return true;
     }
 
@@ -383,7 +404,7 @@ public sealed partial class CogniCustosRuntime
             .ToList();
 
         SettingsStore.Save(SettingsPath, settings with { MutedMailFolders = muted });
-        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher));
+        Poller.UseSources(BuildSources(SettingsPath, MailSource, WebCookies, WebFetcher, () => Portal?.Log));
         return true;
     }
 
@@ -391,15 +412,23 @@ public sealed partial class CogniCustosRuntime
     private static IEnumerable<ThunderbirdFolder> Candidates(ThunderbirdMailSource source, string settingsPath) =>
         source.Folders();
 
+    /// <summary>Design 28, R5: the list and start date, read from the settings file at each use.</summary>
+    private static (IReadOnlyList<string> List, DateTime? Since) ImportantOf(string settingsPath)
+    {
+        var settings = SettingsStore.Load(settingsPath);
+        return (settings.ImportantSenders ?? [], ImportantSenders.Since(settings.ImportantSince));
+    }
+
     /// <summary>Sources for a run: Thunderbird (if on), configured pages, an inbox folder.</summary>
     private static IReadOnlyList<IInfoSource> BuildSources(string settingsPath, ThunderbirdMailSource mail,
-        WebSessionCookies cookies, IWebFetcher fetcher)
+        WebSessionCookies cookies, IWebFetcher fetcher, Func<PortalReadLog?> log)
     {
         var settings = SettingsStore.Load(settingsPath);
         var sources = new List<IInfoSource>();
 
         if (settings.UseThunderbird)
         {
+            mail.UseImportant(() => ImportantOf(settingsPath)); // design 28, R8
             mail.UseSelection(() =>
             {
                 var muted = SettingsStore.Load(settingsPath).MutedMailFolders ?? [];
@@ -415,7 +444,8 @@ public sealed partial class CogniCustosRuntime
             var reader = new WebReader(
                 fetcher,
                 () => allowed,
-                host => cookies.TryGet(host, out var header) ? header : null);
+                host => cookies.TryGet(host, out var header) ? header : null,
+                log);
             sources.Add(new WebInfoSource(settings.WebSources, reader));
         }
         if (!string.IsNullOrWhiteSpace(settings.InboxPath)) sources.Add(new InboxInfoSource(settings.InboxPath!));
@@ -471,8 +501,8 @@ public sealed partial class CogniCustosRuntime
             };
 
         return (true, message + (provider is null
-            ? PromptLanguage.L("（未接内置运行时）", " (bundled runtime not attached)")
-            : PromptLanguage.L("（已接内置运行时）", " (bundled runtime attached)")));
+            ? PromptLanguage.L("（未接内置运行时）", " (built-in runtime not attached)")
+            : PromptLanguage.L("（已接内置运行时）", " (built-in runtime attached)")));
     }
 
     /// <summary>Which model each role uses (design 04, G8).</summary>
@@ -587,8 +617,16 @@ public sealed partial class CogniCustosRuntime
         var webCookies = new WebSessionCookies();
         var webFetcher = new HttpWebFetcher();
         var mailLog = new MailLog(tasks.DbPath);
-        var poller = new InfoPoller(raw, gate, BuildSources(settingsPath, mailSource, webCookies, webFetcher), settingsPath, mail: mailLog);
+        Func<PortalReadLog?>? portalLog = null; // design 39, Z1: the record exists once the runtime does
+        var poller = new InfoPoller(raw, gate, BuildSources(settingsPath, mailSource, webCookies, webFetcher, () => portalLog?.Invoke()), settingsPath, mail: mailLog,
+            important: () => ImportantOf(settingsPath))
+        {
+            // design 26 section 7 (ruling 12-10 17:20, 2): an online class already in the calendar gets no second card
+            InCalendar = (date, start) => schedule.ListRangeAsync(date, date).GetAwaiter().GetResult().Any(b => b.Start == start),
+        };
         var emailAccounts = new EmailAccountsService(settingsPath);
+        // design 39, Z2 (R4), 12-11 review: app passwords an older version saved in plain text are sealed when the data folder loads
+        emailAccounts.SealPlainSecrets();
         var webSources = new WebSourcesService(settingsPath);
         var selfDocs = new SelfDocs(appRoot is null ? SelfDocsLayout.Resolve() : SelfDocsLayout.ForRoot(appRoot));
         CogniCustosRuntime? built = null;
@@ -624,6 +662,7 @@ public sealed partial class CogniCustosRuntime
             Reminders = new ReminderLog(tasks.DbPath),
             Search = new GlobalSearch(tasks.DbPath, knowledge),
         };
+        portalLog = () => rt.Portal?.Log;
         built = rt;
         // course files: where they go and the course names come from the settings file (real portal check, 12-06)
         rt.Portal.Folders = () =>
@@ -721,8 +760,11 @@ public sealed partial class CogniCustosRuntime
             title = PlannerTools.TitleWithPlace(title, place);
             int? taskId = doc.RootElement.TryGetProperty("taskId", out var t) && t.ValueKind == JsonValueKind.Number
                 ? t.GetInt32() : null;
+            // design 26, R13: the link is checked once more (R1); one that is not an address is stored as none, the block is still written
+            var link = doc.RootElement.TryGetProperty("link", out var lk) && lk.ValueKind == JsonValueKind.String
+                ? MeetingLinks.Valid(lk.GetString())?.AbsoluteUri : null;
 
-            var id = schedule.Add(conn, tx, date, startTime, endTime, title, taskId);
+            var id = schedule.Add(conn, tx, date, startTime, endTime, title, taskId, link);
             return ToolResult.Ok0($"block #{id} added: {date} {startTime}-{endTime} {title}");
         });
 
@@ -812,10 +854,26 @@ public sealed partial class CogniCustosRuntime
     /// <summary>The same, with the turn the assistant panel watches for a cloud wait (design 04, W4).</summary>
     public async Task<ChatReply> ChatReplyAsync(string userMessage, ChatTurn? turn, CancellationToken ct = default)
     {
+        // 22a S6-1 (line F 12-10 19:10): To confirm and the calendar are read before and after the turn; what changed is what happened
+        if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
+        var before = await ReadLedgerAsync(userMessage, ct).ConfigureAwait(false);
+        var reply = await ChatReplyTurnAsync(userMessage, turn, ct).ConfigureAwait(false);
+        var after = await ReadLedgerAsync(userMessage, ct, before).ConfigureAwait(false);
+        using var answerIn = PromptLanguage.AnswerIn(AnswerLanguage.Of(userMessage));
+        using var clock = TurnClock.Use(FrameClock());
+        return Settle(userMessage, reply, before, after);
+    }
+
+    private async Task<ChatReply> ChatReplyTurnAsync(string userMessage, ChatTurn? turn, CancellationToken ct)
+    {
         using var entered = ChatTurn.Enter(turn);
         // design 25, S5: the program's sentences in this answer follow the question's language (design 23, R15)
         using var answerIn = PromptLanguage.AnswerIn(AnswerLanguage.Of(userMessage));
+        using var words = TurnWords.Enter(userMessage, FrameClock());   // design 22a, S4
+        using var clock = TurnClock.Use(FrameClock());   // design 22a, G9
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
+        // design 22a: a pressed button comes back as its label; the program acts on it and no model is asked
+        if (Pressed(userMessage) is { } pressed) return await ChatChoiceAsync(pressed.Id, pressed.Label, ct).ConfigureAwait(false);
         // review round 3 (RC-1): the answer to a picture's listing ("加 12/18 那个") stages the named item from that picture
         if (await AnswerWhichAsync(userMessage, ct).ConfigureAwait(false) is { } which)
         {
@@ -837,9 +895,19 @@ public sealed partial class CogniCustosRuntime
             RecordRequest(userMessage, new Trace { Model = "program:item" }, pasted.Answer, null);
             return pasted;
         }
-        // sorted first (design 05, A2): rules, then the model on this computer, never the cloud
-        var decision = await RequestClassifier.ClassifyAsync(userMessage, q => Manual.SearchGuide(q),
-            ClassifyByModel ? () => OnDevice.Reasoning(Models) : null, ct: ct).ConfigureAwait(false);
+        // design 22, R6: a sentence that may be a calendar request is read by the intent frame first (local model only)
+        RouteDecision? framed = null;
+        var frameOn = ClassifyByModel && OnDevice.Reasoning(Models) is not null && StudyPlanner.Classify(userMessage).Kind == PlanAskKind.None;
+        if (frameOn)
+        {
+            var (handled, decided) = await FrameTurnAsync(userMessage, ct).ConfigureAwait(false);
+            if (handled is not null) return handled;
+            framed = decided;
+        }
+
+        // sorted first (design 05, A2): rules, then the model on this computer, never the cloud (design 22, R7: not when the frame is on)
+        var decision = framed ?? await RequestClassifier.ClassifyAsync(userMessage, q => Manual.SearchGuide(q),
+            ClassifyByModel && !frameOn ? () => OnDevice.Reasoning(Models) : null, ct: ct).ConfigureAwait(false);
         // a request for a study plan is drafted by the program, not answered by a model (UC09)
         var planAsk = StudyPlanner.Classify(userMessage);
         if (planAsk.Kind != PlanAskKind.None)
@@ -924,6 +992,7 @@ public sealed partial class CogniCustosRuntime
     {
         lock (_turns) _turns.Clear();
         _lastImage = null;   // design 07, R17: a new conversation forgets the last picture's text
+        _lastPicture = null;   // design 22a, G7.2: and its bytes
         _whichChoice = null;
     }
 
@@ -1023,6 +1092,30 @@ public sealed partial class CogniCustosRuntime
     /// be told, see or explain, and is either polite ("帮我…好吗？", "can you …?") or no question at all.
     /// "怎么删除节点？" asks how; "能把复习挪到周四吗？" asks for the move.
     /// </summary>
+    /// <summary>
+    /// Pre-push review 12-11 (m3): a sentence that asks the assistant outright to do something: a command wherever it stands
+    /// ("帮我加一下"), or polite wording that asks for a change ("can you just add it for me"). Polite wording that only asks to
+    /// be told ("请告诉我", "can you tell me") is not one.
+    /// </summary>
+    internal static bool IsOutrightRequest(string sentence) =>
+        StrongCommand.IsMatch(sentence) || (Polite.IsMatch(sentence) && IsChangeRequest(sentence));
+
+    /// <summary>Review 12-14 (m3): a question by its form: a question mark or a question word ("吗", "为什么", "why"), or asking to be told.</summary>
+    internal static bool IsQuestionForm(string sentence) => Interrogative.IsMatch(sentence) || AskingForm.IsMatch(sentence);
+
+    /// <summary>Review 12-14 (m3): the sentence names something to do ("加一下", "add it"), not something to be told or shown.</summary>
+    internal static bool NamesAction(string sentence)
+    {
+        if (StrongCommand.IsMatch(sentence)) return true;
+        if (AskingForm.IsMatch(sentence)) return false;
+        var verbs = NounUses.Replace(sentence, " ");
+        var verb = ChangeVerb.Match(verbs);
+        if (!verb.Success) verb = AddWithDate.Match(verbs);
+        if (!verb.Success) return false;
+        var view = ViewOrExplain.Match(verbs);
+        return !(view.Success && view.Index < verb.Index);
+    }
+
     public static bool IsChangeRequest(string text)
     {
         var t = (text ?? string.Empty).Trim();
@@ -1512,9 +1605,9 @@ public sealed partial class CogniCustosRuntime
         {
             var pages = group.Where(h => h.Page is not null).Select(h => h.Page!.Value).Distinct().Order().ToList();
             return pages.Count == 0 ? group.Key
-                : PromptLanguage.L($"{group.Key} 第 {string.Join("、", pages)} 页", $"{group.Key} p.{string.Join(", ", pages)}");
+                : PromptLanguage.A($"{group.Key} 第 {string.Join("、", pages)} 页", $"{group.Key} p. {string.Join(", ", pages)}");
         });
-        return PromptLanguage.L("参考资料：", "From your materials: ") + string.Join(PromptLanguage.L("；", "; "), sources);
+        return PromptLanguage.A("出处：", "Sources: ") + string.Join(PromptLanguage.A("；", "; "), sources);
     }
 
     /// <summary>Said by the program, so a model's "done" cannot hide what was not done.</summary>
@@ -1523,25 +1616,25 @@ public sealed partial class CogniCustosRuntime
     /// when nothing was staged this turn; otherwise only that last step was not run (the To confirm note follows).
     /// </summary>
     public static string BrokenToolAnswer(int waiting) => waiting > 0
-        ? PromptLanguage.L("最后一步的工具格式写错了，那一步没有执行。", "The last step's tool call was written wrongly, so that step was not run.")
-        : PromptLanguage.L("我想用工具但写错了格式，什么都没有做。请换个说法再问一次。",
-            "I tried to use a tool but wrote it wrongly, so nothing was done. Please ask again in other words.");
+        ? PromptLanguage.A("最后一步的工具格式写错了，那一步没有执行。", "The last step's tool call was written wrongly, so that step was not run.")
+        : PromptLanguage.A("我想用工具但写错了格式，什么都没有做。换个说法再问一次。",
+            "I tried to use a tool but wrote it wrongly, so nothing was done. Ask again in other words.");
 
     private static string RefusedNote(IReadOnlyList<string> tools)
     {
         var what = tools.Distinct().Select(tool => tool switch
         {
-            "sandbox.write" => PromptLanguage.L("写 AI 笔记", "write its notes"),
-            "cloud.ask" => PromptLanguage.L("发给云端模型", "send anything to the cloud model"),
-            _ => PromptLanguage.L("读网页", "read a web page"),
+            "sandbox.write" => PromptLanguage.A("写 AI 笔记", "write its notes"),
+            "cloud.ask" => PromptLanguage.A("发给云端模型", "send anything to the cloud model"),
+            _ => PromptLanguage.A("读网页", "read a web page"),
         }).ToList();
-        return PromptLanguage.L(
-            $"这一轮带了资料、网页内容或你的笔记，为安全起见没有{string.Join("、", what)}；需要时请另发一句指令（发云端用 /cloud 开头）。",
+        return PromptLanguage.A(
+            $"这一轮带了资料、网页内容或你的笔记，为安全起见没有{string.Join("、", what)}；需要时另发一句（发云端用 /cloud 开头）。",
             $"This turn held materials, web text or your notes, so for safety it did not {string.Join(" or ", what)}; ask in a separate message (cloud: start with /cloud).");
     }
 
-    /// <summary>Design 23, R14 (T1): nothing was found and the model answers anyway; the interface language, like the other notes.</summary>
-    private static string NothingFound() => PromptLanguage.L(
+    /// <summary>Design 23, R14 (T1): nothing was found and the model answers anyway; design 25, S5: the language of the question.</summary>
+    private static string NothingFound() => PromptLanguage.A(
         "你的资料里没查到相关内容。下面是模型自己的说法，没有出处，可能不对：",
         "Nothing about this was found in your materials. What follows is the model's own answer; it has no source and may be wrong:");
 
@@ -1591,10 +1684,10 @@ public sealed partial class CogniCustosRuntime
         var hits = UnconfirmedHits(question);
         if (hits.Count == 0) return null;
 
-        var handles = string.Join(PromptLanguage.L("；", "; "), hits.Select(h => PromptLanguage.L(
+        var handles = string.Join(PromptLanguage.A("；", "; "), hits.Select(h => PromptLanguage.A(
             $"#{h.ArtifactId}「{h.Title}」{h.Category}", $"#{h.ArtifactId} \"{h.Title}\" ({h.Category})")));
         // there is no place yet to answer "should I use it?" (design 06, F6 is P2): say it plainly instead
-        return PromptLanguage.L($"（有还没确认的材料可能相关：{handles}。它没有进入这次回答。）",
+        return PromptLanguage.A($"（有还没确认的材料可能相关：{handles}。它没有进入这次回答。）",
             $"(Unconfirmed material that may be relevant: {handles}. It was not used for this answer.)");
     }
 
@@ -1784,10 +1877,10 @@ public sealed partial class CogniCustosRuntime
         if (ask is null || answer.Outcome is not (PlanOutcome.Drafted or PlanOutcome.Reopened or PlanOutcome.ToppedUp)) return string.Empty;
         // R36: say what the plan was limited to, or that a name given while a draft waits was not planned on its own
         var scoped = answer.Draft?.Scope is { Count: > 0 } used
-            ? PromptLanguage.L($"只排了名字里有“{string.Join("”“", used)}”的 {answer.Draft.Work.Count} 项。",
-                $"Only the {answer.Draft.Work.Count} item(s) whose name has \"{string.Join("\", \"", used)}\" were planned.")
+            ? PromptLanguage.A($"只排了名字里有「{string.Join("」「", used)}」的 {answer.Draft.Work.Count} 项。",
+                $"Planned only the items whose name has \"{string.Join("\", \"", used)}\": {answer.Draft.Work.Count}.")
             : ask.Scope is { Count: > 0 } && answer.Outcome == PlanOutcome.Reopened
-                ? PromptLanguage.L("这次点名的没有另排。", "What you named this time was not planned separately.")
+                ? PromptLanguage.A("这次点名的没有另排。", "What you named this time was not planned separately.")
                 : string.Empty;
         return PlanSentences.Join(
             ask.OtherPeriod is { Length: > 0 } period ? PlanSentences.OtherPeriod(period) : string.Empty,
@@ -1937,9 +2030,9 @@ public sealed partial class CogniCustosRuntime
             var review = await ReviewCoreAsync(proposal, now, ct).ConfigureAwait(false);
             var writing = review.Live.Where(b => only is null || only.Contains(b.Change)).ToList();
             if (writing.Count == 0)
-                return (ToolResult.Fail(PromptLanguage.L("还不能确认：没有选中的时段。", "Cannot confirm yet: no block is chosen.")), []);
+                return (ToolResult.Fail(PromptLanguage.L("还不能确认：没有选中的时间段。", "Cannot confirm yet: no block is chosen.")), []);
             if (writing.Any(b => b.Issue != BlockIssue.None))
-                return (ToolResult.Fail(PromptLanguage.L("还不能确认：有时段和日历重叠。", "Cannot confirm yet: a block overlaps the calendar.")), []);
+                return (ToolResult.Fail(PromptLanguage.L("还不能确认：有时间段和日历重叠。", "Cannot confirm yet: a block overlaps the calendar.")), []);
 
             var changes = writing.Select(b => proposal.Changes[b.Change]).ToList();
             if (changes.Count < proposal.Changes.Count)
@@ -2084,6 +2177,15 @@ public sealed partial class CogniCustosRuntime
     private const int StudentNotesKept = 8;
 
     /// <summary>What a request looked at, filled in while it runs.</summary>
+    /// <summary>Design 21, X9: what looks like a tool call ("{" first, an "action" key) but did not parse as one.</summary>
+    public static bool BrokenToolCall(string? raw)
+    {
+        var t = (raw ?? string.Empty).Trim();
+        if (t.StartsWith("```", StringComparison.Ordinal)) t = t.Trim('`').Trim();
+        if (t.StartsWith("json", StringComparison.OrdinalIgnoreCase)) t = t[4..].TrimStart();
+        return t.StartsWith('{') && t.Contains("\"action\"", StringComparison.Ordinal);
+    }
+
     private sealed class Trace
     {
         public string? Model { get; set; }
@@ -2196,7 +2298,9 @@ public sealed partial class CogniCustosRuntime
     private async Task<ChatReply> ChatCoreAsync(string userMessage, RouteDecision decision, Trace trace, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
-        await Sandbox.AppendThoughtAsync("user: " + userMessage, ct).ConfigureAwait(false);
+        // design 26, R22: an address in the message is kept in the thought log as [链接 host]
+        await Sandbox.AppendThoughtAsync("user: " + MeetingLinks.MaskForDisplay(userMessage, PromptLanguage.Code == "en" ? "en" : "zh"), ct)
+            .ConfigureAwait(false);
         // what the student typed: the local model looks at this before anything goes to the cloud (K2)
         using var focus = OutboundFocus.Enter(userMessage);
         try
@@ -2326,30 +2430,61 @@ public sealed partial class CogniCustosRuntime
                                                             || CopiedClosing.IsMatch(piece.Trim()));
                 if (FillerOnly.IsMatch(answer)) answer = string.Empty;
             }
+
+            // design 22a, S2: the model never promises a reminder or says something is confirmed; the program says what is true
+            // a sentence that says "if" is an explanation and stays, unless it tells of a reminder the student will get (22a, section 9)
+            var promised = StagedTruth.Strip(answer, piece => StagedTruth.Promises(piece) && !Condition.IsMatch(piece) || StagedTruth.TellsOfReminder(piece));
+            if (promised != answer)
+            {
+                claimed = claimed || waiting == 0;
+                answer = FillerOnly.IsMatch(promised) ? string.Empty : promised;
+            }
+
+            // 22a C1 and S6-2 (line F 12-10 18:20, 18:40): nothing staged this turn and the model says it changed, moved or cancelled
+            // something: that sentence goes. A turn that changed one calendar entry is read back: nothing changed, the program says so
+            if (waiting == 0 && trace.ImageBlock is null && !wroteNotes && (IsChangeRequest(userMessage) || MayChange(userMessage))
+                && ChangedClaim.IsMatch(answer))
+            {
+                var kept = StagedTruth.Strip(answer, piece => ChangedClaim.IsMatch(piece));
+                claimed = claimed || kept != answer;
+                answer = FillerOnly.IsMatch(kept) ? string.Empty : kept;
+            }
+
+            if (TurnWords.AddsRefusedFor is { } refusedFor && !trace.Staged.Any(p => p.Changes.Any(c => c.Target == PlannerTools.TargetScheduleUpdate)))
+            {
+                notDone.Clear();
+                // the model's own word on it ("明天的讲座已经安排在下周一，无需更改", 1.5B 12-10) goes: the program says what is true
+                answer = StagedTruth.Strip(answer, piece => ChangedClaim.IsMatch(piece) || SaysArranged.IsMatch(piece) || OwnPlannerClaim(piece));
+                if (FillerOnly.IsMatch(answer)) answer = string.Empty;
+                answer = answer.Trim().Length == 0 ? FrameMessages.T42(refusedFor) : answer.TrimEnd() + "\n" + FrameMessages.T42(refusedFor);
+            }
+
+            // design 22a, S4: the dates and times the tools held to the student's words are said
+            notes.AddRange(TurnWords.TakeNotes());
             if (notDone.Count > 0) notes.Add(RefusedNote(notDone));
             // where the answer came from is a list of sources now (design 06, F3), not a line among the notes
             // design 23, R14: not when the model used tools or had the portal's facts; first, above the answer
             if (cited.Count == 0 && waiting == 0 && searched && made.Count == 0 && !portalFacts)
                 notes.Insert(0, NothingFound());
             if (removed && waiting == 0)
-                notes.Add(PromptLanguage.L("回答里有没执行的工具指令，已去掉；什么都没有写入。",
+                notes.Add(PromptLanguage.A("回答里有没执行的工具指令，已去掉；什么都没有写入。",
                     "The answer held tool commands that were not run; they were removed and nothing was written."));
             // review A4 (12-07): "nothing was done" only when nothing was staged earlier in this turn; otherwise the
             // closing sentence about To confirm says what was done, and the broken last step is passed over
             if (removed && answer.Length == 0) answer = BrokenToolAnswer(waiting);
             if (waiting > 0)
-                notes.Add(PromptLanguage.L($"还没有写入：{waiting} 条提议在“待确认”里，确认后才生效。",
-                    $"Not written yet: {waiting} proposal(s) are waiting in To confirm."));
+                notes.Add(PromptLanguage.A($"还没有写入：{waiting} 条提议在「待确认」里，确认后才生效。",
+                    $"Not written yet. Proposals under To confirm: {waiting}. They take effect once you confirm them."));
             else if (trace.ImageBlock is not null)
             {
                 // a picture turn: the program's own notes already say what came of it (design 07, 11)
             }
             else if (!removed && !wroteNotes && heldBack)
-                notes.Add(PromptLanguage.L("这次只当作提问，没有生成提议；要改动请直接说，例如“帮我安排…”。",
-                    "This was taken as a question, so no proposal was made; to change something, ask for it, e.g. \"please schedule …\"."));
+                notes.Add(PromptLanguage.A("这次只当作提问，没有生成提议；要改动就直接说，例如「帮我安排…」。",
+                    "This was taken as a question, so no proposal was made; to change something, ask for it, e.g. \"schedule …\"."));
             // "帮我把这句话改成英文" is a change of words, not of the planner: no note for it
             else if (!removed && !wroteNotes && ((changing && PlannerObject.IsMatch(userMessage)) || claimed))
-                notes.Add(PromptLanguage.L("这次没有生成新的提议，什么都没有写入（以前的提议在“待确认”里）。",
+                notes.Add(PromptLanguage.A("这次没有生成新的提议，什么都没有写入（以前的提议在「待确认」里）。",
                     "No new proposal was made this time, so nothing was written (earlier ones are under To confirm)."));
             // the whole answer was the claim: the program's last note says what happened instead
             if (claimed && answer.Length == 0 && notes.Count > 0)
@@ -2373,11 +2508,11 @@ public sealed partial class CogniCustosRuntime
             var first = Noted(text);
             if (!onlyLine && (languageNamed || trace.Staged.Count > 0)) return first;
             var context = userMessage + "\n" + string.Join("\n", cited.Select(h => h.Text ?? h.Snippet)) + "\n" + trace.ImageBlock;
-            if (!onlyLine && !AnswerLanguage.Wrong(first.Answer, expected, context)) return first;
+            if (!onlyLine && !AnswerLanguage.Wrong(first.Answer, expected, context, userMessage)) return first;
             string? again = null;
             try
             {
-                var retry = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(), workingUser + "\n\n" + AnswerLanguage.StrongLine(expected), ct,
+                var retry = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(withTools: false), workingUser + "\n\n" + AnswerLanguage.StrongLine(expected, userMessage), ct,
                     Models as ModelRouter).ConfigureAwait(false);
                 var parsed = AgentProtocol.Parse(retry.Text, name => _registry.Find(name) is not null, name => _registry.Find(name)?.Describe().Parameters);
                 // a tool call, nothing, or a failure: the first answer stands (no tool runs here)
@@ -2391,7 +2526,7 @@ public sealed partial class CogniCustosRuntime
 
             Log?.Invoke($"answer language: expected {expected}, asked again{(string.IsNullOrWhiteSpace(again) ? " without a usable answer" : "")}");
             var second = string.IsNullOrWhiteSpace(again) ? first : Noted(again);
-            if (!AnswerLanguage.Wrong(second.Answer, expected, context)) return second;
+            if (!AnswerLanguage.Wrong(second.Answer, expected, context, userMessage)) return second;
             return second with { Notes = [.. second.Notes, NotInLanguage(expected)], TranslateTo = expected };
         }
 
@@ -2419,7 +2554,8 @@ public sealed partial class CogniCustosRuntime
             }
             catch (Exception ex)
             {
-                var failed = PromptLanguage.L($"模型调用失败（{provider.Id}）：{ex.Message}", $"The model call failed ({provider.Id}): {ex.Message}");
+                var model = provider.Id;
+                var failed = PromptLanguage.A($"模型这次出错了（{model}）：{ex.Message}", $"The model failed this time ({model}): {ex.Message}");
                 if (answered) return Noted(failed); // the note says what is already waiting in To confirm
                 trace.Model = null;
                 trace.Failed = true;
@@ -2428,6 +2564,27 @@ public sealed partial class CogniCustosRuntime
 
             var call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null,
                 name => _registry.Find(name)?.Describe().Parameters);
+            if (call is null && BrokenToolCall(raw))
+            {
+                // design 21, X9: a tool call the parser cannot read is never shown as it is; asked once for plain words
+                Log?.Invoke("agent: a broken tool call, asked again for a plain answer");
+                try
+                {
+                    var plain = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(),
+                        LastLine(workingUser) + "\n\n" + PromptLanguage.L("直接用文字回答，不要写 JSON，不要用工具。", "Answer in plain words. Do not write JSON and do not call a tool."),
+                        ct, Models as ModelRouter).ConfigureAwait(false);
+                    raw = plain.Text;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log?.Invoke("agent: the plain-answer retry failed: " + ex.Message);
+                }
+
+                call = AgentProtocol.Parse(raw, name => _registry.Find(name) is not null, name => _registry.Find(name)?.Describe().Parameters);
+                if (call is null && BrokenToolCall(raw))
+                    return Noted(PromptLanguage.A("模型这次没有给出回答，可以换个说法再问。", "The model did not give an answer this time. Try asking in different words."));
+            }
+
             if (call is null)
                 return await Checked(raw.Trim()).ConfigureAwait(false);
 
@@ -2438,7 +2595,13 @@ public sealed partial class CogniCustosRuntime
             // twice and never reached the calendar block). The same call again in this turn is not run
             // again, so the student does not get a duplicate card, and the model is told to move on.
             string outcome;
-            if (forCloud && call.ToolName.Equals("sandbox.read", StringComparison.OrdinalIgnoreCase))
+            if (decision.Basis == "picture-only")
+            {
+                // 22a 9.1 (line F 12-10): only a picture was sent; it is answered from the picture's words and nothing is looked up
+                Log?.Invoke($"tool {call.ToolName} -> not run, only a picture was sent");
+                outcome = ImageMessages.OnlyPictureTool();
+            }
+            else if (forCloud && call.ToolName.Equals("sandbox.read", StringComparison.OrdinalIgnoreCase))
             {
                 // the sandbox holds what the student wrote in their notes: it is not read out to a cloud model
                 Log?.Invoke("tool sandbox.read -> not run for a cloud model");
@@ -2478,7 +2641,7 @@ public sealed partial class CogniCustosRuntime
             else if (made.Add(CallKey(call)))
             {
                 var result = await CallToolAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
-                Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail")}");
+                Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail: " + result.Content)}");
                 if (result.Ok && call.ToolName.Equals("sandbox.write", StringComparison.OrdinalIgnoreCase)) wroteNotes = true;
                 if (result.Ok && result.Data is Proposal proposal) trace.Staged.Add(proposal);
                 outcome = (result.Ok ? "" : PromptLanguage.L("错误：", "Error: ")) + result.Content;
@@ -2508,7 +2671,7 @@ public sealed partial class CogniCustosRuntime
             }
 
             // the earlier calls are shown in the form the model has to answer in (it copies what it sees)
-            transcript.AppendLine(PromptLanguage.L("调用：", "Call: ") + AgentProtocol.Format(call));
+            transcript.AppendLine(PromptLanguage.L("工具：", "Call: ") + AgentProtocol.Format(call));
             transcript.AppendLine(PromptLanguage.L("结果：", "Result: ") + outcome);
             workingUser = asked + "\n\n--- 你已经调用的工具与结果 ---\n" + transcript + "\n请据此要么继续调用一个工具，要么给出最终回答。";
         }
@@ -2517,14 +2680,17 @@ public sealed partial class CogniCustosRuntime
         // showing the student the raw calls (small local models often stop only at the limit).
         var staged = trace.Staged.Count;
         if (staged > 0)
-            return new ChatReply(PromptLanguage.L($"我生成了 {staged} 条提议，正在“待确认”里等你确认。",
-                $"I made {staged} proposals; they are waiting for you in To confirm."), note is null ? [] : [note]);
+        {
+            var count = staged;
+            return new ChatReply(PromptLanguage.A($"我生成了 {count} 条提议，在「待确认」里等你确认。",
+                $"Proposals I made: {count}. They are under To confirm."), note is null ? [] : [note]);
+        }
         Log?.Invoke("tool-call limit reached:\n" + transcript);
         // a picture turn whose model kept trying held tools: the program's notes above already say what came of it
         if (trace.ImageBlock is not null)
-            return Noted(PromptLanguage.L("图片里的文字在上面；模型这次没有给出回答。", "The text from the picture is shown above; the model gave no answer this time."));
-        return Noted(PromptLanguage.L("试了几步还没有得出回答，什么都没有写入。请换个说法再问一次。",
-            "After several steps there is still no answer, and nothing was written. Please ask again in other words."));
+            return Noted(PromptLanguage.A("图片里的文字在上面；模型这次没有给出回答。", "The text from the picture is shown above; the model gave no answer this time."));
+        return Noted(PromptLanguage.A("试了几步还没有得出回答，什么都没有写入。换个说法再问一次。",
+            "After several steps there is still no answer, and nothing was written. Ask again in other words."));
     }
 
     /// <summary>The tool and its arguments in a fixed order: two calls with the same key do the same thing.</summary>
@@ -2627,10 +2793,14 @@ public sealed partial class CogniCustosRuntime
     /// <summary>The system prompt a real turn sends now, for timing the model with it (design 08, M2).</summary>
     public string ChatSystemPromptText() => ChatSystemPrompt();
 
-    private string ChatSystemPrompt() =>
+    /// <param name="withTools">12-14 ruling: false for the language retry. The first answer's passages are already in
+    /// the user message, so the model gets no tool list and can only answer them in the named language (a tool call there
+    /// left the first answer in the wrong language).</param>
+    private string ChatSystemPrompt(bool withTools = true) =>
         PromptCatalog.Render(PromptKeys.ChatSystem, new Dictionary<string, string>
         {
-            ["tools"] = Tools.DescribeForPrompt(),
+            ["tools"] = withTools ? Tools.DescribeForPrompt()
+                : PromptLanguage.L("（这一次没有工具：只用下面已经给出的内容回答。）", "(No tools this time: answer only from what is given below.)"),
             ["today"] = TodayForPrompt(),
         });
 

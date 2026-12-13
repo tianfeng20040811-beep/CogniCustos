@@ -1,7 +1,9 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Rendering;
 using CogniCustos.Ui.ViewModels;
 
 namespace CogniCustos.Ui.Views;
@@ -10,14 +12,94 @@ namespace CogniCustos.Ui.Views;
 /// Design 14, 5.5 (P2): the mind map drawn left to right. Colours come from the existing tokens only; text wraps
 /// to the level's width and ends with "…" past two lines (three for level 3).
 /// </summary>
-public sealed class MindMapCanvas : Control
+public sealed class MindMapCanvas : Control, ICustomHitTest
 {
     public static readonly StyledProperty<MindMapNode?> RootProperty =
         AvaloniaProperty.Register<MindMapCanvas, MindMapNode?>(nameof(Root));
 
+    /// <summary>Design 33, R11: the node whose card is open gets a 2-wide Accent border (never in a saved picture).</summary>
+    public static readonly StyledProperty<MindMapNode?> SelectedProperty =
+        AvaloniaProperty.Register<MindMapCanvas, MindMapNode?>(nameof(Selected));
+
+    /// <summary>Design 33, R57: draw the root's children as a top-to-bottom flow (an answer approach).</summary>
+    public static readonly StyledProperty<bool> FlowProperty =
+        AvaloniaProperty.Register<MindMapCanvas, bool>(nameof(Flow));
+
+    /// <summary>Design 33, R58: the found sentence of each step of a flow, by step number from 1.</summary>
+    public static readonly StyledProperty<IReadOnlyDictionary<int, string>?> QuotesProperty =
+        AvaloniaProperty.Register<MindMapCanvas, IReadOnlyDictionary<int, string>?>(nameof(Quotes));
+
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+
     private MindMapPicture? _picture;
 
-    static MindMapCanvas() => AffectsMeasure<MindMapCanvas>(RootProperty);
+    static MindMapCanvas()
+    {
+        AffectsMeasure<MindMapCanvas>(RootProperty, FlowProperty, QuotesProperty);
+        AffectsRender<MindMapCanvas>(SelectedProperty);
+    }
+
+    public IReadOnlyDictionary<int, string>? Quotes
+    {
+        get => GetValue(QuotesProperty);
+        set => SetValue(QuotesProperty, value);
+    }
+
+    public bool Flow
+    {
+        get => GetValue(FlowProperty);
+        set => SetValue(FlowProperty, value);
+    }
+
+    public MindMapNode? Selected
+    {
+        get => GetValue(SelectedProperty);
+        set => SetValue(SelectedProperty, value);
+    }
+
+    /// <summary>Design 33, R10: which boxes can be clicked (null: none).</summary>
+    public Func<MindMapNode, int, bool>? Selectable { get; set; }
+
+    /// <summary>Design 33, R11: a clickable box was clicked.</summary>
+    public event Action<MindMapBox>? NodeClicked;
+
+    /// <summary>Design 33, step 3: the clickable box under this point of the picture, or null.</summary>
+    public MindMapBox? NodeAt(Point point)
+    {
+        // design 33, R57: the boxes of a flow cannot be clicked
+        if (_picture is null || Flow || Selectable is not { } can) return null;
+        for (var k = _picture.Boxes.Count - 1; k >= 0; k--)
+        {
+            var box = _picture.Boxes[k];
+            if (box.Bounds.Contains(point)) return can(box.Node, box.Level) ? box : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>The whole drawn area takes the pointer, so a click between boxes still arrives (and selects nothing).</summary>
+    public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        Cursor = NodeAt(e.GetPosition(this)) is null ? null : HandCursor;
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        Cursor = null;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (e.InitialPressMouseButton != MouseButton.Left) return;
+        if (NodeAt(e.GetPosition(this)) is not { } box) return;
+        NodeClicked?.Invoke(box);
+        e.Handled = true;
+    }
 
     public MindMapNode? Root
     {
@@ -33,14 +115,16 @@ public sealed class MindMapCanvas : Control
     private const double PadY = 7;
 
     private static double FontSizeOf(int level) => level == 1 ? 14 : 13;
-    private static int MaxLines(int level) => level == 3 ? 3 : 2;
+    private int MaxLines(int level) => level == 3 || (Flow && level == 2) ? 3 : 2;
+
+    private double MaxWidth(int level) => Flow && level == 2 ? MindMapLayout.FlowStepWidth : MindMapLayout.MaxWidth(level);
 
     private FormattedText Text(string text, int level, IBrush brush)
     {
         var typeface = new Typeface(FontFamily.Default, FontStyle.Normal, level <= 2 ? FontWeight.SemiBold : FontWeight.Normal);
         var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, FontSizeOf(level), brush)
         {
-            MaxTextWidth = MindMapLayout.MaxWidth(level) - PadX * 2,
+            MaxTextWidth = MaxWidth(level) - PadX * 2,
             MaxLineCount = MaxLines(level),
             Trimming = TextTrimming.CharacterEllipsis,
             LineHeight = LineHeight,
@@ -56,7 +140,7 @@ public sealed class MindMapCanvas : Control
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        _picture = Root is null ? null : MindMapLayout.Compute(Root, Measure);
+        _picture = Root is null ? null : Flow ? MindMapLayout.ComputeFlow(Root, Measure, Quotes) : MindMapLayout.Compute(Root, Measure);
         return _picture?.Size ?? default;
     }
 
@@ -84,6 +168,35 @@ public sealed class MindMapCanvas : Control
         foreach (var link in _picture.Links)
         {
             var hue = Brush($"PlanHue{link.Branch % 12 + 1}", Brushes.Gray);
+            if (link.Straight)
+            {
+                // design 33, R57: a straight 1.5 line ending in a 6-pixel arrow head
+                var pen = new Pen(hue, 1.5);
+                var tip = link.To;
+                var back = link.From - tip;
+                var length = Math.Sqrt(back.X * back.X + back.Y * back.Y);
+                var unit = length > 0 ? back / length : new Vector(0, -1);
+                var side = new Vector(-unit.Y, unit.X);
+                context.DrawLine(pen, link.From, tip - unit * 2);
+                var head = new StreamGeometry();
+                using (var h = head.Open())
+                {
+                    h.BeginFigure(tip, true);
+                    h.LineTo(tip + unit * 6 + side * 4);
+                    h.LineTo(tip + unit * 6 - side * 4);
+                    h.EndFigure(true);
+                }
+
+                context.DrawGeometry(hue, null, head);
+                continue;
+            }
+
+            if (link.Dashed)
+            {
+                context.DrawLine(new Pen(hue, 1.2) { DashStyle = DashStyle.Dash }, link.From, link.To); // R58
+                continue;
+            }
+
             var geometry = new StreamGeometry();
             using (var g = geometry.Open())
             {
@@ -124,7 +237,9 @@ public sealed class MindMapCanvas : Control
             }
 
             context.DrawRectangle(fill, border, box.Bounds, radius, radius);
-            context.DrawText(Text(box.Node.Text, box.Level, ink), new Point(box.Bounds.X + PadX, box.Bounds.Y + PadY));
+            if (Selected is { } chosen && ReferenceEquals(chosen, box.Node))
+                context.DrawRectangle(null, new Pen(Brush("Accent", Brushes.SlateBlue), 2), box.Bounds.Inflate(1), radius + 1, radius + 1);
+            context.DrawText(Text(box.Shown ?? box.Node.Text, box.Level, ink), new Point(box.Bounds.X + PadX, box.Bounds.Y + PadY));
         }
     }
 }

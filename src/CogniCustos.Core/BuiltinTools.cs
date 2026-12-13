@@ -47,6 +47,11 @@ public static class BuiltinTools
                                            && string.Equals(p.Changes[0].Target, target, StringComparison.OrdinalIgnoreCase)
                                            && p.Changes[0].Payload == payload);
 
+    // design 22a, section 9 (S01): one thing, one card; the same title on the same day a second time in one turn is dropped
+    internal static ToolResult SameThisTurn() => ToolResult.Ok0(PromptLanguage.L(
+        "这一轮已经提过同一件事（同一标题、同一天），没有再生成一条。",
+        "The same item (same title, same day) was already proposed in this turn; not staged again."));
+
     internal static ToolResult NotStagedAgain(Proposal existing) =>
         ToolResult.Ok0(PromptLanguage.L(
             $"和待确认里的提议 {existing.Id} 完全一样，没有再生成一条。",
@@ -87,10 +92,11 @@ public static class BuiltinTools
             {
                 args.TryGetValue("title", out var title);
                 args.TryGetValue("due", out var due);
-                due = RelativeDates.Normalize(due, DateTime.Today); // "Friday" / "周五前" becomes the date
+                due = RelativeDates.Normalize(due, TurnClock.Today); // "Friday" / "周五前" becomes the date (22a, G9: the turn's today)
                 args.TryGetValue("level", out var rawLevel);
                 if (string.IsNullOrWhiteSpace(title)) return ToolResult.Fail("title is required");
                 if (UnreadableDue(due) is { } refusal) return refusal;
+                if (TurnWords.AddedBefore(title!, due)) return SameThisTurn();
 
                 if (!SqliteTaskStore.TryNormalizeLevel(rawLevel, out var level))
                 return ToolResult.Fail($"unknown level '{rawLevel}' (expected long | mid | short)");
@@ -179,7 +185,7 @@ public static class BuiltinTools
                 if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(text))
                     return ToolResult.Fail("source and text are required");
                 var payload = JsonSerializer.Serialize(new { source, text });
-                var p = gate.Propose(PromptLanguage.L($"收录到知识库：{source}", $"Index into knowledge base: {source}"),
+                var p = gate.Propose(PromptLanguage.L($"收进知识库：{source}", $"Add to the knowledge base: {source}"),
                     PromptLanguage.L($"{text!.Length} 字", $"{text!.Length} chars"), TargetKbIndex, payload);
                 await sandbox.AppendThoughtAsync($"proposed indexing '{source}' -> {p.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.", p);

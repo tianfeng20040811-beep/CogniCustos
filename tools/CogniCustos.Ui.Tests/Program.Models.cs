@@ -41,8 +41,9 @@ internal static partial class Program
                   && rows[0].Chain.Contains("Qwen2.5 1.5B", StringComparison.Ordinal), $"the reasoning row reads wrong: {rows[0].Detail} / {rows[0].Chain}");
             Check(rows[1] is { StateOff: true, CanChoose: false, CanTest: false } && rows[1].Detail == Localizer.Get("Settings.Roles.Embedding.Note"),
                 "the embedding row must be locked with its reason");
-            Check(rows[2].Choices.Count == 2 && !rows[2].Choices[1].IsEnabled && rows[2].Choices[0].Text == Localizer.Get("Settings.Roles.Engine.windows"),
-                "the speech row must name Windows and grey the local model");
+            // design 29: the local Whisper model first, Windows second, both choosable
+            Check(rows[2].Choices.Count == 2 && rows[2].Choices.All(c => c.IsEnabled) && rows[2].Choices[1].Text == Localizer.Get("Settings.Roles.Engine.windows"),
+                "the speech row must offer the local model and Windows");
             Check(rows[3].State == "not-installed" && rows[3].Detail.Contains("ollama pull qwen3-vl:2b", StringComparison.Ordinal), $"the vision row reads: {rows[3].Detail}");
             Check(w.GetVisualDescendants().OfType<ItemsControl>().Any(i => i.Name == "ModelRoleRows" && i.IsEffectivelyVisible), "the table is not on screen");
         });
@@ -70,6 +71,32 @@ internal static partial class Program
             row.CloudEnabled = false;
             PumpUntil(() => !roles.IsChecking);
             Check(!row.CloudEnabled && row.CloudDetail.Contains("demo-model", StringComparison.Ordinal), $"switching the cloud off did not show: {row.CloudDetail}");
+        });
+
+        // design 25, R13: when nothing came back, the program's sentence in the bubble follows the question, not the interface
+        Test("no_answer_sentence_follows_the_question", (_, _) =>
+        {
+            var was = Localizer.Current;
+            try
+            {
+                foreach (var (ui, said, expected) in new[]
+                {
+                    (Localizer.English, "帮我把 SDLC 复习排进下周", "没有收到回答。"),
+                    (Localizer.Chinese, "Plan my SDLC revision for next week", "No answer came back."),
+                    (Localizer.English, "Plan my SDLC revision for next week", "No answer came back."),
+                    (Localizer.Chinese, "好", "没有收到回答。"),
+                })
+                {
+                    Localizer.SetLanguage(ui);
+                    var shell = new ShellViewModel(new RecordingSource());
+                    shell.ApplyLanguage(ui);
+                    shell.AskSuggestionCommand.Execute(said);
+                    PumpUntil(() => shell.Chat.Any(m => m.IsAssistant && !m.IsPending));
+                    var answer = shell.Chat.Last(m => m.IsAssistant).Text;
+                    Check(answer == expected, $"{ui} interface, '{said}': the bubble reads '{answer}'");
+                }
+            }
+            finally { Localizer.SetLanguage(was); }
         });
 
         Test("answer_shows_who_answered_under_it", (_, _) =>

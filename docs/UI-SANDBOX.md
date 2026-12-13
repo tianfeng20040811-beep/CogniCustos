@@ -236,19 +236,15 @@ AI 改写修辞属于项目里的 AI 设计，UI 这轮用"输入什么就写什
 `reader_ask_logs_an_exchange_and_clears_the_input`、`reader_close_resets_and_releases_the_document`、
 `reader_open_failure_keeps_the_window_closed`、`drawer_has_one_extra_row_for_the_reader`。
 
-## 二、等比缩放（任何分辨率都保持示例图比例）
+## 二、窗口排版（设计稿 24 号 3.2：自适应，可退回固定比例）
 
-`ShellWindow` 里是
+`ShellWindow` 和真程序的 `SampleWindow` 里都是 `Viewbox Stretch="Uniform"` 包着 `ShellView`。设置 › 通用里选：
 
-```xml
-<Viewbox Stretch="Uniform" StretchDirection="Both">
-  <views:ShellView Width="1280" Height="720" />
-</Viewbox>
-```
-
-- 1024×576 → 0.80×，1280×720 → 1.00×，1920×1080 → 1.50×，2560×1440 → 2.00×。
-- 16:9 显示器铺满；非 16:9（4:3、21:9）**留边**，不裁切不变形（已定方案）。
-- 缩放是矢量变换（字不糊），命中测试与焦点跟随缩放。
+- **自适应（默认）**：`ShellView.Canvas.cs` 按 `CanvasLayout.Compute` 把画布设成窗口的形状，字的倍数 s 在 0.85–1.25 之间，
+  所以窗口铺满、**不留白边**。例：1280×720 → 1.00×（1280×720 画布），1920×1080 → 1.25×（1536×864），
+  1024×768 → 1.00×（1024×768）。逻辑宽不到 1280 时进紧凑模式（导航只留图标，助手面板盖在页面上）。
+- **固定比例（旧版）**：画布固定 1280×720，整体等比缩放；非 16:9 时留边。
+- 最小窗口 884×510（逻辑 1040×600）。缩放是矢量变换（字不糊），命中测试与焦点跟随缩放。
 
 ## 三、多语言：一套窗口，运行时切换
 
@@ -329,7 +325,7 @@ PASS escape_closes_settings_with_inner_focus
 PASS drawer_and_settings_are_mutually_exclusive
 PASS backdrop_visibility_follows_overlays
 PASS drawer_expands_and_animates_width
-PASS canvas_scales_uniformly_at_1024x576 / 1280x720 / 1600x900 / 1920x1080 / 2560x1440
+PASS canvas_scales_uniformly_at_1024x576 / 1280x720 / 1600x900 / 1920x1080 / 2560x1440（固定比例下）
 PASS canvas_letterboxes_at_4x3
 ```
 

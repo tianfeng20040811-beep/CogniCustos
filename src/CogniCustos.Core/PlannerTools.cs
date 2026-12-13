@@ -128,15 +128,21 @@ public static class PlannerTools
                 args.TryGetValue("title", out var title);
 
                 if (!TryNormalizeWhen(dateRaw, startRaw, out var date, out var start, out var startNote))
-                    return ToolResult.Fail(PromptLanguage.L($"start 无法解析为 HH:mm：'{startRaw}'",
+                    return ToolResult.Fail(PromptLanguage.L($"start 读不成 HH:mm：'{startRaw}'",
                         $"start cannot be read as HH:mm: '{startRaw}'"));
                 if (!TryNormalizeWhen(dateRaw, endRaw, out var date2, out var end, out _))
-                    return ToolResult.Fail(PromptLanguage.L($"end 无法解析为 HH:mm：'{endRaw}'",
+                    return ToolResult.Fail(PromptLanguage.L($"end 读不成 HH:mm：'{endRaw}'",
                         $"end cannot be read as HH:mm: '{endRaw}'"));
                 if (date is null) date = date2;
-                if (date is null) return ToolResult.Fail(PromptLanguage.L("date 缺失，且无法从 start/end 推导",
+                if (date is null) return ToolResult.Fail(PromptLanguage.L("date 缺失，也没法从 start/end 推出来",
                     "date is missing and cannot be worked out from start/end"));
                 if (string.IsNullOrWhiteSpace(title)) return ToolResult.Fail("title is required");
+                // 22a C1: this turn changes an entry that is in the calendar; nothing new is added
+                if (TurnWords.AddsRefusedFor is not null)
+                    return ToolResult.Fail(PromptLanguage.L("这一轮是改日历里已有的一条，不新加日程。", "This turn changes an entry already in the calendar; no new block is added."));
+                // design 22a, S4 (design 22, R25): the one date and time the student said win over what the model wrote
+                if (start is not null && end is not null) (date, start, end) = TurnWords.Hold(date, start, end);
+                if (TurnWords.AddedBefore(title!, date)) return BuiltinTools.SameThisTurn();
 
                 // End before start means the block crosses midnight; keep it explicit rather than guessing.
                 if (TimeSpan.TryParseExact(start, @"hh\:mm", CultureInfo.InvariantCulture, out var s) &&
@@ -180,10 +186,10 @@ public static class PlannerTools
                 var sb = new StringBuilder(PromptLanguage.L($"{key}（{WeekdayZh(date)}）\n", $"{key} ({WeekdayZh(date)})\n"));
                 if (entries.Count == 0) sb.AppendLine(PromptLanguage.L("  日程：空", "  Calendar: empty"));
                 foreach (var e in entries)
-                    sb.AppendLine($"  {ClockOf(e)}  {e.Title}{(e.PairedTaskId is { } paired ? $"  (#{paired})" : "")}");
+                    sb.AppendLine($"  {ClockOf(e)}  {e.Title}{HasLink(e)}{(e.PairedTaskId is { } paired ? $"  (#{paired})" : "")}");
                 if (due.Count > 0)
                 {
-                    sb.AppendLine(PromptLanguage.L("  当日到期：", "  Due that day: ")
+                    sb.AppendLine(PromptLanguage.L("  当天截止：", "  Deadline that day: ")
                         + string.Join(PromptLanguage.L("；", "; "), due.Select(t => $"#{t.Id} {t.Title}{(t.Start is { } at ? " " + at.ToString("HH:mm", CultureInfo.InvariantCulture) : "")}")));
                 }
                 return ToolResult.Ok0(sb.ToString().TrimEnd(), blocks);
@@ -212,7 +218,7 @@ public static class PlannerTools
                     var on = week.Where(x => x.Day == DateOnly.FromDateTime(day)).ToList();
                     if (on.Count == 0) continue;
                     sb.AppendLine($"{day:MM-dd} {WeekdayZh(day)}");
-                    foreach (var e in on.Where(x => x.Kind == CalendarItem.Entry)) sb.AppendLine($"   {ClockOf(e)} {e.Title}");
+                    foreach (var e in on.Where(x => x.Kind == CalendarItem.Entry)) sb.AppendLine($"   {ClockOf(e)} {e.Title}{HasLink(e)}");
                     foreach (var dl in on.Where(x => x.Kind != CalendarItem.Entry))
                         sb.AppendLine($"   due #{dl.Id} {dl.Title}{(dl.Start is { } at ? " " + at.ToString("HH:mm", CultureInfo.InvariantCulture) : "")}");
                 }
@@ -220,6 +226,12 @@ public static class PlannerTools
                 return ToolResult.Ok0(sb.ToString().TrimEnd(), blocks);
             });
     }
+
+    /// <summary>
+    /// Design 26, R21: an entry with a class link says so; the address itself never goes into a tool's text. (The blocks a
+    /// tool returns as its data are not written into any prompt: only a proposal and knowledge hits are read back.)
+    /// </summary>
+    private static string HasLink(CalendarItem e) => e.Link is null ? string.Empty : PromptLanguage.L("（有链接）", " (has link)");
 
     /// <summary>"09:00-11:00", 全天 / all day, or the stored text when the clock cannot be read.</summary>
     private static string ClockOf(CalendarItem e) =>

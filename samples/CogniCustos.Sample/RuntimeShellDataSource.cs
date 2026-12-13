@@ -70,10 +70,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         var blocks = _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
         var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
+        var trusted = TrustedHosts();
         var items = CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
             .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), i.Title,
                 AllDay: i.Clock == CalendarItem.AllDay && i.Kind == CalendarItem.Entry, RawTime: i.RawTime,
-                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null))
+                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null, Link: LinkOf(i.Link, trusted)))
             .ToList();
         // design 12, F13: what waits in To confirm shows too, always labelled, after the day's own items
         items.AddRange(CalendarWaiting.Items(_rt.Gate.Pending(), DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
@@ -99,11 +100,60 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
 
         // design 12, O7: a waiting item's "not confirmed yet" comes after the list's own rows
+        var trusted = TrustedHosts();
         return ReminderRules.Attention(tasks, blocks, now, dismissed)
             .Concat(CalendarWaiting.Attention(_rt.Gate.Pending(), now, dismissed))
             .Select(a => new ReminderNotice(a.Key, a.Kind, a.Title, a.At, a.End, a.Phase, a.ItemRef, a.Reminding, a.Timed,
-                a.Priority, a.OverdueDays, a.Kind == CalendarWaiting.Kind ? a.ItemRef[(CalendarWaiting.Kind.Length + 1)..] : null))
+                a.Priority, a.OverdueDays, a.Kind == CalendarWaiting.Kind ? a.ItemRef[(CalendarWaiting.Kind.Length + 1)..] : null,
+                a.Kind == ReminderCard.BlockKind ? LinkOf(a.Link, trusted) : null))
             .ToList();
+    }
+
+    // ---------- design 26: class links ----------
+
+    /// <summary>R18: the hosts the student trusted; a settings file that cannot be read trusts none.</summary>
+    private IReadOnlyList<string> TrustedHosts()
+    {
+        try
+        {
+            return SettingsStore.Load(_rt.SettingsPath).TrustedLinkHosts ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    /// <summary>A stored link as the window shows it: checked again by R1, its host (R20) and whether a press asks (R18).</summary>
+    private static LinkView? LinkOf(string? url, IReadOnlyList<string> trusted) =>
+        MeetingLinks.Valid(url) is { } u ? new LinkView(u.AbsoluteUri, u.IdnHost, MeetingLinks.Ask(u, trusted)) : null;
+
+    /// <summary>R17, R19: only after a press; the address as parsed, in the default browser.</summary>
+    public string? OpenLink(string url)
+    {
+        if (MeetingLinks.Valid(url) is not { } u) return CogniCustos.Ui.Localization.Localizer.Get("Link.Invalid");
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = u.AbsoluteUri,
+                UseShellExecute = true,
+            });
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>R18: "don't ask again for this site": the whole host, lower case, once.</summary>
+    public void TrustLinkHost(string host)
+    {
+        var h = (host ?? string.Empty).Trim().ToLowerInvariant();
+        if (h.Length == 0) return;
+        SettingsStore.Update(_rt.SettingsPath, s =>
+            (s.TrustedLinkHosts ?? []).Contains(h, StringComparer.Ordinal) ? null : s with { TrustedLinkHosts = [.. s.TrustedLinkHosts ?? [], h] });
     }
 
     public string? DismissReminder(string key, DateTime now)
@@ -143,6 +193,13 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     {
         if (Store is not { } store) return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
         store.MarkVerified(entryId); // already marked is fine
+        return null;
+    }
+
+    public string? SandboxMarkWrong(int entryId, bool wrong)
+    {
+        if (Store is not { } store) return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+        store.MarkWrong(entryId, wrong); // already in that state is fine
         return null;
     }
 
@@ -215,8 +272,20 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public void StudyAsked(string path, int page, string question) => _rt.Study.Asked(path, page, question);
 
-    public string? StudyForget(string path) =>
-        _rt.Study.Forget(path) ? null : CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Missing");
+    public string? StudyForget(string path)
+    {
+        if (!_rt.Study.Forget(path)) return CogniCustos.Ui.Localization.Localizer.Get("Study.Error.Missing");
+        // design 27, 10.8: forgetting a file also forgets what was read from its pictures (there is no "clear all" yet)
+        try
+        {
+            if (File.Exists(path)) ReaderOcrStore.Delete(_rt.Root, ReaderOcrStore.KeyOf(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        return null;
+    }
 
     public IReadOnlyList<ReviewItem> ReviewItems() => _rt.Study.ReviewItems().Select(ToReviewItem).ToList();
 
@@ -299,34 +368,46 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     // ---------- calendar window: the user's own entries (written directly, no proposal) ----------
 
-    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) =>
-        _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd"))
-            .GetAwaiter().GetResult()
+    public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to)
+    {
+        var blocks = _rt.Schedule.ListRangeAsync(from.ToString("yyyy-MM-dd"), to.ToString("yyyy-MM-dd")).GetAwaiter().GetResult();
+        var trusted = blocks.Any(b => b.Link is not null) ? TrustedHosts() : [];
+        return blocks
             // a row whose date cannot be read is skipped, not thrown on (design 12, R16)
             .Select(b => DateTime.TryParseExact(b.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                ? new CalendarEntry(b.Id.ToString(), day, b.Start, b.End, b.Title)
+                ? new CalendarEntry(b.Id.ToString(), day, b.Start, b.End, b.Title, LinkOf(b.Link, trusted))
                 : null)
             .OfType<CalendarEntry>()
             .ToList();
+    }
 
-    public string? AddCalendarEntry(DateTime date, string start, string end, string title)
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null)
     {
+        // design 26, R15: any host may be saved; one that is not http(s) is not
+        var clean = link?.Trim() ?? string.Empty;
+        var valid = MeetingLinks.Valid(clean);
+        if (clean.Length > 0 && valid is null) return CogniCustos.Ui.Localization.Localizer.Get("Link.Invalid");
         try
         {
-            _rt.Schedule.AddAsync(date.ToString("yyyy-MM-dd"), start, end, title, null).GetAwaiter().GetResult();
+            _rt.Schedule.AddAsync(date.ToString("yyyy-MM-dd"), start, end, title, null, link: valid?.AbsoluteUri).GetAwaiter().GetResult();
             return null;
         }
         catch (Exception ex) { return ex.Message; }
     }
 
-    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title)
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null)
     {
         if (!int.TryParse(id, out var key)) return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+        var clean = link?.Trim();
+        var valid = MeetingLinks.Valid(clean);
+        if (clean is { Length: > 0 } && valid is null) return CogniCustos.Ui.Localization.Localizer.Get("Link.Invalid");
         try
         {
-            return _rt.Schedule.UpdateAsync(key, date.ToString("yyyy-MM-dd"), start, end, title).GetAwaiter().GetResult()
-                ? null
-                : CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+            if (!_rt.Schedule.UpdateAsync(key, date.ToString("yyyy-MM-dd"), start, end, title).GetAwaiter().GetResult())
+                return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
+            // R14, R15: UpdateAsync leaves the link; the form's box sets it (empty removes it); null leaves it as it is
+            if (clean is not null) _rt.Schedule.SetLinkAsync(key, valid?.AbsoluteUri).GetAwaiter().GetResult();
+            return null;
         }
         catch (Exception ex) { return ex.Message; }
     }
@@ -405,6 +486,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                     items[^1].Heading = facts.Title ?? TaskName(proposal) ?? proposal.Title;
                     items[^1].EventTime = facts.Time;
                     items[^1].Place = facts.Place;
+                    (items[^1].LinkHost, items[^1].LinkNote) = LinkFacts(proposal); // design 26, section 4
                     // design 07, F12: an entry from a picture carries where its date came from, and the 图片 tag
                     if (ImageOrigin(proposal) is { } origin)
                     {
@@ -416,6 +498,37 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
 
         return (PromptLanguage.L("待确认", "To confirm"), PromptLanguage.L("没有等你决定的事。", "Nothing waiting for a decision."), items);
+    }
+
+    /// <summary>
+    /// Design 26, section 4: what a To confirm card says about the class link of its one calendar entry: the host of the link
+    /// it carries; else that the notice has several meeting links (R16), or that the link is in the original notice (R11).
+    /// The button name comes from the window's own 修改 at the time, so a renamed button is followed.
+    /// </summary>
+    internal static (string? Host, string? Note) LinkFacts(Proposal proposal)
+    {
+        if (proposal.Changes.Where(IsScheduleChange).ToList() is not [var block]) return (null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(block.Payload);
+            var root = doc.RootElement;
+            var host = MeetingLinks.HostOf(root.TryGetProperty("link", out var link) && link.ValueKind == JsonValueKind.String ? link.GetString() : null);
+            // design 26, R8: a link read from a picture is shown with a note to check it before opening
+            if (host.Length > 0)
+                return (host, root.TryGetProperty("from", out var from) && from.ValueKind == JsonValueKind.Object
+                              && from.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String && k.GetString() == "image"
+                    ? CogniCustos.Ui.Localization.Localizer.Get("Link.Card.FromPicture") : null);
+            var revise = CogniCustos.Ui.Localization.Localizer.Get("Dialog.Revise");
+            var choices = root.TryGetProperty("linkChoices", out var list) && list.ValueKind == JsonValueKind.Array ? list.GetArrayLength() : 0;
+            if (choices > 1) return (null, string.Format(CogniCustos.Ui.Localization.Localizer.Get("Link.Card.Several"), choices, revise));
+            if (root.TryGetProperty("online", out var online) && online.ValueKind == JsonValueKind.String)
+                return (null, string.Format(CogniCustos.Ui.Localization.Localizer.Get("Link.Card.InNotice"), revise));
+            return (null, null);
+        }
+        catch (JsonException)
+        {
+            return (null, null);
+        }
     }
 
     /// <summary>Design 07, F12: the basis kept in a schedule.add payload's "from" (written by the program for a picture), or null.</summary>
@@ -432,7 +545,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             if (S(from, "kind") is not ("image" or "text")) return null;
             DateTime Day(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.Today;
             return new CardOrigin(S(from, "words"), S(from, "basis"), Day(S(from, "anchor")), Day(S(root, "date")), S(root, "start"),
-                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited")) { Kind = S(from, "kind") };
+                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited")) { Kind = S(from, "kind"), YearInImage = B("yearInImage") };
         }
         catch (JsonException)
         {
@@ -594,8 +707,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                 node?[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : string.Empty;
 
             var title = block is not null ? Text(block, "title") : Text(task, "title");
+            // design 26, R15, R16: the link as it would be written, and the notice's meeting links to pick from
+            var choices = block?["linkChoices"] is JsonArray list
+                ? list.Select(n => n is JsonValue v && v.TryGetValue<string>(out var url) ? url : null).OfType<string>().ToList()
+                : [];
             return new PendingDraft(title, ParseDue(Text(block, "date")), Text(block, "start"), Text(block, "end"),
-                Text(block, "place"), ParseDue(Text(task, "due")), block is not null, task is not null);
+                Text(block, "place"), ParseDue(Text(task, "due")), block is not null, task is not null, Text(block, "link"), choices);
         }
         catch (JsonException)
         {
@@ -634,6 +751,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
 
         var place = draft.Place.Trim();
+        // design 26, R15: a link that is not http(s) is not saved; empty removes it; any host may be saved
+        var link = draft.Link.Trim();
+        var validLink = MeetingLinks.Valid(link);
+        // (one the student did not touch and that does not pass is dropped, as confirming would drop it: R13)
+        if (before.HasEvent && link.Length > 0 && validLink is null && link != before.Link.Trim())
+            return CogniCustos.Ui.Localization.Localizer.Get("Link.Invalid");
         var renamed = title != before.Title;
         var changes = proposal.Changes.Select(change =>
         {
@@ -650,6 +773,9 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                 node["start"] = start;
                 node["end"] = end;
                 node["place"] = place.Length == 0 ? null : place;
+                // R16: the chosen link is written; the choices stay
+                if (validLink is not null) node["link"] = validLink.AbsoluteUri;
+                else node.Remove("link");
             }
             else
             {
@@ -728,6 +854,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     {
         var recommended = LocalModelCatalog.Recommend(LocalModelCatalog.AvailableRamBytes());
         var activeFile = SettingsStore.Load(_rt.SettingsPath).LocalModelFile;
+        var onDisk = _rt.LocalModels.InstalledBuiltIns().Select(found => found.Choice.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return LocalModelCatalog.All
             .Select(choice => new LocalModelOption(
@@ -737,8 +864,22 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                     $"{choice.SizeGb:0.0} GB · 需要约 {choice.MinRamGb} GB 内存",
                     $"{choice.SizeGb:0.0} GB · needs about {choice.MinRamGb} GB RAM"),
                 string.Equals(choice.Id, recommended.Id, StringComparison.OrdinalIgnoreCase),
-                string.Equals(choice.FileName, activeFile, StringComparison.OrdinalIgnoreCase)))
+                string.Equals(choice.FileName, activeFile, StringComparison.OrdinalIgnoreCase),
+                LicenceNote(choice),
+                onDisk.Contains(choice.Id),
+                choice.SizeGb))
             .ToList();
+    }
+
+    /// <summary>Design 39, Z7 R6: a model whose licence is not the built-in model's says so under its row.</summary>
+    internal static string LicenceNote(LocalModelChoice choice)
+    {
+        var builtIn = LocalModelCatalog.Default.License;
+        return choice.License.Length == 0 || string.Equals(choice.License, builtIn, StringComparison.OrdinalIgnoreCase)
+            ? ""
+            : PromptLanguage.L(
+                $"许可：{choice.License}。和内置模型的许可不同，下载前请看模型页。",
+                $"Licence: {choice.License}. It differs from the built-in model's licence; read the model page before downloading.");
     }
 
     public string? RecommendedLocalModelId() =>
@@ -817,8 +958,20 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return (cloud.Model, cloud.BaseUrl, cloud.IsConfigured);
     }
 
+    /// <summary>Design 39, Z2: the line under the API key.</summary>
+    public string CloudKeyNote()
+    {
+        var cloud = _rt.CloudModels;
+        if (cloud.KeyUnreadable) return CogniCustos.Ui.Localization.Localizer.Get("Settings.Model.Api.Unreadable");
+        if (string.IsNullOrWhiteSpace(cloud.Settings.CloudApiKey)) return string.Empty;
+        // R6: no way to seal here (no protector, or it fails): the key lives only until the app closes
+        return CogniCustos.Ui.Localization.Localizer.Get(SecretBox.Seal("probe") is null ? "Settings.Model.Api.NotKept" : "Settings.Model.Api.Note");
+    }
+
     public string? SaveCloud(string model, string url, string apiKey)
     {
+        // 12-11 review: a key this computer cannot open, and only the dots sent back: nothing is registered, the key is asked for
+        if (_rt.CloudModels.NeedsKeyAgain(url, apiKey)) return CogniCustos.Ui.Localization.Localizer.Get("Settings.Model.Api.EnterAgain");
         var (ok, message) = _rt.CloudModels.UseCloud(model, url, apiKey);
         return ok ? null : message;
     }
@@ -942,7 +1095,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public IReadOnlyList<EmailAccountInfo> EmailAccounts() =>
         _rt.EmailAccounts.Accounts
-            .Select(a => new EmailAccountInfo(a.Address, a.ImapHost, a.ImapPort, a.LookbackDays, a.UnreadOnly))
+            .Select(a => new EmailAccountInfo(a.Address, a.ImapHost, a.ImapPort, a.LookbackDays, a.UnreadOnly,
+                _rt.EmailAccounts.SecretUnreadable(a.Address)))
             .ToList();
 
     public string? AddEmailAccount(string address, string host, int port, string secret, int lookbackDays,
@@ -1086,30 +1240,34 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     private void SeedSamples()
     {
-        var example = PromptLanguage.L("示例：", "Sample: ");
-        _rt.Tasks.AddPlannedAsync(example + PromptLanguage.L("复习 AKP202w 第 3–4 章", "Review AKP202w chapters 3-4"),
+        // design 39, Z4: the seven sentences from the language files (the window) or the same pairs in SampleTexts (no window);
+        // made once in the language of the first start, and never changed when the language is switched later (R2)
+        var zh = PromptLanguage.Code != "en";
+        string T(string key) => SampleTexts.Get(key, zh);
+        string Title(string key) => SampleTexts.Title(key, zh);
+        _rt.Tasks.AddPlannedAsync(Title("Sample.Task.Review"),
             DateTime.Today.AddDays(1).ToString("yyyy-MM-dd"), "short", null).GetAwaiter().GetResult();
-        _rt.Tasks.AddPlannedAsync(example + PromptLanguage.L("写小组项目大纲", "Draft the group project outline"),
+        _rt.Tasks.AddPlannedAsync(Title("Sample.Task.Outline"),
             DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "mid", null).GetAwaiter().GetResult();
 
         _rt.Schedule.AddAsync(DateTime.Today.AddDays(5).ToString("yyyy-MM-dd"), "15:00", "17:00",
-            example + "AKP202w Organizational Behavior Test 1", null).GetAwaiter().GetResult();
+            Title("Sample.Event.Test"), null).GetAwaiter().GetResult();
 
         // The card is a different event from the test above. With the test's own title a day later it looked like
         // the same test on two days, and confirming it put a second copy on the calendar (real-window walk-through
         // of 12-07). The meeting follows the outline task, so the samples still tell one story.
-        var meeting = example + PromptLanguage.L("小组项目讨论", "Group project meeting");
+        var meeting = Title("Sample.Card.Meeting");
         var payload = JsonSerializer.Serialize(new
         {
             date = DateTime.Today.AddDays(6).ToString("yyyy-MM-dd"),
             start = "14:00",
             end = "16:00",
             title = meeting,
-            place = PromptLanguage.L("图书馆讨论室 2", "Library discussion room 2"),
+            place = T("Sample.Card.Place"),
         });
         // the "Sample:" in the title stays on the calendar entry if the student confirms it
         _rt.Gate.ProposeSet(meeting,
-            PromptLanguage.L("示例数据，不是从邮件或网页读到的。", "Sample data, not read from any mail or page."),
+            T("Sample.Card.Note"),
             [new Change(PlannerTools.TargetScheduleAdd, payload)]);
     }
 
@@ -1291,7 +1449,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         var reader = new WebReader(
             new HttpWebFetcher(),
             () => _rt.WebSources.AllowedDomains,
-            host => _rt.WebCookies.TryGet(host, out var header) ? header : null);
+            host => _rt.WebCookies.TryGet(host, out var header) ? header : null,
+            () => _rt.Portal?.Log); // design 39, Z1
         var page = await reader.ReadAsync(url).ConfigureAwait(false);
 
         return page.Verdict switch
@@ -1311,15 +1470,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     /// The system recogniser is the default; the local ASR model is the switch that becomes
     /// available once a model is actually installed.
     /// </summary>
-    private VoiceInput? _voice;
-
-    private VoiceInput Voice => _voice ??= new VoiceInput(
-        new CogniCustos.Adapters.SystemSpeechRecognizer(),
-        new CogniCustos.Adapters.ModelSpeechRecognizer());
+    // design 29, R19: the runtime's one VoiceInput (the settings row uses the same)
+    private VoiceInput Voice => SpeechSetup.For(_rt);
 
     public VoiceInfo SpeechStatus()
     {
-        var status = Voice.Status();
+        var status = SpeechSetup.Status(Voice);
         return new VoiceInfo(status.Available, status.Engine, status.Detail);
     }
 
@@ -1340,6 +1496,35 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     }
 
     public string? UseModelSpeech(bool useModel) => Voice.UseModel(useModel);
+
+    public string SpeechLanguage() => SpeechLanguages.Of(SettingsStore.Load(_rt.SettingsPath).SpeechLanguage);
+
+    public void SetSpeechLanguage(string language) => SpeechSetup.SetLanguage(_rt, language);
+
+    /// <summary>
+    /// Design 29, R15: the prompt's words in order: ① the reader's title and the page's terms, ② course codes (at most
+    /// 4), ③ the newest 3 knowledge base documents, ④ words of the interface.
+    /// </summary>
+    public void SetVoiceTerms(string? documentTitle, string? pageText)
+    {
+        var terms = new List<string>();
+        if (!string.IsNullOrWhiteSpace(documentTitle)) terms.Add(Path.GetFileNameWithoutExtension(documentTitle));
+        if (!string.IsNullOrWhiteSpace(pageText)) terms.AddRange(SpeechPrompt.PageTerms(pageText));
+        var settings = SettingsStore.Load(_rt.SettingsPath);
+        if (settings.PortalCourseNames is { } courses) terms.AddRange(courses.Keys.Take(4));
+        try
+        {
+            terms.AddRange(KnowledgeDocuments().Take(3).Select(d => Path.GetFileNameWithoutExtension(d.Name)));
+        }
+        catch (Exception)
+        {
+            // no knowledge base yet
+        }
+
+        terms.AddRange(new[] { "Reader.Title", "Voice.Term.Select", "Reader.Ask", "Nav.Knowledge", "Search.Kind.Calendar", "Nav.Inbox" }
+            .Select(CogniCustos.Ui.Localization.Localizer.Get).Where(t => t.Length > 0 && !t.StartsWith('[')));
+        Voice.Configure(SpeechSetup.Options(_rt, terms));
+    }
 
     public async Task<CogniCustos.Ui.ViewModels.CloudTestResult> TestCloudAsync(string model, string url, string apiKey)
     {

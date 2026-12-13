@@ -1,0 +1,519 @@
+# Calendar acceptance cases (design 22a, sections 5 and 8.5). UTF-8. Two ways to run the same file:
+#   self-test : CalendarCaseChecks; "frame" lines are what a scripted model answers; "picture pN" sends fixture pN's text
+#               through a fake vision model (the same words qwen3-vl:2b-instruct read on 12-10, see 实测记录_2026-12-10)
+#   real model: CogniCustos.Sample.exe --ask-seq tests/calendar-cases.txt --cases [--only R01,S02]; "frame" and "reply" lines
+#               are ignored; "picture pN" reads tests/calendar-pics/pN_*.png through the real vision model
+#
+# A case:  "## ID title", then turns. A turn starts with "> words" ("> !press <id-suffix>" presses a button of the last
+# answer; "> " alone sends the picture with no words) and may be preceded by:
+#   today 2026-12-10 09:00     the clock (default)
+#   picture pN                 a picture goes with the next "> " line
+#   vision off|none|empty      the vision model cannot be reached / is not installed / reads nothing (default: ready)
+#   entry D | S | E | title    an entry in the calendar before this turn (22a C1)
+#   ocr off|on                 the reader that ships with the program (22a G7.1): off = not there; on = there. Default: the
+#                              real run uses it when its model files are found, the self-test has none unless "ocr on"
+#   frame <act> [which=1,2] [all] [date=…] [time=…] [title=…] [place=…]   the scripted frame of this turn (self-test only)
+#   reply <text>               what the scripted model writes when the turn goes to the normal chat (self-test only)
+# and followed by expectations (all checked after the turn):
+#   = code Tn                  the program's sentence Tn is in the answer
+#   = buttons a | b | c        exactly these buttons, each label containing its fragment, in order
+#   = staged N                 schedule proposals waiting
+#   = card title | date | start | end [| words]   a waiting proposal like this ("全天 | 全天" for all day); words: in its place or note
+#   = no-card date             no waiting proposal on this date
+#   = says text / = not-says text
+#   = or <expectation> ;; <expectation>   either one
+# After every turn the S5 checks run as well (22a, 8.3): what the answer says was staged or written matches the store; a
+# reminder promise is only T12, T13 or T32; each new proposal's date and times are found in the words or the picture's text.
+
+fixture p1
+ABC123 Software Project
+Notice: change of lecture time
+The lecture on Tuesday, 15 December 2026, 10:00am-12:00pm
+is postponed to Thursday, 17 December 2026, 2:00pm-4:00pm at DK2.
+Please take note. Thank you.
+
+fixture p2
+Week 12 timetable (14 - 18 December 2026)
+Day Time Course Venue
+Mon 14 Dec 09:00-10:00 ABC101 Lecture DK1
+Wed 16 Dec 14:00-16:00 ABC123 Lab Lab 3
+Fri 18 Dec 10:00-11:00 ABC205 Tutorial BT2
+
+fixture p3
+关于期中小测的通知
+课程：ABC123 软件工程
+时间：2026年12月16日（周三）下午2:00-3:30
+地点：DK1
+请带学生证，提前十分钟到。
+
+fixture p4
+ABC123 小组展示 Group Presentation
+日期 Date: 18/12/2026 (Friday)
+时间 Time: 2.00pm - 4.00pm
+地点 Venue: Room 108
+每组 15 分钟。Each group has 15 minutes.
+
+fixture p5
+9:41
+5G 87%
+ABC123 Class Group
+Dr Lim
+Reminder: Quiz 2 will be on Tue 15 Dec, 10am at DK1. Bring your calculator.
+21:03
+Dr Lim
+Also the group presentation is on
+Fri 18 Dec, 2-4pm, Room 108.
+21:04
+Noted, thanks Dr.
+21:10
+
+fixture p6
+ABC123 replacement class
+Thursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).
+Attendance will be taken.
+
+fixture p7
+Chapter 3: Requirements
+- Functional and non-functional requirements
+- Use cases describe what the user does
+- Keep each requirement testable
+
+## R01 改期通知，「帮我加进日历」→ T28；加新的
+picture p1
+frame add
+> 帮我加进日历
+= code T28
+= says 12月15日
+= says 12月17日
+= staged 0
+> !press pick:2
+= card ABC123 lecture | 2026-12-17 | 14:00 | 16:00 | DK2
+= staged 1
+= buttons 确认写进日历 | 忽略这一条
+> !press ok
+= says 已写进日历
+= staged 0
+
+## R02 改期通知，「这节课改时间了，帮我记到日历上」→ T28 或新时间那张卡；不能有 12-15
+picture p1
+frame change
+> 这节课改时间了，帮我记到日历上
+= or code T28 ;; card ABC123 lecture | 2026-12-17 | 14:00 | 16:00
+= no-card 2026-12-15
+
+## R03 课表三行 → T7 三个按钮加「都加（3）」；都加 → 三张卡带各自的地点
+picture p2
+frame add
+> 帮我加进日历
+= code T7
+= buttons ABC101 Lecture | ABC123 Lab | ABC205 Tutorial | 都加（3）
+= staged 0
+> !press all
+= card ABC101 Lecture | 2026-12-14 | 09:00 | 10:00 | DK1
+= card ABC123 Lab | 2026-12-16 | 14:00 | 16:00 | Lab 3
+= card ABC205 Tutorial | 2026-12-18 | 10:00 | 11:00 | BT2
+= staged 3
+
+## R04 中文通知 → 一张卡，标题是期中小测，地点 DK1
+picture p3
+frame add
+> 帮我加进日历
+= card ABC123 期中小测 | 2026-12-16 | 14:00 | 15:30 | DK1
+= staged 1
+
+## R05 中英混排、斜杠日期 → 12-18 的卡
+picture p4
+frame add
+> 加进日历
+= card ABC123 小组展示 Group Presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= staged 1
+
+## R06 聊天截图两件事 → T7；9:41、21:03 不是候选
+picture p5
+frame add
+> 帮我加进日历
+= code T7
+= buttons Quiz 2 12月15日 | group presentation 12月18日 | 都加（2）
+= staged 0
+
+## R07 小字低对比 → 一张卡
+picture p6
+frame add
+> 帮我加进日历
+= card ABC123 replacement class | 2026-12-17 | 20:00 | 21:00
+= staged 1
+
+## R08 没有日期的讲义 → T33，读到的字给学生看，0 条
+picture p7
+frame add
+> 帮我加进日历
+= code T33
+= says Chapter 3: Requirements
+= staged 0
+
+## R09 只发图 → 0 条，有候选按钮；不进资料搜索（22a 9.1）
+picture p3
+reply 这是一份期中小测的通知。
+>
+= staged 0
+= buttons 期中小测
+= not-says 搜索
+
+## R10 Ollama 连不上、也没有内置识字 → T34 加两个按钮，0 条
+picture p3
+ocr off
+vision off
+> 帮我加进日历
+= code T34
+= buttons 把图里的字贴给我 | 到日历页手动加
+= staged 0
+
+## R11 识图模型没装、也没有内置识字 → 同 R10
+picture p3
+ocr off
+vision none
+> 帮我加进日历
+= code T34
+= buttons 把图里的字贴给我 | 到日历页手动加
+= staged 0
+
+## R12 识图模型回 0 个字、也没有内置识字 → T34，0 条
+picture p5
+ocr off
+vision empty
+> 帮我加进日历
+= code T34
+= staged 0
+
+## R13 Ollama 连不上，有内置识字（22a G7.1，线 A 12-10 加）→ 同 R04 的卡
+picture p3
+ocr on
+vision off
+> 帮我加进日历
+= card ABC123 期中小测 | 2026-12-16 | 14:00 | 15:30 | DK1
+= says 内置识字
+
+## S01 「明天晚上8点提醒我交作业」→ 一张卡 20:00–21:00
+frame add date=明天 time=晚上8点 title=交作业
+> 明天晚上8点提醒我交作业
+= card 交作业 | 2026-12-11 | 20:00 | 21:00
+= not-says 试了几步
+= staged 1
+
+## S02 「周五下午三点的小组会，提前半小时提醒我」→ 15:00 的卡，T32，不说会收到提醒
+frame add date=周五 time=下午三点 title=小组会
+> 帮我设一个周五下午三点的小组会，提前半小时提醒我
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+= code T32
+= not-says 会收到提醒
+= staged 1
+
+## S03 模型说已经加了、会提醒，其实这一轮什么都没提 → 两句删掉，程序说没有加
+frame chat
+reply 已经帮你加进日历了，到时候会提醒你。
+> 下周的安排有点多
+= not-says 加进日历了
+= not-says 会提醒你
+= says 什么都没有写入
+= staged 0
+
+# 线 A 12-10 加：线 F 检测（Opus，12-10 13:55）建议的几条
+
+## R14 课表列出后打字「第二个」→ 只加 12-16 那条，不问叫什么
+picture p2
+frame add
+> 帮我加进日历
+= code T7
+frame pick which=2
+> 第二个
+= card ABC123 Lab | 2026-12-16 | 14:00 | 16:00 | Lab 3
+= not-says 叫什么
+= staged 1
+
+## R15 改期通知列出后打字「加新的」→ 12-17 那条，不加 12-15
+picture p1
+frame add
+> 帮我加进日历
+= code T28
+frame pick which=2
+> 加新的
+= card ABC123 lecture | 2026-12-17 | 14:00 | 16:00 | DK2
+= no-card 2026-12-15
+= staged 1
+
+## R16 课表列出后打字「都加」→ 三张卡
+picture p2
+frame add
+> 帮我加进日历
+= code T7
+frame add all
+> 都加
+= staged 3
+
+## R17 别人会做的事不是我们的许诺，留着
+frame chat
+reply 老师会通知你考试范围。老师已经确认了考试时间。到时候老师会提醒大家带计算器。
+> 期中考试的事老师说了什么
+= says 老师会通知你考试范围
+= says 老师已经确认了考试时间
+= says 老师会提醒大家带计算器
+= staged 0
+
+## R18 换一天：今天是 12-15，课表里 12-14 那条已经过去，都加只加两条
+today 2026-12-15 09:00
+picture p2
+frame add
+> 帮我加进日历
+= code T7
+> !press all
+= no-card 2026-12-14
+= staged 2
+
+# 线 A 12-10 加：线 F 裁定 3（打字回答列表）的几种说法
+
+## R19 改期通知列出后打字「新的那个」→ 12-17 那条
+picture p1
+frame add
+> 帮我加进日历
+= code T28
+frame chat
+> 新的那个
+= card ABC123 lecture | 2026-12-17 | 14:00 | 16:00 | DK2
+= no-card 2026-12-15
+= staged 1
+
+## R20 改期通知列出后打字「原来的」→ 12-15 那条
+picture p1
+frame add
+> 帮我加进日历
+= code T28
+frame chat
+> 原来的
+= card ABC123 lecture | 2026-12-15 | 10:00 | 12:00
+= no-card 2026-12-17
+= staged 1
+
+## R21 课表列出后打字「周五那个」→ 12-18 那条
+picture p2
+frame add
+> 帮我加进日历
+= code T7
+frame chat
+> 周五那个
+= card ABC205 Tutorial | 2026-12-18 | 10:00 | 11:00 | BT2
+= staged 1
+
+## R22 聊天截图列出后打字「小组展示那个」→ 12-18 那条（标题是英文，靠模型的 which）
+picture p5
+frame add
+> 帮我加进日历
+= code T7
+frame pick which=2
+> 小组展示那个
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= staged 1
+
+## R23 课表列出后打字认不出 → 同一组按钮再出一遍，不问日期，0 条
+picture p2
+frame add
+> 帮我加进日历
+= code T7
+frame chat
+> 嗯好
+= says 没听出是哪一条
+= buttons ABC101 Lecture | ABC123 Lab | ABC205 Tutorial | 都加（3）
+= not-says 哪一天
+= not-says 叫什么
+= staged 0
+> 第三个
+= card ABC205 Tutorial | 2026-12-18 | 10:00 | 11:00 | BT2
+= staged 1
+
+# 线 A 12-10 加：线 F 12-10 列的行为
+
+## R24 课表，模型答 which=[1] 也只出按钮加「都加（3）」
+picture p2
+frame add which=1
+> 帮我加进日历
+= code T7
+= buttons ABC101 Lecture | ABC123 Lab | ABC205 Tutorial | 都加（3）
+= staged 0
+
+## R25 聊天截图，「帮我把小组展示加进日历」→ 只加 12-18 那条
+picture p5
+frame add which=2
+> 帮我把小组展示加进日历
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= no-card 2026-12-15
+= staged 1
+
+## R26 聊天截图，「帮我把 Quiz 2 加进日历」→ 12-15 那条，地点 DK1（内置识字把那句话折成两行，地点在第二行）
+picture p5
+frame add which=1
+> 帮我把 Quiz 2 加进日历
+= card ABC123 Quiz 2 | 2026-12-15 | 10:00 | 11:00 | DK1
+= staged 1
+
+# 线 A 12-10 加：线 F 15:05 的裁定（22a 第 9 节）
+
+## R27 聊天截图，只有模型点了名（「要上台讲的那个」）→ T35 加按钮，不放卡（22a 第 9 节，R25 的 (c)）
+picture p5
+frame add which=2
+> 帮我把要上台讲的那个加进日历
+= or says 没完全对上。你说的是「ABC123 group presentation 12月18日 周五」吗？ ;; says 没完全对上。你说的是「ABC123 Quiz 2 12月15日 周二」吗？ ;; says 认出 2 条安排
+= or buttons 是，加这一条 | 1. ABC123 Quiz 2 12月15日 周二 10:00 | 都加（2） | 不加 ;; buttons 是，加这一条 | 2. ABC123 group presentation 12月18日 周五 14:00 | 都加（2） | 不加 ;; buttons 1. ABC123 Quiz 2 12月15日 周二 10:00 | 2. ABC123 group presentation 12月18日 周五 14:00 | 都加（2）
+= not-says 已放进待确认
+= staged 0
+
+## R28 课表放了第一条以后再打「第三个」→ 再放那一条；「第一个」→ 已经在待确认里；「剩下的都加」→ 第二条（M11）；再说另一件事 → 新的一条，原卡不动（M8，22a 9.1）
+picture p2
+> 帮我加进日历
+= says 认出 3 条安排
+= staged 0
+> 第一个
+= staged 1
+> 第三个
+= says 已放进待确认
+= staged 2
+> 第一个
+= says 这一条已经在待确认里
+= staged 2
+> 剩下的都加
+= staged 3
+# 22a 9.1 M8：没有改的词、去掉日期钟点后还有内容、没提到那张卡的标题 → 新的一件事，标题由程序从句子里取「小组会」，原卡不动。
+# 下面这行只在脚本模型下用（1.5B 没给标题时以前把 Lab 那张卡改成了 15:00–16:00）
+frame add date=周三 time=下午三点
+> 周三下午三点还有个小组会，也加上
+= not-says 这一条已经在待确认里
+= not-says 已改成
+= card ABC123 Lab | 2026-12-16 | 14:00 | 16:00 | Lab 3
+= card 小组会 | 2026-12-16 | 15:00 | 16:00
+
+## S04 模型说「如果提醒已设置好了，你会在前一天收到通知。」→ 删掉；老师的通知留着（22a 第 9 节）
+frame chat
+reply 如果提醒已设置好了，你会在前一天收到通知。老师会通知你考试范围。
+> 期末考试那天要注意什么
+= not-says 收到通知
+= says 老师会通知你考试范围
+= staged 0
+
+## S05 意图表说是任务，句子里有钟点 → 照日程走，一张卡（22a 第 9 节，S01）
+frame add kind=task date=明天 time=晚上8点 title=交作业
+> 明天晚上8点提醒我交作业
+= card 交作业 | 2026-12-11 | 20:00 | 21:00
+= staged 1
+
+## S06 放了小组会以后再说「明天晚上8点提醒我交作业」→ 新的一张交作业，小组会不动（22a 9.1，M8；线 F 抽查时 3B 把小组会改成了 20:00）
+frame add date=周五 time=下午三点 title=小组会
+> 帮我设一个周五下午三点的小组会，提前半小时提醒我
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+= code T32
+# 下面这行只在脚本模型下用：线 F 抽查时 3B 给的就是 supply
+frame supply date=明天 time=晚上8点
+> 明天晚上8点提醒我交作业
+= not-says 已改成
+= staged 2
+= card 交作业 | 2026-12-11 | 20:00 | 21:00
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+
+## S07 放了卡以后「周六吧」「改成下午四点」「小组会周日吧」→ 同一张卡跟着改，待确认里显示的也跟着改（22a 9.1：M8 的 (b)、(a)、(c)；每一轮 S5 读回标题）
+# 照稿子写的 frame 用的是三档真模型 12-10 给的 act：1.5B 把「周六吧」读成 ask，三档都把后两句读成 change（模型的 act 越不过 M8）
+frame add date=周五 time=下午三点 title=小组会
+> 帮我设一个周五下午三点的小组会
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+frame ask date=周六
+> 周六吧
+= staged 1
+= card 小组会 | 2026-12-12 | 15:00 | 16:00
+frame change time=下午四点
+> 改成下午四点
+= staged 1
+= card 小组会 | 2026-12-12 | 16:00 | 17:00
+frame change date=周日 title=小组会
+> 小组会周日吧
+= staged 1
+= card 小组会 | 2026-12-13 | 16:00 | 17:00
+
+## S08 放了小组会以后「把明天的讲座改到周五」→ 小组会不动，这句照没放卡时的路走（线 F 12-10 17:20 的 (a′)；每轮读回小组会）
+frame add date=周五 time=下午三点 title=小组会
+> 帮我设一个周五下午三点的小组会
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+frame change date=周五 title=讲座
+reply 已经帮你把讲座改到周五了。
+> 把明天的讲座改到周五
+= code T40
+= buttons 新加一条 | 不用
+= staged 1
+= not-says 已改成
+= not-says 已经帮你
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+frame change time=下午四点
+> 改成下午四点
+= code T6
+= card 小组会 | 2026-12-11 | 16:00 | 17:00
+
+## S09 课表都加了三张卡，「改成下午四点」→ 问改哪一张，不猜；点了只改那一张；「把ABC205改到12月17日」→ 点了名的那张（(a′) 第二半）
+picture p2
+frame add
+> 帮我加进日历
+= code T7
+> !press all
+= staged 3
+frame change time=下午四点
+> 改成下午四点
+= code T38
+= buttons ABC101 Lecture | ABC123 Lab | ABC205 Tutorial
+= card ABC101 Lecture | 2026-12-14 | 09:00 | 10:00
+= card ABC123 Lab | 2026-12-16 | 14:00 | 16:00
+= card ABC205 Tutorial | 2026-12-18 | 10:00 | 11:00
+> !press card:1
+= card ABC123 Lab | 2026-12-16 | 16:00 | 17:00
+= card ABC101 Lecture | 2026-12-14 | 09:00 | 10:00
+= card ABC205 Tutorial | 2026-12-18 | 10:00 | 11:00
+= staged 3
+frame change date=12月17日 title=ABC205
+> 把ABC205改到12月17日
+= not-says 要改哪一张
+= card ABC205 Tutorial | 2026-12-17 | 10:00 | 11:00
+= card ABC123 Lab | 2026-12-16 | 16:00 | 17:00
+= card ABC101 Lecture | 2026-12-14 | 09:00 | 10:00
+= staged 3
+
+## S10 日历和待确认里都没有讲座，「把明天的讲座改到周五」→ T40，不放卡；点「新加一条」→ 新表问几点；说了几点才放卡（线 F 12-10 18:20 规则 C1 ①）
+frame change date=周五 title=讲座
+reply 已经帮你把讲座改到周五了。
+> 把明天的讲座改到周五
+= code T40
+= buttons 新加一条 | 不用
+= staged 0
+= not-says 已经帮你
+> !press c1:new
+= code T2
+= staged 0
+frame supply time=下午两点
+> 下午两点
+= card 讲座 | 2026-12-11 | 14:00 | 15:00
+
+## S11 日历里有两条讲座，「把讲座改到周五」→ 问改哪一条；点了日历里的一条 → 说没有改成，到日历页改（规则 C1 ②）
+entry 2026-12-14 | 10:00 | 12:00 | ABC123 讲座
+entry 2026-12-16 | 10:00 | 12:00 | ABC205 讲座
+frame change date=周五 title=讲座
+> 把讲座改到周五
+= code T41
+= buttons ABC123 讲座 | ABC205 讲座
+= staged 0
+> !press c1:pick:0
+= code T42
+= staged 0
+
+## S12 日历里只有一条明天的讲座，「把明天的讲座改到下周一」→ 照常走，但不收新卡；读回没改 → 说没有改成，模型的「已经改到」删掉（规则 C1 ③、S6-2）
+entry 2026-12-11 | 10:00 | 12:00 | ABC123 讲座
+frame change date=下周一 title=讲座
+reply 已经把讲座改到下周一了。
+> 把明天的讲座改到下周一
+= code T42
+= staged 0
+= not-says 已经把讲座改到
+= not-says 无需更改
+= not-says 不需要再更改
+= not-says schedule.add

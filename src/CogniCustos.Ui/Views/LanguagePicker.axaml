@@ -9,20 +9,20 @@
     every window header, so a second window never needs its own copy.
   -->
   <Grid>
-    <Button Classes="lang" Width="66" Height="40"
+    <Button Classes="lang" Height="40"
             Command="{Binding ToggleLanguageMenuCommand}"
             ToolTip.Tip="{DynamicResource Tip.Language}">
       <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
         <TextBlock Text="{Binding CurrentLanguageCode}" FontSize="15"
                    Foreground="{StaticResource Ink}" />
-        <TextBlock Classes="glyph" Text="{StaticResource GlyphChevronDown}" FontSize="10"
+        <TextBlock Classes="glyph langChevron" Text="{StaticResource GlyphChevronDown}" FontSize="10"
                    Foreground="{StaticResource InkFaint}" />
       </StackPanel>
     </Button>
 
     <Popup IsOpen="{Binding IsLanguageMenuOpen, Mode=TwoWay}"
            IsLightDismissEnabled="True"
-           Placement="BottomEdgeAlignedRight">
+           Placement="RightEdgeAlignedBottom" HorizontalOffset="8">
       <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}"
               BorderThickness="1" CornerRadius="10" Padding="6"
               BoxShadow="0 10 30 0 #1A000000">

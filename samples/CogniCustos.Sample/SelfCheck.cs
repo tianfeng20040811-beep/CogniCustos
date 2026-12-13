@@ -45,6 +45,16 @@ internal static partial class SelfCheck
         if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         Directory.CreateDirectory(root);
 
+        // design 39, Z2 (g): the real protector is set and one value goes through Windows DPAPI and back
+        if (SecretBox.Protector is null || SecretBox.Seal("made-up-key-39") is not { } sealedCheck
+            || sealedCheck.Contains("made-up-key-39") || SecretBox.Open(sealedCheck) != "made-up-key-39")
+        {
+            Console.WriteLine("CHECK FAIL: secrets are not sealed with DPAPI (design 39, Z2)");
+            return 1;
+        }
+
+        Console.WriteLine("secrets  : DPAPI round trip ok");
+
         try
         {
             var runtime = CogniCustosRuntime.Create(root);
@@ -83,10 +93,12 @@ internal static partial class SelfCheck
             Console.WriteLine($"approve  : blocks {before} -> {after}, pending left {stillPending}");
 
             // a two-landing-point set must show up as two rows on the incoming card
+            // 12-14 ruling: the day counts from today, so the check does not expire with the calendar
+            var rowsDay = DateTime.Today.AddDays(10).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             runtime.Gate.ProposeSet("two lands", "card shows one row per landing point", new[]
             {
-                new Change("tasks.add", """{"title":"row one","due":"2026-12-24","level":"short"}"""),
-                new Change("schedule.add", """{"date":"2026-12-24","start":"10:00","end":"11:00","title":"row two"}"""),
+                new Change("tasks.add", $$"""{"title":"row one","due":"{{rowsDay}}","level":"short"}"""),
+                new Change("schedule.add", $$"""{"date":"{{rowsDay}}","start":"10:00","end":"11:00","title":"row two"}"""),
             });
 
             var setRows = source.PendingCard().Items;
@@ -361,8 +373,18 @@ internal static partial class SelfCheck
             var routesOk = RouteChecks(root);
             var knowledgeOk = KnowledgeChecks(root);
             var imageOk = ImageChecks(root);
+            var picturesOk = PicturePdfChecks(root); // 12-07: picture-only PDFs
+            var ocrOk = ReaderOcrChecks(root); // design 27, 10.8: picture text kept per file
+            var marksOk = ReaderMarksChecks(root); // design 27, R7: page names and flags
             var readerOk = ReaderActionChecks(root); // design 14, 8.3
+            var evidenceOk = EvidenceChecks(); // design 27, 7.1
+            var notesOk = ReaderNotesChecks(root); // design 27, 7.1 item 9
+            var readerLanguageOk = ReaderLanguageChecks(); // design 23, S10
+            var modelListOk = ModelListChecks(root); // design 39, Z7 R6 and Z13c
+            var sampleLanguageOk = SampleLanguageChecks(root); // design 39, Z4
             var settingsKeptOk = RestartChecks(root); // user test 12-06, round 2: settings survive a restart
+            var linksOk = LinkChecks(root); // design 26
+            var headerOk = EvalOutputChecks(); // design 34, 5.5 and 10.1: evaluation output starts with build, model, time and has no path
             // design 08, 8.3: the measuring pipeline with a made-up streaming model and a small corpus
             var measureOk = Measure.DryRun(Path.Combine(root, "measure"), out var measureSummary);
             Console.WriteLine($"measure  : {measureSummary}, ok {measureOk}");
@@ -373,8 +395,23 @@ internal static partial class SelfCheck
             var captureOk = PortalCapture.InsideGitWorkTree(Path.Combine(fakeRepo, "portal-fixtures"))
                             && (!PortalCapture.InsideGitWorkTree(Path.Combine(root, "capture-plain")) || PortalCapture.InsideGitWorkTree(root));
             Console.WriteLine($"capture  : refuses a folder in a repository {captureOk}");
+            // design 24, 7.1: 检查这台电脑 keeps going past a row that throws and names no user folder, user or computer
+            var (envOk, envSummary) = EnvCheck.SelfTest();
+            Console.WriteLine($"envcheck : {envSummary}, ok {envOk}");
+            // 12-10 ruling (22:35): Ollama on a closed port with the shipped picture reader does not say pictures cannot be read
+            var (ollamaRowOk, ollamaRowSummary) = EnvCheck.OllamaRowTest();
+            Console.WriteLine($"envcheck : Ollama row {ollamaRowSummary}, ok {ollamaRowOk}");
+            envOk &= ollamaRowOk;
+            // 12-11 ruling: a role set to an Ollama model that cannot be reached fails the row and says the built-in model stands in
+            var (chosenRowOk, chosenRowSummary) = EnvCheck.OllamaChosenRowTest();
+            Console.WriteLine($"envcheck : Ollama row, model chosen: {chosenRowSummary}, ok {chosenRowOk}");
+            envOk &= chosenRowOk;
+            // 12-11 ruling (03:36): a vision model chosen in Settings that cannot be reached fails the row too
+            var (visionRowOk, visionRowSummary) = EnvCheck.OllamaVisionChosenRowTest();
+            Console.WriteLine($"envcheck : Ollama row, vision model chosen: {visionRowSummary}, ok {visionRowOk}");
+            envOk &= visionRowOk;
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && measureOk && captureOk && readerOk && settingsKeptOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && measureOk && captureOk && readerOk && settingsKeptOk && envOk && picturesOk && marksOk && evidenceOk && notesOk && readerLanguageOk && modelListOk && sampleLanguageOk && ocrOk && linksOk && headerOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

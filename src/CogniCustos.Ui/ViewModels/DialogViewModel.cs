@@ -34,6 +34,14 @@ public enum DialogKind
 
     /// <summary>Design 06, F6: an unconfirmed piece, shown as the application read it.</summary>
     RawMaterial,
+    /// <summary>Design 21, Y4: closing the window while something would be lost.</summary>
+    QuitAsk,
+
+    /// <summary>Design 26, R18: open a class link that is not on a usual meeting site, or is not encrypted.</summary>
+    OpenLink,
+
+    /// <summary>Design 39, Z3: 清除读到的邮件和网页原文, the second step.</summary>
+    ReadTextClear,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>
@@ -59,6 +67,8 @@ public sealed class DialogViewModel : ObservableObject
     private bool _bodyWithEntry;
     private InboxEntry? _entry;
     private PendingEditViewModel? _form;
+    private string _rememberText = string.Empty;
+    private bool _remember;
 
     public DialogViewModel()
     {
@@ -135,12 +145,25 @@ public sealed class DialogViewModel : ObservableObject
         set => Set(ref _composerText, value);
     }
 
+    /// <summary>Design 26, R18: a tick box under the body ("don't ask again for this site"); empty: none.</summary>
+    public string RememberText => _rememberText;
+
+    public bool ShowRemember => _rememberText.Length > 0;
+
+    public bool Remember
+    {
+        get => _remember;
+        set => Set(ref _remember, value);
+    }
+
     public void Open(DialogKind kind, string title, string body,
         IEnumerable<DialogButton> buttons, bool composer = false, bool editor = false,
         string editorText = "", string composerText = "", InboxEntry? entry = null, PendingEditViewModel? form = null,
-        bool bodyWithEntry = false, bool stays = false)
+        bool bodyWithEntry = false, bool stays = false, string remember = "")
     {
         _kind = kind;
+        _rememberText = remember;
+        Remember = false;
         _stays = stays;
         _form = form;
         _title = title;
@@ -164,11 +187,17 @@ public sealed class DialogViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowBody));
         OnPropertyChanged(nameof(Form));
         OnPropertyChanged(nameof(HasForm));
+        OnPropertyChanged(nameof(RememberText));
+        OnPropertyChanged(nameof(ShowRemember));
     }
 
     public void Close()
     {
         _kind = DialogKind.None;
+        _rememberText = string.Empty;
+        Remember = false;
+        OnPropertyChanged(nameof(RememberText));
+        OnPropertyChanged(nameof(ShowRemember));
         _stays = false;
         _entry = null;
         _form = null;

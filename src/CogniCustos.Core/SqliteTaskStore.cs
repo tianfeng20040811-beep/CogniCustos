@@ -263,20 +263,20 @@ public sealed class SqliteScheduleStore : IScheduleStore
         return conn;
     }
 
-    public Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default)
+    public Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default, string? link = null)
     {
         using var conn = Open();
-        return Task.FromResult(Add(conn, null, date, start, end, title, taskId));
+        return Task.FromResult(Add(conn, null, date, start, end, title, taskId, link));
     }
 
-    /// <summary>Transactional form: joins the change set's transaction when one is given.</summary>
+    /// <summary>Transactional form: joins the change set's transaction when one is given. A link that is not an address is stored as none.</summary>
     internal int Add(Microsoft.Data.Sqlite.SqliteConnection conn, System.Data.Common.DbTransaction? tx,
-        string date, string start, string end, string title, int? taskId)
+        string date, string start, string end, string title, int? taskId, string? link = null)
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = (Microsoft.Data.Sqlite.SqliteTransaction?)tx;
         cmd.CommandText = """
-            INSERT INTO schedule_blocks(date, start, end, title, task_id) VALUES ($d, $s, $e, $t, $id);
+            INSERT INTO schedule_blocks(date, start, end, title, task_id, link) VALUES ($d, $s, $e, $t, $id, $link);
             SELECT last_insert_rowid();
             """;
         cmd.Parameters.AddWithValue("$d", date);
@@ -284,6 +284,7 @@ public sealed class SqliteScheduleStore : IScheduleStore
         cmd.Parameters.AddWithValue("$e", end);
         cmd.Parameters.AddWithValue("$t", title);
         cmd.Parameters.AddWithValue("$id", (object?)taskId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$link", (object?)MeetingLinks.Valid(link)?.AbsoluteUri ?? DBNull.Value);
         return Convert.ToInt32(cmd.ExecuteScalar());
     }
 
@@ -296,7 +297,7 @@ public sealed class SqliteScheduleStore : IScheduleStore
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT id, date, start, end, title, task_id FROM schedule_blocks
+            SELECT id, date, start, end, title, task_id, link FROM schedule_blocks
             WHERE archived_at IS NULL AND date >= $from AND date <= $to
             ORDER BY date ASC, start ASC;
             """;
@@ -311,9 +312,28 @@ public sealed class SqliteScheduleStore : IScheduleStore
                 reader.GetString(2),
                 reader.GetString(3),
                 reader.GetString(4),
-                reader.IsDBNull(5) ? null : reader.GetInt32(5)));
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
         }
         return Task.FromResult<IReadOnlyList<ScheduleBlock>>(list);
+    }
+
+    /// <summary>Design 26, R14, R15: sets or (null, empty) clears the link of a block that is not archived.</summary>
+    public Task<bool> SetLinkAsync(int id, string? link, CancellationToken ct = default)
+    {
+        object value = DBNull.Value;
+        if (!string.IsNullOrWhiteSpace(link))
+        {
+            if (MeetingLinks.Valid(link) is not { } u) return Task.FromResult(false);
+            value = u.AbsoluteUri;
+        }
+
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE schedule_blocks SET link = $link WHERE id = $id AND archived_at IS NULL;";
+        cmd.Parameters.AddWithValue("$link", value);
+        cmd.Parameters.AddWithValue("$id", id);
+        return Task.FromResult(cmd.ExecuteNonQuery() == 1);
     }
 
     public Task<bool> UpdateAsync(int id, string date, string start, string end, string title, CancellationToken ct = default)

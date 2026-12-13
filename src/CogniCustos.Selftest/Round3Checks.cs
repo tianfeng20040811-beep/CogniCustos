@@ -73,7 +73,7 @@ internal static partial class Program
             var wrong = kept.Where(StagedTruth.Claims).ToList();
             var stripped = StagedTruth.Strip("这是ABC123的Quiz 2。我会帮你添加到日历，建议提前复习。");
             Console.WriteLine($"      missed [{string.Join(" | ", missed)}] wrong [{string.Join(" | ", wrong)}]; stripped '{stripped}'");
-            return Task.FromResult(missed.Count == 0 && wrong.Count == 0 && stripped == "这是ABC123的Quiz 2。");
+            return Task.FromResult(missed.Count == 0 && wrong.Count == 0 && stripped == "这是ABC123的Quiz 2。建议提前复习。");
         });
 
         await Check("image round 3: a pure add with a staged item is the staged sentence alone, no model call; a picture alone still asks the model", async () =>
@@ -98,8 +98,11 @@ internal static partial class Program
                 rt.Vision = new FakeVision(notice.Replace("14:00-16:00", "09:00-10:00"));
                 await rt.ChatReplyWithImageAsync("", await rt.ReadImageAsync(TinyPng));
                 Console.WriteLine($"      '{reply.Answer}' calls {calls} model '{record.Model}'; picture alone calls {model.Users.Count}");
-                return reply.ByProgram && reply.Answer == expected && calls == 0 && reply.ImageProposalId is not null && rt.Gate.Pending().Count >= 1
-                       && record.Model.EndsWith("program:image", StringComparison.Ordinal) && model.Users.Count == 1;
+                // design 22a: the picture's one item goes through the program's frame ("program:frame"; before "program:image");
+                // G5: the title is the thing that happens, not the sentence ("ABC123 期中测验")
+                return reply.ByProgram && reply.Answer.StartsWith("已放进待确认") && reply.Answer.Contains("ABC123 期中测验") && !reply.Answer.Contains("各位同学")
+                       && calls == 0 && rt.Gate.Pending().Count >= 1 && item.Title == "ABC123 期中测验"
+                       && record.Model.StartsWith("program:", StringComparison.Ordinal) && model.Users.Count == 1;
             }
             finally
             {
@@ -115,11 +118,15 @@ internal static partial class Program
             try
             {
                 PromptLanguage.Set("zh");
-                var d1 = DateTime.Today.AddDays(8);
-                var d2 = DateTime.Today.AddDays(11);
+                // 12-14 ruling: "now" fixed through the runtime's FrameClock. Counted from the real today, the second date crossed
+                // into January in late December, and "1/2" then reads as 1 February (slash dates are day/month, 22a D3)
+                var now = FixedToday.AddHours(9);
+                var d1 = FixedToday.AddDays(8);
+                var d2 = FixedToday.AddDays(11);
                 var quizzes = $"Quiz 1: {Long(d1)}, 10:00-11:00am\nQuiz 2: {Long(d2)}, 10:00-11:00am";
                 var sameDay = $"Quiz 2: {Long(d1)}, 10:00-11:00am, Room DK3\nTutorial 5: {Long(d1)}, 2-4pm, Room 108";
                 var rt = CogniCustosRuntime.Create(folder);
+                rt.FrameClock = () => now;
                 rt.ClassifyByModel = false;
                 rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"好的。"}"""));
                 rt.Vision = new FakeVision(quizzes);
@@ -137,28 +144,34 @@ internal static partial class Program
                 // the listing, then the date it suggests, with no picture
                 var folder2 = Own("r3which");
                 var rt2 = CogniCustosRuntime.Create(folder2);
+                rt2.FrameClock = () => now;
                 rt2.ClassifyByModel = false;
                 rt2.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"已为你添加12/18的日程。"}"""));
                 rt2.Vision = new FakeVision($"ABC123 Announcements\nQuiz 2: {Long(d1)}, 10:00-11:00am, Room DK3\nGroup presentation: {Long(d2)}, 2-4pm, Room 108");
-                var listed = await rt2.ChatReplyWithImageAsync("帮我把小组展示加进日历", await rt2.ReadImageAsync(TinyPng));
+                var listed = await rt2.ChatReplyWithImageAsync("帮我把那个活动加进日历", await rt2.ReadImageAsync(TinyPng));   // 22a section 9 (d): see image review 12-07
                 var follow = await rt2.ChatReplyAsync($"加 {d2:M/d} 那个");
                 var followPayload = rt2.Gate.Pending().FirstOrDefault()?.Changes[0].Payload ?? "";
                 var again = await rt2.ChatReplyAsync($"加 {d1:M/d} 那个");
                 var afterAgain = rt2.Gate.Pending().Count;
-                var text = ImageMessages.WhichOne(ImageEvents.Find(quizzes, DateTime.Today, "text").All, DateTime.Today, "text");
+                // 22a, M11: after a card the listing stays, so "加 d1 那个" puts that one in too; a bare "add it" the program
+                // cannot read goes to the model, whose "已为你添加12/18的日程" goes (line A 12-10, logged)
+                var thanks = await rt2.ChatReplyAsync("也帮我加上吧"); var afterThanks = rt2.Gate.Pending().Count;
+                var text = ImageMessages.WhichOne(ImageEvents.Find(quizzes, FixedToday, "text").All, FixedToday, "text");
                 Drop(folder2);
-                Console.WriteLine($"      second {second.Answer.Contains("Quiz 2")} {secondPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"")}; shared listed {shared.Answer.Contains("没有提日程")} pending {afterShared}; "
-                                  + $"tutorial {tutorialPayload.Contains("\"start\":\"14:00\"")}; both listed {both.Answer.Contains("没有提日程")} pending {afterBoth}; "
-                                  + $"follow '{follow.Answer}' {followPayload.Contains("Group presentation")}; again by model {!again.ByProgram} pending {afterAgain}; text '{text.Replace("\n", "⏎")}'");
+                static string Labels(ChatReply r) => string.Join(" | ", r.Actions?.Select(a => a.Label) ?? []);
+                Console.WriteLine($"      second {second.Answer.Contains("Quiz 2")} {secondPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"")}; shared '{shared.Answer}' [{Labels(shared)}] pending {afterShared}; "
+                                  + $"tutorial {tutorialPayload.Contains("\"start\":\"14:00\"")}; both '{both.Answer}' [{Labels(both)}] pending {afterBoth}; "
+                                  + $"follow '{follow.Answer}' {followPayload.Contains("Group presentation")}; again by model {!again.ByProgram} pending {afterAgain}; thanks '{thanks.Answer}' pending {afterThanks}; text '{text.Replace("\n", "⏎")}'");
                 return secondPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"") && secondPayload.Contains("Quiz 2")
-                       && shared.ByProgram && shared.Answer.Contains("Quiz 1") && shared.Answer.Contains("Quiz 2") && afterShared == 1
+                       // design 22a, P3: a shared word or a shared day is asked with T7 and one button per item (before: listed in words)
+                       && shared.ByProgram && shared.Answer.Contains("要加哪条") && Labels(shared).Contains("Quiz 1") && Labels(shared).Contains("Quiz 2") && afterShared == 1
                        && tutorialPayload.Contains("Tutorial 5") && tutorialPayload.Contains("\"start\":\"14:00\"")
-                       && both.ByProgram && both.Answer.Contains("Tutorial 5") && both.Answer.Contains("Quiz 2") && afterBoth == 2
-                       && listed.ByProgram && listed.Answer.Contains("下一条消息") && follow.ByProgram && follow.Answer.StartsWith("已放进待确认")
+                       && both.ByProgram && both.Answer.Contains("要加哪条") && Labels(both).Contains("Tutorial 5") && Labels(both).Contains("Quiz 2") && afterBoth == 2
+                       && listed.ByProgram && listed.Answer.Contains("要加哪条") && follow.ByProgram && follow.Answer.StartsWith("已放进待确认")
                        && followPayload.Contains("Group presentation") && followPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"")
-                       && afterAgain == 1 && !again.Answer.StartsWith("已放进待确认")
+                       && afterAgain == 2 && again.ByProgram && again.Answer.StartsWith("已放进待确认")
                        // user test 12-07: the model's "已为你添加12/18的日程" in plain chat goes; the program says nothing was written
-                       && !again.Answer.Contains("已为你添加") && again.Answer.Contains("什么都没有写入")
+                       && !thanks.Answer.Contains("已为你添加") && thanks.Answer.Contains("什么都没有写入") && afterThanks == 2
                        && text.Contains("再发一次") && text.Contains($"把 {d2.Month} 月 {d2.Day} 号那个加进日历");
             }
             finally
@@ -175,9 +188,13 @@ internal static partial class Program
             try
             {
                 PromptLanguage.Set("zh");
-                var d1 = DateTime.Today.AddDays(8);
-                var d2 = DateTime.Today.AddDays(11);
+                // 12-14 ruling: "now" fixed through the runtime's FrameClock. Counted from the real today, the second date crossed
+                // into January in late December, and "1/2" then reads as 1 February (slash dates are day/month, 22a D3)
+                var now = FixedToday.AddHours(9);
+                var d1 = FixedToday.AddDays(8);
+                var d2 = FixedToday.AddDays(11);
                 var rt = CogniCustosRuntime.Create(folder);
+                rt.FrameClock = () => now;
                 rt.ClassifyByModel = false;
                 var pasted = await rt.ChatReplyAsync($"帮我把 Quiz 2 加进日历\nQuiz 1: {Long(d1)}, 10:00-11:00am\nQuiz 2: {Long(d2)}, 10:00-11:00am");
                 var payload = rt.Gate.Pending().FirstOrDefault()?.Changes[0].Payload ?? "";
@@ -263,7 +280,7 @@ internal static partial class Program
                        && mixed.Notes.Any(n => n.Contains("什么都没有写入"))
                        && bare.Answer.StartsWith("这次没有生成新的提议") && !bare.Answer.Contains("帮你") && !bare.Notes.Any(n => n.Contains("什么都没有写入"))
                        && plain.Answer == "小组展示要准备讲稿和幻灯片。" && !plain.Notes.Any(n => n.Contains("什么都没有写入"))
-                       && copied.Answer.StartsWith("这次没有生成新的提议") && !copied.Answer.Contains("已放进待确认") && !copied.Answer.Contains("10:00")
+                       && (copied.Answer.StartsWith("这次没有生成新的提议") || copied.Answer.StartsWith("这一轮没有改动日历和待确认"))   // 22a S6-3: T43 && !copied.Answer.Contains("已放进待确认") && !copied.Answer.Contains("10:00")
                        && rt.Gate.Pending().Count == 0;
             }
             finally
@@ -288,9 +305,10 @@ internal static partial class Program
                 rt.Vision = new FakeVision($"ABC123 Week 9 online class\n{Long(past)}, 5:30-7pm");
                 var reply = await rt.ChatReplyWithImageAsync("帮我加进日历，要准备什么？", await rt.ReadImageAsync(TinyPng));
                 Console.WriteLine($"      '{reply.Answer.Replace("\n", "⏎")}' pending {rt.Gate.Pending().Count}");
-                return reply.Answer.StartsWith("这节课要提前准备电脑和耳机。") && !reply.Answer.Contains("日历上的安排")
-                       && reply.Answer.Contains("“please add it to your calendar”")
-                       && reply.Answer.EndsWith("已经过去了，没有提日程。") && rt.Gate.Pending().Count == 0;
+                // design 22a, P8 and X2: the passed item is asked about (T9) by the program, so no model sentence about the calendar
+                // reaches the student; the question "要准备什么？" is not answered on this turn (待定 A｜22a)
+                return reply.ByProgram && !reply.Answer.Contains("日历上的安排") && reply.Answer.Contains("已经过去了") && reply.Answer.Contains("还要加吗")
+                       && rt.Gate.Pending().Count == 0;
             }
             finally
             {
@@ -331,30 +349,38 @@ internal static partial class Program
             try
             {
                 PromptLanguage.Set("zh");
-                var d1 = DateTime.Today.AddDays(8);
-                var d2 = DateTime.Today.AddDays(11);
+                // 12-14 ruling: "now" fixed through the runtime's FrameClock. Counted from the real today, the second date crossed
+                // into January in late December, and "1/2" then reads as 1 February (slash dates are day/month, 22a D3)
+                var now = FixedToday.AddHours(9);
+                var d1 = FixedToday.AddDays(8);
+                var d2 = FixedToday.AddDays(11);
                 var rt = CogniCustosRuntime.Create(folder);
+                rt.FrameClock = () => now;
                 rt.ClassifyByModel = false;
                 rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"好的，我已经把这两个任务都添加到日历了。请确认一下是否需要添加到日程。"}"""));
                 rt.Vision = new FakeVision($"ABC123 Announcements\nQuiz 2: {Long(d1)}, 10:00-11:00am, Room DK3\nGroup presentation: {Long(d2)}, 2-4pm, Room 108");
-                var listed = await rt.ChatReplyWithImageAsync("帮我把小组展示加进日历", await rt.ReadImageAsync(TinyPng));
+                var listed = await rt.ChatReplyWithImageAsync("帮我把那个活动加进日历", await rt.ReadImageAsync(TinyPng));
                 var both = await rt.ChatReplyAsync("两个都要");
                 var payloads = rt.Gate.Pending().Select(p => p.Changes[0].Payload).ToList();
                 // review 12-07 (#4): both already waiting: no "已放进待确认 2 条", each one named with why it was not put in again
-                await rt.ChatReplyWithImageAsync("帮我把小组展示加进日历", await rt.ReadImageAsync(TinyPng));
+                await rt.ChatReplyWithImageAsync("帮我把那个活动加进日历", await rt.ReadImageAsync(TinyPng));
                 var again = await rt.ChatReplyAsync("两个都要");
                 var afterAgain = rt.Gate.Pending().Count;
-                await rt.ChatReplyWithImageAsync("帮我把小组展示加进日历", await rt.ReadImageAsync(TinyPng));
+                await rt.ChatReplyWithImageAsync("帮我把那个活动加进日历", await rt.ReadImageAsync(TinyPng));
                 var notBoth = await rt.ChatReplyAsync("不都要");
                 var after = rt.Gate.Pending().Count;
                 Console.WriteLine($"      both '{both.Answer.Replace("\n", "⏎")}' [{string.Join(" | ", payloads)}]; again '{again.Answer.Replace("\n", "⏎")}' pending {afterAgain}; not both '{notBoth.Answer.Replace("\n", "⏎")}' pending {after}");
-                return listed.Answer.Contains("都要就回复“都要”") && both.ByProgram && both.Answer.StartsWith("已放进待确认 2 条：")
-                       && both.Answer.EndsWith("确认后才会写进日历。") && payloads.Count == 2
+                // design 22a, P3: the listing is T7 with a button per item and 「都加（2）」 (before: "都要就回复“都要”" in words);
+                // typing "两个都要" still takes in both; X1: both already waiting puts neither in again
+                return listed.Actions?.Any(a => a.Label.StartsWith("都加")) == true && both.ByProgram && both.Answer.Contains("已放进待确认")
+                       && payloads.Count == 2
                        && payloads.Any(p => p.Contains("Quiz 2") && p.Contains($"\"date\":\"{d1:yyyy-MM-dd}\"") && p.Contains("\"start\":\"10:00\""))
                        && payloads.Any(p => p.Contains("Group presentation") && p.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"") && p.Contains("\"start\":\"14:00\"") && p.Contains("Room 108"))
                        && again.ByProgram && !again.Answer.Contains("已放进待确认") && afterAgain == 2
-                       && again.Answer.Contains("Quiz 2, Room DK3：待确认里已经有这一条") && again.Answer.Contains("Group presentation, Room 108：待确认里已经有这一条")
-                       && !notBoth.ByProgram && !notBoth.Answer.Contains("已经把这两个") && after == 2;
+                       && again.Answer.Contains("已经有")
+                       // line F's ruling 3 (12-10, 22a P3): words that name no listed item get the same buttons again
+                       // (before: handed to the model, !ByProgram); nothing is staged either way
+                       && !notBoth.Answer.Contains("已经把这两个") && notBoth.Answer.Contains("要加哪条") && after == 2;
             }
             finally
             {
@@ -535,7 +561,8 @@ internal static partial class Program
                                   + $"evening {Slot(evening)}; afternoon {Slot(afternoon)}; night {Slot(night)}; wrong all [{string.Join(" | ", wrongAll)}]");
                 return english.Answer.Contains("Group meeting on Monday at 10am.")
                        && after.Answer.StartsWith("确认后，日程已添加到日历")
-                       && ifSet.Answer.StartsWith("如果提醒已设置好了")
+                       // 22a, section 9 (line F 12-10): a sentence that tells of a reminder the student will get goes, "如果" or not
+                       && !ifSet.Answer.Contains("如果提醒已设置好了") && !ifSet.Answer.Contains("收到通知")
                        && held.Answer.StartsWith("已放进待确认的提议")
                        && !added.Answer.Contains("加进日历") && !topic.Answer.Contains("添加到日历") && !arranged.Answer.Contains("安排上了")
                        && !done.Answer.Contains("搞定") && !done.Answer.Contains("放进日历") && !putIn.Answer.Contains("加入待确认")

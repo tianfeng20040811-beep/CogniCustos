@@ -27,6 +27,9 @@ public interface ISpeechRecognizer
     /// </summary>
     Task<SpeechResult> ListenAsync(string culture, TimeSpan timeout, CancellationToken ct = default);
 
+    /// <summary>Design 29, step 2: the language and the words for the next dictations. Most recognisers ignore it.</summary>
+    void Configure(SpeechOptions options) { }
+
     /// <summary>
     /// User test 12-06 (#17): listen on, phrase after phrase (each handed to <paramref name="phrase"/>), until the student
     /// stops it or <paramref name="limits"/> say so. A recogniser that cannot listen on hears one utterance.
@@ -51,16 +54,33 @@ public sealed class VoiceInput
 {
     private readonly ISpeechRecognizer _system;
     private readonly ISpeechRecognizer? _model;
+    private bool _wantModel;
 
     public VoiceInput(ISpeechRecognizer system, ISpeechRecognizer? model = null, bool preferModel = false)
     {
         _system = system;
         _model = model;
-        PreferModel = preferModel && model is { IsAvailable: true };
+        _wantModel = preferModel;
     }
 
-    /// <summary>True when the person asked for the model engine (only honoured if installed).</summary>
-    public bool PreferModel { get; private set; }
+    /// <summary>True when the person asked for the model engine and it can answer now.</summary>
+    public bool PreferModel => _wantModel && _model is { IsAvailable: true };
+
+    /// <summary>Design 29, R19: the local model was chosen (it may still be falling back).</summary>
+    public bool WantsModel => _wantModel && _model is not null;
+
+    /// <summary>R5 and R19: the model was chosen but Windows answers; why (T8 or T9), else null.</summary>
+    public string? FallbackReason => WantsModel && !PreferModel ? _model!.Detail : null;
+
+    /// <summary>The model recogniser, if this build has one.</summary>
+    public ISpeechRecognizer? Model => _model;
+
+    /// <summary>Design 29, step 2: passed to both recognisers.</summary>
+    public void Configure(SpeechOptions options)
+    {
+        _system.Configure(options);
+        _model?.Configure(options);
+    }
 
     public IReadOnlyList<ISpeechRecognizer> Recognizers =>
         _model is null ? [_system] : [_system, _model];
@@ -84,15 +104,13 @@ public sealed class VoiceInput
     {
         if (!useModel)
         {
-            PreferModel = false;
+            _wantModel = false;
             return null;
         }
 
         if (_model is null) return PromptLanguage.L("这个构建没有接入语音识别模型。", "This build has no speech recognition model attached.");
-        if (!_model.IsAvailable) return _model.Detail;
-
-        PreferModel = true;
-        return null;
+        _wantModel = true; // R19: the choice holds; Windows answers meanwhile and the row says why
+        return _model.IsAvailable ? null : _model.Detail;
     }
 
     /// <summary>Capture one utterance with whichever recogniser is active.</summary>

@@ -25,6 +25,9 @@ public sealed record MailReadOutcome(long ReadId, DateTimeOffset At, string Trig
 {
     /// <summary>Review T4 (12-07): mails read before and judged again by "check the last two weeks again"; not counted as new.</summary>
     public int Rechecked { get; init; }
+
+    /// <summary>Design 28: mails from important senders handled in this read (new or rechecked).</summary>
+    public int Listed { get; init; }
 }
 
 /// <summary>What the program read in one mail and what it proposed (R20, R22, R23). No body: that stays in the raw zone.</summary>
@@ -38,7 +41,27 @@ public sealed record MailFacts(
     string TimeKind,
     string? ProposedDate, string? ProposedStart, string? ProposedEnd,
     string? ProposalId,
-    string? SkipReason = null);
+    string? SkipReason = null)
+{
+    /// <summary>Design 28, R11: the list entry the sender matched; null when the mail is not from an important sender.</summary>
+    public string? ImpSender { get; init; }
+
+    /// <summary>Design 28, R12, R16: assignment / exam / change / notice / reply.</summary>
+    public string? Topic { get; init; }
+
+    /// <summary>"rule" or "model".</summary>
+    public string? TopicBy { get; init; }
+
+    /// <summary>Design 28, R13: the host names of the mail's links (at most five).</summary>
+    public IReadOnlyList<string> LinkHosts { get; init; } = [];
+
+    /// <summary>Design 28, R17: one sentence by the model on this computer; null until written.</summary>
+    public string? Summary { get; init; }
+
+    public string? SummaryLang { get; init; }
+    public string? DigestModel { get; init; }
+    public int DigestTries { get; init; }
+}
 
 /// <summary>The mail ledger: one row per read, one row per mail (design 11, 6.3). Not searched, not given to a model.</summary>
 public sealed class MailLog
@@ -68,15 +91,41 @@ public sealed class MailLog
     public void Add(MailFacts f)
     {
         using var conn = Open();
+        // design 28, R20: a row written again keeps its summary, the model's category and the tries
+        string? keptSummary = null, keptLang = null, keptModel = null, keptTopic = null, keptBy = null;
+        var keptTries = 0;
+        using (var old = conn.CreateCommand())
+        {
+            old.CommandText = "SELECT summary, summary_lang, digest_model, digest_tries, imp_topic, imp_topic_by FROM mail_messages WHERE key = $k;";
+            old.Parameters.AddWithValue("$k", f.Key);
+            using var r = old.ExecuteReader();
+            if (r.Read())
+            {
+                string? S(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+                (keptSummary, keptLang, keptModel, keptTries) = (S(0), S(1), S(2), r.GetInt32(3));
+                if (S(5) == "model") (keptTopic, keptBy) = (S(4), "model");
+            }
+        }
+
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT OR REPLACE INTO mail_messages (key, read_id, artifact_id, source_kind, mailbox, folder, subject, sender_name,
                 sender_address, sent_at, preview, attachments, was_html, truncated, label, category, found_date, found_clock,
-                found_end, found_place, evidence, time_kind, proposed_date, proposed_start, proposed_end, proposal_id, skip_reason, source_ref)
+                found_end, found_place, evidence, time_kind, proposed_date, proposed_start, proposed_end, proposal_id, skip_reason, source_ref,
+                imp_sender, imp_topic, imp_topic_by, link_hosts, summary, summary_lang, digest_model, digest_tries)
             VALUES ($key, $read, $art, $kind, $mailbox, $folder, $subject, $name, $addr, $sent, $preview, $att, $html, $trunc, $label,
-                $cat, $fd, $fc, $fe, $fp, $ev, $tk, $pd, $ps, $pe, $pid, $skip, $ref);
+                $cat, $fd, $fc, $fe, $fp, $ev, $tk, $pd, $ps, $pe, $pid, $skip, $ref,
+                $imp, $topic, $by, $hosts, $sum, $lang, $dm, $tries);
             """;
         object Db(object? v) => v ?? DBNull.Value;
+        cmd.Parameters.AddWithValue("$imp", Db(f.ImpSender));
+        cmd.Parameters.AddWithValue("$topic", Db(keptTopic ?? f.Topic));
+        cmd.Parameters.AddWithValue("$by", Db(keptBy ?? f.TopicBy));
+        cmd.Parameters.AddWithValue("$hosts", JsonSerializer.Serialize(f.LinkHosts));
+        cmd.Parameters.AddWithValue("$sum", Db(keptSummary ?? f.Summary));
+        cmd.Parameters.AddWithValue("$lang", Db(keptLang ?? f.SummaryLang));
+        cmd.Parameters.AddWithValue("$dm", Db(keptModel ?? f.DigestModel));
+        cmd.Parameters.AddWithValue("$tries", Math.Max(keptTries, f.DigestTries));
         cmd.Parameters.AddWithValue("$key", f.Key);
         cmd.Parameters.AddWithValue("$read", f.ReadId);
         cmd.Parameters.AddWithValue("$art", Db(f.ArtifactId));
@@ -199,8 +248,106 @@ public sealed class MailLog
     private const string Columns = """
         key, read_id, artifact_id, source_kind, mailbox, folder, subject, sender_name, sender_address, sent_at, preview, attachments,
         was_html, truncated, label, category, found_date, found_clock, found_end, found_place, evidence, time_kind, proposed_date,
-        proposed_start, proposed_end, proposal_id, skip_reason
+        proposed_start, proposed_end, proposal_id, skip_reason,
+        imp_sender, imp_topic, imp_topic_by, link_hosts, summary, summary_lang, digest_model, digest_tries
         """;
+
+    /// <summary>Design 28, R14: rows from important senders still without a summary, newest first.</summary>
+    public IReadOnlyList<MailFacts> PendingDigest(DateTime since, int limit) => Query($"""
+        SELECT {Columns} FROM mail_messages
+        WHERE imp_sender IS NOT NULL AND summary IS NULL AND digest_tries < 2 AND (sent_at IS NULL OR substr(sent_at, 1, 10) >= $since)
+        ORDER BY sent_at DESC LIMIT $n;
+        """, ("$since", since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("$n", limit));
+
+    /// <summary>Design 28, R16–R18: one digest attempt; a null summary or topic leaves that column as it was.</summary>
+    /// <summary>
+    /// Design 39, Z3 (R2 ②): the mail rows of these texts lose what they quoted (preview, evidence line, summary) and their link to
+    /// the text; with no text left they are not summarised again (digest_tries 2). On a secure_delete connection.
+    /// </summary>
+    public int ClearText(IReadOnlyCollection<string> artifactIds)
+    {
+        if (artifactIds.Count == 0) return 0;
+        using var conn = Open();
+        using (var pragma = conn.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA secure_delete = ON;";
+            pragma.ExecuteNonQuery();
+        }
+
+        using var tx = conn.BeginTransaction();
+        var changed = 0;
+        foreach (var id in artifactIds)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE mail_messages SET preview = '', evidence = NULL, artifact_id = NULL, summary = NULL, summary_lang = NULL,
+                    digest_tries = 2
+                WHERE artifact_id = $a;
+                """;
+            cmd.Parameters.AddWithValue("$a", id);
+            changed += cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        return changed;
+    }
+
+    public void SetDigest(string key, string? topic, string? summary, string? summaryLang, string model, bool final = false)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE mail_messages SET digest_tries = CASE WHEN $final THEN MAX(digest_tries + 1, 2) ELSE digest_tries + 1 END, digest_model = $m,
+                imp_topic = COALESCE($topic, imp_topic), imp_topic_by = CASE WHEN $topic IS NULL THEN imp_topic_by ELSE 'model' END,
+                summary = COALESCE($sum, summary), summary_lang = CASE WHEN $sum IS NULL THEN summary_lang ELSE $lang END
+            WHERE key = $k;
+            """;
+        cmd.Parameters.AddWithValue("$k", key);
+        cmd.Parameters.AddWithValue("$m", model);
+        cmd.Parameters.AddWithValue("$final", final ? 1 : 0);   // real mail 12-11, ruling 2: not tried again
+        cmd.Parameters.AddWithValue("$topic", (object?)topic ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$sum", (object?)summary ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$lang", (object?)summaryLang ?? DBNull.Value);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Design 28, R26: rows from important senders sent on or after the start date (or with no date), newest first.</summary>
+    public IReadOnlyList<MailFacts> ListedSince(DateTime since, int limit = 600) => Query($"""
+        SELECT {Columns} FROM mail_messages
+        WHERE imp_sender IS NOT NULL AND (sent_at IS NULL OR substr(sent_at, 1, 10) >= $since)
+        ORDER BY sent_at DESC LIMIT $n;
+        """, ("$since", since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("$n", limit));
+
+    /// <summary>Design 28, 4: recent senders with their mail count, newest first; senders whose every mail looked like an ad are left out.</summary>
+    public IReadOnlyList<(string Name, string Address, int Count)> RecentSenders(int limit)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT lower(sender_address), max(sender_name), count(*), max(coalesce(sent_at, '')) AS newest
+            FROM mail_messages WHERE sender_address <> ''
+            GROUP BY lower(sender_address) HAVING sum(CASE WHEN label = 'promo' THEN 0 ELSE 1 END) > 0
+            ORDER BY newest DESC LIMIT $n;
+            """;
+        cmd.Parameters.AddWithValue("$n", limit);
+        using var r = cmd.ExecuteReader();
+        var list = new List<(string, string, int)>();
+        while (r.Read()) list.Add((r.GetString(1), r.GetString(0), r.GetInt32(2)));
+        return list;
+    }
+
+    private IReadOnlyList<MailFacts> Query(string sql, params (string Name, object Value)[] args)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+        using var r = cmd.ExecuteReader();
+        var list = new List<MailFacts>();
+        while (r.Read()) list.Add(Facts(r));
+        return list;
+    }
 
     private static MailFacts Facts(SqliteDataReader r)
     {
@@ -208,7 +355,11 @@ public sealed class MailLog
         return new MailFacts(r.GetString(0), r.GetInt64(1), S(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),
             r.GetString(7), r.GetString(8), S(9) is { } sent ? DateTimeOffset.Parse(sent, CultureInfo.InvariantCulture) : null,
             r.GetString(10), TryJson<List<string>>(r.GetString(11)) ?? [], r.GetInt32(12) == 1, r.GetInt32(13) == 1,
-            r.GetString(14), r.GetString(15), S(16), S(17), S(18), S(19), S(20), r.GetString(21), S(22), S(23), S(24), S(25), S(26));
+            r.GetString(14), r.GetString(15), S(16), S(17), S(18), S(19), S(20), r.GetString(21), S(22), S(23), S(24), S(25), S(26))
+        {
+            ImpSender = S(27), Topic = S(28), TopicBy = S(29), LinkHosts = TryJson<List<string>>(r.GetString(30)) ?? [],
+            Summary = S(31), SummaryLang = S(32), DigestModel = S(33), DigestTries = r.GetInt32(34),
+        };
     }
 
     private static T? TryJson<T>(string text)

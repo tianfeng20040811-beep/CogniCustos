@@ -320,8 +320,8 @@
       <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
                   IsVisible="{Binding StudyPlan.IsStaged}">
         <!-- discarding cannot be undone: the first press turns red and asks for a second -->
-        <Button Name="PlanDiscard" Classes="mini" Classes.ghost="{Binding !StudyPlan.DiscardArmed}"
-                Classes.danger="{Binding StudyPlan.DiscardArmed}" Content="{Binding StudyPlan.DiscardText}"
+        <Button Name="PlanDiscard" Classes.dangerOutline="{Binding !StudyPlan.DiscardArmed}"
+                Classes.mini="{Binding StudyPlan.DiscardArmed}" Classes.danger="{Binding StudyPlan.DiscardArmed}" Content="{Binding StudyPlan.DiscardText}"
                 Command="{Binding StudyPlan.DiscardCommand}" />
         <Button Name="PlanReplan" Classes="mini" Content="{Binding StudyPlan.ReplanText}"
                 Command="{Binding StudyPlan.ReplanCommand}" />
@@ -336,6 +336,8 @@
 
     <!-- B: what the colours mean, and what went wrong -->
     <StackPanel Grid.Row="1" Spacing="4" Margin="0,8,0,0">
+      <!-- design 21, Y8: how far the plan reaches -->
+      <TextBlock Name="PlanSevenDays" Classes="caption" Text="{DynamicResource Plan.SevenDays}" TextWrapping="Wrap" />
       <TextBlock Name="PlanCaption" Classes="caption" Text="{DynamicResource Plan.Caption}"
                  TextTrimming="CharacterEllipsis" IsVisible="{Binding StudyPlan.IsStaged}" />
       <!-- a draft from an earlier day says so (R11) -->

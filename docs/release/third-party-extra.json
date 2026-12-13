@@ -1,0 +1,155 @@
+{
+  "_about": "Design 39, Z7 R1: third-party components that are not described by a NuGet .nuspec (native libraries copied by build targets, the VC++ runtime, the built-in model). scripts\\third-party-notices.ps1 reads this file. 'files' are paths in the package (forward slashes, * allowed); 'inside' names the NuGet package(s) the files come from, empty when none; 'licenceFile' is a licence text inside that package, copied to licenses\\. Licence names are read from the source page or file, never from memory; see 最新\\实测记录_2026-12-10\\许可核对.txt.",
+  "items": [
+    {
+      "name": "llama.cpp (ggml, llama, mtmd)",
+      "version": "as built for LLamaSharp 0.30.0",
+      "files": [ "runtimes/win-x64/native/*/llama.dll", "runtimes/win-x64/native/*/ggml*.dll", "runtimes/win-x64/native/*/mtmd.dll" ],
+      "inside": [ "LLamaSharp.Backend.Cpu", "LLamaSharp.Backend.Vulkan.Windows" ],
+      "licence": "MIT",
+      "source": "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "PDFium",
+      "version": "as shipped in Docnet.Core 2.6.0",
+      "files": [ "pdfium.dll" ],
+      "inside": [ "Docnet.Core" ],
+      "licenceFile": "runtimes/win-x64/native/LICENSE",
+      "licence": "BSD-3-Clause (text in the PDFium LICENSE file inside Docnet.Core)",
+      "source": "https://pdfium.googlesource.com/pdfium/",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "SQLite",
+      "version": "as shipped in SQLitePCLRaw.lib.e_sqlite3 2.1.6",
+      "files": [ "e_sqlite3.dll" ],
+      "inside": [ "SQLitePCLRaw.lib.e_sqlite3" ],
+      "licence": "Public domain",
+      "source": "https://www.sqlite.org/copyright.html",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "Skia",
+      "version": "as shipped in SkiaSharp.NativeAssets.Win32 3.119.4",
+      "files": [ "libSkiaSharp.dll" ],
+      "inside": [ "SkiaSharp.NativeAssets.Win32" ],
+      "licence": "BSD-3-Clause (text in Skia's LICENSE file)",
+      "source": "https://github.com/google/skia/blob/main/LICENSE",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "HarfBuzz",
+      "version": "as shipped in HarfBuzzSharp.NativeAssets.Win32 8.3.1.3",
+      "files": [ "libHarfBuzzSharp.dll" ],
+      "inside": [ "HarfBuzzSharp.NativeAssets.Win32" ],
+      "licence": "Old MIT",
+      "source": "https://github.com/harfbuzz/harfbuzz/blob/main/COPYING",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "ANGLE",
+      "version": "as shipped in Avalonia.Angle.Windows.Natives 2.1.27548.20260419",
+      "files": [ "av_libglesv2.dll" ],
+      "inside": [ "Avalonia.Angle.Windows.Natives" ],
+      "licence": "BSD-3-Clause (text in the LICENSE file inside Avalonia.Angle.Windows.Natives)",
+      "source": "https://chromium.googlesource.com/angle/angle",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "WebView2 loader and .NET wrappers",
+      "version": "as shipped in Microsoft.Web.WebView2 1.0.4370.26",
+      "files": [ "WebView2Loader.dll", "runtimes/win-x64/native/WebView2Loader.dll", "Microsoft.Web.WebView2.*.dll" ],
+      "inside": [ "Microsoft.Web.WebView2" ],
+      "licence": "Microsoft WebView2 SDK licence (LICENSE.txt inside Microsoft.Web.WebView2, copied to licenses\\Microsoft.Web.WebView2.txt)",
+      "source": "https://www.nuget.org/packages/Microsoft.Web.WebView2",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "Inter typeface",
+      "version": "embedded in Avalonia.Fonts.Inter 12.1.6",
+      "files": [],
+      "inside": [ "Avalonia.Fonts.Inter" ],
+      "licence": "SIL Open Font License, Version 1.1",
+      "source": "https://github.com/rsms/inter/blob/master/LICENSE.txt",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "Microsoft Visual C++ runtime",
+      "version": "14.52.37029.0",
+      "files": [ "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll" ],
+      "inside": [],
+      "licence": "Microsoft Software License Terms (Visual Studio, Distributable Code)",
+      "source": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "Qwen2.5-1.5B-Instruct-GGUF (q4_k_m), the built-in model",
+      "version": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "files": [ "models/builtin/qwen2.5-1.5b-instruct-q4_k_m.gguf" ],
+      "inside": [],
+      "licence": "Apache-2.0",
+      "source": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "ONNX Runtime (offline OCR)",
+      "version": "1.32.0",
+      "files": [ "onnxruntime.dll", "runtimes/win-x64/native/onnxruntime.dll" ],
+      "inside": [ "Microsoft.ML.OnnxRuntime" ],
+      "licence": "MIT",
+      "source": "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.32.0 (https://github.com/microsoft/onnxruntime)",
+      "sha256": "onnxruntime.dll 348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042; package Microsoft.ML.OnnxRuntime a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db; package Microsoft.ML.OnnxRuntime.Managed 7a353aae8873bcd621ba959f23ded579c9b116a018eca7af6242d05ee3a4e753",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "PP-OCRv3 text detection model (ONNX)",
+      "version": "PP-OCRv3 mobile, as shipped in rapidocr-onnxruntime 1.2.3",
+      "files": [ "models/ocr/ch_PP-OCRv3_det_infer.onnx" ],
+      "inside": [],
+      "licence": "Apache-2.0",
+      "source": "https://pypi.org/project/rapidocr-onnxruntime/1.2.3/ (model from https://github.com/PaddlePaddle/PaddleOCR)",
+      "sha256": "3439588c030faea393a54515f51e983d8e155b19a2e8aba7891934c1cf0de526",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "PP-OCRv3 text recognition model (ONNX)",
+      "version": "PP-OCRv3 mobile, as shipped in rapidocr-onnxruntime 1.2.3",
+      "files": [ "models/ocr/ch_PP-OCRv3_rec_infer.onnx" ],
+      "inside": [],
+      "licence": "Apache-2.0",
+      "source": "https://pypi.org/project/rapidocr-onnxruntime/1.2.3/ (model from https://github.com/PaddlePaddle/PaddleOCR)",
+      "sha256": "897a3ededb38fee0dae2c1ccee38241f37df202c9509e3abca02e9217c5ee615",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "whisper.cpp (whisper, ggml-whisper, ggml-base-whisper, ggml-cpu-whisper, ggml-vulkan-whisper)",
+      "version": "as built for Whisper.net.Runtime 1.9.1",
+      "files": [ "runtimes/*/whisper.dll", "runtimes/*/ggml-whisper.dll", "runtimes/*/ggml-base-whisper.dll", "runtimes/*/ggml-cpu-whisper.dll", "runtimes/vulkan/win-x64/*whisper.dll" ],
+      "inside": [ "Whisper.net.Runtime", "Whisper.net.Runtime.Vulkan" ],
+      "licence": "MIT",
+      "source": "https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "Whisper.net.Runtime.Vulkan (whisper.cpp built with Vulkan, used only for large-v3-turbo on a discrete GPU)",
+      "version": "1.9.1",
+      "files": [ "runtimes/vulkan/win-x64/*.dll" ],
+      "inside": [ "Whisper.net.Runtime.Vulkan" ],
+      "licence": "MIT (licence expression in the package's .nuspec)",
+      "source": "https://www.nuget.org/packages/Whisper.net.Runtime.Vulkan/1.9.1 (project https://github.com/sandrohanea/whisper.net)",
+      "sha256": "package whisper.net.runtime.vulkan.1.9.1.nupkg 25fbea771d8aaffc4588a1d6aa1345a7bbc74912a8ada895d1695bbacfc1135a; ggml-vulkan-whisper.dll e325725c18b88bed00443a2ca4ac3d6fdb7587fb055b52c623df3b04e87fb039; ggml-cpu-whisper.dll 98120d5ebb99beb37a319d9de624ffdb61bfe528a9829f9a6a1a55af3dab06c5; ggml-base-whisper.dll 0faff6ab28a1e10dfc7319dc92608259d1f68aacb897b8dbff60323dce46bcb8; ggml-whisper.dll 4566056b3a710ffdf89c7627aa3ab7a73fb0f78374e14f13198628dcbf27cc2d; whisper.dll 56fe7c2e626fc0c981e87638d3e8c8bec39de8877636ac885929212b81ddb9ed",
+      "checked": "2026-12-10"
+    },
+    {
+      "name": "Whisper small speech model (ggml, q5_1)",
+      "version": "ggml-small-q5_1.bin from whisper.cpp's model repository",
+      "files": [ "models/speech/ggml-small-q5_1.bin" ],
+      "inside": [],
+      "licence": "MIT",
+      "source": "https://huggingface.co/ggerganov/whisper.cpp (weights from https://github.com/openai/whisper, MIT)",
+      "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+      "checked": "2026-12-10"
+    }
+  ]
+}

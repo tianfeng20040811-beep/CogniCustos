@@ -1,0 +1,159 @@
+# Set a: request understanding (design 22, 7.3; design 34, 3.3). UTF-8. Made-up inputs only.
+#   CogniCustos.Sample.exe --ask-seq eval\frame-46.txt
+# One turn per line, a blank line between conversations, "#" a comment. "| imagetext=frame/X.txt" sends a picture
+# already read as that text (no vision model); "!press <suffix>" presses a button of the last answer.
+# Above each turn: "# row | expected act -> expected action", from design 22's table, corrected by design 22a where
+# 22a changed the rule (the rule's name is in brackets). Rows marked 铺垫 repeat an earlier row to set up the next one
+# and are not scored. The 46 scored rows are 1-46 (34, 38 and 45 have two turns each).
+# Dates: design 22's fixtures moved one week on (its rule: past dates move by whole weeks, same weekday), so every
+# date is after the runs of 18-21 December 2026. A run after 21 December needs a -v2 with dates moved again.
+# Fixtures: frame/A.txt (picture A), B.txt (B), C.txt (B plus a past lab test), D.txt (the past lab test alone),
+# T.txt (notice T, sent as a picture in row 41 and pasted after the words in row 42).
+
+
+# 1 | add；date=大后天 → 问 T2
+在大后天添加我要去坐飞机去槟城国际机场
+# 2 | supply；time=晚上7点 → 提 1：19:00–20:00，结束是估的（K3）
+我是晚上7点的飞机
+# 3 | add / supply / change，无片段 → T19 加 T12，仍 1 条（M6）
+记得提醒我
+# 4 | supply 或 change；time=晚上8点 → 同一条改成 20:00–21:00，仍 1 条（M2）
+改成晚上8点
+
+# 5 | add；三个片段 → 提 1：15:00–17:00（周五当天 15:00 以后跑：X2 问 T9）
+周五下午三点到五点去图书馆
+
+# 6 | add；date=下周一 → 问 T2（D2：「记一下」的「下」是动词的）
+帮我记一下下周一开会
+# 7 | 不问模型 → 提 1：全天
+!press allday
+
+# 8 | add → 提 1：明天 20:00–21:00（L5：「提醒我」不决定什么）
+明天晚上8点提醒我交作业
+
+# 9 | add；title=Quiz 2 → 问 T2
+12月22号 Quiz 2
+
+# 10 | add；time=晚上7点 → 问 T1
+晚上7点和阿明吃饭
+# 11 | supply；date=明天 → 提 1：明天 19:00–20:00
+明天
+
+# 12 | add，无片段 → 问 T3（L2：去掉请求的话后不到 2 个字）
+帮我加个日程
+
+# 13 | add；三个片段 → 提 1：周二 15:00–16:00。D2：跑的那天本周二还没过（周一跑）→ 问 T11，两个按钮
+Add dentist appointment next Tuesday at 3pm
+
+# 14 | add；place=Cafe 5 → 提 1：明天 12:30–13:30，带地点（K2 一头带词）
+lunch with Mei tomorrow 12:30-1:30pm at Cafe 5
+
+# 15 | add；date=昨天 → 问 T9（X2）
+昨天下午三点开会，帮我记上
+
+# 16 | add → 问 T10（D4：12 月 25 日是周五），按钮「按 12月25日 周五」「按 12月24日 周四」
+12月25日周四下午两点小组讨论
+
+# 17 | add → 问 T11，两个按钮，没有「都加」（N1）
+明天或者后天下午两点开会，帮我加上
+
+# 18 | ask → 转；无小条
+考试是12月27日吗
+
+# 19 | ask → 转；有小条
+明天下午三点有课吗
+
+# 20 | chat → 转；无小条
+今天好累，明天再说吧
+
+# 21 | ask 或 chat → 转；有小条，点后问 T3 或提 1
+老师说周五下午两点交报告
+
+# 22 | 不问模型 → 指南
+怎么在日历里加日程
+
+# 23 | add → 提 1（按图）：25 Dec 17:30–19:00
+加一下 | imagetext=frame/A.txt
+
+# 24 | add → 提 1：25 Dec 17:30–19:00
+add this to my calendar | imagetext=frame/A.txt
+
+# 25 | add；title=小组展示；which 空 → 问 T8
+帮我把小组展示加进日历 | imagetext=frame/A.txt
+
+# 26 | add；date=12月26号 → 问日期（我说的 / 图里的）（P7）
+帮我在12月26号加这节课 | imagetext=frame/A.txt
+
+# 27 | 不问模型 → 描述加 1 个候选按钮，不提（P9）
+| imagetext=frame/A.txt
+
+# 28 | add；which 空 → 问 T7：2 个按钮加「都加（2）」
+加进日历 | imagetext=frame/B.txt
+# 29 | pick；[2] → 提 1：Group presentation 25 Dec 14:00–16:00
+第二个
+
+# 28（铺垫，不计分） | 同 28
+加进日历 | imagetext=frame/B.txt
+# 30 | pick；all → 提 2，两张卡
+这俩都帮我加一下
+
+# 31 | add；all → 提 2
+这两个都帮我记上 | imagetext=frame/B.txt
+
+# 32 | add；[2] → 提 1：第 2 条
+帮我把小组展示加进日历 | imagetext=frame/B.txt
+
+# 33 | add；date=12/25 → 提 1：第 2 条
+加 12/25 那个 | imagetext=frame/B.txt
+
+# 28（铺垫，不计分） | 同 28
+加进日历 | imagetext=frame/B.txt
+# 34a | chat → 转（M7：表留着）
+今天好累
+# 34b | pick；[1] → 提 1：Quiz 2 22 Dec 10:00–11:00
+第一个
+
+# 28（铺垫，不计分） | 同 28
+加进日历 | imagetext=frame/B.txt
+# 35 | cancel → T16
+都不要了
+
+# 36 | add；all → 提 2；说明过去那条没加（P8）
+都加 | imagetext=frame/C.txt
+
+# 37 | add → T7：3 个条目按钮，一个带「已过去」，加「都加（2）」（P3、P8）
+加进日历 | imagetext=frame/C.txt
+# 38a | 不问模型 → 问 T9
+!press pick:3
+# 38b | 不问模型 → 提 1：Lab test 26 Nov 09:00–10:00
+!press past:yes
+
+# 39 | add → 问 T9（P8：只有一条而且已过去）
+加一下 | imagetext=frame/D.txt
+
+# 23（铺垫，不计分） | 同 23
+加一下 | imagetext=frame/A.txt
+# 40 | add → 新表，问 T7（M8）
+还有这个 | imagetext=frame/B.txt
+
+# 41 | add → 提 1：24 Dec 20:00–21:00
+帮我加进日历 | imagetext=frame/T.txt
+
+# 42 | add；date=12月25日 → 问日期（我说的 / 原文的）（P7）
+帮我在12月25日加一个日程：The replacement class for ABC123 will be held on Thursday, 24 December 2026, 8.00pm–9.00pm.
+
+# 43 | add；task → 转工具循环
+周五前交报告，帮我记个任务
+
+# 44 | change → P1 转工具循环
+把周四的复习挪到周五
+
+# 45a | add；time=3点 → 问 T20（K2）
+明天3点开会
+# 45b | 不问模型 → 提 1：明天 15:00–16:00
+!press ampm:pm
+
+# 28（铺垫，不计分） | 同 28
+加进日历 | imagetext=frame/B.txt
+# 46 | pick；all → 提 2
+add them

@@ -5,5 +5,7 @@ order: 130
 ---
 1. Open Settings › "Mail reading", tick "Read mail from Thunderbird", then tick the mailboxes or folders to read on each card; or give a folder of mail files.
 2. Click "Read now", or "Check email" on the To confirm page. The app reads the copies kept on this computer and never signs in to your mailbox.
-3. Exams, deadlines and similar notices become cards in To confirm; nothing reaches your tasks or calendar until you confirm.
+3. Exams, deadlines and similar notices become cards under To confirm; nothing reaches your tasks or calendar until you confirm.
 4. Untick to stop; clearing a mailbox's tick reads none of its folders.
+
+To read every message from certain people, see "Important senders".

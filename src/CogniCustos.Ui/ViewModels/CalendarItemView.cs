@@ -14,7 +14,8 @@ namespace CogniCustos.Ui.ViewModels;
 /// <param name="PairedRef">A timed entry that is one thing with a task of the same name: that task's Ref.</param>
 public sealed record CalendarItemView(
     string Ref, string Kind, DateTime Day, TimeSpan? Start, TimeSpan? End, string Title,
-    bool AllDay = false, string RawTime = "", string? PairedRef = null, bool Waiting = false, string? ProposalId = null)
+    bool AllDay = false, string RawTime = "", string? PairedRef = null, bool Waiting = false, string? ProposalId = null,
+    LinkView? Link = null)
 {
     public const string Entry = "entry", Deadline = "deadline";
 
@@ -29,10 +30,12 @@ public sealed record CalendarItemView(
         var allDay = string.IsNullOrWhiteSpace(entry.Start) && string.IsNullOrWhiteSpace(entry.End);
         var start = ReadClock(entry.Start);
         var end = ReadClock(entry.End);
-        if (allDay) return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, null, null, entry.Title, AllDay: true);
+        if (allDay) return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, null, null, entry.Title, AllDay: true, Link: entry.Link);
         if (start is null)
-            return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, null, null, entry.Title, RawTime: $"{entry.Start}–{entry.End}");
-        return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, start, end is { } e && e > start ? e : null, entry.Title);
+            return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, null, null, entry.Title, RawTime: $"{entry.Start}–{entry.End}",
+                Link: entry.Link);
+        return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, start, end is { } e && e > start ? e : null, entry.Title,
+            Link: entry.Link);
     }
 
     /// <summary>"9:00" or "09:00", below 24:00.</summary>

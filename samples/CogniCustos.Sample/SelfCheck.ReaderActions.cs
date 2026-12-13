@@ -14,7 +14,7 @@ internal static partial class SelfCheck
             var runtime = CogniCustosRuntime.Create(home);
             var source = new RuntimeShellDataSource(runtime);
 
-            // 1: six defaults; add one, hide one, swap two, keep preferences; read back from the file
+            // 1: the built-in defaults (seven since design 33 N2); add one, hide one, swap two, keep preferences; read back from the file
             var defaults = source.ReaderActions();
             var list = defaults.Actions.ToList();
             var custom = new ReaderQuickAction(ReaderActionIds.NewCustom(), "Exam points", "List what could be examined here.", ReaderActionForms.Text, false, false, false);
@@ -36,7 +36,7 @@ internal static partial class SelfCheck
             var longName = source.SaveReaderActions(back.Actions.Append(custom with { Id = ReaderActionIds.NewCustom(), Name = "SWOT分析SWOT分析a" }).ToList()) is not null;
             var reset = source.ResetReaderActions() is null;
             var afterReset = source.ReaderActions();
-            var resetOk = reset && afterReset.Actions.Count == 6 && afterReset.Actions.All(a => a.BuiltIn && !a.Hidden)
+            var resetOk = reset && afterReset.Actions.Count == ReaderActionCatalog.BuiltIns.Count && /* design 33: seven */ afterReset.Actions.All(a => a.BuiltIn && !a.Hidden)
                           && afterReset.Preferences == new ReadingPreferences("en", "brief", false);
 
             // 3: a mind map through the lecture with a made-up model, read back by the outline reader
@@ -54,10 +54,21 @@ internal static partial class SelfCheck
                               && ReaderActionIds.BuiltIn.SequenceEqual(ReaderActionCatalog.BuiltIns.Select(b => b.Id))
                               && ReaderActionLimits.NameUnits("SWOT分析") == ReaderActionRules.NameUnits("SWOT分析");
 
-            var ok = defaults.Actions.Count == 6 && saved && prefsSaved && same && string.Join(",", stateFiles).Contains("settings.json")
-                     && twelve && thirteen && longName && resetOk && mapOk && constantsOk;
+            // 5: design 27, R73 and R80: highlights off in green and a map language survive a save from the settings page,
+            // which does not carry the map's language
+            var p0 = source.ReaderActions().Preferences;
+            var kept = source.SaveReadingPreferences(p0 with { MapLanguage = "both" }) is null
+                       && source.SaveReadingPreferences(p0 with { ShowHighlights = false, HighlightColour = "green", MapLanguage = null }) is null;
+            var p1 = new RuntimeShellDataSource(CogniCustosRuntime.Create(home)).ReaderActions().Preferences;
+            var newPrefsOk = kept && p1.MapLanguage == "both" && !p1.ShowHighlights && p1.HighlightColour == "green";
+            source.SaveReadingPreferences(p1 with { ShowHighlights = true, HighlightColour = "nonsense" });
+            var p2 = source.ReaderActions().Preferences;
+            newPrefsOk &= p2.ShowHighlights && p2.HighlightColour == "yellow";
+
+            var ok = defaults.Actions.Count == ReaderActionCatalog.BuiltIns.Count && saved && prefsSaved && same && string.Join(",", stateFiles).Contains("settings.json")
+                     && twelve && thirteen && longName && resetOk && mapOk && constantsOk && newPrefsOk;
             Console.WriteLine($"reader   : defaults {defaults.Actions.Count}, saved and read back {same}, state files [{string.Join(",", stateFiles)}], "
-                              + $"13th refused {thirteen}, long name refused {longName}, reset {resetOk}, map {parsed?.NodeCount} nodes, constants {constantsOk}, ok {ok}");
+                              + $"13th refused {thirteen}, long name refused {longName}, reset {resetOk}, map {parsed?.NodeCount} nodes, constants {constantsOk}, highlights and map language kept {newPrefsOk}, ok {ok}");
             return ok;
         }
         catch (Exception ex)

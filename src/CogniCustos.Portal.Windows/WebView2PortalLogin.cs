@@ -17,9 +17,10 @@ public sealed record PortalLoginTexts(string Title, string Hint, string Starting
 {
     public static PortalLoginTexts Default => new(
         PromptLanguage.L("登录学校门户", "Sign in to the school portal"),
-        PromptLanguage.L("在下面登录。程序看不到你输入的密码。", "Sign in below. The app cannot see the password you type."),
+        PromptLanguage.L("在下面登录。程序看不到你输入的密码。登录完成后，点右上角的「完成登录」。",
+            "Sign in below. The app cannot see the password you type. When you have signed in, click 'Done signing in' at the top right."),
         PromptLanguage.L("正在打开登录页…", "Opening the sign-in page…"),
-        PromptLanguage.L("完成登录", "Done"),
+        PromptLanguage.L("完成登录", "Done signing in"),
         PromptLanguage.L("取消", "Cancel"));
 }
 
@@ -83,12 +84,53 @@ public static class WebView2PortalLogin
     private static int _open;
     private static int _visualStyles;
 
+    /// <summary>The open sign-in window (it lives on its own thread), for <see cref="BringToFront"/>.</summary>
+    private static Form? _form;
+
     /// <summary>%LOCALAPPDATA%\CogniCustos\portal-profile.</summary>
     public static string DefaultProfileDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CogniCustos", ProfileFolderName);
 
     /// <summary>A sign-in window is open (its browser holds the profile folder).</summary>
     public static bool IsOpen => Volatile.Read(ref _open) > 0;
+
+    /// <summary>
+    /// Design 24, R7: the WebView2 Runtime is on this computer (the sign-in window needs it). An exception or an empty
+    /// version both count as not installed.
+    /// </summary>
+    public static bool RuntimeInstalled()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            return !string.IsNullOrWhiteSpace(CoreWebView2Environment.GetAvailableBrowserVersionString());
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Design 21, Y3: brings the open sign-in window to the front; does nothing when none is open.</summary>
+    public static void BringToFront()
+    {
+        var form = Volatile.Read(ref _form);
+        if (form is null || form.IsDisposed || !form.IsHandleCreated) return;
+        try
+        {
+            form.BeginInvoke(() =>
+            {
+                if (form.IsDisposed) return;
+                if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+                form.Activate();
+                form.BringToFront();
+            });
+        }
+        catch (InvalidOperationException)
+        {
+            // the window closed between the check and the call
+        }
+    }
 
     /// <summary>The portal's own site: the host itself or one of its subdomains (a dot boundary, so "xelearning.example" is not "elearning.example").</summary>
     public static bool IsPortalHost(string host, string portalHost)
@@ -361,6 +403,7 @@ public static class WebView2PortalLogin
                 }
             };
 
+            Volatile.Write(ref _form, form);
             Application.Run(form);
         }
         catch (Exception ex)
@@ -369,6 +412,7 @@ public static class WebView2PortalLogin
         }
         finally
         {
+            Volatile.Write(ref _form, null);
             registration.Dispose();
         }
     }

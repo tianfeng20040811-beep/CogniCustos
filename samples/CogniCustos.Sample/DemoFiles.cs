@@ -111,6 +111,34 @@ internal static class DemoFiles
         ],
     ];
 
+    /// <summary>
+    /// One made-up page on organisational behaviour for the merge point 2 microphone retest (待定 「麦克风第 5 句」):
+    /// written next to the others but not put into the knowledge base; the tester imports it and reads the
+    /// question aloud in close reading.
+    /// </summary>
+    public const string OrgBehaviour = "ABC310_Organisational_Behaviour.pdf";
+
+    public static IReadOnlyList<string[]> OrgBehaviourPages() =>
+    [
+        [
+            "# ABC310 Week 4: Working in groups",
+            "## Lecture handout (made up for the demo)",
+            "",
+            "Groupthink: members of a close group agree too quickly because they want",
+            "to keep the peace. Doubts are not said aloud, so weak ideas go unchallenged.",
+            "",
+            "Task Force: a small team formed for one clear job and a fixed time.",
+            "Members come from different units and the team ends when the job is done.",
+            "",
+            "Planning: deciding the goal, the steps, who does each step and by when,",
+            "before the work starts. A good plan also says how progress is checked.",
+            "",
+            "Groupthink vs Task Force: Groupthink is a way a group thinks badly;",
+            "a Task Force is a way to organise people. A Task Force can still fall",
+            "into Groupthink if nobody is asked to question its plan.",
+        ],
+    ];
+
     /// <summary>Writes all four files into <paramref name="folder"/>; returns their paths.</summary>
     public static IReadOnlyList<string> WriteAll(string folder, DateTime today)
     {
@@ -124,7 +152,9 @@ internal static class DemoFiles
         WriteNoticePng(png, lines);
         var txt = Path.Combine(folder, NoticeTxt);
         File.WriteAllText(txt, string.Join("\r\n", lines) + "\r\n", new System.Text.UTF8Encoding(false));
-        return [plan, notes, png, txt];
+        var ob = Path.Combine(folder, OrgBehaviour);
+        WritePdf(ob, OrgBehaviourPages(), cjk: false);
+        return [plan, notes, png, txt, ob];
     }
 
     private static SKTypeface Face(bool cjk, bool bold)

@@ -349,6 +349,35 @@ internal static partial class Program
             }
         });
 
+        // design 25, T7: the counts that have a .One key read right in English for one and for two
+        Test("english_counts_read_right_for_one", (_, _) =>
+        {
+            var was = Localizer.Current;
+            Localizer.SetLanguage(Localizer.English);
+            var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedIn), NextRead = PortalRead(fresh: 1, files: 2) };
+            var (shell, window) = PortalShell(source);
+            try
+            {
+                shell.ApplyLanguage(Localizer.English);
+                shell.OpenSettingsSection("Section.Portal");
+                Pump();
+                _ = shell.ReadPortalAsync();
+                PumpUntil(() => !shell.PortalReading, "the read to end");
+                Check(CountBlocks(window) == "1 new deadline|2 course files", $"one deadline, two files read {CountBlocks(window)}");
+
+                source.NextRead = PortalRead(fresh: 2, files: 1);
+                _ = shell.ReadPortalAsync();
+                PumpUntil(() => !shell.PortalReading, "the second read to end");
+                Check(CountBlocks(window) == "2 new deadlines|1 course file", $"two deadlines, one file read {CountBlocks(window)}");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+                Localizer.SetLanguage(was);
+            }
+        });
+
         Test("portal_result_shows_counts_or_the_no_change_sentence", (_, _) =>
         {
             var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedIn), NextRead = PortalRead(fresh: 2, changed: 1, files: 1, gone: 1) };
@@ -360,7 +389,7 @@ internal static partial class Program
                 _ = shell.ReadPortalAsync();
                 PumpUntil(() => !shell.PortalReading, "the read to end");
                 Check(CountBlocks(window) == "2 " + Localizer.Get("Portal.Count.New") + "|1 " + Localizer.Get("Portal.Count.Changed") + "|1 "
-                      + Localizer.Get("Portal.Count.Files") + "|1 " + Localizer.Get("Portal.Count.Gone"), $"the numbers read {CountBlocks(window)}");
+                      + Localizer.Get("Portal.Count.Files.One") + "|1 " + Localizer.Get("Portal.Count.Gone"), $"the numbers read {CountBlocks(window)}");
                 var see = Find<Button>(window, "PortalSeeInbox");
                 Check(see.IsEffectivelyVisible && (see.Content as string) == string.Format(Localizer.Get("Portal.SeeInbox"), 5), $"the link says {see.Content}");
                 Check(window.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("countBlock") && b.IsEffectivelyVisible)
@@ -373,7 +402,7 @@ internal static partial class Program
                 source.NextRead = PortalRead(fresh: 1, gone: 1);
                 _ = shell.ReadPortalAsync();
                 PumpUntil(() => !shell.PortalReading, "the second read to end");
-                Check(CountBlocks(window) == "1 " + Localizer.Get("Portal.Count.New") + "|1 " + Localizer.Get("Portal.Count.Gone"), $"zero numbers are shown: {CountBlocks(window)}");
+                Check(CountBlocks(window) == "1 " + Localizer.Get("Portal.Count.New.One") + "|1 " + Localizer.Get("Portal.Count.Gone"), $"zero numbers are shown: {CountBlocks(window)}");
 
                 // part of the pages missing: the numbers and one more sentence
                 source.NextRead = PortalRead(fresh: 1, problem: PortalProblem.Partial, missed: 2);
@@ -540,7 +569,7 @@ internal static partial class Program
             vm.OpenSettingsSection("Section.Privacy");
             Pump();
             var privacy = vm.Settings.Privacy;
-            Check(privacy.HasPortalRecords && privacy.PortalRecords.Count == 10, $"expected the demo's 10 portal rows, got {privacy.PortalRecords.Count}");
+            Check(privacy.HasPortalRecords && privacy.PortalRecords.Count == 11, $"expected the demo's 11 portal rows (Z1 added a refused one), got {privacy.PortalRecords.Count}");
             Check(privacy.PortalRecords.Select(r => r.Row.At).SequenceEqual(privacy.PortalRecords.Select(r => r.Row.At).OrderByDescending(t => t)),
                 "the portal record is not newest first");
             var section = w.GetVisualDescendants().OfType<ScrollViewer>().First(v => v.Name == "PrivacySection");
@@ -549,11 +578,13 @@ internal static partial class Program
             Check(block.TranslatePoint(new Avalonia.Point(0, 0), section)!.Value.Y >= outbound.TranslatePoint(new Avalonia.Point(0, outbound.Bounds.Height), section)!.Value.Y,
                 "the portal record is not below the outbound record");
             var chips = block.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("accessChip")).ToList();
-            Check(chips.Count == 10 && block.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("accessWhere")) == 10,
+            Check(chips.Count == 11 && block.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("accessWhere")) == 11,
                 "every portal request is not one row with its result and where it went");
             Check(!block.GetVisualDescendants().OfType<Border>().Any(b => b.Classes.Contains("decisionChip")), "the portal rows borrow the outbound record's chips");
             var refused = privacy.PortalRecords.Single(r => r.Row.Result == "not-allowed");
-            Check(refused.Failed && chips.Count(c => c.Classes.Contains("failed")) == 1, "a request that was not sent is not marked");
+            // the demo's refused read (design 39, Z1) is the second row that was not sent
+            Check(refused.Failed && privacy.PortalRecords.Single(r => r.Row.Result == "refused-signed-out").Failed
+                  && chips.Count(c => c.Classes.Contains("failed")) == 2, "a request that was not sent is not marked");
             Check(refused.ResultText == Localizer.Get("Privacy.Portal.Result.not-allowed") && refused.Where.StartsWith("accounts.example.com/", StringComparison.Ordinal),
                 $"the refusal is not in words with its site: {refused.ResultText} {refused.Where}");
 
@@ -611,7 +642,7 @@ internal static partial class Program
                 "在单独的窗口登录，程序看不到密码。",
                 "只读：不会提交作业，也不会改门户上的内容（门户会像平时一样记下你看过哪些页面）。",
                 "只读门户这一个网站，每次最多 24 页。",
-                "只在你点「读取一次」、在对话里明确说“重新读一下门户”，或你勾选了「每天自动读取一次」（每天 8:00 以后一次）时读。", // review B8 (12-07)
+                "只在你点「读一次」、在对话里明确说「重新读一下门户」，或你勾选了「每天自动读取一次」（每天 8:00 以后一次）时读。", // review B8 (12-07)
                 "确认后才写进任务和日程。",
                 "每次读取都记在「隐私设置 › 读取记录」里。",
                 "登录信息保存在这台电脑上，直到你退出并清除。",
@@ -625,7 +656,7 @@ internal static partial class Program
                 "each claim does not carry its tick");
 
             // the names the claims use are the ones on screen
-            Check(Localizer.Get("Portal.ReadOnce") == "读取一次" && Localizer.Get("Section.Privacy") == "隐私设置" && Localizer.Get("Privacy.Portal.Title") == "读取记录",
+            Check(Localizer.Get("Portal.ReadOnce") == "读一次" && Localizer.Get("Section.Privacy") == "隐私设置" && Localizer.Get("Privacy.Portal.Title") == "读取记录",
                 "a claim names a button or a place that is called otherwise");
             var links = PortalSection(w).GetVisualDescendants().OfType<Button>()
                 .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("textLink") && b.Name != "PortalSignOut" && b.Name != "PortalSeeInbox"
@@ -1052,6 +1083,36 @@ internal static partial class Program
             Check(!clear.IsEffectivelyEnabled, "清空记录 still works on an empty record");
         });
 
+        Test("privacy_read_text_clears_in_two_steps_with_counts", (vm, w) =>
+        {
+            // design 39, Z3: under the reading record; the second step names both counts; greyed once nothing is stored
+            vm.OpenSettingsSection("Section.Privacy");
+            Pump();
+            var privacy = vm.Settings.Privacy;
+            var clear = Find<Button>(w, "ReadTextClear");
+            Check(clear.IsEffectivelyVisible && clear.IsEffectivelyEnabled && privacy.ReadText == new ReadTextInfo(3, 1),
+                $"the row is not there with the demo's 3 mails and 1 page: {privacy.ReadText}");
+            clear.Command!.Execute(null);
+            Pump();
+            Check(vm.Dialog.IsOpen && vm.Dialog.Kind == DialogKind.ReadTextClear, "the clear did not ask first");
+            Check(vm.Dialog.Body == string.Format(Localizer.Get("Privacy.ClearRead.Body"), 3, 1), $"the second step does not say the counts: {vm.Dialog.Body}");
+            vm.Dialog.Buttons.Single(b => b.Text == Localizer.Get("Dialog.Cancel")).Command.Execute(null);
+            Pump();
+            Check(!vm.Dialog.IsOpen && privacy.HasReadText, "cancel cleared the text");
+            clear.Command!.Execute(null);
+            Pump();
+            var yes = vm.Dialog.Buttons.Single(b => b.Danger);
+            Check(yes.Text == Localizer.Get("Privacy.ClearRead.Yes"), "the second step is not the red 永久删除");
+            yes.Command.Execute(null);
+            Pump();
+            Check(!vm.Dialog.IsOpen && !privacy.HasReadText, "texts are still counted after the second yes");
+            Check(vm.Toast == string.Format(Localizer.Get("Privacy.ClearRead.Done"), 3, 1), $"clearing is not said with the counts: {vm.Toast}");
+            Check(!clear.IsEffectivelyEnabled, "the button still works with nothing stored");
+            Check(Find<TextBlock>(w, "ReadTextEmpty").IsEffectivelyVisible, "nothing says there is no text to clear");
+            Check(privacy.PortalRecords.Any(r => r.Row.Action == "clear-read" && r.ActionText == string.Format(Localizer.Get("Privacy.Portal.Action.clear-read"), "4")),
+                "the reading record has no line for the clear");
+        });
+
         Test("portal_sign_in_check_outcomes_are_one_sentence_each", (_, _) =>
         {
             foreach (var outcome in new[] { PortalSignInOutcome.Rejected, PortalSignInOutcome.Offline, PortalSignInOutcome.NotConfirmed })
@@ -1108,7 +1169,7 @@ internal static partial class Program
                 Check(after == "2 新的截止|1 课件" && after != before, $"the numbers did not follow the language: {after}");
                 Check(Find<Border>(window, "PortalLoginChip").GetVisualDescendants().OfType<TextBlock>().Single().Text!.EndsWith("确认登录有效", StringComparison.Ordinal),
                     "the sign-in chip did not follow the language");
-                Check((Find<Button>(window, "PortalRead").Content as string) == "读取一次" && Find<TextBlock>(window, "PortalLastRead").Text!.StartsWith("上次读取", StringComparison.Ordinal),
+                Check((Find<Button>(window, "PortalRead").Content as string) == "读一次" && Find<TextBlock>(window, "PortalLastRead").Text!.StartsWith("上次读取", StringComparison.Ordinal),
                     "the read step did not follow the language");
             }
             finally
@@ -1214,7 +1275,7 @@ internal static partial class Program
         .Select(name => Find<Border>(window, name))
         .Select(dot => dot.Classes.Contains("done") ? "d" : dot.Classes.Contains("now") ? "n" : "t"));
 
-    /// <summary>"2 new deadline(s)|1 time changed" as the number blocks read.</summary>
+    /// <summary>"2 new deadlines|1 time changed" as the number blocks read.</summary>
     private static string CountBlocks(ShellWindow window) => string.Join("|",
         Find<ItemsControl>(window, "PortalCounts").GetVisualDescendants().OfType<Border>()
             .Where(b => b.Classes.Contains("countBlock") && b.IsEffectivelyVisible)
@@ -1310,6 +1371,7 @@ internal sealed partial class RecordingSource
     public Task<PortalSignInResult> PortalSignInAsync(CancellationToken ct)
     {
         SignIns++;
+        if (SignInGate is not null) return SignInGate.Task;
         if (NextSignIn.Outcome == PortalSignInOutcome.SignedIn)
             Portal = Portal with { Login = PortalLoginState.SignedIn, SignedInAt = NextSignIn.At, HasBrowserData = true };
         return Task.FromResult(NextSignIn);

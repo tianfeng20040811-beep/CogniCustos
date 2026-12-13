@@ -16,6 +16,8 @@ internal static partial class Program
 
     private static async Task<int> Main()
     {
+        // design 39, Z2 (g): a made-up protector for every check (bytes inverted behind a marker); the real DPAPI is in Sample --check
+        SecretBox.Protector = new FlipProtector();
         // Keep test state next to the binary (inside the workspace): the OS temp
         // directory is ACL-restricted on this machine and would fail for reasons
         // unrelated to the code under test.
@@ -113,6 +115,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 runtime.AddModel(new ScriptedChatProvider(
                     """{"action":"tool","tool":"task.add","args":{"title":"Read chapter 3","due":"2027-03-02"}}""",
                     """{"action":"answer","text":"Done, it is in your tasks."}""",
@@ -190,6 +193,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 var call = """{"action":"tool","tool":"schedule.add","args":{"date":"2027-03-02","start":"15:00","end":"16:00","title":"测验"}}""";
                 runtime.AddModel(new ScriptedChatProvider(call, """{"action":"answer","text":"下午三点。"}""", call, """{"action":"answer","text":"好"}"""));
                 var asked = await runtime.ChatReplyAsync("几点？");
@@ -214,6 +218,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 var store = (SandboxStore)runtime.Sandbox;
                 runtime.Knowledge.Import(new MaterialImport("SAD.txt", "material", null, ["参与者是外部角色。"]));
                 await runtime.Sandbox.WriteSectionAsync("brief", "AI 的简报");
@@ -300,6 +305,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 var store = (SandboxStore)runtime.Sandbox;
                 var cloud = new CapturingCloud();
                 runtime.AddModel(cloud);
@@ -312,12 +318,15 @@ internal static partial class Program
                 var sent = cloud.Users[0];
 
                 var failing = CogniCustosRuntime.Create(Path.Combine(own, "failing"));
+
+                failing.ClassifyByModel = false;
                 failing.AddModel(new FailingCloud());
                 await failing.ChatReplyAsync("什么是用例图？");
                 var failedRecords = ((SandboxStore)failing.Sandbox).Requests().Count;
 
                 // a later step that fails keeps the record of what already happened
                 var midway = CogniCustosRuntime.Create(Path.Combine(own, "midway"));
+                midway.ClassifyByModel = false;
                 midway.AddModel(new ThenFailing("""{"action":"tool","tool":"task.add","args":{"title":"复习第3章"}}"""));
                 var halfway = await midway.ChatReplyAsync("帮我加个任务：复习第3章");
                 var kept = ((SandboxStore)midway.Sandbox).Requests() is [{ Proposals.Count: 1 }]
@@ -365,6 +374,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 var store = (SandboxStore)runtime.Sandbox;
                 await store.EditSectionAsync("brief", "周二去心理咨询");
                 var local = new ScriptedChatProvider("""{"action":"tool","tool":"cloud.ask","args":{"text":"周二去心理咨询"}}""",
@@ -478,22 +488,22 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
-                var now = new DateTime(2027, 3, 1, 10, 0, 0); // a Monday
-                await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
-                await runtime.Tasks.AddPlannedAsync("读第 3 章", "2027-03-03", "short", null);
-                await runtime.Tasks.AddPlannedAsync("交数据库大作业", "2027-03-08", "mid", null);
+                var mon = PlanMonday(); var now = mon.AddHours(10); // a Monday 7 to 13 days ahead: confirming skips blocks already past by the real clock
+                await runtime.Tasks.AddPlannedAsync("SDLC 测验", Day(mon, 4), "short", null);
+                await runtime.Tasks.AddPlannedAsync("读第 3 章", Day(mon, 2), "short", null);
+                await runtime.Tasks.AddPlannedAsync("交数据库大作业", Day(mon, 7), "mid", null);
                 // a long-term goal is not planned for its level, but because it is due beyond the two weeks (R13)
-                await runtime.Tasks.AddPlannedAsync("拿到一等成绩", "2027-04-30", "long", null);
-                await runtime.Schedule.AddAsync("2027-03-01", "20:00", "21:00", "社团", null);
+                await runtime.Tasks.AddPlannedAsync("拿到一等成绩", Day(mon, 60), "long", null);
+                await runtime.Schedule.AddAsync(Day(mon, 0), "20:00", "21:00", "社团", null);
                 await ((SandboxStore)runtime.Sandbox).SetGuidanceAsync("周五下午不排复习。复习只排在晚上 8 点以后。回答先给结论，再给要点。");
 
                 var draft = await runtime.DraftStudyPlanAsync(now);
                 var exam = draft.Blocks.Where(b => b.Title.Contains("SDLC")).ToList();
                 var ok = draft.Blocks.Count == 3 + 1 + 2 && exam.Count == 3 && exam.Select(b => b.Date).Distinct().Count() == 3
-                         && exam.All(b => b.Date < new DateOnly(2027, 3, 5))
-                         && draft.Blocks.Single(b => b.Title.Contains("第 3 章")).Date < new DateOnly(2027, 3, 3)
+                         && exam.All(b => b.Date < DateOnly.FromDateTime(mon.AddDays(4)))
+                         && draft.Blocks.Single(b => b.Title.Contains("第 3 章")).Date < DateOnly.FromDateTime(mon.AddDays(2))
                          && draft.Blocks.All(b => b.Start >= new TimeSpan(20, 0, 0) && b.End <= new TimeSpan(22, 0, 0))
-                         && !draft.Blocks.Any(b => b.Date == new DateOnly(2027, 3, 1) && b.Start < new TimeSpan(21, 0, 0))
+                         && !draft.Blocks.Any(b => b.Date == DateOnly.FromDateTime(mon) && b.Start < new TimeSpan(21, 0, 0))
                          && !draft.Blocks.Any(b => b.Title.Contains("一等成绩"))
                          && draft.Preferences.Unread.Count == 0 && draft.Unplaced.Count == 0
                          && draft.Deadlines.Count == 2;
@@ -501,7 +511,7 @@ internal static partial class Program
 
                 var proposal = await runtime.StageStudyPlanAsync(draft, DateOnly.FromDateTime(now));
                 var approved = proposal is not null && runtime.Gate.Approve(proposal.Id).Ok;
-                var written = (await runtime.Schedule.ListRangeAsync("2027-03-01", "2027-03-07")).Count(b => b.TaskId is not null);
+                var written = (await runtime.Schedule.ListRangeAsync(Day(mon, 0), Day(mon, 6))).Count(b => b.TaskId is not null);
                 var output = await runtime.Sandbox.ReadAsync("output");
                 return ok && proposal!.Changes.Count == 6 && approved && written == 6 && output.Contains("SDLC");
             }
@@ -714,9 +724,9 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
-                var now = new DateTime(2027, 3, 1, 10, 0, 0);
-                await runtime.Tasks.AddPlannedAsync("SDLC 测验", "2027-03-05", "short", null);
-                await runtime.Tasks.AddPlannedAsync("读第 3 章", "2027-03-04", "short", null);
+                var mon = PlanMonday(); var now = mon.AddHours(10);
+                await runtime.Tasks.AddPlannedAsync("SDLC 测验", Day(mon, 4), "short", null);
+                await runtime.Tasks.AddPlannedAsync("读第 3 章", Day(mon, 3), "short", null);
 
                 var made = await runtime.PlanStudyAsync(now);
                 var id = made.ProposalId!;
@@ -752,7 +762,7 @@ internal static partial class Program
                 // confirm: only the live blocks are written, and the count is returned
                 var review = await reopened.ReviewStudyPlanAsync(now);
                 var (result, written) = await reopened.ConfirmStudyPlanAsync(id, now);
-                var inCalendar = (await reopened.Schedule.ListRangeAsync("2027-02-01", "2027-03-31")).Count(b => b.TaskId is not null);
+                var inCalendar = (await reopened.Schedule.ListRangeAsync(Day(mon, -28), Day(mon, 30))).Count(b => b.TaskId is not null);
                 var wrote = result.Ok && written.Count == review!.Live.Count && inCalendar == written.Count;
 
                 var ok = oneAtATime && sameId && neverBack && flags >= 2 && wrote;
@@ -995,7 +1005,10 @@ internal static partial class Program
                 {
                     var reply = await runtime.ChatReplyAsync(c.Ask);
                     // user test 12-07: a bare claim is removed and the sentence becomes the answer itself
-                    if ((reply.Notes.Any(n => n.Contains("什么都没有写入")) || reply.Answer.Contains("什么都没有写入")) != c.Note) wrong.Add(c.Ask);
+                    // 22a S6-3 (12-10): for a calendar request the program's T43 says it ("这一轮没有改动日历和待确认")
+                    // design 25, S5: the note follows the language of the question ("What did you do?" gets the English one)
+                    bool NothingSaid(string t) => t.Contains("什么都没有写入") || t.Contains("nothing was written") || t.Contains("这一轮没有改动日历和待确认") || t.Contains("Nothing in your calendar or To confirm changed");
+                    if ((reply.Notes.Any(NothingSaid) || NothingSaid(reply.Answer)) != c.Note) wrong.Add(c.Ask);
                     runtime.ResetConversation();
                 }
 
@@ -1046,6 +1059,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 var model = new ScriptedChatProvider("""{"action":"answer","text":"好的，我已经帮你安排了周四下午的复习。"}""",
                     """{"action":"answer","text":"你的日历里已经安排了周四的测验。"}""",
                     """{"action":"answer","text":"好的，已经取消了周五下午的复习安排。"}""",
@@ -1057,7 +1071,7 @@ internal static partial class Program
                 var vague = await runtime.ChatReplyAsync("几点？");
                 var forYou = await runtime.ChatReplyAsync("我写过什么指导？");
                 // user test 12-07: a bare claim is removed and the sentence becomes the answer itself
-                bool Said(ChatReply r) => r.Notes.Any(n => n.Contains("什么都没有写入")) || r.Answer.Contains("什么都没有写入");
+                bool Said(ChatReply r) => r.Notes.Any(n => n.Contains("什么都没有写入")) || r.Answer.Contains("什么都没有写入") || r.Answer.Contains("这一轮没有改动日历和待确认"); // 22a S6-3
                 var ok = Said(claimed) && !Said(asked) && Said(vague) && Said(forYou) && !claimed.Answer.Contains("已经帮你") && asked.Answer.Contains("已经安排了周四的测验")
                          && model.Users[0].Contains("→ 20:00") && !model.Users[1].Contains("→ 20:00");
                 if (!ok) Console.WriteLine($"      claimed={string.Join(" | ", claimed.Notes)} asked={string.Join(" | ", asked.Notes)} vague={string.Join(" | ", vague.Notes)} time={model.Users[0].Contains("→ 20:00")}");
@@ -1133,6 +1147,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 var model = new ScriptedChatProvider("""{"action":"answer","text":"参与者是系统外部的角色 [1]。"}""");
                 runtime.AddModel(model);
                 var empty = await runtime.ChatReplyAsync("什么是参与者？");
@@ -1154,7 +1169,7 @@ internal static partial class Program
                          && prompt.Contains("[1] SAD lecture 3.pdf 第 2 页") && prompt.Contains("系统外部的角色")
                          && asked.Sources.Any(s => s.Name == "SAD lecture 3.pdf" && s.Page == null && s.PassageId is not null) && !asked.Notes.Any(n => n.Contains("SAD lecture 3.pdf"))
                          && unrelated.Notes.Any(n => n.Contains("没查到相关内容")) && !unrelatedPrompt.Contains("[1] SAD lecture")
-                         && action.Notes is [var only] && only.Contains("什么都没有写入") && !actionPrompt.Contains("SAD lecture")
+                         && (action.Notes is [var only] && only.Contains("什么都没有写入") || action.Notes.Count == 0 && action.Answer.Contains("这一轮没有改动日历和待确认")) && !actionPrompt.Contains("SAD lecture")
                          && followUp.Contains("[1] SAD lecture 3.pdf") && vaguePrompt.Contains("[1] SAD lecture 3.pdf");
                 if (!ok)
                     Console.WriteLine($"      empty={empty.Notes.Count} asked={string.Join("|", asked.Notes)} unrelated={string.Join("|", unrelated.Notes)} action={action.Notes.Count}");
@@ -1312,6 +1327,7 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
+                runtime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
                 var requests = new[]
                 {
                     "定个任务：周五前比较TCP和UDP", "这周比较忙，周六上午给我记个复习任务", "New task: list the actors for the SAD project, due Friday",
@@ -1714,6 +1730,7 @@ internal static partial class Program
         {
             var chatRoot = Path.Combine(AppContext.BaseDirectory, "dates-" + Guid.NewGuid().ToString("N")[..6]);
             var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            chatRuntime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
             var scripted = new ScriptedChatProvider("""{"action":"answer","text":"ok"}""");
             chatRuntime.AddModel(scripted);
             await chatRuntime.ChatAsync("帮我加一个任务：周五前复习 SDLC。");
@@ -1740,6 +1757,7 @@ internal static partial class Program
                 PlannerKnown, PlannerParams);
             var chatRoot = Path.Combine(AppContext.BaseDirectory, "dupkey-" + Guid.NewGuid().ToString("N")[..6]);
             var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            chatRuntime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
             var scripted = new ScriptedChatProvider("""{"action":"tool","tool":"task.add","args":{"title":"a","title":"review SDLC"}}""",
                 """{"action":"answer","text":"done"}""");
             chatRuntime.AddModel(scripted);
@@ -1758,6 +1776,7 @@ internal static partial class Program
         {
             var chatRoot = Path.Combine(AppContext.BaseDirectory, "repeat-" + Guid.NewGuid().ToString("N")[..6]);
             var chatRuntime = CogniCustosRuntime.Create(chatRoot);
+            chatRuntime.ClassifyByModel = false; // design 22, step 6: a scripted model; the intent frame is not under test here
             const string call = """{"action":"tool","tool":"plan.add","args":{"title":"写终稿","level":"long"}}""";
             const string reordered = """{"action":"tool","tool":"plan.add","args":{"level":"long","title":"写终稿"}}""";
             var scripted = new ScriptedChatProvider(call, reordered, """{"action":"answer","text":"done"}""");
@@ -1932,7 +1951,7 @@ internal static partial class Program
             var t = rt.Tools.Find("cloud.ask")!;
             var r = await t.InvokeAsync(new Dictionary<string, string> { ["text"] = "我的学号是 98765432，帮我填表" });
             var audit = rt.Audit.Recent(5);
-            return !r.Ok && r.Content.Contains("脱敏预览") && audit.Any(a => a.Decision == "refused-no-consent");
+            return !r.Ok && r.Content.Contains("打码预览") && audit.Any(a => a.Decision == "refused-no-consent");
         });
 
         await Check("gate-outbound: the model's allowFlagged no longer releases flagged text", async () =>
@@ -1991,7 +2010,7 @@ internal static partial class Program
             var t = rt.Tools.Find("schedule.add")!;
             var bad = await t.InvokeAsync(new Dictionary<string, string>
             {
-                ["date"] = "27/12/2026", ["start"] = "09:00", ["end"] = "10:00", ["title"] = "x"
+                ["date"] = "31/02/2026", ["start"] = "09:00", ["end"] = "10:00", ["title"] = "x"
             });
             var good = await t.InvokeAsync(new Dictionary<string, string>
             {
@@ -2838,11 +2857,11 @@ internal static partial class Program
                 new IInfoSource[] { new InboxInfoSource(inbox) }, settingsPath);
 
             // make it due again and give it unseen content: the ledger skips what was read
-            poller.MarkRan(DateTime.Today.AddDays(-1));
+            poller.MarkRan(FixedToday.AddDays(-1));
             File.WriteAllText(Path.Combine(inbox, "exam-2.txt"),
                 "教务补充通知\n关于 2027 年 4 月 6 日 考试 的通知：请提前查阅考场。" + DateTime.Now.Ticks);
 
-            var result = await poller.RunAsync(DateTime.Today);
+            var result = await poller.RunAsync(FixedToday);
             Console.WriteLine($"      confirm: {result.Summary}");
             if (result.ProposalIds.Count == 0) return false;
 
@@ -2904,7 +2923,7 @@ internal static partial class Program
                 var poller = new InfoPoller(runtime.Raw, runtime.Gate, [], Path.Combine(own, "state", "settings.json"));
                 var result = await poller.RunSourcesAsync(
                     [new WebInfoSource(["https://ex.usm.my/notice"], StubReader(noticePage)), new InboxInfoSource(inbox)],
-                    DateTime.Today);
+                    FixedToday);
                 var pendingNow = runtime.Gate.Pending();
                 var page = pendingNow.Single(x => x.Summary.Contains("ex.usm.my", StringComparison.Ordinal));
                 var mail = pendingNow.Single(x => x.Summary.Contains("inbox-files", StringComparison.Ordinal));
@@ -3194,7 +3213,7 @@ internal static partial class Program
             var poller = new InfoPoller(rt.Raw, rt.Gate,
                 new IInfoSource[] { new InboxInfoSource(inbox) }, settingsPath);
 
-            var result = await poller.RunAsync(DateTime.Today);
+            var result = await poller.RunAsync(FixedToday);
             if (result.ProposalIds.Count == 0) return false;
 
             var proposal = rt.Gate.Pending().First(p => p.Id == result.ProposalIds[0]);
@@ -3309,8 +3328,23 @@ internal static partial class Program
             var unsupported = Path.Combine(docs, "note.txt");
             File.WriteAllText(unsupported, "plain text");
 
-            var opened = CogniCustos.Documents.DocumentOpener.TryOpen(unsupported, root, out var message);
-            return Task.FromResult(opened is null && message.Contains("暂不支持"));
+            // design 39, Z9: once in Chinese, once in English
+            var was = CogniCustos.Documents.OfficePdfConverter.English;
+            try
+            {
+                CogniCustos.Documents.OfficePdfConverter.English = false;
+                var opened = CogniCustos.Documents.DocumentOpener.TryOpen(unsupported, root, out var message);
+                CogniCustos.Documents.OfficePdfConverter.English = true;
+                var openedEn = CogniCustos.Documents.DocumentOpener.TryOpen(unsupported, root, out var messageEn);
+                CogniCustos.Documents.DocumentOpener.TryOpen(Path.Combine(docs, "missing.pdf"), root, out var missingEn);
+                return Task.FromResult(opened is null && message.Contains("暂不支持")
+                                       && openedEn is null && messageEn == ".txt files are not supported yet. Supported: PDF, Word, PowerPoint."
+                                       && missingEn.StartsWith("File not found: ", StringComparison.Ordinal));
+            }
+            finally
+            {
+                CogniCustos.Documents.OfficePdfConverter.English = was;
+            }
         });
 
         await Check("docs: the office converter claims only office files", () =>
@@ -4242,6 +4276,8 @@ internal static partial class Program
                 ("Starts 12:00 AM", "00:00", "01:00"),
                 ("Tutorial 09:00-10:30", "09:00", "10:30"),
                 ("活动 下午 3 点", "15:00", "16:00"),
+                // design 39, Z13a R3 as ruled 12-10 17:11: 「N点半」 is always a time, with or without 上午
+                ("上午 9 点半见", "09:30", "10:30"),
                 ("9 点半见", "09:30", "10:30"),
                 ("no time here", null, null),
             };
@@ -4362,8 +4398,8 @@ internal static partial class Program
             {
                 var narrative = ChangeRenderer.Describe(new Change(target, payload));
                 var line = narrative.Line ?? string.Empty;
-                var unknown = line.Contains("没有对应的渲染规则", StringComparison.Ordinal)
-                              || line.Contains("No rendering rule", StringComparison.Ordinal)
+                var unknown = line.Contains("没有对应的显示方式", StringComparison.Ordinal)
+                              || line.Contains("No way to show", StringComparison.Ordinal)
                               || line.StartsWith("未知变更类型", StringComparison.Ordinal)
                               || line.StartsWith("Unknown change type", StringComparison.Ordinal);
                 if (unknown || !string.IsNullOrEmpty(narrative.Problem))
@@ -4750,7 +4786,7 @@ internal static partial class Program
                     """, null),
                 ["/sidang2627/calendar/view.php?view=month"] = (200, "text/html; charset=utf-8", """
                     <html><body>
-                    <a data-action="view-day-link" data-year="2026" data-month="12" data-day="4" data-timestamp="1"></a>
+                    <a data-action="view-day-link" data-year="{{due.Year}}" data-month="{{due.Month}}" data-day="{{due.Day}}" data-timestamp="1"></a>
                     <div data-region="day-content"><ul>
                       <li data-region="event-item" data-event-component="mod_assign" data-event-eventtype="due"><a href="https://elearning.usm.my/sidang2627/mod/assign/view.php?id=59819"><span class="eventname">Tutorial 2 Submission is due</span></a></li>
                     </ul></div>
@@ -4806,15 +4842,17 @@ internal static partial class Program
             var rt = CogniCustosRuntime.Create(root);
             rt.WebSources.Allow("localhost");
             rt.Portal.Session.Replace([new PortalCookie("sid", "check", "localhost", "/", Secure: false)]);
+            // 12-14 ruling: the runtime's portal reads with the real clock, so the due day counts from today
+            var due = DateTime.Today.AddDays(3);
 
             var routes = new Dictionary<string, (int Status, string ContentType, string Body, string? Location)>
             {
                 ["/sidang2627/my/"] = (200, "text/html; charset=utf-8", """
                     <html><body><a href="/sidang2627/calendar/view.php?view=month">Calendar</a></body></html>
                     """, null),
-                ["/sidang2627/calendar/view.php?view=month"] = (200, "text/html; charset=utf-8", """
+                ["/sidang2627/calendar/view.php?view=month"] = (200, "text/html; charset=utf-8", $$"""
                     <html><body>
-                    <a data-action="view-day-link" data-year="2026" data-month="12" data-day="4" data-timestamp="1"></a>
+                    <a data-action="view-day-link" data-year="{{due.Year}}" data-month="{{due.Month}}" data-day="{{due.Day}}" data-timestamp="1"></a>
                     <div data-region="day-content"><ul>
                       <li data-region="event-item" data-event-component="mod_assign" data-event-eventtype="due"><a href="https://elearning.usm.my/mod/assign/view.php?id=42"><span class="eventname">Lab 5 Submission is due</span></a></li>
                     </ul></div>
@@ -4935,6 +4973,13 @@ internal static partial class Program
 
         await PortalRoundChecks();
 
+        await SpeechChecks(); // design 29
+        await NodePointChecks(); // design 33, N1
+        await EvidencePickChecks(); // 12-11 ruling on design 27
+        await NamedModelChecks(); // 12-11 ruling: --model is the model used, or the run stops
+        await SecretSealChecks(); // 12-11 pre-push review, data safety
+        await FlowChecks(); // design 33, N2
+
         await Check("web: reading a page with a keyword produces a pending proposal", async () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "webrun-" + Guid.NewGuid().ToString("N")[..6]);
@@ -5047,7 +5092,7 @@ internal static partial class Program
             var settingsPath = Path.Combine(own, "state", "settings.json");
             var poller = new InfoPoller(runtime.Raw, runtime.Gate,
                 new IInfoSource[] { new InboxInfoSource(inbox) }, settingsPath);
-            await poller.RunAsync(DateTime.Today);
+            await poller.RunAsync(FixedToday);   // 12-14 ruling: the read's own today, fixed (the notice is dated 2026-12-15)
 
             var blocks = runtime.Gate.Pending()
                 .SelectMany(p => p.Changes)
@@ -5611,7 +5656,7 @@ internal static partial class Program
                 && key == "entry:1:2026-12-10T15:00" && movedKey != key);
         });
 
-        await Check("reminder: a deadline reminds the day before, on the day and once after it passed", () =>
+        await Check("reminder: a deadline reminds the day before, on the day and, once passed, until its day's midnight (design 21, X11)", () =>
         {
             var (tasks, _) = CalendarFixture();
             AttentionItem? Of(int id, DateTime now) => ReminderRules.Attention(tasks, [], now).SingleOrDefault(a => a.ItemRef == $"deadline:{id}");
@@ -5622,11 +5667,12 @@ internal static partial class Program
                 Of(7, d.AddDays(-1).AddSeconds(-1)) is null
                 && Of(7, d.AddDays(-1)) is { Phase: ReminderRules.DueTomorrow, Reminding: true } k1 && k1.Key.EndsWith(":before", StringComparison.Ordinal)
                 && Of(7, d) is { Phase: ReminderRules.DueToday, Reminding: true } k2 && k2.Key == "deadline:7:2026-12-10:day"
-                && Of(7, d.AddDays(1)) is { Phase: ReminderRules.Overdue, Reminding: true, OverdueDays: 1 } k3 && k3.Key.EndsWith(":over", StringComparison.Ordinal)
-                && Of(7, d.AddDays(2)) is { Phase: ReminderRules.Overdue, Reminding: false, OverdueDays: 2 }
+                // a deadline without a time passes at its day's midnight, which is also where X11 ends its overdue row
+                && Of(7, d.AddDays(1)) is null
+                && Of(7, d.AddDays(2)) is null
                 && Of(8, d.Add(new TimeSpan(23, 58, 59))) is { Phase: ReminderRules.DueToday }
                 && Of(8, d.Add(new TimeSpan(23, 59, 0))) is { Phase: ReminderRules.Overdue, Reminding: true } k4 && k4.Key == "deadline:8:2026-12-10T23:59:over"
-                && Of(8, d.AddDays(1).Add(new TimeSpan(23, 59, 0))) is { Reminding: false }
+                && Of(8, d.AddDays(1)) is null
                 && neverListed);
         });
 
@@ -5654,7 +5700,7 @@ internal static partial class Program
                 dayBefore.Count == 1 && dayBefore[0] is { ItemRef: "entry:5", Phase: ReminderRules.Before, Reminding: true }
                 && soon.Count == 1 && soon[0] is { ItemRef: "entry:5", Phase: ReminderRules.Soon }
                 && after.Count == 0
-                && nextDay.Count == 1 && nextDay[0] is { ItemRef: "deadline:13", Phase: ReminderRules.Overdue });
+                && nextDay.Count == 0); // design 21, X11: a passed deadline leaves the reminders at its day's midnight
         });
 
         await Check("reminder: the list and the cards come in a fixed order; the old Due is the reminding rows", () =>
@@ -5666,8 +5712,9 @@ internal static partial class Program
             var due = ReminderRules.Due(tasks, blocks, new DateTimeOffset(t0));
             Console.WriteLine($"      list: {string.Join(", ", list.Select(a => a.ItemRef))}; cards: {string.Join(", ", cards.Select(a => a.ItemRef))}");
             return Task.FromResult(
-                list.Select(a => a.ItemRef).SequenceEqual(new[] { "deadline:9", "deadline:7", "deadline:8", "entry:2", "entry:1", "entry:3", "entry:5", "deadline:10" })
-                && cards.Select(a => a.ItemRef).SequenceEqual(new[] { "entry:1", "deadline:7", "deadline:8", "deadline:9", "entry:2", "entry:5", "deadline:10" })
+                // design 21, X11: deadline 9 passed on an earlier day, so it is on the Tasks page only
+                list.Select(a => a.ItemRef).SequenceEqual(new[] { "deadline:7", "deadline:8", "entry:2", "entry:1", "entry:3", "entry:5", "deadline:10" })
+                && cards.Select(a => a.ItemRef).SequenceEqual(new[] { "entry:1", "deadline:7", "deadline:8", "entry:2", "entry:5", "deadline:10" })
                 && due.Select(r => r.Key).OrderBy(k => k).SequenceEqual(cards.Select(a => a.Key).OrderBy(k => k)));
         });
 
@@ -5744,9 +5791,10 @@ internal static partial class Program
                    $"--b1\r\nContent-Type: application/pdf; name=\"{attachment}\"\r\nContent-Disposition: attachment; filename=\"{attachment}\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--b1--\r\n";
         }
 
+        // 12-14 ruling: sent yesterday and the weekday worked out from the day, so a read with today's date still takes it
         string ExamEml(string day) => DemoEml("demo-01", "\"ABC101 Lecturer\" <abc101@cs.example.edu>", "ABC101 Midterm Exam: venue and time",
-            "Fri, 4 Dec 2026 16:20:00 +0800", "text/plain",
-            $"Dear students,\r\n\r\nThe ABC101 midterm exam will be held as follows.\r\n\r\nDate : {day} (Friday)\r\nTime : 09:00 - 11:00\r\nVenue: DK A\r\n\r\nABC101 Lecturer\r\n",
+            SentOn(-1, 16, 20), "text/plain",
+            $"Dear students,\r\n\r\nThe ABC101 midterm exam will be held as follows.\r\n\r\nDate : {day} ({DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture):dddd})\r\nTime : 09:00 - 11:00\r\nVenue: DK A\r\n\r\nABC101 Lecturer\r\n",
             "ABC101_seat_plan.pdf");
 
         await Check("mail: an eml file gives its subject, sender, time, text and attachment names", () =>
@@ -5754,7 +5802,7 @@ internal static partial class Program
             var mail = MailMessageParser.Parse(ExamEml("2026-12-11"));
             return Task.FromResult(mail is { Subject: "ABC101 Midterm Exam: venue and time", MessageId: "demo-01@mail.example.edu", BodyWasHtml: false }
                                    && mail.From == new MailSender("ABC101 Lecturer", "abc101@cs.example.edu")
-                                   && mail.SentAt == new DateTimeOffset(2026, 12, 4, 16, 20, 0, TimeSpan.FromHours(8))
+                                   && mail.SentAt == new DateTimeOffset(DateTime.Today.AddDays(-1).AddHours(16).AddMinutes(20), TimeSpan.FromHours(8))
                                    && mail.Body.StartsWith("Dear students", StringComparison.Ordinal) && !mail.Body.Contains("Subject:")
                                    && mail.Attachments.SequenceEqual(new[] { "ABC101_seat_plan.pdf" }));
         });
@@ -5796,13 +5844,15 @@ internal static partial class Program
             var inbox = Path.Combine(own, "mail");
             Directory.CreateDirectory(inbox);
             File.WriteAllText(Path.Combine(inbox, "00-attachment-only.eml"),
-                "From: a@example.edu\r\nSubject: Exam seat plan\r\nDate: Thu, 3 Dec 2026 10:00:00 +0800\r\nMessage-ID: <only@example.edu>\r\nContent-Type: application/pdf; name=\"plan.pdf\"\r\nContent-Disposition: attachment; filename=\"plan.pdf\"\r\n\r\nJVBERi0xLjQK\r\n");
-            File.WriteAllText(Path.Combine(inbox, "01-exam.eml"), ExamEml("2026-12-11"));
+                "From: a@example.edu\r\nSubject: Exam seat plan\r\nDate: " + SentOn(-2, 10) + "\r\nMessage-ID: <only@example.edu>\r\nContent-Type: application/pdf; name=\"plan.pdf\"\r\nContent-Disposition: attachment; filename=\"plan.pdf\"\r\n\r\nJVBERi0xLjQK\r\n");
+            // 12-14 ruling: the dates count from today (the read has no clock to fix), so the check does not expire
+            var examDay = AheadDay(5);
+            File.WriteAllText(Path.Combine(inbox, "01-exam.eml"), ExamEml(examDay));
             // TW's m1.eml shape: a header date and "next Friday" in the body; no date may be taken from the header
-            File.WriteAllText(Path.Combine(inbox, "m1.eml"), "From: Prof Lim <lim@example.edu>\r\nSubject: Lab 5\r\nDate: Fri, 4 Dec 2026 09:00:00 +0800\r\n\r\nLab 5 is due next Friday.\r\n");
-            File.WriteAllText(Path.Combine(inbox, "02-work.eml"), DemoEml("w", "Team <team@example.edu>", "Assignment 2", "Thu, 3 Dec 2026 09:05:00 +0800",
-                "text/plain", "Assignment 2 is due on 2026-12-14 at 11:59 PM."));
-            File.WriteAllText(Path.Combine(inbox, "03-promo.eml"), DemoEml("p", "news@example.com", "Newsletter", "Thu, 3 Dec 2026 08:00:00 +0800",
+            File.WriteAllText(Path.Combine(inbox, "m1.eml"), "From: Prof Lim <lim@example.edu>\r\nSubject: Lab 5\r\nDate: " + SentOn(-1, 9) + "\r\n\r\nLab 5 is due next Friday.\r\n");
+            File.WriteAllText(Path.Combine(inbox, "02-work.eml"), DemoEml("w", "Team <team@example.edu>", "Assignment 2", SentOn(-2, 9, 5),
+                "text/plain", "Assignment 2 is due on " + AheadDay(6) + " at 11:59 PM."));
+            File.WriteAllText(Path.Combine(inbox, "03-promo.eml"), DemoEml("p", "news@example.com", "Newsletter", SentOn(-2, 8),
                 "text/plain", "20% off. To unsubscribe from this newsletter, reply STOP."));
             SettingsStore.Save(runtime.SettingsPath, SettingsStore.Load(runtime.SettingsPath) with { InboxPath = inbox, LastFetchDate = "2000-01-01" });
             runtime.Poller.UseSources([new InboxInfoSource(inbox)]);
@@ -5830,8 +5880,8 @@ internal static partial class Program
                    && facts.Count == 5 && facts.Count(f => f.ProposalId is not null) == 4
                    && labSet.Count == 1 && Field(labSet[0], "due") is null && lab.FoundDate is null
                    && work is { TimeKind: "deadline", FoundClock: "23:59", ProposedStart: null }
-                   && exam is { TimeKind: "range", ProposedStart: "09:00", ProposedEnd: "11:00", FoundPlace: "DK A" } && exam.Evidence!.StartsWith("Date : 2026-12-11", StringComparison.Ordinal)
-                   && exam.Attachments.Count == 1 && !all.Contains("2026-12-04") && !all.Contains("\"09:00\",\"end\":\"10:00\"")
+                   && exam is { TimeKind: "range", ProposedStart: "09:00", ProposedEnd: "11:00", FoundPlace: "DK A" } && exam.Evidence!.StartsWith("Date : " + examDay, StringComparison.Ordinal)
+                   && exam.Attachments.Count == 1 && !all.Contains(AheadDay(-1)) && !all.Contains("\"09:00\",\"end\":\"10:00\"")
                    && second is { NewMails: 0, AlreadyRead: 5, Cards: 0 } && marker == "2000-01-01";
         });
 
@@ -5842,8 +5892,9 @@ internal static partial class Program
             var runtime = CogniCustosRuntime.Create(Path.Combine(own, "data"));
             var a = Path.Combine(own, "a");
             Directory.CreateDirectory(a);
-            File.WriteAllText(Path.Combine(a, "note.txt"), "考试通知\n期中考试 2026-12-15 15:00-17:00。");
-            File.WriteAllText(Path.Combine(a, "old.txt"), "作业通知\n作业截止 2026-12-16。");
+            // 12-14 ruling: the read uses today's date, so the dates count from today
+            File.WriteAllText(Path.Combine(a, "note.txt"), "考试通知\n期中考试 " + AheadDay(5) + " 15:00-17:00。");
+            File.WriteAllText(Path.Combine(a, "old.txt"), "作业通知\n作业截止 " + AheadDay(6) + "。");
             var oldFile = new FileInfo(Path.Combine(a, "old.txt"));
             runtime.Raw.MarkIngested($"inbox:{oldFile.FullName}|{oldFile.LastWriteTimeUtc.Ticks}", "a");
             runtime.SetMailFolder(a);
@@ -5949,6 +6000,14 @@ internal static partial class Program
         await PortalDailyChecksAsync();
         await PlanP2ChecksAsync();
         await RetrievalLanguageChecksAsync();
+        await A2ChecksAsync();
+        await A4ChecksAsync();
+        await FrameChecksAsync();
+        await FrameFlowChecksAsync();
+        await CalendarCaseChecksAsync();
+        await ReaderOrderChecksAsync();
+        await LineFRulingChecksAsync();
+        await A5ChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {
@@ -6033,6 +6092,51 @@ internal static partial class Program
                    && systems[0].Contains("复习要点") && users[0].Contains("extend 只在条件满足时插入")
                    && users[0].Contains("请用简体中文")
                    && cleaned.All(c => c);
+        });
+
+        await Check("reader: picture text is kept per file and page, and forgotten on request (design 27, 10.8)", () =>
+        {
+            var home = Path.Combine(Path.GetTempPath(), "cc-ocr-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var file = Path.Combine(home, "ABC123_L3.pdf");
+                Directory.CreateDirectory(home);
+                File.WriteAllText(file, "made-up bytes");
+                var key = ReaderOcrStore.KeyOf(file);
+                ReaderOcrStore.Save(home, key, 2, "[认图] stack", "qwen3-vl:2b");
+                ReaderOcrStore.Save(home, key, 5, "[认图] queue", "qwen3-vl:2b");
+                var back = ReaderOcrStore.Load(home, key);
+                ReaderOcrStore.Remove(home, key, 2);
+                var afterRemove = ReaderOcrStore.Load(home, key);
+                File.WriteAllText(ReaderOcrStore.PathOf(home, key), "{ not json");
+                var bad = ReaderOcrStore.Load(home, key);
+                ReaderOcrStore.Save(home, key, 1, "[认图] again", "m");
+                ReaderOcrStore.Delete(home, key);
+                return Task.FromResult(key.Length == 64 && back.Count == 2 && back[5].Text == "[认图] queue" && back[2].Model == "qwen3-vl:2b"
+                                       && afterRemove.Count == 1 && afterRemove.ContainsKey(5) && bad.Count == 0
+                                       && !File.Exists(ReaderOcrStore.PathOf(home, key))
+                                       && ReaderOcrStore.PathOf(home, key).Contains(Path.Combine("state", "reader-ocr"), StringComparison.Ordinal));
+            }
+            finally
+            {
+                try { Directory.Delete(home, true); } catch (IOException) { }
+            }
+        });
+
+        await Check("reader: a map's chosen language sets its last line (design 27, R80)", () =>
+        {
+            DocActionRequest Map(string? language) => new("ABC123_L3.pdf", 2, "page", "Use case diagrams show actors and use cases.",
+                ReaderActionCatalog.MindMap, null, ReaderActionCatalog.FormMap, new ReadingPrefs("auto", "standard", true), language);
+            var en = DocLecture.BuildActionPrompt(Map("en"), "Use case diagrams show actors and use cases.", "")!.Value;
+            var both = DocLecture.BuildActionPrompt(Map("both"), "Use case diagrams show actors and use cases.", "")!.Value;
+            var zh = DocLecture.BuildActionPrompt(Map("zh"), "Use case diagrams show actors and use cases.", "")!.Value;
+            var none = DocLecture.BuildActionPrompt(Map("klingon"), "Use case diagrams show actors and use cases.", "")!.Value;
+            return Task.FromResult(en.LastLine == "(Write every node in English, whatever language the passage is in.)"
+                                   && both.LastLine!.Contains("English term") && both.User.Contains("English term")
+                                   && zh.LastLine!.StartsWith("（所有节点都用简体中文写", StringComparison.Ordinal)
+                                   && !zh.User.Contains("专业术语不要翻译")
+                                   && none.LastLine == (PromptLanguage.Code == "zh" ? "（节点文字用简体中文。）" : "(Write the nodes in English.)")
+                                   && ReadingPrefs.MapLanguageOf("both") == "both" && ReadingPrefs.MapLanguageOf("x") is null);
         });
 
         Console.WriteLine($"passed={_passed} failed={_failed}");
@@ -6414,7 +6518,7 @@ internal static partial class Program
                 ("assign", 41, "Tutorial 2 Submission", "Assignment"), ("assign", 42, "Lab 5 Submission", "Assignment")), null);
             server.Routes["/mod/assign/view.php"] = (200, Html,
                 "<html><body><table><tr><td>Submission status</td><td>No submissions have been made yet</td></tr></table></body></html>", null);
-            using var rig = new PortalRig("portal-counts");
+            using var rig = new PortalRig("portal-counts", clock: PortalFixedNow);
 
             var first = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
             var pending = rig.Gate.Pending();
@@ -6478,7 +6582,7 @@ internal static partial class Program
                 ["/calendar/view.php?view=month"] = (200, Html, MonthPage(("2026-12-04", "mod_assign", "due", "/mod/assign/view.php?id=41", "Made-up Lab 1 is due")), null),
                 ["/calendar/view.php?view=upcoming"] = (200, Html, "<html><body><p>Nothing upcoming in this made-up calendar.</p></body></html>", null),
             });
-            using var rig = new PortalRig("portal-blank");
+            using var rig = new PortalRig("portal-blank", clock: PortalFixedNow);
             var rawBefore = rig.Runtime.Raw.List(1000).Count;
 
             var outcome = await rig.Portal.ScanAsync(server.BaseIp + "/my/");
@@ -6620,7 +6724,8 @@ internal static partial class Program
                    && rows.Count(r => r.Action == "sign-out") == 1 && rows.Count(r => r.Action == "sign-in") == 1
                    && rows.First(r => r.Action == "sign-out").Host == "127.0.0.1"
                    && outcome.Problem == PortalReadProblem.NotSignedIn && server.Requests.Count == 0
-                   && rows.Count == 2;
+                   && rows.Count(r => r is { Action: "read", Result: "refused-signed-out", Path.Length: 0 }) == 1 // design 39, Z1
+                   && rows.Count == 3;
         });
 
         await Check("portal: every change the portal can stage has a rendering rule, in both languages, with no id", async () =>
@@ -6920,6 +7025,24 @@ internal static partial class Program
         + "</body></html>";
 
     /// <summary>A made-up month calendar: a day anchor and one event item per entry.</summary>
+    /// <summary>
+    /// 12-14 ruling: a check must not expire with the calendar. Where the code takes a clock, "now" is fixed to this day and the
+    /// made-up dates stay as written; where it does not, the dates are counted from today (<see cref="AheadDay"/>).
+    /// </summary>
+    private static readonly Func<DateTimeOffset> PortalFixedNow = () => new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.FromHours(8));
+
+    private static readonly DateTime FixedToday = new(2026, 12, 10);
+
+    /// <summary>Today plus <paramref name="days"/>, as yyyy-MM-dd.</summary>
+    private static string AheadDay(int days) => DateTime.Today.AddDays(days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    // the plan checks confirm what they draft, and confirming skips blocks already past by the real clock (no hook), so they plan from a Monday ahead
+    private static DateTime PlanMonday() => DateTime.Today.AddDays(7 + ((8 - (int)DateTime.Today.DayOfWeek) % 7));
+    private static string Day(DateTime from, int days) => from.AddDays(days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>A mail header date: today plus <paramref name="days"/>, at <paramref name="hour"/>:<paramref name="minute"/> +0800.</summary>
+    private static string SentOn(int days, int hour, int minute = 0) =>
+        DateTime.Today.AddDays(days).AddHours(hour).AddMinutes(minute).ToString("ddd, d MMM yyyy HH:mm:ss '+0800'", CultureInfo.InvariantCulture);
+
     private static string MonthPage(params (string Date, string Component, string Type, string Href, string Title)[] items)
     {
         var sb = new System.Text.StringBuilder("<html><body><p>Made-up month calendar.</p>");
@@ -7001,7 +7124,7 @@ internal static partial class Program
     private sealed class PortalRig : IDisposable
     {
         public PortalRig(string name, PortalThrottle? throttle = null, long? maxBytes = null,
-            IReadOnlyList<string>? allowed = null, bool watchKnowledge = false)
+            IReadOnlyList<string>? allowed = null, bool watchKnowledge = false, Func<DateTimeOffset>? clock = null)
         {
             Root = Path.Combine(AppContext.BaseDirectory, name + "-" + Guid.NewGuid().ToString("N")[..6]);
             Runtime = CogniCustosRuntime.Create(Root);
@@ -7012,7 +7135,7 @@ internal static partial class Program
             var domains = allowed ?? ["127.0.0.1"];
             Portal = new PortalService(Session, () => domains, Runtime.Tasks, Runtime.Schedule, Gate,
                 (IKnowledgeBase?)Watched ?? Runtime.Knowledge, FilesDir, DbPath, Runtime.Raw,
-                throttle: throttle ?? PortalThrottle.None)
+                throttle: throttle ?? PortalThrottle.None, clock: clock)
             {
                 DownloadMaxBytes = maxBytes ?? PortalService.DefaultDownloadMaxBytes,
             };
@@ -7318,6 +7441,9 @@ internal static partial class Program
 
         public List<string> Users { get; } = [];
 
+        /// <summary>The system prompt of each call, in step with <see cref="Users"/>.</summary>
+        public List<string> Systems { get; } = [];
+
         public string Id => "stub:scripted";
 
         public ModelRole Role => ModelRole.Reasoning;
@@ -7327,6 +7453,7 @@ internal static partial class Program
         public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
         {
             Users.Add(user);
+            Systems.Add(system);
             return Task.FromResult(replies[Math.Min(_next++, replies.Length - 1)]);
         }
 
@@ -7744,8 +7871,8 @@ internal static partial class Program
         text.Length > 40 ? text[..40].Replace("\n", " ") + "…" : text.Replace("\n", " ");
 
     private static async Task Check(string name, Func<Task<bool>> body)    {
-        // CC_SELFTEST_ONLY=<prefix> runs only the checks whose name starts with it (a quick rerun while working)
-        if (Environment.GetEnvironmentVariable("CC_SELFTEST_ONLY") is { Length: > 0 } only && !name.StartsWith(only, StringComparison.Ordinal)) return;
+        // CC_SELFTEST_ONLY=<prefix> runs only the checks whose name starts with it (several: a|b) (a quick rerun while working)
+        if (Environment.GetEnvironmentVariable("CC_SELFTEST_ONLY") is { Length: > 0 } only && !only.Split('|').Any(p => name.StartsWith(p, StringComparison.Ordinal))) return;
         try
         {
             var ok = await body();

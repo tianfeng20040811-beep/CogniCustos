@@ -84,6 +84,29 @@ public sealed class ModelRolesViewModel : ObservableObject
     /// <summary>true: probe again on this computer; false: recompute from the last probe.</summary>
     public event Action<bool>? RefreshRequested;
     public event Action<string, string>? ChoiceRequested;
+
+    /// <summary>Design 29, section 4: the speech language dropdown under the speech row ("auto", "zh", "en").</summary>
+    public event Action<string>? SpeechLanguageRequested;
+
+    private string _speechLanguage = "auto";
+
+    /// <summary>The saved speech language, set from the data source (not a choice).</summary>
+    public string SpeechLanguage
+    {
+        get => _speechLanguage;
+        set
+        {
+            _speechLanguage = value is "zh" or "en" ? value : "auto";
+            Row("speech")?.Notify();
+        }
+    }
+
+    internal void ChooseSpeechLanguage(string key)
+    {
+        if (key == _speechLanguage) return;
+        _speechLanguage = key;
+        SpeechLanguageRequested?.Invoke(key);
+    }
     public event Action<string, bool>? TestRequested;
     public event Action<string, string>? InstallRequested;
     public event Action? InstallCancelRequested;
@@ -256,12 +279,14 @@ public sealed class ModelRoleRowViewModel : ObservableObject
     public bool CanInstall => HasInstall && !_owner.Installing && !_owner.IsChecking;
 
     public string InstallText => _row?.Install is { } o
-        ? string.Format(Localizer.Get("Settings.Roles.Install"), o.Name, o.SizeGb.ToString("0.#", CultureInfo.InvariantCulture))
+        ? Role == "speech" ? Localizer.Get("Settings.Speech.Turbo.Download") : string.Format(Localizer.Get("Settings.Roles.Install"), o.Name, o.SizeGb.ToString("0.#", CultureInfo.InvariantCulture))
         : string.Empty;
 
     public string InstallFrom => _row?.Install is { } o
         ? (o.Reason == "thinking" ? Localizer.Get("Settings.Roles.Install.Thinking") + " " : string.Empty)
-          + string.Format(Localizer.Get("Settings.Roles.Install.From"), o.SourceHost)
+          + (o.Via == "ollama"
+              ? Localizer.Get("Settings.Roles.Install.ViaOllama")
+              : string.Format(Localizer.Get("Settings.Roles.Install.From"), o.SourceHost))
         : string.Empty;
 
     public string OtherSizesText => Localizer.Get("Settings.Roles.Install.Other");
@@ -420,6 +445,10 @@ public sealed class ModelRoleRowViewModel : ObservableObject
             Choices.Clear();
             if (_row is not null)
                 foreach (var choice in _row.Choices) Choices.Add(new ModelChoiceItem(choice, ChoiceText(choice)));
+            SpeechLanguages.Clear();
+            if (Role == "speech")
+                foreach (var key in new[] { "auto", "zh", "en" }) SpeechLanguages.Add(new SpeechLanguageItem(key, Localizer.Get("Settings.Speech.Language." + key)));
+            OnPropertyChanged(nameof(SelectedSpeechLanguage));
             _selected = Choices.FirstOrDefault(c => c.Key == _row?.SelectedKey);
             OnPropertyChanged(nameof(SelectedChoice));
         }
@@ -441,13 +470,35 @@ public sealed class ModelRoleRowViewModel : ObservableObject
                      nameof(CancelInstallText), nameof(IsInstalling), nameof(ProgressText), nameof(HasCloud), nameof(CloudLabel), nameof(CloudToggleText),
                      nameof(CloudConfigureText), nameof(CloudHint), nameof(CloudConfigured), nameof(CloudEnabled), nameof(CloudHasState), nameof(CloudStateText),
                      nameof(CloudStateOk), nameof(CloudStateWarn), nameof(CloudStateOff), nameof(CloudDetail), nameof(CloudTestText), nameof(CanCloudTest),
+                     nameof(ShowsSpeechLanguage), nameof(SelectedSpeechLanguage), nameof(SpeechLanguageLabel), nameof(SpeechLanguageNote),
                  })
             OnPropertyChanged(name);
     }
 
+    // ---------- design 29: the speech language, only while the local model is chosen ----------
+
+    public bool ShowsSpeechLanguage => Role == "speech" && _row?.SelectedKey == "speech-model";
+
+    public string SpeechLanguageLabel => Localizer.Get("Settings.Speech.Language");
+
+    public string SpeechLanguageNote => Localizer.Get("Settings.Speech.Language.Note");
+
+    public ObservableCollection<SpeechLanguageItem> SpeechLanguages { get; } = [];
+
+    public SpeechLanguageItem? SelectedSpeechLanguage
+    {
+        get => SpeechLanguages.FirstOrDefault(l => l.Key == _owner.SpeechLanguage);
+        set
+        {
+            if (value is null || _applying) return;
+            _owner.ChooseSpeechLanguage(value.Key);
+            OnPropertyChanged();
+        }
+    }
+
     private string ChoiceText(ModelChoice choice)
     {
-        if (choice.DisabledWhy == "speech-model") return Localizer.Get("Settings.Roles.Choice.SpeechModel");
+        if (choice.DisabledWhy == "speech-model" || choice.Engine == "whisper") return Localizer.Get("Settings.Roles.Choice.SpeechModel");
         if (choice.Engine == "windows") return Localizer.Get("Settings.Roles.Engine.windows");
         if (choice.Engine == "none") return Localizer.Get("Settings.Roles.Engine.none");
         var text = EngineText(choice.Engine, choice.Name, choice.Host);
@@ -461,15 +512,28 @@ public sealed class ModelRoleRowViewModel : ObservableObject
         "elsewhere" => string.Format(Localizer.Get("Settings.Roles.Engine.elsewhere"), name, host),
         "cloud" => string.Format(Localizer.Get("Settings.Roles.Engine.cloud"), name),
         "windows" => Localizer.Get("Settings.Roles.Engine.windows"),
+        "whisper" => Localizer.Get("Settings.Roles.Choice.SpeechModel"),
         _ => Localizer.Get("Settings.Roles.Engine.none"),
     };
 
     private static string Clock(DateTime at) => at.ToString("HH:mm", CultureInfo.InvariantCulture);
 
+    /// <summary>The detail line a row shows (for the interface tests).</summary>
+    public static string DetailFor(ModelRoleRow row) => DetailOf(row);
+
     /// <summary>The basis of the state, or what to do next (5.3, 5.5).</summary>
     private static string DetailOf(ModelRoleRow row)
     {
         if (row.Role == "embedding") return Localizer.Get("Settings.Roles.Embedding.Note");
+        var said = StateDetail(row);
+        // design 21, X4: a vision model chosen earlier in the cloud was replaced by a local one
+        return row.Notice == "vision-cloud-replaced"
+            ? (string.Format(Localizer.Get("Settings.Roles.Vision.CloudReplaced"), row.Name) + " " + said).Trim()
+            : said;
+    }
+
+    private static string StateDetail(ModelRoleRow row)
+    {
         return row.State switch
         {
             "ready" => row.Basis switch

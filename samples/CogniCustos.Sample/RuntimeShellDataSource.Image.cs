@@ -9,10 +9,14 @@ public sealed partial class RuntimeShellDataSource
 {
     public Task<ImageInputInfo> ImageInputStatusAsync() => Task.Run(() =>
     {
-        var state = _rt.ProbeVision();
-        if (state is null) return ImageInputInfo.Unsupported;
         var reasoning = _rt.Models.Resolve(ModelRole.Reasoning);
         var cloud = reasoning is ICloudModelProvider || reasoning is FallbackModelProvider { CloudFirst: true };
+        // design 22a, G7.1: the text reader that ships with the program reads pictures without Ollama; before, the window
+        // refused the picture ("Ollama 没在运行") on a computer without Ollama, so the built-in reader was never reached
+        if (_rt.Ocr?.Probe() == VisionAvailability.Ready)
+            return new ImageInputInfo(ImageInputState.Ready, _rt.Ocr.ActiveModel, _rt.LocalModels.OllamaBaseUrl, cloud);
+        var state = _rt.ProbeVision();
+        if (state is null) return ImageInputInfo.Unsupported;
         return new ImageInputInfo(state switch
         {
             VisionAvailability.Ready => ImageInputState.Ready,

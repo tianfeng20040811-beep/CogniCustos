@@ -21,7 +21,7 @@ public sealed record ModelCloudLine(bool Configured, bool Enabled, string Model,
 /// <param name="Basis">file, bundled, tags, speech, tested, answered, elsewhere, none.</param>
 public sealed record ModelRoleRow(string Role, string SelectedKey, string Engine, string Name, string State,
     string Basis, DateTime? BasisAt, string Detail, IReadOnlyList<ModelChoice> Choices, IReadOnlyList<string> NextInLine,
-    string? AnsweringInstead, bool Borrowed, bool InUse, ModelInstallOffer? Install, ModelCloudLine? Cloud);
+    string? AnsweringInstead, bool Borrowed, bool InUse, ModelInstallOffer? Install, ModelCloudLine? Cloud, string? Notice = null);
 
 public sealed record ModelTestResult(bool Ok, long ElapsedMs, string Message);
 

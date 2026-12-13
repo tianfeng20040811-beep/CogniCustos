@@ -10,10 +10,14 @@ namespace CogniCustos.Ui;
 public static class WindowSizing
 {
     public static void FitToScreen(Window window, double preferredWidth = 1280, double preferredHeight = 720,
-        double floorWidth = 900, double floorHeight = 520)
+        double floorWidth = 884, double floorHeight = 510)
     {
         window.Opened += (_, _) =>
         {
+            // design 24, R2e: the smallest window (logical canvas 1040x600) holds for every window, the tests' too
+            window.MinWidth = Math.Min(floorWidth, window.Width);
+            window.MinHeight = Math.Min(floorHeight, window.Height);
+
             // a caller that sized the window on purpose (the UI tests do) keeps its size
             if (Math.Abs(window.Width - preferredWidth) > 1 || Math.Abs(window.Height - preferredHeight) > 1)
                 return;

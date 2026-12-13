@@ -18,5 +18,7 @@
     <Compile Include="..\..\samples\CogniCustos.Sample\EvalScreenCore.cs" Link="Linked\EvalScreenCore.cs" />
     <!-- design 36, 5.1: the schema report's version matches the code -->
     <Compile Include="..\..\tools\CogniCustos.Report\SchemaReport.cs" Link="Linked\SchemaReport.cs" />
+    <!-- design 22a, section 5: the calendar cases, read and checked the same way as the Sample ask-seq cases run -->
+    <Compile Include="..\..\samples\CogniCustos.Sample\CalendarCases.cs" Link="Linked\CalendarCases.cs" />
   </ItemGroup>
 </Project>

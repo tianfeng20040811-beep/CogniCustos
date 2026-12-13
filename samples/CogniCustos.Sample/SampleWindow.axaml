@@ -5,12 +5,12 @@
         Title="CogniCustos"
         Icon="avares://CogniCustos.Ui/Assets/app.ico"
         Width="1280" Height="720"
-        MinWidth="1024" MinHeight="576"
+        MinWidth="884" MinHeight="510"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource AppBg}"
         FontFamily="{StaticResource UiFont}">
 
-  <!-- Same 1280x720 shell as the sandbox, this time on top of the real runtime. -->
+  <!-- The same shell as the sandbox, on top of the real runtime; ShellView sizes its canvas to the window (design 24, R2a). -->
   <Panel>
     <Viewbox Stretch="Uniform" StretchDirection="Both"
              HorizontalAlignment="Stretch" VerticalAlignment="Stretch">

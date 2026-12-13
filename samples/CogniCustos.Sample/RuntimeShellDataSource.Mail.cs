@@ -64,18 +64,116 @@ public sealed partial class RuntimeShellDataSource
     {
         if (!readId.StartsWith('m') || !long.TryParse(readId[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)) return [];
         return _rt.Mail.OfRead(id, limit)
-            .Select(f => new MailReadItem(f.Key, f.Subject, f.SenderName, f.SenderAddress, f.SentAt?.LocalDateTime, VerdictOf(f), f.Attachments.Count))
+            .Select(f => new MailReadItem(f.Key, f.Subject, f.SenderName, f.SenderAddress, f.SentAt?.LocalDateTime, VerdictOf(f), f.Attachments.Count)
+                { Listed = ListedOf(f) })
             .ToList();
+    }
 
-        static MailVerdict VerdictOf(MailFacts f) => f.SkipReason switch
+    private static MailVerdict VerdictOf(MailFacts f) => f.SkipReason switch
+    {
+        "duplicate" => MailVerdict.Duplicate,
+        "old" => MailVerdict.Old,
+        "past" => MailVerdict.Past,
+        "before" => MailVerdict.Before,
+        _ when f.ProposalId is not null => MailVerdict.Card,
+        _ when f.Label == "promo" => MailVerdict.Promo,
+        _ => MailVerdict.Routine,
+    };
+
+    // ---------- design 28: important senders ----------
+
+    /// <summary>R21, R22: a ledger row from an important sender as the interface sees it; null for any other mail.</summary>
+    private MailListedInfo? ListedOf(MailFacts f)
+    {
+        if (f.ImpSender is not { } entry) return null;
+        var topic = f.Topic switch
         {
-            "duplicate" => MailVerdict.Duplicate,
-            "old" => MailVerdict.Old,
-            "past" => MailVerdict.Past,
-            _ when f.ProposalId is not null => MailVerdict.Card,
-            _ when f.Label == "promo" => MailVerdict.Promo,
-            _ => MailVerdict.Routine,
+            "assignment" => MailTopic.Assignment,
+            "exam" => MailTopic.Exam,
+            "change" => MailTopic.Change,
+            "reply" => MailTopic.Reply,
+            _ => MailTopic.Notice,
         };
+        var state = f.Summary is { Length: > 0 } ? MailSummaryState.Ready
+            : _rt.MailDigestModel is null ? MailSummaryState.NoModel
+            : f.DigestTries >= 2 ? MailSummaryState.None
+            : MailSummaryState.Waiting;
+        var card = f.ProposalId is { Length: > 0 } id && f.SkipReason is null or "duplicate"
+            ? _rt.Gate.Get(id)?.Status switch
+            {
+                ProposalStatus.Pending => MailCardState.Waiting,
+                ProposalStatus.Approved => MailCardState.Confirmed,
+                ProposalStatus.Rejected => MailCardState.Dismissed,
+                _ => MailCardState.None,
+            }
+            : MailCardState.None;
+        var time = f.FoundClock is { } clock ? clock + (f.FoundEnd is { } end ? "–" + end : string.Empty) : null;
+        return new MailListedInfo(entry, topic, f.TopicBy == "model", f.Summary, state, f.FoundDate, time, f.FoundPlace, f.LinkHosts, f.Attachments, card,
+            AiOrderOf(f));
+    }
+
+    private readonly Dictionary<string, bool> _aiOrder = new(StringComparer.Ordinal);
+
+    /// <summary>Design 39 Z6: the mail has a line giving an order to an AI (its text is read once per mail).</summary>
+    private bool AiOrderOf(MailFacts f)
+    {
+        lock (_aiOrder)
+            if (_aiOrder.TryGetValue(f.Key, out var known)) return known;
+        var body = (f.ArtifactId is { } id ? _rt.Raw.ReadText(id) : null) ?? f.Preview;
+        var found = MailDigest.HasAiOrder(f.Subject + "\n" + body);
+        lock (_aiOrder) _aiOrder[f.Key] = found;
+        return found;
+    }
+
+    public IReadOnlyList<string> ImportantSenders() => _rt.ImportantSenderList;
+
+    public DateTime? ImportantSince() => _rt.ImportantSince;
+
+    public ImportantAddResult AddImportantSender(string raw) => _rt.AddImportantSender(raw) switch
+    {
+        ImportantSenderAdd.Added => ImportantAddResult.Added,
+        ImportantSenderAdd.Full => ImportantAddResult.Full,
+        ImportantSenderAdd.Same => ImportantAddResult.Same,
+        _ => ImportantAddResult.Bad,
+    };
+
+    public bool RemoveImportantSender(string entry) => _rt.RemoveImportantSender(entry);
+
+    public bool SetImportantSince(DateTime date) => _rt.SetImportantSince(date);
+
+    public IReadOnlyList<MailRecentSender> RecentMailSenders(int limit) =>
+        _rt.Mail.RecentSenders(limit).Select(s => new MailRecentSender(s.Name, s.Address, s.Count)).ToList();
+
+    public async Task<MailDigestInfo?> MailDigestAsync(IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default)
+    {
+        var result = await _rt.DigestImportantMailAsync(progress, ct).ConfigureAwait(false);
+        return result is null ? null : new MailDigestInfo(result.Total, result.Done, result.Summaries, result.Model is null);
+    }
+
+    public string? ProposeReplyTask(string mailKey, string title)
+    {
+        if (_rt.Mail.ByKey(mailKey) is null) return CogniCustos.Ui.Localization.Localizer.Get("Mail.Reply.Gone");
+        var name = SensitiveContentChecker.ClipSafely(title.Trim(), 60);
+        // one proposal per mail: a second click while the first waits adds nothing
+        if (_rt.Gate.Pending().Any(p => p.Title == name)) return null;
+        _rt.Gate.Propose(name, name, BuiltinTools.TargetTasksAdd,
+            JsonSerializer.Serialize(new { title = name, due = (string?)null, level = "mid", note = (string?)null }));
+        return null;
+    }
+
+    /// <summary>R26: the current list's entries, each with its mails since the start date, newest first, at most 30.</summary>
+    public IReadOnlyList<MailSenderGroup> MailBySender()
+    {
+        var list = _rt.ImportantSenderList;
+        var since = _rt.ImportantSince ?? DateTime.Today.AddDays(-Core.ImportantSenders.SinceMaxDays);
+        var rows = _rt.Mail.ListedSince(since);
+        return list.Select(entry =>
+        {
+            // grouped by the first entry of the current list the sender matches; a mail no entry matches any more is not shown
+            var mine = rows.Where(f => Core.ImportantSenders.Match(list, f.SenderName, f.SenderAddress) == entry).ToList();
+            var mails = mine.Take(30).Select(f => new MailSenderMail(f.Key, f.Subject, f.SentAt?.LocalDateTime, f.SenderAddress, VerdictOf(f), ListedOf(f)!)).ToList();
+            return new MailSenderGroup(entry, since, mails, Math.Max(0, mine.Count - 30));
+        }).ToList();
     }
 
     public MailOriginal? MailOriginalOf(string key)
@@ -114,7 +212,7 @@ public sealed partial class RuntimeShellDataSource
 
         return new MailReadResult(o.ReadId > 0 ? "m" + o.ReadId.ToString(CultureInfo.InvariantCulture) : "", o.At.LocalDateTime, o.Trigger == "daily",
             o.NewMails, o.AlreadyRead, o.Cards, o.Routine, o.Promo, o.Unreadable, o.LeftOut, offline, problem, other,
-            MailReadResult.NextFor(problem != MailProblem.None ? problem : other)) { Rechecked = o.Rechecked };
+            MailReadResult.NextFor(problem != MailProblem.None ? problem : other)) { Rechecked = o.Rechecked, Listed = o.Listed };
     }
 
     private static MailProblem Problem(MailTrouble trouble) => trouble switch
@@ -160,6 +258,7 @@ public sealed partial class RuntimeShellDataSource
             {
                 row.Heading = facts.Subject;
                 row.RawId = _rt.Raw.ForProposal(proposal.Id)?.Id; // review T8: design 06 F10 on mail cards too
+                (row.LinkHost, row.LinkNote) = LinkFacts(proposal); // design 26, section 4
             }
             yield return row;
         }
@@ -192,7 +291,7 @@ public sealed partial class RuntimeShellDataSource
             block is not null, Day(date), start, end, string.IsNullOrWhiteSpace(place) ? null : place, Day(due),
             facts.TimeKind switch { "range" => MailTimeKind.Range, "start" => MailTimeKind.Start, "deadline" => MailTimeKind.Deadline, _ => MailTimeKind.None },
             facts.FoundClock, facts.Evidence, edited, "m" + facts.ReadId.ToString(CultureInfo.InvariantCulture), readAt?.LocalDateTime,
-            _rt.Mail.TriggerOf(facts.ReadId) == "daily", preview.Ok);
+            _rt.Mail.TriggerOf(facts.ReadId) == "daily", preview.Ok) { Listed = ListedOf(facts) };
     }
 
     private static MailCategory CategoryOf(string category) => category switch

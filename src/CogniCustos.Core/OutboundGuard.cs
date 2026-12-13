@@ -306,6 +306,14 @@ public sealed class OutboundGuard
         system ??= string.Empty;
         user ??= string.Empty;
 
+        // design 26, R23: web addresses are masked before anything else, so what is hashed, checked, shown in a question and
+        // sent is the masked text (a meeting address keeps only its host; another loses what follows ? or #). R24: each host
+        // masked is one "link: host" reason in the record, never its path or query.
+        var (maskedSystem, systemHosts) = MeetingLinks.MaskForCloud(system);
+        var (maskedUser, userHosts) = MeetingLinks.MaskForCloud(user);
+        (system, user) = (maskedSystem, maskedUser);
+        MaskedLinks.Value = systemHosts.Concat(userHosts).Distinct(StringComparer.OrdinalIgnoreCase).Select(h => "link: " + h).ToList();
+
         var findings = Describe(system).Concat(Describe(user)).ToList();
         var hash = OutboundAudit.Hash(system + "\n" + user);
         var length = system.Length + user.Length;
@@ -447,7 +455,14 @@ public sealed class OutboundGuard
 
     private void Record(string endpoint, string hash, int length, bool flagged, string decision, IReadOnlyList<string> reasons,
         string? check = null, int? checkMs = null) =>
-        _audit.Record(new OutboundRecord(_now(), endpoint, hash, length, flagged, decision, reasons, check, checkMs));
+        _audit.Record(new OutboundRecord(_now(), endpoint, hash, length, flagged, decision,
+            MaskedLinks.Value is { Count: > 0 } links ? [.. reasons, .. links] : reasons, check, checkMs));
+
+    /// <summary>
+    /// Design 26, R24: the "link: host" reasons of the send in progress. Several sends may be in flight at once, so this
+    /// follows each send's own flow (set at the start of <see cref="SendAsync"/>) instead of living in a field.
+    /// </summary>
+    private static readonly AsyncLocal<IReadOnlyList<string>?> MaskedLinks = new();
 
     /// <summary>The audit never holds the value itself: the last two characters at most.</summary>
     private static string Mask(string value) =>
@@ -496,10 +511,12 @@ public sealed class GuardedModelProvider : ICloudModelProvider
     /// </summary>
     public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
     {
-        if (SensitiveContentChecker.Find(text ?? string.Empty).Count > 0)
+        // design 26, R23: addresses are masked before the check, and only the masked text leaves
+        text = MeetingLinks.MaskForCloud(text).Text;
+        if (SensitiveContentChecker.Find(text).Count > 0)
             throw new OutboundRefusedException(PromptLanguage.L(
                 "这段文字含有敏感信息，不送到云端做向量。", "This text holds sensitive information and is not sent to the cloud for embedding."),
                 "refused-no-consent");
-        return _inner.EmbedAsync(text ?? string.Empty, ct);
+        return _inner.EmbedAsync(text, ct);
     }
 }

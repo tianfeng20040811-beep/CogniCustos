@@ -1,0 +1,78 @@
+using System.Diagnostics;
+using CogniCustos.Contracts;
+
+namespace CogniCustos.Core;
+
+/// <summary>One call of the intent frame (design 22, R2, R5, R24): the raw answer, the parsed frame (null: failed), how long, which model.</summary>
+public sealed record FrameCall(string Raw, IntentFrameValue? Frame, long Ms, string? Model, string? Failure);
+
+public sealed partial class CogniCustosRuntime
+{
+    /// <summary>Design 22, R5/R24: one frame call may take at most this long; longer is a failure.</summary>
+    public static TimeSpan FrameLimit { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>Design 22, R26: how long the last frame calls took (newest last, at most 3).</summary>
+    private readonly List<long> _frameMs = [];
+
+    /// <summary>Design 22, R26: the median of the last three frame calls passed 8 seconds; stays on for the rest of this run.</summary>
+    public bool FrameLight { get; private set; }
+
+    /// <summary>Design 22, R26: for tests, records a call's time as if it had been made.</summary>
+    public void NoteFrameTime(long ms)
+    {
+        lock (_frameMs)
+        {
+            _frameMs.Add(ms);
+            if (_frameMs.Count > 3) _frameMs.RemoveAt(0);
+            if (_frameMs.Count == 3 && _frameMs.Order().ElementAt(1) > 8000) FrameLight = true;
+        }
+    }
+
+    /// <summary>
+    /// Design 22, R2: asks the local reasoning model (never a cloud one, R22) to fill the frame. A model that can be held to the shape
+    /// is; any other is asked plainly and read strictly, once more if that fails. Timeout, exception or a broken answer: Frame is null.
+    /// </summary>
+    public async Task<FrameCall> FrameAsync(string message, string? waiting, IReadOnlyList<string> candidates, bool justImage, string? staged,
+        DateTime today, CancellationToken ct = default)
+    {
+        var model = OnDevice.Reasoning(Models);
+        if (model is null) return new FrameCall(string.Empty, null, 0, null, "no local model");
+        var system = PromptCatalog.Segment(PromptKeys.IntentFrame, "prefix");
+        var user = IntentFrame.Suffix(today, waiting, candidates, justImage, staged, message);
+        var clock = Stopwatch.StartNew();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(FrameLimit);
+        var raw = string.Empty;
+        try
+        {
+            if (model is IConstrainedModelProvider constrained)
+            {
+                raw = await constrained.CompleteConstrainedAsync(system, user, IntentFrame.Output, limit.Token).ConfigureAwait(false);
+                var frame = IntentFrame.Parse(raw);
+                return Done(frame, frame is null ? "parse" : null);
+            }
+
+            raw = await model.CompleteAsync(system, user, limit.Token).ConfigureAwait(false);
+            if (IntentFrame.Parse(raw) is { } first) return Done(first, null);
+            raw = await model.CompleteAsync(system, user + "\n只输出一个 JSON 对象。", limit.Token).ConfigureAwait(false);
+            var again = IntentFrame.Parse(raw);
+            return Done(again, again is null ? "parse" : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Done(null, "timeout");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Done(null, ex.GetType().Name);
+        }
+
+        FrameCall Done(IntentFrameValue? frame, string? failure)
+        {
+            var ms = clock.ElapsedMilliseconds;
+            NoteFrameTime(ms);
+            Log?.Invoke($"intent frame: {(frame is null ? "failed (" + failure + ")" : frame.Act + "/" + frame.Kind)} in {ms} ms by {model.Id}");
+            return new FrameCall(raw, frame, ms, model.Id, failure);
+        }
+    }
+}

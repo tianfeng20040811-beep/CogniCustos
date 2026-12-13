@@ -102,7 +102,10 @@ public sealed class ModelRouter : IModelRouter
         if (available.Count == 0) return _standby;
 
         var first = available[0];
-        var locals = available.Skip(1).Where(p => p is not ICloudModelProvider).ToList();
+        // design 21, X6: only models really on this computer catch a failure (an Ollama elsewhere is used only when chosen)
+        var locals = available.Skip(1)
+            .Where(p => p is not ICloudModelProvider && (p is not INetworkModel network || ModelPlacement.IsLoopback(network.BaseUrl)))
+            .ToList();
         return locals.Count > 0 ? new FallbackModelProvider(first, locals, this) : first;
     }
 }

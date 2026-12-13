@@ -52,7 +52,8 @@ public sealed class KnowledgeImportRow : ObservableObject
         KnowledgeImportProblem.NotFound => Localizer.Get("Import.Problem.NotFound"),
         KnowledgeImportProblem.Unsupported => Localizer.Get("Import.Problem.Unsupported"),
         KnowledgeImportProblem.TooLarge => Localizer.Get("Import.Problem.TooLarge"),
-        KnowledgeImportProblem.NoText => Localizer.Get("Import.Problem.NoText"),
+        KnowledgeImportProblem.NoText => Localizer.Get("Import.Problem.NoText")
+                                         + (_item.NoVision ? " " + Localizer.Get("Import.Problem.NoVision") : string.Empty),
         KnowledgeImportProblem.Unreadable => Localizer.Get(_item.IsOffice ? "Import.Problem.UnreadableOffice" : "Import.Problem.Unreadable"),
         _ => Localizer.Get("Import.Problem.Unreadable"),
     };
@@ -64,6 +65,8 @@ public sealed class KnowledgeImportRow : ObservableObject
         {
             if (_item is not { Problem: KnowledgeImportProblem.None } item) return string.Empty;
             var lines = new List<string>();
+            if (item.ImagePages.Length > 0) lines.Add(string.Format(Localizer.Get("Import.Row.ImagePages"), item.ImagePages));
+            if (item.ImageSkipped > 0) lines.Add(string.Format(Localizer.Get("Import.Row.ImageSkipped"), item.ImageSkipped));
             if (item.EmptyPages.Count > 8)
                 lines.Add(string.Format(Localizer.Get("Import.Row.EmptyPagesMore"), string.Join("、", item.EmptyPages.Take(8)), item.EmptyPages.Count));
             else if (item.EmptyPages.Count > 0)
@@ -170,7 +173,7 @@ public sealed class KnowledgeImportViewModel : ObservableObject
             // a report posted late (after the preview arrived) must not cover the result
             if (p.File < 1 || p.File > Rows.Count || Rows[p.File - 1].Item is not null || reading.IsCancellationRequested) return;
             Rows[p.File - 1].State = p.Converting ? Localizer.Get("Import.Reading.Converting")
-                : p.Pages > 0 ? string.Format(Localizer.Get("Import.Reading.Page"), p.Page, p.Pages)
+                : p.Pages > 0 ? string.Format(Localizer.Get(p.FromPictures ? "Import.Reading.Picture" : "Import.Reading.Page"), p.Page, p.Pages)
                 : Localizer.Get("Import.Reading.Waiting");
         });
 

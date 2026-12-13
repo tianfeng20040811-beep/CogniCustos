@@ -45,7 +45,7 @@ public sealed partial class ReaderViewModel
 
     public bool SelectionHasText => !string.IsNullOrWhiteSpace(_selectionText);
 
-    public bool CanRunQuick => _isOpen && _hasSelection && SelectionHasText && !_isAsking;
+    public bool CanRunQuick => _isOpen && _hasSelection && (SelectionHasText || CanReadBoxPicture) && !_isAsking;
 
     /// <summary>"正在生成：深度解析…"; empty when nothing runs.</summary>
     public string BusyText
@@ -124,7 +124,8 @@ public sealed partial class ReaderViewModel
         foreach (var action in actions.Where(a => !a.Hidden))
         {
             number++;
-            QuickButtons.Add(new ReaderQuickButton(action, number <= 9 ? number : 0, () => CanRunQuick, RunQuickAsync) { ShowNumber = KeysOnPage });
+            // 12-10 walk-through ruling: with nothing boxed a press is still taken, to say what to do first
+            QuickButtons.Add(new ReaderQuickButton(action, number <= 9 ? number : 0, () => CanRunQuick || NeedsBoxFirst, RunQuickAsync) { ShowNumber = KeysOnPage });
         }
 
         OnPropertyChanged(nameof(HasQuickButtons));
@@ -154,8 +155,32 @@ public sealed partial class ReaderViewModel
         return true;
     }
 
+    /// <summary>12-10 walk-through ruling: nothing is boxed yet, so a quick button only says to box a part first.</summary>
+    private bool NeedsBoxFirst => _isOpen && !_hasSelection && !_isAsking;
+
+    private string _quickHint = string.Empty;
+
+    /// <summary>"先在页面上框一段", above the quick bar; gone once something is boxed.</summary>
+    public string QuickHint
+    {
+        get => _quickHint;
+        private set
+        {
+            if (!Set(ref _quickHint, value)) return;
+            OnPropertyChanged(nameof(HasQuickHint));
+        }
+    }
+
+    public bool HasQuickHint => _quickHint.Length > 0;
+
     public async Task RunQuickAsync(ReaderQuickButton button)
     {
+        if (NeedsBoxFirst)
+        {
+            QuickHint = Localizer.Get("Reader.Quick.SelectFirst");
+            return;
+        }
+
         if (_service is null || !CanRunQuick) return;
 
         var session = _session;
@@ -169,7 +194,7 @@ public sealed partial class ReaderViewModel
         Notice = string.Empty;
         IsAsking = true;
         button.IsRunning = true;
-        BusyText = string.Format(Localizer.Get("Reader.Quick.Running"), button.Name);
+        BusyText = string.Format(Localizer.Get("Reader.Quick.Running"), button.FullName);
 
         _actionCts?.Dispose();
         _actionCts = new CancellationTokenSource();
@@ -185,9 +210,12 @@ public sealed partial class ReaderViewModel
                 return;
             }
 
-            var exchange = BuildQuickExchange(page, title, button, result, excerpt);
+            var exchange = BuildQuickExchange(page, title, button, result, excerpt, (x0, y0, x1, y1));
             exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
             Exchanges.Add(exchange);
+            WireEvidence(exchange); // design 27, R20 and R28
+            WireNote(exchange); // design 27, R40
+            WireTranslate(exchange); // design 23, S10
             OnPropertyChanged(nameof(HasExchanges));
             // user test 12-06 (#5): a mind map opens as the picture first; the outline stays in the log as the text version
             if (exchange.IsMap) MapView.Open(exchange);
@@ -216,13 +244,34 @@ public sealed partial class ReaderViewModel
     /// <summary>A new result in the log: the view scrolls to its first line.</summary>
     public event EventHandler<ReaderExchange>? ExchangeAdded;
 
-    private static ReaderExchange BuildQuickExchange(int page, string title, ReaderQuickButton button, ReaderActionResult result, string excerpt)
+    private static ReaderExchange BuildQuickExchange(int page, string title, ReaderQuickButton button, ReaderActionResult result, string excerpt,
+        (double, double, double, double) box = default) =>
+        BuildQuickExchange(page, title, button.Id, button.FullName, button.Form, result, excerpt, box);
+
+    /// <summary>Design 27, R81: the same from an action's id, name and form (a map drawn again in another language).</summary>
+    private static ReaderExchange BuildQuickExchange(int page, string title, string actionId, string actionName, string form,
+        ReaderActionResult result, string excerpt, (double, double, double, double) box)
     {
         var notes = new List<string>();
         if (result.Note.Length > 0) notes.Add(result.Note);
         MindMapParse? map = null;
-        var answer = result.Text;
-        if (button.Form == ReaderActionForms.Map)
+        var isFlow = false;
+        // design 27, R71: a text result keeps its marks only when they pass the rules
+        var answer = form is ReaderActionForms.Map or ReaderActionForms.Flow ? result.Text : ReaderHighlights.Clean(result.Text);
+        if (form == ReaderActionForms.Flow)
+        {
+            // design 33, R55 and R56: 3 to 6 steps under Q1, drawn as a flow; fewer is shown as the model wrote it (Q6)
+            if (AnswerFlow.Parse(result.Text) is { } steps)
+            {
+                map = AnswerFlow.ToMap(steps, Localizer.Get("Reader.Quick.Name." + ReaderActionIds.Approach));
+                answer = AnswerFlow.ToList(map);
+                isFlow = true;
+            }
+            else notes.Add(Localizer.Get("Reader.Flow.Unparsed"));
+            if (result.HiddenNumbers > 0) notes.Add(string.Format(Localizer.Get("Reader.Flow.Hidden"), result.HiddenNumbers));
+        }
+
+        if (form == ReaderActionForms.Map)
         {
             var bare = System.IO.Path.GetFileNameWithoutExtension(title);
             if (bare.Length > 30) bare = bare[..30];
@@ -238,12 +287,20 @@ public sealed partial class ReaderViewModel
         if (result.UsedChars < result.SelectionChars)
             notes.Add(string.Format(Localizer.Get("Reader.Quick.Clipped"), result.SelectionChars, result.UsedChars));
 
-        return new ReaderExchange(page, button.Name, answer, excerpt)
+        return new ReaderExchange(page, actionName, answer, excerpt)
         {
-            ActionId = button.Id,
+            ActionId = actionId,
             DocumentTitle = title,
             Map = map,
-            Notes = notes,
+            IsFlow = isFlow,
+            InitialNotes = notes,
+            TranslateToInit = result.TranslateTo.Length > 0 ? result.TranslateTo : null,
+            Box = box,
+            ModelId = result.ModelId,
+            Cloud = result.Cloud,
+            // design 27, R21; design 33, R58: an answer approach is looked up step by step (nothing when it is not a flow)
+            Points = form != ReaderActionForms.Flow ? ReaderItems.Split(result.Text, actionId, form)
+                : isFlow && map is not null ? map.Root.Children.Select(s => s.Text).ToList() : [],
         };
     }
 

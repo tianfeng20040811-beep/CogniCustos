@@ -24,6 +24,34 @@ public sealed partial class CogniCustosRuntime
     /// </summary>
     private async Task<ChatReply?> AnswerWhichAsync(string message, CancellationToken ct)
     {
+        // design 22a, P3 (line F's ruling 12-10): a typed answer to a picture's listing ("第二个", "新的那个", "原来的", "都加",
+        // "周五那个", "小组展示那个") picks from that listing: the program first, then the intent frame's pick against the listed
+        // items, then the same buttons again with "which one?"; the listing is never dropped and no date is asked for.
+        // A question about something else passes on with the listing kept (line A's reading, 待定 A｜22a)
+        // design 22a, M11: after a card, "第三个" or "剩下的都加" is read by the program alone
+        if (_whichChoice is null && CurrentFrame is { Waiting: "none" } after && after.Candidates.Count > 0 && after.StagedPicks.Count > 0)
+        {
+            var named = message.Trim();
+            if (await PickAfterStagingAsync(after, named, FrameClock().Date, ct).ConfigureAwait(false) is { } more)
+            {
+                RecordRequest(named, new Trace { Model = "program:frame" }, more.Answer, null);
+                return more;
+            }
+        }
+
+        if (_whichChoice is null && CurrentFrame is { Waiting: "which" } open && open.Candidates.Count > 0)
+        {
+            var words = message.Trim();
+            var today = FrameClock().Date;
+            if (await PickFromListingAsync(open, words, today, ct).ConfigureAwait(false) is { } picked)
+            {
+                RecordRequest(words, new Trace { Model = "program:frame" }, picked.Answer, null);
+                return picked;
+            }
+
+            return null;
+        }
+
         if (_whichChoice is not { } listed) return null;
         _whichChoice = null;
         var m = message.Trim();
@@ -40,7 +68,7 @@ public sealed partial class CogniCustosRuntime
             {
                 var (why, id) = await StageItemAsync(item, "image", ct).ConfigureAwait(false);
                 if (id is not null) staged.Add(item);
-                else skipped.Add(PromptLanguage.L($"{StagedTruth.Line(item)}：{why}", $"{StagedTruth.Line(item)}: {why}"));
+                else skipped.Add(PromptLanguage.A($"{StagedTruth.Line(item)}：{why}", $"{StagedTruth.Line(item)}: {why}"));
             }
 
             var parts = new List<string>();
@@ -49,11 +77,15 @@ public sealed partial class CogniCustosRuntime
             return ChatReply.Of(string.Join("\n", parts)) with { ByProgram = true };
         }
 
-        var said = SaidDate(m, DateTime.Today);
-        // a date, or the title words that set one listed item apart
-        var (one, _) = Resolve(m, listed, said);
-        if (one is null) return null;
-        var (sentence, _) = await StageItemAsync(one, "image", ct).ConfigureAwait(false);
+        // design 22a, section 9 (line F 12-10): the same reading as with an intent frame: a date, the title words that set one
+        // item apart, an ordinal ("第二个"), new or old; other words leave the listing as it is
+        if (ProgramPick(listed, m, FrameClock().Date) is not { Count: 1 } listedPick)
+        {
+            _whichChoice = listed;
+            return null;
+        }
+
+        var (sentence, _) = await StageItemAsync(listedPick[0], "image", ct).ConfigureAwait(false);
         return ChatReply.Of(sentence) with { ByProgram = true };
     }
 
@@ -187,8 +219,8 @@ public sealed partial class CogniCustosRuntime
     {
         // a button pressed after the question went (a restart, or another message in between): say so, never hand it to a model
         if (_dateChoice is null && ChoiceLabel.IsMatch(message.Trim()))
-            return ChatReply.Of(PromptLanguage.L("这个问题已经过期了，没有加任何日程。请把原来的话（连同图片或原文）再发一次。",
-                "That question has expired and nothing was added. Please send your message (with the picture or the text) again.")) with { ByProgram = true };
+            return ChatReply.Of(PromptLanguage.A("这个问题已经过期了，没有加任何日程。把原来的话（连同图片或原文）再发一次。",
+                "That question has expired and nothing was added. Send your message (with the picture or the text) again.")) with { ByProgram = true };
         if (_dateChoice is not { } pending) return null;
         var m = message.Trim();
         _dateChoice = null;
@@ -207,7 +239,7 @@ public sealed partial class CogniCustosRuntime
     private async Task<ChatReply?> PastedItemAsync(string message, CancellationToken ct)
     {
         if (SplitAttached(message) is not { } parts || !IsChangeRequest(parts.Words) || MoveWords.IsMatch(parts.Words)) return null;
-        var today = DateTime.Today;
+        var today = FrameClock().Date;
         var scan = ImageEvents.Find(parts.Attached, today, "text");
         var item = scan.First ?? scan.Past;
         if (item is null) return null;
@@ -220,17 +252,17 @@ public sealed partial class CogniCustosRuntime
         if (choose is not null) return ChatReply.Of(ImageMessages.WhichOne(choose, today, "text")) with { ByProgram = true };
         if (said is { } s && s.Date.Date != item.Date.Date) return AskDate(item, s.Date, s.Words, "text", today, []);
         if (scan.First is null)
-            return ChatReply.Of(PromptLanguage.L($"原文里的日期“{item.Words}”是 {ImageMessages.Day(item.Date, today, "M/d")}，已经过去了，没有提日程。",
-                $"The text's date \"{item.Words}\" is {ImageMessages.Day(item.Date, today, "M/d")}, which has passed, so nothing was staged.")) with { ByProgram = true };
+            return ChatReply.Of(PromptLanguage.A($"原文里的日期「{item.Words}」是 {ImageMessages.Day(item.Date, today, "M/d")}，已经过去了，没有提议。",
+                $"The text's date \"{item.Words}\" is {ImageMessages.Day(item.Date, today, "M/d")}, which has passed, so nothing was put under To confirm.")) with { ByProgram = true };
         var (sentence, _) = await StageItemAsync(scan.First, "text", ct).ConfigureAwait(false);
         // review C1: never drop the others silently
         if (scan.Timed > 1) sentence += "\n\n" + MoreInText(scan.Timed);
         return ChatReply.Of(sentence) with { ByProgram = true };
     }
 
-    internal static string MoreInText(int count) => PromptLanguage.L(
-        $"原文里一共认出 {count} 处带时间的安排，只提了第一处；其余的请分开发给我，或在日历页手动添加。",
-        $"{count} items with a time were found in the text; only the first was staged. Send the others one at a time, or add them on the Calendar page.");
+    internal static string MoreInText(int count) => PromptLanguage.A(
+        $"原文里一共认出 {count} 处带时间的安排，只提了第一处；其余的分开发给我，或在日历页手动添加。",
+        $"Items with a time found in the text: {count}. Only the first was put under To confirm. Send the others one at a time, or add them on the Calendar page.");
 
     /// <summary>The question with its two buttons; nothing is staged until one is pressed.</summary>
     private ChatReply AskDate(ImageEventCandidate item, DateTime said, string saidWords, string kind, DateTime today, IReadOnlyList<string> notes)
@@ -250,13 +282,37 @@ public sealed partial class CogniCustosRuntime
         var sameDay = await Schedule.ListRangeAsync(day0, day0, ct).ConfigureAwait(false);
         if (sameDay.Any(b => b.Start == item.Start && b.End == item.End && string.Equals(b.Title, item.Title, StringComparison.Ordinal)))
             return (ImageMessages.AlreadyInCalendar(), null);
-        var origin = kind == "image" ? PromptLanguage.L("来自图片", "From a picture") : PromptLanguage.L("来自粘贴的原文", "From pasted text");
-        var summary = $"{origin}（{DateTime.Now:MM/dd HH:mm}）\n" + PromptLanguage.L("原文：", "Text: ") + item.SourceLine;
+        var origin = kind switch
+        {
+            "image" => PromptLanguage.L("来自图片", "From a picture"),
+            "typed" => PromptLanguage.L("来自对话", "From the chat"), // design 22, 5
+            _ => PromptLanguage.L("来自粘贴的原文", "From pasted text"),
+        };
+        // design 26, R22: an address in the summary's 原文 line shows as [链接 host]; the stored picture text and paste are not changed
+        var summary = $"{origin}（{DateTime.Now:MM/dd HH:mm}）\n" + PromptLanguage.L("原文：", "Text: ")
+                      + MeetingLinks.MaskForDisplay(item.SourceLine, PromptLanguage.Code == "en" ? "en" : "zh");
         var proposal = ((ApprovalGate)Gate).Propose(
             PromptLanguage.L($"{origin}的安排：{day0} {item.Start}-{item.End} {item.Title}", $"{origin}: {day0} {item.Start}-{item.End} {item.Title}"),
             summary, PlannerTools.TargetScheduleAdd, payload);
         await Sandbox.AppendThoughtAsync($"staged an item ({kind}) -> {proposal.Id}", ct).ConfigureAwait(false);
-        return (StagedTruth.Sentence(item.Date, item.Start, item.End, item.Title, item.EndAssumed), proposal.Id);
+        return (StagedTruth.Sentence(item.Date, item.Start, item.End, item.Title, item.EndAssumed) + LinkSentence(item, kind), proposal.Id);
+    }
+
+    /// <summary>
+    /// Design 26, section 4: the program's sentence after the staged one: the link attached (and, from a picture, check it), several
+    /// links to pick from, or the class is online and the link is in the notice. "修改" / "Edit" is the To confirm button's name.
+    /// </summary>
+    public static string LinkSentence(ImageEventCandidate item, string kind)
+    {
+        if (MeetingLinks.HostOf(item.Link) is { Length: > 0 } host)
+            return PromptLanguage.A($"已带上链接（{host}）。", $" The link ({host}) is attached.")
+                   + (kind == "image" ? PromptLanguage.A("链接是从图片里认出来的，打开前核对一下。", " The link was read from a picture. Check it before you open it.") : string.Empty);
+        if (item.LinkChoices.Count > 1)
+            return PromptLanguage.A($"原文里有 {item.LinkChoices.Count} 个会议链接，没有带上；可以在「修改」里选。",
+                $" The notice has {item.LinkChoices.Count} meeting links; none was attached. Pick one under \"Edit\".");
+        if (item.Online is not null)
+            return PromptLanguage.A("链接在原通知里，可以在「修改」里粘贴。", " The link is in the original notice. You can paste it under \"Edit\".");
+        return string.Empty;
     }
 }
 
@@ -341,13 +397,27 @@ public static class StagedTruth
         return false;
     }
 
-    private static bool ClaimIn(string text) => Claim.IsMatch(text) || (AlreadyArranged.IsMatch(text) && !text.Contains("确认"));
+    /// <summary>
+    /// Design 22a, S2: a promise of a reminder is the program's to make (its lead is fixed at 15 minutes), never a model's:
+    /// "会议开始前半小时会收到提醒", "我会提醒你", "已为你设置提醒". What someone else will do ("老师会通知你") is not a promise of ours.
+    /// </summary>
+    private static readonly Regex ReminderPromise = new(
+        @"(?:(?<![\p{L}])|我|系统|程序|助手|日历|到时候?|届时)会(?:在[^。！!？?\n，,]{0,12}?|准时|及时|按时)?(?:提醒|通知)(?:你|您)"
+        + @"|会收到提醒|提前[^。！!？?\n]{0,12}?提醒(?:你|您)|(?:已|已经)(?:为你|为您|帮你|帮您)?(?:设置|设好|设定|开启)(?:了|好)?[^。！!？?\n]{0,8}?提醒"
+        + @"|\b(?:i'll|i will|we'll|we will)\s+remind\b|\byou(?:'ll| will)\s+(?:be reminded|get a reminder|receive a reminder)\b|\breminder (?:is|has been) set\b"
+        // line A's half (line F's ruling 12-10: the union, subject ours or none): a reminder said to be set, a confirmation of our own
+        + @"|(?:提醒|闹钟)(?:已经?|也)?(?:设|设置|定)(?:好|了)|(?<![\p{L}])我(?:已经?)?(?:为你|帮你|给你)?(?:已经?)?确认(?:好|了)|^\s*已经?(?:为|帮|给)(?:你|您)确认"
+        + @"|\bI(?:'ve| have) (?:also )?confirmed\b|\b(?:you )?will be reminded\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static bool ClaimIn(string text) =>
+        Claim.IsMatch(text) || ReminderPromise.IsMatch(text) || (AlreadyArranged.IsMatch(text) && !text.Contains("确认"));
 
     /// <summary>"已放进待确认：12/11（周五）17:30–19:00 CAT304W 在线课。确认后才会写进日历。"</summary>
     public static string Sentence(DateTime date, string start, string end, string title, bool endAssumed) =>
-        PromptLanguage.L(
-            $"已放进待确认：{ImageMessages.Day(date, DateTime.Today, "M/d")}（{RelativeDates.WeekdayName(date)}）{start}–{end} {title}。{(endAssumed ? "结束时间是估的。" : "")}确认后才会写进日历。",
-            $"Put under To confirm: {ImageMessages.Day(date, DateTime.Today, "M/d")} ({RelativeDates.WeekdayName(date)}) {start}–{end} {title}. {(endAssumed ? "The end time is a guess. " : "")}It goes into the calendar only after you confirm it.");
+        PromptLanguage.A(
+            $"已放进待确认：{ImageMessages.Day(date, TurnClock.Today, "M/d")}（{RelativeDates.WeekdayName(date)}）{start}–{end} {title}。{(endAssumed ? "结束时间是估的。" : "")}确认后才会写进日历。",
+            $"Put under To confirm: {ImageMessages.Day(date, TurnClock.Today, "M/d")} ({date.ToString("ddd", System.Globalization.CultureInfo.InvariantCulture)}) {start}–{end} {title}. {(endAssumed ? "The end time is a guess. " : "")}It goes into the calendar only after you confirm it.");
 
     /// <summary>
     /// User test 12-07: several picture items staged at once ("两个都要"): "已放进待确认 2 条：", one line each as the listing
@@ -358,14 +428,14 @@ public static class StagedTruth
         if (items.Count == 1) return Sentence(items[0].Date, items[0].Start, items[0].End, items[0].Title, items[0].EndAssumed);
         var lines = string.Join("\n", items.Select(c => "- " + Line(c)));
         var guessed = items.Any(c => c.EndAssumed);
-        return PromptLanguage.L(
+        return PromptLanguage.A(
             $"已放进待确认 {items.Count} 条：\n{lines}\n{(guessed ? "有的结束时间是估的。" : "")}确认后才会写进日历。",
             $"Put {items.Count} items under To confirm:\n{lines}\n{(guessed ? "Some end times are guesses. " : "")}They go into the calendar only after you confirm them.");
     }
 
     /// <summary>"12/18（周五）14:00–16:00 Group presentation", as the listing shows an item.</summary>
     internal static string Line(ImageEventCandidate c) =>
-        $"{ImageMessages.Day(c.Date, DateTime.Today, "M/d")}{PromptLanguage.L($"（{RelativeDates.WeekdayName(c.Date)}）", $" ({RelativeDates.WeekdayName(c.Date)}) ")}{c.Start}–{c.End} {c.Title}";
+        $"{ImageMessages.Day(c.Date, TurnClock.Today, "M/d")}{PromptLanguage.L($"（{RelativeDates.WeekdayName(c.Date)}）", $" ({RelativeDates.WeekdayName(c.Date)}) ")}{c.Start}–{c.End} {c.Title}";
 
     /// <summary>The model's sentences that claim something was added or confirmed go; the program's sentence for each staged item is added.</summary>
     public static string Rewrite(string answer, IEnumerable<Proposal> staged)
@@ -403,6 +473,20 @@ public static class StagedTruth
         + @"|(?<!校)(?:查看|看看|看一下|打开|检查)(?:一下)?(?:你的|您的)?日历|\bcheck the calendar\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>Design 22a, S2 (line F's ruling 12-10: one pattern, <see cref="ReminderPromise"/>): a model sentence that promises or claims our reminders.</summary>
+    public static bool Promises(string piece) => ReminderPromise.IsMatch(piece);
+
+    // design 22a, section 9 (line F, 12-10): a sentence that says the student will get a reminder or a notice from us at some
+    // time goes, with or without 如果/once/if; someone else's notice stays ("你会收到老师的通知", "老师会提醒你带学生证")
+    private static readonly Regex ReminderReceipt = new(
+        @"(?:你|您)(?:就|也|还)?(?:会|将)(?:在[^，,。！!？?\n]{0,12})?(?:收到(?![^，,。！!？?\n]{0,8}(?:老师|教授|讲师|助教|学校|系里|教务|班长))[^，,。！!？?\n]{0,8}?(?:提醒|通知)|被提醒)"
+        + @"|(?:我|我们|系统|程序|助手|日历)(?:就|也|还)?会(?:在[^，,。！!？?\n]{0,12})?(?:提醒|通知)(?:你|您)"
+        + @"|\byou(?:'ll| will) (?:also )?(?:get|receive|be sent) (?:a |an )?(?:reminder|notification)s?\b|\b(?:i|we)(?:'ll| will) (?:also )?remind you\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Design 22a, section 9: the sentence tells of a reminder or notice the student will get from the program.</summary>
+    public static bool TellsOfReminder(string piece) => ReminderReceipt.IsMatch(piece);
+
     /// <summary>
     /// User test 12-07: when nothing was staged, the model's sentences about the calendar go as well as its claims
     /// ("请确保你已经查看了日历上的安排" read as if the item were there); the program's closing sentence says what came of it.
@@ -431,14 +515,49 @@ public static class StagedTruth
             BuiltinTools.TargetKbIndex => ("确认后才会收进知识库。", "It goes into the knowledge base only after you confirm it."),
             _ => ("确认后才会生效。", "It takes effect only after you confirm it."),
         };
-        return PromptLanguage.L($"已放进待确认：{line.TrimEnd('。', '.')}。{zh}", $"Put under To confirm: {line.TrimEnd('。', '.')}. {en}");
+        return PromptLanguage.A($"已放进待确认：{line.TrimEnd('。', '.')}。{zh}", $"Put under To confirm: {line.TrimEnd('。', '.')}. {en}");
     }
 
     /// <summary>
     /// The answer without the sentences that claim something was added or confirmed. Review T1/C3: filtered line by line,
     /// so line breaks, blank lines and Markdown lists stay as the model wrote them.
     /// </summary>
-    public static string Strip(string answer) => Strip(answer, IsClaim);
+    public static string Strip(string answer) => Strip(KeepAdviceClauses(answer), IsClaim);
+
+    /// <summary>22a S6-2: the same test on one piece, for the turn's ledger.</summary>
+    public static bool IsClaimForLedger(string piece) => IsClaim(piece);
+
+    /// <summary>
+    /// Design 21, X3: in a sentence that claims something was added, only the claiming clause goes (the bounds are commas and
+    /// semicolons); independent advice after it ("……已添加到日历，建议提前一天复习。") stays as its own sentence.
+    /// </summary>
+    internal static string KeepAdviceClauses(string answer)
+    {
+        var lines = (answer ?? string.Empty).Replace("\r\n", "\n").Split('\n');
+        for (var l = 0; l < lines.Length; l++)
+        {
+            var pieces = Regex.Split(lines[l], @"(?<=[。！!？?])|(?<=\.\s+)(?=\S)").ToList();
+            var changed = false;
+            for (var i = 0; i < pieces.Count; i++)
+            {
+                var sentence = pieces[i];
+                if (sentence.Trim().Length == 0 || !IsClaim(sentence)) continue;
+                var clauses = Clause.Split(sentence).ToList();
+                var lastClaim = clauses.FindLastIndex(c => IsClaim(c));
+                if (lastClaim < 0 || lastClaim == clauses.Count - 1) continue;
+                var rest = clauses.Skip(lastClaim + 1).ToList();
+                if (!rest.Any(c => Advice.IsMatch(c)) || rest.Any(c => IsClaim(c))) continue;
+                var kept = string.Concat(rest).Trim().TrimStart(',', '，', ';', '；', ' ');
+                if (kept.Length == 0) continue;
+                changed = true;
+                pieces[i] = (sentence.StartsWith(' ') ? " " : string.Empty) + kept;
+            }
+
+            if (changed) lines[l] = string.Concat(pieces);
+        }
+
+        return string.Join("\n", lines);
+    }
 
     /// <summary>The answer without the sentences <paramref name="drop"/> picks, filtered line by line like <see cref="Strip(string)"/>.</summary>
     public static string Strip(string answer, Func<string, bool> drop)

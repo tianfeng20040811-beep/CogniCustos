@@ -74,5 +74,6 @@ public sealed partial class SampleWindow : Window
 
         shell.ReloadBoards();
         shell.RefreshMailStatus();
+        shell.StartMailDigest(); // design 28, step 7
     }
 }

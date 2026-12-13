@@ -24,7 +24,7 @@ internal static class Program
         "home", "settings", "help",
         "toast", "settings-zh", "settings-deep", "appearance", "calendar", "dialog-incoming", "dialog-note", "dialog-compose", "dialog-revise-zh", "sandbox", "sandbox-zh", "sandbox-edit-zh", "settings-privacy-zh", "help-zh", "cards-full", "settings-model", "settings-model-zh", "settings-ollama", "settings-email", "settings-web", "today-list", "today-list-long", "language-menu", "reader", "reader-ask", "advanced",
         "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "plan-stale-zh", "plan-covered-zh", "plan-late-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
-        "inbox", "study", "chat", "home-zh", "assistant", "assistant-zh", "calendar-zh", "calendar-assistant", "inbox-zh", "study-zh", "knowledge-zh", "knowledge-search-zh", "study-assistant", "study-empty", "review-zh", "review-cover-zh", "review-open", "reader-review-zh", "privacy-zh", "inbox-mail-zh", "inbox-mail-en", "inbox-mail-reading-zh", "inbox-mail-nothing-zh", "inbox-mail-failed-zh", "dialog-mail-zh", "dialog-mail-en", "mail-original-zh", "mail-original-html-zh", "settings-mail-zh", "settings-mail-en", "settings-mail-notset-zh", "reminder-zh", "reminder-more-zh", "calendar-deadline-zh", "today-list-en", "ask-multiline-zh", "chat-note-zh", "chat-markdown-zh", "tasks", "tasks-zh", "tasks-edit-zh", "tasks-delete-zh", "tasks-assistant-zh",
+        "inbox", "study", "chat", "home-zh", "assistant", "assistant-zh", "calendar-zh", "calendar-assistant", "inbox-zh", "study-zh", "knowledge-zh", "knowledge-search-zh", "study-assistant", "study-empty", "review-zh", "review-cover-zh", "review-open", "reader-review-zh", "privacy-zh", "inbox-mail-zh", "inbox-mail-en", "inbox-mail-reading-zh", "inbox-mail-nothing-zh", "inbox-mail-failed-zh", "dialog-mail-zh", "dialog-mail-en", "mail-original-zh", "mail-original-html-zh", "settings-mail-zh", "settings-mail-en", "settings-mail-notset-zh", "reminder-zh", "reminder-fixed-zh", "reader-reminder-zh", "reader-reminder-folded-zh", "reminder-more-zh", "calendar-deadline-zh", "today-list-en", "ask-multiline-zh", "chat-note-zh", "chat-markdown-zh", "tasks", "tasks-zh", "tasks-edit-zh", "tasks-delete-zh", "tasks-assistant-zh",
         // the school portal (plan section 十.3): the settings card in each state, the cards in To confirm, the record
         "portal-noseed-zh", "portal-signedout-zh", "portal-signedin-zh", "portal-reading-zh", "portal-done-zh", "portal-nochange-zh",
         "portal-partial-zh", "portal-expired-zh", "portal-offline-zh", "portal-unrecognised-zh", "portal-signout-zh", "portal-done-en",
@@ -39,6 +39,11 @@ internal static class Program
         "avatar-menu-zh", "avatar-set-zh", "avatar-set-menu", "reader-mapview-zh",
         // global search (三层规划 十.2)
         "search-zh", "search-recent-zh", "search-none-zh", "search-assistant-zh",
+        // design 24, 4.1
+        "settings-general", "settings-general-zh",
+        // design 36, 5.3: the other language of a pair in scripts\report\screens.csv
+        "knowledge-en", "settings-reader", "settings-web-zh", "reader-zh", "reader-map",
+        "reader-contents", "reader-contents-zh", "chat-confirm", "chat-confirm-zh",
     ];
 
     /// <summary>Only the states whose names start with one of these (CC_SHOTS_ONLY, comma-separated), for a quick look at one area.</summary>
@@ -49,10 +54,27 @@ internal static class Program
     public static int Main(string[] args)
     {
         var outDir = args.Length > 0 ? args[0] : "artifacts/ui";
-        var width = args.Length > 1 ? int.Parse(args[1]) : 1280;
-        var height = args.Length > 2 ? int.Parse(args[2]) : 720;
-        var sketchPath = args.Length > 3 ? args[3] : string.Empty;
-        var crop = args.Length > 4 ? args[4] : string.Empty;
+        var sized = Array.IndexOf(args, "--sizes") >= 0;
+        var width = !sized && args.Length > 1 ? int.Parse(args[1]) : 1280;
+        var height = !sized && args.Length > 2 ? int.Parse(args[2]) : 720;
+        var sketchPath = !sized && args.Length > 3 ? args[3] : string.Empty;
+        var crop = !sized && args.Length > 4 ? args[4] : string.Empty;
+
+        // design 24, 7.2: --sizes 1280x720,1366x768,... renders every size in one run (the other arguments are then not read)
+        var sizes = new List<(int W, int H)>();
+        var sizesAt = Array.IndexOf(args, "--sizes");
+        if (sizesAt >= 0 && sizesAt + 1 < args.Length)
+        {
+            foreach (var part in args[sizesAt + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var wh = part.Split('x');
+                sizes.Add((int.Parse(wh[0]), int.Parse(wh[1])));
+            }
+        }
+        else
+        {
+            sizes.Add((width, height));
+        }
 
         AppBuilder.Configure<App>()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -65,10 +87,11 @@ internal static class Program
 
 
 
+        foreach (var (w, h) in sizes)
         foreach (var state in States)
         {
             if (Only.Length > 0 && !Only.Any(prefix => state.StartsWith(prefix, StringComparison.Ordinal))) continue;
-            failures += Snap(outDir, state, width, height) ? 0 : 1;
+            failures += Snap(outDir, state, w, h) ? 0 : 1;
         }
 
         if (sketchPath.Length > 0)

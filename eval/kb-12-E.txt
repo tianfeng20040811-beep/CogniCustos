@@ -1,0 +1,29 @@
+# Set b: Chinese questions over English materials and the other way round (design 23, 7.3; design 34, 3.3). UTF-8.
+# Library E: only kb\ABC221_course_plan.pdf is in the knowledge base. A fresh data folder, "UseThunderbird": false, then
+#   CogniCustos.Sample.exe --kb-import eval\kb\ABC221_course_plan.pdf
+#   CogniCustos.Sample.exe --ask-seq eval\kb-12-E.txt
+# Library E (kb-12-E.txt) and library C (kb-12-C.txt) are never in one folder. Each question is its own conversation.
+# Above each question: "# row | stage | source | answer language | who writes the answer | must contain".
+# Rows 1, 5, 10 and 11 are also run once with the interface in the other language: the answer language does not change.
+
+
+# 1 | first | 含第 2 页 | 中文 | 模型 | 9
+ABC221 的 Test 1 在第几周？
+
+# 2 | glossary | 第 2 页 | 中文 | 模型 | 6
+ABC221 的作业什么时候交？
+
+# 3 | glossary | 第 2 页 | 中文 | 模型 | 15
+小组展示占多少分？
+
+# 4 | model | 第 1 页 | 中文 | 模型（1.5B 译不出时可以同第 9 行，记下，不算不过） | —
+需求获取讲了什么？
+
+# 8 | none | 无 | 中文 | 程序（T2） | 查过的词
+ABC221 的宿舍申请什么时候截止？
+
+# 9 | none | 无 | 中文 | 模型，第一行 T1 | —
+宿舍申请什么时候截止？
+
+# 10 | none | 无 | 中文 | 模型，第一行 T1 | —
+什么是面向对象编程？

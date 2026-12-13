@@ -76,6 +76,12 @@ public sealed record AppSettings
     /// <summary>Design 23, R7: a question not found in another language's materials may ask the local model for search words. Null or true = on; only this file turns it off.</summary>
     public bool? KbModelKeywords { get; init; }
 
+    /// <summary>Design 29, R14: the speech language, "auto", "zh" or "en"; null is auto.</summary>
+    public string? SpeechLanguage { get; init; }
+
+    /// <summary>Design 29, R19: "whisper" (the local model) or "windows"; null is whisper.</summary>
+    public string? SpeechEngine { get; init; }
+
     /// <summary>Where course files from the portal are saved; null is the data folder's portal-files (real portal check, 12-06).</summary>
     public string? PortalFilesRoot { get; init; }
 
@@ -96,6 +102,12 @@ public sealed record AppSettings
 
     /// <summary>Email accounts the daily fetch may read (advanced manual IMAP; see <see cref="EmailAccount"/>).</summary>
     public System.Collections.Generic.List<EmailAccount>? EmailAccounts { get; init; }
+
+    /// <summary>Design 28, R1–R5: the important senders (normalised entries, at most 20). Only here: never in the database or a prompt.</summary>
+    public System.Collections.Generic.List<string>? ImportantSenders { get; init; }
+
+    /// <summary>Design 28, R6: mail sent on or after this day (yyyy-MM-dd) from important senders is sorted.</summary>
+    public string? ImportantSince { get; init; }
 
     /// <summary>Folder of one-file-per-message inbox items (empty = no mail source).</summary>
     public string? InboxPath { get; init; }
@@ -127,7 +139,31 @@ public sealed record AppSettings
     /// <summary>Any OpenAI-compatible endpoint. Ollama's /v1 shim works for testing the outbound gate.</summary>
     public string? CloudBaseUrl { get; init; }
     public string? CloudModel { get; init; } = "qwen2.5:7b";
+    /// <summary>
+    /// Design 39, Z2 (R3): always the plain key in memory; on disk it is sealed ("dpapi1:…", <see cref="SecretBox"/>). Null when
+    /// there is none or the saved one cannot be opened on this computer (<see cref="SettingsStore.KeyUnreadable"/>).
+    /// </summary>
     public string? CloudApiKey { get; init; }
+
+    /// <summary>
+    /// Design 39, Z2 (R5, R6): the key exactly as the file had it (sealed or, from an older file, plain). Never written as its own
+    /// field; kept so that a key this computer cannot open, or one that could not be sealed, is written back unchanged. Setting a
+    /// new address or clearing the cloud model must set it to null (R5: an old key must never reach a new address).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CloudApiKeyStored { get; init; }
+
+    /// <summary>Design 24, R2c: "adaptive" (the default; null or anything else) or "fixed" (the old 1280x720 canvas scaled as a whole).</summary>
+    public string? WindowLayout { get; init; }
+
+    /// <summary>Design 21, Y5: the main window stays in front of other windows.</summary>
+    public bool KeepOnTop { get; init; }
+
+    /// <summary>
+    /// Design 26, R18: hosts (whole names, lower case) the student said not to ask about again before a class link opens.
+    /// Null in a file written before this key: no host.
+    /// </summary>
+    public System.Collections.Generic.List<string>? TrustedLinkHosts { get; init; }
 }
 
 /// <summary>A study plan subject colour: every task whose name contains the subject takes colour number Hue.</summary>
@@ -186,7 +222,25 @@ public static class SettingsStore
             {
                 var settings = JsonSerializer.Deserialize<AppSettings>(text, Options)
                                ?? new AppSettings();
-                return SettingsMigrations.Apply(settings) with { SchemaVersion = CurrentVersion };
+                // design 39, Z2 (R3–R5): opened in memory; the file's own text is kept beside it
+                var stored = string.IsNullOrEmpty(settings.CloudApiKey) ? null : settings.CloudApiKey;
+                var loaded = SettingsMigrations.Apply(settings) with
+                {
+                    SchemaVersion = CurrentVersion, CloudApiKey = SecretBox.Open(stored), CloudApiKeyStored = stored,
+                };
+                if (stored is not null && !SecretBox.IsSealed(stored) && SecretBox.Protector is not null)
+                {
+                    // R4: a plain key from an older file is sealed at once, under the same gate; a failed write is not an error
+                    try
+                    {
+                        Save(path, loaded);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+
+                return loaded;
             }
             catch (Exception)
             {
@@ -214,9 +268,24 @@ public static class SettingsStore
         }
     }
 
+    /// <summary>Design 39, Z2 (R5): a key was saved but this computer (or account) cannot open it; enter it again.</summary>
+    public static bool KeyUnreadable(AppSettings s) =>
+        string.IsNullOrEmpty(s.CloudApiKey) && SecretBox.IsSealed(s.CloudApiKeyStored) && SecretBox.Open(s.CloudApiKeyStored) is null;
+
+    /// <summary>
+    /// Design 39, Z2 (R3, R6): what goes into the file for the key: the new one sealed; an unreadable one as it was; with no way to
+    /// seal (no protector, or it failed), the file's own value as it was, so the newly typed key lives only until the app closes.
+    /// </summary>
+    private static string? KeyForFile(AppSettings s)
+    {
+        if (string.IsNullOrEmpty(s.CloudApiKey)) return KeyUnreadable(s) ? s.CloudApiKeyStored : null;
+        if (s.CloudApiKey == SecretBox.Open(s.CloudApiKeyStored) && SecretBox.IsSealed(s.CloudApiKeyStored)) return s.CloudApiKeyStored;
+        return SecretBox.Seal(s.CloudApiKey) ?? s.CloudApiKeyStored;
+    }
+
     public static void Save(string path, AppSettings settings)
     {
-        var text = JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion }, Options);
+        var text = JsonSerializer.Serialize(settings with { SchemaVersion = CurrentVersion, CloudApiKey = KeyForFile(settings) }, Options);
         lock (Gate)
         {
             var dir = Path.GetDirectoryName(path);
@@ -328,9 +397,10 @@ public sealed record DueReminder(string Kind, int Id, string Title, DateTimeOffs
 /// <param name="Reminding">In its window now and not dismissed.</param>
 /// <param name="Priority">Card order, smaller first.</param>
 /// <param name="OverdueDays">Today minus the due day; 0 when not overdue.</param>
+/// <param name="Link">Design 26: the class link of the block it comes from; null for deadlines and for what waits in To confirm.</param>
 public sealed record AttentionItem(
     string Key, string Kind, string Phase, string ItemRef, string Title, DateTime At, DateTime? End,
-    bool Timed, bool Reminding, int Priority, int OverdueDays);
+    bool Timed, bool Reminding, int Priority, int OverdueDays, string? Link = null);
 
 /// <summary>
 /// When something reminds the student (design 12, 3.3; proposal case T9). Pure: the caller gives the
@@ -344,8 +414,11 @@ public static class ReminderRules
     /// <summary>… until it ends; a block without a usable end ends this long after its start.</summary>
     public static readonly TimeSpan BlockGrace = TimeSpan.FromMinutes(5);
 
-    /// <summary>A deadline that passed still reminds for this long (O6).</summary>
-    public static readonly TimeSpan OverdueWindow = TimeSpan.FromHours(24);
+    /// <summary>
+    /// Design 21, X11: a deadline that passed stays in the reminders, marked overdue, until the midnight that ends its day; after
+    /// that it is only on the Tasks page. (Was 24 hours, O6; the 12 table of design 12, 3.3 gives way to X11.)
+    /// </summary>
+    public static DateTime OverdueUntil(DateOnly day) => day.AddDays(1).ToDateTime(TimeOnly.MinValue);
 
     public const string Later = "later", Soon = "soon", Started = "started", AllDayToday = "allday-today", Before = "before",
         DueTomorrow = "due-tomorrow", DueToday = "due-today", Overdue = "overdue";
@@ -381,7 +454,7 @@ public static class ReminderRules
         {
             var k = key ?? item.Ref;
             var reminding = key is not null && inWindow && dismissed?.Contains(k) != true;
-            return new AttentionItem(k, kind, phase, item.Ref, item.Title, at, end, item.Clock == CalendarItem.Timed, reminding, priority, overdueDays);
+            return new AttentionItem(k, kind, phase, item.Ref, item.Title, at, end, item.Clock == CalendarItem.Timed, reminding, priority, overdueDays, item.Link);
         }
 
         foreach (var item in items)
@@ -425,8 +498,10 @@ public static class ReminderRules
             var limit = item.Start is { } t3 ? item.Day.ToDateTime(t3) : dayStart.AddDays(1);
             if (now >= limit)
             {
+                // design 21, X11: kept (and reminding) until its day's midnight, then left to the Tasks page
+                if (now >= OverdueUntil(item.Day)) continue;
                 var days = today.DayNumber - item.Day.DayNumber;
-                overdue.Add((Row(item, DueReminder.TaskKind, Overdue, $"deadline:{item.Id}:{due}:over", at, null, now < limit + OverdueWindow, 30, days), limit));
+                overdue.Add((Row(item, DueReminder.TaskKind, Overdue, $"deadline:{item.Id}:{due}:over", at, null, true, 30, days), limit));
             }
             else if (item.Day == today)
                 todays.Add(Row(item, DueReminder.TaskKind, DueToday, $"deadline:{item.Id}:{due}:day", at, null, true, 20));

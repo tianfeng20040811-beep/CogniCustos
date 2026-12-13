@@ -34,8 +34,8 @@ public static class ReaderCheck
         var resolved = runtime.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
         if (resolved is null or StandbyModelProvider)
         {
-            var ollama = new OllamaModelProvider("http://127.0.0.1:11434", "qwen2.5:7b");
-            if (ollama.IsAvailable) runtime.AddModel(ollama);
+            if (CogniCustos.Adapters.NamedModel.NotLocal(runtime) is { } notLocal) { Console.WriteLine(notLocal); return 2; }
+            CogniCustos.Adapters.NamedModel.BorrowWhenNone(runtime); // the settings' Ollama address (12-11 ruling)
             resolved = runtime.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
         }
 
@@ -66,9 +66,10 @@ public static class ReaderCheck
         var outline = reader.OutlineAsync().GetAwaiter().GetResult();
         Console.WriteLine($"outline ({sw.ElapsedMilliseconds} ms):");
         Console.WriteLine("  summary: " + Clip(outline.Summary.Replace("\n", " "), 400));
-        foreach (var section in outline.Sections.Take(10))
-            Console.WriteLine($"  p{section.Page}: {section.Title}");
-        if (outline.Sections.Count > 10) Console.WriteLine($"  … {outline.Sections.Count - 10} more");
+        // design 27, R1 and R9: the contents are the pages; print how the first ones start (the tips)
+        for (var p = 1; p <= Math.Min(10, reader.PageCount); p++)
+            Console.WriteLine($"  p{p}: {reader.PageHead(p)}");
+        if (reader.PageCount > 10) Console.WriteLine($"  … {reader.PageCount - 10} more pages");
 
         // A box across the upper third of page 1: on a title slide that is the title block.
         var region = reader.TextIn(1, 0.04, 0.12, 0.96, 0.42);

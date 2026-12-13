@@ -18,15 +18,28 @@ public static class AnswerLanguage
     /// </summary>
     public static string Of(string? message)
     {
-        var text = message ?? string.Empty;
-        var line = text.Replace("\r", "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
-        if (line.Length > 200) line = line[..200];
-        if (!line.Any(char.IsLetter)) line = text;
+        var line = QuestionLine(message);
         var cjk = line.Count(SearchTerms.IsCjk);
         var words = LatinWord.Matches(line).Count;
         if (cjk >= 2 && cjk >= words) return "zh";
         return words > 0 ? "en" : PromptLanguage.Code;
     }
+
+    /// <summary>
+    /// The part of a message its language is read from (R15): the first line with words, its first 200 characters; the
+    /// whole message when no line has letters. 12-14 ruling: <see cref="Of"/> and the English test of a question both
+    /// read this, so a Malay question with an English paragraph pasted under it stays a Malay question.
+    /// </summary>
+    private static string QuestionLine(string? message)
+    {
+        var text = message ?? string.Empty;
+        var line = text.Replace("\r", "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
+        if (line.Length > 200) line = line[..200];
+        return line.Any(char.IsLetter) ? line : text;
+    }
+
+    /// <summary>12-14 ruling: the question is English, read from the same line as <see cref="Of"/>.</summary>
+    public static bool IsEnglishQuestion(string? question) => IsEnglish(QuestionLine(question));
 
     /// <summary>The message names a language itself ("翻成英文", "in Malay"): no last line, no check.</summary>
     public static bool Named(string? message) => ReaderPromptRules.NamesLanguage(message ?? string.Empty);
@@ -41,10 +54,77 @@ public static class AnswerLanguage
         ? "(Answer in the language of the question above.)"
         : "（请用简体中文回答。）";
 
-    /// <summary>R18: the last line of the one try again.</summary>
-    public static string StrongLine(string code) => code == "en"
-        ? "(Important: the last answer was in Chinese. This time answer in the language of the question above, not in Chinese; course names, terms and file names may stay as written.)"
-        : "（重要：上一次回答的语言不对。这一次整段用简体中文回答；课程名、术语、文件名可以保留原文。）";
+    /// <summary>
+    /// R18: the last line of the one try again. 12-14 ruling: it names the language. An English question (see
+    /// <see cref="IsEnglish"/>), or a reader action with no question (its "en" comes from the interface), gets "in English";
+    /// a question in another Latin-script language (Malay) keeps "the language of the question above", so it is not pushed
+    /// into English. (Saying only "not in Chinese" let qwen2.5:3b answer in German, 12-14.)
+    /// </summary>
+    public static string StrongLine(string code, string? question = null) => code != "en"
+        ? "（重要：上一次回答的语言不对。这一次整段用简体中文回答；课程名、术语、文件名可以保留原文。）"
+        : question is null || IsEnglishQuestion(question)
+            ? "(Important: the last answer was in Chinese. This time answer in English; course names, terms and file names may stay as written.)"
+            : "(Important: the last answer was in Chinese. This time answer in the language of the question above, not in Chinese; course names, terms and file names may stay as written.)";
+
+    private static readonly HashSet<string> EnglishWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "a", "an", "is", "are", "was", "were", "be", "of", "to", "in", "on", "at", "for", "with", "from", "by", "and", "or",
+        "not", "it", "this", "that", "these", "my", "me", "i", "you", "your", "can", "could", "will", "would", "should", "do", "does",
+        "did", "has", "have", "what", "when", "where", "which", "who", "why", "how", "there", "about", "after", "before", "then",
+    };
+
+    // the small words of other languages written in Latin letters (German, French, Spanish, Italian, Malay and Indonesian);
+    // none is an English word
+    private static readonly HashSet<string> OtherLatinWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "der", "die", "das", "und", "ist", "nicht", "von", "für", "ein", "eine", "einer", "dem", "den", "des", "im", "zu", "wann", "wie",
+        "le", "la", "les", "est", "une", "du", "sont", "quand", "pour", "avec",
+        "el", "los", "las", "es", "y", "una", "del", "cuándo", "cuando", "está", "para",
+        "il", "di", "che", "sono", "quando",
+        "yang", "dan", "ini", "itu", "adalah", "untuk", "bila", "bilakah", "apakah", "berapa", "akan", "pada", "dengan", "saya", "ke", "dari",
+    };
+
+    private static readonly Regex AnyWord = new(@"[^\W\d_]+", RegexOptions.CultureInvariant);
+
+    private static readonly Regex SentenceStart = new(@"(?:^|[.!?:;]\s*|\n\s*)$", RegexOptions.CultureInvariant);
+
+    /// <param name="seen">12-14 ruling: when given, a word of another language that stands in the question or the
+    /// material, or that starts with a capital away from the start of a sentence (a name: "Yang Li", "Lim Dan Ni"), is not
+    /// counted as that language.</param>
+    private static (int English, int Other) SmallWords(string text, string? seen = null)
+    {
+        var english = 0;
+        var other = 0;
+        HashSet<string>? known = seen is null ? null : new(AnyWord.Matches(seen).Select(m => m.Value), StringComparer.OrdinalIgnoreCase);
+        foreach (Match m in AnyWord.Matches(text))
+        {
+            if (EnglishWords.Contains(m.Value)) english++;
+            else if (OtherLatinWords.Contains(m.Value))
+            {
+                if (known is not null && (known.Contains(m.Value)
+                    || (char.IsUpper(m.Value[0]) && !SentenceStart.IsMatch(text[..m.Index])))) continue;
+                other++;
+            }
+        }
+        return (english, other);
+    }
+
+    /// <summary>
+    /// 12-14 ruling: the text is English, not only Latin letters: at least one common English word and more of them than
+    /// small words of other Latin-script languages. Letters such as ä ö ü do not count (a name like Müller stays English).
+    /// </summary>
+    public static bool IsEnglish(string? text)
+    {
+        var (english, other) = SmallWords(text ?? string.Empty);
+        return english >= 1 && english > other;
+    }
+
+    /// <summary>12-14 ruling: an answer to an English question that is written in another Latin-script language (German).</summary>
+    private static bool OtherLatinLanguage(string text, string seen)
+    {
+        var (english, other) = SmallWords(text, seen);
+        return other >= 2 && other > english;
+    }
 
     private static readonly Regex OwnLine = new(@"^\s*[（(]?\s*(?:回答语言|answer language)\s*[:：][^\n]*(?:\n|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -66,11 +146,16 @@ public static class AnswerLanguage
     /// Before the context words go: no Chinese at all with 8 Latin letters or more (for "zh"), or no Latin letter with 8
     /// Chinese characters or more (for "en"), is wrong at once (the 12-10 ruling on R17).
     /// </summary>
-    public static bool Wrong(string? answer, string expected, string? context)
+    /// <remarks>
+    /// 12-14 ruling: when <paramref name="question"/> is given and is English (<see cref="IsEnglish"/>), an answer written in
+    /// another Latin-script language is wrong too. A Malay question keeps the old check: a Malay or English answer is right.
+    /// </remarks>
+    public static bool Wrong(string? answer, string expected, string? context, string? question = null)
     {
         var text = answer ?? string.Empty;
         var seen = context ?? string.Empty;
         foreach (var pattern in new[] { CodeBlock, Quoted, LatinInBrackets, Address, FileName }) text = pattern.Replace(text, " ");
+        if (expected == "en" && question is not null && IsEnglishQuestion(question) && OtherLatinLanguage(text, seen + "\n" + question)) return true;
         // design 23, R17 (a), 12-10 ruling: an answer with no word of the expected script at all is wrong even when it copies
         // the material word for word (the context words below would hide that); checked after quotes, addresses and file
         // names are gone, so a bare link or a quoted English sentence is not judged by it

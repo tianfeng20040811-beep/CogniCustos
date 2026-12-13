@@ -329,6 +329,50 @@ public sealed class ApprovalGate : IApprovalGate
         }
     }
 
+    /// <summary>
+    /// Design 39, Z3 (R2 ①): these cards keep their summary up to the first empty line (source, sender, time, place) and the rest
+    /// becomes <paramref name="marker"/>, whatever their state; on a secure_delete connection, then the export is written again.
+    /// </summary>
+    public int ClearSummaryBodies(IReadOnlyCollection<string> ids, string marker)
+    {
+        if (ids.Count == 0) return 0;
+        lock (_sync)
+        {
+            var changed = 0;
+            using var conn = Open();
+            using (var pragma = conn.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA secure_delete = ON;";
+                pragma.ExecuteNonQuery();
+            }
+
+            using var tx = conn.BeginTransaction();
+            foreach (var id in ids.Distinct(StringComparer.Ordinal))
+            {
+                using var read = conn.CreateCommand();
+                read.Transaction = tx;
+                read.CommandText = "SELECT summary FROM proposals WHERE id = $id;";
+                read.Parameters.AddWithValue("$id", id);
+                if (read.ExecuteScalar() is not string summary) continue;
+                var text = summary.Replace("\r\n", "\n");
+                var cut = text.IndexOf("\n\n", StringComparison.Ordinal);
+                var head = cut >= 0 ? text[..cut] : text.Split('\n')[0];
+                var next = head.TrimEnd() + "\n\n" + marker;
+                if (next == summary) continue;
+                using var write = conn.CreateCommand();
+                write.Transaction = tx;
+                write.CommandText = "UPDATE proposals SET summary = $s WHERE id = $id;";
+                write.Parameters.AddWithValue("$s", next);
+                write.Parameters.AddWithValue("$id", id);
+                changed += write.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+            Export();
+            return changed;
+        }
+    }
+
     // ---------- correcting ----------
 
     /// <summary>

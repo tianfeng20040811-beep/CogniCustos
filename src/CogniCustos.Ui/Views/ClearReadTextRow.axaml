@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.ClearReadTextRow"
+             x:DataType="vm:PrivacyViewModel">
+  <!-- design 39, Z3: under the reading record; two steps like 清空记录, greyed when nothing is stored -->
+  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
+    <Button Name="ReadTextClear" Classes="dangerOutline" Content="{DynamicResource Privacy.ClearRead.Link}"
+            Command="{Binding ReadTextClearCommand}" />
+    <TextBlock Name="ReadTextEmpty" Text="{Binding ReadTextNote}" IsVisible="{Binding !HasReadText}"
+               FontSize="13" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>

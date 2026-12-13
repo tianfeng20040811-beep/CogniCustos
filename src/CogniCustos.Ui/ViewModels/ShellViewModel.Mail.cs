@@ -19,7 +19,8 @@ public sealed partial class ShellViewModel
     public MailReportViewModel MailReport { get; } = new();
 
     /// <summary>S4 and S5: the last read found new mail and had no problem of its own.</summary>
-    public bool HasMailReportLink => !_mailReading && _mailStatus.LastRead is { NewMails: > 0, Problem: MailProblem.None };
+    public bool HasMailReportLink => !_mailReading && _mailStatus.LastRead is { Problem: MailProblem.None } last
+                                     && (last.NewMails > 0 || last.Rechecked > 0); // design 28, R25
 
     public string MailReportLinkText => Localizer.Get("Mail.Status.SeeRead");
 
@@ -40,6 +41,17 @@ public sealed partial class ShellViewModel
             items = [];
         }
 
+        IReadOnlyList<string> list;
+        try
+        {
+            list = _source.ImportantSenders();
+        }
+        catch
+        {
+            list = [];
+        }
+
+        MailReport.UseGroups(() => _source.MailBySender(), list.Count > 0);
         MailReport.Open(read, items, key => OpenMailOriginalCommand.Execute(key));
     }
 
@@ -169,6 +181,8 @@ public sealed partial class ShellViewModel
         if (result.Problem == MailProblem.Busy) SetToast(Localizer.Get("Mail.Error.Busy"));
         ReloadBoards();
         RefreshMailStatus();
+        Settings.EmailRetrieval.Important.Reload();
+        if (result.Problem == MailProblem.None) StartMailDigest(); // design 28, R14
         return result;
     }
 
@@ -242,6 +256,7 @@ public sealed partial class ShellViewModel
             Settings.EmailRetrieval.ShowFolderNote(Localizer.Get("Mail.Folder.Cleared"), false);
         };
         Settings.EmailRetrieval.ReadNowRequested += () => _ = ReadMailCoreAsync();
+        WireImportantSenders();
         Settings.EmailRetrieval.SeeInboxRequested += () => Navigate(NavPage.Inbox);
     }
 }

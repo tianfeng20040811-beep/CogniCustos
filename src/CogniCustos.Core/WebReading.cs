@@ -174,7 +174,7 @@ public sealed class HttpWebFetcher : IWebFetcher
             {
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     title, text, WebVerdict.NoText,
-                    PromptLanguage.L("这一页没有可读正文（可能整页由脚本渲染，或内容为空）。",
+                    PromptLanguage.L("这一页没有可读正文（可能整页由脚本画出来，或内容为空）。",
                         "This page has no readable text (it may be drawn entirely by scripts, or be empty)."));
             }
 
@@ -188,7 +188,7 @@ public sealed class HttpWebFetcher : IWebFetcher
         catch (Exception ex)
         {
             return new WebPage(url.ToString(), url.Host, 0, string.Empty, string.Empty, string.Empty,
-                WebVerdict.Failed, PromptLanguage.L("抓取失败：", "Fetch failed: ") + ex.Message);
+                WebVerdict.Failed, PromptLanguage.L("读取失败：", "Reading failed: ") + ex.Message);
         }
     }
 
@@ -256,13 +256,40 @@ public sealed class WebReader
     private readonly Func<IReadOnlyList<string>> _allowedDomains;
     private readonly Func<string, string?> _cookieFor;
 
+    /// <summary>Design 39, Z1 (R2): the read record, fetched when a request is made (it may come later than the reader).</summary>
+    private readonly Func<PortalReadLog?> _log;
+
     public WebReader(IWebFetcher fetcher, Func<IReadOnlyList<string>> allowedDomains,
-        Func<string, string?>? cookieFor = null)
+        Func<string, string?>? cookieFor = null, Func<PortalReadLog?>? log = null)
     {
         _fetcher = fetcher;
         _allowedDomains = allowedDomains;
         _cookieFor = cookieFor ?? (_ => null);
+        _log = log ?? (() => null);
     }
+
+    /// <summary>One row per request (R2): action web-read, host and the masked path for an http(s) address, never content.</summary>
+    private void Record(Uri? at, int status, string result)
+    {
+        try
+        {
+            _log()?.Write(null, new PortalRequestRecord(DateTimeOffset.Now, "web-read", at?.Host.ToLowerInvariant() ?? string.Empty,
+                at is null ? string.Empty : PortalDisplay.MaskedPath(at), null, status, result, 0));
+        }
+        catch (Exception)
+        {
+            // R4: a record that cannot be written never changes the read
+        }
+    }
+
+    private static string ResultOf(WebVerdict verdict) => verdict switch
+    {
+        WebVerdict.Read => "ok",
+        WebVerdict.Redirect => "redirect",
+        WebVerdict.NotAllowed => "not-allowed",
+        WebVerdict.NeedsLogin => "needs-login",
+        _ => "failed",
+    };
 
     /// <summary>The host a URL belongs to, lowercased, without a trailing dot.</summary>
     public static string HostOf(string url) =>
@@ -299,15 +326,17 @@ public sealed class WebReader
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
+            Record(null, 0, "refused-bad-address");
             return new WebPage(url ?? string.Empty, string.Empty, 0, string.Empty, string.Empty, string.Empty,
                 WebVerdict.Failed, PromptLanguage.L("不是 http(s) 网址。", "Not an http(s) address."));
         }
 
         if (!IsAllowed(url))
         {
+            Record(uri, 0, "not-allowed");
             return new WebPage(url, uri.Host, 0, string.Empty, string.Empty, string.Empty,
                 WebVerdict.NotAllowed,
-                PromptLanguage.L("域名 " + uri.Host + " 还没有被允许读取；在设置里允许之后才会抓取。",
+                PromptLanguage.L("域名 " + uri.Host + " 还没有被允许读取；在设置里允许之后才会读。",
                     "The domain " + uri.Host + " is not allowed yet; it is read only after you allow it in Settings."));
         }
 
@@ -315,6 +344,7 @@ public sealed class WebReader
         for (var hop = 0; ; hop++)
         {
             var page = await _fetcher.GetAsync(current, _cookieFor(current.Host), ct).ConfigureAwait(false);
+            Record(current, page.Status, ResultOf(page.Verdict));
             if (page.Verdict != WebVerdict.Redirect) return page;
 
             if (hop >= MaxRedirects)
@@ -332,6 +362,7 @@ public sealed class WebReader
 
             if (!IsAllowed(next.ToString()))
             {
+                Record(next, 0, HttpWebFetcher.IsLoginAddress(next) ? "needs-login" : "not-allowed");
                 return HttpWebFetcher.IsLoginAddress(next)
                     ? Stopped(next, WebVerdict.NeedsLogin, PromptLanguage.L(
                         "这一页转到了登录页（" + next.Host + "）：需要登录后才能读到正文；会话没有发到那里。",

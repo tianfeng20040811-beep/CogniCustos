@@ -10,7 +10,7 @@ namespace CogniCustos.Adapters;
 /// that dsh-plugin-ollama-bridge also speaks, so the two can coexist and either can
 /// be swapped: the design is reused, not the JavaScript.
 /// </summary>
-public sealed class OllamaModelProvider : IStreamingModelProvider, INetworkModel
+public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedModelProvider, INetworkModel
 {
     private readonly HttpClient _http;
     private readonly string _model;
@@ -110,19 +110,37 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, INetworkModel
     /// <summary>Re-probe after the user changes settings.</summary>
     public void ResetAvailability() => _available = null;
 
-    public async Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+    public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) =>
+        PostAsync(ChatBody(_model, system, user, Temperature, NumPredict, null), ct);
+
+    /// <summary>Design 22, R2: the answer held to a JSON schema (Ollama's <c>format</c>), temperature 0.</summary>
+    public Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default) =>
+        PostAsync(ChatBody(_model, system, user, 0, output.MaxTokens, output.JsonSchema), ct);
+
+    /// <summary>The non-streamed <c>api/chat</c> body; <paramref name="jsonSchema"/> becomes <c>format</c> when given (design 22, R2).</summary>
+    public static Dictionary<string, object> ChatBody(string model, string system, string user, double temperature, int numPredict, string? jsonSchema)
     {
         var messages = new List<object>();
         if (!string.IsNullOrWhiteSpace(system)) messages.Add(new { role = "system", content = system });
         messages.Add(new { role = "user", content = user });
-
-        var body = new
+        var body = new Dictionary<string, object>
         {
-            model = _model,
-            stream = false,
-            messages,
-            options = new { temperature = Temperature, num_predict = NumPredict }
+            ["model"] = model,
+            ["stream"] = false,
+            ["messages"] = messages,
+            ["options"] = new { temperature, num_predict = numPredict },
         };
+        if (jsonSchema is not null)
+        {
+            using var schema = JsonDocument.Parse(jsonSchema);
+            body["format"] = schema.RootElement.Clone();
+        }
+
+        return body;
+    }
+
+    private async Task<string> PostAsync(Dictionary<string, object> body, CancellationToken ct)
+    {
 
         HttpResponseMessage resp;
         string text;

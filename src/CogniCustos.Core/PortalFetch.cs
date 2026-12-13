@@ -165,7 +165,7 @@ public sealed class PortalFetcher
         {
             // the message stays in Detail for the command line; the app only sees the problem value
             return new PortalResponse(url.ToString(), url.Host, 0, string.Empty, null, [],
-                WebVerdict.Failed, PromptLanguage.L("抓取失败：", "Fetch failed: ") + ex.Message)
+                WebVerdict.Failed, PromptLanguage.L("读取失败：", "Reading failed: ") + ex.Message)
             {
                 Problem = ex is TaskCanceledException or TimeoutException
                     ? PortalFetchProblem.Timeout

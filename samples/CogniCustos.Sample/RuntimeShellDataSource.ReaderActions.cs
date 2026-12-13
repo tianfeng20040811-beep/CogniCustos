@@ -15,7 +15,9 @@ public sealed partial class RuntimeShellDataSource
                 v.BuiltIn, v.BuiltIn && v.CustomInstruction is not null))
             .ToList();
         var prefs = ReadingPrefs.From(settings);
-        return new ReaderActionSet(actions, new ReadingPreferences(prefs.Language, prefs.Depth, prefs.KeepTerms));
+        return new ReaderActionSet(actions, new ReadingPreferences(prefs.Language, prefs.Depth, prefs.KeepTerms, settings?.AutoEvidence ?? true,
+            ReadingPrefs.MapLanguageOf(settings?.MapLanguage), settings?.ShowHighlights ?? true,
+            ReaderHighlights.ColourOf(settings?.HighlightColour)));
     }
 
     /// <summary>Saved as 6.2 says: a built-in keeps an empty name and instruction unless the student changed them.</summary>
@@ -103,7 +105,16 @@ public sealed partial class RuntimeShellDataSource
             var settings = SettingsStore.Load(_rt.SettingsPath);
             SettingsStore.Save(_rt.SettingsPath, settings with
             {
-                Reader = (settings.Reader ?? new ReaderSettings()) with { AnswerLanguage = prefs.Language, Depth = prefs.Depth, KeepTerms = prefs.KeepTerms },
+                Reader = (settings.Reader ?? new ReaderSettings()) with
+                {
+                    AnswerLanguage = prefs.Language, Depth = prefs.Depth, KeepTerms = prefs.KeepTerms,
+                    AutoEvidence = preferences.AutoEvidence ? null : false, // design 27, R31: null is on
+                    // design 27, R80: the settings page does not carry the map's language; it keeps the stored one
+                    MapLanguage = ReadingPrefs.MapLanguageOf(preferences.MapLanguage) ?? settings.Reader?.MapLanguage,
+                    // design 27, R73: null is on and yellow
+                    ShowHighlights = preferences.ShowHighlights ? null : false,
+                    HighlightColour = ReaderHighlights.ColourOf(preferences.HighlightColour) is var colour && colour == ReaderHighlights.Yellow ? null : colour,
+                },
             });
             return null;
         }

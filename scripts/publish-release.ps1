@@ -23,12 +23,37 @@ param(
     [switch]$AllowRuntimeDownload,
     [string]$VerifyOnly,
     # user test 12-06 (#23): the VC++ runtime files the native libraries import, copied next to the program (app-local)
-    [string]$RedistDir = "D:\CogniCustos-redist\x64",
+    # design 39, Z8: no default; docs\RELEASE.md says where the four files come from
+    [string]$RedistDir,
     # design 08, F-R4 / user test 12-06 (#24): the built-in model put into models\builtin, so the package answers with nothing else installed
     [string]$ModelFile,
+    # design 39, Z8 R3: a package without the built-in model only on purpose (such a package is not given to anyone)
+    [switch]$NoModel,
+    # 22a G7 (12-10 ruling): the folder with the two PP-OCRv3 .onnx files for offline OCR, copied to models\ocr\
+    [string]$OcrDir,
+    # a package without offline OCR only on purpose (pictures into the calendar then need the vision model)
+    [switch]$NoOcr,
+    # design 29, step 6: the local speech model (ggml-small-q5_1.bin, size and SHA-256 checked), copied to models\speech\
+    [string]$SpeechModelFile,
+    # a package without the local speech model only on purpose (the microphones then use Windows speech recognition)
+    [switch]$NoSpeechModel,
     # #24: the guide for classmates (UTF-8 text), written as README-run.txt instead of the short one
-    [string]$ReadmeFile
+    [string]$ReadmeFile,
+    # design 24, 7.1: run only the privacy check on a folder (exit 1 when it finds something), to test the check itself
+    [string]$PrivacyCheckOnly,
+    # 12-14: .NET 8 support ended on 2026-11-10 (Microsoft's support policy page); the package carries the last patch. Passed
+    # as -p:RuntimeFrameworkVersion; the runtime packs come from the local feed (-ExtraSource). After publishing, both runtimes
+    # and the apphost must be this version, else the run stops (no silent fall back to the SDK's default patch).
+    [string]$RuntimeVersion = "8.0.34",
+    # 12-14 review: the word list the push scans use (scan_words.py, kept outside the repository; a file or its folder). Read
+    # only: every file of the package is searched for the user's name, real name and e-mail, and only the file and the kind of
+    # word are printed. Without it the release check says "not checked".
+    [string]$PrivacyWords
 )
+
+# design 24, R1a: the one program in the package. The project keeps its name; the script renames the exe.
+$ExeName = "CogniCustos.exe"
+$BuiltExe = "CogniCustos.Sample.exe"
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -37,6 +62,43 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Say([string]$step, [string]$text) { Write-Host ("[{0}] {1}" -f $step, $text) }
 function Fail([string]$text) { Write-Host ("FAILED: " + $text); exit 1 }
+
+# The .NET runtime the program folder carries (12-14: .NET 8 support ended on 2026-11-10, the package carries its last patch).
+# Eight places, each must be the version asked for: the two runtimes in runtimeconfig.json and deps.json, three files' own
+# version (hostfxr.dll, System.Private.CoreLib.dll, System.Windows.Forms.dll) and the version the apphost (the .exe) carries.
+function Get-RuntimeVersions([string]$dir, [string]$exeFile, [string]$builtName) {
+    $found = [ordered]@{}
+    $config = Join-Path $dir ($builtName + ".runtimeconfig.json")
+    if (Test-Path -LiteralPath $config) {
+        foreach ($f in @(([IO.File]::ReadAllText($config) | ConvertFrom-Json).runtimeOptions.includedFrameworks)) { $found["runtimeconfig " + $f.name] = [string]$f.version }
+    }
+    $deps = Join-Path $dir ($builtName + ".deps.json")
+    if (Test-Path -LiteralPath $deps) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($deps), '"runtimepack\.(Microsoft\.[A-Za-z]+\.App)\.Runtime\.win-x64"\s*:\s*"([^"]+)"')) { $found["deps " + $m.Groups[1].Value] = $m.Groups[2].Value }
+    }
+    foreach ($file in @("hostfxr.dll", "System.Private.CoreLib.dll", "System.Windows.Forms.dll")) {
+        $path = Join-Path $dir $file
+        if (Test-Path -LiteralPath $path) { $found[$file] = ([string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion) -replace '[ +].*$', '' }
+    }
+    # the apphost keeps "<version> @Commit: <hash>" as UTF-16 text; its version resource is the program's own
+    $exePath = Join-Path $dir $exeFile
+    if (Test-Path -LiteralPath $exePath) {
+        $bytes = [IO.File]::ReadAllBytes($exePath)
+        foreach ($start in @(0, 1)) {
+            $m = [regex]::Match([Text.Encoding]::Unicode.GetString($bytes, $start, $bytes.Length - $start), '(\d+\.\d+\.\d+) @Commit: [0-9a-f]{40}')
+            if ($m.Success) { $found["apphost"] = $m.Groups[1].Value; break }
+        }
+    }
+    return $found
+}
+
+function Test-RuntimeVersions([string]$dir, [string]$exeFile, [string]$builtName, [string]$want) {
+    $found = Get-RuntimeVersions $dir $exeFile $builtName
+    $need = @("runtimeconfig Microsoft.NETCore.App", "runtimeconfig Microsoft.WindowsDesktop.App", "deps Microsoft.NETCore.App", "deps Microsoft.WindowsDesktop.App",
+        "hostfxr.dll", "System.Private.CoreLib.dll", "System.Windows.Forms.dll", "apphost")
+    $bad = @($need | Where-Object { -not $found.Contains($_) -or $found[$_] -ne $want } | ForEach-Object { $_ + " " + $(if ($found.Contains($_)) { $found[$_] } else { "missing" }) })
+    return [pscustomobject]@{ Ok = ($bad.Count -eq 0); Bad = $bad; Count = $need.Count }
+}
 
 function Run-Git([string[]]$gitArgs) {
     # Windows PowerShell 5.1 turns a native program's stderr into an error record; with Stop that would end the script
@@ -77,16 +139,21 @@ function Get-Release {
 # ---------------------------------------------------------------- the three small files
 
 function Write-Extras([string]$folder, [string]$label) {
-    $measure = "@echo off`r`necho Measuring. This can take 10 to 60 minutes. Keep this window open.`r`nstart `"`" /wait `"%~dp0CogniCustos.Sample.exe`" --measure --out `"%~dp0measure-results`"`r`necho Finished. Please send back the folder measure-results.`r`npause`r`n"
+    $measure = "@echo off`r`necho Measuring. This can take 10 to 60 minutes. Keep this window open.`r`nstart `"`" /wait `"%~dp0" + $ExeName + "`" --measure --out `"%~dp0measure-results`"`r`necho Finished. Please send back the folder measure-results.`r`npause`r`n"
     [IO.File]::WriteAllText((Join-Path $folder "measure.cmd"), $measure, (New-Object Text.ASCIIEncoding))
 
-    # the Chinese lines are kept as base64 of their UTF-8 text, so this script file stays ASCII (PowerShell 5.1 reads it right)
-    $startZh = if ($FrameworkDependent) { "5ZCv5Yqo77ya5Y+M5Ye7IENvZ25pQ3VzdG9zLlNhbXBsZS5leGXjgILpnIDopoHlhYjoo4UgLk5FVCA4IOahjOmdoui/kOihjOaXtuOAgg==" } else { "5ZCv5Yqo77ya5Y+M5Ye7IENvZ25pQ3VzdG9zLlNhbXBsZS5leGXjgILkuI3nlKjlronoo4XvvIzkuI3pnIDopoHlj6boo4UgLk5FVOOAgg==" }
-    $startEn = if ($FrameworkDependent) { "Start: double-click CogniCustos.Sample.exe. It needs the .NET 8 Desktop Runtime." } else { "Start: double-click CogniCustos.Sample.exe. Nothing to install; .NET is included." }
+    # design 24, R4h: the environment check for a problem report, its result opened in Notepad
+    $envCheck = "@echo off`r`nstart `"`" /wait `"%~dp0" + $ExeName + "`" --env-check --out `"%~dp0env-check.txt`"`r`nnotepad `"%~dp0env-check.txt`"`r`n"
+    [IO.File]::WriteAllText((Join-Path $folder "env-check.cmd"), $envCheck, (New-Object Text.ASCIIEncoding))
+
+    # the Chinese lines are kept as base64 of their UTF-8 text, so this script file stays ASCII (PowerShell 5.1 reads it right);
+    # {0} in them is the program's file name
+    $startZh = if ($FrameworkDependent) { "5ZCv5Yqo77ya5Y+M5Ye7IHswfeOAgumcgOimgeWFiOijhSAuTkVUIDgg5qGM6Z2i6L+Q6KGM5pe244CC" } else { "5ZCv5Yqo77ya5Y+M5Ye7IHswfeOAguS4jeeUqOWuieijhe+8jOS4jemcgOimgeWPpuijhSAuTkVU44CC" }
+    $startEn = if ($FrameworkDependent) { "Start: double-click " + $ExeName + ". It needs the .NET 8 Desktop Runtime." } else { "Start: double-click " + $ExeName + ". Nothing to install; .NET is included." }
     $lines = @(
         ("CogniCustos " + $label),
         "",
-        (Utf8 $startZh),
+        ((Utf8 $startZh) -f $ExeName),
         (Utf8 "5pWw5o2u77ya5L+d5a2Y5Zyo6L+Z5Y+w55S16ISR55qEICVMT0NBTEFQUERBVEElXENvZ25pQ3VzdG9z77yM5LiN5Zyo6L+Z5Liq5paH5Lu25aS56YeM77yb5Yig5o6J6L+Z5Liq5paH5Lu25aS55LiN5Lya5Yig5o6J5pWw5o2u44CC"),
         (Utf8 "5rWL6YeP77ya5Y+M5Ye7IG1lYXN1cmUuY21k77yM562J5a6D57uT5p2f77yM5oqKIG1lYXN1cmUtcmVzdWx0cyDmlofku7blpLnlj5Hlm57mnaXjgILnu5Pmnpzph4zmsqHmnInnlLXohJHlkI3jgIHnlKjmiLflkI3lkozmlofku7bot6/lvoTjgII="),
         (Utf8 "55m75b2V5a2m5qCh6Zeo5oi36ZyA6KaBIFdlYlZpZXcyIFJ1bnRpbWXvvIhXaW5kb3dzIDExIOWSjOi+g+aWsOeahCBXaW5kb3dzIDEwIOiHquW4pu+8ieOAgg=="),
@@ -174,6 +241,65 @@ function New-Zip([string]$folder, [string]$zip, [bool]$withFolder) {
 
 # ---------------------------------------------------------------- privacy (R3)
 
+# 12-14 review: what the package must not carry. (1) folders and files of a user's data; (2) a user folder path, either
+# slash, any case, ASCII or UTF-16, in every text file the package carries (source\, guide\, README, licences, json,
+# config ...) and in our own binaries (CogniCustos*.dll and the exe); other people's binaries are left out of (2), since
+# some carry their authors' build paths (NAudio); (3) with -PrivacyWords, the user's own words in every file but the models.
+$PrivacyTextExt = @(".cs", ".md", ".txt", ".json", ".config", ".xml", ".axaml", ".html", ".htm", ".csv", ".ini", ".yml", ".yaml", ".ps1", ".bat", ".cmd", ".props", ".targets", ".resx")
+$UserFolderPath = New-Object Text.RegularExpressions.Regex('[A-Za-z]:[\\/]+users[\\/]', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+function Test-UserFolderPath([byte[]]$bytes) {
+    if ($UserFolderPath.IsMatch([Text.Encoding]::GetEncoding(28591).GetString($bytes))) { return $true }
+    foreach ($start in @(0, 1)) {
+        if ($bytes.Length -gt $start -and $UserFolderPath.IsMatch([Text.Encoding]::Unicode.GetString($bytes, $start, $bytes.Length - $start))) { return $true }
+    }
+    return $false
+}
+
+# the words come from the push tools' list; this reads it and prints "<file><TAB><kind>" for each file that holds one
+$PrivacyWordsScan = @'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import scan_words as W
+kinds = (("user name or user folder", W.USER), ("real name", W.REAL_NAME), ("e-mail", W.USER_EMAIL))
+root = sys.argv[2]
+hits = 0
+for folder, _, names in os.walk(root):
+    for name in names:
+        if os.path.splitext(name)[1].lower() in (".gguf", ".onnx", ".bin"):
+            continue
+        path = os.path.join(folder, name)
+        data = open(path, "rb").read()
+        texts = (data.decode("latin-1"), data.decode("utf-8", "ignore"), data.decode("utf-16-le", "ignore"), data[1:].decode("utf-16-le", "ignore"))
+        for kind, pattern in kinds:
+            if any(pattern.search(text) for text in texts):
+                print(os.path.relpath(path, root) + "\t" + kind)
+                hits += 1
+sys.exit(1 if hits else 0)
+'@
+
+function Test-PersonalWords([string]$folder) {
+    $words = $PrivacyWords
+    if (Test-Path -LiteralPath $words -PathType Leaf) { $words = Split-Path -Parent $words }
+    if (-not (Test-Path -LiteralPath (Join-Path $words "scan_words.py"))) { return @("the word list (scan_words.py) is not in the folder given to -PrivacyWords") }
+    $python = Get-Command py -ErrorAction SilentlyContinue
+    if (-not $python) { $python = Get-Command python -ErrorAction SilentlyContinue }
+    if (-not $python) { return @("Python is needed to read the word list") }
+    $scan = Join-Path ([IO.Path]::GetTempPath()) ("cc-words-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".py")
+    [IO.File]::WriteAllText($scan, $PrivacyWordsScan, (New-Object Text.UTF8Encoding($false)))
+    try {
+        $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $lines = @(& $python.Source -I -X utf8 $scan $words $folder 2>&1 | ForEach-Object { [string]$_ })
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $saved
+    }
+    finally { Remove-Item -LiteralPath $scan -Force -ErrorAction SilentlyContinue }
+    if ($code -eq 0) { return @() }
+    $named = @($lines | Where-Object { $_ -match "`t" } | ForEach-Object { ($_ -split "`t")[0] + " (holds the user's " + ($_ -split "`t")[1] + ")" })
+    if ($named.Count -gt 0) { return $named }
+    return @("the word scan stopped (exit " + $code + ")")
+}
+
 function Test-Privacy([string]$folder) {
     $badDirs = @("data", "state", "profile")
     $badFiles = @("settings.json", "portal-cookies.bin")
@@ -184,7 +310,22 @@ function Test-Privacy([string]$folder) {
         if ($_.PSIsContainer) { if ($badDirs -contains $_.Name.ToLowerInvariant()) { $found += $rel } }
         elseif (($badFiles -contains $_.Name.ToLowerInvariant()) -or ($badExt -contains $_.Extension.ToLowerInvariant())) { $found += $rel }
     }
+    Get-ChildItem -LiteralPath $folder -Recurse -File | ForEach-Object {
+        $ext = $_.Extension.ToLowerInvariant()
+        $own = ($_.Name -like "CogniCustos*") -and ($ext -eq ".dll" -or $ext -eq ".exe")
+        if ($own -or ($PrivacyTextExt -contains $ext) -or $_.Name -like "README*") {
+            if (Test-UserFolderPath ([IO.File]::ReadAllBytes($_.FullName))) {
+                $found += ($_.FullName.Substring($folder.Length).TrimStart('\') + " (holds a user folder path)")
+            }
+        }
+    }
+    if ($PrivacyWords) { $found += @(Test-PersonalWords $folder) }
     return $found
+}
+
+function Get-PrivacyLine {
+    "no data, state, profile, settings.json, *.db, *.jsonl or portal-cookies.bin; no user folder path in any text file or our binaries; " +
+        $(if ($PrivacyWords) { "the user's own words (push list) in no file" } else { "the user's own words not checked (no -PrivacyWords)" })
 }
 
 # ---------------------------------------------------------------- checks in a new folder (R4)
@@ -234,11 +375,31 @@ function Test-Zip([string]$zip) {
     $results = [ordered]@{}
     try {
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, $app)
-        $exe = Get-ChildItem -LiteralPath $app -Recurse -Filter "CogniCustos.Sample.exe" | Select-Object -First 1
-        if (-not $exe) { $results["start"] = "FAIL (no CogniCustos.Sample.exe in the zip)"; return $results }
+        # design 24, R1b: exactly one program in the package, and it is $ExeName
+        $exes = @(Get-ChildItem -LiteralPath $app -Recurse -Filter "*.exe")
+        $results["exe-check"] = if ($exes.Count -eq 1 -and $exes[0].Name -eq $ExeName) { "PASS (" + $ExeName + " is the only .exe)" } else { "FAIL (" + $exes.Count + " .exe files: " + (($exes | ForEach-Object { $_.Name }) -join ", ") + ")" }
+        $exe = $exes | Where-Object { $_.Name -eq $ExeName } | Select-Object -First 1
+        if (-not $exe) { $results["start"] = "FAIL (no " + $ExeName + " in the zip)"; return $results }
         $fd = $exe.Directory.Name -like "*-fd" -or -not (Test-Path (Join-Path $exe.DirectoryName "coreclr.dll"))
         $results["runtime"] = if ($fd) { "framework-dependent (checked with DOTNET_ROLL_FORWARD=LatestMajor)" } else { "included (DOTNET_ROLL_FORWARD cleared)" }
+        if (-not $fd) {
+            $runtimeCheck = Test-RuntimeVersions $exe.DirectoryName $ExeName ([IO.Path]::GetFileNameWithoutExtension($BuiltExe)) $RuntimeVersion
+            $results["runtime-version"] = if ($runtimeCheck.Ok) { "PASS (" + $RuntimeVersion + " in all " + $runtimeCheck.Count + " places)" } else { "FAIL (not " + $RuntimeVersion + ": " + ($runtimeCheck.Bad -join "; ") + ")" }
+        }
+        $privacyFound = @(Test-Privacy $exe.DirectoryName)
+        $results["privacy"] = if ($privacyFound.Count -eq 0) { "PASS (" + (Get-PrivacyLine) + ")" } else { "FAIL (" + ($privacyFound -join "; ") + ")" }
         $results["guide"] = if (Test-Path (Join-Path $exe.DirectoryName "guide")) { "present" } else { "missing" }
+        # design 29, step 6: the speech model and the four whisper libraries (a -NoSpeechModel package says so, not a failure)
+        $speechFile = Join-Path $exe.DirectoryName "models\speech\ggml-small-q5_1.bin"
+        $whisperCount = @(Get-ChildItem -LiteralPath $exe.DirectoryName -Recurse -File -Filter "*whisper.dll" -ErrorAction SilentlyContinue).Count
+        $results["speech"] = if ((Test-Path -LiteralPath $speechFile) -and $whisperCount -ge 4) { "PASS (models\speech\ggml-small-q5_1.bin, " + $whisperCount + " whisper libraries)" }
+            elseif ($whisperCount -ge 4) { "no speech model in this package (Windows speech recognition only)" }
+            else { "FAIL (" + $whisperCount + " whisper libraries)" }
+        # design 39, Z7 R4: the notices file is in the package; its last line is "(<n> entries)"
+        $noticesFile = Join-Path $exe.DirectoryName "THIRD-PARTY-NOTICES.txt"
+        # @( ) around the whole if: assigning an if's output unrolls a one-item array into a string
+        $noticesLast = @(if (Test-Path -LiteralPath $noticesFile) { [IO.File]::ReadAllLines($noticesFile) | Where-Object { $_ -match '^\((\d+) entries\)$' } })
+        $results["notices"] = if ($noticesLast.Count -eq 1 -and $noticesLast[0] -match '(\d+)') { $Matches[1] } else { "FAIL (no THIRD-PARTY-NOTICES.txt with an entry count in the package)" }
 
         $check = Invoke-Exe $exe.FullName @("--check") $work $homeDir $fd
         Save-Output $logDir "check" $check
@@ -256,6 +417,17 @@ function Test-Zip([string]$zip) {
         $ok = $machine.Code -eq 0 -and @(Get-ChildItem -LiteralPath $measureOut -Recurse -Filter "machine.csv" -ErrorAction SilentlyContinue).Count -eq 1
         $results["measure-machine"] = if ($ok) { "PASS (exit 0, machine.csv written)" } else { "FAIL (exit " + $machine.Code + ": " + $machine.Last + ")" }
         Say "verify" ("--measure --only machine exit " + $machine.Code)
+
+        # design 24, R1b and 3.4: the environment check runs to the end (14 rows since design 29 added speech), exit 0 or 2 (a required row failed,
+        # e.g. -NoModel), and its result names no user folder, user or computer
+        $envOut = Join-Path $work "env-check.txt"
+        $envRun = Invoke-Exe $exe.FullName @("--env-check", "--lang", "en", "--out", $envOut) $work $homeDir $fd
+        Save-Output $logDir "env-check" $envRun
+        $envText = if (Test-Path -LiteralPath $envOut) { [IO.File]::ReadAllText($envOut) } else { "" }
+        $rows = @($envText -split "`r?`n" | Where-Object { $_ -match '^\[(Passed|Failed)\] ' }).Count
+        $leak = $envText.Contains(":\Users\") -or ($env:USERNAME -and $envText.Contains($env:USERNAME)) -or ($env:COMPUTERNAME -and $envText.Contains($env:COMPUTERNAME))
+        $results["env-check"] = if (($envRun.Code -eq 0 -or $envRun.Code -eq 2) -and $rows -eq 14 -and -not $leak) { "PASS (exit " + $envRun.Code + ", 14 rows, no user or computer name)" } else { "FAIL (exit " + $envRun.Code + ", " + $rows + " rows" + $(if ($leak) { ", names a user folder, user or computer" } else { "" }) + ")" }
+        Say "verify" ("--env-check exit " + $envRun.Code)
 
         $results["user-folder-untouched"] = "COGNICUSTOS_HOME pointed at a new empty folder"
     }
@@ -277,7 +449,8 @@ function Write-Report([string]$path, $release, [string]$zip, [int]$files, $resul
         ("zip: " + (Split-Path -Leaf $zip)),
         ("zip bytes: " + $size),
         ("zip sha256: " + $hash),
-        ("files: " + $files)
+        ("files: " + $files),
+        ("exe: " + $ExeName)
     )
     foreach ($k in $results.Keys) { $lines += ($k + ": " + $results[$k]) }
     $lines += ("command: " + $command)
@@ -285,9 +458,11 @@ function Write-Report([string]$path, $release, [string]$zip, [int]$files, $resul
 }
 
 function Test-AllPassed($results) {
-    foreach ($k in @("check", "model-status", "measure-machine")) {
+    foreach ($k in @("exe-check", "privacy", "check", "model-status", "measure-machine", "env-check")) {
         if (-not $results.Contains($k) -or -not ([string]$results[$k]).StartsWith("PASS")) { return $false }
     }
+    if (-not $results.Contains("notices") -or -not ([string]$results["notices"] -match '^\d+$')) { return $false }
+    if ($results.Contains("runtime-version") -and -not ([string]$results["runtime-version"]).StartsWith("PASS")) { return $false }
     return $true
 }
 
@@ -297,7 +472,14 @@ $out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $repo 
 New-Item -ItemType Directory -Force $out | Out-Null
 $commandLine = "scripts\publish-release.ps1" + ($(if ($Version) { " -Version " + $Version } else { "" })) + ($(if ($Flat) { " -Flat" } else { "" })) +
     ($(if ($FrameworkDependent) { " -FrameworkDependent" } else { "" })) + ($(if ($AllowRuntimeDownload) { " -AllowRuntimeDownload" } else { "" })) +
-    ($(if ($ExtraSource.Count -gt 0) { " -ExtraSource <local feed>" } else { "" }))
+    ($(if ($ExtraSource.Count -gt 0) { " -ExtraSource <local feed>" } else { "" })) + ($(if (-not $FrameworkDependent) { " -RuntimeVersion " + $RuntimeVersion } else { "" })) + ($(if ($PrivacyWords) { " -PrivacyWords <push word list>" } else { "" }))
+
+if ($PrivacyCheckOnly) {
+    $found = @(Test-Privacy ((Resolve-Path -LiteralPath $PrivacyCheckOnly).Path))
+    if ($found.Count -gt 0) { Fail ("personal data in the folder: " + ($found -join ", ")) }
+    Write-Host "OK no personal data found"
+    exit 0
+}
 
 if ($VerifyOnly) {
     if (-not (Test-Path -LiteralPath $VerifyOnly)) { Fail "the zip given to -VerifyOnly does not exist" }
@@ -310,6 +492,34 @@ if ($VerifyOnly) {
     exit 0
 }
 
+# design 39, Z8 R1-R4: every input checked before dotnet publish, so a missing file stops the run in seconds
+$redistFiles = @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")
+if (-not $RedistDir -or @($redistFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $RedistDir $_)) }).Count -gt 0) {
+    Fail "give -RedistDir, the folder that holds msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll and vcomp140.dll (see docs\RELEASE.md)"
+}
+if (-not $ModelFile -and -not $NoModel) { Fail "give -ModelFile, or -NoModel for a package without the built-in model" }
+if ($ModelFile -and -not (Test-Path -LiteralPath $ModelFile)) { Fail ("the model file does not exist: " + $ModelFile) }
+# 22a G7: both OCR models or a stop that names the missing one
+$OcrFiles = @("ch_PP-OCRv3_det_infer.onnx", "ch_PP-OCRv3_rec_infer.onnx")
+if (-not $OcrDir -and -not $NoOcr) { Fail "give -OcrDir (the folder with the two PP-OCRv3 .onnx files), or -NoOcr for a package without offline OCR" }
+if ($OcrDir) {
+    $missingOcr = @($OcrFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $OcrDir $_)) })
+    if ($missingOcr.Count -gt 0) { Fail ("the OCR folder " + $OcrDir + " lacks: " + ($missingOcr -join ", ")) }
+}
+# design 29, step 6: the speech model must be the very file the program expects (SpeechModelCatalog.Small)
+$speechName = "ggml-small-q5_1.bin"
+$speechBytes = 190085487
+$speechSha = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+if (-not $SpeechModelFile -and -not $NoSpeechModel) { Fail ("give -SpeechModelFile (" + $speechName + "), or -NoSpeechModel for a package without the local speech model") }
+if ($SpeechModelFile) {
+    if (-not (Test-Path -LiteralPath $SpeechModelFile)) { Fail ("the speech model file does not exist: " + $SpeechModelFile) }
+    if ((Split-Path -Leaf $SpeechModelFile) -ne $speechName) { Fail ("the speech model must be named " + $speechName + ": " + $SpeechModelFile) }
+    if ((Get-Item -LiteralPath $SpeechModelFile).Length -ne $speechBytes) { Fail ("the speech model is not " + $speechBytes + " bytes: " + $SpeechModelFile) }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $SpeechModelFile).Hash.ToLowerInvariant() -ne $speechSha) { Fail ("the speech model's SHA-256 is not " + $speechSha) }
+}
+if (-not $ReadmeFile) { $ReadmeFile = Join-Path $repo "docs\release\README-run.md" }
+if (-not (Test-Path -LiteralPath $ReadmeFile)) { Fail ("the readme does not exist: " + $ReadmeFile) }
+
 $release = Get-Release
 Say "publish" ($release.Name + " (version " + $release.Number + ")")
 
@@ -318,7 +528,10 @@ $appDir = Join-Path $stage $release.Name
 try {
     $publishArgs = @("publish", (Join-Path $repo "samples\CogniCustos.Sample\CogniCustos.Sample.csproj"), "-c", "Release", "-r", "win-x64",
         "--self-contained", $(if ($FrameworkDependent) { "false" } else { "true" }), "-p:PublishSingleFile=false",
-        ("-p:Version=" + $release.Number), "-o", $appDir, "-nologo", "-v", "q")
+        ("-p:Version=" + $release.Number), "-o", $appDir, "-nologo", "-v", "q",
+        # design 24, R1d: no .pdb files and no pdb path (which holds the packing computer's user folder) in the binaries
+        "-p:DebugType=none", "-p:DebugSymbols=false")
+    if (-not $FrameworkDependent) { $publishArgs += ("-p:RuntimeFrameworkVersion=" + $RuntimeVersion) }
     if (-not $AllowRuntimeDownload) {
         $cache = ((& dotnet nuget locals global-packages -l) -replace '^global-packages:\s*', '').Trim().TrimEnd('\')   # a trailing backslash would escape the quote PowerShell 5.1 adds
         $publishArgs += @("--source", $cache)
@@ -336,21 +549,58 @@ try {
         Fail "dotnet publish failed"
     }
 
+    # design 24, R1: one program in the package. CogniCustos.Sample.exe becomes $ExeName (the launcher finds
+    # CogniCustos.Sample.dll by the name built into it, so its two json files keep their names); the UI sample's
+    # own exe and its two json files, the runtime's createdump.exe and every .pdb go.
+    $built = Join-Path $appDir $BuiltExe
+    if (-not (Test-Path -LiteralPath $built)) { Fail ("dotnet publish did not write " + $BuiltExe) }
+    Move-Item -LiteralPath $built -Destination (Join-Path $appDir $ExeName) -Force
+    foreach ($name in @("CogniCustos.Ui.exe", "CogniCustos.Ui.runtimeconfig.json", "CogniCustos.Ui.deps.json", "createdump.exe")) {
+        $p = Join-Path $appDir $name
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
+    }
+    Get-ChildItem -LiteralPath $appDir -Recurse -File -Filter "*.pdb" | Remove-Item -Force
+    # as in Tianhao's packing steps (docs\README-CORE.md, 94a716e): WebView2's XML documentation is not needed to run
+    Get-ChildItem -LiteralPath $appDir -Recurse -File -Filter "Microsoft.Web.WebView2*.xml" | Remove-Item -Force
+    Say "exe" ($BuiltExe + " renamed to " + $ExeName + "; the other .exe files, every .pdb and the WebView2 XML docs removed")
+    if (-not $FrameworkDependent) {
+        $runtimeCheck = Test-RuntimeVersions $appDir $ExeName ([IO.Path]::GetFileNameWithoutExtension($BuiltExe)) $RuntimeVersion
+        if (-not $runtimeCheck.Ok) { Fail ("the published runtime is not " + $RuntimeVersion + ": " + ($runtimeCheck.Bad -join "; ")) }
+        Say "runtime" (".NET " + $RuntimeVersion + " in all " + $runtimeCheck.Count + " places (NETCore.App, WindowsDesktop.App, apphost)")
+    }
+
+    # design 24, R1e: the README the assistant reads names the program as it is in the package (the staged copy only)
+    $readme = Join-Path $appDir "README.md"
+    if (Test-Path -LiteralPath $readme) {
+        $text = [IO.File]::ReadAllText($readme, [Text.Encoding]::UTF8)
+        [IO.File]::WriteAllText($readme, $text.Replace($BuiltExe, $ExeName), (New-Object Text.UTF8Encoding($false)))
+    }
+
     Write-Extras $appDir $release.Label
 
-    # #23: the four VC++ runtime files beside the program (Microsoft's own redistributable files, 14.52; source in design 00 section 6)
-    foreach ($dll in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")) {
+    # #23: the VC++ runtime files beside the program (Microsoft's own redistributable files, 14.52; source in design 00 section 6);
+    # merge point 1 (12-10): msvcp140_1.dll added, ONNX Runtime (offline picture reading) imports it
+    foreach ($dll in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")) {
         $src = Join-Path $RedistDir $dll
-        if (-not (Test-Path -LiteralPath $src)) { Fail ("the VC++ runtime file " + $dll + " is not in " + $RedistDir + " (see design 00 section 6)") }
+        if (-not (Test-Path -LiteralPath $src)) { Fail ("the VC++ runtime file " + $dll + " is not in " + $RedistDir + " (see docs\RELEASE.md)") }
         Copy-Item -LiteralPath $src -Destination (Join-Path $appDir $dll) -Force
     }
 
     # #24: native libraries for other systems are not needed in a Windows x64 package
     $runtimes = Join-Path $appDir "runtimes"
     if (Test-Path -LiteralPath $runtimes) {
-        Get-ChildItem -LiteralPath $runtimes -Directory | Where-Object { $_.Name -ne "win-x64" -and $_.Name -ne "win" } |
+        # design 29, step 8: runtimes\vulkan holds the speech model's GPU libraries; only its win-x64 folder stays
+        Get-ChildItem -LiteralPath $runtimes -Directory | Where-Object { $_.Name -ne "win-x64" -and $_.Name -ne "win" -and $_.Name -ne "vulkan" } |
             ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+        $vulkanDir = Join-Path $runtimes "vulkan"
+        if (Test-Path -LiteralPath $vulkanDir) {
+            Get-ChildItem -LiteralPath $vulkanDir -Directory | Where-Object { $_.Name -ne "win-x64" } |
+                ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+        }
     }
+
+    # merge point 1 (12-10): import libraries (.lib, ONNX Runtime's are 22 MB) are for linking and never loaded
+    Get-ChildItem -LiteralPath $appDir -File -Filter "*.lib" | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 
     $missingRedist = Test-Redist $appDir
     if ($missingRedist.Count -gt 0) { Fail ("VC++ runtime files imported but not in the package: " + (($missingRedist.Keys | ForEach-Object { $_ + " (by " + $missingRedist[$_] + ")" }) -join ", ")) }
@@ -358,25 +608,56 @@ try {
 
     # #24: the built-in model inside the package (models\builtin is read from the program's folder)
     if ($ModelFile) {
-        if (-not (Test-Path -LiteralPath $ModelFile)) { Fail ("the model file does not exist: " + $ModelFile) }
         $builtin = Join-Path $appDir "models\builtin"
         New-Item -ItemType Directory -Force -Path $builtin | Out-Null
         Copy-Item -LiteralPath $ModelFile -Destination (Join-Path $builtin (Split-Path -Leaf $ModelFile)) -Force
         Say "model" ((Split-Path -Leaf $ModelFile) + ", " + [math]::Round((Get-Item -LiteralPath $ModelFile).Length / 1MB) + " MB")
     }
 
-    # #24: the classmates' guide instead of the short README
-    if ($ReadmeFile) {
-        if (-not (Test-Path -LiteralPath $ReadmeFile)) { Fail ("the readme does not exist: " + $ReadmeFile) }
-        $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $ReadmeFile).Path, [Text.Encoding]::UTF8)
-        [IO.File]::WriteAllText((Join-Path $appDir "README-run.txt"), $text, (New-Object Text.UTF8Encoding($true)))
+    # design 29, step 6: the four whisper libraries must be in the package, or the local speech model cannot load
+    $whisperDlls = @(Get-ChildItem -LiteralPath $appDir -Recurse -File -Filter "*whisper.dll")
+    if ($whisperDlls.Count -lt 4) { Fail ("the package has " + $whisperDlls.Count + " whisper libraries, not the four of Whisper.net.Runtime: " + (($whisperDlls | ForEach-Object { $_.Name }) -join ", ")) }
+    Say "whisper" (($whisperDlls | ForEach-Object { $_.Name } | Sort-Object) -join ", ")
+    if ($SpeechModelFile) {
+        $speech = Join-Path $appDir "models\speech"
+        New-Item -ItemType Directory -Force -Path $speech | Out-Null
+        Copy-Item -LiteralPath $SpeechModelFile -Destination (Join-Path $speech $speechName) -Force
+        Say "speech" ("models\speech\" + $speechName + ", " + [math]::Round($speechBytes / 1MB) + " MB, SHA-256 checked")
     }
+
+    # 22a G7: the offline OCR models beside the program (models\ocr is one of the places the program looks)
+    if ($OcrDir) {
+        $ocr = Join-Path $appDir "models\ocr"
+        New-Item -ItemType Directory -Force -Path $ocr | Out-Null
+        foreach ($f in $OcrFiles) { Copy-Item -LiteralPath (Join-Path $OcrDir $f) -Destination (Join-Path $ocr $f) -Force }
+        Say "ocr" ("models\ocr: " + ($OcrFiles -join ", "))
+    }
+
+    # design 39, Z7 R2-R3: THIRD-PARTY-NOTICES.txt and licenses\ from the .nuspec files, the runtime packs and
+    # docs\release\third-party-extra.json; anything without a licence source stops the run and is named
+    $noticeOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "third-party-notices.ps1") `
+        -AppDir $appDir -AssetsFile (Join-Path $repo "samples\CogniCustos.Sample\obj\project.assets.json") `
+        -ExtraFile (Join-Path $repo "docs\release\third-party-extra.json")
+    $noticeCode = $LASTEXITCODE
+    if ($noticeCode -ne 0) { $noticeOut | ForEach-Object { Write-Host $_ }; Fail "third-party notices: a file or package has no licence source (see the line above)" }
+    Say "notices" (($noticeOut | Select-Object -Last 1) + ", THIRD-PARTY-NOTICES.txt and licenses\ written")
+
+    # #24: the classmates' guide instead of the short README. Design 24, 4.3 item 7: {unpacked} and {free} are
+    # measured here (free = unpacked + the built-in model, for the one copy a Chinese path needs; up to 0.5 GB)
+    $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $ReadmeFile).Path, [Text.Encoding]::UTF8)
+    $unpackedBytes = (Get-ChildItem -LiteralPath $appDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+    $modelBytes = if ($ModelFile) { (Get-Item -LiteralPath $ModelFile).Length } else { 0 }
+    $unpackedText = ([math]::Ceiling($unpackedBytes / 1GB * 10) / 10).ToString("0.0", [Globalization.CultureInfo]::InvariantCulture) + " GB"
+    $freeText = ([math]::Ceiling(($unpackedBytes + $modelBytes) / 1GB * 2) / 2).ToString("0.0", [Globalization.CultureInfo]::InvariantCulture) + " GB"
+    $text = $text.Replace("{unpacked}", $unpackedText).Replace("{free}", $freeText)
+    [IO.File]::WriteAllText((Join-Path $appDir "README-run.txt"), $text, (New-Object Text.UTF8Encoding($true)))
+    Say "readme" ("README-run.txt: unpacked " + $unpackedText + ", free " + $freeText)
     $files = @(Get-ChildItem -LiteralPath $appDir -Recurse -File).Count
     Say "stage" ($files.ToString() + " files")
 
     $bad = @(Test-Privacy $appDir)
     if ($bad.Count -gt 0) { Fail ("personal data in the package: " + ($bad -join ", ")) }
-    Say "privacy" "no data, state, profile, settings.json, *.db, *.jsonl or portal-cookies.bin"
+    Say "privacy" (Get-PrivacyLine)
 
     $zip = Join-Path $out ($release.Name + ".zip")
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }

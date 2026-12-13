@@ -26,7 +26,7 @@ public sealed class CloudModelService
 
         Settings = SettingsStore.Load(_settingsPath);
         // Register takes (model, baseUrl, key); this call used to pass the two the other way round
-        if (IsConfigured && Enabled) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        if (IsConfigured && Enabled && !KeyUnreadable) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     /// <summary>
@@ -36,7 +36,7 @@ public sealed class CloudModelService
     public void SetGuard(Func<IModelProvider, IModelProvider> guard)
     {
         _guard = guard;
-        if (IsConfigured && Enabled) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        if (IsConfigured && Enabled && !KeyUnreadable) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     /// <summary>
@@ -46,7 +46,7 @@ public sealed class CloudModelService
     public void SetFactory(Func<string, string, string?, IModelProvider> factory)
     {
         _factory = factory;
-        if (IsConfigured && Enabled) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        if (IsConfigured && Enabled && !KeyUnreadable) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
     }
 
     public AppSettings Settings { get; private set; }
@@ -58,6 +58,9 @@ public sealed class CloudModelService
     public string Model => Settings.CloudModel ?? string.Empty;
 
     public string BaseUrl => Settings.CloudBaseUrl ?? string.Empty;
+
+    /// <summary>Design 39, Z2 (R5): a key was saved but cannot be opened on this computer; the cloud model is not registered this time.</summary>
+    public bool KeyUnreadable => SettingsStore.KeyUnreadable(Settings);
 
     /// <summary>Never returns the key itself.</summary>
     public string KeyHint => string.IsNullOrWhiteSpace(Settings.CloudApiKey) ? "" : PromptLanguage.L("已填写", "filled in");
@@ -71,6 +74,10 @@ public sealed class CloudModelService
     {
         apiKey = (apiKey ?? string.Empty).Trim();
         var masked = apiKey.Length > 0 && apiKey.All(c => c == '\u2022');
+        if (NeedsKeyAgain(baseUrl, apiKey))
+            return (false, string.Empty, PromptLanguage.L(
+                "这台电脑解不开保存的 API 密钥，云端模型没有保存。请重新填写密钥。",
+                "The saved API key cannot be opened on this computer, so the cloud model was not saved. Enter the key again."));
         if (apiKey.Length > 0 && !masked) return (true, apiKey, string.Empty);
 
         var saved = Settings.CloudApiKey ?? string.Empty;
@@ -80,6 +87,18 @@ public sealed class CloudModelService
                 "接口地址换了，请重新填写 API 密钥：原来的密钥只发给原来的地址。",
                 "The address changed: enter the API key again. The saved key only goes to the address it was saved for."));
         return (true, string.Empty, string.Empty);
+    }
+
+    /// <summary>
+    /// 12-11 review: the saved key cannot be opened here and the form sent only the dots (or, for the same address, nothing).
+    /// Saving would register the cloud with an empty key, so every question would go out first and come back 401; the
+    /// student is asked for the key instead. An empty box for a new address is a keyless endpoint and stays allowed.
+    /// </summary>
+    public bool NeedsKeyAgain(string baseUrl, string apiKey)
+    {
+        apiKey = (apiKey ?? string.Empty).Trim();
+        var masked = apiKey.Length > 0 && apiKey.All(c => c == '\u2022');
+        return KeyUnreadable && (masked || (apiKey.Length == 0 && SameAddress((baseUrl ?? string.Empty).Trim(), Settings.CloudBaseUrl)));
     }
 
     private static bool SameAddress(string? one, string? other) =>
@@ -102,11 +121,13 @@ public sealed class CloudModelService
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return (false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The URL must be a full http(s) address."));
 
-        Settings = SettingsStore.Load(_settingsPath) with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey, CloudEnabled = true };
+        Settings = SettingsStore.Load(_settingsPath) with { CloudModel = model, CloudBaseUrl = baseUrl, CloudApiKey = apiKey,
+            // 39 Z2 R5: the file's old key text goes when the address changes, so it can never reach a new address
+            CloudApiKeyStored = SameAddress(baseUrl, Settings.CloudBaseUrl) ? Settings.CloudApiKeyStored : null, CloudEnabled = true };
         SettingsStore.Save(_settingsPath, Settings);
         Register(model, baseUrl, apiKey);
 
-        return (true, PromptLanguage.L($"主推理模型已保存：{model} @ {uri.Host}", $"Primary model saved: {model} @ {uri.Host}"));
+        return (true, PromptLanguage.L($"云端模型已保存：{model} @ {uri.Host}", $"Cloud model saved: {model} @ {uri.Host}"));
     }
 
     /// <summary>
@@ -134,7 +155,7 @@ public sealed class CloudModelService
             return (false, ex.Message);
         }
 
-        if (enabled && IsConfigured) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
+        if (enabled && IsConfigured && !KeyUnreadable) Register(Settings.CloudModel!, Settings.CloudBaseUrl!, Settings.CloudApiKey);
         else Unregister();
         return (true, enabled
             ? PromptLanguage.L("先问云端，连不上时用本机", "The cloud is asked first; the local model when it cannot be reached")
@@ -143,17 +164,17 @@ public sealed class CloudModelService
 
     public (bool Ok, string Message) ClearCloud()
     {
-        Settings = SettingsStore.Load(_settingsPath) with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null };
+        Settings = SettingsStore.Load(_settingsPath) with { CloudBaseUrl = null, CloudModel = null, CloudApiKey = null, CloudApiKeyStored = null };   // 39 Z2 R5
         SettingsStore.Save(_settingsPath, Settings);
         Unregister();
 
-        return (true, PromptLanguage.L("已清除主推理模型", "Primary model cleared"));
+        return (true, PromptLanguage.L("已移除云端模型", "Cloud model removed"));
     }
 
     /// <summary>What the settings page shows under the three fields.</summary>
     public string StatusText() => IsConfigured
         ? PromptLanguage.L($"已保存：{Model} @ {HostOf(BaseUrl)}", $"Saved: {Model} @ {HostOf(BaseUrl)}")
-        : PromptLanguage.L("未配置：当前使用本地模型", "Not configured: the local model answers");
+        : PromptLanguage.L("还没设置：由本机模型回答", "Not set up: the local model answers");
 
     private static string HostOf(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;

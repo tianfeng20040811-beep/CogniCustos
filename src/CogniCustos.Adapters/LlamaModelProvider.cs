@@ -16,7 +16,7 @@ namespace CogniCustos.Adapters;
 /// Honest failure: when the file is missing the provider reports unavailable and the
 /// router falls back to standby instead of pretending to answer.
 /// </summary>
-public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
+public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedModelProvider, IDisposable
 {
     private readonly string _modelPath;
     private readonly int _contextSize;
@@ -76,11 +76,104 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         => CompleteAsync(system, user, static _ => { }, ct);
 
     /// <summary>The same inference, with every non-empty token handed to <paramref name="onText"/> as it comes (design 08, F-M2).</summary>
-    public async Task<string> CompleteAsync(string system, string user, Action<string> onText, CancellationToken ct = default)
+    public Task<string> CompleteAsync(string system, string user, Action<string> onText, CancellationToken ct = default) =>
+        InferAsync(system, user, MaxTokens, () => new LLama.Sampling.DefaultSamplingPipeline { Temperature = Temperature }, onText, ct);
+
+    /// <summary>Design 22, step 9: the frame prefix is computed once and kept; each call forks it and adds only its own suffix.</summary>
+    public bool CacheConstrainedPrefix { get; set; } = true;
+
+    /// <summary>Design 22, step 9: the frame's own context size (prefix under 1000 tokens, suffix 350, answer 160).</summary>
+    public const int FrameContext = 2048;
+
+    private LLama.Batched.BatchedExecutor? _frameExecutor;
+    private LLama.Batched.Conversation? _framePrefix;
+    private string? _framePrefixText;
+
+    /// <summary>Design 22, step 9: how the last constrained call went ("cached", "prefix built", "uncached"), for the timing runs.</summary>
+    public static string? LastFramePath { get; private set; }
+
+    /// <summary>One Infer call decodes one batch; a prefix longer than a batch needs several (step 9).</summary>
+    private static async Task InferAll(LLama.Batched.BatchedExecutor executor, CancellationToken ct)
+    {
+        do
+        {
+            var result = await executor.Infer(ct).ConfigureAwait(false);
+            if (result != LLama.Native.DecodeResult.Ok) throw new InvalidOperationException("frame decode failed: " + result);
+        }
+        while (executor.BatchQueueCount > 0);
+    }
+
+    /// <summary>Design 22, R2: greedy sampling held to a GBNF grammar, at most <see cref="ConstrainedOutput.MaxTokens"/> tokens.</summary>
+    public async Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default)
+    {
+        if (!CacheConstrainedPrefix)
+        {
+            LastFramePath = "uncached";
+            return await InferAsync(system, user, output.MaxTokens,
+                () => new LLama.Sampling.GreedySamplingPipeline { Grammar = new LLama.Sampling.Grammar(output.Gbnf, "root") }, static _ => { }, ct)
+                .ConfigureAwait(false);
+        }
+
+        if (!IsAvailable)
+            throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The built-in model file does not exist"), _modelPath);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            EnsureExecutor();
+            // the prompt as the plain call would send it, cut where the student's part starts: everything before it is the same each time
+            var full = Wrap(system, user);
+            var cut = full.LastIndexOf(user, StringComparison.Ordinal);
+            if (cut <= 0) throw new InvalidOperationException("frame prompt has no user part");
+            var prefixText = full[..cut];
+            var suffixText = full[cut..];
+
+            if (_framePrefix is null || _frameExecutor is null || _framePrefixText != prefixText)
+            {
+                _framePrefix?.Dispose();
+                _frameExecutor?.Dispose();
+                _frameExecutor = new LLama.Batched.BatchedExecutor(_weights!, new ModelParams(_modelPath) { ContextSize = FrameContext });
+                _framePrefix = _frameExecutor.Create();
+                _framePrefix.Prompt(_frameExecutor.Context.Tokenize(prefixText, true, true));
+                await InferAll(_frameExecutor, ct).ConfigureAwait(false);
+                _framePrefixText = prefixText;
+                LastFramePath = "prefix built";
+            }
+            else LastFramePath = "cached";
+
+            var suffix = _frameExecutor.Context.Tokenize(suffixText, false, true);
+            if (_framePrefix.TokenCount + suffix.Length + output.MaxTokens > FrameContext)
+                throw new PromptTooLongException(_framePrefix.TokenCount + suffix.Length + output.MaxTokens, FrameContext);
+
+            using var turn = _framePrefix.Fork();
+            turn.Prompt(suffix);
+            await InferAll(_frameExecutor, ct).ConfigureAwait(false);
+            using var sampler = new LLama.Sampling.GreedySamplingPipeline { Grammar = new LLama.Sampling.Grammar(output.Gbnf, "root") };
+            var decoder = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
+            for (var i = 0; i < output.MaxTokens; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var token = sampler.Sample(_frameExecutor.Context.NativeHandle, turn.GetSampleIndex());
+                if (token.IsEndOfGeneration(_weights!.NativeHandle)) break;
+                decoder.Add(token);
+                turn.Prompt(token);
+                await InferAll(_frameExecutor, ct).ConfigureAwait(false);
+            }
+
+            return decoder.Read().Trim();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<string> InferAsync(string system, string user, int maxTokens, Func<LLama.Sampling.ISamplingPipeline> sampling,
+        Action<string> onText, CancellationToken ct)
     {
         // a failure is an exception, never an answer: a sentence returned here would be shown, or kept as a summary (T7)
         if (!IsAvailable)
-            throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The bundled model file does not exist"), _modelPath);
+            throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The built-in model file does not exist"), _modelPath);
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         // 12-06: the first GPU run of a process may compile the Vulkan shaders (58 s the first time on the test laptop,
@@ -94,13 +187,13 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             var prompt = Wrap(system, user);
             // counted before sending: llama.cpp would otherwise shift the context and drop the system prompt (B4)
             var tokens = _weights!.Tokenize(prompt, true, true, Encoding.UTF8).Length;
-            if (tokens + MaxTokens > _contextSize) throw new PromptTooLongException(tokens + MaxTokens, _contextSize);
+            if (tokens + maxTokens > _contextSize) throw new PromptTooLongException(tokens + maxTokens, _contextSize);
 
             var parameters = new InferenceParams
             {
-                MaxTokens = LlamaModelProvider.MaxTokens,
+                MaxTokens = maxTokens,
                 AntiPrompts = ["<|im_end|>", "<|endoftext|>"],
-                SamplingPipeline = new LLama.Sampling.DefaultSamplingPipeline { Temperature = Temperature },
+                SamplingPipeline = sampling(),
             };
 
             var builder = new StringBuilder();
@@ -237,6 +330,26 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             if (Directory.Exists(Path.Combine(native, name)) && File.Exists(Path.Combine(native, name, "llama.dll"))) return name;
         return string.Empty;
     }
+
+    /// <summary>Design 24, R4g: the environment check's Vulkan row (the loader opens or not).</summary>
+    public static bool ProbeVulkan()
+    {
+        try
+        {
+            return VulkanLoads();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Design 24, R4g: where a copy of the model would go when the app folder's path is not plain English; null when
+    /// no candidate works. No folder is created and nothing is copied.
+    /// </summary>
+    public static string? ProbeMirror() =>
+        PickMirrorDir(MirrorCandidates(), dir => Directory.Exists(dir) ? ShortPathOf(dir) : null);
 
     /// <summary>Review S4: the Vulkan loader is part of the graphics driver; without it the Vulkan build cannot start.</summary>
     private static bool VulkanLoads()
@@ -377,6 +490,7 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             GpuLayerCount = UsesVulkanSet(LastNativeSet) ? _gpuLayers : 0,
         };
 
+        (string Name, string Description)? chosenVulkan = null;
         if (_preferVulkan && _gpuLayers > 0 && UsesVulkanSet(LastNativeSet))
         {
             // 0.30 hands device selection to llama.cpp via these names; without it the
@@ -385,11 +499,14 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
             var (device, description) = PickVulkanDevice();
             parameters.Devices = [device];
             LastDevice = description;
+            chosenVulkan = (device, description);
         }
 
         try
         {
             _weights = LLamaWeights.LoadFromFile(parameters);
+            // design 29, R20: the speech model may follow onto this GPU when it is a discrete one
+            if (chosenVulkan is { } loaded) LastVulkanDevice = loaded;
         }
         catch (Exception ex) when (IsNativeLoadFailure(ex) && LastNativeSet?.StartsWith("vulkan", StringComparison.Ordinal) == true)
         {
@@ -417,6 +534,15 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         _executor = new StatelessExecutor(_weights, parameters);
         return _executor;
     }
+
+    /// <summary>Design 29, R20: the Vulkan device the built-in model loaded on in this run ("Vulkan1", its description); null until then.</summary>
+    public static (string Name, string Description)? LastVulkanDevice { get; private set; }
+
+    private const string DiscretePattern = @"NVIDIA|GeForce|RTX|Quadro|Radeon\s*(RX|Pro)|\bArc(?:\(TM\))?\s+[AB]\d{3}";
+
+    /// <summary>Design 29, R20: the description names a discrete GPU (the rule ChooseDevice gives 2 points).</summary>
+    public static bool IsDiscrete(string description) =>
+        System.Text.RegularExpressions.Regex.IsMatch(description, DiscretePattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>#22: the GPU the built-in model last ran on ("NVIDIA GeForce RTX 4060 Laptop GPU"); null until it ran on one.</summary>
     public static string? LastDevice { get; private set; }
@@ -456,7 +582,7 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
         if (devices.Count == 0) return ("Vulkan0", "Vulkan0");
         static int Score(string d)
         {
-            if (System.Text.RegularExpressions.Regex.IsMatch(d, @"NVIDIA|GeForce|RTX|Quadro|Radeon\s*(RX|Pro)|\bArc(?:\(TM\))?\s+[AB]\d{3}",System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 2;
+            if (IsDiscrete(d)) return 2;
             if (System.Text.RegularExpressions.Regex.IsMatch(d, @"Intel|UHD|Iris|Graphics Controller|Radeon\(TM\) Graphics|Vega|llvmpipe|Basic Render", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 0;
             return 1;
         }
@@ -479,6 +605,8 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IDisposable
     public void Dispose()
     {
         _executor = null;
+        _framePrefix?.Dispose();
+        _frameExecutor?.Dispose();
         _weights?.Dispose();
         _weights = null;
         _gate.Dispose();

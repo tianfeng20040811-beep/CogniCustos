@@ -6,14 +6,33 @@ namespace CogniCustos.Ui.ViewModels;
 /// runnable sample passes one backed by CogniCustosRuntime.
 /// </summary>
 /// <summary>One email account as the settings page sees it (address, server, scope).</summary>
-public sealed record EmailAccountInfo(string Address, string Host, int Port, int LookbackDays, bool UnreadOnly);
+/// <summary>Design 39, Z3: the read texts still stored: mail and web pages.</summary>
+public sealed record ReadTextInfo(int Mails, int Pages)
+{
+    public int Total => Mails + Pages;
+}
+
+/// <summary>Design 39, Z3: what a clear did (Busy: a read was running and nothing was done).</summary>
+public sealed record ReadTextClearResult(bool Ok, bool Busy, int Mails, int Pages);
+
+/// <param name="SecretUnreadable">Design 39, Z2 (R5): a password is saved for this account but cannot be opened on this computer.</param>
+public sealed record EmailAccountInfo(string Address, string Host, int Port, int LookbackDays, bool UnreadOnly,
+    bool SecretUnreadable = false);
 
 /// <summary>One mailbox folder as the settings page shows it.</summary>
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
     double Megabytes, bool Enabled, string Newest = "");
 
 /// <summary>One entry of the local model picker.</summary>
-public sealed record LocalModelOption(string Id, string Title, string Detail, bool Recommended, bool Installed);
+/// <param name="Installed">The model in use (the row with the tick).</param>
+/// <param name="LicenceNote">Design 39, Z7 R6: set only when the model's licence differs from the built-in model's.</param>
+/// <param name="OnDisk">Design 39, Z13c R2: the file is already on this computer, so choosing it only switches.</param>
+/// <param name="SizeGb">The download size the confirmation names (Z13c R1).</param>
+public sealed record LocalModelOption(string Id, string Title, string Detail, bool Recommended, bool Installed, string LicenceNote = "",
+    bool OnDisk = false, double SizeGb = 0)
+{
+    public bool HasLicenceNote => LicenceNote.Length > 0;
+}
 
 /// <summary>What one update check produced: versions, where the program folder is, and the message.</summary>
 public sealed record UpdateOutcome(bool HasUpdate, string Current, string Latest, string? Folder, string Message);
@@ -58,7 +77,7 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
 /// <summary>Design 23, R19: an answer translated, and the note that replaces the old ones above it (T5).</summary>
 public sealed record AnswerTranslation(string Text, string Note);
 
-public interface IShellDataSource
+public partial interface IShellDataSource
 {
     (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard();
 
@@ -69,13 +88,22 @@ public interface IShellDataSource
     /// <summary>Every entry whose date lies in [from, to], both inclusive.</summary>
     IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to) => [];
 
-    /// <summary>Add an entry. Null on success, else the reason it was refused.</summary>
-    string? AddCalendarEntry(DateTime date, string start, string end, string title) =>
+    /// <summary>Add an entry. Null on success, else the reason it was refused. <paramref name="link"/>: design 26, R15; null or
+    /// empty, no link.</summary>
+    string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null) =>
         CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
 
-    /// <summary>Change an entry. Null on success, else the reason it was refused.</summary>
-    string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title) =>
+    /// <summary>Change an entry. Null on success, else the reason it was refused. <paramref name="link"/> (design 26, R15): null
+    /// leaves the entry's link as it is, empty removes it.</summary>
+    string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null) =>
         CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
+    /// <summary>Design 26, R19: open a class link in the default browser, after the window asked when it had to (R18). Null on
+    /// success, else the reason (the window shows Link.OpenFailed). Tests and the sample start no program.</summary>
+    string? OpenLink(string url) => CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
+
+    /// <summary>Design 26, R18: "don't ask again for this site" was ticked; the whole host name, lower case, is kept.</summary>
+    void TrustLinkHost(string host) { }
 
     /// <summary>Delete an entry. Null on success, else the reason it was refused.</summary>
     string? DeleteCalendarEntry(string id) =>
@@ -130,6 +158,15 @@ public interface IShellDataSource
     /// </summary>
     /// <summary>Design 23, R19: the answer alone translated into "zh" or "en"; null when it failed (the original stays).</summary>
     Task<AnswerTranslation?> TranslateAnswerAsync(string answer, string to, string? model) => Task.FromResult<AnswerTranslation?>(null);
+
+    /// <summary>Design 29: the saved speech language ("auto", "zh", "en").</summary>
+    string SpeechLanguage() => "auto";
+
+    /// <summary>Design 29: the speech language chosen in Settings; used from the next dictation.</summary>
+    void SetSpeechLanguage(string language) { }
+
+    /// <summary>Design 29, R15 ①: the words for the next dictation's prompt: the reader's title and page (null elsewhere).</summary>
+    void SetVoiceTerms(string? documentTitle, string? pageText) { }
 
     async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
@@ -213,6 +250,12 @@ public interface IShellDataSource
 
     /// <summary>What the primary-model fields should show: model, base URL, key present.</summary>
     (string Model, string Url, bool Configured) CloudSettings();
+
+    /// <summary>
+    /// Design 39, Z2: the line under the API key: stored encrypted on this computer, cannot be read here (enter it again), or
+    /// this version cannot store it encrypted. Empty for a source with no key at all.
+    /// </summary>
+    string CloudKeyNote() => string.Empty;
 
     /// <summary>Save and apply the primary model. Null on success, else the reason.</summary>
     string? SaveCloud(string model, string url, string apiKey);
@@ -424,6 +467,10 @@ public interface IShellDataSource
     string? SandboxMarkChecked(int entryId) =>
         CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
 
+    /// <summary>Design 21, X12: a record marked "not right", or the mark undone. Null on success, else the reason.</summary>
+    string? SandboxMarkWrong(int entryId, bool wrong) =>
+        CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
+
     /// <summary>The user's standing guidance to the assistant.</summary>
     string SandboxGuidance() => string.Empty;
 
@@ -597,6 +644,9 @@ public interface IShellDataSource
     /// <summary>What the settings card shows.</summary>
     PortalStatusInfo PortalStatus() => PortalStatusInfo.NotWired;
 
+    /// <summary>Design 21, Y3: brings the open sign-in window to the front; nothing when none is open.</summary>
+    void BringPortalLoginToFront() { }
+
     /// <summary>Open the sign-in window; the session stays in memory. Cancelling the token closes the window.</summary>
     Task<PortalSignInResult> PortalSignInAsync(CancellationToken ct) =>
         Task.FromResult(new PortalSignInResult(PortalSignInOutcome.Unsupported));
@@ -626,6 +676,15 @@ public interface IShellDataSource
 
     /// <summary>清空记录 (asked twice in the shell): deletes every portal request row. False when it could not.</summary>
     bool ClearPortalAccessLog() => false;
+
+    /// <summary>Design 39, Z3 (R1): how many read mail (N) and web pages (M) still have their text stored.</summary>
+    ReadTextInfo ReadTextStored() => new(0, 0);
+
+    /// <summary>
+    /// Design 39, Z3 (R2, R5): delete that text for good; the cards keep their head and end with <paramref name="marker"/>.
+    /// Busy while mail or web pages are read.
+    /// </summary>
+    ReadTextClearResult ClearReadText(string marker) => new(false, false, 0, 0);
 
     // ---------- design 03, F13 and F14: not taken, the recycle bin, deletion with consent ----------
 
@@ -727,6 +786,30 @@ public interface IShellDataSource
 
     /// <summary>The kept text of one mail, shown to the student as it is (no model).</summary>
     MailOriginal? MailOriginalOf(string key) => null;
+
+    // ---------- design 28: important senders (the list lives only in the settings file) ----------
+
+    IReadOnlyList<string> ImportantSenders() => [];
+    DateTime? ImportantSince() => null;
+    ImportantAddResult AddImportantSender(string raw) => ImportantAddResult.NotAvailable;
+    bool RemoveImportantSender(string entry) => false;
+
+    /// <summary>R6: 180 days ago to today; false when refused.</summary>
+    bool SetImportantSince(DateTime date) => false;
+
+    /// <summary>Senders of recent mail (not all ads, not on the list), newest first.</summary>
+    IReadOnlyList<MailRecentSender> RecentMailSenders(int limit) => [];
+
+    /// <summary>R14–R19: one sorting round on the model on this computer; null when one is already running or nothing is wired.</summary>
+    Task<MailDigestInfo?> MailDigestAsync(IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult<MailDigestInfo?>(null);
+
+    /// <summary>R26: the list's entries with their mails since the start date.</summary>
+    IReadOnlyList<MailSenderGroup> MailBySender() => [];
+
+    /// <summary>Design 28, ruling 3: 「记成任务」 on a mail that needs a reply proposes one task, with no due date, through the
+    /// usual confirmation. Null on success, else the reason it was refused.</summary>
+    string? ProposeReplyTask(string mailKey, string title) => CogniCustos.Ui.Localization.Localizer.Get("Tasks.Error.Unsupported");
 
     // ---------- the calendar and the reminders from one list (design 12, R1) ----------
 

@@ -588,7 +588,9 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         var terms = SearchTerms.ForQuery(query).Where(t => !glossary.Covered.Contains(t)).ToList();
         var topics = glossary.Groups.Where(g => g.Topic).ToList();
         var questions = glossary.Groups.Where(g => !g.Topic).ToList();
-        var words = terms.Concat(glossary.Groups.SelectMany(g => g.QueryWords())).Concat(keywords.SelectMany(k => k.Split(' ')))
+        // 12-11 ruling: the glossary's and the model's English words also in their other British/American spelling, as an "or"
+        var english = glossary.Groups.SelectMany(g => g.QueryWords()).Concat(keywords.SelectMany(k => k.Split(' '))).ToList();
+        var words = terms.Concat(SpellingVariants.WithOthers(english))
             .Where(w => w.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         if (words.Count == 0 || topK <= 0 || topics.Count + keywords.Count == 0) return Task.FromResult<IReadOnlyList<KnowledgeHit>>([]);
 
@@ -605,7 +607,12 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
                 ORDER BY rank
                 LIMIT 100;
                 """;
-            cmd.Parameters.AddWithValue("$q", string.Join(" OR ", words.Select(t => "\"" + t.Replace("\"", "") + "\"")));
+            // the model's Latin words as a prefix of their stem (12-10 ruling), the rest as before
+            var stems = SpellingVariants.WithOthers(keywords.SelectMany(k => k.Split(' '))).Where(w => w.Length > 0 && SearchTerms.Stem(w) != w.ToLowerInvariant())
+                .ToHashSet(StringComparer.Ordinal);
+            cmd.Parameters.AddWithValue("$q", string.Join(" OR ", words.Select(t => stems.Contains(t)
+                ? "\"" + SearchTerms.Stem(t).Replace("\"", "") + "\"*"
+                : "\"" + t.Replace("\"", "") + "\"")));
 
             var found = new List<(KnowledgeHit Hit, int Questions, double Rank)>();
             using var reader = cmd.ExecuteReader();
@@ -648,9 +655,13 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             units.Add((false, SearchTerms.Fits(t, hasCjk, hasLetters), body.Contains(t) ? t : null, t.All(char.IsDigit)));
         foreach (var g in topics)
             units.Add((true, g.ToEnglish ? hasLetters : hasCjk, g.FoundIn(text, body), false));
+        var stemmed = body.Select(SearchTerms.Stem).ToHashSet(StringComparer.Ordinal);
         foreach (var k in keywords)
         {
-            var hit = k.All(SearchTerms.IsCjk) ? text.Contains(k, StringComparison.Ordinal) : k.Split(' ').All(body.Contains);
+            var hit = k.All(SearchTerms.IsCjk)
+                ? text.Contains(k, StringComparison.Ordinal)
+                : k.Split(' ').All(w => body.Contains(w) || stemmed.Contains(SearchTerms.Stem(w))
+                    || SpellingVariants.Other(w) is { } o && (body.Contains(o) || stemmed.Contains(SearchTerms.Stem(o))));
             units.Add((true, SearchTerms.Fits(k, hasCjk, hasLetters), hit ? k : null, false));
         }
 
@@ -844,6 +855,27 @@ public static class SearchTerms
 {
     /// <summary>The share of a question's terms a passage must contain to count as relevant.</summary>
     public const double Enough = 0.34;
+
+    /// <summary>
+    /// 12-10 ruling on the plural gap of A1 row 4 (third layer only): the same plain ending rule for the model's words and the
+    /// material's words, on Latin words of 4 letters or more. ies (not eies/aies) → y; es (not aes/ees/oes) → e; s (not us/ss) →
+    /// dropped. So requirements → requirement, notes → note, studies → study; status, analysis and class stay. Known limit: classes
+    /// becomes classe and does not meet class.
+    /// </summary>
+    public static string Stem(string word)
+    {
+        if (word.Length < 4 || !word.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z')) return word;
+        var w = word.ToLowerInvariant();
+        if (w.EndsWith("ies", StringComparison.Ordinal) && !w.EndsWith("eies", StringComparison.Ordinal) && !w.EndsWith("aies", StringComparison.Ordinal))
+            return w[..^3] + "y";
+        if (w.EndsWith("es", StringComparison.Ordinal) && !w.EndsWith("aes", StringComparison.Ordinal) && !w.EndsWith("ees", StringComparison.Ordinal)
+            && !w.EndsWith("oes", StringComparison.Ordinal))
+            return w[..^1];
+        if (w.EndsWith('s') && !w.EndsWith("us", StringComparison.Ordinal) && !w.EndsWith("ss", StringComparison.Ordinal)
+            && !w.EndsWith("is", StringComparison.Ordinal)) // analysis, basis (the ruling's own test keeps analysis)
+            return w[..^1];
+        return w;
+    }
 
     /// <summary>The Chinese characters the terms are cut from (the same range <see cref="Terms"/> reads).</summary>
     public static bool IsCjk(char ch) => ch is >= '一' and <= '鿿';

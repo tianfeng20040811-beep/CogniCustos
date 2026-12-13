@@ -24,7 +24,7 @@ Read each card aloud. Do not show how to click. / 照念，不教怎么点。
 | # | Done when / 做成的标准 | Alternative / 替代做法 |
 |---|---|---|
 | 1 | After Confirm, next Tuesday has 15:00–16:00 | |
-| 2 | 2027-01-12 has 10:00–12:00 | 2b: no Ollama → after the app says so, paste `notice.txt` |
+| 2 | 2027-01-12 has 10:00–12:00 | 2b: if the picture is not read (the text reader is in the package, no Ollama needed), paste `notice.txt` |
 | 3 | Week 6, page 2 | 3b: participant who uses only English asks in English |
 | 4 | 4: an explanation appears. 4e: a Source line clicked and its place seen (reading the mark out also counts when there is no Source line) | |
 | 5 | The plan page has blocks, confirmed or kept | |

@@ -28,7 +28,7 @@ public sealed partial class CogniCustosRuntime
         }
 
         if (!carried)
-            return ByProgram(PromptLanguage.L("这份程序没有带使用说明文件，所以这个问题我答不了。",
+            return ByProgram(PromptLanguage.A("这份程序没有带使用说明文件，所以这个问题我答不了。",
                 "This copy of the program has no guide files, so I cannot answer this."), "guide-none");
 
         var provider = Models.Resolve(ModelRole.Reasoning);
@@ -45,17 +45,17 @@ public sealed partial class CogniCustosRuntime
                 {
                     trace.Did = "selfdocs";
                     trace.Retrieved.AddRange(notes.Select(n => n.Source));
-                    var from = PromptLanguage.L("出自程序自带的说明和代码：", "From the app's own notes and code: ")
-                               + string.Join(PromptLanguage.L("；", "; "), notes.Select(n => n.Source));
+                    var from = PromptLanguage.A("出自程序里的说明和代码：", "From the app's own notes and code: ")
+                               + string.Join(PromptLanguage.A("；", "; "), notes.Select(n => n.Source));
                     return new ChatReply(answer, trace.GuideLanguageWrong ? [from, NotInLanguage(AnswerLanguage.Of(userMessage))] : [from]);
                 }
             }
 
             var shown = userMessage.Trim();
             if (shown.Length > 60) shown = shown[..60] + "…";
-            return ByProgram(PromptLanguage.L(
-                $"使用说明里没有找到和“{shown}”有关的内容，所以我不编步骤。可以点左下角的“帮助”看全部篇目，或者换个说法再问。",
-                $"The guide has nothing on \"{shown}\", so I will not make up steps. Open Help at the bottom left for all topics, or ask in other words."),
+            return ByProgram(PromptLanguage.A(
+                $"使用说明里没有找到和「{shown}」有关的内容，所以我不编步骤。可以点左下角的「帮助」看全部篇目，或者换个说法再问。",
+                $"The guide has nothing on \"{shown}\", so I will not make up steps. Click Help at the bottom left for all topics, or ask in other words."),
                 "guide-none");
         }
 
@@ -70,7 +70,7 @@ public sealed partial class CogniCustosRuntime
             {
                 var body = SensitiveContentChecker.ClipSafely(hit.Body, GuideClip);
                 if (parts.Count > 0 && size + body.Length > GuideBudget) break;
-                parts.Add(PromptLanguage.L($"《{hit.Title}》", $"\"{hit.Title}\"") + "\n" + body);
+                parts.Add(PromptLanguage.A($"《{hit.Title}》", $"\"{hit.Title}\"") + "\n" + body);   // 12-11 ruling: the question's language
                 size += body.Length;
             }
 
@@ -79,8 +79,8 @@ public sealed partial class CogniCustosRuntime
             {
                 trace.Did = "guide";
                 // the topics named above the answer (design 05, 5.2 when the chips are not built)
-                var from = PromptLanguage.L("出自使用说明：", "From the guide: ")
-                           + string.Join(PromptLanguage.L("、", ", "), trace.Guide.Select(g => PromptLanguage.L($"《{g.Title}》", $"\"{g.Title}\"")));
+                var from = PromptLanguage.A("出自使用说明：", "From the guide: ")
+                           + string.Join(PromptLanguage.A("、", ", "), trace.Guide.Select(g => PromptLanguage.A($"《{g.Title}》", $"\"{g.Title}\"")));
                 return new ChatReply(answer, trace.GuideLanguageWrong ? [from, NotInLanguage(AnswerLanguage.Of(userMessage))] : [from]);
             }
         }
@@ -89,8 +89,8 @@ public sealed partial class CogniCustosRuntime
         var first = guide[0];
         trace.Guide.RemoveAll(g => g.Id != first.Id);
         var lead = hasModel
-            ? PromptLanguage.L($"模型这次没有答上来，下面是使用说明《{first.Title}》的原文：", $"The model could not answer this time; here is the guide topic \"{first.Title}\" as written:")
-            : PromptLanguage.L($"现在没有可用的模型，下面是使用说明《{first.Title}》的原文：", $"No model is available, so here is the guide topic \"{first.Title}\" as written:");
+            ? PromptLanguage.A($"模型这次没有答上来，下面是使用说明《{first.Title}》的原文：", $"The model could not answer this time; here is the guide topic \"{first.Title}\" as written:")
+            : PromptLanguage.A($"现在没有可用的模型，下面是使用说明《{first.Title}》的原文：", $"No model is available, so here is the guide topic \"{first.Title}\" as written:");
         var text = first.Body.Length <= GuideVerbatimClip ? first.Body : first.Body[..GuideVerbatimClip] + "…";
         return ByProgram(lead + "\n\n" + text, "guide-verbatim");
     }
@@ -105,29 +105,32 @@ public sealed partial class CogniCustosRuntime
         var expected = AnswerLanguage.Of(question);
         var first = await AskGuideOnceAsync(provider, question, guideBlock, AnswerLanguage.GuideLine(expected), trace, ct).ConfigureAwait(false);
         var context = question + "\n" + guideBlock;
-        if (first is null || !AnswerLanguage.Wrong(first, expected, context)) return first;
-        var again = await AskGuideOnceAsync(provider, question, guideBlock, AnswerLanguage.StrongLine(expected), trace, ct).ConfigureAwait(false);
+        if (first is null || !AnswerLanguage.Wrong(first, expected, context, question)) return first;
+        var again = await AskGuideOnceAsync(provider, question, guideBlock, AnswerLanguage.StrongLine(expected, question), trace, ct).ConfigureAwait(false);
         Log?.Invoke($"answer language: expected {expected}, asked again{(again is null ? " without a usable answer" : "")} (how-to)");
         var kept = again ?? first;
-        trace.GuideLanguageWrong = AnswerLanguage.Wrong(kept, expected, context);
+        trace.GuideLanguageWrong = AnswerLanguage.Wrong(kept, expected, context, question);
         return kept;
     }
 
     private async Task<string?> AskGuideOnceAsync(IModelProvider provider, string question, string guideBlock, string? lastLine, Trace trace, CancellationToken ct)
     {
-        var guidance = GuidanceBlock(forRequest: false, forCloud: true, trace);
+        // design 21, X5: a how-to answer is about the app, so the student's own guidance is not sent with it
         var user = new StringBuilder();
-        if (guidance.Length > 0) user.Append(guidance).Append("\n\n");
         // the guide first and the question last: with the question first, qwen2.5:3b answered from one part of the
         // topic, or said the guide had nothing (12-06)
-        user.Append(PromptLanguage.L("--- 使用说明 ---", "--- The guide ---")).Append('\n').Append(guideBlock).Append("\n\n");
-        user.Append(PromptLanguage.L("学生的问题：", "The student's question: ")).Append(question.Trim());
-        // design 23, R16: the answer's language follows the question, said on the last line
-        if (lastLine is not null) user.Append("\n\n").Append(lastLine);
+        // 12-11 ruling (coordinator; an exception to design 25 S5): everything the model reads on this path is in the question's
+        // language, the instruction included. In the interface language, qwen2.5:7b answered 4 of 6 English questions in Chinese
+        user.Append(PromptLanguage.A("--- 使用说明 ---", "--- The guide ---")).Append('\n').Append(guideBlock).Append("\n\n");
+        user.Append(PromptLanguage.A("学生的问题：", "The student's question: ")).Append(question.Trim());
+        // design 23, R16: the answer's language follows the question, said on the last line; a language the student named
+        // keeps the usual rule (their language wins)
+        user.Append("\n\n").Append(lastLine ?? PromptLanguage.Directive());
+        var system = PromptCatalog.Segment(PromptKeys.HelpAnswer, PromptLanguage.A("instruction", "instruction-en"));
 
         try
         {
-            var reply = await ModelCalls.CompleteAsync(provider, PromptCatalog.Render(PromptKeys.HelpAnswer), user.ToString(), ct,
+            var reply = await ModelCalls.CompleteAsync(provider, system, user.ToString(), ct,
                 Models as ModelRouter).ConfigureAwait(false);
             trace.Model = reply.ServedBy.Id;
             trace.FellBack |= reply.FellBack;

@@ -182,7 +182,8 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="BorderBrush" Value="{DynamicResource InkFaint}" />
     <Setter Property="CornerRadius" Value="7" />
-    <Setter Property="Width" Value="50" />
+    <!-- design 24, R2d: 66 beside the navigation buttons; the compact layout makes it 52 -->
+    <Setter Property="Width" Value="66" />
     <Setter Property="Height" Value="40" />
     <Setter Property="Padding" Value="0" />
     <Setter Property="FontSize" Value="15" />
@@ -1232,9 +1233,9 @@
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
   </Style>
 
-  <!-- design 14, 5.1: the reader's quick bar; six fit one row at 1280x720 -->
+  <!-- design 14, 5.1: the reader's quick bar; six fit one row at 1280x720 (design 33, N2: seven, so 8 instead of 10) -->
   <Style Selector="Button.mini.quick">
-    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Padding" Value="8,0" />
   </Style>
   <Style Selector="Button.mini.quick:disabled /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Card}" />

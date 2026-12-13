@@ -165,6 +165,12 @@
                                 <TextBlock Classes="caption" Text="{Binding TimeText}" />
                                 <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
                                            MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                                <!-- design 26: the class link; only a press opens it, and the window may ask first -->
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasLink}">
+                                  <Button Name="EntryJoin" Classes="mini" Content="{Binding JoinText}" Command="{Binding JoinCommand}" />
+                                  <TextBlock Classes="caption" Text="{Binding LinkHost}" VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis" MaxWidth="220" ToolTip.Tip="{Binding LinkHost}" />
+                                </StackPanel>
                               </StackPanel>
                               <Button Grid.Column="1" Classes="icon" Width="36" Height="36"
                                       Command="{Binding EditCommand}" IsVisible="{Binding !DeleteArmed}"
@@ -243,7 +249,7 @@
                          FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
                          VerticalAlignment="Center" />
               <!-- the other way to add: say it in one sentence, the assistant proposes it -->
-              <Button Grid.Column="1" Name="AskAiEntry" Classes="mini" MinHeight="32" Padding="10,0"
+              <Button Grid.Column="1" Name="AskAiEntry" Classes="mini soft" MinHeight="32" Padding="10,0"
                       Command="{Binding AskAssistantForEntryCommand}"
                       ToolTip.Tip="{DynamicResource Calendar.AskAi.Tip}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -268,6 +274,12 @@
                          PlaceholderText="{DynamicResource Calendar.AllDay}" />
               </StackPanel>
             </Grid>
+            <!-- design 26, R15: the class link, pasted; empty is none -->
+            <StackPanel Spacing="4">
+              <TextBlock Classes="caption" Text="{Binding Calendar.FormLinkLabel}" />
+              <TextBox Name="EntryLinkBox" Classes="field" Text="{Binding Calendar.FormLink}" MaxLength="2000"
+                       PlaceholderText="{Binding Calendar.FormLinkHint}" />
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Button Name="EntrySave" Classes="mini filled" Content="{Binding Calendar.SaveText}"
                       Command="{Binding Calendar.SaveCommand}" MinWidth="72"
@@ -280,7 +292,7 @@
             <StackPanel Name="CalendarPairedAsk" Spacing="6" IsVisible="{Binding Calendar.HasPairedTask}">
               <TextBlock Text="{Binding Calendar.PairedTaskText}" FontSize="13" TextWrapping="Wrap" />
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Name="CalendarPairedDelete" Classes="mini" Content="{DynamicResource Calendar.Paired.Delete}"
+                <Button Name="CalendarPairedDelete" Classes="dangerOutline" Content="{DynamicResource Calendar.Paired.Delete}"
                         Command="{Binding Calendar.DeletePairedTaskCommand}" />
                 <Button Name="CalendarPairedKeep" Classes="mini" Content="{DynamicResource Calendar.Paired.Keep}"
                         Command="{Binding Calendar.KeepPairedTaskCommand}" />

@@ -34,13 +34,13 @@ public static class ChangeRenderer
                 PortalProposals.TargetRetime => PortalRetime(change),
                 _ => new ChangeNarrative(change.Target, change.Target,
                     PromptLanguage.L($"未知变更类型 {change.Target}", $"Unknown change type {change.Target}"),
-                    PromptLanguage.L("目标没有对应的渲染规则", "No rendering rule for this target")),
+                    PromptLanguage.L("这类改动没有对应的显示方式", "No way to show this kind of change")),
             };
         }
         catch (Exception ex)
         {
             return new ChangeNarrative(change.Target, change.Target,
-                PromptLanguage.L($"无法解析 {change.Target}", $"Cannot parse {change.Target}"), ex.Message);
+                PromptLanguage.L($"读不懂 {change.Target}", $"Cannot read {change.Target}"), ex.Message);
         }
     }
 
@@ -89,9 +89,11 @@ public static class ChangeRenderer
         var place = Optional(doc, "place");
         var day = WithWeekday(date, DateTime.TryParse(date, out var parsed) ? parsed.ToString("MM/dd") : date);
         var clock = allDay ? PromptLanguage.L("全天", "all day") : $"{start}–{end}";
+        // design 26, section 4: the link's host after the place (the host only; the card cannot open it)
+        var host = MeetingLinks.HostOf(Optional(doc, "link"));
         var line = PromptLanguage.L(
-            $"日程 {day} {clock}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}"),
-            $"Calendar entry {day} {clock} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}"));
+            $"日程 {day} {clock}「{title}」" + (string.IsNullOrWhiteSpace(place) ? "" : $"，地点：{place}") + (host.Length == 0 ? "" : $"，链接：{host}"),
+            $"Calendar entry {day} {clock} \"{title}\"" + (string.IsNullOrWhiteSpace(place) ? "" : $", place: {place}") + (host.Length == 0 ? "" : $", link: {host}"));
         // a study plan block the student left out (or moved away) is shown, but says it will not be written (5.5)
         bool Flag(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
         if (Flag("leftOut") || Flag("movedAway")) line = PromptLanguage.L("（已取消，不会写入）", "(left out, not written) ") + line;
@@ -115,7 +117,7 @@ public static class ChangeRenderer
         start = SensitiveContentChecker.ClipSafely(start, 60);
         var name = SummaryName(source);
         return new ChangeNarrative(change.Target, PromptLanguage.L("知识库", "Knowledge base"),
-            PromptLanguage.L($"收录到知识库「{name}」（{text.Length} 字，AI 写的）：{start}",
+            PromptLanguage.L($"收进知识库「{name}」（{text.Length} 字，AI 写的）：{start}",
                 $"Add \"{name}\" to the knowledge base ({text.Length} characters, written by the AI): {start}"), null);
     }
 
@@ -173,7 +175,7 @@ public static class ChangeRenderer
         var shown = string.IsNullOrWhiteSpace(course) || title.StartsWith(course, StringComparison.OrdinalIgnoreCase)
             ? title
             : $"{course} · {title}";
-        return new ChangeNarrative(change.Target, PromptLanguage.L("下载课件", "Download material"),
+        return new ChangeNarrative(change.Target, PromptLanguage.L("下载课件", "Download course file"),
             PromptLanguage.L($"从门户下载「{shown}」并收进知识库（只下载这一个文件）",
                 $"Download \"{shown}\" from the portal into the knowledge base (only this one file)"), null);
     }

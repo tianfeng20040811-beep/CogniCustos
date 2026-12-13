@@ -13,20 +13,63 @@ public sealed partial class CogniCustosRuntime
     /// <summary>The local vision model (set by the app); null: pictures cannot be read in this build.</summary>
     public IVisionModel? Vision { get; set; }
 
+    /// <summary>Design 22a, G7.1: the text reader that ships with the program (read first; <see cref="Vision"/> is the second source).</summary>
+    public IVisionModel? Ocr { get; set; }
+
+    /// <summary>G7.2: the last picture's bytes and words, in memory only, for 「换一种方式重读」; a new picture or 新对话 replaces them.</summary>
+    private byte[]? _lastPicture;
+    private string _lastPictureWords = string.Empty;
+
+    /// <summary>The built-in reader needs seconds, not minutes (8.4: under 3 s a picture); past this it hands over (G8).</summary>
+    private static readonly TimeSpan OcrLimit = TimeSpan.FromSeconds(60);
+
     /// <summary>Asked fresh each time (R7); null when no vision model is attached.</summary>
     public VisionAvailability? ProbeVision() => Vision?.Probe();
 
     public Task<ImageReading> ReadImageAsync(byte[] png, CancellationToken ct = default) => ReadImageAsync(png, ImageText.ReadTimeout, ct);
 
-    /// <summary>R8–R10: one picture at a time, 180 s at most, the five ends; the bytes are not kept.</summary>
+    /// <summary>
+    /// R8–R10: one picture at a time, 180 s at most, the five ends; the bytes are not written. Design 22a, G7: the reader that ships
+    /// with the program reads first; the vision model in Ollama reads when that text holds no dated item or nothing was read (G8:
+    /// a source that fails hands over at once); both reading nothing is said with the reason of each (G7.3).
+    /// </summary>
     public async Task<ImageReading> ReadImageAsync(byte[] png, TimeSpan limit, CancellationToken ct = default)
     {
-        var state = ProbeVision();
-        if (Vision is null || state != VisionAvailability.Ready)
-            return new ImageReading(ImageReadOutcome.Unavailable, string.Empty, false, Vision?.ActiveModel ?? string.Empty, 0,
+        _lastPicture = png;
+        await _oneImage.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (Ocr is not { } ocr || ocr.Probe() != VisionAvailability.Ready) return await ReadWithAsync(Vision, png, limit, ct).ConfigureAwait(false);
+            var first = await ReadWithAsync(ocr, png, OcrLimit, ct).ConfigureAwait(false);
+            if (first.Outcome == ImageReadOutcome.Cancelled || first.Ok && HasDatedItem(first.Text)) return first;
+            var second = await ReadWithAsync(Vision, png, limit, ct).ConfigureAwait(false);
+            if (second.Outcome == ImageReadOutcome.Cancelled) return second;
+            if (second.Ok && (!first.Ok || HasDatedItem(second.Text))) return second;
+            if (first.Ok) return first;   // the built-in text stands: the vision model found no more, or is not there
+            return second with { Tried = first };
+        }
+        finally
+        {
+            _oneImage.Release();
+        }
+    }
+
+    /// <summary>G7.2: the text holds at least one item with a date (with or without a time, past or not).</summary>
+    private bool HasDatedItem(string text)
+    {
+        var scan = ImageEvents.Find(text, FrameClock().Date);
+        return scan.All.Count > 0 || scan.Past is not null || scan.DateOnly is not null;
+    }
+
+    /// <summary>One source, one picture: the five ends (R8–R10).</summary>
+    private static async Task<ImageReading> ReadWithAsync(IVisionModel? source, byte[] png, TimeSpan limit, CancellationToken ct)
+    {
+        var state = source?.Probe();
+        if (source is null || state != VisionAvailability.Ready)
+            return new ImageReading(ImageReadOutcome.Unavailable, string.Empty, false, source?.ActiveModel ?? string.Empty, 0,
                 state?.ToString() ?? "none");
 
-        await _oneImage.WaitAsync(ct).ConfigureAwait(false);
+        var Vision = source;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(limit);
@@ -54,10 +97,17 @@ public sealed partial class CogniCustosRuntime
         {
             return new ImageReading(ImageReadOutcome.Failed, string.Empty, false, Vision.ActiveModel, clock.ElapsedMilliseconds, ex.Message);
         }
-        finally
-        {
-            _oneImage.Release();
-        }
+    }
+
+    /// <summary>G7.2: 「换一种方式重读」: the last picture again, by the vision model in Ollama, with the words sent with it.</summary>
+    private async Task<ChatReply> RereadAsync(CancellationToken ct)
+    {
+        if (_lastPicture is not { } png) return ChatReply.Of(FrameMessages.Expired()) with { ByProgram = true };
+        ImageReading reading;
+        await _oneImage.WaitAsync(ct).ConfigureAwait(false);
+        try { reading = await ReadWithAsync(Vision, png, ImageText.ReadTimeout, ct).ConfigureAwait(false); }
+        finally { _oneImage.Release(); }
+        return await ChatReplyWithImageAsync(_lastPictureWords, reading, followUp: false, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -87,28 +137,50 @@ public sealed partial class CogniCustosRuntime
 
     private async Task<ChatReply> ChatReplyWithImageAsync(string userMessage, ImageReading image, bool followUp, CancellationToken ct)
     {
+        using var clock = TurnClock.Use(FrameClock());   // design 22a, G9
+        var before = Gate.Pending().Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var reply = await ChatReplyWithImageCoreAsync(userMessage, image, followUp, ct).ConfigureAwait(false);
+        // line F's ruling 12-10 18:20: whichever way a card was staged this turn (the picture's own, the intent frame's), the answer
+        // carries it, so the window shows 去待确认 beside the card's buttons
+        if (reply.ImageProposalId is null
+            && Gate.Pending().LastOrDefault(p => !before.Contains(p.Id) && p.Changes.Any(c => c.Target == PlannerTools.TargetScheduleAdd)) is { } fresh)
+            reply = reply with { ImageProposalId = fresh.Id };
+        // design 22a, G7.2: read by the built-in reader and a vision model is there: one more button reads it that way
+        if (followUp || !image.Ok || image.Model != ImageText.BuiltInReader || Vision?.Probe() != VisionAvailability.Ready) return reply;
+        var actions = Offer([.. reply.Actions ?? [], new ChatAction(ImageMessages.RereadButton(), "img:reread")]);
+        return reply with { Actions = actions, Choices = actions.Select(a => a.Label).ToList() };
+    }
+
+    private async Task<ChatReply> ChatReplyWithImageCoreAsync(string userMessage, ImageReading image, bool followUp, CancellationToken ct)
+    {
         // design 25, S5: the program's sentences in this answer follow the question's language
         using var answerIn = PromptLanguage.AnswerIn(AnswerLanguage.Of(userMessage));
         switch (image.Outcome)
         {
             case ImageReadOutcome.Cancelled: return ChatReply.Of(ImageMessages.Cancelled());
-            case ImageReadOutcome.TimedOut: return ChatReply.Of(ImageMessages.TimedOut());
-            case ImageReadOutcome.NothingRead: return ChatReply.Of(ImageMessages.NothingRead());
-            case ImageReadOutcome.KeptThinking: return ChatReply.Of(ImageMessages.KeptThinking(image.Model));
-            case ImageReadOutcome.Failed: return ChatReply.Of(ImageMessages.Failed(image.Detail));
-            case ImageReadOutcome.Unavailable: return ChatReply.Of(ImageMessages.Unavailable(image.Detail));
+            // design 22a, G7.3 and T34: why it was not read, and two ways on (no second source yet: 8.4 is not done)
+            case ImageReadOutcome.TimedOut or ImageReadOutcome.NothingRead or ImageReadOutcome.KeptThinking or ImageReadOutcome.Failed
+                or ImageReadOutcome.Unavailable:
+            {
+                IReadOnlyList<ChatAction> ways = [new(ImageMessages.PasteButton(), "img:paste"), new(ImageMessages.ManualButton(), "img:manual")];
+                return ChatReply.Of(ImageMessages.T34(ImageMessages.Reason(image))) with { Actions = Offer(ways), Choices = ways.Select(a => a.Label).ToList() };
+            }
         }
 
         // decided on the typed words, before an empty message becomes the default question (design 07, 11)
         var typed = (userMessage ?? string.Empty).Trim();
         var onlyPicture = typed.Length == 0;
         var wantsChange = onlyPicture || IsChangeRequest(typed);
-        if (!followUp) _lastImage = image;   // R17: kept for the next message, in memory only
+        if (!followUp)
+        {
+            _lastImage = image;   // R17: kept for the next message, in memory only
+            _lastPictureWords = userMessage ?? string.Empty;
+        }
         _whichChoice = null;   // review round 3: a listing is answered by the next message only
         var notes = new List<string>
         {
             followUp
-                ? PromptLanguage.L("参考了刚才那张图片的文字。", "Used the text of the picture you sent before.")
+                ? PromptLanguage.A("参考了刚才那张图片的文字。", "Used the text of the picture you sent before.")
                 : ImageMessages.ReadNote(image.Model, image.Text.Length, image.ElapsedMs / 1000.0),
         };
         var block = ImageText.Block(image.Text, out var clipped);
@@ -117,15 +189,61 @@ public sealed partial class CogniCustosRuntime
         // F12: the one item with a date and a time, staged by the program, never by a model
         string? staged = null;
         string? stagedSentence = null;
-        var scan = ImageEvents.Find(image.Text, DateTime.Today);
+        var today = FrameClock().Date;
+        var scan = ImageEvents.Find(image.Text, today);
+        // design 22a, G1: what was read is shown to the student, whatever happens next
+        if (!followUp) notes.Add(FrameMessages.PictureText(image.Text));
+        // design 22a, G2–G4, P3, P4: every item is a candidate with a button. Nothing is staged unless the student asked, and
+        // never "the first one" of several. The word list is the floor (it never blocks); the local model widens it by context
+        IReadOnlyList<ChatAction>? pictureActions = null;
+        if (!followUp)
+        {
+            var candidates = scan.All.Take(9).Concat(scan.Past is { } past ? [past] : Array.Empty<ImageEventCandidate>()).ToList();
+            var open = NewFrame("image", typed);
+            open.Candidates.AddRange(candidates);
+            if (onlyPicture)
+            {
+                wantsChange = false;   // G3: a picture alone stages nothing
+                pictureActions = candidates.Count > 0 ? Offer(CandidateActions(open)) : null;
+            }
+            else if (candidates.Count > 0)
+            {
+                IntentFrameValue? frame = null;
+                if (ClassifyByModel && OnDevice.Reasoning(Models) is not null)
+                {
+                    var call = await FrameAsync(typed, null, candidates.Select(CandidateLine).ToList(), true, null, today, ct).ConfigureAwait(false);
+                    if (call.Frame is { } raw) frame = IntentFrame.Check(raw, typed, candidates.Count);
+                }
+
+                wantsChange = wantsChange || frame?.Act is "add" or "pick" or "supply" or "change";
+                if (wantsChange && await PictureItemsAsync(open, typed, frame, today, ct).ConfigureAwait(false) is { } done)
+                {
+                    // design 22a, section 9 (line F 12-10): the item has passed and the student asked something else too: T9
+                    // first, then the model answers only that half, through StagedTruth; with no model on this computer T9 alone
+                    if (open.Waiting == "past" && QuestionHalf(typed) is { } half && OnDevice.Reasoning(Models) is not null)
+                    {
+                        var halfTrace = new Trace { ImageBlock = block };
+                        var more = await ChatCoreAsync(half, new RouteDecision(RequestRoute.Other, "picture", false, true, true), halfTrace, ct).ConfigureAwait(false);
+                        var extra = StagedTruth.Strip(StagedTruth.StripCalendarTalk(more.Answer)).Trim();
+                        if (extra.Length > 0) done = done with { Answer = done.Answer + "\n" + extra };
+                    }
+
+                    done = LeadNote(typed, done);
+                    RecordRequest(typed, new Trace { Model = "program:frame" }, done.Answer, null);
+                    return done with { Notes = [.. notes, .. done.Notes] };
+                }
+            }
+        }
+        else if (onlyPicture) wantsChange = false;
+
         // review 12-07: the student's date (and, round 3, the title words that set one item apart) names one of the picture's
         // items: that one, with no question
-        var saidDate = wantsChange && !onlyPicture ? SaidDate(typed, DateTime.Today) : null;
+        var saidDate = wantsChange && !onlyPicture ? SaidDate(typed, FrameClock().Date) : null;
         var (picked, choose) = wantsChange && !onlyPicture ? Resolve(typed, scan.All, saidDate) : (null, null);
         // #19: the student named a day and the picture another: ask first, stage nothing yet
         if (picked is null && choose is null && saidDate is { } said && (scan.First ?? scan.Past) is { } seen && said.Date.Date != seen.Date.Date)
         {
-            var ask = AskDate(seen, said.Date, said.Words, "image", DateTime.Today, notes);
+            var ask = AskDate(seen, said.Date, said.Words, "image", FrameClock().Date, notes);
             RecordRequest(typed, new Trace { Model = "program:item" }, ask.Answer, null);
             return ask;
         }
@@ -135,7 +253,7 @@ public sealed partial class CogniCustosRuntime
         if (choose is not null)
         {
             _whichChoice = choose;
-            var which = ChatReply.Of(ImageMessages.WhichOne(choose, DateTime.Today)) with { ByProgram = true, Notes = notes };
+            var which = ChatReply.Of(ImageMessages.WhichOne(choose, FrameClock().Date)) with { ByProgram = true, Notes = notes };
             RecordRequest(typed, new Trace { Model = "program:item" }, which.Answer, null);
             return which;
         }
@@ -148,9 +266,9 @@ public sealed partial class CogniCustosRuntime
             else stagedSentence = note;
             staged = proposalId;
         }
-        else if (scan.First is { } hint)
+        else if (scan.First is { } hint && pictureActions is null)
         {
-            notes.Add(ImageMessages.Hint($"{ImageMessages.Day(hint.Date, DateTime.Today)} {hint.Start}"));
+            notes.Add(ImageMessages.Hint($"{ImageMessages.Day(hint.Date, FrameClock().Date)} {hint.Start}"));
         }
 
         // 12-07: "帮我添加进去" alone: the program's sentence is the answer, no model is asked (a small model answered a bare
@@ -179,7 +297,8 @@ public sealed partial class CogniCustosRuntime
         else
         {
             var question = onlyPicture ? ImageMessages.DefaultQuestion() : typed;
-            var decision = new RouteDecision(RequestRoute.Other, "picture", false, true, !wantsChange);
+            // 22a 9.1 (line F 12-10): a turn with only a picture is answered from its words; the tool loop looks nothing up for it
+            var decision = new RouteDecision(RequestRoute.Other, onlyPicture ? "picture-only" : "picture", false, true, !wantsChange);
             reply = await ChatCoreAsync(question, decision, trace, ct).ConfigureAwait(false);
             if (!reply.ByProgram && reply.ServedBy is null && trace.Model is { } model) reply = reply with { ServedBy = model, FellBack = trace.FellBack };
         }
@@ -210,8 +329,256 @@ public sealed partial class CogniCustosRuntime
         var asked = onlyPicture ? ImageMessages.OnlyPicture() : typed;
         Remember(asked + " " + Clipped(image.Text, RecordedSnippet), reply.Answer, trace.OwnNotes, unsent: !trace.Sent);
         RecordRequest(asked, trace, reply.Answer, null);
-        return reply with { Notes = [.. notes, .. reply.Notes], ImageProposalId = staged };
+        return reply with
+        {
+            Notes = [.. notes, .. reply.Notes], ImageProposalId = staged, Actions = pictureActions ?? reply.Actions,
+            Choices = pictureActions?.Select(a => a.Label).ToList() ?? reply.Choices,
+        };
     }
+
+    /// <summary>
+    /// Design 22a, P2–P4, P8: what a picture's (or a pasted notice's) candidates become once the student asked to add. The
+    /// student's own words decide first (all, a date, a title word); the model's numbers only when the words name something the
+    /// program cannot match by itself; a bare "add it" with several items is always a question with buttons. Null: the words name
+    /// a day no item has, which the said-or-written question handles.
+    /// </summary>
+    private async Task<ChatReply?> PictureItemsAsync(OpenFrame f, string typed, IntentFrameValue? frame, DateTime today, CancellationToken ct)
+    {
+        var all = f.Candidates;
+        var future = all.Where(c => c.Date >= today).ToList();
+        var said = SaidDate(typed, today);
+        if (said is { } day && all.All(c => c.Date.Date != day.Date.Date)) return null;
+        var bare = OnlyAsksToAdd(typed);
+        var (one, _) = Resolve(typed, all, said);
+        var byModel = !bare && frame is { All: false, Which.Count: > 0 } ? frame.Which.Select(i => all[i - 1]).ToList() : null;
+        IReadOnlyList<ImageEventCandidate>? chosen =
+            all.Count == 1 ? all
+            : future.Count > 0 && (AsksForAll(typed, future.Count) || !bare && frame?.All == true) ? future
+            // 22a, section 9 (d): the program's own unique match puts the card, whatever the model picked (the 1.5B said Quiz 2 for
+            // "小组展示" and overrode the table, 12-10)
+            : one is not null ? [one]
+            : null;
+        if (chosen is { Count: > 0 })
+            return await StageCandidatesAsync(f, chosen, ReferenceEquals(chosen, future) && all.Count > future.Count, ct).ConfigureAwait(false);
+
+        // design 22a, section 9 (R25, line F's (c)): only the model named one item: ask with T35, no card on any tier
+        if (one is null && byModel is { Count: 1 } guess) return GuessQuestion(f, guess[0]);
+        return Listing(f);
+    }
+
+    /// <summary>The picture's listing: T28 for a moved class (P4, the new time first), else T7 with a button per item.</summary>
+    private ChatReply Listing(OpenFrame f, string? lead = null)
+    {
+        var all = f.Candidates;
+        f.Waiting = "which";
+        static string With(string? lead, string text) => lead is null ? text : lead + "\n" + text;
+        // P4: a moved class: the old and the new time are both shown, the new one first
+        if (all.Count == 2 && all.FindIndex(c => c.Role == "new") is var now and >= 0 && all.FindIndex(c => c.Role == "old") is var was and >= 0)
+        {
+            string When(ImageEventCandidate c) => FrameMessages.When(c.Date, c.Start, c.End, false);
+            return FrameReply(With(lead, FrameMessages.T28(When(all[was]), When(all[now]))),
+            [
+                new ChatAction(PromptLanguage.A($"加新的：{When(all[now])}", $"Add the new one: {When(all[now])}"), Act(f, "pick:" + (now + 1))),
+                new ChatAction(PromptLanguage.A($"加原来的：{When(all[was])}", $"Add the old one: {When(all[was])}"), Act(f, "pick:" + (was + 1))),
+                new ChatAction(FrameMessages.DontAdd(), Act(f, "no")),
+            ]);
+        }
+
+        return FrameReply(With(lead, FrameMessages.T7(all.Count)), CandidateActions(f));
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex Ordinal = new(
+        @"第\s*(?<n>[一二三四五12345])\s*(?:个|条|项|件|节|行)?|^\s*(?:加|要)?\s*(?<n>[1-5])\s*(?:个|条|号)?\s*$|(?<last>最后(?:一|那)?(?:个|条|项)?)"
+        + @"|\b(?<en>first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|last)\b|(?:number|no\.?|#)\s*(?<n>[1-5])\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex NewWords = new(@"新的|新时间|改后|改到的|\bnew (?:one|time)\b|\bthe new\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex OldWords = new(@"原来的|原来那|原时间|旧的|改前|\b(?:old|original) (?:one|time)\b|\bthe old\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex Weekday = new(
+        @"(?:周|星期|礼拜)(?<d>[一二三四五六日天])|\b(?<e>mon|tue|wed|thu|fri|sat|sun)[a-z]*\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex AQuestion = new(@"[?？]|吗|什么|哪里|哪儿|为什么|怎么|几点|多久|\b(?:what|where|why|how|when|who)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Design 22a, section 9: the part of "帮我加进日历，要准备什么？" that asks something else, or null.</summary>
+    private static string? QuestionHalf(string typed)
+    {
+        var pieces = System.Text.RegularExpressions.Regex.Split(typed, @"(?<=[，,。；;！!？?\n])")
+            .Where(p => AQuestion.IsMatch(p) && !OnlyAsksToAdd(AddWords.Replace(p, " ")) && AddWords.Replace(p, string.Empty).Trim().Length > 1)
+            .Select(p => AddWords.Replace(p, string.Empty).Trim(' ', '，', ','))
+            .ToList();
+        return pieces.Count == 0 ? null : string.Join(" ", pieces);
+    }
+
+    /// <summary>The program's own reading of a typed answer to the listing: the items it names, or null when it names none or several ways.</summary>
+    private static IReadOnlyList<ImageEventCandidate>? ProgramPick(IReadOnlyList<ImageEventCandidate> all, string words, DateTime today)
+    {
+        var future = all.Where(c => c.Date >= today).ToList();
+        if (future.Count > 0 && AsksForAll(words, Math.Max(future.Count, 2))) return future;
+        if (Ordinal.Match(words) is { Success: true } o)
+        {
+            var n = o.Groups["last"].Success ? all.Count
+                : o.Groups["n"].Success ? "一二三四五".IndexOf(o.Groups["n"].Value[0]) is var k and >= 0 ? k + 1 : o.Groups["n"].Value[0] - '0'
+                : o.Groups["en"].Value.ToLowerInvariant() switch
+                {
+                    "first" or "1st" => 1, "second" or "2nd" => 2, "third" or "3rd" => 3, "fourth" or "4th" => 4, "fifth" or "5th" => 5, _ => all.Count,
+                };
+            return n >= 1 && n <= all.Count ? [all[n - 1]] : null;
+        }
+
+        var isNew = NewWords.IsMatch(words);
+        var isOld = OldWords.IsMatch(words);
+        if (isNew != isOld && all.Where(c => c.Role == (isNew ? "new" : "old")).ToList() is { Count: 1 } role) return role;
+        if (Weekday.Match(words) is { Success: true } w)
+        {
+            var day = w.Groups["d"].Success
+                ? "日一二三四五六".IndexOf(w.Groups["d"].Value == "天" ? "日" : w.Groups["d"].Value, StringComparison.Ordinal)
+                : Array.IndexOf(["sun", "mon", "tue", "wed", "thu", "fri", "sat"], w.Groups["e"].Value.ToLowerInvariant());
+            if (all.Where(c => (int)c.Date.DayOfWeek == day).ToList() is { Count: 1 } onDay) return onDay;
+        }
+
+        return Resolve(words, all, SaidDate(words, today)).One is { } one ? [one] : null;
+    }
+
+    /// <summary>
+    /// Design 22a, P3 (line F's ruling 12-10): the program's reading, then the intent frame's pick against the listed items, then the
+    /// same buttons again. A question about something else is not an answer to the listing: null, and the listing stays open.
+    /// </summary>
+    private async Task<ChatReply?> PickFromListingAsync(OpenFrame f, string words, DateTime today, CancellationToken ct)
+    {
+        var all = f.Candidates;
+        // design 22a, section 9: a question with no add word goes to the conversation and the listing stays ("这几节课在哪栋楼？");
+        // "加第二个可以吗？" still names an item
+        if (AQuestion.IsMatch(words) && !AddWords.IsMatch(words)) return null;
+        var chosen = ProgramPick(all, words, today);
+        // the model's pick is the student's only when the words name something: "嗯好" or "加吧" names no item (the real 1.5B
+        // read "嗯好" as which=[1], the 3B as all; 12-10), as the picture turn's own words ignore the model when bare
+        if (chosen is null && !NamesNothing(words) && ClassifyByModel && OnDevice.Reasoning(Models) is not null && !IsChoiceLabel(words))
+        {
+            var call = await FrameAsync(words, "选哪条", all.Select(CandidateLine).ToList(), false, null, today, ct).ConfigureAwait(false);
+            if (call.Frame is { } raw && IntentFrame.Check(raw, words, all.Count) is { Act: "add" or "pick" or "supply" or "change" } read)
+            {
+                if (read.All) chosen = all.Where(c => c.Date >= today).ToList();
+                // design 22a, section 9 (R25, line F's (c)): the model's pick alone stages nothing; one item → T35, several → the buttons
+                else if (read.Which.Count == 1) return GuessQuestion(f, all[read.Which[0] - 1]);
+            }
+        }
+
+        if (chosen is { Count: > 0 })
+            return await StageCandidatesAsync(f, chosen, chosen.Count > 1 && all.Count > chosen.Count && all.Any(c => c.Date < today), ct).ConfigureAwait(false);
+        return Listing(f, ImageMessages.WhichNotCaught());
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex RestWords = new(@"剩下|剩余|其余|其他的|另外的|\bthe (?:rest|others)\b|\bremaining\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Design 22a, section 9 (R25, line F's (c)): T35 with "yes, this one" first, then the other items, add all, don't add.</summary>
+    private ChatReply GuessQuestion(OpenFrame f, ImageEventCandidate guess)
+    {
+        f.Waiting = "which";
+        var yes = Act(f, "pick:" + (f.Candidates.IndexOf(guess) + 1));
+        var actions = new List<ChatAction> { new(FrameMessages.YesThisOne(), yes) };
+        actions.AddRange(CandidateActions(f).Where(a => a.Id != yes));
+        actions.Add(new ChatAction(FrameMessages.DontAdd(), Act(f, "no")));
+        return FrameReply(FrameMessages.T35(guess.Title, FrameMessages.Day(guess.Date)), actions);
+    }
+
+    /// <summary>
+    /// Design 22a, M11 (line F, 12-10): after a card the listing's items stay; the program's own reading of the student's words
+    /// (an ordinal, a date, a title word, "the rest") puts one more under To confirm, one already there is said so. No model here;
+    /// null: the words name none of them, the usual typed path goes on.
+    /// </summary>
+    internal async Task<ChatReply?> PickAfterStagingAsync(OpenFrame f, string words, DateTime today, CancellationToken ct)
+    {
+        if (AQuestion.IsMatch(words) && !AddWords.IsMatch(words)) return null;
+        // "剩下的都加" / "add the rest": the future items not yet put under To confirm
+        var rest = RestWords.IsMatch(words) && (AddWords.IsMatch(words) || words.Contains('都') || words.Contains('全'));
+        if ((rest ? f.Candidates.Where(c => c.Date >= today).ToList() : ProgramPick(f.Candidates, words, today)) is not { Count: > 0 } picked) return null;
+        // line A: a clock time of its own that no picked item has is a new request ("周三下午三点还有个小组会，也加上" after the
+        // timetable), not a pick; the usual typed path takes it
+        if (ImageEvents.TimeOf(words) is { } own && picked.All(c => c.Start != own.Start)) return null;
+        var fresh = picked.Where(c => !f.StagedPicks.Contains(f.Candidates.IndexOf(c))).ToList();
+        if (fresh.Count == 0) return FrameReply(FrameMessages.AlreadyStaged());
+        return await StageCandidatesAsync(f, fresh, false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The buttons under an answer the model wrote: remembered, so that pressing one (its label comes back as the next message) is acted on by the program.</summary>
+    private IReadOnlyList<ChatAction> Offer(IReadOnlyList<ChatAction> actions)
+    {
+        _lastActions = actions;
+        return actions;
+    }
+
+    /// <summary>Design 22, 4.2: one candidate as a line for the frame and as a button.</summary>
+    private static string CandidateLine(ImageEventCandidate c) =>
+        $"{c.Title}｜{FrameMessages.Day(c.Date)}{(string.IsNullOrEmpty(c.Start) ? "" : " " + c.Start + "–" + c.End)}";
+
+    /// <summary>Design 22, 4.2 and ruling 2: up to five candidate buttons, past ones marked, "add all" last for the future ones.</summary>
+    private List<ChatAction> CandidateActions(OpenFrame f)
+    {
+        var today = FrameClock().Date;
+        if (f.Candidates.Count == 1)
+        {
+            var c = f.Candidates[0];
+            // design 22a, P8: a passed item's button says so, the one alone too
+            return [new ChatAction(PromptLanguage.A($"加进日历：{c.Title} {FrameMessages.Day(c.Date)} {c.Start}", $"Add to calendar: {c.Title} {FrameMessages.Day(c.Date)} {c.Start}").TrimEnd()
+                                   + (c.Date < today ? PromptLanguage.A("（已过去）", " (past)") : ""), Act(f, "pick:1"))];
+        }
+
+        var actions = f.Candidates.Take(5).Select((c, i) => new ChatAction(
+            $"{i + 1}. {c.Title} {FrameMessages.Day(c.Date)} {c.Start}".TrimEnd() + (c.Date < today ? PromptLanguage.A("（已过去）", " (past)") : ""),
+            Act(f, "pick:" + (i + 1)))).ToList();
+        var future = f.Candidates.Count(c => c.Date >= today);
+        if (future > 1) actions.Add(new ChatAction(PromptLanguage.A($"都加（{future}）", $"Add all ({future})"), Act(f, "all")));
+        return actions;
+    }
+
+    /// <summary>Design 22, R12: stages the chosen candidates (T4 or T5); a past one is asked about first (R15b).</summary>
+    private async Task<ChatReply> StageCandidatesAsync(OpenFrame f, IReadOnlyList<ImageEventCandidate> chosen, bool pastLeftOut, CancellationToken ct)
+    {
+        f.Waiting = "none";
+        if (chosen.Count == 1 && chosen[0].Date < FrameClock().Date)
+        {
+            var at = f.Candidates.IndexOf(chosen[0]) + 1;
+            f.Waiting = "past";
+            return FrameReply(FrameMessages.T9(chosen[0].Date),
+                [new ChatAction(FrameMessages.AddAnyway(chosen[0].Date), Act(f, "pastpick:" + at)), new ChatAction(FrameMessages.DontAdd(), Act(f, "no"))]);
+        }
+
+        var lines = new List<string>();
+        var staged = 0;
+        foreach (var c in chosen)
+        {
+            var (sentence, id) = await StageItemAsync(c, f.Source == "text" ? "text" : "image", ct).ConfigureAwait(false);
+            // design 22a, S1: "put under To confirm" is said only once the proposal reads back as waiting
+            if (id is not null && Gate.Get(id)?.Status != ProposalStatus.Pending)
+            {
+                lines.Add(FrameMessages.NotStaged(c.Title));
+                continue;
+            }
+
+            lines.Add(sentence);
+            if (id is null) continue;
+            f.StagedIds.Add(id);
+            f.StagedPicks.Add(f.Candidates.IndexOf(c));
+            staged++;
+        }
+
+        if (staged > 1) lines.Add(FrameMessages.T5(staged));
+        if (pastLeftOut) lines.Add(PromptLanguage.A("已经过去的那条没有加。", "The item that has passed was not added."));
+        return FrameReply(string.Join("\n", lines), staged == 0 ? null : ConfirmActions(f, staged));
+    }
+
+    /// <summary>Design 22, principle 6: what was just put under To confirm can be confirmed here, with a button (never by typing).
+    /// Design 25 (4.4): the buttons say 忽略 / Ignore and follow the interface language.</summary>
+    private List<ChatAction> ConfirmActions(OpenFrame f, int count) => count == 1
+        ? [new ChatAction(PromptLanguage.L("确认写进日历", "Confirm and write it"), Act(f, "ok")), new ChatAction(PromptLanguage.L("忽略这一条", "Ignore this one"), Act(f, "drop"))]
+        : [new ChatAction(PromptLanguage.L($"全部确认写进日历（{count}）", $"Confirm all ({count})"), Act(f, "ok")), new ChatAction(PromptLanguage.L("全部忽略", "Ignore all"), Act(f, "drop"))];
 
     // review 12-07: longer words first ("加进去" before "加进"), so a pure request leaves nothing behind
     private static readonly System.Text.RegularExpressions.Regex AddWords = new(
@@ -222,6 +589,16 @@ public sealed partial class CogniCustosRuntime
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>12-07: the typed words only ask to add the picture's item ("帮我添加进去", "add this to my calendar").</summary>
+    private static readonly System.Text.RegularExpressions.Regex Acknowledgement = new(
+        @"嗯+|好的?|行|对的?|是的?|没问题|收到|知道了|明白了?|\b(?:ok(?:ay)?|yes|yeah|yep|sure|fine)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>A reply to a listing made of add words and acknowledgements only ("嗯好", "好的，加吧", "ok"): it names no item.</summary>
+    public static bool NamesNothingForTests(string typed) => NamesNothing(typed);
+
+    internal static bool NamesNothing(string typed) =>
+        typed.Trim().Length == 0 || OnlyAsksToAdd(Acknowledgement.Replace(typed, " ")) || Acknowledgement.Replace(typed, "").Trim(' ', '，', ',', '。', '.', '!', '！').Length == 0;
+
     public static bool OnlyAsksToAdd(string typed) =>
         typed.Trim().Length > 0
         && System.Text.RegularExpressions.Regex.Replace(AddWords.Replace(typed, string.Empty), @"[\s\p{P}\p{S}]", string.Empty).Length == 0;
@@ -249,6 +626,27 @@ public sealed partial class CogniCustosRuntime
 
     private static readonly HashSet<string> StopWords = ["of", "the", "on", "at", "in", "to", "for", "and", "an", "by", "with", "via"];
 
+    // design 22a, section 9 (R25, line F's (d)): a small table of Chinese and English title words, so that "小组展示" names
+    // "group presentation" by the program and "quiz" names "期中小测"; the floor, not the only way
+    private static readonly (string Zh, string En, string ZhWords)[] TitleWordPairs =
+    [
+        ("小组", "group", "小组"), ("展示", "presentation", "展示"), ("小测|测验", "quiz", "小测 测验"), ("讲座", "lecture", "讲座"),
+        ("辅导", "tutorial", "辅导"), ("实验", "lab", "实验"), ("考试", "exam", "考试"), ("作业", "assignment", "作业"),
+        ("会议|开会|组会|例会", "meeting", "会议"),
+    ];
+
+    private static string WithTitleEquivalents(string said)
+    {
+        var extra = new System.Text.StringBuilder();
+        foreach (var (zh, en, zhWords) in TitleWordPairs)
+        {
+            if (System.Text.RegularExpressions.Regex.IsMatch(said, zh)) extra.Append(' ').Append(en);
+            if (System.Text.RegularExpressions.Regex.IsMatch(said, $@"(?<![a-z]){en}s?(?![a-z])")) extra.Append(' ').Append(zhWords);
+        }
+
+        return extra.Length == 0 ? said : said + extra;
+    }
+
     /// <summary>The items whose own title words (not shared with every other item) appear in the typed words.</summary>
     private static List<ImageEventCandidate> NamedByTitle(string typed, IReadOnlyList<ImageEventCandidate> pool)
     {
@@ -268,7 +666,7 @@ public sealed partial class CogniCustosRuntime
             return set;
         }
 
-        var said = typed.ToLowerInvariant();
+        var said = WithTitleEquivalents(typed.ToLowerInvariant());
         bool Has(string token) => token[0] >= 0x3400
             ? said.Contains(token, StringComparison.Ordinal)
             : System.Text.RegularExpressions.Regex.IsMatch(said, char.IsDigit(token[0]) ? $@"(?<!\d){token}(?!\d)" : $@"(?<![a-z]){token}(?![a-z])");
@@ -284,7 +682,8 @@ public sealed partial class CogniCustosRuntime
     {
         if ((picked ?? scan.First) is not { } item)
         {
-            var today = DateTime.Today;
+            var today = FrameClock().Date;
+            if (scan.Mismatched is { Count: > 0 } wrong) return (ImageMessages.WeekdayMismatch(wrong), null);
             if (scan.DateOnly is { } day) return (ImageMessages.DateOnly(ImageMessages.Day(day, today)), null);
             // review 12-07: a guessed end is not shown as if the picture said it
             if (scan.Past is { } past)
@@ -296,6 +695,8 @@ public sealed partial class CogniCustosRuntime
 
         // #19: one way of staging for pictures and pasted text; its sentence is the turn's closing sentence
         var (note, proposalId) = await StageItemAsync(item, "image", ct).ConfigureAwait(false);
-        return (proposalId is not null && picked is null && scan.Timed > 1 ? note + " " + ImageMessages.More(scan.Timed) : note, proposalId);
+        note = proposalId is not null && picked is null && scan.Timed > 1 ? note + " " + ImageMessages.More(scan.Timed) : note;
+        if (picked is null && scan.Mismatched is { Count: > 0 } skipped) note += " " + ImageMessages.WeekdayMismatch(skipped);
+        return (note, proposalId);
     }
 }

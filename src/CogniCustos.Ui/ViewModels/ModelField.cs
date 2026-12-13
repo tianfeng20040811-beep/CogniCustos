@@ -38,6 +38,20 @@ public sealed class ModelField : ObservableObject
 
     public string BlankText => Localizer.Get("Settings.Model.NotSet");
 
+    private string _note = string.Empty;
+
+    /// <summary>Design 39, Z2: a line under the row (how the key is kept, or that it cannot be read here); empty for none.</summary>
+    public string Note
+    {
+        get => _note;
+        set
+        {
+            if (Set(ref _note, value ?? string.Empty)) OnPropertyChanged(nameof(HasNote));
+        }
+    }
+
+    public bool HasNote => _note.Length > 0;
+
     public bool IsEditing
     {
         get => _editing;

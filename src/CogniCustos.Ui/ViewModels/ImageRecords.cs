@@ -18,4 +18,7 @@ public sealed record CardOrigin(string Words, string Basis, DateTime Anchor, Dat
 {
     /// <summary>"image" or "text" (pasted text, user test 12-06 #19).</summary>
     public string Kind { get; init; } = "image";
+
+    /// <summary>Real window 12-10: the year is not on the item's line but is written elsewhere in the picture or text.</summary>
+    public bool YearInImage { get; init; }
 }

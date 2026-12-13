@@ -105,8 +105,11 @@ public sealed partial class DemoShellDataSource
     public IReadOnlyList<MailReadItem> MailReadItems(string readId, int limit)
     {
         var mails = DemoMailSet.For(DateTime.Today);
+        var listed = ListedDemo();
         MailReadItem Item(int i, MailVerdict v) =>
-            new(KeyOf(mails[i]), mails[i].Subject, mails[i].SenderName, mails[i].SenderAddress, mails[i].Sent, v, mails[i].Attachments.Count);
+            new(KeyOf(mails[i]), mails[i].Subject, mails[i].SenderName, mails[i].SenderAddress, mails[i].Sent,
+                v == MailVerdict.Promo && listed.Any(x => x.Mail.File == mails[i].File) ? MailVerdict.Routine : v, mails[i].Attachments.Count)
+            { Listed = listed.FirstOrDefault(x => x.Mail.File == mails[i].File).Info };
         return readId switch
         {
             "m1" => [Item(0, MailVerdict.Card)],
@@ -127,7 +130,7 @@ public sealed partial class DemoShellDataSource
             string? place, DateTime? due, MailTimeKind kind, string? clock, string? evidence, string readId, DateTime readAt) =>
             new(KeyOf(m), m.Subject, m.SenderName, m.SenderAddress, m.Sent, MailSourceKind.Folder, "demo-mail", "",
                 Preview(m.Html ? HtmlText(m.Body) : m.Body), m.Attachments, category, important, hasEvent, date, start, end, place, due,
-                kind, clock, evidence, false, readId, readAt, false);
+                kind, clock, evidence, false, readId, readAt, false) { Listed = ListedDemo().FirstOrDefault(x => x.Mail.File == m.File).Info };
 
         if (!_demoDecided.Contains("demo-1"))
         {

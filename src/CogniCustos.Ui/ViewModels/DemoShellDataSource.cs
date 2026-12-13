@@ -44,7 +44,8 @@ public sealed partial class DemoShellDataSource : IShellDataSource
             var end = item.End is { } e ? today + e : (DateTime?)null;
             if (item.Start is { } s && (end ?? today + s + TimeSpan.FromMinutes(5)) <= now) continue;
             rows.Add(new ReminderNotice($"{item.Ref}:{today:yyyy-MM-dd}", ReminderCard.BlockKind, item.Title, today + (item.Start ?? TimeSpan.Zero), end,
-                item.AllDay ? ReminderNotice.AllDayToday : ReminderNotice.Later, item.Ref, Reminding: false, Timed: !item.AllDay && item.Start is not null));
+                item.AllDay ? ReminderNotice.AllDayToday : ReminderNotice.Later, item.Ref, Reminding: false, Timed: !item.AllDay && item.Start is not null,
+                Link: item.Link));
         }
         foreach (var t in open.Where(t => t.Due!.Value.Date == today.AddDays(1)))
             rows.Add(Deadline(t, ReminderNotice.DueTomorrow, 0));
@@ -88,7 +89,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         // free: the calendar round-trip test adds its own entry there.
         var today = DateTime.Today;
         Seed(today, "15:00", "17:00", "Demo.Plan1.Title");
-        Seed(today.AddDays(1), "10:00", "12:00", "Demo.Strip1");
+        Seed(today.AddDays(1), "10:00", "12:00", "Demo.Strip1", DemoClassLink); // design 26: a made-up class link
         Seed(today.AddDays(1), "19:30", "20:30", "Demo.Strip2");
         Seed(today.AddDays(4), "14:00", "16:00", "Demo.Strip3");
         Seed(today.AddDays(5), "09:00", "10:00", "Demo.Strip2");
@@ -292,8 +293,54 @@ public sealed partial class DemoShellDataSource : IShellDataSource
             : null;
 
     // sample titles are kept as resource keys, so they follow the language like the sample tasks do
-    private void Seed(DateTime date, string start, string end, string titleKey) =>
-        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, titleKey));
+    private void Seed(DateTime date, string start, string end, string titleKey, string? link = null)
+    {
+        var id = (_nextEntryId++).ToString();
+        _entries.Add(new CalendarEntry(id, date.Date, start, end, titleKey));
+        if (link is not null) _entryLinks[id] = link;
+    }
+
+    // ---------- design 26: class links (made up; nothing is opened) ----------
+
+    /// <summary>The sample's class link: a made-up address on a usual meeting site.</summary>
+    public const string DemoClassLink = "https://abc-uni.webex.com/meet/xyz123";
+
+    private static readonly string[] DemoMeetingHosts = ["webex.com", "zoom.us", "teams.microsoft.com", "teams.live.com", "meet.google.com"];
+
+    /// <summary>Each entry's link, by entry id, as saved.</summary>
+    private readonly Dictionary<string, string> _entryLinks = new(StringComparer.Ordinal);
+
+    /// <summary>Hosts the student said not to ask about again (R18), for this sample session.</summary>
+    public HashSet<string> TrustedLinkHosts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>R19: the sample starts no program; it keeps the addresses it was asked to open.</summary>
+    public List<string> OpenedLinks { get; } = [];
+
+    /// <summary>
+    /// R18 for the sample; the real rule is MeetingLinks.Ask in Core: http asks every time; a usual meeting site, or a site
+    /// the student trusted, opens at once; any other site asks first.
+    /// </summary>
+    private LinkView? DemoLink(string? url)
+    {
+        if (LinkView.Valid(url) is not { } u) return null;
+        var host = u.IdnHost.ToLowerInvariant();
+        var meeting = !host.Contains("xn--", StringComparison.Ordinal)
+                      && DemoMeetingHosts.Any(k => host == k || host.EndsWith("." + k, StringComparison.Ordinal));
+        var ask = u.Scheme == Uri.UriSchemeHttp ? LinkView.Always : meeting || TrustedLinkHosts.Contains(host) ? LinkView.No : LinkView.First;
+        return new LinkView(u.AbsoluteUri, u.IdnHost, ask);
+    }
+
+    public string? OpenLink(string url)
+    {
+        if (LinkView.Valid(url) is not { } u) return Localizer.Get("Link.Invalid");
+        OpenedLinks.Add(u.AbsoluteUri);
+        return null;
+    }
+
+    public void TrustLinkHost(string host)
+    {
+        if (!string.IsNullOrWhiteSpace(host)) TrustedLinkHosts.Add(host.Trim().ToLowerInvariant());
+    }
 
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
     {
@@ -313,24 +360,40 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         _entries.Where(e => e.Date.Date >= from.Date && e.Date.Date <= to.Date)
             .OrderBy(e => e.Date).ThenBy(e => e.Start, StringComparer.Ordinal)
             .Select(e => e.Title.StartsWith("Demo.", StringComparison.Ordinal) ? e with { Title = Localizer.Get(e.Title) } : e)
+            .Select(e => _entryLinks.TryGetValue(e.Id, out var url) ? e with { Link = DemoLink(url) } : e)
             .ToList();
 
-    public string? AddCalendarEntry(DateTime date, string start, string end, string title)
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null)
     {
-        _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), date.Date, start, end, title));
+        var clean = link?.Trim() ?? string.Empty;
+        var valid = LinkView.Valid(clean);
+        if (clean.Length > 0 && valid is null) return Localizer.Get("Link.Invalid");
+        var id = (_nextEntryId++).ToString();
+        _entries.Add(new CalendarEntry(id, date.Date, start, end, title));
+        if (valid is not null) _entryLinks[id] = valid.AbsoluteUri;
         return null;
     }
 
-    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title)
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null)
     {
         var index = _entries.FindIndex(e => e.Id == id);
         if (index < 0) return Localizer.Get("Calendar.Error.Missing");
+        var clean = link?.Trim();
+        var valid = LinkView.Valid(clean);
+        if (clean is { Length: > 0 } && valid is null) return Localizer.Get("Link.Invalid");
         _entries[index] = new CalendarEntry(id, date.Date, start, end, title);
+        // R15: null leaves the link, empty removes it
+        if (clean is null) return null;
+        if (valid is null) _entryLinks.Remove(id);
+        else _entryLinks[id] = valid.AbsoluteUri;
         return null;
     }
 
-    public string? DeleteCalendarEntry(string id) =>
-        _entries.RemoveAll(e => e.Id == id) == 1 ? null : Localizer.Get("Calendar.Error.Missing");
+    public string? DeleteCalendarEntry(string id)
+    {
+        _entryLinks.Remove(id);
+        return _entries.RemoveAll(e => e.Id == id) == 1 ? null : Localizer.Get("Calendar.Error.Missing");
+    }
 
     // corrections typed into the edit form, kept so the cards show them (memory only)
     private readonly Dictionary<string, PendingDraft> _demoEdits = new(StringComparer.Ordinal);
@@ -450,6 +513,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
             new(now.AddMinutes(-10), Localizer.Get("Demo.Sandbox.Q1"), "local:qwen2.5:3b", [],
                 [], Localizer.Get("Demo.Sandbox.A1"), 11, _checked.Contains(11))
             {
+                Wrong = _wrong.Contains(11),
                 Stamp = new AnswerStamp("ollama", "qwen2.5:3b", false),
                 Route = new AnswerRoute("chat", "", Basis: "question"),
             },
@@ -466,6 +530,15 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     public string? SandboxMarkChecked(int entryId)
     {
         _checked.Add(entryId);
+        return null;
+    }
+
+    private readonly HashSet<int> _wrong = [];
+
+    public string? SandboxMarkWrong(int entryId, bool wrong)
+    {
+        if (wrong && !_checked.Contains(entryId)) _wrong.Add(entryId);
+        else if (!wrong) _wrong.Remove(entryId);
         return null;
     }
 

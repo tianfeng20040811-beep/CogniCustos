@@ -202,8 +202,11 @@ public sealed partial class ShellViewModel
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             timer.Tick += (_, _) =>
             {
-                if (pending.CanCancelImage)
-                    pending.Text = string.Format(Localizer.Get("Assistant.Image.Reading"), (int)(DateTime.Now - started).TotalSeconds);
+                if (!pending.CanCancelImage) return;
+                var seconds = (int)(DateTime.Now - started).TotalSeconds;
+                pending.Text = string.Format(Localizer.Get("Assistant.Image.Reading"), seconds)
+                               // design 22a, G8: past 5 seconds it says why it may take a while
+                               + (seconds >= 5 ? " " + Localizer.Get("Assistant.Image.FirstLoad") : string.Empty);
             };
             timer.Start();
         }

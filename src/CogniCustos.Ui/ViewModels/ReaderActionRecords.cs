@@ -7,6 +7,17 @@ public static class ReaderActionForms
 {
     public const string Text = "text";
     public const string Map = "map";
+
+    /// <summary>Design 33, R50: the built-in answer approach only (3 to 6 steps drawn top to bottom).</summary>
+    public const string Flow = "flow";
+
+    /// <summary>A built-in action's form: the mind map is a map, the answer approach a flow, the rest text.</summary>
+    public static string Of(string id) => id switch
+    {
+        ReaderActionIds.MindMap => Map,
+        ReaderActionIds.Approach => Flow,
+        _ => Text,
+    };
 }
 
 /// <summary>Ids of the built-in quick actions, in default order (the core uses the same ids).</summary>
@@ -18,9 +29,10 @@ public static class ReaderActionIds
     public const string Translate = "translate";
     public const string Quiz = "quiz";
     public const string MindMap = "mindmap";
+    public const string Approach = "approach"; // design 33, R50
     public const string CustomPrefix = "c-";
 
-    public static readonly IReadOnlyList<string> BuiltIn = [Explain, Deep, Example, Translate, Quiz, MindMap];
+    public static readonly IReadOnlyList<string> BuiltIn = [Explain, Deep, Example, Translate, Quiz, MindMap, Approach];
 
     public static bool IsBuiltIn(string id) => BuiltIn.Contains(id);
 
@@ -30,7 +42,7 @@ public static class ReaderActionIds
 
 public static class ReaderActionLimits
 {
-    public const int MaxActions = 12;
+    public const int MaxActions = 13; // design 33, R51
     public const int MaxNameUnits = 16;
     public const int MaxInstructionChars = 400;
 
@@ -56,7 +68,8 @@ public sealed record ReaderQuickAction(
     public string ShownName => Name.Length > 0 ? Name : Localizer.Get("Reader.Quick.Name." + Id);
 }
 
-public sealed record ReadingPreferences(string Language, string Depth, bool KeepTerms)
+public sealed record ReadingPreferences(string Language, string Depth, bool KeepTerms, bool AutoEvidence = true, string? MapLanguage = null,
+    bool ShowHighlights = true, string HighlightColour = "yellow")
 {
     public const string Auto = "auto";
     public const string Chinese = "zh";
@@ -89,18 +102,50 @@ public static class ReaderActionStatus
 /// <param name="Note">Goes with an answer but is not part of it (the local model answered instead of the cloud one).</param>
 /// <param name="SelectionChars">Characters under the box.</param>
 /// <param name="UsedChars">How many of them were handed to the model.</param>
+/// <param name="Cloud">Design 27, R29: the result came from a model that is not on this computer.</param>
+/// <param name="ModelId">Which model answered (R29 looks the supporting sentences up with it first).</param>
 public sealed record ReaderActionResult(
-    string Status, string Text, string Message, string Note, int SelectionChars, int UsedChars)
+    string Status, string Text, string Message, string Note, int SelectionChars, int UsedChars, bool Cloud = false, string ModelId = "",
+    string TranslateTo = "", int HiddenNumbers = 0)
 {
     public bool IsOk => Status == ReaderActionStatus.Ok;
 }
 
-/// <summary>The six built-in actions and the default preferences, for a data source with nowhere to keep them.</summary>
+/// <summary>Design 27, R25: how one point stands against the page.</summary>
+public static class ReaderEvidenceStates
+{
+    public const string NotAsked = "not-asked";
+    public const string Found = "found";
+    public const string NotFound = "not-found";
+    public const string Repeated = "repeated";
+}
+
+/// <summary>Design 27, R27: E3, E3 with E4, or E5.</summary>
+public static class ReaderEvidenceOutcomes
+{
+    public const string Checked = "checked";
+    public const string Partial = "partial";
+    public const string NotChecked = "not-checked";
+}
+
+/// <summary>One point of a result and its supporting sentence (empty when none).</summary>
+public sealed record ReaderEvidencePoint(int Index, string Text, string State, string Quote);
+
+/// <summary>What one look-up gave (R26–R28). <see cref="PictureText"/>: the page's words were read from a picture (E11).</summary>
+public sealed record ReaderEvidenceResult(IReadOnlyList<ReaderEvidencePoint> Points, string Outcome, int Extra, bool TimedOut,
+    bool PictureText = false, bool NoModel = false)
+{
+    public int Found => Points.Count(p => p.State == ReaderEvidenceStates.Found);
+    public int Asked => Points.Count;
+    public int NotLookedUp => Points.Count(p => p.State == ReaderEvidenceStates.NotAsked);
+}
+
+/// <summary>The seven built-in actions and the default preferences, for a data source with nowhere to keep them.</summary>
 public static class ReaderActionDefaults
 {
     public static ReaderActionSet Set() => new(
         ReaderActionIds.BuiltIn.Select(id => new ReaderQuickAction(id, string.Empty, string.Empty,
-            id == ReaderActionIds.MindMap ? ReaderActionForms.Map : ReaderActionForms.Text, false, true, false)).ToList(),
+            ReaderActionForms.Of(id), false, true, false)).ToList(),
         ReadingPreferences.Default);
 }
 
@@ -129,4 +174,25 @@ public static class ReaderActionValidation
 
         return null;
     }
+}
+
+/// <summary>Design 33, 5.2: what one node card asks for. <see cref="Path"/> is "root › branch › node" (the added root left out).</summary>
+public sealed record ReaderNodeRequest(int Page, string Excerpt, string Path, bool Cloud, string ModelId = "");
+
+/// <summary>Design 33, R14–R15: one point of the card and its source sentence; <see cref="Found"/>: the sentence is on the page.</summary>
+public sealed record ReaderNodePoint(string Text, string Quote, bool Found);
+
+/// <summary>Design 33: how a node card's run ended (K4–K6).</summary>
+public static class ReaderNodeStatuses
+{
+    public const string Ok = "ok";
+    public const string Empty = "empty";
+    public const string TimedOut = "timed-out";
+    public const string Failed = "failed";
+}
+
+/// <summary>Design 33, 5.2: the card's points; <see cref="LanguageOff"/> adds K7; <see cref="Message"/> is K6's reason.</summary>
+public sealed record ReaderNodeResult(string Status, IReadOnlyList<ReaderNodePoint> Points, string Message, bool LanguageOff)
+{
+    public int Found => Points.Count(p => p.Found);
 }

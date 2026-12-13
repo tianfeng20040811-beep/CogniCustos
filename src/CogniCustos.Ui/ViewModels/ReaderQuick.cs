@@ -12,18 +12,21 @@ public sealed class ReaderQuickButton : ObservableObject
     public ReaderQuickButton(ReaderQuickAction action, int number, Func<bool> canRun, Func<ReaderQuickButton, Task> run)
     {
         Id = action.Id;
-        Name = action.ShownName;
+        // 12-10 ruling: a built-in shows its short name on the button and its full name in the tip; the student's own name as written
+        Name = action.Name.Length > 0 ? action.Name : Localizer.Get("Reader.Quick.Short." + action.Id);
+        FullName = action.ShownName;
         Form = action.Form;
         Number = number;
         var instruction = action.Instruction.Trim();
         if (instruction.Length == 0) instruction = Localizer.Get("Reader.Quick.Name." + action.Id);
-        Tip = string.Format(Localizer.Get("Reader.Quick.Tip"), Name, instruction.Length > 80 ? instruction[..80] + "…" : instruction);
+        Tip = string.Format(Localizer.Get("Reader.Quick.Tip"), FullName, instruction.Length > 80 ? instruction[..80] + "…" : instruction);
         if (number > 0) Tip = string.Format(Localizer.Get("Reader.Quick.Tip.Key"), Tip, number); // design 14, R6
         RunCommand = new RelayCommand(() => _ = run(this), canRun);
     }
 
     public string Id { get; }
     public string Name { get; }
+    public string FullName { get; }
     public string Form { get; }
 
     /// <summary>1 to 9 for the first nine buttons (P3 keys); 0 for the rest.</summary>
@@ -91,6 +94,9 @@ public sealed class MindMapRow
 public sealed partial class ReaderExchange
 {
     private readonly HashSet<MindMapNode> _folded = [];
+
+    /// <summary>Design 33, R12: the node cards made for this map, by node object; memory only, never saved.</summary>
+    internal Dictionary<MindMapNode, ReaderNodeResult> NodePoints { get; } = new(ReferenceEqualityComparer.Instance);
     private MindMapParse? _map;
 
     /// <summary>Empty for a typed question.</summary>
@@ -109,11 +115,24 @@ public sealed partial class ReaderExchange
         }
     }
 
-    public IReadOnlyList<string> Notes { get; init; } = [];
+    public IReadOnlyList<string> Notes { get; private set; } = [];
+
+    /// <summary>The notes as built (init).</summary>
+    public IReadOnlyList<string> InitialNotes
+    {
+        init => Notes = value;
+    }
     public bool HasNotes => Notes.Count > 0;
     public bool IsMap => _map is not null;
     public bool IsText => _map is null;
-    public string MapLabel => string.Format(Localizer.Get("Reader.Map.Label"), Page);
+
+    /// <summary>Design 33, R56: the map holds an answer approach (root Q1, the steps on the second level).</summary>
+    public bool IsFlow { get; init; }
+
+    /// <summary>"看导图", or Q9's "看流程图" under an answer approach.</summary>
+    public string OpenText => Localizer.Get(IsFlow ? "Reader.Flow.Open" : "Reader.Map.Open");
+    // design 27, R27: the look-up label takes the place of the map's own label
+    public string MapLabel => HasEvidenceLabel ? EvidenceLabel : string.Format(Localizer.Get("Reader.Map.Label"), Page);
 
     /// <summary>The rows on screen: children of a folded node are left out.</summary>
     public ObservableCollection<MindMapRow> OutlineRows { get; } = [];
@@ -134,10 +153,11 @@ public sealed partial class ReaderExchange
         RebuildRows();
     });
 
+    // design 27, R47: what is copied ends with the R27 label (a typed question keeps its answer as it was)
     public string CopyText => _map is null
-        ? Answer
-        : MindMapOutline.ToMarkdown(_map.Root) + "\n"
-          + string.Format(Localizer.Get("Reader.Map.Export.Label"), DocumentTitle, Page, DateTime.Today.ToString("yyyy-MM-dd"));
+        ? HasEvidenceLabel ? AnswerForCopy + "\n\n" + EvidenceLabel : AnswerForCopy
+        : IsFlow ? AnswerFlow.ToList(_map) + "\n" + EvidenceLabel // design 33, R56: a numbered list
+        : MindMapOutline.ToMarkdown(_map.Root) + "\n" + EvidenceLabel;
 
     private void Toggle(MindMapNode node)
     {
@@ -166,6 +186,7 @@ public sealed partial class ReaderExchange
     public void RefreshText()
     {
         OnPropertyChanged(nameof(MapLabel));
+        OnPropertyChanged(nameof(OpenText));
         OnPropertyChanged(nameof(ToggleAllText));
         OnPropertyChanged(nameof(ReviewButtonText));
         OnPropertyChanged(nameof(InReviewText));

@@ -31,7 +31,8 @@ public sealed class SensitiveContentChecker : ISensitiveContentChecker
         // 密码, which never matches inside a Chinese sentence ("我的密码是 abcd1234": 的 and 密 are
         // both word characters). English needs ":"/"=" or "is", so "password policy" is not a hit;
         // Chinese needs an ASCII-looking token, so "密码学是一门学科" is not one either.
-        ("password", new Regex(@"(?i)(?:(?<![A-Za-z])(?:password|passwd|pwd)(?:\s*[:=：]\s*|\s+(?:is|was)\s+)|(?:密码|口令|密碼)\s*(?:是|为|為|:|：|=)?\s*)(?<v>[A-Za-z0-9!@#$%^&*._+\-=]{4,})", RegexOptions.Compiled)),
+        // Design 26, R25: a meeting's "Passcode: 482913" is one too ("meeting password" already was); "passcode policy" is not.
+        ("password", new Regex(@"(?i)(?:(?<![A-Za-z])(?:password|passwd|pwd|passcode)(?:\s*[:=：]\s*|\s+(?:is|was)\s+)|(?:密码|口令|密碼)\s*(?:是|为|為|:|：|=)?\s*)(?<v>[A-Za-z0-9!@#$%^&*._+\-=]{4,})", RegexOptions.Compiled)),
         ("otp", new Regex(@"(?i)(?:(?<![A-Za-z])otp\s*[:=：]?\s*|(?:验证码|驗證碼)\s*(?:是|为|為|:|：)?\s*)(?<v>\d{4,8})(?!\d)", RegexOptions.Compiled)),
         ("card", new Regex(@"(?<!\d)(?:\d[ -]?){15,19}(?!\d)", RegexOptions.Compiled)),
         ("ic_number", new Regex(@"(?<!\d)\d{6}[- ]?\d{2}[- ]?\d{4}(?!\d)", RegexOptions.Compiled)),

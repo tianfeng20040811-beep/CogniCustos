@@ -162,6 +162,9 @@ public sealed partial class RuntimeShellDataSource
     /// for reading; a window that ends any other way changes nothing. Cancelling <paramref name="ct"/> closes the
     /// window.
     /// </summary>
+    /// <summary>Design 21, Y3: the waiting line in the portal card brings the sign-in window back.</summary>
+    public void BringPortalLoginToFront() => WebView2PortalLogin.BringToFront();
+
     public async Task<PortalSignInResult> PortalSignInAsync(CancellationToken ct)
     {
         if (!TryPortalAddress(SavedPortalSeed(), out var seed)) return new PortalSignInResult(PortalSignInOutcome.NoSeed);
@@ -334,9 +337,17 @@ public sealed partial class RuntimeShellDataSource
     {
         var started = DateTime.Now;
         var seed = SavedPortalSeed();
-        if (seed.Length == 0) return ReadEnded(started, PortalProblem.NoSeed, PortalNextStep.SaveSeed);
+        if (seed.Length == 0)
+        {
+            PortalReadLog.Refusal(_rt.Portal.Log, "read", null, "refused-no-address", DateTimeOffset.Now); // design 39, Z1
+            return ReadEnded(started, PortalProblem.NoSeed, PortalNextStep.SaveSeed);
+        }
+
         if (Volatile.Read(ref _portalSigningIn) != 0 || Volatile.Read(ref _portalSigningOut) != 0)
+        {
+            PortalReadLog.Refusal(_rt.Portal.Log, "read", seed, "refused-signing", DateTimeOffset.Now);
             return ReadEnded(started, PortalProblem.Busy, PortalNextStep.None);
+        }
 
         RestorePortalSession();
 
@@ -470,6 +481,20 @@ public sealed partial class RuntimeShellDataSource
         return log.Recent(count)
             .Select(r => new PortalAccessRow(r.At.LocalDateTime, r.Action, r.Host, r.Path, r.FileName, r.Result, r.Auto))
             .ToList();
+    }
+
+    /// <summary>Design 39, Z3 (R1).</summary>
+    public ReadTextInfo ReadTextStored()
+    {
+        var counts = _rt.ReadTextStored();
+        return new ReadTextInfo(counts.Mails, counts.Pages);
+    }
+
+    /// <summary>Design 39, Z3 (R2, R5).</summary>
+    public ReadTextClearResult ClearReadText(string marker)
+    {
+        var outcome = _rt.ClearReadText(marker);
+        return new ReadTextClearResult(outcome.Ok, outcome.Busy, outcome.Cleared.Mails, outcome.Cleared.Pages);
     }
 
     /// <summary>清空记录: every request row goes; the last read and the waiting cards' facts stay.</summary>

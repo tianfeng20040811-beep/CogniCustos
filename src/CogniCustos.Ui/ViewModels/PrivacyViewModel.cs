@@ -169,10 +169,47 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
         RefreshCommand = new RelayCommand(Refresh);
         PortalRefreshCommand = new RelayCommand(RefreshPortal);
         PortalClearCommand = new RelayCommand(() => PortalClearRequested?.Invoke(), () => HasPortalRecords);
+        ReadTextClearCommand = new RelayCommand(() => ReadTextClearRequested?.Invoke(), () => HasReadText);
     }
 
     /// <summary>清空记录: the shell asks once more, then clears and refreshes.</summary>
     public RelayCommand PortalClearCommand { get; }
+
+    // ---------- design 39, Z3: 清除读到的邮件和网页原文 ----------
+
+    private Func<ReadTextInfo>? _loadReadText;
+    private ReadTextInfo _readText = new(0, 0);
+
+    public void AttachReadText(Func<ReadTextInfo> load) => _loadReadText = load;
+
+    /// <summary>The shell asks once more (with the counts), then clears.</summary>
+    public RelayCommand ReadTextClearCommand { get; private set; } = null!;
+
+    public event Action? ReadTextClearRequested;
+
+    public ReadTextInfo ReadText => _readText;
+
+    /// <summary>R5: nothing to clear, nothing to press.</summary>
+    public bool HasReadText => _readText.Total > 0;
+
+    public string ReadTextNote => HasReadText ? string.Empty : Localizer.Get("Privacy.ClearRead.Empty");
+
+    public void RefreshReadText()
+    {
+        try
+        {
+            _readText = _loadReadText?.Invoke() ?? new ReadTextInfo(0, 0);
+        }
+        catch (Exception)
+        {
+            _readText = new ReadTextInfo(0, 0);
+        }
+
+        OnPropertyChanged(nameof(ReadText));
+        OnPropertyChanged(nameof(HasReadText));
+        OnPropertyChanged(nameof(ReadTextNote));
+        ReadTextClearCommand.RaiseCanExecuteChanged();
+    }
 
     public event Action? PortalClearRequested;
 
@@ -317,6 +354,7 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     /// <summary>Reads the portal access record again, newest first.</summary>
     public void RefreshPortal()
     {
+        RefreshReadText();   // design 39, Z3: the row sits under the reading record
         try
         {
             _portalRows = (_loadPortal?.Invoke() ?? []).OrderByDescending(r => r.At).Take(PortalShown).ToList();
@@ -336,6 +374,7 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     {
         Rebuild();
         RebuildPortal();
+        OnPropertyChanged(nameof(ReadTextNote));
         OnPropertyChanged(nameof(ModelCheckState));
     }
 

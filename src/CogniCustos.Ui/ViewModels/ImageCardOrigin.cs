@@ -28,7 +28,8 @@ public static class ImageCautions
             "today" => string.Format(Localizer.Get("Inbox.Caution.Today" + k), origin.Words, Day(origin.Anchor), Day(origin.Date)),
             _ => string.Format(Localizer.Get("Inbox.Caution.Written" + k), origin.Words),
         });
-        if (origin.YearAssumed) lines.Add(string.Format(Localizer.Get("Inbox.Caution.Year" + k), origin.Date.Year));
+        // real window 12-10: "按图里写的 2026 年算" when the year is written elsewhere in it; "没写年份" only when it is nowhere
+        if (origin.YearAssumed) lines.Add(string.Format(Localizer.Get((origin.YearInImage ? "Inbox.Caution.YearShown" : "Inbox.Caution.Year") + k), origin.Date.Year));
         if (origin.SlashAmbiguous) lines.Add(string.Format(Localizer.Get("Inbox.Caution.MonthDay"), origin.Words));
         if (origin.EndAssumed) lines.Add(Localizer.Get("Inbox.Caution.EndAssumed" + k));
         if (origin.AmPmUnclear) lines.Add(string.Format(Localizer.Get("Inbox.Caution.AmPm" + k), origin.Words, origin.Start));

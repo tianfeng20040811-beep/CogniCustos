@@ -297,6 +297,23 @@ public sealed class SqliteRawStore : IRawStore
         return id is null || id is DBNull ? null : Get(Convert.ToString(id, System.Globalization.CultureInfo.InvariantCulture)!);
     }
 
+    /// <summary>
+    /// Design 39, Z3 (R1): the mail and web pages read whose text is still stored, not taken into the knowledge base (accepted),
+    /// with the card each one became.
+    /// </summary>
+    public IReadOnlyList<(string Id, string Kind, string? ProposalId)> ReadTextRows()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, kind, proposal_id FROM raw_artifacts WHERE kind IN ('email', 'web') AND status <> 'accepted' ORDER BY id;";
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<(string, string, string?)>();
+        while (reader.Read())
+            rows.Add((Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture)!, reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2)));
+        return rows;
+    }
+
     /// <summary>Deletes the row and its text file, with secure_delete on (design 03, RB-5).</summary>
     public bool Delete(string id)
     {

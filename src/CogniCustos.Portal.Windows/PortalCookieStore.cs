@@ -14,6 +14,9 @@ namespace CogniCustos.Portal.Windows;
 /// </summary>
 public static class PortalCookieStore
 {
+    // design 39, Z2 (R2): the same DPAPI call, through the one protector class; the file format does not change
+    private static readonly DpapiProtector Dpapi = new();
+
     public const string FileName = "portal-cookies.bin";
 
     public static string PathFor(string dataRoot) => Path.Combine(dataRoot, FileName);
@@ -34,7 +37,7 @@ public static class PortalCookieStore
         try
         {
             var json = JsonSerializer.SerializeToUtf8Bytes(list);
-            var sealedBytes = ProtectedData.Protect(json, optionalEntropy: null, DataProtectionScope.CurrentUser);
+            var sealedBytes = Dpapi.Protect(json);
             File.WriteAllBytes(path, sealedBytes);
         }
         catch (Exception)
@@ -50,7 +53,7 @@ public static class PortalCookieStore
         {
             if (!File.Exists(path)) return [];
             var sealedBytes = File.ReadAllBytes(path);
-            var json = ProtectedData.Unprotect(sealedBytes, optionalEntropy: null, DataProtectionScope.CurrentUser);
+            var json = Dpapi.Unprotect(sealedBytes);
             var cookies = JsonSerializer.Deserialize<List<PortalCookie>>(json) ?? [];
 
             var at = now ?? DateTimeOffset.Now;

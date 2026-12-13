@@ -70,6 +70,8 @@ public static class StudyGlossary
         学分 = credit
         学期 = semester trimester
         办公时间 = office+hour consultation+hour
+        需求获取 需求收集 需求调研 = requirements+elicitation requirements+gathering elicitation
+        需求 = requirement requirements
         """;
 
     private const string QuestionRows = """

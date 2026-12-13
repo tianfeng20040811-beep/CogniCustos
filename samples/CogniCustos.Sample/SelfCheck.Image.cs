@@ -24,14 +24,18 @@ internal static partial class SelfCheck
             var runtime = CogniCustosRuntime.Create(folder);
             var day = DateTime.Today.AddDays(9);
             runtime.Vision = new MadeUpVision($"各位同学：SDLC 期中测验定于 {day.Month} 月 {day.Day} 日 14:00-16:00，地点：DK A。");
-            runtime.AddModel(new ScriptModel((_, _) => """{"action":"answer","text":"这是一条期中测验的通知。"}"""));
+            runtime.AddModel(new ScriptModel((system, _) => system.Contains("意图表") ? CogniCustos.Testing.CalendarCases.FrameJson("add")
+                : """{"action":"answer","text":"这是一条期中测验的通知。"}"""));
             var source = new RuntimeShellDataSource(runtime);
             var read = string.Empty;
             var progress = new Progress<ImageAskProgress>(p => { if (p.Stage == ImageAskStage.Read) read = p.Text; });
             byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 9, 9];
             var before = runtime.Gate.Pending().Count;   // a new data folder may hold sample cards already
-            var reply = source.AskWithImageAsync("", png, progress).GetAwaiter().GetResult();
+            // design 22a, G7 (merged 12-10): a picture with no words gets buttons and no card; with words asking to add it, one card
+            var alone = source.AskWithImageAsync("", png, progress).GetAwaiter().GetResult();
             Thread.Sleep(100); // the progress report is posted
+            var aloneOk = alone is { PendingReference: null, Choices.Count: > 0 } && runtime.Gate.Pending().Count == before;
+            var reply = source.AskWithImageAsync("帮我加进日历", png).GetAwaiter().GetResult();
             var pending = runtime.Gate.Pending().Count - before;
             var images = Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
                 .Count(f => !f.Contains("cognicustos.db") && File.ReadAllBytes(f).Take(4).SequenceEqual(png.Take(4)));
@@ -45,8 +49,9 @@ internal static partial class SelfCheck
                 edited = source.PendingCard().Items.FirstOrDefault(i => i.Ref == card.Ref)?.Origin is { Edited: true };
             }
 
-            var ok = reply?.PendingReference is not null && pending == 1 && images == 0 && basis && edited;
-            Console.WriteLine($"image    : read {read.Length} chars, pending {pending}, picture files {images}, basis {basis}, edited {edited}, ok {ok}");
+            // with words the card is staged by the frame (22a) and the answer carries its Confirm buttons, not the To confirm link
+            var ok = aloneOk && reply?.Choices is { Count: > 0 } && reply.PendingReference is { Length: > 0 } && pending == 1 && images == 0 && basis && edited;
+            Console.WriteLine($"image    : read {read.Length} chars, alone: buttons {alone?.Choices?.Count ?? 0} no card {aloneOk}, link {reply?.PendingReference is not null}, pending {pending}, picture files {images}, basis {basis}, edited {edited}, ok {ok}");
             return ok;
         }
         catch (Exception ex)

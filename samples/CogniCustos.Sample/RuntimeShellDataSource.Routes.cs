@@ -62,6 +62,7 @@ public sealed partial class RuntimeShellDataSource
         var route = RouteTrace.FromJson(r.Route);
         return new SandboxRequest(r.At.LocalDateTime, r.Question, r.Model, r.Retrieved, r.Proposals, r.Answer, r.AnswerId, r.Verified)
         {
+            Wrong = r.Wrong,
             Route = RouteOf(route),
             Stamp = route is null ? null : StampOfRoute(route),
         };

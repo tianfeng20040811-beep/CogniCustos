@@ -96,7 +96,7 @@ public static class UpdateService
             var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
             if (tag.Length == 0)
                 return new UpdateCheckResult(false, current, current, null,
-                    PromptLanguage.L("最新发布没有版本号，无法比较。", "The latest release has no tag to compare."));
+                    PromptLanguage.L("最新发布没有版本号，没法比较。", "The latest release has no tag to compare."));
 
             var latest = string.Join('.', new[]
             {

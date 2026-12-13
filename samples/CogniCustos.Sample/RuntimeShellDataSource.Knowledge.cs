@@ -86,6 +86,20 @@ public sealed partial class RuntimeShellDataSource
                 var pageProgress = new Progress<(int Done, int Total)>(p =>
                     progress?.Report(new KnowledgeReadProgress(file, chosen.Count, name, p.Done, p.Total, false)));
                 var text = MaterialReader.Read(path, _rt.Root, pageProgress, ct);
+                // 12-07: pages without text (a scan, screenshots saved as PDF) are read from pictures by the local vision model
+                var pictures = new ImagePagesResult(text.Pages, [], 0, false);
+                if (text.Problem is MaterialProblem.None or MaterialProblem.NoText && text.Pages.Any(string.IsNullOrWhiteSpace)
+                    && !Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase)
+                    && !Path.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase))
+                {
+                    var pictureProgress = new DirectProgress<(int Done, int Total)>(p =>
+                        progress?.Report(new KnowledgeReadProgress(file, chosen.Count, name, Math.Min(p.Done + 1, p.Total), p.Total, false, true)));
+                    pictures = ImagePageText.FillAsync(path, _rt.Root, text.Pages, (png, c) => _rt.ReadImageAsync(png, c), pictureProgress, ct)
+                        .GetAwaiter().GetResult();
+                    if (pictures.ImagePages.Count > 0)
+                        text = text with { Pages = pictures.Pages, Problem = MaterialProblem.None };
+                }
+
                 if (text.Problem != MaterialProblem.None)
                 {
                     // the detail has fixed Chinese in it: the log only, never the student's screen
@@ -97,7 +111,7 @@ public sealed partial class RuntimeShellDataSource
                         MaterialProblem.TooLarge => KnowledgeImportProblem.TooLarge,
                         MaterialProblem.NoText => KnowledgeImportProblem.NoText,
                         _ => KnowledgeImportProblem.Unreadable,
-                    }, 0, 0, [], false, office));
+                    }, 0, 0, [], false, office, NoVision: text.Problem == MaterialProblem.NoText && pictures.VisionMissing));
                     continue;
                 }
 
@@ -110,7 +124,7 @@ public sealed partial class RuntimeShellDataSource
                 var preview = store.Preview(new MaterialImport(name, "material", path, text.Pages));
                 texts.Add(text);
                 items.Add(new KnowledgeImportItem(path, preview.Name, KnowledgeImportProblem.None, preview.Pages, preview.Passages,
-                    preview.EmptyPages, preview.Replaces, office));
+                    preview.EmptyPages, preview.Replaces, office, ImagePageText.Ranges(pictures.ImagePages), pictures.Skipped));
             }
 
             var id = Guid.NewGuid().ToString("N");

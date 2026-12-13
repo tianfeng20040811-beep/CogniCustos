@@ -158,6 +158,7 @@ public sealed class PortalViewModel : ObservableObject
     {
         SaveSeedCommand = new RelayCommand(() => SaveSeedRequested?.Invoke(Seed.Trim()));
         SignInCommand = new RelayCommand(() => SignInRequested?.Invoke());
+        BringLoginToFrontCommand = new RelayCommand(() => BringLoginToFrontRequested?.Invoke());
         SignOutCommand = new RelayCommand(() => SignOutRequested?.Invoke());
         ReadCommand = new RelayCommand(() => ReadRequested?.Invoke());
         CancelCommand = new RelayCommand(() => CancelRequested?.Invoke());
@@ -284,9 +285,30 @@ public sealed class PortalViewModel : ObservableObject
     public bool CanSignOut => Available && !Busy;
 
     /// <summary>What the last sign-in or sign-out did, in one sentence.</summary>
-    public string ActionMessage => _actionKey is null ? string.Empty : Localizer.Get(_actionKey);
+    public string ActionMessage => _actionKey is null ? string.Empty
+        : Localizer.Get(_actionKey == "Portal.SignIn.WindowFailed" && _webView2Missing ? "Portal.WebView2.Missing" : _actionKey);
 
-    public bool HasActionMessage => _actionKey is not null;
+    private bool _webView2Missing;
+
+    /// <summary>Design 24, R7: the WebView2 Runtime is not on this computer; the card says where to get it.</summary>
+    public bool WebView2Missing
+    {
+        get => _webView2Missing;
+        set
+        {
+            if (!Set(ref _webView2Missing, value)) return;
+            OnPropertyChanged(nameof(ActionMessage));
+        }
+    }
+
+    public bool HasActionMessage => _actionKey is not null && !_signingIn;
+
+    /// <summary>Design 21, Y3: while the sign-in window is open the waiting line is a link that brings it to the front.</summary>
+    public bool ShowBringLoginToFront => _signingIn;
+
+    public RelayCommand BringLoginToFrontCommand { get; }
+
+    public event Action? BringLoginToFrontRequested;
 
     // ---------- step 3: reading ----------
 
@@ -519,7 +541,9 @@ public sealed class PortalViewModel : ObservableObject
 
         void Add(int number, string key)
         {
-            if (number > 0) Counts.Add(new PortalCountBlock(number.ToString(CultureInfo.InvariantCulture), Localizer.Get(key)));
+            // design 25, B19: a count of one takes the .One key where there is one ("1 new deadline")
+            if (number > 0) Counts.Add(new PortalCountBlock(number.ToString(CultureInfo.InvariantCulture),
+                Localizer.Get(number == 1 && Localizer.HasKey(key + ".One") ? key + ".One" : key)));
         }
     }
 }

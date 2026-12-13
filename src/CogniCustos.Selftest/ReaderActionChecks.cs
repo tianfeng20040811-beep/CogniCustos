@@ -31,19 +31,21 @@ internal static partial class Program
             var systems = new List<string>();
             var users = new List<string>();
             var router = new ModelRouter();
-            router.Add(new RecordingProvider(systems, users));
+            // design 23, S10: a reply too short to be judged for its language, so each action is one call here
+            router.Add(new ShortReplyRecorder(systems, users));
             return (new DocLecture(router), systems, users);
         }
 
         const string English = "Generalization lets a use case inherit the behaviour of a parent use case and add its own steps.";
 
-        await Check("reader actions: the defaults are the six built-ins, in order, all shown", () =>
+        await Check("reader actions: the defaults are the seven built-ins, in order, all shown (design 33: approach last)", () =>
         {
             var list = ReaderActionRules.List(null);
             var ids = string.Join(",", list.Select(a => a.Id));
             Console.WriteLine($"      {ids}");
-            return Task.FromResult(ids == "explain,deep,example,translate,quiz,mindmap" && list.All(a => a.BuiltIn && !a.Hidden)
-                                   && list.Last().Form == ReaderActionCatalog.FormMap && list.Take(5).All(a => a.Form == ReaderActionCatalog.FormText));
+            return Task.FromResult(ids == "explain,deep,example,translate,quiz,mindmap,approach" && list.All(a => a.BuiltIn && !a.Hidden)
+                                   && list[5].Form == ReaderActionCatalog.FormMap && list.Last().Form == ReaderActionCatalog.FormFlow
+                                   && list.Take(5).All(a => a.Form == ReaderActionCatalog.FormText));
         });
 
         await Check("reader actions: a hand-edited list is cleaned", () =>
@@ -60,7 +62,8 @@ internal static partial class Program
             var list = ReaderActionRules.Normalize(stored);
             var long_ = list.First(e => e.Id == "c-0000000b");
             Console.WriteLine($"      {list.Count} entries: {string.Join(",", list.Select(e => e.Id))}");
-            return Task.FromResult(list.Count == ReaderActionRules.MaxActions && list[0] is { Id: "deep", Hidden: true }
+            // design 33, R51: the cap is 13 now; 2 kept + 10 custom + 6 built-ins added = 18, so customs go from the end
+            return Task.FromResult(ReaderActionRules.MaxActions == 13 && list.Count == ReaderActionRules.MaxActions && list[0] is { Id: "deep", Hidden: true }
                                    && list.Count(e => e.Id == "deep") == 1 && list.All(e => e.Id != "weird" && e.Id != "c-0000000a")
                                    && ReaderActionCatalog.BuiltIns.All(b => list.Count(e => e.Id == b.Id) == 1)
                                    && ReaderActionRules.NameUnits(long_.Name) <= 16 && long_.Instruction!.Length == 400 && long_.Form == "text");
@@ -108,7 +111,7 @@ internal static partial class Program
                 var list = ReaderActionRules.List(back.Reader);
                 var prefs = ReadingPrefs.From(back.Reader);
                 Console.WriteLine($"      {list.Count} actions, first '{list[0].Name}', prefs {prefs}; files {Directory.GetFiles(dir).Length}");
-                return Task.FromResult(back.OllamaModel == "qwen2.5:3b" && list.Count == 7 && list[0].Name == "讲人话"
+                return Task.FromResult(back.OllamaModel == "qwen2.5:3b" && list.Count == ReaderActionCatalog.BuiltIns.Count + 1 && list[0].Name == "讲人话"
                                        && list.Any(a => a.Id == "c-3f9a2b10" && a.CustomInstruction == "列出考点")
                                        && prefs == new ReadingPrefs("en", "brief", false) && Directory.GetFiles(dir).Length == 1);
             }
@@ -311,5 +314,22 @@ internal static partial class Program
             await lecture.AskAsync(new DocQuestion("f.pdf", 1, "page", "selected words", "what is this?", true), null);
             return !users.Single().Contains("GUIDANCE-MARK");
         });
+    }
+
+    /// <summary>Records the prompts and answers "ok" (under 8 letters: the language check of design 23 does not judge it).</summary>
+    private sealed class ShortReplyRecorder(List<string> systems, List<string> users) : IModelProvider
+    {
+        public string Id => "test:recording";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            systems.Add(system);
+            users.Add(user);
+            return Task.FromResult("ok");
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
     }
 }

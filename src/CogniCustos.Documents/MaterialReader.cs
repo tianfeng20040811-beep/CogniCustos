@@ -66,8 +66,9 @@ public static class MaterialReader
                 progress?.Report((page, book.PageCount));
             }
 
+            // 12-07: a document without any text keeps its (empty) pages, so its pictures can still be read page by page
             return read.All(string.IsNullOrWhiteSpace)
-                ? Fail(MaterialProblem.NoText)
+                ? new MaterialText(name, path, read, MaterialProblem.NoText)
                 : new MaterialText(name, path, read, MaterialProblem.None);
         }
         catch (OperationCanceledException)

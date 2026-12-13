@@ -184,7 +184,8 @@ public sealed class EmailAccountRow : ObservableObject
         Port = account.Port;
         _lookbackDays = account.LookbackDays;
         _unreadOnly = account.UnreadOnly;
-        _status = Localizer.Get("Settings.Email.Unverified");
+        // design 39, Z2 (R5): a password this computer cannot open is said under the account
+        _status = Localizer.Get(account.SecretUnreadable ? "Settings.Email.Secret.Unreadable" : "Settings.Email.Unverified");
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke(this));
         TestCommand = new RelayCommand(() => TestRequested?.Invoke(this));
     }
@@ -220,6 +221,9 @@ public sealed class EmailAccountRow : ObservableObject
 /// </summary>
 public sealed class EmailRetrievalViewModel : ObservableObject
 {
+    /// <summary>Design 28: the important-senders card.</summary>
+    public ImportantSendersViewModel Important { get; } = new();
+
     // ---------- the mail folder, "read now" and what the page promises (design 11, 5.4, R34–R36) ----------
 
     private string _folderPath = string.Empty;
@@ -494,6 +498,39 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     private void UpdateOthersRead()
     {
         foreach (var box in Mailboxes) box.SetOthersRead(Mailboxes.Any(other => other != box && other.Enabled));
+        OnPropertyChanged(nameof(JunkWarnText));
+        OnPropertyChanged(nameof(HasJunkWarn));
+    }
+
+    // ---------- design 28, R27, R28 ----------
+
+    private static readonly string[] JunkWords = ["junk", "spam", "bulk", "垃圾"];
+
+    /// <summary>R27: a ticked folder that sounds like junk mail is named; nothing is blocked or unticked.</summary>
+    public string JunkWarnText
+    {
+        get
+        {
+            var junk = MailFolders.Where(f => f.Enabled && JunkWords.Any(w => f.Folder.Contains(w, StringComparison.OrdinalIgnoreCase)))
+                .Select(f => f.Folder).Distinct().ToList();
+            return junk.Count == 0 ? string.Empty : string.Format(Localizer.Get("Mail.Junk.Warn"), string.Join("、", junk));
+        }
+    }
+
+    public bool HasJunkWarn => JunkWarnText.Length > 0;
+
+    /// <summary>R28: the view sets the system folder picker; the chosen folder goes into the box and still waits for 保存.</summary>
+    public Func<Task<string?>>? PickFolder { get; set; }
+
+    private RelayCommand? _pickFolder;
+
+    public RelayCommand PickFolderCommand => _pickFolder ??= new RelayCommand(() => _ = PickFolderAsync());
+
+    public async Task PickFolderAsync()
+    {
+        if (PickFolder is null) return;
+        var path = await PickFolder();
+        if (!string.IsNullOrWhiteSpace(path)) FolderPath = path;
     }
 
     public RelayCommand AddCommand { get; }
@@ -521,6 +558,9 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         get => _port;
         set => Set(ref _port, value);
     }
+
+    /// <summary>Design 39, Z2: how the app password is kept, under its box.</summary>
+    public string SecretNote => Localizer.Get("Settings.Email.Secret.Note");
 
     /// <summary>An app password: the box hides it and it is never read back.</summary>
     public string Secret
@@ -577,6 +617,8 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     /// <summary>Re-render every resource-derived string after a language switch.</summary>
     public void RefreshText()
     {
+        Important.RefreshText();
+        OnPropertyChanged(nameof(JunkWarnText));
         OnPropertyChanged(nameof(AdvancedLabel));
         OnPropertyChanged(nameof(ThunderbirdHeader));
         OnPropertyChanged(nameof(ThunderbirdNote));

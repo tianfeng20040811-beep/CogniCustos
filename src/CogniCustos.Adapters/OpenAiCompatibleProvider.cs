@@ -140,6 +140,8 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
     {
         var response = await _http.PostAsJsonAsync(path, body, ct).ConfigureAwait(false);
         var raw = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        // design 39, Z2 (R8): some servers echo the key in an error; it never goes further than the request header
+        if (_apiKey is not null) raw = raw.Replace(_apiKey, "***", StringComparison.Ordinal);
         return (response, raw);
     }
 

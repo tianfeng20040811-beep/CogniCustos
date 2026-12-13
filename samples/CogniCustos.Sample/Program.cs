@@ -7,6 +7,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // design 39, Z2 (R2): before anything reads the settings (AppRuntime.Build starts with SettingsStore.Load)
+        CogniCustos.Core.SecretBox.Protector = new CogniCustos.Portal.Windows.DpapiProtector();
         if (args.Contains("--mail-peek"))
         {
             return MailPeek.Run();
@@ -19,8 +21,12 @@ internal static class Program
 
         if (args.Contains("--mail-read"))
         {
-            return MailCommands.ReadAsync().GetAwaiter().GetResult();
+            return MailCommands.ReadAsync(args).GetAwaiter().GetResult();
         }
+
+        // design 28, 7.3
+        if (args.Contains("--mail-folder")) return MailCommands.Folder(args);
+        if (args.Contains("--mail-important")) return MailCommands.Important(args);
 
         if (args.Contains("--fetch-now"))
         {
@@ -81,14 +87,24 @@ internal static class Program
             return ReaderCheck.Run(target);
         }
 
+        // design 27, step 7: one quick action and its supporting sentences, for the real runs in 7.3
+        if (Array.IndexOf(args, "--reader-node") >= 0) return ReaderNodeCheck.Run(args.Skip(Array.IndexOf(args, "--reader-node")).ToArray()); // design 33
+        if (Array.IndexOf(args, "--reader-evidence") >= 0) return ReaderEvidenceCheck.Run(args.Skip(Array.IndexOf(args, "--reader-evidence")).ToArray());
+
         if (Array.IndexOf(args, "--model-status") >= 0) return ModelStatus.Run(args);
+
+        // design 24, 3.4: 检查这台电脑 (the settings button runs this in its own process)
+        if (Array.IndexOf(args, "--env-check") >= 0) return EnvCheck.Run(args);
 
         if (Array.IndexOf(args, "--outbound-list") >= 0) return OutboundList.Run(args);
 
         if (Array.IndexOf(args, "--web-check") >= 0) return WebCheck.Run(args.Skip(Array.IndexOf(args, "--web-check")).ToArray());
 
+        if (Array.IndexOf(args, "--voice-file") >= 0) return VoiceCheck.RunFile(args); // design 29, step 2
         if (Array.IndexOf(args, "--voice-check") >= 0) return VoiceCheck.Run(args.Skip(Array.IndexOf(args, "--voice-check")).ToArray());
 
+        if (Array.IndexOf(args, "--ask-seq") >= 0) return AskSeq.Run(args);
+        if (Array.IndexOf(args, "--ocr-read") >= 0) return OcrRead.Run(args);   // design 22a, 8.4
         if (Array.IndexOf(args, "--ask") >= 0) return ChatAsk.Run(args.Skip(Array.IndexOf(args, "--ask")).ToArray());
 
         // global search (三层规划 十.2): the same local search as the box, for the real run

@@ -28,7 +28,8 @@ public sealed partial class ReaderExchange : ObservableObject
 
     public int Page { get; }
     public string Question { get; }
-    public string Answer { get; }
+    /// <summary>Design 23, R19 (S10): a translation takes its place.</summary>
+    public string Answer { get; private set; }
 
     /// <summary>The text that was boxed when the question was asked (empty for a whole-page question).</summary>
     public string Excerpt { get; }
@@ -136,13 +137,22 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     public ReaderViewModel(Func<IReaderService> factory)
     {
         _factory = factory;
+        Exchanges.CollectionChanged += OnExchangesChanged; // design 27, R61 and R62
+        WireMapLanguage(); // design 27, R80
+        WireHighlights(); // design 27, R72
+        // design 33, N1: a node card asks the open file's service; 「看原文」 goes to the page as 27's source lines do
+        MapView.NodeRunner = (request, limit, ct) => _service is { } service
+            ? service.NodePointsAsync(request, limit, ct)
+            : Task.FromResult<ReaderNodeResult?>(null);
+        MapView.ShowSource = (page, _) => JumpToSource(page);
 
         CloseCommand = new RelayCommand(Close);
         NextPageCommand = new RelayCommand(() => GoToPage(_currentPage + 1), () => _currentPage < _pageCount);
         PreviousPageCommand = new RelayCommand(() => GoToPage(_currentPage - 1), () => _currentPage > 1);
         JumpCommand = new RelayCommand(parameter =>
         {
-            if (parameter is ReaderSectionRow row) GoToPage(row.Page);
+            if (parameter is ReaderPageRow pageRow) GoToPage(pageRow.Page);
+            else if (parameter is ReaderSectionRow row) GoToPage(row.Page);
             else if (parameter is ReaderSection section) GoToPage(section.Page);
             else if (parameter is int page) GoToPage(page);
         });
@@ -209,7 +219,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             // design 14, R40b: a mind map's key point is its topic and second level, without another model call
             if (exchange.Map is { } map) point = MindMapOutline.KeyPoint(map);
             else if (service is not null)
-                point = (await service.KeyPointAsync(exchange.Question, exchange.Answer).ConfigureAwait(true))?.Trim() ?? string.Empty;
+                point = (await service.KeyPointAsync(exchange.Question, ReaderHighlights.Strip(exchange.Answer)).ConfigureAwait(true))?.Trim() ?? string.Empty;
         }
         catch (Exception)
         {
@@ -220,7 +230,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         var kind = ReviewKinds.Model;
         if (point.Length == 0)
         {
-            point = ReviewText.Fallback(exchange.Answer);
+            point = ReviewText.Fallback(ReaderHighlights.Strip(exchange.Answer));
             kind = ReviewKinds.Fallback;
         }
 
@@ -234,7 +244,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             try
             {
                 failure = SaveToReview(new ReviewDraft(path, title, exchange.Page, exchange.Question, point, kind,
-                    exchange.Excerpt, exchange.Answer));
+                    exchange.Excerpt, ReaderHighlights.Strip(exchange.Answer))); // design 27, R71: the review sheet has no marks
             }
             catch (Exception ex)
             {
@@ -272,6 +282,8 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         {
             if (!Set(ref _currentPage, value)) return;
             OnPropertyChanged(nameof(PageLabel));
+            OnPropertyChanged(nameof(CanRereadPage)); // design 27, 10.8
+            PageRowsFollow(value); // design 27, R1 and R6
             NextPageCommand.RaiseCanExecuteChanged();
             PreviousPageCommand.RaiseCanExecuteChanged();
         }
@@ -315,6 +327,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             AskCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(AskLabel));
             QuickStateChanged();
+            OnPropertyChanged(nameof(CanSwitchMapLanguage)); // design 27, R81
         }
     }
 
@@ -354,7 +367,9 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     /// </summary>
     public bool SummaryMissing => _outlineRead && !IsReading && (!HasSummary || _excerpt);
 
-    public string SummaryMissingText => Localizer.Get(_excerpt && HasSummary ? "Reader.SummaryExcerpt" : "Reader.SummaryMissing");
+    public string SummaryMissingText => _picturesStopped
+        ? PicturesStoppedText
+        : Localizer.Get(_excerpt && HasSummary ? "Reader.SummaryExcerpt" : "Reader.SummaryMissing");
 
     private bool _excerpt;
 
@@ -369,11 +384,14 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         var session = _session;
         var keptSummary = Summary;
         var keptExcerpt = _excerpt;
+        var keptStopped = _picturesStopped;
+        _picturesStopped = false;
         _outlineRead = false;
         if (_excerpt) Summary = string.Empty;
         OnPropertyChanged(nameof(SummaryMissing));
         await ReadOutlineAsync().ConfigureAwait(true);
         if (session != _session || _outlineRead || IsReading) return;
+        _picturesStopped = keptStopped;
         _excerpt = keptExcerpt;
         Summary = keptSummary;
         _outlineRead = true;
@@ -383,9 +401,8 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
 
     private RelayCommand? _regenerate;
 
-    public string OutlineHint => Localizer.Get(_isReading ? "Reader.Reading" : "Reader.Contents");
+    public string OutlineHint => IsReadingPictures ? PicturesReadingText : Localizer.Get(_isReading ? "Reader.Reading" : "Reader.Contents");
 
-    public ObservableCollection<ReaderSectionRow> Contents { get; } = [];
 
     public ObservableCollection<ReaderExchange> Exchanges { get; } = [];
 
@@ -423,6 +440,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         private set
         {
             if (!Set(ref _hasSelection, value)) return;
+            if (value) QuickHint = string.Empty; // 12-10 walk-through ruling: the hint goes once something is boxed
             ClearSelectionCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(SelectionLabel));
             QuickStateChanged();
@@ -449,8 +467,8 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         {
             if (!_hasSelection) return Localizer.Get("Reader.NoSelection");
             return string.IsNullOrWhiteSpace(_selectionText)
-                ? Localizer.Get("Reader.SelectionPicture")
-                : Localizer.Get("Reader.Selection") + "：" + Clip(_selectionText, 90);
+                ? PictureSelectionLabel
+                : SelectionIsHint ? SelectionHintText : Localizer.Get("Reader.Selection") + "：" + Clip(_selectionText, 90);
         }
     }
 
@@ -502,6 +520,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         }
 
         _session++;
+        StopEvidence(); // design 27, R28
         // review U12: a quick action still running for the old file and its map panel go, as on Close
         MapView.Close();
         _actionCts?.Cancel();
@@ -521,10 +540,11 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         CurrentPage = first;
         Summary = string.Empty;
         _outlineRead = false;
+        ResetPictures();
         Status = string.Empty;
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
-        Contents.Clear();
+        BuildPageRows(path); // design 27, R1: a row per page; names and flags come from the store
         ClearSelection();
         if (!string.Equals(DocumentPath, path, StringComparison.OrdinalIgnoreCase)) ResetZoom(); // #4: another file starts from "fit"
         DocumentPath = path;
@@ -532,6 +552,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
 
         ShowPage(first);
         ReloadQuickActions();
+        LoadHighlightPreferences(); // design 27, R73
         DocumentOpened?.Invoke(this, EventArgs.Empty);
         return null;
     }
@@ -564,15 +585,19 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         var ct = _outlineCts.Token;
 
         IsReading = true;
+        var cancelled = false;
+        var service = _service;
+        var pictures = PicturesProgress();
         try
         {
-            var outline = await Task.Run(() => _service.OutlineAsync(ct), ct).ConfigureAwait(true);
+            var outline = await Task.Run(() => service.OutlineAsync(pictures, ct), ct).ConfigureAwait(true);
             if (ct.IsCancellationRequested) return;
             ApplyOutline(outline);
         }
         catch (OperationCanceledException)
         {
-            // closing the reader cancels the pass
+            // closing the reader cancels the pass; design 27, R52: so does 取消 while pages are read from pictures
+            cancelled = true;
         }
         catch (Exception ex)
         {
@@ -581,6 +606,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         finally
         {
             if (!ct.IsCancellationRequested) IsReading = false;
+            if (service == _service) EndReadingPictures(cancelled);
         }
     }
 
@@ -591,13 +617,8 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         _outlineRead = true;
         OnPropertyChanged(nameof(SummaryMissing));
         OnPropertyChanged(nameof(SummaryMissingText));
-        Contents.Clear();
-        foreach (var section in outline.Sections)
-            Contents.Add(new ReaderSectionRow(section.Page, section.Title, JumpCommand));
-        OnPropertyChanged(nameof(HasContents));
+        // design 27, R9: the contents are the pages (ReaderViewModel.Contents.cs); outline sections are not shown
     }
-
-    public bool HasContents => Contents.Count > 0;
 
     // ---------- paging ----------
 
@@ -626,10 +647,11 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             PageBitmap = image is null ? null : ToBitmap(image);
             Status = image is null ? Localizer.Get("Reader.PageFailed") : string.Empty;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
+            // design 21, Y7: the file opened but this page could not be drawn; one sentence, the cause is not shown
             PageBitmap = null;
-            Status = Localizer.Get("Reader.PageFailed") + " " + ex.Message;
+            Status = Localizer.Get("Reader.PageFailed");
         }
     }
 
@@ -664,6 +686,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         }
 
         OnPropertyChanged(nameof(SelectionLabel));
+        SelectionHintChanged(); // design 27, R60 and R61
     }
 
     public void ClearSelection()
@@ -671,6 +694,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         _selection = default;
         SelectionText = string.Empty;
         HasSelection = false;
+        SelectionHintChanged();
     }
 
     public async Task AskAsync()
@@ -690,9 +714,17 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         {
             var answer = await _service.AskAsync(page, x0, y0, x1, y1, question).ConfigureAwait(true);
             if (session != _session) return;
-            var exchange = new ReaderExchange(page, question, answer, excerpt);
+            // design 27, 10.3: like a custom instruction: labelled 「AI 归纳，还没对照原文」 with 对照原文, never looked up by itself
+            var exchange = new ReaderExchange(page, question, answer, excerpt)
+            {
+                Typed = true,
+                DocumentTitle = Title,
+                Box = (x0, y0, x1, y1),
+                Points = ReaderItems.Split(answer, string.Empty, ReaderActionForms.Text),
+            };
             exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
             Exchanges.Add(exchange);
+            WireEvidence(exchange);
             OnPropertyChanged(nameof(HasExchanges));
             Question = string.Empty;
             QuestionAnswered?.Invoke(this, exchange);
@@ -711,6 +743,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
 
     public void Close()
     {
+        StopEvidence(); // design 27, R28
         _outlineCts?.Cancel();
         _outlineCts?.Dispose();
         _outlineCts = null;
@@ -734,7 +767,8 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         Title = string.Empty;
         Summary = string.Empty;
         _outlineRead = false;
-        Contents.Clear();
+        ResetPictures();
+        ClearPageRows();
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
         PageBitmap = null;
@@ -753,6 +787,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         RefreshLayoutText();
         OnPropertyChanged(nameof(SelectionLabel));
         OnPropertyChanged(nameof(OutlineHint));
+        RefreshContentsText(); // design 27
         if (_isOpen) ReloadQuickActions(); // built-in names follow the language
         MapView.RefreshText();
         foreach (var exchange in Exchanges) exchange.RefreshText();

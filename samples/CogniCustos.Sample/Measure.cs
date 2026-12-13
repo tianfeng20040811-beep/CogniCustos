@@ -15,13 +15,13 @@ namespace CogniCustos.Sample;
 /// whole answer) and the knowledge-base search, and writes a results folder for chapter 6 of the report:
 ///
 ///   CogniCustos.Sample.exe --measure [--model ollama:&lt;name&gt; | builtin] [--runs N]
-///                          [--only machine|model|retrieval|storage] [--out &lt;folder&gt;] [--label &lt;label&gt;]
+///                          [--only machine|model|retrieval|storage|round2] [--out &lt;folder&gt;] [--label &lt;label&gt;]
 ///                          [--lang zh|en] [--summarise &lt;results folder&gt;]
 ///
 /// Everything asked and searched is made up here; the real settings are only read (M9). The results
 /// hold no computer name, user name or path (M10).
 /// </summary>
-internal static class Measure
+internal static partial class Measure
 {
     public const int SampleTimeoutSeconds = 120;
     private const int FailuresInARow = 3;
@@ -111,10 +111,13 @@ internal static class Measure
             return 0;
         }
 
+        // --kbfind-try "q1|q2|...": the first two retrieval passes on library E for each question, no model (picks the kbkeys question)
+        if (Arg("--kbfind-try") is { } tries) return KbFindTry(tries.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
         var only = Arg("--only");
-        if (only is not null && only is not ("machine" or "model" or "retrieval" or "storage"))
+        if (only is not null && only is not ("machine" or "model" or "retrieval" or "storage" or "round2"))
         {
-            Console.Error.WriteLine("--only takes machine, model, retrieval or storage");
+            Console.Error.WriteLine("--only takes machine, model, retrieval, storage or round2");
             return 2;
         }
 
@@ -167,6 +170,7 @@ internal static class Measure
                 foreach (var passages in new[] { 200, 2000 }) MeasureRetrieval(session, work, passages, runs);
 
             if (only is null or "storage") WriteStorage(folder, configRoot, dataRoot);
+            if (only is null or "round2") MeasureRound2(session.Log, folder, settings, Arg("--model"), language, work);   // design 34, 5.3
 
             DeleteWork(work);
             Summarise(folder);
@@ -220,6 +224,16 @@ internal static class Measure
             var work = Path.Combine(folder, "work");
             Directory.CreateDirectory(work);
             MeasureRetrieval(session, work, 20, 2);
+            var round2 = DryRunRound2(folder, out var round2Summary);   // design 34, 5.3
+            // 12-11: as in the package, where eval\ is not shipped: the evidence row says why and the check stays green
+            var bare = Path.Combine(Path.GetTempPath(), "cc-round2-bare-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(bare);
+            bool round2Bare;
+            string bareSummary;
+            try { round2Bare = DryRunRound2(bare, out bareSummary, [bare]); }
+            finally { try { Directory.Delete(bare, true); } catch (IOException) { } }
+            round2 &= round2Bare;
+            round2Summary += $"; without eval\\: {bareSummary}";
             DeleteWork(work);
             Summarise(folder);
             var rows = MeasureStats.ReadCsv(Path.Combine(folder, "ttft_samples.csv")).Count
@@ -229,9 +243,9 @@ internal static class Measure
             var words = JudgingWords.Where(w => ContainsWord(readme, w)).ToList();
             var workLeft = Directory.Exists(work);
             var clean = words.Count == 0 && !workLeft;
-            summary = $"dry run rows {rows}, files {files}" + (words.Count > 0 ? $", note uses {string.Join("/", words)}" : "") + (workLeft ? ", work folder left" : "");
+            summary = $"dry run rows {rows}, files {files}, {round2Summary}" + (words.Count > 0 ? $", note uses {string.Join("/", words)}" : "") + (workLeft ? ", work folder left" : "");
             // 2 states x 5 sentences x 2 runs = 20 model rows; 20 queries x 2 runs + 1 first query = 41 search rows
-            return rows == 20 + 41 && files >= 7 && clean;
+            return rows == 20 + 41 && files >= 9 && clean && round2;
         }
         catch (Exception ex)
         {
@@ -675,7 +689,7 @@ internal static class Measure
         }
     }
 
-    private static string Gpus()
+    internal static string Gpus()
     {
         try
         {
@@ -926,7 +940,7 @@ internal static class Measure
         }
 
         WriteCsv(Path.Combine(folder, "retrieval_summary.csv"), rsummary);
-        File.WriteAllText(Path.Combine(folder, "README.md"), Note(machine, summaryRows, rRows, samples), new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(folder, "README.md"), Note(machine, summaryRows, rRows, samples) + Round2Note(SummariseRound2(folder)), new UTF8Encoding(false));
     }
 
     private static string Note(Dictionary<string, string> machine, List<string[]> ttft, List<string[]> retrieval, List<Dictionary<string, string>> samples)

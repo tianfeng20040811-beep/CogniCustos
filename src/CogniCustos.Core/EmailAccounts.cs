@@ -59,17 +59,141 @@ public sealed class EmailAccountsService
     /// </summary>
     public string SecretsPath => Path.Combine(Path.GetDirectoryName(_settingsPath) ?? ".", "secrets.json");
 
+    /// <summary>Design 39, Z2 (R3): one gate for reading and writing secrets.json.</summary>
+    private static readonly object SecretsGate = new();
+
+    /// <summary>Design 39, Z2 (R6): passwords that could not be sealed, kept only until the app closes.</summary>
+    private static readonly Dictionary<string, string> Unsaved = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Design 39, Z2 (R3, R6): only the value written now is sealed; the others stay exactly as the file has them. With no way to
+    /// seal, the new password is not written and lives only until the app closes; the file keeps what it had.
+    /// </summary>
     public void SaveSecret(string address, string secret)
     {
-        var secrets = LoadSecrets();
-        secrets[address] = secret;
-        Directory.CreateDirectory(Path.GetDirectoryName(SecretsPath)!);
-        File.WriteAllText(SecretsPath, System.Text.Json.JsonSerializer.Serialize(secrets,
-            new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        lock (SecretsGate)
+        {
+            var secrets = LoadSecrets();
+            if (SecretBox.Seal(secret) is not { } sealedSecret)
+            {
+                Unsaved[address] = secret;
+                return;
+            }
+
+            Unsaved.Remove(address);
+            secrets[address] = sealedSecret;
+            SealPlain(secrets);
+            WriteSecrets(secrets);
+        }
     }
 
-    public string? SecretFor(string address) =>
-        LoadSecrets().TryGetValue(address, out var value) ? value : null;
+    /// <summary>
+    /// Design 39, Z2 (R4), fixed after the 12-11 review: an older version left the app passwords in secrets.json in plain text,
+    /// and only <see cref="SecretFor"/> sealed one, which the app never calls. The runtime calls this once when it loads the data
+    /// folder: every plain value is sealed in one write (a temporary file, then a replace). Without a way to seal nothing is
+    /// written and the next start tries again. Returns how many were sealed; a failed write is not an error.
+    /// </summary>
+    public int SealPlainSecrets()
+    {
+        lock (SecretsGate)
+        {
+            var secrets = LoadSecrets();
+            var count = SealPlain(secrets);
+            if (count == 0) return 0;
+            try
+            {
+                WriteSecrets(secrets);
+                return count;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+    }
+
+    /// <summary>Seal every plain value in place; returns how many changed.</summary>
+    private static int SealPlain(Dictionary<string, string> secrets)
+    {
+        var count = 0;
+        foreach (var (address, stored) in secrets.ToList())
+        {
+            if (string.IsNullOrEmpty(stored) || SecretBox.IsSealed(stored) || SecretBox.Seal(stored) is not { } sealedNow) continue;
+            secrets[address] = sealedNow;
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>Design 39, Z2 (R3–R5): the password opened; null when there is none or this computer cannot open it.</summary>
+    public string? SecretFor(string address)
+    {
+        lock (SecretsGate)
+        {
+            if (Unsaved.TryGetValue(address, out var unsaved)) return unsaved;
+            var secrets = LoadSecrets();
+            if (!secrets.TryGetValue(address, out var stored)) return null;
+            if (!SecretBox.IsSealed(stored) && SecretBox.Seal(stored) is { } sealedNow)
+            {
+                // R4: a plain password from an older file is sealed at once; a failed write is not an error
+                secrets[address] = sealedNow;
+                try
+                {
+                    WriteSecrets(secrets);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
+            return SecretBox.Open(stored);
+        }
+    }
+
+    /// <summary>Design 39, Z2 (R5): a password is saved for this address but cannot be opened here; enter it again.</summary>
+    public bool SecretUnreadable(string address)
+    {
+        lock (SecretsGate)
+        {
+            return !Unsaved.ContainsKey(address) && LoadSecrets().TryGetValue(address, out var stored)
+                   && SecretBox.IsSealed(stored) && SecretBox.Open(stored) is null;
+        }
+    }
+
+    /// <summary>Design 39, Z2 (R7): removing an account removes its password too.</summary>
+    private void RemoveSecret(string address)
+    {
+        lock (SecretsGate)
+        {
+            Unsaved.Remove(address);
+            var secrets = LoadSecrets();
+            if (secrets.Remove(address)) WriteSecrets(secrets);
+        }
+    }
+
+    /// <summary>12-11 review: written to a temporary file first, then moved over the old one, so no half-written or extra copy stays.</summary>
+    private void WriteSecrets(Dictionary<string, string> secrets)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SecretsPath)!);
+        var temporary = SecretsPath + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(secrets,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temporary, SecretsPath, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
 
     /// <summary>Never returns values, only which addresses have a secret.</summary>
     public IReadOnlyCollection<string> AddressesWithSecrets() => LoadSecrets().Keys;
@@ -130,8 +254,8 @@ public sealed class EmailAccountsService
 
         return added == 0
             ? (0, PromptLanguage.L("Thunderbird 里没有找到邮箱账号", "No mail account found in Thunderbird"))
-            : (added, PromptLanguage.L($"从 Thunderbird 导入 {added} 个账号；密码无法读取，请逐个填写应用密码",
-                $"Imported {added} account(s) from Thunderbird; passwords cannot be read, so enter each app password"));
+            : (added, PromptLanguage.L($"从 Thunderbird 导入 {added} 个账号；密码读不出来，逐个填写应用密码",
+                $"Accounts imported from Thunderbird: {added}. Passwords cannot be read, so enter each app password"));
     }
 
     public bool Remove(string address)
@@ -139,6 +263,7 @@ public sealed class EmailAccountsService
         var settings = SettingsStore.Load(_settingsPath);
         var accounts = (settings.EmailAccounts ?? []).Where(a => a.Address != address).ToList();
         SettingsStore.Save(_settingsPath, settings with { EmailAccounts = accounts });
+        RemoveSecret(address);   // design 39, Z2 (R7)
         return true;
     }
 

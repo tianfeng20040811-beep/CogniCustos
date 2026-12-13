@@ -21,14 +21,12 @@ public sealed record ThunderbirdAccount(string Email, string Hostname, string Us
 ///
 /// Why not IMAP: many providers (Gmail, Outlook, 163 …) need app passwords or OAuth that a
 /// small app cannot reasonably collect, and the protocol dance is fragile. Thunderbird has
-/// already solved that; its mbox files sit on disk in a plain, stable format. We read the
-/// tail of each INBOX, so a 1 GB file costs a few MB of I/O, and nothing is ever written.
+/// already solved that; its mbox files sit on disk in a plain, stable format. We look back from
+/// the end of each folder for the newest separator lines (at most 256 MB), then read each of those mails from its own start
+/// (at most 2 MB each), so a 1 GB file or one 6 MB mail with attachments costs little I/O, and nothing is ever written.
 /// </summary>
 public static class ThunderbirdMail
 {
-    /// <summary>How much of the end of an mbox is read: enough for the newest messages.</summary>
-    private const int TailBytes = 4 * 1024 * 1024;
-
     private const int MaxBodyChars = 4000;
 
     /// <summary>Thunderbird's profiles; COGNICUSTOS_THUNDERBIRD_ROOT points tests at a made-up one (design 11, R33).</summary>
@@ -179,37 +177,97 @@ public static class ThunderbirdMail
             .ToList();
 
     /// <summary>The newest messages of one mbox, read whole (design 11, F1), newest first.</summary>
-    public static IReadOnlyList<ParsedMail> ReadRecentParsed(string mboxPath, int max = 20)
-    {
-        if (!File.Exists(mboxPath)) return [];
+    public static IReadOnlyList<ParsedMail> ReadRecentParsed(string mboxPath, int max = 20) => ReadRecentParsed(mboxPath, max, out _);
 
-        string text;
+    /// <summary>
+    /// Real mail 12-11, ruling 1: how far back from the end of an mbox the separator lines are looked for. Past it the rest of
+    /// the file is not looked at, and that is said (counted as unreadable). Self-tests make it small instead of writing big files.
+    /// </summary>
+    public static long ScanLimitBytes { get; set; } = 256L * 1024 * 1024;
+
+    private const int ScanChunk = 1 << 20;
+
+    /// <summary>
+    /// At least this much of the end is always looked through, even past <c>max</c> starts, as the 4 MB tail read did before:
+    /// mails written out of date order, or deleted ones, still leave the newest <c>max</c> by date (design 28, R8 self-test).
+    /// </summary>
+    private const int AlwaysScanBytes = 4 * 1024 * 1024;
+
+    private static readonly byte[] SeparatorBytes = Encoding.ASCII.GetBytes("\nFrom ");
+
+    /// <summary>
+    /// Real mail 12-11, rulings 1-4 (replaces the 4 MB tail read): the separator lines ("From …", the same pattern as before) are
+    /// found by reading back from the end of the file in chunks, keeping only their offsets, until <paramref name="max"/> starts
+    /// or the start of the file (at most <see cref="ScanLimitBytes"/>). Each mail is then read from its own start, at most
+    /// <see cref="ListedMessageBytes"/> (the rest, usually attachments after the text, is dropped and the mail marked truncated).
+    /// A piece with no blank line after its headers, or no From and Date headers, is not a mail: it is counted in
+    /// <paramref name="unreadable"/> and gives nothing; so is the part of the file past the scan limit. Read-only, shared.
+    /// </summary>
+    public static IReadOnlyList<ParsedMail> ReadRecentParsed(string mboxPath, int max, out int unreadable)
+    {
+        unreadable = 0;
+        if (!File.Exists(mboxPath) || max <= 0) return [];
+        var messages = new List<ParsedMail>();
         try
         {
-            text = ReadTail(mboxPath, TailBytes);
+            using var stream = new FileStream(mboxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var length = stream.Length;
+            var (starts, capped, atStart) = SeparatorStarts(stream, length, max);
+            if (capped) unreadable++;
+            else if (atStart && (starts.Count > 0 ? starts[^1] : length) is var lead and > 0)
+            {
+                // the file reached its start without a separator line first: that leading piece has no headers to read (ruling 3)
+                var head = new byte[(int)Math.Min(lead, 4096)];
+                stream.Seek(0, SeekOrigin.Begin);
+                var got = stream.Read(head, 0, head.Length);
+                if (Encoding.UTF8.GetString(head, 0, got).Trim().TrimStart('\uFEFF').Trim().Length > 0) unreadable++;
+            }
+            for (var i = 0; i < starts.Count; i++)
+            {
+                var from = starts[i];
+                var next = i == 0 ? length : starts[i - 1];
+                var size = next - from;
+                var truncated = size > ListedMessageBytes;
+                var buffer = new byte[Math.Min(size, ListedMessageBytes)];
+                stream.Seek(from, SeekOrigin.Begin);
+                var read = 0;
+                while (read < buffer.Length)
+                {
+                    var n = stream.Read(buffer, read, buffer.Length - read);
+                    if (n == 0) break;
+                    read += n;
+                }
+
+                var text = Encoding.UTF8.GetString(buffer, 0, read).Replace("\r\n", "\n");
+                var line = text.IndexOf('\n');
+                text = line >= 0 ? text[(line + 1)..] : string.Empty;   // the separator line itself
+                var split = text.IndexOf("\n\n", StringComparison.Ordinal);
+                var headers = split > 0 ? text[..split] : string.Empty;
+                if (split <= 0 || (!Regex.IsMatch(headers, @"(?im)^from:") && !Regex.IsMatch(headers, @"(?im)^date:")))
+                {
+                    unreadable++;   // ruling 3: a piece with no headers is not a mail
+                    continue;
+                }
+
+                if (Deleted(headers)) continue; // design 28, ruling 5
+                try
+                {
+                    var mail = MailMessageParser.Parse(text);
+                    messages.Add(truncated ? mail with { BodyTruncated = true } : mail);
+                }
+                catch
+                {
+                    unreadable++;   // one message that cannot be read does not stop the others
+                }
+            }
         }
-        catch
+        catch (IOException)
+        {
+            // a mailbox that cannot be read gives what was found so far
+        }
+        catch (UnauthorizedAccessException)
         {
             return [];
-        }
-
-        // mbox: messages are separated by a line starting with "From "
-        var segments = Regex.Split("\n" + text, @"\nFrom -? ?[^\n]*\n")
-            .Where(s => s.Trim().Length > 0)
-            .ToList();
-
-        var messages = new List<ParsedMail>();
-        foreach (var segment in segments)
-        {
-            if (segment.IndexOf("\n\n", StringComparison.Ordinal) <= 0) continue;
-            try
-            {
-                messages.Add(MailMessageParser.Parse(segment));
-            }
-            catch
-            {
-                // one message that cannot be read does not stop the others
-            }
         }
 
         return messages
@@ -218,31 +276,145 @@ public static class ThunderbirdMail
             .ToList();
     }
 
-    private static string ReadTail(string path, int bytes)
+    /// <summary>
+    /// The offsets of the last <paramref name="max"/> separator lines, newest first, found by reading back in chunks; only the
+    /// offsets are kept. Capped is true when <see cref="ScanLimitBytes"/> stopped the search before the start of the file.
+    /// </summary>
+    private static (List<long> Starts, bool Capped, bool AtStart) SeparatorStarts(FileStream stream, long length, int max)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var length = stream.Length;
-        var start = Math.Max(0, length - bytes);
-        stream.Seek(start, SeekOrigin.Begin);
-
-        var buffer = new byte[length - start];
-        var read = 0;
-        while (read < buffer.Length)
+        var starts = new List<long>();
+        var overlap = SeparatorBytes.Length - 1;
+        var end = length;
+        long scanned = 0;
+        while (end > 0 && (starts.Count < max || scanned < AlwaysScanBytes))
         {
-            var chunk = stream.Read(buffer, read, buffer.Length - read);
-            if (chunk == 0) break;
-            read += chunk;
+            if (scanned >= ScanLimitBytes) return (starts, true, false);
+            var take = (int)Math.Min(Math.Min(ScanChunk, end), Math.Max(1, ScanLimitBytes - scanned));
+            var begin = end - take;
+            // a little past the chunk's end, so a separator split across two chunks is still seen once
+            var extra = (int)Math.Min(overlap, length - end);
+            var buffer = new byte[take + extra];
+            stream.Seek(begin, SeekOrigin.Begin);
+            var read = 0;
+            while (read < buffer.Length)
+            {
+                var n = stream.Read(buffer, read, buffer.Length - read);
+                if (n == 0) break;
+                read += n;
+            }
+
+            int i;
+            for (i = Math.Min(read, take + extra) - SeparatorBytes.Length; i >= 0 && (starts.Count < max || scanned < AlwaysScanBytes); i--)
+            {
+                if (begin + i >= end) continue;   // found in the previous chunk already
+                if (buffer.AsSpan(i, SeparatorBytes.Length).SequenceEqual(SeparatorBytes)) starts.Add(begin + i + 1);
+            }
+
+            // enough starts before the chunk was gone through: the part before them was not looked at, so the file's start is
+            // neither a start nor reached (review 12-11: otherwise everything from byte 0 to the oldest start read as one mail)
+            if (i >= 0) return (starts, false, false);
+
+            // the file's first line (after a UTF-8 byte-order mark, if one was written) has no line break before it
+            var bom = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            if (begin == 0 && read >= bom + 5 && buffer.AsSpan(bom, 5).SequenceEqual(SeparatorBytes.AsSpan(1)))
+                starts.Add(bom);
+            scanned += take;
+            end = begin;
         }
 
-        var text = Encoding.UTF8.GetString(buffer, 0, read);
+        return (starts, false, end == 0);
+    }
 
-        // Thunderbird writes CRLF on Windows; the parser works on plain 
+    /// <summary>
+    /// Design 28, ruling 5: a message Thunderbird marked deleted (X-Mozilla-Status with the 0x0008 bit) is not read
+    /// [UNVERIFIED: the flag value follows Thunderbird's nsMsgMessageFlags; pinned by a self-test with a made-up mail].
+    /// </summary>
+    internal static bool Deleted(string headers)
+    {
+        var m = Regex.Match(headers, @"(?im)^X-Mozilla-Status:\s*([0-9a-f]{1,8})\s*$");
+        return m.Success && (Convert.ToUInt32(m.Groups[1].Value, 16) & 0x0008) != 0;
+    }
 
-        text = text.Replace("\r\n", "\n");
+    /// <summary>Design 28, R8: at most this many listed mails per folder and read.</summary>
+    public const int ListedPerFolder = 200;
 
-        // the first line of the tail is a fragment; drop it
-        var newline = text.IndexOf('\n');
-        return newline > 0 ? text[(newline + 1)..] : text;
+    /// <summary>Design 28, R8: a message's part beyond this is not kept.</summary>
+    public const int ListedMessageBytes = 2 * 1024 * 1024;
+
+    /// <summary>
+    /// Design 28, R8: every mail of the whole mbox whose sender is on the list and that was sent on or after
+    /// <paramref name="since"/> (or has no sent time), newest first, at most <see cref="ListedPerFolder"/>. Read front to back,
+    /// shared and read-only; only the From and Date headers are looked at until a mail matches.
+    /// </summary>
+    public static IReadOnlyList<ParsedMail> ReadListedParsed(string mboxPath, Func<MailSender, bool> listed, DateTime? since, out int leftOut)
+    {
+        leftOut = 0;
+        if (!File.Exists(mboxPath)) return [];
+        var found = new List<ParsedMail>();
+        try
+        {
+            using var stream = new FileStream(mboxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, false, 1 << 16);
+            var current = new StringBuilder();
+            var inHeaders = true;
+            var keep = true;
+            string? line;
+
+            void Finish()
+            {
+                if (current.Length == 0 || !keep) return;
+                var text = current.ToString();
+                if (text.IndexOf("\n\n", StringComparison.Ordinal) <= 0) return;
+                try
+                {
+                    found.Add(MailMessageParser.Parse(text));
+                }
+                catch
+                {
+                    // one message that cannot be read does not stop the others
+                }
+            }
+
+            while ((line = reader.ReadLine()) is not null)
+            {
+                if (line.StartsWith("From ", StringComparison.Ordinal) && Regex.IsMatch(line, @"^From -? ?"))
+                {
+                    Finish();
+                    current.Clear();
+                    inHeaders = true;
+                    keep = true;
+                    continue;
+                }
+
+                if (!keep) continue;
+                if (inHeaders && line.Length == 0)
+                {
+                    inHeaders = false;
+                    var headers = current.ToString();
+                    keep = !Deleted(headers) && Matches(headers);
+                    if (!keep) continue;
+                }
+
+                if (current.Length < ListedMessageBytes) current.Append(line).Append('\n');
+            }
+
+            Finish();
+        }
+        catch (IOException)
+        {
+            // a mailbox that cannot be read gives what was found so far
+        }
+
+        var newest = found.OrderByDescending(m => m.SentAt ?? DateTimeOffset.MaxValue).ToList();
+        leftOut = Math.Max(0, newest.Count - ListedPerFolder);
+        return newest.Take(ListedPerFolder).ToList();
+
+        bool Matches(string headers)
+        {
+            var head = MailMessageParser.Parse(headers + "\n\n");
+            if (!listed(head.From)) return false;
+            return since is null || head.SentAt is null || head.SentAt.Value.LocalDateTime.Date >= since.Value.Date;
+        }
     }
 
     private static string? Header(string headers, string name)
@@ -459,6 +631,11 @@ public sealed class ThunderbirdMailSource : IInfoSource, IMailSourceReport
     /// <summary>How the source decides which folders to read (the runtime wires this to settings).</summary>
     public void UseSelection(Func<IEnumerable<ThunderbirdFolder>> selection) => _selected = selection;
 
+    private Func<(IReadOnlyList<string> List, DateTime? Since)> _important = () => ([], null);
+
+    /// <summary>Design 28, R8: the important-senders list and start date, read at each fetch (the runtime wires this to settings).</summary>
+    public void UseImportant(Func<(IReadOnlyList<string> List, DateTime? Since)> important) => _important = important;
+
     /// <summary>Folders that would be read, for the settings page.</summary>
     public IReadOnlyList<ThunderbirdFolder> Folders() =>
         ThunderbirdMail.DiscoverFolders(ThunderbirdMail.DiscoverProfiles());
@@ -476,11 +653,30 @@ public sealed class ThunderbirdMailSource : IInfoSource, IMailSourceReport
             return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
         }
 
+        var (list, since) = _important();
+        var leftOut = 0;
+        var unreadable = 0;
         foreach (var folder in selected)
         {
             ct.ThrowIfCancellationRequested();
 
-            foreach (var message in ThunderbirdMail.ReadRecentParsed(folder.Path, _perFolder))
+            // design 28, R8: besides the newest 20, every listed mail since the start date; the same mail once
+            var messages = ThunderbirdMail.ReadRecentParsed(folder.Path, _perFolder, out var bad).ToList();
+            unreadable += bad;   // real mail 12-11, rulings 1 and 3: said, not quietly fewer
+            if (list.Count > 0)
+            {
+                var listed = ThunderbirdMail.ReadListedParsed(folder.Path,
+                    s => ImportantSenders.Match(list, s.Name, s.Address) is not null, since, out var over);
+                leftOut += over;
+                var seen = messages.Select(KeyOf).ToHashSet(StringComparer.Ordinal);
+                messages.AddRange(listed.Where(m => seen.Add(KeyOf(m))));
+            }
+
+            string KeyOf(ParsedMail m) => m.MessageId.Length > 0
+                ? "mail:" + m.MessageId
+                : $"mail:{folder.Account}/{folder.Folder}|{m.SentAt?.UtcDateTime ?? DateTime.MinValue:O}|{m.Subject}";
+
+            foreach (var message in messages)
             {
                 // Message-ID is the natural identity; without one, the folder + date +
                 // subject still separates two different mails well enough
@@ -495,7 +691,7 @@ public sealed class ThunderbirdMailSource : IInfoSource, IMailSourceReport
             }
         }
 
-        LastReport = new MailSourceReport("thunderbird", "Thunderbird", items.Count, 0, 0, MailTrouble.None);
+        LastReport = new MailSourceReport("thunderbird", "Thunderbird", items.Count, unreadable, leftOut, MailTrouble.None);
         return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
     }
 }

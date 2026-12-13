@@ -238,7 +238,9 @@ internal static partial class SelfCheck
 
             // 5. the record: one row per request, never page text or the session cookie
             var record = shell.PortalAccessLog(200);
-            var readRows = record.Where(r => r.Action == "read").ToList();
+            // reads refused before any request (design 39, Z1) are rows too, with no path; they are not requests
+            var refusedRows = record.Where(r => r.Action == "read" && r.Result.StartsWith("refused-", StringComparison.Ordinal)).ToList();
+            var readRows = record.Where(r => r.Action == "read").Except(refusedRows).ToList();
             bool Clean(PortalAccessRow r) => new[] { r.Action, r.Host, r.Path, r.FileName ?? string.Empty, r.Result }
                 .All(t => !t.Contains(PortalFakeSite.PageMarker, StringComparison.Ordinal)
                           && !t.Contains(PortalFakeSite.SessionCookie, StringComparison.Ordinal)
@@ -246,8 +248,8 @@ internal static partial class SelfCheck
             Check("record has every request and no page content",
                 readRows.Count == asked.Count && readRows.All(r => r is { Host: "127.0.0.1", Result: "ok" })
                 && readRows.Any(r => r.Path == "/course/view.php?id=…") && readRows.Any(r => r.Path == "/calendar/view.php?view=month")
-                && record.All(Clean),
-                $"rows {record.Count}, read rows {readRows.Count}");
+                && record.All(Clean) && refusedRows.All(r => r.Path.Length == 0),
+                $"rows {record.Count}, read rows {readRows.Count}, refused {refusedRows.Count}");
 
             // 6. confirming a deadline writes the task through the gate
             var confirmed = essay is null ? "no card" : shell.IncomingConfirmed(essay);
@@ -300,7 +302,7 @@ internal static partial class SelfCheck
             var quizBlocks = rt.Schedule.ListDayAsync(quizDay).GetAwaiter().GetResult();
             Check("a deadline without a clock time",
                 quizRows.Count == 1
-                && quizRows.All(r => !r.Title.Contains("无法解析", StringComparison.Ordinal) && !r.Title.Contains("Cannot parse", StringComparison.Ordinal)
+                && quizRows.All(r => !r.Title.Contains("读不懂", StringComparison.Ordinal) && !r.Title.Contains("Cannot read", StringComparison.Ordinal)
                                      && !r.Title.Contains("为空", StringComparison.Ordinal))
                 && quizRows.Any(r => r.Title.Contains("全天", StringComparison.Ordinal)) && quizRows[0].Portal is { CanConfirm: true }
                 && quizConfirmed is null && tasksAfter == tasksBefore + 1 && quizBlocks.Count == blocksBefore + 1
@@ -501,7 +503,7 @@ internal static partial class SelfCheck
             texts.AddRange(en.PortalAccessLog(100).SelectMany(r => new[] { r.Action, r.Host, r.Path, r.FileName ?? "", r.Result }));
             var chinese = texts.Where(HasChinese).Distinct().ToList();
             Check("english folder has no Chinese portal text",
-                enSignIn.Outcome == PortalSignInOutcome.SignedIn && enOpened == LangLoginTexts() && enOpened.Done == "Done"
+                enSignIn.Outcome == PortalSignInOutcome.SignedIn && enOpened == LangLoginTexts() && enOpened.Done == "Done signing in"
                 && enRead.Problem == PortalProblem.None && enRows.Select(r => r.Ref).Distinct().Count() == 3 && enRows.All(r => r.Tag == "Portal")
                 && enConfirm is null && enRefused == Localizer.Get("Portal.Confirm.Failed") && chinese.Count == 0,
                 $"{texts.Count} texts, with Chinese {chinese.Count}{(chinese.Count == 0 ? "" : ": " + string.Join(" | ", chinese.Take(3)))}");

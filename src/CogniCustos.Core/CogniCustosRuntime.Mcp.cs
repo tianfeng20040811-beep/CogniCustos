@@ -66,6 +66,8 @@ public sealed partial class CogniCustosRuntime
         var layer = await EnsureMcpAsync(ct).ConfigureAwait(false);
         if (layer is not null)
         {
+            // design 21, X8: what this call may already have staged, so a failing layer never makes it run twice
+            var proposalsBefore = Gate.All().Count;
             try
             {
                 return await layer.InvokeAsync(name, args, ct).ConfigureAwait(false);
@@ -80,6 +82,11 @@ public sealed partial class CogniCustosRuntime
                 _mcpFault = ex.Message;
                 DropMcp();
                 Log?.Invoke($"mcp failed, direct calls from now: {ex.Message}");
+                if (Gate.All().Count > proposalsBefore)
+                {
+                    Log?.Invoke($"mcp: {name} had already staged a proposal; not called a second time");
+                    return ToolResult.Ok0(PromptLanguage.L("这一步已经放进待确认，没有再做一次。", "This step is already waiting under To confirm; it was not done a second time."));
+                }
             }
         }
         return await _registry.InvokeAsync(name, args, ct).ConfigureAwait(false);

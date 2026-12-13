@@ -45,7 +45,7 @@ public static class Visibility
     {
         RawOriginal => PromptLanguage.L("R0 · 原始原件", "R0 · raw original"),
         RawSummary => PromptLanguage.L("R1 · 原始概括", "R1 · raw summary"),
-        Sandbox => PromptLanguage.L("S · 沙箱草稿", "S · sandbox draft"),
+        Sandbox => PromptLanguage.L("S · AI 笔记草稿", "S · AI notes draft"),
         Knowledge => PromptLanguage.L("K · 已确认资料", "K · confirmed material"),
         _ => PromptLanguage.L("M · 已确认事实", "M · confirmed fact"),
     };

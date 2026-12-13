@@ -27,7 +27,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// </summary>
     private static readonly HashSet<string> Implemented =
     [
-        "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing",
+        "Section.General", "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing",
         "Section.Portal", "Section.Privacy",
     ];
 
@@ -63,6 +63,12 @@ public sealed class SettingsViewModel : ObservableObject
     public ReaderSettingsViewModel Reader { get; }
 
     public bool ShowReader => _selected?.Key == "Section.Reader";
+
+    /// <summary>Design 24, 4.1: 通用 (window layout and 检查这台电脑).</summary>
+    public bool ShowGeneral => _selected?.Key == "Section.General";
+
+    /// <summary>Design 24, 4.1: 检查这台电脑.</summary>
+    public EnvCheckViewModel EnvCheck { get; } = new();
 
     /// <summary>The content of 隐私设置: how the cloud check works, and the outbound record.</summary>
     public PrivacyViewModel Privacy { get; }
@@ -114,6 +120,7 @@ public sealed class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowPortal));
             OnPropertyChanged(nameof(ShowPrivacy));
             OnPropertyChanged(nameof(ShowReader));
+            OnPropertyChanged(nameof(ShowGeneral));
             OnPropertyChanged(nameof(ShowPlaceholder));
             if (ShowReader) Reader.Refresh();
             // the outbound record is read when its section is opened, so it is current
@@ -152,7 +159,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>The generic placeholder only shows for sections with no form at all.</summary>
     public bool ShowPlaceholder =>
-        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy && !ShowReader;
+        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy && !ShowReader && !ShowGeneral;
 
     public void RefreshTitles()
     {
@@ -165,7 +172,9 @@ public sealed class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPortal));
         OnPropertyChanged(nameof(ShowPrivacy));
         OnPropertyChanged(nameof(ShowReader));
+        OnPropertyChanged(nameof(ShowGeneral));
         OnPropertyChanged(nameof(ShowPlaceholder));
+        EnvCheck.RefreshText();
         Model.RefreshText();
         Reader.RefreshText();
         EmailRetrieval.RefreshText();

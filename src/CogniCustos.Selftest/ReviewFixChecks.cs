@@ -318,6 +318,11 @@ internal static partial class Program
             }
             finally { PromptLanguage.Set(was); }
         });
+        await Check("picture pages (12-07): page runs read '1–3, 5'; the mark is recognised and taken off for titles", () =>
+            Task.FromResult(ImagePageText.Ranges([3, 1, 2, 5]) == "1–3, 5" && ImagePageText.Ranges([4, 5]) == "4, 5" && ImagePageText.Ranges([]) == ""
+                            && ImagePageText.IsMarked(ImagePageText.Mark + " 第 2 页") && !ImagePageText.IsMarked("第 2 页")
+                            && ImagePageText.Unmarked(ImagePageText.Mark + " 第 2 页") == "第 2 页" && ImagePageText.Unmarked("plain") == "plain"
+                            && ImagePageText.IsMarked(ImagePageText.OldMark + " 第 2 页") && ImagePageText.Unmarked(ImagePageText.OldMark + " 第 2 页") == "第 2 页"));
 
         await Check("review C9/S7: Intel's integrated 'Arc(TM) Graphics' is not taken for a discrete card; an Arc A770 still is", () =>
         {

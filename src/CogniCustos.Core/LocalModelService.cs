@@ -111,8 +111,11 @@ public sealed class LocalModelService
     public async Task<(bool Ok, string Message)> InstallModelAsync(LocalModelChoice choice,
         IProgress<double>? progress = null, CancellationToken ct = default)
     {
-        var installer = new BuiltInModelInstaller(_modelsRoot, choice);
-        var (ok, message) = await installer.InstallAsync(progress, ct).ConfigureAwait(false);
+        // design 39, Z13c R2: a file already here (a finished one; an unfinished download ends in .downloading) is not
+        // fetched again; choosing it only switches
+        var (ok, message) = Locate(choice) is not null
+            ? (true, PromptLanguage.L($"{choice.Name} 已经在这台电脑上，换成了它", $"{choice.Name} is already on this computer; switched to it"))
+            : await new BuiltInModelInstaller(_modelsRoot, choice).InstallAsync(progress, ct).ConfigureAwait(false);
         if (ok)
         {
             // read the file again first: the language, the data folder and the chosen model are written
@@ -298,8 +301,8 @@ public sealed class LocalModelService
     public (bool Ok, string Message) UseBuiltIn()
     {
         if (FindBuiltIn() is null)
-            return (false, PromptLanguage.L("内置模型尚未安装；请先在设置页下载，或继续使用 Ollama。",
-                "The bundled model is not installed; download it in Settings first, or keep using Ollama."));
+            return (false, PromptLanguage.L("内置模型还没装；先在设置页下载，或继续用 Ollama。",
+                "The built-in model is not installed; download it in Settings first, or keep using Ollama."));
 
         Settings = SettingsStore.Load(_settingsPath) with { LocalModelSource = "builtin", BuiltInInstalled = true };
         SettingsStore.Save(_settingsPath, Settings);
@@ -307,7 +310,7 @@ public sealed class LocalModelService
 
         Reorder();
 
-        return (true, PromptLanguage.L("已切换回内置本地模型", "Switched back to the bundled local model"));
+        return (true, PromptLanguage.L("已换回内置模型", "Switched back to the built-in model"));
     }
 
     /// <summary>Download the bundled model; then switch to it.</summary>
@@ -331,7 +334,7 @@ public sealed class LocalModelService
         {
             Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = false };
             SettingsStore.Save(_settingsPath, Settings);
-            message = PromptLanguage.L("没有可删除的内置模型", "There is no bundled model to delete");
+            message = PromptLanguage.L("没有可删除的内置模型", "There is no built-in model to delete");
             return true;
         }
 
@@ -372,8 +375,8 @@ public sealed class LocalModelService
         LocalModelSource.Ollama => $"Ollama · {OllamaModel}",
         LocalModelSource.BuiltIn => BuiltInInstalled
             ? Path.GetFileName(BuiltInPath)
-            : PromptLanguage.L("内置模型未安装", "Bundled model not installed"),
-        _ => BuiltInInstalled ? BuiltInModelName : PromptLanguage.L("未安装本地模型", "No local model installed"),
+            : PromptLanguage.L("内置模型还没装", "Built-in model not installed"),
+        _ => BuiltInInstalled ? BuiltInModelName : PromptLanguage.L("还没装本机模型", "No local model installed"),
     };
 
     private string ReadModelName()

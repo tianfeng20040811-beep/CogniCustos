@@ -54,7 +54,8 @@ public sealed class TodayViewModel : ObservableObject
     {
         var same = rows.Count == Items.Count
                    && rows.Zip(Items).All(p => p.First.Notice?.Key == p.Second.Notice?.Key && p.First.Text == p.Second.Text
-                                               && p.First.When == p.Second.When && p.First.Urgent == p.Second.Urgent);
+                                               && p.First.When == p.Second.When && p.First.Urgent == p.Second.Urgent
+                                               && p.First.Notice?.Link == p.Second.Notice?.Link);
         if (!same)
         {
             Items.Clear();

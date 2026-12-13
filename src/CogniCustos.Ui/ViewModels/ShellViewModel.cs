@@ -61,6 +61,8 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Settings.Portal.Files.Attach(_source);
         Settings.Privacy.AttachPortal(() => _source.PortalAccessLog(PrivacyViewModel.PortalShown));
         Settings.Privacy.PortalClearRequested += AskClearPortalLog;
+        Settings.Privacy.AttachReadText(() => _source.ReadTextStored());   // design 39, Z3
+        Settings.Privacy.ReadTextClearRequested += AskClearReadText;
         WireModelSection();
         WireSearch();
         Today = new TodayViewModel();
@@ -101,6 +103,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
         WireReaderActions(); // design 14
         Reader.UseLayoutStore(() => _source.ReaderLayout(), layout => _source.SaveReaderLayout(layout)); // user test round 2: the three columns
+        Reader.UseMarksStore((path, pages) => _source.ReaderMarks(path, pages), marks => _source.SaveReaderMarks(marks)); // design 27, R7
 
         // "add to review sheet" in the reader: the press is the user's consent; the shell carries it
         Reader.SaveToReview = draft =>
@@ -190,6 +193,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             RefreshTimeViews();
         });
         Calendar.InboxRequested += () => Navigate(NavPage.Inbox); // design 12, F13
+        Calendar.LinkRequested += AskOpenLink; // design 26
         Calendar.TasksRequested += id =>
         {
             Navigate(NavPage.Tasks);
@@ -389,6 +393,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         {
             if (e.PropertyName == nameof(ReaderViewModel.IsOpen)) OnPropertyChanged(nameof(ShowNoticeBar));
         };
+        WireWide(); // design 24, R2f2
         DismissNoticeCommand = new RelayCommand(() =>
         {
             _toastTimer.Stop();
@@ -600,6 +605,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             if (!Set(ref _assistantOpen, value)) return;
             OnPropertyChanged(nameof(AssistantClosed));
             OnPropertyChanged(nameof(PageMargin));
+            OnPropertyChanged(nameof(ReminderLayerMargin));
         }
     }
 
@@ -609,7 +615,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     /// The pages' margin (design 08, U1): 84 at the bottom leaves room for the ask pill; with the assistant open the
     /// pill is hidden, so the page keeps only 24.
     /// </summary>
-    public Avalonia.Thickness PageMargin => new(40, 28, 40, _assistantOpen ? 24 : 84);
+    /// <summary>12-10 ruling (second): below a page, the ask pill's height, its 20 from the bottom and 16 more, so the last
+    /// button scrolls clear of it (84 with a one-line pill, as before).</summary>
+    public Avalonia.Thickness PageMargin => new(40, 28, 40, _assistantOpen ? 24 : 20 + Math.Max(48, _askPillHeight) + 16);
 
     /// <summary>Today and the six days after it.</summary>
     public ObservableCollection<StripDay> Strip { get; } = [];
@@ -961,6 +969,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         // pressed inside the dialog's composer: the words belong there, not in the bottom box; "reader": the reader's question box
         var intoComposer = into is null && Dialog.IsOpen && Dialog.ShowComposer;
         var intoReader = into == "reader" && Reader.IsOpen;
+        // design 29, R15 ①: in the reader, its title and the page's words help the speech model
+        if (intoReader) _source.SetVoiceTerms(Reader.Title, Reader.CurrentPageText);
+        else _source.SetVoiceTerms(null, null);
         using var cts = new CancellationTokenSource();
         _listenCts = cts;
         IsListening = true;
@@ -1273,7 +1284,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     public void RefreshText()
     {
         Settings.RefreshTitles();
+        OnPropertyChanged(nameof(KeepOnTopTip));
         PortalBin.RefreshText();
+        Settings.Storage.RefreshText();   // design 25, S7: the data-folder block stayed in the start-up language
         Settings.Model.SetLocalStatus(_source.LocalModelStatus());
         Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuEnabled() && _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22); review T11: no card named when it is off
 
@@ -1291,6 +1304,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         Tasks.Refresh();
         var cloud = _source.CloudSettings();
         Settings.Model.SetCloudValues(cloud.Model, cloud.Url, cloud.Configured);
+        Settings.Model.ApiKey.Note = _source.CloudKeyNote();   // design 39, Z2
         Settings.Model.SetCloudStatus(cloud.Configured
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + cloud.Model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
@@ -1393,7 +1407,10 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 return;
             }
 
-            var line = reply is null || string.IsNullOrWhiteSpace(reply.Answer) ? Localizer.Get("Assistant.NoAnswer") : reply.Answer.Trim();
+            // design 25, R13: the program's own sentence in the bubble follows the question
+            var line = reply is null || string.IsNullOrWhiteSpace(reply.Answer)
+                ? Localizer.GetIn(Localizer.LanguageOf(text), "Assistant.NoAnswer")
+                : reply.Answer.Trim();
             var note = NoteOf(reply);
             // a view or cancel with no draft waiting: the answer offers to plan one
             var offer = reply?.OfferPlan == true;
@@ -1703,6 +1720,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
         var saved = _source.CloudSettings();
         Settings.Model.SetCloudValues(saved.Model, saved.Url, saved.Configured);
+        Settings.Model.ApiKey.Note = _source.CloudKeyNote();   // design 39, Z2
         Settings.Model.SetCloudStatus(saved.Configured
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
@@ -1819,6 +1837,9 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         // with ReloadBoards() (TW a84e0b2 / ccb1e40 made the same two fixes on the old hook).
         WirePortalSection();
 
+        // design 24, 4.1: 检查这台电脑 in Settings › General
+        WireEnvCheck();
+
         // storage: where the big files live, and the update check
         Settings.Storage.SetCurrent(_source.DataRootPath(), _source.AppVersion());
         Settings.Storage.DataRootRequested += async path =>
@@ -1917,6 +1938,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         else if (Dialog.IsOpen) Dialog.CancelCommand.Execute(null);
         else if (HelpOpen) CloseFloating();
         else if (Calendar.IsVisible) Calendar.Close();
+        else if (Reader.MapView.CardOpen) Reader.MapView.CloseCard(); // design 33, R11: the node card before the map panel
         else if (Reader.MapView.IsOpen) Reader.MapView.Close(); // design 14, 5.5: the map panel before the reader
         else if (Reader.IsOpen && Reader.HasSelection) Reader.ClearSelection(); // user test 12-06 (#10): the box before the reader
         else if (Reader.IsOpen) Reader.Close();
@@ -2016,6 +2038,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             When = WhenText.Standalone(n, today),
             Notice = n,
             OpenCommand = new RelayCommand(() => OpenItem(n)),
+            JoinCommand = n.Link is { } link && n.Kind == ReminderCard.BlockKind ? new RelayCommand(() => AskOpenLink(link)) : null,
         }).ToList());
 
         var due = list.Where(n => n.Reminding && !_dismissedThisRun.Contains(n.Key))
@@ -2029,7 +2052,10 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             var existing = DueReminders.FirstOrDefault(c => c.Key == shown[i].Key);
             if (existing is null)
             {
-                DueReminders.Insert(i, new ReminderCard(shown[i], DismissReminder, OpenReminder, () => _clock().Date, CompleteReminder));
+                var card = new ReminderCard(shown[i], DismissReminder, OpenReminder, () => _clock().Date, CompleteReminder,
+                    c => { if (c.Notice.Link is { } link) AskOpenLink(link); });
+                DueReminders.Insert(i, card);
+                NewReminderCard(card); // 12-10 walk-through ruling: pops up, folds after 10 s off the today page
                 continue;
             }
 
@@ -2040,6 +2066,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
         ReminderOverflow = Math.Max(0, due.Count - RemindersShown);
         OnPropertyChanged(nameof(HasDueReminders));
+        RaiseFold();
         OnPropertyChanged(nameof(RemindersText));
         OnPropertyChanged(nameof(TodaySummary));
     }
@@ -2243,6 +2270,16 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         DialogKind.IgnoreConfirm => IgnoreButtons(),
         DialogKind.PortalBinAsk or DialogKind.PortalBinDelete or DialogKind.PortalClear => PortalBinButtons(kind),
         DialogKind.RawMaterial => RawMaterialButtons(),
+        DialogKind.OpenLink =>
+        [
+            new(Localizer.Get("Link.Ask.Open"), new RelayCommand(OpenAskedLink), true),
+            new(Localizer.Get("Link.Ask.Cancel"), Dialog.CancelCommand),
+        ],
+        DialogKind.ReadTextClear =>
+        [
+            new(Localizer.Get("Privacy.ClearRead.Yes"), new RelayCommand(ClearReadText), true, Danger: true),
+            new(Localizer.Get("Dialog.Cancel"), Dialog.CancelCommand),
+        ],
         DialogKind.PortalLogClear =>
         [
             new(Localizer.Get("Privacy.Portal.Clear.Yes"), new RelayCommand(ClearPortalLog), true, Danger: true),
@@ -2297,6 +2334,68 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         if (_dialogItem is { RawId: { } rawId })
             buttons.Add(new DialogButton(Localizer.Get("Raw.FromCard"), new RelayCommand(() => OpenRawById(rawId))));
         return buttons;
+    }
+
+    // ---------- design 26: 进入课堂 ----------
+
+    /// <summary>The link the open-link question is about, while it is open.</summary>
+    private LinkView? _linkAsked;
+
+    /// <summary>
+    /// R17, R18: only a press on 进入课堂 opens a link. A usual meeting site over https, or a site the student trusted, opens at
+    /// once; any other site asks first, with "don't ask again for this site"; an http address asks every time, without it.
+    /// </summary>
+    public void AskOpenLink(LinkView link)
+    {
+        if (link.Ask == LinkView.No)
+        {
+            OpenLinkNow(link.Url);
+            return;
+        }
+
+        _linkAsked = link;
+        var http = link.Ask == LinkView.Always;
+        Dialog.Open(DialogKind.OpenLink, string.Format(Localizer.Get("Link.Ask.Title"), link.Host),
+            Localizer.Get(http ? "Link.Ask.Http" : "Link.Ask.Body"), BuildDialogButtons(DialogKind.OpenLink),
+            remember: http ? string.Empty : Localizer.Get("Link.Ask.Remember"));
+    }
+
+    private void OpenAskedLink()
+    {
+        if (_linkAsked is not { } link) return;
+        var trust = Dialog.Remember && link.Ask == LinkView.First;
+        _linkAsked = null;
+        FinishDialog();
+        if (trust)
+        {
+            try
+            {
+                _source.TrustLinkHost(link.Host);
+            }
+            catch (Exception ex)
+            {
+                SetToast(ex.Message);
+            }
+        }
+
+        OpenLinkNow(link.Url);
+        // the next press on the same site does not ask again: the rows read the link's answer afresh
+        if (trust) RefreshTimeViews();
+    }
+
+    private void OpenLinkNow(string url)
+    {
+        string? refused;
+        try
+        {
+            refused = _source.OpenLink(url);
+        }
+        catch (Exception ex)
+        {
+            refused = ex.Message;
+        }
+
+        if (refused is not null) SetToast(string.Format(Localizer.Get("Link.OpenFailed"), refused));
     }
 
     private void ShowInfoDialog(string titleKey, string bodyKey) =>

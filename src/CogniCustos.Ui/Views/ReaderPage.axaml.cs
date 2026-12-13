@@ -52,6 +52,13 @@ public partial class ReaderPage : UserControl
                 mapScroll.Offset = new Vector(Math.Max(0, content.X * k - at.X), Math.Max(0, content.Y * k - at.Y));
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
+        // design 33, R10 and R11: a click on a second- or third-level node opens its card
+        if (this.FindControl<MindMapCanvas>("ReaderMapCanvas") is { } mapCanvas)
+        {
+            mapCanvas.Selectable = (node, level) => Reader?.MapView.CanSelect(node, level) == true;
+            mapCanvas.NodeClicked += box => Reader?.MapView.SelectNode(box.Node, box.Level);
+        }
+
         // user test 12-06 (#14): Enter asks, Shift+Enter starts a new line
         if (this.FindControl<TextBox>("ReaderQuestion") is { } question)
             question.AddHandler(KeyDownEvent, (_, e) =>
@@ -93,6 +100,15 @@ public partial class ReaderPage : UserControl
             _watched.PropertyChanged += OnReaderPropertyChanged;
             _watched.ExchangeAdded += OnExchangeAdded;
         }
+
+        ApplyHighlightColour();
+    }
+
+    /// <summary>Design 27, R73: the highlight colour (results and page flags) as the settings say.</summary>
+    private void ApplyHighlightColour()
+    {
+        var hex = ViewModels.ReaderHighlights.HexOf(_watched?.HighlightColour);
+        Resources["ReaderHighlight"] = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse(hex));
     }
 
     // ---------- design 14, R6 (P3): number keys 1 to 9 run the quick actions ----------
@@ -144,6 +160,22 @@ public partial class ReaderPage : UserControl
         reader.MapView.Fit(picture.Size.Width, viewport);
     }
 
+    /// <summary>Design 33, R19: 「复制」 on a node card: node, points, source lines, label.</summary>
+    private async void OnNodeCopyClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (Reader is not { } reader || reader.MapView.CardCopyText is not { Length: > 0 } text) return;
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, text);
+            reader.SayNotice(CogniCustos.Ui.Localization.Localizer.Get("Reader.Result.Copied"));
+        }
+        catch (Exception ex)
+        {
+            reader.SayProblem(ex.Message);
+        }
+    }
+
     /// <summary>"存成图片": the whole map at twice the size, the "not checked" line under it, as a PNG the student places.</summary>
     private async void OnMapSaveImageClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
@@ -159,7 +191,7 @@ public partial class ReaderPage : UserControl
                 FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("PNG") { Patterns = ["*.png"] }],
             });
             if (file is null) return;
-            var png = RenderMap(root, reader.MapView.Label);
+            var png = RenderMap(root, reader.MapView.Label, reader.MapView.IsFlow, reader.MapView.FlowQuotes);
             await using (var stream = await file.OpenWriteAsync())
                 await stream.WriteAsync(png);
             reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Done"), file.Name));
@@ -171,9 +203,9 @@ public partial class ReaderPage : UserControl
     }
 
     /// <summary>The whole map (not the visible part) at twice the size, with the label line; for saving and for tests.</summary>
-    public static byte[] RenderMap(MindMapNode root, string label)
+    public static byte[] RenderMap(MindMapNode root, string label, bool flow = false, IReadOnlyDictionary<int, string>? quotes = null)
     {
-        var canvas = new MindMapCanvas { Root = root };
+        var canvas = new MindMapCanvas { Root = root, Flow = flow, Quotes = quotes }; // design 33, R57: a flow is saved as drawn
         var caption = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(24, 0, 24, 16), Foreground = Avalonia.Media.Brushes.Gray };
         var panel = new StackPanel { Background = Avalonia.Media.Brushes.White, Children = { canvas, caption } };
         panel.Measure(Size.Infinity);
@@ -219,25 +251,43 @@ public partial class ReaderPage : UserControl
     /// <summary>导出: the outline as a Markdown file the student places (UTF-8 with BOM, like the review sheet).</summary>
     private async void OnMapExportClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if ((sender as Control)?.DataContext is not ReaderExchange { Map: { } map } exchange || Reader is not { } reader) return;
+        // design 27, R45: every result exports; .txt first and the default, .md second; the chosen extension decides
+        if ((sender as Control)?.DataContext is not ReaderExchange exchange || Reader is not { } reader) return;
         if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
         var bare = System.IO.Path.GetFileNameWithoutExtension(exchange.DocumentTitle);
-        var name = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.FileName") + "_" + bare + "_p" + exchange.Page;
+        var name = CogniCustos.Ui.Localization.Localizer.Get(exchange.IsMap ? "Reader.Map.Export.FileName" : "Reader.Export.FileName") + "_" + bare + "_p" + exchange.Page;
         foreach (var c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         try
         {
             var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
             {
-                Title = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.PickTitle"),
-                SuggestedFileName = name + ".md",
-                DefaultExtension = "md",
-                FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] }],
+                Title = CogniCustos.Ui.Localization.Localizer.Get(exchange.IsMap ? "Reader.Map.Export.PickTitle" : "Reader.Export.PickTitle"),
+                SuggestedFileName = name + ".txt",
+                DefaultExtension = "txt",
+                // design 33, R37: .txt (still the default), Word (.docx), Markdown (.md)
+                FileTypeChoices = ReaderDocx.SaveTypes()
+                    .Select(t => new Avalonia.Platform.Storage.FilePickerFileType(t.Name) { Patterns = [t.Pattern] }).ToList(),
             });
             if (file is null) return;
+            if (file.Name.EndsWith(".docx", StringComparison.OrdinalIgnoreCase))
+            {
+                // R38: the whole package first, then one write; a seekable stream is cut to what was written
+                var docx = DocxWriter.Write(ReaderDocx.Blocks(exchange, exchange.ShowHighlights, DateTime.Today));
+                await using (var stream = await file.OpenWriteAsync())
+                {
+                    await stream.WriteAsync(docx);
+                    if (stream.CanSeek) stream.SetLength(stream.Position);
+                }
+
+                reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Done"), file.Name));
+                return;
+            }
+
+            var markdown = file.Name.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
             await using (var stream = await file.OpenWriteAsync())
             await using (var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(true)))
             {
-                await writer.WriteAsync(MindMapOutline.BuildExport(map.Root, exchange.DocumentTitle, exchange.Page, DateTime.Today));
+                await writer.WriteAsync(markdown ? ReaderExport.Md(exchange, DateTime.Today) : ReaderExport.Txt(exchange, DateTime.Today));
             }
 
             reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Done"), file.Name));
@@ -250,6 +300,7 @@ public partial class ReaderPage : UserControl
 
     private void OnReaderPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(ReaderViewModel.HighlightColour)) ApplyHighlightColour();
         if (e.PropertyName is nameof(ReaderViewModel.HasSelection))
         {
             // a selection can also be set without a drag (fixtures, tests): keep the band honest
@@ -264,6 +315,48 @@ public partial class ReaderPage : UserControl
             if (_watched?.HasSelection == true) DrawCommitted();
             else HideBand();
         }
+    }
+
+    // ---------- design 27, R3: renaming a page in the contents ----------
+
+    /// <summary>F2 on the contents renames the page on screen.</summary>
+    private void OnContentsKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F2 || e.KeyModifiers != KeyModifiers.None || Reader is not { } reader) return;
+        if (_keyRoot?.FocusManager?.GetFocusedElement() is TextBox) return;
+        reader.RenameCurrentPage();
+        e.Handled = true;
+    }
+
+    private void OnPageRowDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is not ReaderPageRow row || row.IsEditing) return;
+        row.BeginRename();
+        e.Handled = true;
+    }
+
+    /// <summary>Enter keeps the name, Esc leaves it as it was.</summary>
+    private void OnPageNameKeyDown(object? sender, KeyEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is not ReaderPageRow row) return;
+        if (e.Key == Key.Enter) { row.CommitRename(); e.Handled = true; }
+        else if (e.Key == Key.Escape) { row.CancelRename(); e.Handled = true; }
+    }
+
+    private void OnPageNameLostFocus(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is ReaderPageRow row) row.CommitRename();
+    }
+
+    /// <summary>The box takes the focus as it appears, with its text selected.</summary>
+    private void OnPageNameBoxPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != IsVisibleProperty || sender is not TextBox box || !box.IsVisible) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            box.Focus();
+            box.SelectAll();
+        });
     }
 
     private void OnOpenFileClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

@@ -282,6 +282,144 @@ internal static partial class Program
             return Task.FromResult(misses.Count == 0 && none.Count == 0);
         });
 
+        await Check("guide 36 (5.4): the twelve fixed how-to questions, one more per new topic in each language, four near misses find nothing", () =>
+        {
+            (string Q, string Id)[] found =
+            [
+                ("怎么在对话里加日程", "chat-schedule"), ("怎么把图片里的通知加进日历", "picture-schedule"), ("怎么设置重要发件人", "mail-senders"),
+                ("怎么用语音输入", "voice"), ("资料精读里怎么插小旗", "reader-pages"), ("怎么换到另一台电脑", "move-computer"),
+                ("How do I confirm a proposal in the chat?", "confirm"), ("How do I check whether this computer can run everything?", "check-computer"),
+                ("How do I use voice input?", "voice"), ("Can I ask in Chinese about English materials?", "other-language"),
+                ("How do I save an explanation to the knowledge base?", "reader-save"), ("Where do I add an important sender?", "mail-senders"),
+                // one more per new topic, Chinese and English
+                ("说话能代替打字吗", "voice"), ("Can I speak instead of typing?", "voice"),
+                ("跟助手说一句就能加日程吗", "chat-schedule"), ("Can I add a calendar entry by chatting?", "chat-schedule"),
+                ("截图里的考试时间能加进日历吗", "picture-schedule"), ("How do I add events from a screenshot?", "picture-schedule"),
+                ("线上课的链接在哪里点", "online-class"), ("How do I join an online class?", "online-class"),
+                ("页码目录怎么改名", "reader-pages"), ("How do I flag a page in close reading?", "reader-pages"),
+                ("讲解的依据在哪里看", "reader-evidence"), ("How do I check an explanation against the page?", "reader-evidence"),
+                ("讲解怎么导出成文件", "reader-save"), ("How do I export an explanation?", "reader-save"),
+                ("回答的语言不对怎么办", "other-language"), ("The answer came in the wrong language, what do I do?", "other-language"),
+                ("怎么移除重要发件人", "mail-senders"), ("How do I remove an important sender?", "mail-senders"),
+                ("怎么检查这台电脑", "check-computer"), ("How do I copy the computer check result?", "check-computer"),
+                ("换电脑以后数据怎么搬", "move-computer"), ("How do I move my data to a new computer?", "move-computer"),
+                ("窗口怎么保持在最前", "window"), ("How do I keep the window on top?", "window"),
+            ];
+            var misses = found.Where(f => rt.Manual.SearchGuide(f.Q).FirstOrDefault()?.Id != f.Id)
+                .Select(f => $"{f.Q} -> {rt.Manual.SearchGuide(f.Q).FirstOrDefault()?.Id ?? "none"}").ToList();
+            var near = new[] { "语音识别的原理是什么", "电脑的组成有哪些", "What is a hyperlink in HTML?", "Explain how a microphone works" }
+                .Where(q => rt.Manual.SearchGuide(q).Count > 0).Select(q => $"{q} -> {rt.Manual.SearchGuide(q)[0].Id}").ToList();
+            if (misses.Count + near.Count > 0) Console.WriteLine($"      misses: {string.Join(" | ", misses)}; near misses found: {string.Join(" | ", near)}");
+            return Task.FromResult(misses.Count == 0 && near.Count == 0);
+        });
+
+        await Check("guide 36 (5.4): a how question with no date goes to the guide although it says 加进日历; with a time or as a request it stays a change", () =>
+        {
+            RequestRoute? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s))?.Route;
+            var how = Route("怎么把图片里的通知加进日历");
+            var timed = Route("怎么把明天下午三点的组会加进日历");
+            var asked = Route("帮我把图片里的通知加进日历");
+            Console.WriteLine($"      how {how}, with a time {timed}, a request {asked}");
+            return Task.FromResult(how == RequestRoute.HowTo && timed == RequestRoute.Planner && asked == RequestRoute.Planner);
+        });
+
+        await Check("review 12-11 (m2): a how question that names a time the calendar reads (15:00, 8:00, 三点) is an add, not the guide", () =>
+        {
+            RequestRoute? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s))?.Route;
+            var cases = new[] { "怎么把截图里15:00的考试加进日历", "怎么把8:00的早课加进日历", "怎么把三点的组会加进日历" };
+            var wrong = cases.Where(q => Route(q) != RequestRoute.Planner).Select(q => $"{q} -> {Route(q)}").ToList();
+            // no time: 「第三点」 and 「点击」 are not hours
+            var notTimes = new[] { "怎么把图片里的通知加进日历", "怎么把通知的第三点加进日历" };
+            wrong.AddRange(notTimes.Where(q => Route(q) != RequestRoute.HowTo).Select(q => $"{q} -> {Route(q)}"));
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("review 12-11 (m3): asking how and then asking outright is a request; asking how alone, or asking to be told, stays with the guide", () =>
+        {
+            RequestRoute? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s))?.Route;
+            var asks = new[] { "How do I add the quiz to my calendar? Can you just add it for me", "怎么把作业加进日历？帮我加一下" };
+            var howOnly = new[] { "怎么把图片里的通知加进日历", "How do I add something to the calendar?", "怎么把图片里的通知加进日历？请告诉我" };
+            var wrong = asks.Where(q => Route(q) != RequestRoute.Planner).Select(q => $"{q} -> {Route(q)}")
+                .Concat(howOnly.Where(q => Route(q) != RequestRoute.HowTo).Select(q => $"{q} -> {Route(q)}")).ToList();
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("review 12-14 (m3): a later question is not a request; a later sentence or clause that asks the assistant to do it, or a command, is", () =>
+        {
+            RequestRoute? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s))?.Route;
+            // a follow-up question after a how question: the guide, even when it says "remind me" or names a change
+            var guide = new[]
+            {
+                "How do I set a reminder? Will it remind me on my phone?", "怎么把通知加进日历？为什么我加进日历后看不到？",
+                "怎么设置提醒？提醒我的时间可以改吗？", "怎么删除日程？能不能批量删除？",
+                "怎么把图片里的通知加进日历？请告诉我", "How do I add the quiz to my calendar? Can you tell me",
+            };
+            // asking the assistant to do it, in a later sentence or after a comma: the planner
+            var planner = new[]
+            {
+                "怎么把作业加进日历？你帮我加一下吧。", "怎么把作业加进日历，你帮我加一下吧",
+                "How do I add the quiz to my calendar? Can you add it for me?", "How do I add the quiz to my calendar, can you just add it for me",
+                "怎么加日程？能不能帮我加进日历？",
+            };
+            // the later sentence itself, then the route; 「怎么设置提醒」 reaches the reminders topic since its asks line has it (12-14)
+            var reminder = "怎么设置提醒？提醒我的时间可以改吗？";
+            var wrong = guide.Where(RequestClassifier.LaterSentenceAsks).Select(q => $"{q}: later sentence taken as a request")
+                .Concat(planner.Where(q => !RequestClassifier.LaterSentenceAsks(q)).Select(q => $"{q}: later request missed"))
+                .Concat(guide.Where(q => Route(q) != RequestRoute.HowTo).Select(q => $"{q} -> {Route(q)}"))
+                .Concat(planner.Where(q => Route(q) != RequestRoute.Planner).Select(q => $"{q} -> {Route(q)}")).ToList();
+            var topic = rt.Manual.SearchGuide(reminder).FirstOrDefault()?.Id;
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}; {reminder} -> {topic ?? "no topic"}");
+            return Task.FromResult(wrong.Count == 0 && topic == "reminders");
+        });
+
+        await Check("review 12-14 (m2): 「第 3 点」, 「第13点」, 「第十三点」 and 「这两点」, 「那几点」, 「以下三点」, 「上述两点」, 「前三点」 are not hours; 下午三点, 3点, 15:00, 三点半 are", () =>
+        {
+            RequestRoute? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s))?.Route;
+            var notTimes = new[] { "第 3 点", "第13点", "第十三点", "这两点", "那几点", "以下三点", "上述两点", "前三点" }
+                .Select(w => $"怎么把通知里的{w}加进日历").ToArray();
+            var times = new[] { "下午三点", "3点", "15:00", "三点半" }.Select(w => $"怎么把{w}的组会加进日历").ToArray();
+            var wrong = notTimes.Where(q => Route(q) != RequestRoute.HowTo).Select(q => $"{q} -> {Route(q)}")
+                .Concat(times.Where(q => Route(q) != RequestRoute.Planner).Select(q => $"{q} -> {Route(q)}")).ToList();
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("guide 36 (5.4): every topic has its three head lines, a unique order, a body of at most 700 characters, the same names in both languages", () =>
+        {
+            if (RepoRoot() is not { } repo) return Task.FromResult(true); // outside a repository: nothing to read
+            var root = Path.Combine(repo, "docs", "user-guide");
+            var zh = Directory.GetFiles(Path.Combine(root, "zh"), "*.md").Select(Path.GetFileName).Order().ToList();
+            var en = Directory.GetFiles(Path.Combine(root, "en"), "*.md").Select(Path.GetFileName).Order().ToList();
+            var problems = new List<string>();
+            if (!zh.SequenceEqual(en)) problems.Add("names differ: " + string.Join(",", zh.Except(en).Concat(en.Except(zh))));
+            foreach (var language in new[] { "zh", "en" })
+            {
+                var orders = new Dictionary<string, string>();
+                foreach (var file in Directory.GetFiles(Path.Combine(root, language), "*.md"))
+                {
+                    var text = File.ReadAllText(file).Replace("\r\n", "\n");
+                    var parts = text.Split("---\n", 3);
+                    var head = parts.Length == 3 ? parts[1].Split('\n', StringSplitOptions.RemoveEmptyEntries) : [];
+                    var name = $"{language}/{Path.GetFileName(file)}";
+                    if (head.Length < 3 || !head[0].StartsWith("title: ") || !head[1].StartsWith("asks: ") || !head[2].StartsWith("order: "))
+                    {
+                        problems.Add(name + ": head lines");
+                        continue;
+                    }
+                    var order = head[2]["order: ".Length..].Trim();
+                    if (orders.TryGetValue(order, out var other)) problems.Add($"{name}: order {order} also in {other}");
+                    orders[order] = name;
+                    if (parts[2].Trim().Length > 700) problems.Add($"{name}: body {parts[2].Trim().Length} characters");
+                    var steps = parts[2].Split('\n').Count(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\d+\. "));
+                    if (steps is < 3 or > 7) problems.Add($"{name}: {steps} steps");
+                }
+            }
+            if (problems.Count > 0) Console.WriteLine("      " + string.Join(" | ", problems));
+            return Task.FromResult(problems.Count == 0);
+        });
+
         await Check("guide: a packaged folder needs no source tree; fs.read stays inside guide, source and README", async () =>
         {
             var folder = Own("package");
@@ -327,6 +465,28 @@ internal static partial class Program
                        && worded.Route.Guide.Any(g => g.Id == "add-schedule")
                        && model.Users[0].Contains("使用说明") && model.Users[0].Contains("「添加」")
                        && tool.Route is { Did: "guide-verbatim" } && runtime.Gate.Pending().Count == 0;
+            }
+            finally { Drop(folder); }
+        });
+
+        await Check("howto (12-11 ruling): with a Chinese interface, an English question sends the model the English instruction, headings and topic", async () =>
+        {
+            var folder = Own("howtolang");
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(folder);
+                var model = new ScriptedChatProvider("1. 在「今天」页点「新增日程」。", "1. On **Today** click **New entry**.");
+                runtime.AddModel(model);
+                var zh = await runtime.ChatReplyAsync("怎么添加日程？");
+                var en = await runtime.ChatReplyAsync("How do I add a calendar entry?");
+                var shown = model.Systems.Select(s => s.Split('\n')[0]).ToList();
+                Console.WriteLine($"      systems: {string.Join(" | ", shown)}; {model.Users.Count} call(s)");
+                return model.Users.Count == 2 && zh.Route?.Did == "guide" && en.Route?.Did == "guide"
+                       && model.Systems[0].StartsWith("你是 CogniCustos", StringComparison.Ordinal) && model.Users[0].Contains("--- 使用说明 ---")
+                       && model.Users[0].Contains("学生的问题：")
+                       && model.Systems[1].StartsWith("You are the CogniCustos", StringComparison.Ordinal) && !model.Systems[1].Any(c => c >= 0x4E00 && c <= 0x9FFF)
+                       && model.Users[1].Contains("--- The guide ---") && model.Users[1].Contains("The student's question: ")
+                       && model.Users[1].Contains("**Add**");
             }
             finally { Drop(folder); }
         });

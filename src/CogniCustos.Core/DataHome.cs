@@ -3,7 +3,11 @@ using Microsoft.Data.Sqlite;
 namespace CogniCustos.Core;
 
 /// <summary>What <see cref="DataHome.Prepare"/> decided: where the data is, and whether it moved.</summary>
-public sealed record DataHomeResult(string Root, bool Migrated, string? MovedFrom, string? Warning);
+public sealed record DataHomeResult(string Root, bool Migrated, string? MovedFrom, string? Warning)
+{
+    /// <summary>Design 39, Z13b: said at start when the data of an earlier version was copied in.</summary>
+    public string? Notice { get; init; }
+}
 
 /// <summary>
 /// Where the app keeps its data.
@@ -25,6 +29,9 @@ public static class DataHome
 {
     public const string FolderName = "CogniCustos";
     public const string MarkerFileName = "migrated-from.txt";
+
+    /// <summary>Design 39, Z13b: left in the old folder after a copy (time and where to), so the same copy is not made twice.</summary>
+    public const string MovedFileName = "moved.txt";
 
     /// <summary>Where a copy is put together before it moves into place; removed whether it worked or not.</summary>
     public const string StagingFolderName = ".copying";
@@ -73,7 +80,21 @@ public static class DataHome
             File.WriteAllText(Path.Combine(root, MarkerFileName),
                 $"{DateTimeOffset.Now:O}{Environment.NewLine}from: {legacyRoot}{Environment.NewLine}");
             log?.Invoke($"data moved from {legacyRoot} to {root}");
-            return new DataHomeResult(root, true, legacyRoot, null);
+            try
+            {
+                File.WriteAllText(Path.Combine(legacyRoot, MovedFileName),
+                    $"{DateTimeOffset.Now:O}{Environment.NewLine}to: {root}{Environment.NewLine}");
+            }
+            catch (Exception)
+            {
+                // a read-only old folder is not a failed copy (Z13b, R2)
+            }
+
+            return new DataHomeResult(root, true, legacyRoot, null)
+            {
+                Notice = PromptLanguage.L($"已把旧版本的数据复制过来：{legacyRoot}。旧文件夹没有删。",
+                    $"The data of an earlier version was copied from {legacyRoot}. The old folder was not removed."),
+            };
         }
         catch (Exception ex)
         {
@@ -90,13 +111,16 @@ public static class DataHome
     /// folder of an earlier version (<c>…\CogniCustos-ver1.0.4-win-x64\data</c>). The newest one
     /// wins, so unzipping a new release into a new folder still finds the old data.
     /// </summary>
-    public static string? FindLegacyData(string programFolder)
+    public static string? FindLegacyData(string programFolder, string? destination = null)
     {
         programFolder = Path.GetFullPath(programFolder);
         var candidates = new List<string>();
+        // design 39, Z13b: a folder already copied to this very data folder is not copied again (a copy to another
+        // place, such as another computer or account, still is)
+        bool Fresh(string folder) => destination is null || MovedTo(folder) is not { } to || !SameFolder(to, Path.GetFullPath(destination));
 
         var beside = Path.Combine(programFolder, "data");
-        if (LooksLikeData(beside)) candidates.Add(beside);
+        if (LooksLikeData(beside) && Fresh(beside)) candidates.Add(beside);
 
         var parent = Directory.GetParent(Path.TrimEndingDirectorySeparator(programFolder))?.FullName;
         if (parent is not null)
@@ -105,11 +129,12 @@ public static class DataHome
             {
                 foreach (var sibling in Directory.EnumerateDirectories(parent))
                 {
-                    if (!Path.GetFileName(sibling).Contains(FolderName, StringComparison.OrdinalIgnoreCase))
+                    // Z13b, R3: the neighbour's name starts with CogniCustos ("someone-CogniCustos-old" is not ours)
+                    if (!Path.GetFileName(sibling).StartsWith(FolderName, StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     var data = Path.Combine(sibling, "data");
-                    if (LooksLikeData(data)) candidates.Add(data);
+                    if (LooksLikeData(data) && Fresh(data)) candidates.Add(data);
                 }
             }
             catch (Exception)
@@ -125,6 +150,22 @@ public static class DataHome
             .OrderByDescending(folder => SameFolder(folder, beside))
             .ThenByDescending(LastDataWrite)
             .FirstOrDefault();
+    }
+
+    /// <summary>Where moved.txt in <paramref name="folder"/> says its data went; null when there is none or it cannot be read.</summary>
+    private static string? MovedTo(string folder)
+    {
+        try
+        {
+            var path = Path.Combine(folder, MovedFileName);
+            if (!File.Exists(path)) return null;
+            var line = File.ReadLines(path).FirstOrDefault(l => l.StartsWith("to: ", StringComparison.Ordinal));
+            return line is null ? null : line[4..].Trim();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private static DateTime LastDataWrite(string folder)

@@ -17,6 +17,11 @@
     <PackageVersion Include="LLamaSharp" Version="0.30.0" />
     <PackageVersion Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
     <PackageVersion Include="LLamaSharp.Backend.Vulkan" Version="0.30.0" />
+    <!-- design 29, R1 and R6: local Whisper and the microphone (all MIT) -->
+    <PackageVersion Include="Whisper.net" Version="1.9.1" />
+    <PackageVersion Include="Whisper.net.Runtime" Version="1.9.1" />
+    <PackageVersion Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
+    <PackageVersion Include="NAudio.WinMM" Version="2.2.1" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="8.0.10" />
     <!-- PDF raster + text layer for the point-read reader. Docnet wraps PDFium and hands
          back raw BGRA (no SkiaSharp), so Avalonia's own SkiaSharp 3.119 stays uncontested;
@@ -29,5 +34,8 @@
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <!-- Design F1 (F-A): tools are listed and called through MCP, in-process pipes only (no port). -->
     <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
+    <!-- design 22a, 8.4: the text reader that ships with the program (PP-OCR on ONNX Runtime, MIT); SkiaSharp is Avalonia's own -->
+    <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageVersion Include="SkiaSharp" Version="3.119.4" />
   </ItemGroup>
 </Project>

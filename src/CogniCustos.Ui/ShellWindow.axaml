@@ -7,16 +7,16 @@
         Title="CogniCustos — UI Sandbox"
         Icon="avares://CogniCustos.Ui/Assets/app.ico"
         Width="1280" Height="720"
-        MinWidth="1024" MinHeight="576"
+        MinWidth="884" MinHeight="510"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource AppBg}"
         FontFamily="{StaticResource UiFont}">
 
   <!--
-    The shell is designed on a fixed 1280x720 canvas (16:9) and scaled uniformly to
-    the window, so every element keeps the same proportion at any resolution.
-    16:9 windows fill exactly; other aspect ratios are letterboxed (the window
-    background shows), by decision — see docs/UI-SANDBOX.md.
+    The shell is designed on a 1280x720 canvas. In the adaptive layout (the default, design 24 R2a) the
+    canvas takes the window's shape and the Viewbox scales it by the text scale (0.85-1.25), so the window
+    is filled with no white edges; the fixed layout keeps the old 1280x720 canvas scaled as a whole.
+    See docs/UI-SANDBOX.md.
   -->
   <Panel>
     <Viewbox Stretch="Uniform" StretchDirection="Both"

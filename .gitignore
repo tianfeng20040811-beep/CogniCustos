@@ -13,3 +13,7 @@ artifacts/
 
 # design 03, C3: pages captured from the real portal never go into the repository
 portal-fixtures/
+
+# design 39, Z7 R7: model files never go into the repository
+*.gguf
+ggml-*.bin

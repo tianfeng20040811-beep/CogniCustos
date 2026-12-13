@@ -72,13 +72,31 @@ public sealed partial class SettingsPage : UserControl
         {
             _settings.PortalLogRequested -= OnPortalLogRequested;
             _settings.Model.ScrollRequested -= OnModelScrollRequested;
+            _settings.EnvCheck.CopyRequested -= OnEnvCheckCopy;
         }
         _settings = settings;
         if (_settings is not null)
         {
             _settings.Portal.Files.PickFolder = PickFolderAsync;
+            _settings.EmailRetrieval.PickFolder = PickFolderAsync; // design 28, R28
             _settings.PortalLogRequested += OnPortalLogRequested;
             _settings.Model.ScrollRequested += OnModelScrollRequested;
+            _settings.EnvCheck.CopyRequested += OnEnvCheckCopy;
+        }
+    }
+
+    /// <summary>Design 24, 4.1: 复制结果 puts the lines on the clipboard and one line says so.</summary>
+    private async void OnEnvCheckCopy(string text)
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, text);
+            (DataContext as ShellViewModel)?.SayEnvCheckCopied();
+        }
+        catch (Exception)
+        {
+            // a busy clipboard: nothing is said, the button can be pressed again
         }
     }
 

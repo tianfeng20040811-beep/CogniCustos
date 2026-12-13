@@ -25,9 +25,14 @@ public sealed class BuiltInModelInstaller
     private readonly LocalModelChoice _choice;
     private readonly HttpMessageHandler? _handler;
 
-    public BuiltInModelInstaller(string modelsRoot, LocalModelChoice? choice = null, TimeSpan? stallLimit = null, HttpMessageHandler? handler = null)
+    private readonly string _folderName;
+
+    /// <param name="folderName">Design 29, R22: "builtin" for language models, "speech" for the speech model.</param>
+    public BuiltInModelInstaller(string modelsRoot, LocalModelChoice? choice = null, TimeSpan? stallLimit = null, HttpMessageHandler? handler = null,
+        string folderName = "builtin")
     {
         _modelsRoot = modelsRoot;
+        _folderName = folderName;
         _choice = choice ?? LocalModelCatalog.Default;
         StallLimit = stallLimit ?? DefaultStall;
         _handler = handler;
@@ -38,7 +43,7 @@ public sealed class BuiltInModelInstaller
 
     public TimeSpan StallLimit { get; }
 
-    public string Folder => Path.Combine(_modelsRoot, "builtin");
+    public string Folder => Path.Combine(_modelsRoot, _folderName);
 
     public string ModelPath => Path.Combine(Folder, _choice.FileName);
 
@@ -138,7 +143,7 @@ public sealed class BuiltInModelInstaller
             var check = verified
                 ? PromptLanguage.L("大小和校验值都相符", "size and checksum match")
                 : PromptLanguage.L("大小相符，这个文件没有可核对的校验值", "the size matches; this file has no checksum to compare");
-            return (true, PromptLanguage.L($"已安装本地模型 {_choice.Name}（{mb} MB，{check}）",
+            return (true, PromptLanguage.L($"已安装本机模型 {_choice.Name}（{mb} MB，{check}）",
                 $"Local model {_choice.Name} installed ({mb} MB; {check})"));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

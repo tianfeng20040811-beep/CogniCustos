@@ -104,6 +104,7 @@ public sealed partial class RuntimeShellDataSource
         ModelEngine.OllamaElsewhere => "elsewhere",
         ModelEngine.Cloud => "cloud",
         ModelEngine.WindowsSpeech => "windows",
+        ModelEngine.LocalSpeech => "whisper",
         _ => "none",
     };
 
@@ -128,7 +129,8 @@ public sealed partial class RuntimeShellDataSource
             ? new ModelCloudLine(c.Configured, c.Enabled, c.Model, c.Host, StateName(c.State), c.Evidence?.Kind ?? "none", c.Evidence?.At.LocalDateTime,
                 c.Evidence is { Ok: false } e ? e.Detail : c.Evidence is { } ok ? (ok.ElapsedMs / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : string.Empty,
                 c.RestSeconds)
-            : null);
+            : null,
+        s.Notice);
 
     /// <summary>"built-in · Qwen2.5 1.5B" for the chain line; the UI words the engine.</summary>
     private static string StampText(AnswerStamp stamp) => stamp.Engine switch

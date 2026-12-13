@@ -4,7 +4,7 @@ using CogniCustos.Ui.Mvvm;
 namespace CogniCustos.Ui.ViewModels;
 
 /// <summary>Design 14, 5.5 (P2): the map panel over the reader's middle and right columns, zoom 50% to 200%.</summary>
-public sealed class MindMapViewModel : ObservableObject
+public sealed partial class MindMapViewModel : ObservableObject
 {
     public const double MinZoom = 0.5;
     public const double MaxZoom = 2.0;
@@ -32,11 +32,28 @@ public sealed class MindMapViewModel : ObservableObject
 
     public MindMapNode? Root => _exchange?.Map?.Root;
 
-    public string Title => _exchange is null ? string.Empty
-        : string.Format(Localizer.Get("Reader.Map.View.Title"), _exchange.DocumentTitle, _exchange.Page);
+    /// <summary>Design 33, R57: the open result is an answer approach, drawn top to bottom.</summary>
+    public bool IsFlow => _exchange?.IsFlow == true;
 
-    public string Label => _exchange is null ? string.Empty
-        : string.Format(Localizer.Get("Reader.Map.Export.Label"), _exchange.DocumentTitle, _exchange.Page, DateTime.Today.ToString("yyyy-MM-dd"));
+    /// <summary>Design 33, R58: the found sentences of a flow's steps, by step number from 1; null when none.</summary>
+    public IReadOnlyDictionary<int, string>? FlowQuotes =>
+        _exchange is { IsFlow: true, Evidence: { } e }
+            ? e.Points.Where(p => p.State == ReaderEvidenceStates.Found && p.Quote.Length > 0).ToDictionary(p => p.Index, p => p.Quote)
+            : null;
+
+    // R58 and R59: a look-up that ends while the panel is open redraws the sentences and the label
+    private void OnExchangeChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(ReaderExchange.Evidence) or nameof(ReaderExchange.EvidenceLabel))) return;
+        OnPropertyChanged(nameof(FlowQuotes));
+        OnPropertyChanged(nameof(Label));
+    }
+
+    public string Title => _exchange is null ? string.Empty
+        : string.Format(Localizer.Get(_exchange.IsFlow ? "Reader.Flow.Title" : "Reader.Map.View.Title"), _exchange.DocumentTitle, _exchange.Page);
+
+    // design 27, R27 and R47: the picture's label is the look-up label
+    public string Label => _exchange is null ? string.Empty : _exchange.EvidenceLabel;
 
     public double Zoom
     {
@@ -66,10 +83,13 @@ public sealed class MindMapViewModel : ObservableObject
     public void Open(ReaderExchange exchange)
     {
         if (exchange.Map is null) return;
+        CloseCard(); // design 33, R11: a new picture starts with nothing selected
+        if (_exchange is not null) _exchange.PropertyChanged -= OnExchangeChanged;
         _exchange = exchange;
+        exchange.PropertyChanged += OnExchangeChanged;
         Zoom = 1;
         IsOpen = true;
-        foreach (var name in new[] { nameof(Exchange), nameof(Root), nameof(Title), nameof(Label) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(Exchange), nameof(IsFlow), nameof(FlowQuotes), nameof(Root), nameof(Title), nameof(Label) }) OnPropertyChanged(name);
     }
 
     /// <summary>"Fit width": the whole picture's width into the panel.</summary>
@@ -79,11 +99,16 @@ public sealed class MindMapViewModel : ObservableObject
         Zoom = Math.Floor(panelWidth / pictureWidth * 100) / 100;
     }
 
-    public void Close() => IsOpen = false;
+    public void Close()
+    {
+        CloseCard(); // design 33, R17: closing the panel cancels a card in progress
+        IsOpen = false;
+    }
 
     public void RefreshText()
     {
         foreach (var name in new[] { nameof(Title), nameof(Label), nameof(ZoomInTip), nameof(ZoomOutTip), nameof(ResetTip), nameof(FitTip), nameof(SaveText), nameof(CloseTip) })
             OnPropertyChanged(name);
+        RefreshNodeText();
     }
 }

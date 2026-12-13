@@ -10,9 +10,9 @@ namespace CogniCustos.Core;
 /// </summary>
 public static class PlanSentences
 {
-    private static bool Zh => PromptLanguage.L("zh", "en") == "zh";
+    private static bool Zh => PromptLanguage.A("zh", "en") == "zh"; // design 25, S5: the language of the question
 
-    private static string L(string zh, string en) => PromptLanguage.L(zh, en);
+    private static string L(string zh, string en) => PromptLanguage.A(zh, en);
 
     /// <summary>"12/5–12/11": the plan window, today and the six days after it (R7).</summary>
     public static string Range(DateOnly from, int days = StudyPlanner.PlanDays) =>

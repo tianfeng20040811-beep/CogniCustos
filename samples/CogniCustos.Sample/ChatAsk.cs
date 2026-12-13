@@ -141,7 +141,7 @@ public static class ChatAsk
         {
             Console.WriteLine($"route    : {route.Kind}{(route.Did.Length > 0 ? " · " + route.Did : "")}{(route.Count > 0 ? " " + route.Count : "")}");
             Console.WriteLine($"sorted   : {route.Basis}{(route.ClassifierModel is { } by ? " (" + by + ")" : "")}");
-            if (route.Guide is { Count: > 0 } guide) Console.WriteLine($"guide    : {string.Join("、", guide.Select(g => g.Title))}");
+            if (route.Guide is { Count: > 0 } guide) Console.WriteLine($"guide    : {string.Join("、", guide.Select(g => $"{g.Id}《{g.Title}》"))}"); // design 36, 5.4
         }
 
         // where the answer came from (design 06, F3)

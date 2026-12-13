@@ -1,0 +1,44 @@
+state,page,lang,caption,section
+home,Today,en,"The Today page: today's timetable, the next 7 days and items waiting to be confirmed",4 Interface
+home-zh,Today,zh,The Today page in Chinese,4 Interface
+calendar,Calendar,en,The calendar with lessons and deadlines,4 Interface
+calendar-zh,Calendar,zh,The calendar in Chinese,4 Interface
+tasks,Tasks,en,The task list,4 Interface
+tasks-zh,Tasks,zh,The task list in Chinese,4 Interface
+study,Study,en,The study plan week grid,4 Interface
+study-zh,Study,zh,The study plan week grid in Chinese,4 Interface
+knowledge-en,Knowledge,en,The knowledge base with imported course material,4 Interface
+knowledge-zh,Knowledge,zh,The knowledge base in Chinese,4 Interface
+inbox,To confirm,en,Proposals waiting for the student to confirm,4 Interface
+inbox-zh,To confirm,zh,The To confirm page in Chinese,4 Interface
+cards-full,To confirm,en,"A full To confirm card: what will be written, where it came from, Confirm and Discard",4 Interface
+sandbox,AI notes,en,"AI notes: drafts the assistant wrote, kept apart from the student's data",4 Interface
+sandbox-zh,AI notes,zh,AI notes in Chinese,4 Interface
+assistant,Assistant,en,The assistant panel beside a page,4 Interface
+assistant-zh,Assistant,zh,The assistant panel in Chinese,4 Interface
+chat-confirm,Assistant,en,A proposal confirmed inside the chat,4 Interface
+chat-confirm-zh,Assistant,zh,A proposal confirmed inside the chat (Chinese),4 Interface
+help,Help,en,The built-in help,4 Interface
+help-zh,Help,zh,The built-in help in Chinese,4 Interface
+settings-general,Settings: General,en,"General settings: language, start-up and data folder",4 Settings
+settings-general-zh,Settings: General,zh,General settings in Chinese,4 Settings
+settings-model,Settings: Model Configuration,en,"Model settings: the built-in model, a local Ollama model and the optional cloud model",4 Settings
+settings-model-zh,Settings: Model Configuration,zh,Model settings in Chinese,4 Settings
+settings-reader,Settings: Close reading,en,Close reading settings: the quick actions shown after selecting text,4 Settings
+settings-reader-zh,Settings: Close reading,zh,Close reading settings in Chinese,4 Settings
+settings-email,Settings: Mail reading,en,"Mail reading: the local mail folder, important senders and the daily read",4 Settings
+settings-email-zh,Settings: Mail reading,zh,Mail reading settings in Chinese,4 Settings
+settings-web,Settings: Website Browsing,en,Website browsing settings,4 Settings
+settings-web-zh,Settings: Website Browsing,zh,Website browsing settings in Chinese,4 Settings
+portal-done-en,Settings: School portal,en,The school portal card after a read,4 Settings
+portal-signedin-zh,Settings: School portal,zh,The school portal card while signed in (Chinese),4 Settings
+settings-privacy,Settings: Privacy,en,"Privacy settings: what may leave the computer, and the outbound record",4 Settings
+settings-privacy-zh,Settings: Privacy,zh,Privacy settings in Chinese,4 Settings
+reader,Close reading,en,Close reading with a lecture open,4 Interface
+reader-zh,Close reading,zh,Close reading in Chinese,4 Interface
+reader-contents,Close reading: contents,en,The page index of a document (rename and flag buttons on each row),4 Interface
+reader-contents-zh,Close reading: contents,zh,The page index in Chinese,4 Interface
+reader-evidence,Close reading: evidence,en,Each point of an answer checked against the page (真窗口补: real-window shot after the freeze),4 Interface
+reader-evidence-zh,Close reading: evidence,zh,Evidence check in Chinese (真窗口补: real-window shot after the freeze),4 Interface
+reader-map,Close reading: mind map,en,A mind map of the page,4 Interface
+reader-map-zh,Close reading: mind map,zh,A mind map of the page in Chinese,4 Interface

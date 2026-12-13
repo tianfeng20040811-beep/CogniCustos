@@ -16,4 +16,13 @@ public sealed record ReminderItem(string Text, bool Urgent = false)
     public RelayCommand? OpenCommand { get; init; }
 
     public bool HasWhen => When.Length > 0;
+
+    /// <summary>Design 26, section 4: 进入课堂 for an entry with a class link; the window decides whether it asks first.</summary>
+    public RelayCommand? JoinCommand { get; init; }
+
+    public bool HasLink => JoinCommand is not null && Notice?.Link is not null;
+
+    public string LinkHost => Notice?.Link?.Host ?? string.Empty;
+
+    public string JoinText => CogniCustos.Ui.Localization.Localizer.Get("Link.Join");
 }

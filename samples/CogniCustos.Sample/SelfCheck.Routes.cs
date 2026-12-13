@@ -45,7 +45,10 @@ internal static partial class SelfCheck
             // six kinds, each through the bridge the panel uses
             var runtime = CogniCustosRuntime.Create(Path.Combine(root, "routes"));
             runtime.Knowledge.Import(new MaterialImport("SAD notes.txt", "material", null, ["include 是基础用例一定执行的子流程，extend 只在满足条件时插入。"]));
+            // design 22, R5 (merged with 22a, 12-10): a sentence with a time is read into an intent frame first; a model that cannot
+            // fill one sends it to chat, so the script fills it the way the calendar cases do
             runtime.AddModel(new ScriptModel((system, user) => system.Contains("请求分类器") ? "chat"
+                : system.Contains("意图表") ? user.Contains("周五下午三点小组讨论") ? CogniCustos.Testing.CalendarCases.FrameJson("add date=周五 time=下午三点 title=小组讨论") : CogniCustos.Testing.CalendarCases.FrameJson("chat")
                 : user.Contains("周五") ? """{"action":"tool","tool":"schedule.add","args":{"date":"2027-01-08","start":"15:00","end":"16:00","title":"小组讨论"}}"""
                 : """{"action":"answer","text":"好的。"}"""));
             var source = new RuntimeShellDataSource(runtime);
@@ -56,8 +59,9 @@ internal static partial class SelfCheck
             ];
             var kinds = six.Select(s => source.AskReplyAsync(s.Ask, new AskProgress()).GetAwaiter().GetResult()?.Route?.Kind ?? "none").ToList();
             var record = source.SandboxRequests(1).FirstOrDefault();
-            var routeOk = kinds.SequenceEqual(six.Select(s => s.Kind)) && record?.Route is { Kind: "chat", Basis: "small-talk" };
-            Console.WriteLine($"route    : {string.Join(" ", kinds)}, record keeps the route {record?.Route is not null}, ok {routeOk}");
+            // "你好" right after a card was staged is read through the open frame (design 22, R8), so its basis is frame-chat
+            var routeOk = kinds.SequenceEqual(six.Select(s => s.Kind)) && record?.Route is { Kind: "chat", Basis: "small-talk" or "frame-chat" };
+            Console.WriteLine($"route    : {string.Join(" ", kinds)}, record keeps the route {record?.Route is not null} ({record?.Route?.Basis}), ok {routeOk}");
             ok &= routeOk;
 
             // the guide in both languages, and a how-to answered from its topic

@@ -126,6 +126,43 @@ public static class Localizer
 
     public static bool HasKey(string key) => Values.ContainsKey(key);
 
+    private static readonly Dictionary<string, Dictionary<string, string>> Others = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Design 25, R13: text by key in a given language, for a sentence that goes into the answer bubble and follows the
+    /// question rather than the interface. The current language reads as <see cref="Get"/>; another is loaded once.
+    /// </summary>
+    public static string GetIn(string culture, string key)
+    {
+        culture = Match(culture) ?? DefaultLanguage;
+        if (culture == _current || _app is null) return Get(key);
+        if (!Others.TryGetValue(culture, out var values))
+        {
+            values = new Dictionary<string, string>(StringComparer.Ordinal);
+            LoadInto(culture, values);
+            Others[culture] = values;
+        }
+
+        return values.TryGetValue(key, out var value) ? value : Get(key);
+    }
+
+    /// <summary>
+    /// The question's language, the same rule as Core's <c>AnswerLanguage.Of</c> (the UI does not reference Core): its first
+    /// line, two or more CJK characters and at least as many as Latin words is Chinese, any Latin word is English, else the
+    /// interface language.
+    /// </summary>
+    public static string LanguageOf(string? question)
+    {
+        var text = question ?? string.Empty;
+        var line = text.Replace("\r", "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
+        if (line.Length > 200) line = line[..200];
+        if (!line.Any(char.IsLetter)) line = text;
+        var cjk = line.Count(c => c is >= '\u4E00' and <= '\u9FFF');
+        var words = System.Text.RegularExpressions.Regex.Matches(line, "[A-Za-z]+").Count;
+        if (cjk >= 2 && cjk >= words) return Chinese;
+        return words > 0 ? English : _current;
+    }
+
     /// <summary>Short code shown on the language picker, e.g. "EN" / "中".</summary>
     public static string Code(string culture) => Get(culture == Chinese ? "Lang.Code.Zh" : "Lang.Code.En");
 

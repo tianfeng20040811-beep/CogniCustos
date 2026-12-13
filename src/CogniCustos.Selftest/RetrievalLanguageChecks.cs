@@ -13,6 +13,7 @@ internal static partial class Program
         public TimeSpan? KeywordDelay { get; init; }
         public int KeywordCalls { get; private set; }
         public List<string> ChatUsers { get; } = [];
+        public List<string> ChatSystems { get; } = [];
         public List<string> Others { get; } = [];
         public string Id => "builtin:a1";
         public ModelRole Role => ModelRole.Reasoning;
@@ -34,6 +35,7 @@ internal static partial class Program
             }
 
             ChatUsers.Add(user);
+            ChatSystems.Add(system);
             return chat[Math.Min(_next++, chat.Length - 1)];
         }
 
@@ -116,6 +118,73 @@ internal static partial class Program
             return ok;
         });
 
+        await Check("a1 plural: one ending rule for model words and material words (12-10 ruling)", () =>
+        {
+            var pairs = new (string Word, string Stem)[]
+            {
+                ("requirements", "requirement"), ("requirement", "requirement"), ("notes", "note"), ("studies", "study"),
+                ("status", "status"), ("analysis", "analysis"), ("class", "class"), ("bus", "bus"),
+            };
+            var wrong = pairs.Where(p => SearchTerms.Stem(p.Word) != p.Stem).Select(p => $"{p.Word}->{SearchTerms.Stem(p.Word)}").ToList();
+            // known limit: classes and class do not meet
+            var limit = SearchTerms.Stem("classes") != SearchTerms.Stem("class");
+            foreach (var w in wrong) Console.WriteLine("      " + w);
+            return Task.FromResult(wrong.Count == 0 && limit);
+        });
+
+        await Check("a1 plural: a model word in the singular finds the plural in an English page", async () =>
+        {
+            var own = Own("a1plural");
+            Directory.CreateDirectory(own);
+            try
+            {
+                var kb = new SqliteKnowledgeBase(Path.Combine(own, "kb.db"));
+                kb.Import(new MaterialImport("Lecture 3.pdf", "material", null,
+                    ["Gathering requirements: interviews, questionnaires and observation are the main ways to collect requirements."]));
+                // the model gives the singular of both words; the page has only plurals
+                var hits = await kb.SearchWidenedAsync("需求怎么收集", GlossaryMatch.None, ["requirement", "interview"], 3);
+                var other = await kb.SearchWidenedAsync("需求怎么收集", GlossaryMatch.None, ["budget", "invoice"], 3);
+                Console.WriteLine($"      singular words found {hits.Count}, unrelated words found {other.Count}");
+                return hits.Count == 1 && other.Count == 0;
+            }
+            finally { Drop(own); }
+        });
+
+        await Check("12-11 spelling: British and American spellings meet; words with no rule stay as they are", async () =>
+        {
+            await Task.CompletedTask;
+            var pairs = new (string A, string B)[]
+            {
+                ("modeling", "modelling"), ("labeled", "labelled"), ("traveler", "traveller"), ("canceled", "cancelled"),
+                ("organize", "organise"), ("organization", "organisation"), ("analyze", "analyse"), ("analyzing", "analysing"),
+                ("behavior", "behaviour"), ("color", "colour"), ("center", "centre"), ("meter", "metre"), ("theater", "theatre"), ("fiber", "fibre"),
+            };
+            var wrong = pairs.Where(p => SpellingVariants.Other(p.A) != p.B || SpellingVariants.Other(p.B) != p.A)
+                .Select(p => $"{p.A}->{SpellingVariants.Other(p.A)}, {p.B}->{SpellingVariants.Other(p.B)}").ToList();
+            var kept = new[] { "model", "order", "water", "motor", "size", "rise", "laboratory", "filling", "number", "letter" }
+                .Where(w => SpellingVariants.Other(w) is not null).Select(w => $"{w}->{SpellingVariants.Other(w)}").ToList();
+            foreach (var w in wrong.Concat(kept)) Console.WriteLine("      " + w);
+            return wrong.Count == 0 && kept.Count == 0;
+        });
+
+        await Check("12-11 spelling: a model word in American spelling finds the British page, and the other way", async () =>
+        {
+            var own = Own("spelling");
+            Directory.CreateDirectory(own);
+            try
+            {
+                var kb = new SqliteKnowledgeBase(Path.Combine(own, "kb.db"));
+                kb.Import(new MaterialImport("Plan.pdf", "material", null,
+                    ["Week 3: Use case modelling and the behaviour of the system.", "Week 5: Organizing the analyzed data."]));
+                var uk = await kb.SearchWidenedAsync("用例建模", GlossaryMatch.None, ["use case", "modeling"], 3);
+                var us = await kb.SearchWidenedAsync("数据整理", GlossaryMatch.None, ["organising", "analysed"], 3);
+                var none = await kb.SearchWidenedAsync("预算", GlossaryMatch.None, ["budget"], 3);
+                Console.WriteLine($"      modeling -> {uk.FirstOrDefault()?.Text}; organising -> {us.FirstOrDefault()?.Text}; budget {none.Count}");
+                return uk.Count > 0 && uk[0].Text.Contains("modelling") && us.Count > 0 && us[0].Text.Contains("Organizing") && none.Count == 0;
+            }
+            finally { Drop(own); }
+        });
+
         await Check("a1 codes: ABC123讲座 and ABC221的 are course codes", async () =>
         {
             await Task.CompletedTask;
@@ -159,18 +228,18 @@ internal static partial class Program
             string Next() { var f = Own("a1kw"); folders.Add(f); return f; }
             try
             {
-                var good = new A1Model("requirements elicitation", Says("讲需求获取。"));
-                var found = await Make(Next(), good).ChatReplyAsync("需求获取讲了什么？");
-                var chineseWords = new A1Model("需求获取，需求分析", Says("不知道。"));
-                var none = await Make(Next(), chineseWords).ChatReplyAsync("需求获取讲了什么？");
-                var first = new A1Model("requirements elicitation", Says("第 9 周。"));
+                var good = new A1Model("use case modelling", Says("讲用例建模。"));
+                var found = await Make(Next(), good).ChatReplyAsync("用例建模讲了什么？");
+                var chineseWords = new A1Model("用例建模，用例图", Says("不知道。"));
+                var none = await Make(Next(), chineseWords).ChatReplyAsync("用例建模讲了什么？");
+                var first = new A1Model("use case modelling", Says("第 9 周。"));
                 var firstPass = await Make(Next(), first).ChatReplyAsync("ABC221 的 Test 1 在第几周？");
                 var far = new FarModel();
-                await Make(Next(), far).ChatReplyAsync("需求获取讲了什么？");
-                var off = new A1Model("requirements elicitation", Says("不知道。"));
+                await Make(Next(), far).ChatReplyAsync("用例建模讲了什么？");
+                var off = new A1Model("use case modelling", Says("不知道。"));
                 var offRt = Make(Next(), off);
                 SettingsStore.Save(offRt.SettingsPath, SettingsStore.Load(offRt.SettingsPath) with { KbModelKeywords = false });
-                await offRt.ChatReplyAsync("需求获取讲了什么？");
+                await offRt.ChatReplyAsync("用例建模讲了什么？");
                 var ok = found.Sources.Select(s => s.Page).SequenceEqual(new int?[] { 1 }) && found.Retrieval!.Contains("stage=model")
                          && none.Sources.Count == 0 && chineseWords.KeywordCalls == 1
                          && first.KeywordCalls == 0 && firstPass.Retrieval!.Contains("stage=first")
@@ -186,9 +255,9 @@ internal static partial class Program
             var own = Own("a1slow");
             try
             {
-                var slow = new A1Model("requirements elicitation", Says("不知道。")) { KeywordDelay = TimeSpan.FromSeconds(10) };
+                var slow = new A1Model("use case modelling", Says("不知道。")) { KeywordDelay = TimeSpan.FromSeconds(10) };
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var reply = await Make(own, slow).ChatReplyAsync("需求获取讲了什么？");
+                var reply = await Make(own, slow).ChatReplyAsync("用例建模讲了什么？");
                 var seconds = clock.Elapsed.TotalSeconds;
                 var ok = reply.Sources.Count == 0 && seconds is > 5 and < 9 && reply.Answer.Length > 0;
                 if (!ok) Console.WriteLine($"      seconds={seconds:0.0} sources={reply.Sources.Count}");
@@ -247,6 +316,62 @@ internal static partial class Program
                 return cases && wrong && lines && none && echoOk;
             }
             finally { Drop(own); }
+        });
+
+        await Check("a1 language 12-14: German is not English, the retry names the language, a Malay question is not pushed into English", async () =>
+        {
+            const string German = "Die Prüfung der Quiz von XYZ110 fällt in der 8. Woche.";
+            const string Q = "When is the midterm quiz of XYZ110?";
+            const string Ms = "Bilakah kuiz pertengahan semester XYZ110?";
+            const string MsAnswer = "Kuiz pertengahan semester XYZ110 adalah pada minggu ke-8 dan untuk 20% markah.";
+            // (1) a German answer to an English question is wrong; (2) plain English, with a Chinese course name or a
+            // name with ä ö ü, is right
+            var german = AnswerLanguage.Wrong(German, "en", Q, Q) && !AnswerLanguage.IsEnglish(German);
+            var english = !AnswerLanguage.Wrong("The midterm quiz of XYZ110 is in week 8.", "en", Q, Q)
+                          && !AnswerLanguage.Wrong("The midterm quiz of 数据结构 (XYZ110) is in week 8, set by Dr. Müller.", "en", Q, Q)
+                          && !AnswerLanguage.Wrong("Dr. Jürgen Böhm will hold the quiz in the 8th week of the term.", "en", Q, Q);
+            // (3) the retry names the language: English for an English question, 简体中文 for a Chinese one
+            var lines = AnswerLanguage.StrongLine("en", Q).Contains("answer in English", StringComparison.Ordinal)
+                        && AnswerLanguage.StrongLine("zh", "期中小测在第几周？").Contains("用简体中文", StringComparison.Ordinal)
+                        && !AnswerLanguage.StrongLine("en", Ms).Contains("English", StringComparison.Ordinal);
+            // (4) a Malay question: a Malay answer stands, and it is not checked against English
+            var malay = !AnswerLanguage.IsEnglish(Ms) && !AnswerLanguage.Wrong(MsAnswer, "en", Ms, Ms);
+            // 12-14 review: the question's language is read from its first line, as Of reads it. A Malay question with an
+            // English paragraph under it stays Malay (its Malay answer is right); an English question with one still wants English
+            const string Para = "\nThe stack is a last-in, first-out structure. You push an item on the top and pop it from the top.";
+            var pasted = !AnswerLanguage.Wrong("Perenggan ini menerangkan bahawa tindanan adalah struktur yang terakhir masuk, pertama keluar.", "en", "Apakah maksud perenggan ini?" + Para, "Apakah maksud perenggan ini?" + Para)
+                         && AnswerLanguage.Wrong(German, "en", Q + Para, Q + Para);
+            // 12-14 review: names and a citation in a short English answer are not another language; German still is
+            const string Who = "Who are the members of group 3?";
+            var names = !AnswerLanguage.Wrong("Tan Wei Ming, Yang Li, Lim Dan Ni and Ke Xin.", "en", Who, Who)
+                        && !AnswerLanguage.Wrong("The idea of the stack is from Smith et al. 2020, as the slides say.", "en", Q, Q)
+                        && !AnswerLanguage.Wrong("Smith et al. 2020; Jones et al. 2021.", "en", "Which papers does the reading list give?", "Which papers does the reading list give?")
+                        && AnswerLanguage.Wrong("Die Gruppe hat vier Mitglieder und die Namen sind auf der Folie.", "en", Who, Who);
+            malay = malay && pasted;
+            english = english && names;
+
+            // end to end: the English question answered in German is asked again with the English line and the English
+            // second answer is shown; the Malay question answered in Malay is not asked again
+            var own = Own("a1de");
+            var own2 = Own("a1ms");
+            try
+            {
+                var de = new A1Model("", Says(German), Says("The midterm quiz of XYZ110 is in week 8."));
+                // no course code here: a course code with an empty knowledge base is answered by the program, not the model
+                const string Q2 = "What is the difference between a stack and a queue?";
+                var deReply = await Make(own, de, english: false).ChatReplyAsync(Q2);
+                var deOk = de.ChatUsers.Count == 2 && de.ChatUsers[1].EndsWith(AnswerLanguage.StrongLine("en", Q2), StringComparison.Ordinal)
+                           && deReply.Answer.Trim() == "The midterm quiz of XYZ110 is in week 8." && deReply.TranslateTo is null
+                           // 12-14 ruling: the first request lists the tools, the retry has none
+                           && de.ChatSystems[0].Contains("kb.search", StringComparison.Ordinal) && !de.ChatSystems[1].Contains("kb.search", StringComparison.Ordinal);
+                var ms = new A1Model("", Says(MsAnswer), Says("The quiz is in week 8."));
+                var msReply = await Make(own2, ms, english: false).ChatReplyAsync("Apakah beza antara tindanan dan baris gilir?");
+                var msOk = ms.ChatUsers.Count == 1 && msReply.Answer.Trim() == MsAnswer;
+                var ok = german && english && lines && malay && deOk && msOk;
+                if (!ok) Console.WriteLine($"      german={german} english={english} lines={lines} malay={malay} e2e-de={deOk} ({de.ChatUsers.Count}: {deReply.Answer}) e2e-ms={msOk} ({ms.ChatUsers.Count})");
+                return ok;
+            }
+            finally { Drop(own); Drop(own2); }
         });
 
         await Check("a1 language: asked again once; still wrong gives T4 and a translation; a tool call on the retry keeps the first", async () =>

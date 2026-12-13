@@ -6,11 +6,15 @@ namespace CogniCustos.Ui.ViewModels;
 /// <summary>
 /// What a pending item would write, as far as the student may correct it before confirming
 /// (proposal UC10: confirm, edit or reject). <paramref name="HasEvent"/>: it writes a calendar
-/// entry; <paramref name="HasTask"/>: it writes a task. Times are "HH:mm".
+/// entry; <paramref name="HasTask"/>: it writes a task. Times are "HH:mm". <paramref name="Link"/> (design 26, R15): the
+/// entry's class link, empty for none; <paramref name="LinkChoices"/> (R16): the meeting links of a notice that had several.
 /// </summary>
 public sealed record PendingDraft(
     string Title, DateTime? Date, string Start, string End, string Place, DateTime? Due,
-    bool HasEvent, bool HasTask);
+    bool HasEvent, bool HasTask, string Link = "", IReadOnlyList<string>? LinkChoices = null);
+
+/// <summary>R16: one of a notice's meeting links as a button in the edit form; a press puts it in the link box.</summary>
+public sealed record LinkChoiceView(string Url, string Text, RelayCommand Pick);
 
 /// <summary>The edit form of a pending item. Saving keeps it pending; only Confirm writes it.</summary>
 public sealed class PendingEditViewModel : ObservableObject
@@ -22,6 +26,7 @@ public sealed class PendingEditViewModel : ObservableObject
     private string _end;
     private string _place;
     private DateTime? _due;
+    private string _link;
     private string _error = string.Empty;
 
     public PendingEditViewModel(PendingDraft draft)
@@ -35,7 +40,27 @@ public sealed class PendingEditViewModel : ObservableObject
         _end = draft.End;
         _place = draft.Place;
         _due = draft.Due;
+        _link = draft.Link;
+        Choices = (draft.LinkChoices ?? []).Select(url => new LinkChoiceView(url, LinkView.Short(url), new RelayCommand(() => Link = url))).ToList();
     }
+
+    /// <summary>Design 26, R15: the class link, shown in full so the student can check it; empty removes it.</summary>
+    public string Link
+    {
+        get => _link;
+        set => Change(ref _link, value ?? string.Empty);
+    }
+
+    public string LinkLabel => Localizer.Get("Link.Label");
+
+    public string LinkHint => Localizer.Get("Link.Hint");
+
+    /// <summary>R16: the notice's meeting links, one button each.</summary>
+    public IReadOnlyList<LinkChoiceView> Choices { get; }
+
+    public bool HasChoices => ShowEvent && Choices.Count > 0;
+
+    public string ChoicesLabel => Localizer.Get("Link.Choices");
 
     public bool SharesDate { get; }
 
@@ -107,9 +132,16 @@ public sealed class PendingEditViewModel : ObservableObject
         End = ShowEvent ? End.Trim() : _original.End,
         Place = ShowEvent ? Place.Trim() : _original.Place,
         Due = SharesDate ? Date : ShowDue ? Due : _original.Due,
+        Link = ShowEvent ? Link.Trim() : _original.Link,
     };
 
-    public void RefreshText() => OnPropertyChanged(nameof(DateLabel));
+    public void RefreshText()
+    {
+        OnPropertyChanged(nameof(DateLabel));
+        OnPropertyChanged(nameof(LinkLabel));
+        OnPropertyChanged(nameof(LinkHint));
+        OnPropertyChanged(nameof(ChoicesLabel));
+    }
 
     private void Change(ref string field, string value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     {

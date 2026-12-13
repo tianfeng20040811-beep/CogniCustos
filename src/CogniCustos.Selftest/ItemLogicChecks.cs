@@ -52,7 +52,8 @@ internal static partial class Program
             finally { Drop(folder); }
         });
 
-        await Check("items (#19): a picture with the same words asks the same way; a picture alone with a past date stages nothing; words and picture agreeing stage at once", async () =>
+        // design 22a, P8/P9: the past item of a picture alone is a button marked 已过去 (before: a note)
+        await Check("items (#19): a picture with the same words asks the same way; a picture alone with a past date stages nothing and marks it passed; words and picture agreeing stage at once", async () =>
         {
             var folder = Own();
             try
@@ -68,8 +69,9 @@ internal static partial class Program
                 rt.Vision = new ReadingVision(new VisionReading(future, false), "qwen3-vl:2b-instruct");
                 var agree = await rt.ChatReplyWithImageAsync($"帮我在 {nextYear}-12-17 加一个日程", await rt.ReadImageAsync(TinyPng, TimeSpan.FromSeconds(10)));
                 var pending = rt.Gate.Pending();
-                Console.WriteLine($"      ask '{ask.Answer}' staged {askStaged}; alone staged {aloneStaged} notes [{string.Join(" / ", alone.Notes)}]; agree '{agree.Answer}' pending {pending.Count}");
-                return ask.Choices is { Count: 2 } && askStaged == 0 && aloneStaged == 0 && alone.Notes.Any(n => n.Contains("已经过去"))
+                var aloneSaid = alone.Answer + " " + string.Join(" / ", alone.Notes) + " " + string.Join(" | ", alone.Actions?.Select(a => a.Label) ?? []);
+                Console.WriteLine($"      ask '{ask.Answer}' staged {askStaged}; alone staged {aloneStaged} '{aloneSaid.Replace("\n", "⏎")}'; agree '{agree.Answer}' pending {pending.Count}");
+                return ask.Choices is { Count: 2 } && askStaged == 0 && aloneStaged == 0 && (aloneSaid.Contains("已过去") || aloneSaid.Contains("已经过去"))
                        && pending.Count == 1 && pending[0].Changes[0].Payload.Contains($"\"date\":\"{nextYear}-12-17\"")
                        && agree.Answer.Contains("已放进待确认") && !StagedTruth.Claims(agree.Answer.Replace("已放进待确认", ""));
             }

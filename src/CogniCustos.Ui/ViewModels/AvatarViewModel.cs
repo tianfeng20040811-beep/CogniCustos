@@ -114,6 +114,40 @@ public sealed class AvatarViewModel : ObservableObject
     private RelayCommand? _view;
     private RelayCommand? _closeView;
 
+    private RelayCommand? _rotateLeft;
+    private RelayCommand? _rotateRight;
+
+    /// <summary>Design 21, Y6: 「向左转」 in the large view, 90 degrees counter-clockwise; the stored picture is saved again.</summary>
+    public RelayCommand RotateLeftCommand => _rotateLeft ??= new RelayCommand(() => Rotate(8));
+
+    /// <summary>Design 21, Y6: 「向右转」, 90 degrees clockwise.</summary>
+    public RelayCommand RotateRightCommand => _rotateRight ??= new RelayCommand(() => Rotate(6));
+
+    private void Rotate(int orientation)
+    {
+        if (_image is not { } current) return;
+        string? failure;
+        try
+        {
+            using var turned = AvatarImage.Upright(current, orientation);
+            using var output = new MemoryStream();
+            turned.Save(output);
+            failure = _source.SaveAvatar(output.ToArray());
+        }
+        catch (Exception ex)
+        {
+            failure = ex.Message;
+        }
+
+        if (failure is not null)
+        {
+            _notify(failure == Localizer.Get("Avatar.Error.Unsupported") ? failure : string.Format(Localizer.Get("Avatar.Error.Save"), failure));
+            return;
+        }
+
+        Reload(); // the small picture in the header shows the same bitmap
+    }
+
     /// <summary>Reads the source and decodes from memory (the file is never kept open).</summary>
     public void Reload()
     {

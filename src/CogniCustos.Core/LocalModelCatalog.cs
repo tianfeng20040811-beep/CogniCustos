@@ -13,7 +13,9 @@ public sealed record LocalModelChoice(
     string License = "");
 
 /// <summary>
-/// The local models offered in the picker. All are Qwen2.5 Instruct in Q4_K_M, from the same
+/// The local models offered in the picker. Licence names (design 39, Z7 R6) are as each model page on
+/// huggingface.co/Qwen states them, read 2026-12-10.
+/// All are Qwen2.5 Instruct in Q4_K_M, from the same
 /// Hugging Face repositories, so the only difference a person has to weigh is size against the
 /// machine they are running on.
 /// </summary>
@@ -26,16 +28,16 @@ public static class LocalModelCatalog
     [
         new("qwen2.5-0.5b", "qwen2.5-0.5b-instruct-q4_k_m.gguf",
             "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-            0.4, 4, "Qwen2.5 0.5B"),
+            0.4, 4, "Qwen2.5 0.5B", License: "Apache-2.0"),
         new(DefaultId, "qwen2.5-1.5b-instruct-q4_k_m.gguf",
             "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-            1.0, 8, "Qwen2.5 1.5B"),
+            1.0, 8, "Qwen2.5 1.5B", License: "Apache-2.0"),
         new("qwen2.5-3b", "qwen2.5-3b-instruct-q4_k_m.gguf",
             "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-            2.0, 16, "Qwen2.5 3B"),
+            2.0, 16, "Qwen2.5 3B", License: "Qwen Research License"),
         new("qwen2.5-7b", "qwen2.5-7b-instruct-q4_k_m.gguf",
             "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/main/qwen2.5-7b-instruct-q4_k_m.gguf",
-            4.7, 32, "Qwen2.5 7B")
+            4.7, 32, "Qwen2.5 7B", License: "Apache-2.0")
     ];
 
     public static LocalModelChoice Default => ById(DefaultId)!;

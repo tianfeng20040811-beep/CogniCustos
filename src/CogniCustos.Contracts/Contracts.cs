@@ -51,6 +51,15 @@ public interface IModelProvider
     Task<float[]> EmbedAsync(string text, CancellationToken ct = default);
 }
 
+/// <summary>Design 22, R2: the shape an answer must take. The bundled model follows <see cref="Gbnf"/>, Ollama follows <see cref="JsonSchema"/>.</summary>
+public sealed record ConstrainedOutput(string Gbnf, string JsonSchema, int MaxTokens);
+
+/// <summary>Design 22, R2: a local model that can be held to a fixed output shape (the intent frame).</summary>
+public interface IConstrainedModelProvider : IModelProvider
+{
+    Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default);
+}
+
 /// <summary>A model reached at a network address (Ollama, an OpenAI-compatible server).</summary>
 public interface INetworkModel { string BaseUrl { get; } }
 
@@ -179,11 +188,13 @@ public interface ITaskStore
 }
 
 /// <summary>One block on the calendar. Times are local and stored as "HH:mm".</summary>
-public sealed record ScheduleBlock(int Id, string Date, string Start, string End, string Title, int? TaskId);
+/// <param name="Link">Design 26: the class link (an http or https address), null without one. Only blocks carry one.</param>
+public sealed record ScheduleBlock(int Id, string Date, string Start, string End, string Title, int? TaskId, string? Link = null);
 
 public interface IScheduleStore
 {
-    Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default);
+    /// <param name="link">Design 26, R14: the class link; one that is not an http or https address (R1) is stored as none.</param>
+    Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default, string? link = null);
     Task<IReadOnlyList<ScheduleBlock>> ListDayAsync(string date, CancellationToken ct = default);
     Task<IReadOnlyList<ScheduleBlock>> ListRangeAsync(string fromDate, string toDate, CancellationToken ct = default);
 
@@ -193,6 +204,12 @@ public interface IScheduleStore
 
     /// <summary>The user's own delete. Returns false when no block has this id.</summary>
     Task<bool> DeleteAsync(int id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Design 26, R14: sets or (null, empty) clears a block's class link; <see cref="UpdateAsync"/> never touches it. Returns false
+    /// when no block has this id or the link is not an http or https address. A store without links keeps the default: false.
+    /// </summary>
+    Task<bool> SetLinkAsync(int id, string? link, CancellationToken ct = default) => Task.FromResult(false);
 
     /// <summary>Archive a block the portal replaced or dropped; the row stays for the record.</summary>
     Task<bool> ArchiveAsync(int id, string reason, int? supersededBy = null, CancellationToken ct = default);

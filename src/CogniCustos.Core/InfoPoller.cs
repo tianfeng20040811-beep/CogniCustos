@@ -49,6 +49,22 @@ public sealed class InfoKeywords
 
     private readonly string[] _words;
 
+    /// <summary>Design 26 section 7 (ruling 12-10 17:20, 2): words of a class (not 课件, 课程, 课表).</summary>
+    private static readonly Regex ClassWords = new(
+        @"\b(?:class|classes|lecture|lectures|tutorial|tutorials|lab|labs|seminar)\b|上课(?![件程表本])|课堂|讲座|辅导课|实验课|网课(?![件程表本])|这节课|本节课|的课(?![件程表本])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Design 26 section 7 (ruling 12-10 17:20, 2): a class held online: a class word and an online word, a platform or a meeting link
+    /// (in the text or, for an HTML mail, its link words). The date is checked by the caller.
+    /// </summary>
+    public static bool OnlineClass(string title, string text, IEnumerable<(string Url, int Line)>? links = null)
+    {
+        var all = title + "\n" + text;
+        if (!ClassWords.IsMatch(MeetingLinks.MaskForCloud(all).Text)) return false;
+        return MeetingLinks.Platform(all) is not null || MeetingLinks.Candidates(text, links).Count > 0;
+    }
+
     public InfoKeywords(IEnumerable<string>? words = null)
         => _words = (words ?? Defaults).Where(w => w.Length > 0).ToArray();
 
@@ -63,6 +79,13 @@ public sealed class InfoKeywords
         var haystack = (title + " " + text).ToLowerInvariant();
 
         if (Ignored.Any(w => haystack.Contains(w.ToLowerInvariant()))) return "promo";
+        return _words.Any(w => haystack.Contains(w.ToLowerInvariant())) || LatinAny.IsMatch(haystack) ? "important" : "routine";
+    }
+
+    /// <summary>Design 28, R7: mail from an important sender is never "promo": important words make it important, else routine.</summary>
+    public string LabelListed(string title, string text)
+    {
+        var haystack = (title + " " + text).ToLowerInvariant();
         return _words.Any(w => haystack.Contains(w.ToLowerInvariant())) || LatinAny.IsMatch(haystack) ? "important" : "routine";
     }
 
@@ -94,7 +117,8 @@ public sealed class InfoKeywords
 
     /// <summary>True when the text states a time range ("09:00 - 11:00"), not one clock time.</summary>
     public static bool IsRange(string text) => Regex.IsMatch(text ?? string.Empty,
-        @"\d{1,2}[:：]\d{2}\s*(?:[APap]\.?[Mm]\.?)?\s*[-–~至到]\s*\d{1,2}[:：]\d{2}") || MeridiemRange.IsMatch(text ?? string.Empty);
+        @"\d{1,2}[:：]\d{2}\s*(?:" + Ap + @")?\s*[-–~至到]\s*\d{1,2}[:：]\d{2}", RegexOptions.IgnoreCase) // design 39, Z13a R1
+        || MeridiemRange.IsMatch(text ?? string.Empty);
 
     private const string Ap = @"[ap]\.?m\.?(?![\p{L}])";
 
@@ -102,6 +126,12 @@ public sealed class InfoKeywords
     private static readonly Regex MeridiemRange = new(
         @"(?<![\d.:])(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*(?<ap1>" + Ap + @")?\s*(?:-|–|\bto\b|\bhingga\b)\s*(?<h2>\d{1,2})(?:[.:](?<m2>\d{2}))?\s*(?<ap2>" + Ap + ")",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Z13a (17:11) (1): words that make 「N点」 a count of points, right before the number (spaces or a measure word between).</summary>
+    private static readonly Regex CountBefore = new(@"(?:以下|如下|下列|以上|上述|这|那|第|共|其中|每|几)(?:\s|个|条|项)*$", RegexOptions.Compiled);
+
+    /// <summary>Z13a (17:11) (2): a listing noun or a colon right after 「N点」.</summary>
+    private static readonly Regex ListAfter = new(@"^\s*(?:要求|内容|建议|意见|注意|事项|问题|原因|理由|说明|区别|好处|要点|原则|结论|看法|想法|[:：])", RegexOptions.Compiled);
 
     /// <summary>One time with am or pm: "9.00 am", "9 am", "2pm".</summary>
     private static readonly Regex MeridiemSingle = new(
@@ -231,13 +261,23 @@ public sealed class InfoKeywords
     /// </summary>
     public (string Start, string End)? FindTime(string text)
     {
+        // design 39, Z13a: the marker needs a boundary ("12:30 Amirul" is not 00:30) and either case ("PM"); R1
         var range = Regex.Match(text,
-            @"(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*(?<ap1>[APap]\.?[Mm]\.?)?\s*[-–~至到]\s*(?<h2>\d{1,2})[:：](?<m2>\d{2})\s*(?<ap2>[APap]\.?[Mm]\.?)?");
+            @"(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*(?<ap1>" + Ap + @")?\s*[-–~至到]\s*(?<h2>\d{1,2})[:：](?<m2>\d{2})\s*(?<ap2>" + Ap + ")?",
+            RegexOptions.IgnoreCase);
         if (range.Success)
         {
-            var start = Clock(range.Groups["h1"].Value, range.Groups["m1"].Value, range.Groups["ap1"].Value);
-            var end = Clock(range.Groups["h2"].Value, range.Groups["m2"].Value, range.Groups["ap2"].Value);
-            if (start is not null && end is not null) return (start, end);
+            var ap1 = range.Groups["ap1"].Value;
+            var ap2 = range.Groups["ap2"].Value;
+            var end = Clock(range.Groups["h2"].Value, range.Groups["m2"].Value, ap2);
+            var start = Clock(range.Groups["h1"].Value, range.Groups["m1"].Value, ap1);
+            // R2: one end marked, the other takes the same marker, unless the start would then not be before the end
+            if (ap1.Length == 0 && ap2.Length > 0 && Clock(range.Groups["h1"].Value, range.Groups["m1"].Value, ap2) is { } shared
+                && end is not null && string.CompareOrdinal(shared, end) < 0) start = shared;
+            if (ap1.Length > 0 && ap2.Length == 0 && start is not null && Clock(range.Groups["h2"].Value, range.Groups["m2"].Value, ap1) is { } sharedEnd
+                && string.CompareOrdinal(start, sharedEnd) < 0) end = sharedEnd;
+            // R4: an end that is not after the start is not a reading
+            if (start is not null && end is not null) return string.CompareOrdinal(start, end) < 0 ? (start, end) : null;
         }
 
         // design 11, R38 (F11): "9.00 am - 11.00 am", "2 to 4pm", "9 am hingga 11 am"; the first takes the second's am/pm
@@ -251,7 +291,7 @@ public sealed class InfoKeywords
             if (start is not null && end is not null) return (start, end);
         }
 
-        var single = Regex.Match(text, @"(?<!\d)(?<h>\d{1,2})[:：](?<m>\d{2})\s*(?<ap>[APap]\.?[Mm]\.?)?(?!\d)");
+        var single = Regex.Match(text, @"(?<!\d)(?<h>\d{1,2})[:：](?<m>\d{2})\s*(?<ap>" + Ap + @")?(?!\d)", RegexOptions.IgnoreCase); // Z13a R1
         if (single.Success)
         {
             var start = Clock(single.Groups["h"].Value, single.Groups["m"].Value, single.Groups["ap"].Value);
@@ -268,12 +308,19 @@ public sealed class InfoKeywords
         if (meridiem.Success && Clock(meridiem.Groups["h"].Value, Minutes(meridiem.Groups["m"]), meridiem.Groups["ap"].Value) is { } at)
             return (at, $"{Math.Min(23, int.Parse(at[..2]) + 1):00}{at[2..]}");
 
-        var chinese = Regex.Match(text, @"(上午|下午|晚上)?\s*(?<h>\d{1,2})\s*点(?<half>半)?");
-        if (chinese.Success)
+        // design 39, Z13a R3 as ruled 12-10 17:11 (coordinator): 上午、早上、凌晨 as written; 下午、晚上、傍晚 add 12; 中午 is 12 or 12:30
+        // only. 「N点」 is a clock time unless (1) 以下、这、第… stand right before it, (2) a listing noun (要求、意见…) or a colon follows,
+        // or (3) N is over 24. 「N点半」「N点整」「N点钟」 and a period word before it are a time whatever stands around them.
+        foreach (Match chinese in Regex.Matches(text, @"(?<p>上午|早上|凌晨|中午|下午|晚上|傍晚)?\s*(?<!\d)(?<h>\d{1,2})\s*点(?<half>半)?(?<mod>整|钟)?"))
         {
+            var period = chinese.Groups["p"].Value;
+            var sure = period.Length > 0 || chinese.Groups["half"].Success || chinese.Groups["mod"].Success;
+            if (!sure && (CountBefore.IsMatch(text[..chinese.Index]) || ListAfter.IsMatch(text[(chinese.Index + chinese.Length)..]))) continue;
             var hour = int.Parse(chinese.Groups["h"].Value);
-            if (chinese.Groups[1].Value is "下午" or "晚上" && hour < 12) hour += 12;
-            if (hour > 23) return null;
+            if (hour > 24) continue;   // (3)
+            if (period == "中午" && hour != 12) continue;
+            if (period is "下午" or "晚上" or "傍晚" && hour < 12) hour += 12;
+            if (hour > 23) continue;   // R4
 
             var minute = chinese.Groups["half"].Success ? 30 : 0;
             var start = $"{hour:00}:{minute:00}";
@@ -313,20 +360,24 @@ public sealed class InfoKeywords
     {
         // Chinese labels may be followed by a colon or just a space ("地点 A301");
         // Latin labels need the colon, or ordinary sentences ("the place was full") would match.
-        var match = Regex.Match(text ?? string.Empty,
-            @"(?:(?:地点|地址|考场|教室|场地)\s*(?:[:：]|\s)|(?<![A-Za-z])(?:venue|location|place|room|tempat|lokasi)\s*[:：])\s*(?<p>[^\r\n。；;，,！!？?()（）]{1,60})",
-            RegexOptions.IgnoreCase);
-        if (!match.Success) return null;
+        foreach (Match match in Regex.Matches(text ?? string.Empty,
+                     @"(?:(?:地点|地址|考场|教室|场地)\s*(?:[:：]|\s)|(?<![A-Za-z])(?:venue|location|place|room|tempat|lokasi)\s*[:：])\s*(?<p>[^\r\n。；;，,！!？?()（）]{1,60})",
+                     RegexOptions.IgnoreCase))
+        {
+            var place = match.Groups["p"].Value;
 
-        var place = match.Groups["p"].Value;
+            // stop where the next field starts: "图书馆 时间：15:00", "Dewan Kuliah A. Time: 3pm"
+            var next = Regex.Match(place, @"(\.\s|\s+(时间|日期|time|date|masa|tarikh)\b)", RegexOptions.IgnoreCase);
+            if (next.Success) place = place[..next.Index];
 
-        // stop where the next field starts: "图书馆 时间：15:00", "Dewan Kuliah A. Time: 3pm"
-        var next = Regex.Match(place, @"(\.\s|\s+(时间|日期|time|date|masa|tarikh)\b)", RegexOptions.IgnoreCase);
-        if (next.Success) place = place[..next.Index];
+            place = place.Trim().TrimEnd('.', '、', ':', '：');
+            if (place.Length == 0) return null;
+            // design 26: a web address after the label ("Meeting room: https://…") is the class link, never a place
+            if (place.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || place.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) continue;
+            return place.Length > 40 ? place[..40] : place;
+        }
 
-        place = place.Trim().TrimEnd('.', '、', ':', '：');
-        if (place.Length == 0) return null;
-        return place.Length > 40 ? place[..40] : place;
+        return null;
     }
 
     /// <summary>One line that says what happened, when: what the pending card shows.</summary>
@@ -510,7 +561,7 @@ public sealed record PollResult(int Fetched, int Important, IReadOnlyList<string
 
     public string Summary =>
         SourceCount == 0
-            ? PromptLanguage.L("没有可抓取的来源", "No sources to fetch from")
+            ? PromptLanguage.L("没有可以读的来源", "No sources to read from")
             : Fetched == 0 && Skipped > 0
                 ? PromptLanguage.L($"没有新内容：{Skipped} 条都读过了", $"Nothing new: {Skipped} already read")
                 : PromptLanguage.L(
@@ -533,11 +584,15 @@ public sealed class InfoPoller
     private readonly InfoKeywords _keywords;
     private readonly string _settingsPath;
     private readonly MailLog? _mail;
+    private readonly Func<(IReadOnlyList<string> List, DateTime? Since)> _important;
 
+    /// <param name="important">Design 28: the important-senders list and start date, read at each run; none when null.</param>
     public InfoPoller(IRawStore raw, IApprovalGate gate, IReadOnlyList<IInfoSource> sources,
-        string settingsPath, InfoKeywords? keywords = null, MailLog? mail = null)
+        string settingsPath, InfoKeywords? keywords = null, MailLog? mail = null,
+        Func<(IReadOnlyList<string> List, DateTime? Since)>? important = null)
     {
         _mail = mail;
+        _important = important ?? (() => ([], null));
         _raw = raw;
         _gate = gate;
         _sources = sources;
@@ -547,8 +602,29 @@ public sealed class InfoPoller
 
     public InfoKeywords Keywords => _keywords;
 
+    /// <summary>
+    /// Design 26 section 7 (line F's ruling 12-10 17:20, 2): whether the calendar already has an entry on this day (yyyy-MM-dd) at this
+    /// start (HH:mm), so an online class mail does not make a second card for it. Null: not known (no check).
+    /// </summary>
+    public Func<string, string, bool>? InCalendar { get; set; }
+
     /// <summary>Replace the sources (used when the user switches a mailbox on or off).</summary>
     public void UseSources(IReadOnlyList<IInfoSource> sources) => _sources = sources;
+
+    /// <summary>Design 26, R5: the 0-based body line of a date found in the subject, a line break and the body; null when it is in the subject.</summary>
+    public static int? BodyLine(string title, string body, int index)
+    {
+        var all = (title ?? string.Empty) + "\n" + (body ?? string.Empty);
+        var line = all.AsSpan(0, Math.Clamp(index, 0, all.Length)).Count('\n') - ((title ?? string.Empty).Count(c => c == '\n') + 1);
+        return line >= 0 ? line : null;
+    }
+
+    /// <summary>The body under a card's head: addresses shown as [链接 host] (design 26, R22), at most 2000 characters.</summary>
+    public static string ShownBody(string text)
+    {
+        var shown = MeetingLinks.MaskForDisplay(text, PromptLanguage.Code == "en" ? "en" : "zh");
+        return shown.Length > 2000 ? shown[..2000] + "…" : shown;
+    }
 
     /// <summary>At most one automatic run per calendar day.</summary>
     public bool IsDue(DateTime today)
@@ -582,8 +658,27 @@ public sealed class InfoPoller
     /// Run only some sources (the drawer's web tile, the mail button): the same pipeline, without consuming the
     /// daily marker. Mail sources are recorded in the mail ledger as one read (design 11, F3).
     /// </summary>
+    private int _running;
+
+    /// <summary>Design 39, Z3 (R5): true while any read (mail or web) runs through the pipeline.</summary>
+    public bool Busy => Volatile.Read(ref _running) > 0;
+
     public async Task<PollResult> RunSourcesAsync(IReadOnlyList<IInfoSource> sources, DateTime today,
         CancellationToken ct = default, string trigger = "manual", bool recheckRecent = false)
+    {
+        Interlocked.Increment(ref _running);
+        try
+        {
+            return await RunSourcesCoreAsync(sources, today, ct, trigger, recheckRecent).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _running);
+        }
+    }
+
+    private async Task<PollResult> RunSourcesCoreAsync(IReadOnlyList<IInfoSource> sources, DateTime today,
+        CancellationToken ct, string trigger, bool recheckRecent)
     {
         var fetched = 0;
         var important = 0;
@@ -595,7 +690,8 @@ public sealed class InfoPoller
         long readId = 0;
         var startedAt = DateTimeOffset.Now;
         if (hasMail) readId = _mail!.Begin(trigger, startedAt);
-        int newMails = 0, alreadyRead = 0, cards = 0, routine = 0, promo = 0, unreadable = 0, rechecked = 0;
+        int newMails = 0, alreadyRead = 0, cards = 0, routine = 0, promo = 0, unreadable = 0, rechecked = 0, listedCount = 0;
+        var (importantList, importantSince) = _important();
         var reports = new List<MailSourceReport>();
 
         foreach (var source in sources)
@@ -634,7 +730,29 @@ public sealed class InfoPoller
                                 // review C8: only a mail with a ledger row and no card; one read before the ledger existed
                                 // (no row) may have made a card already, so it counts as handled
                                 && _mail?.ByKey(key) is { ProposalId: null or "" };
-                    if (!again && (readUnderOldKey || _raw.WasIngested(key)))
+                    // design 28: the sender on the list (R7), and on or after the start date (R8: R9 to R11 handle only these)
+                    var sender = item.Mail?.From ?? MailMessageParser.SplitSender(item.From ?? string.Empty);
+                    var hit = isMail ? ImportantSenders.Match(importantList, sender.Name, sender.Address) : null;
+                    var listed = hit is not null && (item.When is not { } sentDay || importantSince is null || sentDay.Date >= importantSince.Value.Date);
+                    var readBefore = readUnderOldKey || _raw.WasIngested(key);
+                    var row = listed && readBefore && !again ? _mail?.ByKey(key) : null;
+                    // R9: read before, from a listed sender, never sorted: handled once more and counted as rechecked
+                    var backfill = listed && readBefore && !again && hasMail && (row is null || row.ImpSender is null);
+                    if (backfill && row is { ProposalId: { Length: > 0 } })
+                    {
+                        // a card exists: the raw text is not stored again and no new card is made; the row moves to this read
+                        _mail!.Add(row with { ReadId = readId }
+                            with { ImpSender = hit, Topic = MailDigest.RuleTopic(_keywords, item.Title, item.Text), TopicBy = "rule",
+                                   LinkHosts = item.Mail?.LinkHosts ?? [] });
+                        rechecked++;
+                        listedCount++;
+                        continue;
+                    }
+
+                    // with a row and no card, the "check again" path (it may make a card); with no row, no card ("before")
+                    var noCardBefore = backfill && row is null;
+                    if (backfill) again = true;
+                    if (!again && readBefore)
                     {
                         skipped++;
                         if (isMail) alreadyRead++;
@@ -650,7 +768,8 @@ public sealed class InfoPoller
                     if (isMail && again) rechecked++;
                     else if (isMail) newMails++;
 
-                    var label = _keywords.Label(item.Title, item.Text);
+                    var label = hit is not null ? _keywords.LabelListed(item.Title, item.Text) : _keywords.Label(item.Title, item.Text);
+                    if (listed) listedCount++;
                     _raw.SetLabel(artifact.Id, label);
 
                     var bucket = _keywords.Bucket(item.Title, item.Text);
@@ -659,6 +778,16 @@ public sealed class InfoPoller
                     var found = _keywords.FindDateWithText(item.Title + "\n" + item.Text, reference);
                     var due = found?.Date;
                     var time = due is null ? null : _keywords.FindTime(item.Text);
+                    // design 26 section 7 (line F's ruling 12-10 17:20, 2): a class mail is routine unless it says the class is online
+                    // (an online word, a platform or a meeting link) and gives a date the program reads; then it gets a card with the
+                    // link, but not when the calendar already has an entry on that day at that start. Class words are not important words
+                    if (label == "routine" && due is not null
+                        && InfoKeywords.OnlineClass(item.Title, item.Text, item.Mail?.Links.Select(l => (l.Url, l.Line)))
+                        && !(time is not null && InCalendar?.Invoke(due.Value.ToString("yyyy-MM-dd"), time.Value.Start) == true))
+                    {
+                        label = "important";
+                        _raw.SetLabel(artifact.Id, label);
+                    }
                     // a homework or fee notice's clock time is when it is due, never an event of its own (design 12, R13)
                     var isRange = time is not null && InfoKeywords.IsRange(item.Text) && time.Value.Start != time.Value.End;
                     var timeKind = time is null ? "none"
@@ -691,26 +820,37 @@ public sealed class InfoPoller
                             })),
                         };
 
+                        // design 26, R9, R4, R5, R11, R12: the class link the mail gives (addresses in the body and an HTML mail's link
+                        // words, the one by the date when there are several) and, when the mail names no place, the online one
+                        string? link = null, online = null;
+                        IReadOnlyList<string> linkChoices = [];
+                        var eventPlace = place;
                         if (isEvent)
                         {
+                            (link, linkChoices) = MeetingLinks.Pick(item.Text, BodyLine(item.Title, item.Text, found!.Value.Index),
+                                item.Mail?.Links.Select(l => (l.Url, l.Line)));
+                            online = MeetingLinks.PlatformOf(item.Title + "\n" + item.Text, link, linkChoices);
+                            if (place is null && online is not null) eventPlace = MeetingLinks.OnlinePlace(online);
                             proposedStart = time!.Value.Start;
                             proposedEnd = time.Value.End;
                             changes.Add(new Change(PlannerTools.TargetScheduleAdd,
-                                System.Text.Json.JsonSerializer.Serialize(new
+                                System.Text.Json.JsonSerializer.Serialize(MeetingLinks.WithLinkKeys(new Dictionary<string, object?>
                                 {
-                                    date = due!.Value.ToString("yyyy-MM-dd"),
-                                    start = proposedStart,
-                                    end = proposedEnd,
-                                    title = name,
-                                    place,
-                                })));
+                                    ["date"] = due!.Value.ToString("yyyy-MM-dd"),
+                                    ["start"] = proposedStart,
+                                    ["end"] = proposedEnd,
+                                    ["title"] = name,
+                                    ["place"] = eventPlace,
+                                }, link, linkChoices, online))));
                         }
 
                         // the pending card leads with the brief: date/time first, then the category
                         var title = _keywords.Brief(item.Title, item.Text, due, isEvent ? time : null);
                         // a web page is a notice, not mail (plan defect 24)
+                        // design 28, R23: a listed sender's card says so
                         var tag = item.Kind == "web"
                             ? PromptLanguage.L("重要通知", "Important notice")
+                            : hit is not null ? PromptLanguage.L("重要发件人", "Important sender")
                             : PromptLanguage.L("重要邮件", "Important mail");
                         var fromLine = string.IsNullOrWhiteSpace(item.From)
                             ? ""
@@ -723,8 +863,8 @@ public sealed class InfoPoller
                                               $"{tag} · {bucket}\n来源：{item.Source}\n",
                                               $"{tag} · {InfoKeywords.BucketLabel(bucket)}\nSource: {item.Source}\n") +
                                           fromLine + whenLine +
-                                          (place is null ? "" : PromptLanguage.L($"地点：{place}\n", $"Place: {place}\n")) + "\n" +
-                                          (item.Text.Length > 2000 ? item.Text[..2000] + "…" : item.Text);
+                                          (eventPlace is null ? "" : PromptLanguage.L($"地点：{eventPlace}\n", $"Place: {eventPlace}\n")) + "\n" +
+                                          ShownBody(item.Text);
 
                         // design 11, R37 (F15): a change already waiting in To confirm gets no second card;
                         // the mail is still logged, pointing at the card already there
@@ -733,7 +873,14 @@ public sealed class InfoPoller
                             : null;
                         // design 11, R41 (F12): Thunderbird mail sent more than 14 days before today and any mail whose
                         // date has passed get no card. Mail with no sent time is not old; the folder source is not filtered by age.
-                        if (isMail && item.Folder is { Length: > 0 } && item.When is { } sentAt && sentAt.Date < today.Date.AddDays(-14))
+                        if (noCardBefore)
+                            skipReason = "before";
+                        // design 28, R10: a listed mail with a date of today or later makes a card however old the mail is
+                        else if (listed && due is { } listedDue)
+                            skipReason = listedDue.Date < today.Date ? "past" : null;
+                        else if (listed)
+                            skipReason = item.When is { } listedSent && listedSent.Date < today.Date.AddDays(-14) ? "old" : null;
+                        else if (isMail && item.Folder is { Length: > 0 } && item.When is { } sentAt && sentAt.Date < today.Date.AddDays(-14))
                             skipReason = "old";
                         else if (isMail && due is { } dueDay && dueDay.Date < today.Date)
                             skipReason = "past";
@@ -774,7 +921,14 @@ public sealed class InfoPoller
                             mail?.BodyTruncated ?? false, label, InfoKeywords.Category(bucket),
                             due?.ToString("yyyy-MM-dd"), time?.Start, timeKind == "range" ? time?.End : null, place,
                             found is { } f ? InfoKeywords.EvidenceLine(item.Title + "\n" + item.Text, f.Index) : null,
-                            timeKind, due?.ToString("yyyy-MM-dd"), proposedStart, proposedEnd, proposalId, skipReason));
+                            timeKind, due?.ToString("yyyy-MM-dd"), proposedStart, proposedEnd, proposalId, skipReason)
+                        {
+                            // design 28, R11
+                            ImpSender = listed ? hit : null,
+                            Topic = listed ? MailDigest.RuleTopic(_keywords, item.Title, item.Text) : null,
+                            TopicBy = listed ? "rule" : null,
+                            LinkHosts = listed ? mail?.LinkHosts ?? [] : [],
+                        });
                     }
                 }
                 catch (OperationCanceledException)
@@ -798,7 +952,7 @@ public sealed class InfoPoller
                 : MailTrouble.None;
             outcome = new MailReadOutcome(readId, startedAt, trigger, newMails, alreadyRead, cards, routine, promo,
                 unreadable + mailSources.Sum(r => r.Unreadable), mailSources.Sum(r => r.LeftOut), trouble, mailSources)
-                { Rechecked = rechecked };
+                { Rechecked = rechecked, Listed = listedCount };
             _mail!.End(outcome);
         }
 
@@ -847,8 +1001,8 @@ public sealed class WebSourcesService
         var approved = IsAllowed(url);
         return (true, approved
             ? PromptLanguage.L($"已添加 {uri.Host}", $"Added {uri.Host}")
-            : PromptLanguage.L($"已添加 {uri.Host}，但还没有允许读取这个域名（点「允许」之后才会抓取）。",
-                $"Added {uri.Host}, but this domain is not allowed yet (it is read only after you press \"Allow domain\")."));
+            : PromptLanguage.L($"已添加 {uri.Host}，但还没有允许读取这个域名（点「允许」之后才会读）。",
+                $"Added {uri.Host}, but this domain is not allowed yet (it is read only after you click \"Allow domain\")."));
     }
 
     public bool Remove(string url)
@@ -891,7 +1045,7 @@ public sealed class WebSourcesService
 public static class InfoSources
 {
     public static IReadOnlyList<IInfoSource> From(AppSettings settings, HttpMessageHandler? handler = null,
-        Func<string, string?>? cookieFor = null)
+        Func<string, string?>? cookieFor = null, Func<PortalReadLog?>? log = null)
     {
         var sources = new List<IInfoSource>();
 
@@ -907,7 +1061,8 @@ public static class InfoSources
             var reader = new WebReader(
                 handler is null ? new HttpWebFetcher() : new HttpWebFetcher(handler),
                 () => allowed,
-                cookieFor);
+                cookieFor,
+                log);
             sources.Add(new WebInfoSource(settings.WebSources, reader));
         }
 

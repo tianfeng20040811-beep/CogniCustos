@@ -11,13 +11,14 @@ public sealed partial class ShellViewModel
     public SearchViewModel Search { get; private set; } = null!;
 
     /// <summary>Space the page headers leave for the box: 232 wide, or 48 for the magnifier while the assistant is open.</summary>
-    public Avalonia.Thickness SearchReserve => new(0, 0, _assistantOpen ? 48 : 232, 0);
-    public Avalonia.Thickness SearchReserve20 => new(0, 0, _assistantOpen ? 48 : 232, 20);
-    public Avalonia.Thickness SearchReserve24 => new(0, 0, _assistantOpen ? 48 : 232, 24);
-    public Avalonia.Thickness SearchReserve28 => new(0, 0, _assistantOpen ? 48 : 232, 28);
+    // design 24, Y5: 44 more on the right for the pin left of the search box
+    public Avalonia.Thickness SearchReserve => new(0, 0, _assistantOpen ? 92 : 276, 0);
+    public Avalonia.Thickness SearchReserve20 => new(0, 0, _assistantOpen ? 92 : 276, 20);
+    public Avalonia.Thickness SearchReserve24 => new(0, 0, _assistantOpen ? 92 : 276, 24);
+    public Avalonia.Thickness SearchReserve28 => new(0, 0, _assistantOpen ? 92 : 276, 28);
 
     /// <summary>Where the box sits: the page's top-right corner, on the title line.</summary>
-    public Avalonia.Thickness SearchMargin => new(0, 28, 40, 0);
+    public Avalonia.Thickness SearchMargin => new(0, 28, 40 + RightShift, 0); // R2f2: follows a capped page's right edge
 
     /// <summary>A row of the panel was clicked.</summary>
     public RelayCommand OpenSearchRowCommand { get; private set; } = null!;

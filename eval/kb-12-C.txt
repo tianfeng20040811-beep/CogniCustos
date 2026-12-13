@@ -1,0 +1,23 @@
+# Set b: Chinese questions over English materials and the other way round (design 23, 7.3; design 34, 3.3). UTF-8.
+# Library C: only kb\XYZ110_课程安排.pdf is in the knowledge base. A fresh data folder, "UseThunderbird": false, then
+#   CogniCustos.Sample.exe --kb-import eval\kb\XYZ110_课程安排.pdf
+#   CogniCustos.Sample.exe --ask-seq eval\kb-12-C.txt
+# Library E (kb-12-E.txt) and library C (kb-12-C.txt) are never in one folder. Each question is its own conversation.
+# Above each question: "# row | stage | source | answer language | who writes the answer | must contain".
+# Rows 1, 5, 10 and 11 are also run once with the interface in the other language: the answer language does not change.
+
+
+# 5 | glossary | 第 2 页 | 英文 | 模型 | 8
+When is the midterm quiz of XYZ110?
+
+# 6 | glossary | 第 2 页 | 英文 | 模型 | 60
+What is the weight of the final exam?
+
+# 7 | glossary | 第 2 页 | 中文 | 模型 | 12
+XYZ110 的 group presentation 是第几周？
+
+# 11 | none | 无 | 英文 | 模型，第一行 T1 | —
+What is a binary search tree?
+
+# 12 | none | 无 | 英文 | 程序（T2 英文） | Words searched
+When is the XYZ110 field trip?

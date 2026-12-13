@@ -37,9 +37,7 @@ public sealed partial class DemoShellDataSource
             reasoning,
             new("embedding", "none", "none", string.Empty, "not-installed", "none", null, string.Empty,
                 [new ModelChoice("none", "none", string.Empty, false, "embedding-unused")], [], null, false, false, null, null),
-            new("speech", "windows", "windows", string.Empty, "ready", "speech", DateTime.Now, "Windows · microphone found",
-                [new ModelChoice("windows", "windows", string.Empty, true, null), new ModelChoice("speech-model", "none", string.Empty, false, "speech-model")],
-                [], null, false, true, null, null),
+            DemoSpeechRow(), // design 29
             new("vision", "ollama:qwen3-vl:2b-instruct", "ollama", "qwen3-vl:2b-instruct", DemoOllamaStopped ? "not-running" : "not-installed", "none", DateTime.Now, "qwen3-vl:2b-instruct",
                 [new ModelChoice("ollama:qwen3-vl:2b-instruct", "ollama", "qwen3-vl:2b-instruct", true, "not-installed")], [], null, false, true, null, null),
         ];
@@ -48,6 +46,7 @@ public sealed partial class DemoShellDataSource
 
     public Task<string?> SetModelChoiceAsync(string role, string key)
     {
+        if (role == "speech") _demoSpeechKey = key; // design 29
         if (role != "reasoning") return Task.FromResult<string?>(null);
         _demoReasoning = key;
         return Task.FromResult<string?>(null);

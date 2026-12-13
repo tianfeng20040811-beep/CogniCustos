@@ -154,10 +154,11 @@ internal static partial class Program
         {
             vm.AssistantOpen = true;
             Pump();
-            var titles = w.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Name == "NarrowTitle" && t.IsEffectivelyVisible).ToList();
+            // 12-10 ruling: a card too narrow for the buttons beside the facts uses the stacked row instead
+            var titles = w.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Name is "NarrowTitle" or "StackedTitle" && t.IsEffectivelyVisible).ToList();
             Check(titles.Count > 0, "no narrow pending row is shown with the assistant open");
             Check(titles.All(t => t.Bounds.Width >= 200 || t.DesiredSize.Width < 200), $"a title has only {titles.Min(t => t.Bounds.Width):0} px");
-            var facts = w.GetVisualDescendants().OfType<ContentControl>().Where(c => c.Name == "NarrowTimePlace" && c.IsEffectivelyVisible)
+            var facts = w.GetVisualDescendants().OfType<ContentControl>().Where(c => c.Name is "NarrowTimePlace" or "StackedTimePlace" && c.IsEffectivelyVisible)
                 .SelectMany(c => c.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("fact") && t.IsEffectivelyVisible)).ToList();
             foreach (var fact in facts)
             {
@@ -170,7 +171,7 @@ internal static partial class Program
                 "the pencil button has no reader name or is too small");
             vm.AssistantOpen = false;
             Pump();
-            Check(!w.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "NarrowTitle" && t.IsEffectivelyVisible), "the narrow row shows with the assistant closed");
+            Check(!w.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name is "NarrowTitle" or "StackedTitle" && t.IsEffectivelyVisible), "the narrow row shows with the assistant closed");
         });
 
         Test("a_notice_shows_on_every_page_and_only_once", (vm, w) =>

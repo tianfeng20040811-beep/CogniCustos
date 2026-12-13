@@ -22,6 +22,9 @@ public sealed partial class ShellViewModel
         var roles = Settings.Model.Roles;
         roles.RefreshRequested += probe => _ = RefreshRolesAsync(probe);
         roles.ChoiceRequested += (role, key) => _ = ChooseModelAsync(role, key);
+        // design 29: the speech language under the speech row
+        roles.SpeechLanguage = _source.SpeechLanguage();
+        roles.SpeechLanguageRequested += language => _source.SetSpeechLanguage(language);
         roles.TestRequested += (role, cloud) => _ = TestRoleAsync(role, cloud);
         roles.InstallRequested += (role, key) => _ = InstallRoleAsync(role, key);
         roles.InstallCancelRequested += () => _install?.Cancel();

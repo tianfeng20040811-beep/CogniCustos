@@ -9,11 +9,45 @@ public enum MailCategory { Notice, Exam, Assignment, Admin, Event }
 
 public enum MailTimeKind { None, Range, Start, Deadline }
 
-public enum MailVerdict { Card, Routine, Promo, Duplicate, Old, Past }
+public enum MailVerdict { Card, Routine, Promo, Duplicate, Old, Past, Before }
 
 /// <summary>Design 11, F10: one mail newly read in a read, for "这次读到的邮件".</summary>
 public sealed record MailReadItem(string Key, string Subject, string SenderName, string SenderAddress,
-    DateTime? SentAt, MailVerdict Verdict, int Attachments);
+    DateTime? SentAt, MailVerdict Verdict, int Attachments)
+{
+    /// <summary>Design 28, R25: set when the mail is from an important sender.</summary>
+    public MailListedInfo? Listed { get; init; }
+}
+
+/// <summary>Design 28: the five categories of mail from important senders.</summary>
+public enum MailTopic { Assignment, Exam, Change, Notice, Reply }
+
+/// <summary>Design 28, 4: what became of a mail's card (ApprovalGate status); None: no card.</summary>
+public enum MailCardState { None, Waiting, Confirmed, Dismissed }
+
+/// <summary>Design 28, R22: Ready (a summary), Waiting (not written yet), None (could not be written), NoModel.</summary>
+public enum MailSummaryState { Ready, Waiting, None, NoModel }
+
+/// <summary>Design 28, R21, R22: one mail from an important sender: the entry it matched, its category, summary and extracted facts.</summary>
+/// <remarks>AiOrder: design 39 Z6, the mail has a line giving an order to an AI; the row says it was ignored.</remarks>
+public sealed record MailListedInfo(string Entry, MailTopic Topic, bool ByModel, string? Summary, MailSummaryState SummaryState,
+    string? Date, string? Time, string? Place, IReadOnlyList<string> Links, IReadOnlyList<string> Attachments, MailCardState Card,
+    bool AiOrder = false);
+
+/// <summary>Design 28, R1–R3: what adding an entry did.</summary>
+public enum ImportantAddResult { Added, Full, Same, Bad, NotAvailable }
+
+/// <summary>Design 28, 4: a recent sender to pick from (not all ads, not on the list yet).</summary>
+public sealed record MailRecentSender(string Name, string Address, int Count);
+
+/// <summary>Design 28, R14: what one sorting round did; NoModel: there is no model on this computer.</summary>
+public sealed record MailDigestInfo(int Total, int Done, int Summaries, bool NoModel);
+
+/// <summary>Design 28, R26: one list entry with its mails since the start date (newest first, at most 30; More is the rest).</summary>
+public sealed record MailSenderGroup(string Entry, DateTime Since, IReadOnlyList<MailSenderMail> Mails, int More);
+
+/// <summary>Design 28, R26: one mail under its entry.</summary>
+public sealed record MailSenderMail(string Key, string Subject, DateTime? SentAt, string SenderAddress, MailVerdict Verdict, MailListedInfo Listed);
 
 public enum MailProblem { None, NotAvailable, NotSetUp, FolderMissing, FolderEmpty, NoMailboxSelected, ThunderbirdMissing, Busy, Failed, BadFolder, OwnFolder }
 
@@ -31,7 +65,11 @@ public sealed record MailCardInfo(
     bool HasEvent, DateTime? Date, string? Start, string? End, string? Place, DateTime? TaskDue,
     MailTimeKind TimeKind, string? FoundClock, string? Evidence, bool Edited,
     string ReadId, DateTime? ReadAt, bool AutoRead,
-    bool CanConfirm = true);
+    bool CanConfirm = true)
+{
+    /// <summary>Design 28, R23: set when the mail is from an important sender.</summary>
+    public MailListedInfo? Listed { get; init; }
+}
 
 /// <summary>What one mail read did, as the status line and the settings page say it.</summary>
 public sealed record MailReadResult(string ReadId, DateTime At, bool Automatic,
@@ -40,6 +78,9 @@ public sealed record MailReadResult(string ReadId, DateTime At, bool Automatic,
 {
     /// <summary>Review T4 (12-07): mails read before and judged again by "check the last two weeks again".</summary>
     public int Rechecked { get; init; }
+
+    /// <summary>Design 28: mails from important senders handled in this read.</summary>
+    public int Listed { get; init; }
 
     public static MailReadResult NotWired { get; } = new("", DateTime.MinValue, false, 0, 0, 0, 0, 0, 0, 0,
         false, MailProblem.NotAvailable, MailProblem.None, MailNextStep.None);

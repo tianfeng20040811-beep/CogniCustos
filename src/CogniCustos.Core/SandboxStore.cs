@@ -10,7 +10,11 @@ public sealed record RequestTrace(string Question, string Model, IReadOnlyList<s
 
 /// <summary>A stored request record. The answer is the model's own words until the student marks it checked.</summary>
 public sealed record StoredRequest(DateTimeOffset At, string Question, string Model, IReadOnlyList<string> Retrieved,
-    IReadOnlyList<string> Proposals, string Answer, int AnswerId, bool Verified, string? Route = null);
+    IReadOnlyList<string> Proposals, string Answer, int AnswerId, bool Verified, string? Route = null)
+{
+    /// <summary>Design 21, X12: the student marked the answer as not right (kept, shown as such, never given to a model).</summary>
+    public bool Wrong { get; init; }
+}
 
 /// <summary>
 /// The sandbox partition (docs/PARTITION-MODEL.md §1.2): a text-only workspace the AI
@@ -192,6 +196,25 @@ public sealed class SandboxStore : ISandbox
         finally { _gate.Release(); }
     }
 
+    /// <summary>Design 21, X12: an unchecked record marked "not right" (true), or such a mark undone back to unchecked (false).</summary>
+    public bool MarkWrong(int entryId, bool wrong)
+    {
+        if (_connectionString is null) return false;
+
+        _gate.Wait();
+        try
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = wrong
+                ? "UPDATE sandbox_entries SET status = 'wrong' WHERE id = $id AND status NOT IN ('verified', 'wrong');"
+                : "UPDATE sandbox_entries SET status = 'unverified' WHERE id = $id AND status = 'wrong';";
+            cmd.Parameters.AddWithValue("$id", entryId);
+            return cmd.ExecuteNonQuery() > 0;
+        }
+        finally { _gate.Release(); }
+    }
+
     public void RecordRequest(RequestTrace trace)
     {
         if (_connectionString is null) return;
@@ -248,7 +271,7 @@ public sealed class SandboxStore : ISandbox
                 DateTimeOffset.TryParse(g.First().At, out var at);
                 var route = g.FirstOrDefault(r => r.Kind == "route").Text;
                 return new StoredRequest(at, One("request"), One("model"), All("retrieved"), All("plan"),
-                    One("answer"), answer.Id, answer.Status == "verified", string.IsNullOrEmpty(route) ? null : route);
+                    One("answer"), answer.Id, answer.Status == "verified", string.IsNullOrEmpty(route) ? null : route) { Wrong = answer.Status == "wrong" };
             })
             .ToList();
     }

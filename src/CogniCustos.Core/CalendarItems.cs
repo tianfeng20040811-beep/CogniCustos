@@ -10,8 +10,10 @@ namespace CogniCustos.Core;
 /// <param name="End">The block's end when it reads and is later than the start.</param>
 /// <param name="RawTime">For an unclear block, its stored "start–end"; otherwise empty.</param>
 /// <param name="PairedTaskId">A timed block that is one thing with a task of the same name (R3): that task.</param>
+/// <param name="Link">Design 26: a block's class link; deadlines have none.</param>
 public sealed record CalendarItem(
-    string Kind, int Id, DateOnly Day, string Clock, TimeOnly? Start, TimeOnly? End, string Title, string RawTime, int? PairedTaskId)
+    string Kind, int Id, DateOnly Day, string Clock, TimeOnly? Start, TimeOnly? End, string Title, string RawTime, int? PairedTaskId,
+    string? Link = null)
 {
     public const string Entry = "entry", Deadline = "deadline";
     public const string Timed = "timed", AllDay = "allday", Unclear = "unclear";
@@ -78,7 +80,7 @@ public static class CalendarItems
 
             items.Add(new CalendarItem(CalendarItem.Entry, block.Id, day, clock,
                 clock == CalendarItem.Timed ? start : null, usableEnd, block.Title ?? "",
-                clock == CalendarItem.Unclear ? $"{block.Start}–{block.End}" : "", paired));
+                clock == CalendarItem.Unclear ? $"{block.Start}–{block.End}" : "", paired, block.Link));
         }
 
         foreach (var (task, day, time) in dated)

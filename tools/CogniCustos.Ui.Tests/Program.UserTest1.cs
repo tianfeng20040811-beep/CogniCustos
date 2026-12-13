@@ -18,13 +18,13 @@ internal static partial class Program
         {
             vm.Reader.OpenPreview("demo.pdf");
             PumpUntil(() => vm.Reader.Contents.Count > 1, "the page index");
-            var row = vm.Reader.Contents.Last();
-            var button = w.GetVisualDescendants().OfType<Button>().First(b => b.DataContext == row);
-            Check(button.CommandParameter == row, "the index row does not pass itself to the jump");
+            // design 27, R1 and R2: a row per page; its tip is the page's first line
+            var row = (ReaderPageRow)vm.Reader.Contents.Last();
+            var button = w.GetVisualDescendants().OfType<Button>().First(b => b.DataContext == row && b.Command == row.OpenCommand);
             button.Command!.Execute(button.CommandParameter);
             Pump();
-            Check(vm.Reader.CurrentPage == row.Page, $"the index row did not jump: page {vm.Reader.CurrentPage}, row {row.Page}");
-            Check(Equals(ToolTip.GetTip(button), row.Title), "the whole title is not the tip");
+            Check(vm.Reader.CurrentPage == row.Page && row.IsCurrent, $"the index row did not jump: page {vm.Reader.CurrentPage}, row {row.Page}");
+            Check(Equals(ToolTip.GetTip(button), row.Tip) && row.Tip.Length > 0, $"the tip is '{ToolTip.GetTip(button)}'");
             vm.Reader.Close();
         });
 

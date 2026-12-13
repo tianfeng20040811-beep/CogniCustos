@@ -4,15 +4,16 @@
 # once for each of the three models; save the output as 最新\实测记录_2026-12-10\演示路径_<model>.txt.
 # Pass: the proposed dates and times match design 35, 3.3; no invented values; both D2 questions answer
 # week 9 and the source includes the course plan, page 2.
-# The !press suffixes are not designed yet: fill them in when --ask-seq is merged (待定_第二轮.md, C).
+# !press takes the end of a button id: ok = 「Confirm and write it」 / 「Confirm all (n)」 (design 22, principle 6), all = 「Add all (n)」.
 
-# B1: a spoken request, confirmed (expect next Tuesday 20:00, "group discussion")
+# B1, B2: a spoken request (expect next Tuesday 20:00-21:00, the end estimated), then Confirm (written to the calendar)
 Add a group discussion next Tuesday at 8 pm
-!press confirm
+!press ok
 
-# B3: a picture of a notice, read as text (expect the two items of design 35, 3.3, step B3)
+# B3: a picture of a notice, read as text (expect the two items of design 35, 3.3, step B3). The program stages both at once
+# and offers 「Confirm all (2)」 (ok), not 「Add all (2)」 (all) as 3.3 says (7a3bbf9, all three models); ok writes both.
 Add these to my calendar | imagetext=notice.txt
-!press all
+!press ok
 
 # D2: a Chinese question over the English course plan (expect week 9; source: course plan, page 2)
 ABC123 的 Test 1 在第几周？

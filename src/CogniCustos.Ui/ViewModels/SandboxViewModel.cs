@@ -20,6 +20,9 @@ public sealed record SandboxRequest(DateTime At, string Question, string Model, 
     /// <summary>Who answered and how the request was sorted (design 05, L9); null on older records.</summary>
     public AnswerStamp? Stamp { get; init; }
     public AnswerRoute? Route { get; init; }
+
+    /// <summary>Design 21, X12: marked "not right" by the student.</summary>
+    public bool Wrong { get; init; }
 }
 
 /// <summary>One section on the page: what the AI (or the user) wrote there, editable in place.</summary>
@@ -119,6 +122,8 @@ public sealed class SandboxRequestRow
     {
         Request = request;
         CheckCommand = new RelayCommand(() => owner.MarkChecked(request.AnswerId));
+        WrongCommand = new RelayCommand(() => owner.MarkWrong(request.AnswerId, true));
+        UndoWrongCommand = new RelayCommand(() => owner.MarkWrong(request.AnswerId, false));
     }
 
     public SandboxRequest Request { get; }
@@ -153,9 +158,15 @@ public sealed class SandboxRequestRow
 
     public bool Checked => Request.Checked;
 
-    public bool Unchecked => !Request.Checked;
+    public bool Unchecked => !Request.Checked && !Request.Wrong;
+
+    public bool Wrong => Request.Wrong;
 
     public RelayCommand CheckCommand { get; }
+
+    public RelayCommand WrongCommand { get; }
+
+    public RelayCommand UndoWrongCommand { get; }
 
     private static string Lines(string headingKey, IReadOnlyList<string> lines)
     {
@@ -400,6 +411,11 @@ public sealed class SandboxViewModel : ObservableObject
     internal void MarkChecked(int entryId)
     {
         if (Run(() => _source.SandboxMarkChecked(entryId))) Refresh();
+    }
+
+    internal void MarkWrong(int entryId, bool wrong)
+    {
+        if (Run(() => _source.SandboxMarkWrong(entryId, wrong))) Refresh();
     }
 
     private void SaveGuidance()

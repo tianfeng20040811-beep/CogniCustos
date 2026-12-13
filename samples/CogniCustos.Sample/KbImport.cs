@@ -27,7 +27,10 @@ public static class KbImport
         foreach (var item in preview.Items)
             Console.WriteLine($"read     : {item.Name} -> {item.Problem}, pages {item.Pages}, passages {item.Passages}"
                               + (item.EmptyPages.Count > 0 ? $", no text on {string.Join(",", item.EmptyPages)}" : "")
-                              + (item.Replaces ? ", replaces the stored one" : ""));
+                              + (item.Replaces ? ", replaces the stored one" : "")
+                              + (item.ImagePages.Length > 0 ? $", read from pictures: pages {item.ImagePages}" : "")
+                              + (item.ImageSkipped > 0 ? $", {item.ImageSkipped} picture pages over the limit" : "")
+                              + (item.NoVision ? ", no vision model to read its pictures" : ""));
         var result = source.KnowledgeImportAsync(preview.Id).GetAwaiter().GetResult();
         foreach (var added in result.Imported) Console.WriteLine($"added    : #{added.DocumentId} {added.Name} ({added.Pages} pages, {added.Passages} passages)");
         if (result.Failure is not null) Console.WriteLine($"failed   : {result.Failure}");

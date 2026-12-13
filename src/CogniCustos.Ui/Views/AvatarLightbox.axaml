@@ -18,6 +18,13 @@
         <Image Name="AvatarLightboxImage" Source="{Binding Avatar.Image}" Stretch="UniformToFill"
                RenderOptions.BitmapInterpolationMode="HighQuality" />
       </Border>
+      <!-- design 21, Y6: a sideways phone picture is turned here, 90 degrees a press -->
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+        <Button Name="AvatarRotateLeft" Classes="mini" Height="36" Content="{DynamicResource Avatar.View.RotateLeft}"
+                Command="{Binding Avatar.RotateLeftCommand}" />
+        <Button Name="AvatarRotateRight" Classes="mini" Height="36" Content="{DynamicResource Avatar.View.RotateRight}"
+                Command="{Binding Avatar.RotateRightCommand}" />
+      </StackPanel>
       <TextBlock Name="AvatarLightboxSize" Text="{Binding Avatar.ViewSizeText}" FontSize="13" Foreground="#F2FFFFFF"
                  HorizontalAlignment="Center" />
       <TextBlock Name="AvatarLightboxSmall" Text="{Binding Avatar.SmallPictureText}" IsVisible="{Binding Avatar.IsSmallPicture}"

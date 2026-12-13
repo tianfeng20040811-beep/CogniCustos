@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.MailBySenderView"
+             x:DataType="vm:MailReportViewModel">
+  <!-- design 28, R26 (P2): 「按发件人看」, one block per list entry; each opens to its mails -->
+  <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0">
+    <ItemsControl Name="MailBySenderList" ItemsSource="{Binding Groups}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:MailSenderGroupRow">
+          <StackPanel Spacing="4" Margin="0,0,0,6">
+            <Button Classes="plainRow" MinHeight="40" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                    Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Head}">
+              <TextBlock Text="{Binding Head}" FontSize="13.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+            </Button>
+            <StackPanel IsVisible="{Binding Expanded}" Spacing="2" Margin="12,0,0,0">
+              <ItemsControl ItemsSource="{Binding Mails}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MailSenderMailRow">
+                    <StackPanel Spacing="2" Margin="0,4">
+                      <TextBlock Text="{Binding Subject}" FontSize="13.5" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding FromLine}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding TopicLine}" FontSize="12.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                      <TextBlock Text="{Binding FactsLine}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding State}" FontSize="12.5" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="link" FontSize="12.5" Content="{Binding OpenText}" Command="{Binding OpenCommand}" />
+                      </Grid>
+                      <!-- design 28, ruling 3: a mail that needs a reply can become one task proposal -->
+                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="12,0,0,6" x:DataType="vm:MailReplyTask" DataContext="{ReflectionBinding ReplyTask}"
+                                  IsVisible="{ReflectionBinding ., Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <Button Classes="mini" Content="{Binding Text}" Command="{Binding Command}" IsVisible="{Binding CanMake}" AutomationProperties.Name="{Binding Text}" />
+                        <TextBlock Text="{Binding State}" IsVisible="{Binding HasState}" FontSize="12.5" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                      </StackPanel>
+                      <Border Classes="hairline" Height="1" Background="{DynamicResource Hairline}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="{Binding MoreText}" IsVisible="{Binding HasMore}" FontSize="12.5" Foreground="{DynamicResource Text3}" />
+            </StackPanel>
+          </StackPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </ScrollViewer>
+</UserControl>

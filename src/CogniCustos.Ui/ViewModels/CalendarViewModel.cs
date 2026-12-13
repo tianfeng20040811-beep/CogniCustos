@@ -85,9 +85,12 @@ public sealed class CalendarEntryRow : ObservableObject
 {
     private bool _deleteArmed;
 
-    public CalendarEntryRow(CalendarEntry entry, Action<CalendarEntryRow> edit, Action<CalendarEntryRow> delete)
+    public CalendarEntryRow(CalendarEntry entry, Action<CalendarEntryRow> edit, Action<CalendarEntryRow> delete,
+        Action<CalendarEntryRow>? join = null)
     {
         Entry = entry;
+        _canJoin = join is not null;
+        JoinCommand = new RelayCommand(() => join?.Invoke(this));
         EditCommand = new RelayCommand(() => edit(this));
         DeleteCommand = new RelayCommand(() =>
         {
@@ -132,6 +135,17 @@ public sealed class CalendarEntryRow : ObservableObject
     public string DeleteText => Localizer.Get(_deleteArmed ? "Calendar.Row.ConfirmDelete" : "Calendar.Row.Delete");
 
     public string EditText => Localizer.Get("Calendar.Row.Edit");
+
+    private readonly bool _canJoin;
+
+    /// <summary>Design 26, section 4: an entry with a class link has 进入课堂 and the link's host beside it.</summary>
+    public bool HasLink => _canJoin && Entry.Link is not null;
+
+    public string LinkHost => Entry.Link?.Host ?? string.Empty;
+
+    public string JoinText => Localizer.Get("Link.Join");
+
+    public RelayCommand JoinCommand { get; }
 }
 
 /// <summary>
@@ -256,6 +270,7 @@ public sealed class CalendarViewModel : ObservableObject
     private string _formTitle = string.Empty;
     private string _formStart = "09:00";
     private string _formEnd = "10:00";
+    private string _formLink = string.Empty;
     private string _message = string.Empty;
     private bool _messageIsError;
 
@@ -367,6 +382,20 @@ public sealed class CalendarViewModel : ObservableObject
         get => _formEnd;
         set => Set(ref _formEnd, value ?? string.Empty);
     }
+
+    /// <summary>Design 26, R15: the class link as typed; empty is no link (and removes one when editing).</summary>
+    public string FormLink
+    {
+        get => _formLink;
+        set => Set(ref _formLink, value ?? string.Empty);
+    }
+
+    public string FormLinkLabel => Localizer.Get("Link.Label");
+
+    public string FormLinkHint => Localizer.Get("Link.Hint");
+
+    /// <summary>Design 26: 进入课堂 was pressed on a row; the window decides whether to ask first (R18).</summary>
+    public event Action<LinkView>? LinkRequested;
 
     /// <summary>The line under the form: what just happened, or why it did not.</summary>
     public string Message
@@ -494,7 +523,7 @@ public sealed class CalendarViewModel : ObservableObject
             DayEntries.Clear();
             DayRows.Clear();
 
-            var rows = entries.ToDictionary(e => CalendarItemView.Entry + ":" + e.Id, e => new CalendarEntryRow(e, BeginEdit, Delete));
+            var rows = entries.ToDictionary(e => CalendarItemView.Entry + ":" + e.Id, e => new CalendarEntryRow(e, BeginEdit, Delete, Join));
             foreach (var row in rows.Values) DayEntries.Add(row);
             foreach (var item in items)
             {
@@ -525,12 +554,18 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedDate));
     }
 
+    private void Join(CalendarEntryRow row)
+    {
+        if (row.Entry.Link is { } link) LinkRequested?.Invoke(link);
+    }
+
     private void BeginEdit(CalendarEntryRow row)
     {
         _editingId = row.Entry.Id;
         FormTitle = row.Entry.Title;
         FormStart = row.Entry.Start;
         FormEnd = row.Entry.End;
+        FormLink = row.Entry.Link?.Url ?? string.Empty;
         Message = string.Empty;
         NotifyFormMode();
     }
@@ -541,6 +576,7 @@ public sealed class CalendarViewModel : ObservableObject
         FormTitle = string.Empty;
         FormStart = "09:00";
         FormEnd = "10:00";
+        FormLink = string.Empty;
         Message = string.Empty;
         NotifyFormMode();
     }
@@ -594,10 +630,18 @@ public sealed class CalendarViewModel : ObservableObject
             startText = start.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
             endText = end.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
         }
+        // design 26, R15: a link that is not http(s) is not saved; empty means no link (when editing: the link is removed)
+        var link = _formLink.Trim();
+        if (link.Length > 0 && LinkView.Valid(link) is null)
+        {
+            ShowError("Link.Invalid");
+            return;
+        }
+
         var wasEditing = IsEditing;
         var refused = wasEditing
-            ? _source.UpdateCalendarEntry(_editingId!, _selectedDate, startText, endText, title)
-            : _source.AddCalendarEntry(_selectedDate, startText, endText, title);
+            ? _source.UpdateCalendarEntry(_editingId!, _selectedDate, startText, endText, title, link)
+            : _source.AddCalendarEntry(_selectedDate, startText, endText, title, link.Length == 0 ? null : link);
 
         if (refused is not null)
         {
@@ -888,9 +932,14 @@ public sealed class CalendarViewModel : ObservableObject
     /// <summary>Called by the drag handler in the view; keeps the window inside the canvas.</summary>
     public void MoveTo(double x, double y)
     {
-        X = Math.Clamp(x, 0, 1280 - WidthValue);
-        Y = Math.Clamp(y, 0, 720 - WindowHeight);
+        // design 24, R2b: inside the shell's canvas, which is no longer always 1280x720; never a negative upper bound
+        X = Math.Clamp(x, 0, Math.Max(0, CanvasWidth - WidthValue));
+        Y = Math.Clamp(y, 0, Math.Max(0, CanvasHeight - WindowHeight));
     }
+
+    /// <summary>The shell's logical canvas (design 24, R2b), set by the shell when the window changes size.</summary>
+    public double CanvasWidth { get; set; } = 1280;
+    public double CanvasHeight { get; set; } = 720;
 
     /// <summary>Language switch: the grid headers and titles are localised.</summary>
     public void RefreshText()
@@ -905,6 +954,8 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(FormTitleLabel));
         OnPropertyChanged(nameof(FormStartLabel));
         OnPropertyChanged(nameof(FormEndLabel));
+        OnPropertyChanged(nameof(FormLinkLabel));
+        OnPropertyChanged(nameof(FormLinkHint));
         OnPropertyChanged(nameof(CancelText));
         NotifyFormMode();
         BuildGrid();

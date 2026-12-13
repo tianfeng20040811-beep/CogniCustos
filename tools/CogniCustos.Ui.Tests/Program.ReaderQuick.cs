@@ -18,7 +18,10 @@ internal sealed class QuickReader : IReaderService
     public string Title => "SAD Lecture 5.pdf";
     public int PageCount => 5;
     public string? Open(string path) => null;
-    public ReaderPageImage Render(int page, int targetWidth) => new(new byte[40 * 40 * 4], 40, 40);
+    /// <summary>Design 21, Y7: when set, a page drawn through it (null or a throw is a page that cannot be drawn).</summary>
+    public Func<int, ReaderPageImage?>? RenderHook { get; set; }
+
+    public ReaderPageImage? Render(int page, int targetWidth) => RenderHook is { } hook ? hook(page) : new(new byte[40 * 40 * 4], 40, 40);
     public string PageText(int page) => "page " + page;
     public string TextIn(int page, double x0, double y0, double x1, double y1) => Selected;
     public Task<ReaderOutline> OutlineAsync(CancellationToken ct = default) => Task.FromResult(new ReaderOutline("", []));
@@ -36,6 +39,41 @@ internal sealed class QuickReader : IReaderService
         Ran.Add(actionId);
         if (Hold is { } hold) await hold.Task;
         return Results.Count > 0 ? Results.Dequeue() : new ReaderActionResult(ReaderActionStatus.Ok, "result for " + actionId, "", "", Selected.Length, Selected.Length);
+    }
+
+    /// <summary>Design 27, 10.8: picture pages and a re-read that works or not.</summary>
+    public HashSet<int> PicturePages { get; } = [];
+    public bool Pictures { get; set; }
+    public bool RereadWorks { get; set; } = true;
+    public List<int> Reread { get; } = [];
+    public bool CanReadPictures => Pictures;
+    public bool IsPicturePage(int page) => PicturePages.Contains(page);
+
+    public Task<bool> RereadPictureAsync(int page, CancellationToken ct = default)
+    {
+        Reread.Add(page);
+        return Task.FromResult(RereadWorks);
+    }
+
+    /// <summary>Design 27, R81: the languages a map was asked for, in order.</summary>
+    public List<string?> MapLanguages { get; } = [];
+
+    public Task<ReaderActionResult> RunActionAsync(int page, double x0, double y0, double x1, double y1, string actionId, string? mapLanguage,
+        CancellationToken ct = default)
+    {
+        MapLanguages.Add(mapLanguage);
+        return RunActionAsync(page, x0, y0, x1, y1, actionId, ct);
+    }
+
+    /// <summary>Design 27 tests: what the look-up gives (null: the default, nothing).</summary>
+    public Func<IReadOnlyList<string>, CancellationToken, Task<ReaderEvidenceResult?>>? Evidence { get; set; }
+    public int EvidenceCalls { get; private set; }
+
+    public Task<ReaderEvidenceResult?> EvidenceAsync(int page, double x0, double y0, double x1, double y1, IReadOnlyList<string> points,
+        string modelId, bool cloud, TimeSpan limit, CancellationToken ct = default)
+    {
+        EvidenceCalls++;
+        return Evidence?.Invoke(points, ct) ?? Task.FromResult<ReaderEvidenceResult?>(null);
     }
 
     public void Close()
@@ -140,21 +178,24 @@ internal static partial class Program
         {
             var stub = new QuickReader();
             var vm = QuickReaderVm(stub);
-            Check(vm.QuickButtons.Select(b => b.Id).SequenceEqual(ReaderActionIds.BuiltIn), "the six are not in order");
+            Check(vm.QuickButtons.Select(b => b.Id).SequenceEqual(ReaderActionIds.BuiltIn), "the seven are not in order");
             var hidden = ReaderActionDefaults.Set().Actions.Select(a => a.Id == ReaderActionIds.Example ? a with { Hidden = true } : a).Reverse().ToList();
             vm.LoadQuickActions = () => hidden;
             vm.ReloadQuickActions();
-            Check(vm.QuickButtons.Count == 5 && vm.QuickButtons[0].Id == ReaderActionIds.MindMap, "hiding or order is not followed");
+            Check(vm.QuickButtons.Count == 6 && vm.QuickButtons[0].Id == ReaderActionIds.Approach, "hiding or order is not followed");
         });
 
         Test("reader_quick_buttons_need_a_text_selection", (_, _) =>
         {
             var stub = new QuickReader();
             var vm = QuickReaderVm(stub);
-            Check(!vm.QuickButtons[0].RunCommand.CanExecute(null) && vm.SelectionLabel == Localizer.Get("Reader.NoSelection"), "usable without a box");
+            // 12-10 walk-through ruling: with nothing boxed the press is taken, but it only says to box a part first
+            Check(vm.QuickButtons[0].RunCommand.CanExecute(null) && !vm.CanRunQuick && vm.SelectionLabel == Localizer.Get("Reader.NoSelection"), "usable without a box");
             stub.Selected = "";
             vm.SelectRectangle(0.1, 0.1, 0.5, 0.5);
-            Check(!vm.QuickButtons[0].RunCommand.CanExecute(null) && vm.SelectionLabel == Localizer.Get("Reader.SelectionPicture"), "usable on a picture");
+            // design 27, R53: without a vision model the row also says one would read it
+            Check(!vm.QuickButtons[0].RunCommand.CanExecute(null), "usable on a picture");
+            Check(vm.SelectionLabel == Localizer.Get("Reader.SelectionPicture") + " " + Localizer.Get("Import.Problem.NoVision"), $"the picture row says '{vm.SelectionLabel}'");
             stub.Selected = "Generalization lets a use case inherit.";
             vm.SelectRectangle(0.1, 0.1, 0.5, 0.5);
             Check(vm.QuickButtons.All(b => b.RunCommand.CanExecute(null)), "not usable with a text box");
@@ -171,8 +212,11 @@ internal static partial class Program
                 var buttons = bar.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
                 var tops = buttons.Select(b => Math.Round(b.TranslatePoint(new Avalonia.Point(0, 0), w)?.Y ?? -1)).Distinct().ToList();
                 var page = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PageHost");
-                Check(buttons.Count == 6 && tops.Count == 1, $"{language}: {buttons.Count} buttons on {tops.Count} rows");
-                Check(page.Bounds.Height >= 440, $"{language}: the page is only {page.Bounds.Height:0} high");
+                // design 33 (N2): seven built-ins; Chinese still fits one row (padding 8), the English names need a second
+                // row at 1280x720 even with the short names of the 12-10 ruling (about 546 of 502 px), which costs the page 42 px; ruled acceptable (待定 B, 12-10)
+                var chinese = language == Localizer.Chinese;
+                Check(buttons.Count == 7 && tops.Count <= (chinese ? 1 : 2), $"{language}: {buttons.Count} buttons on {tops.Count} rows");
+                Check(page.Bounds.Height >= (chinese ? 440 : 390), $"{language}: the page is only {page.Bounds.Height:0} high");
                 vm.Reader.Close();
             }
         });
@@ -217,7 +261,7 @@ internal static partial class Program
             vm.QuickButtons[1].RunCommand.Execute(null);
             Pump();
             Check(vm.QuickButtons.All(b => !b.RunCommand.CanExecute(null)) && !vm.AskCommand.CanExecute(null)
-                  && vm.FooterText == string.Format(Localizer.Get("Reader.Quick.Running"), vm.QuickButtons[1].Name) && vm.QuickButtons[1].IsRunning,
+                  && vm.FooterText == string.Format(Localizer.Get("Reader.Quick.Running"), vm.QuickButtons[1].FullName) && vm.QuickButtons[1].IsRunning,
                 "buttons stayed usable while a request ran");
             stub.Hold.SetResult();
             PumpUntil(() => !vm.IsAsking, "the result");
@@ -268,7 +312,7 @@ internal static partial class Program
             map.ToggleAllCommand.Execute(null);
             Check(!map.AllExpanded && map.OutlineRows.Count == 4 && map.ToggleAllText == Localizer.Get("Reader.Map.ExpandAll"), "collapse all");
             map.ToggleAllCommand.Execute(null);
-            Check(map.OutlineRows.Count == 10 && map.MapLabel == string.Format(Localizer.Get("Reader.Map.Label"), 1), "expand all or the label");
+            Check(map.OutlineRows.Count == 10 && map.MapLabel == map.EvidenceLabel, "expand all or the label (design 27, R27: the look-up label)");
         });
 
         Test("reader_mind_map_that_cannot_be_read_is_shown_as_text", (_, _) =>
@@ -363,7 +407,7 @@ internal static partial class Program
             Check(keys.IndexOf("Section.Reader") == keys.IndexOf("Section.Model") + 1, "the section is not after Model");
             vm.OpenSettingsSection("Section.Reader");
             var r = vm.Settings.Reader;
-            Check(vm.Settings.ShowReader && r.Rows.Count == 6 && r.LanguageIsAuto && r.DepthIsStandard && r.KeepTerms, "six rows and the default preferences");
+            Check(vm.Settings.ShowReader && r.Rows.Count == 7 && r.LanguageIsAuto && r.DepthIsStandard && r.KeepTerms, "seven rows and the default preferences");
             vm.ToggleSettingsCommand.Execute(null);
         });
 
@@ -376,7 +420,7 @@ internal static partial class Program
             r.EditName = Localizer.Get("Demo.Reader.Quick.Custom.Name");
             r.EditInstruction = Localizer.Get("Demo.Reader.Quick.Custom.Instruction");
             r.SaveEditCommand.Execute(null);
-            Check(source.ReaderActions().Actions.Count == 7 && !r.IsEditing, "adding did not reach the store");
+            Check(source.ReaderActions().Actions.Count == 8 && !r.IsEditing, "adding did not reach the store");
             var custom = r.Rows.Last();
             Check(!r.Rows[0].CanDelete && custom.CanDelete && !r.Rows[0].CanMoveUp, "delete or move-up is offered wrongly");
             r.Rows[1].IsShown = false;
@@ -388,9 +432,9 @@ internal static partial class Program
             r.SaveEditCommand.Execute(null);
             Check(source.ReaderActions().Actions.Last().Name == "Points", "editing did not reach the store");
             r.Rows.Last().DeleteCommand.Execute(null);
-            Check(source.ReaderActions().Actions.Count == 7 && r.Rows.Last().DeleteArmed, "one press deleted");
+            Check(source.ReaderActions().Actions.Count == 8 && r.Rows.Last().DeleteArmed, "one press deleted");
             r.Rows.Last().DeleteCommand.Execute(null);
-            Check(source.ReaderActions().Actions.Count == 6, "two presses did not delete");
+            Check(source.ReaderActions().Actions.Count == 7, "two presses did not delete");
         });
 
         Test("settings_reader_refuses_bad_input_with_a_reason", (_, _) =>
@@ -402,7 +446,7 @@ internal static partial class Program
             r.EditName = "九个汉字九个汉字九";
             r.EditInstruction = "x";
             r.SaveEditCommand.Execute(null);
-            Check(r.IsEditing && r.Error == Localizer.Get("Settings.Reader.Error.NameLong") && source.ReaderActions().Actions.Count == 6, "a long name was saved");
+            Check(r.IsEditing && r.Error == Localizer.Get("Settings.Reader.Error.NameLong") && source.ReaderActions().Actions.Count == 7, "a long name was saved");
             r.EditName = "ok";
             r.EditInstruction = " ";
             r.SaveEditCommand.Execute(null);
@@ -420,9 +464,9 @@ internal static partial class Program
             r.SaveEditCommand.Execute(null);
             r.SetDepthCommand.Execute(ReadingPreferences.Brief);
             r.ResetCommand.Execute(null);
-            Check(r.ResetArmed && source.ReaderActions().Actions.Count == 7, "one press reset");
+            Check(r.ResetArmed && source.ReaderActions().Actions.Count == 8, "one press reset");
             r.ResetCommand.Execute(null);
-            Check(!r.ResetArmed && source.ReaderActions().Actions.Count == 6 && source.ReaderActions().Preferences.Depth == ReadingPreferences.Brief,
+            Check(!r.ResetArmed && source.ReaderActions().Actions.Count == 7 && source.ReaderActions().Preferences.Depth == ReadingPreferences.Brief,
                 "reset did not keep the preferences or did not reset");
         });
 
@@ -465,7 +509,7 @@ internal static partial class Program
             r.SaveEditCommand.Execute(null);
             r.Rows[2].IsShown = false;
             shell.Reader.OpenPreview("demo.pdf");
-            Check(shell.Reader.QuickButtons.Count == 6 && shell.Reader.QuickButtons.Last().Name == "Mine"
+            Check(shell.Reader.QuickButtons.Count == 7 && shell.Reader.QuickButtons.Last().Name == "Mine"
                   && shell.Reader.QuickButtons.All(b => b.Id != ReaderActionIds.Example), "the bar did not follow the settings");
             shell.Reader.Close();
         });

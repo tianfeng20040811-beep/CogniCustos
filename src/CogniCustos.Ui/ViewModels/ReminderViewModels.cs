@@ -17,10 +17,11 @@ namespace CogniCustos.Ui.ViewModels;
 /// <param name="Timed">Null: a clock time other than 00:00 means it has one.</param>
 /// <param name="Priority">Card order, smaller first.</param>
 /// <param name="OverdueDays">Today minus the due day; 0 when not overdue.</param>
+/// <param name="Link">Design 26: a calendar entry's class link; null for a task, a waiting item or an entry without one.</param>
 public sealed record ReminderNotice(
     string Key, string Kind, string Title, DateTime At, DateTime? End,
     string Phase = "", string ItemRef = "", bool Reminding = true, bool? Timed = null,
-    int Priority = 0, int OverdueDays = 0, string? ProposalId = null)
+    int Priority = 0, int OverdueDays = 0, string? ProposalId = null, LinkView? Link = null)
 {
     public const string Later = "later", Soon = "soon", Started = "started", AllDayToday = "allday-today", Before = "before",
         DueTomorrow = "due-tomorrow", DueToday = "due-today", Overdue = "overdue";
@@ -46,8 +47,10 @@ public sealed class ReminderCard : ObservableObject
     private readonly bool _canComplete;
 
     public ReminderCard(ReminderNotice notice, Action<ReminderCard> dismiss, Action<ReminderCard> open, Func<DateTime>? today = null,
-        Action<ReminderCard>? complete = null)
+        Action<ReminderCard>? complete = null, Action<ReminderCard>? join = null)
     {
+        _canJoin = join is not null;
+        JoinCommand = new RelayCommand(() => join?.Invoke(this));
         Notice = notice;
         _today = today ?? (() => DateTime.Today);
         DismissCommand = new RelayCommand(() => dismiss(this));
@@ -64,7 +67,27 @@ public sealed class ReminderCard : ObservableObject
 
     public RelayCommand DoneCommand { get; }
 
+    private readonly bool _canJoin;
+
+    /// <summary>Design 26, section 4: an entry's card with a class link has 进入课堂 and the link's host beside it.</summary>
+    public bool HasLink => _canJoin && IsBlock && Notice.Link is not null;
+
+    public string LinkHost => Notice.Link?.Host ?? string.Empty;
+
+    public string JoinText => Localizer.Get("Link.Join");
+
+    public RelayCommand JoinCommand { get; }
+
     public ReminderNotice Notice { get; private set; }
+
+    private bool _isOut = true;
+
+    /// <summary>12-10 walk-through ruling: false while the card is folded into the "N 条提醒" button (off the today page).</summary>
+    public bool IsOut
+    {
+        get => _isOut;
+        set => Set(ref _isOut, value);
+    }
 
     public string Key => Notice.Key;
 
@@ -95,6 +118,8 @@ public sealed class ReminderCard : ObservableObject
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(IsBlock));
         OnPropertyChanged(nameof(HasDone));
+        OnPropertyChanged(nameof(HasLink));
+        OnPropertyChanged(nameof(LinkHost));
         RefreshText();
     }
 
@@ -107,6 +132,7 @@ public sealed class ReminderCard : ObservableObject
         OnPropertyChanged(nameof(Heading));
         OnPropertyChanged(nameof(When));
         OnPropertyChanged(nameof(OpenLabel));
+        OnPropertyChanged(nameof(JoinText));
     }
 
     public static string HeadingKey(ReminderNotice notice) => notice.Kind == WaitingKind ? "Reminder.Waiting" : notice.Phase switch

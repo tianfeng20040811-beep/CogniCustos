@@ -165,7 +165,7 @@ internal static partial class Program
         {
             var source = new RecordingSource();
             var answer = "第一点：先看第三章的例题。\n第二点：再做课后练习一到五。\n" + new string('长', 150);
-            source.NextReply = new AssistantReply(answer, ["（云端连不上，这次由本地模型 qwen2.5:3b 回答。）"]);
+            source.NextReply = new AssistantReply(answer, ["（云端连不上，这次由本机模型 qwen2.5:3b 回答。）"]);
             var shell = new ShellViewModel(source);
             var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
             window.Show();
@@ -282,7 +282,7 @@ internal static partial class Program
 
                 source.NextReply = new AssistantReply(
                     string.Join("\n", Enumerable.Range(1, 60).Select(i => $"第 {i} 步：看讲义第 {i} 页。")),
-                    ["（云端连不上，这次由本地模型 qwen2.5:3b 回答。）"]);
+                    ["（云端连不上，这次由本机模型 qwen2.5:3b 回答。）"]);
                 shell.InputText = "整本书怎么复习";
                 shell.SubmitInputCommand.Execute(null);
                 Pump();
@@ -716,7 +716,7 @@ internal static partial class Program
             Check(helpLabel.Text == "帮助", $"dynamic resource did not refresh: {helpLabel.Text}");
             Check(vm.NavLearning[0].Label == "今天", $"navigation labels did not refresh: {vm.NavLearning[0].Label}");
             Check(vm.Cards[1].Title == Localizer.Get("Card.Pending"), $"card title did not refresh: {vm.Cards[1].Title}");
-            Check(vm.Cards[1].Title == "待办事项", $"unexpected pending title: {vm.Cards[1].Title}");
+            Check(vm.Cards[1].Title == "待确认", $"unexpected pending title: {vm.Cards[1].Title}");
         });
 
         // ---- language picker: the button always shows the language the UI is in ----
@@ -762,7 +762,7 @@ internal static partial class Program
             Check(w.Title == Localizer.Get("Window.Main.Title"), $"title not applied on open: {w.Title}");
             vm.SetLanguageCommand.Execute("zh");
             Pump();
-            Check(w.Title?.Contains("沙箱") == true, $"title did not follow the language: {w.Title}");
+            Check(w.Title == "CogniCustos 学习助手", $"title did not follow the language: {w.Title}"); // design 25: no "UI 沙箱" in the title
         });
 
         // ---- every resource key bound in XAML must exist, and exist in both catalogs ----
@@ -912,7 +912,7 @@ internal static partial class Program
         Test("settings_lists_only_sections_that_do_something", (vm, _) =>
         {
             var listed = vm.Settings.Sections.Select(section => section.Key).ToList();
-            Check(listed.SequenceEqual(new[] { "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
+            Check(listed.SequenceEqual(new[] { "Section.General", "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
                 $"unexpected sections: {string.Join(", ", listed)}");
             Check(vm.Settings.Selected?.Key == "Section.Model", "settings must open on a section with content");
             foreach (var section in vm.Settings.Sections)
@@ -1903,9 +1903,12 @@ internal static partial class Program
             Pump();
             Check(shell.Settings.Model.IsModelPickerOpen, "Check did not open the model picker");
 
-            // choosing a model is what starts the download
+            // choosing a model asks first (design 39, Z13c R1); "Download" is what starts it
             shell.Settings.Model.PickModelCommand.Execute(
-                new LocalModelOption("rec-0.5b", "Qwen2.5 0.5B", "0.4 GB", true, false));
+                new LocalModelOption("rec-0.5b", "Qwen2.5 0.5B", "0.4 GB", true, false, SizeGb: 0.4));
+            Check(shell.Settings.Model.IsDownloadAskOpen, "choosing a model did not ask first");
+            Check(source.InstallCalls == 0, "the download started before the answer");
+            shell.Settings.Model.ConfirmDownloadCommand.Execute(null);
             for (var i = 0; i < 12; i++)
             {
                 Dispatcher.UIThread.RunJobs();
@@ -3553,12 +3556,12 @@ internal static partial class Program
         });
 
         // ---- proportional scaling ----
-        Test("canvas_scales_uniformly_at_1024x576", (_, w) => AssertScale(w, 0.8), 1024, 576);
-        Test("canvas_scales_uniformly_at_1280x720", (_, w) => AssertScale(w, 1.0), 1280, 720);
-        Test("canvas_scales_uniformly_at_1600x900", (_, w) => AssertScale(w, 1.25), 1600, 900);
-        Test("canvas_scales_uniformly_at_1920x1080", (_, w) => AssertScale(w, 1.5), 1920, 1080);
-        Test("canvas_scales_uniformly_at_2560x1440", (_, w) => AssertScale(w, 2.0), 2560, 1440);
-        Test("canvas_letterboxes_at_4x3", (_, w) => AssertScale(w, 0.8), 1024, 768);
+        Test("canvas_scales_uniformly_at_1024x576", (vm, w) => { vm.IsFixedLayout = true; Pump(); AssertScale(w, 0.8); }, 1024, 576);
+        Test("canvas_scales_uniformly_at_1280x720", (vm, w) => { vm.IsFixedLayout = true; Pump(); AssertScale(w, 1.0); }, 1280, 720);
+        Test("canvas_scales_uniformly_at_1600x900", (vm, w) => { vm.IsFixedLayout = true; Pump(); AssertScale(w, 1.25); }, 1600, 900);
+        Test("canvas_scales_uniformly_at_1920x1080", (vm, w) => { vm.IsFixedLayout = true; Pump(); AssertScale(w, 1.5); }, 1920, 1080);
+        Test("canvas_scales_uniformly_at_2560x1440", (vm, w) => { vm.IsFixedLayout = true; Pump(); AssertScale(w, 2.0); }, 2560, 1440);
+        Test("canvas_letterboxes_at_4x3", (vm, w) => { vm.IsFixedLayout = true; Pump(); AssertScale(w, 0.8); }, 1024, 768);
 
         // ---- point read ----
         Test("reader_opens_and_fills_summary_and_page_index", (_, _) =>
@@ -3575,8 +3578,10 @@ internal static partial class Program
             Check(shell.Reader.PageCount == 5, $"wrong page count {shell.Reader.PageCount}");
             Check(shell.Reader.HasPage, "the first page was not rendered");
             Check(shell.Reader.Summary == "summary text", "the summary did not arrive");
-            Check(shell.Reader.Contents.Count == 2, $"wrong index length {shell.Reader.Contents.Count}");
-            Check(shell.Reader.Contents[1].Page == 3, "the index rows lost their page numbers");
+            // design 27, R1: the contents are one row per page
+            Check(shell.Reader.Contents.Count == 5 && shell.Reader.PageRows.Count == 5, $"wrong index length {shell.Reader.Contents.Count}");
+            Check(shell.Reader.PageRows[2].Page == 3 && shell.Reader.PageRows[2].Display == string.Format(Localizer.Get("Reader.Page.Default"), 3),
+                $"the third row says '{shell.Reader.PageRows[2].Display}'");
         });
 
         Test("reader_selection_is_ordered_and_cleared_by_a_page_turn", (_, _) =>
@@ -4161,7 +4166,7 @@ internal static partial class Program
             vm.PlanStudyCommand.Execute(null);
             Pump();
             var discard = Find<Button>(w, "PlanDiscard");
-            Check(discard.Classes.Contains("ghost"), "discard is not the quiet button");
+            Check(discard.Classes.Contains("dangerOutline") && !discard.Classes.Contains("danger"), "discard is not the outlined first step (design 24, 3.3)");
             discard.Command!.Execute(null);
             Pump();
             Check(vm.StudyPlan.DiscardArmed && discard.Classes.Contains("danger") && vm.StudyPlanWaiting,
@@ -5062,25 +5067,54 @@ internal static partial class Program
         RouteTests();
         GuideChipTests();
         MailTodayTests();
+        ImportantSenderTests();
         MailReportTests();
         ReminderDoneTests();
+        LinkTests();
         ReaderQuickTests();
         AvatarTests();
         ReaderKeyTests();
         WaitingTests();
         MapViewTests();
+        NodeCardTests(); // design 33, N1
+        DocxTests(); // design 33, N3
+        FlowTests(); // design 33, N2
+        TodayRoomTests(); // 12-10 window-size rulings
+        ReminderFoldTests(); // 12-10 walk-through ruling
+        ReaderSmallTests(); // 12-10 walk-through ruling, close reading
         PlanIssueTests();
         CardRawTests();
         McpTests();
         GuidanceLabelTests();
         SearchTests();
+        CanvasTests();
         CalendarTailTests();
         LegendHeldTests();
         UserTest1Tests();
         ReaderColumnsTests();
         ReviewFix1207Tests();
-        TranslateTests(); // design 23, 7.2: Program.Translate.cs
+        TranslateTests();
+        A2Tests(); // design 23, 7.2: Program.Translate.cs
         UserTest1207Tests();
+        PicturePdfTests();
+        ContentsTests(); // design 27, R1-R7
+        HintTests(); // design 27, R60-R62
+        NamingTests(); // design 27, R10-R13
+        EvidenceTests(); // design 27, R20-R31
+        NotesExportTests(); // design 27, R40-R47
+        ReaderLanguageTests(); // design 23, S10
+        ModelListTests(); // design 39, Z13c and Z7 R6
+        QuitTests(); // design 21, Y4, Y5
+        AvatarRotateTests(); // design 21, Y6
+        PageFailTests(); // design 21, Y7
+        ButtonRoleTests(); // design 24, 3.3
+        WideTests(); // design 24, R2f2
+        MapLanguageTests(); // design 27, P2-b
+        MapTranslateTests(); // 12-10 ruling on P2-b
+        LangKeyCountTests(); // 12-10, merge check
+        HighlightTests(); // design 27, P2-a
+        TypedCompareTests(); // design 27, 10.3
+        RereadTests(); // design 27, 10.8
         SettingsKeptTests();
         // ---- the knowledge base, import and sources (design 06): Program.Knowledge.cs ----
         KnowledgeTests();
@@ -5097,6 +5131,9 @@ internal static partial class Program
         StudyKnowledgeTests();
         RawMaterialTests();
         PortalReadLinesTests();
+        SpeechUiTests(); // design 29: Program.Speech.cs
+        CutOffTests(); // design 25, T6
+        KnowledgeRowFitTests(); // design 25, S7: the knowledge row (line B)
 
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
@@ -5124,7 +5161,7 @@ internal static partial class Program
 
     // ---------- assertions ----------
 
-    /// <summary>The shell always lays out on the fixed 1280x720 canvas and is scaled by the Viewbox.</summary>
+    /// <summary>With the fixed layout the shell lays out on the 1280x720 canvas and is scaled by the Viewbox.</summary>
     private static void AssertScale(ShellWindow window, double expected)
     {
         var view = window.GetVisualDescendants().OfType<ShellView>().First();
@@ -5238,12 +5275,15 @@ internal static partial class Program
     private static T Find<T>(ShellWindow window, string name) where T : Control =>
         window.GetVisualDescendants().OfType<T>().First(c => c.Name == name);
 
-    /// <summary>Where a control is on the window, and how big.</summary>
-    private static Rect Rect(Visual visual, ShellWindow window)
-    {
-        var at = visual.TranslatePoint(new Point(0, 0), window) ?? new Point(double.NaN, double.NaN);
-        return new Rect(at, visual.Bounds.Size);
-    }
+    /// <summary>
+    /// Where a control is on the window (or under another visual), and how big: both corners go through the transforms, so
+    /// it holds under the canvas scale too. Not under that visual: NaN corners, which no comparison passes. The one helper
+    /// for all the UI tests (it replaced WindowRect, BoundsIn and Bounds).
+    /// </summary>
+    private static Rect Rect(Visual visual, Visual root) =>
+        visual.TransformToVisual(root) is { } m
+            ? new Rect(visual.Bounds.Size).TransformToAABB(m)
+            : new Rect(new Point(double.NaN, double.NaN), visual.Bounds.Size);
 
     /// <summary>The hint is localised; assert on the meaning, not one language.</summary>
     private static bool SaysStop(string text) =>
@@ -5828,7 +5868,7 @@ internal sealed class RefusingSource : IShellDataSource
 
     public Task<string?> AskAsync(string instruction) => Task.FromResult<string?>(null);
 
-    public string LocalModelStatus() => "未安装本地模型";
+    public string LocalModelStatus() => "还没装本机模型";
 
     public string? EnableOllama(string model) => "refused by the store";
 

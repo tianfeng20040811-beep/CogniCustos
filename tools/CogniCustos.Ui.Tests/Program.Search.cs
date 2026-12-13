@@ -25,12 +25,12 @@ internal static partial class Program
                     Check(layer.IsEffectivelyVisible, $"no search box on {page}");
                     var shown = narrow ? (Control)Find<Button>(w, "SearchGlassOnly") : Find<TextBox>(w, "SearchBox");
                     Check(shown.IsEffectivelyVisible, $"{(narrow ? "the magnifier" : "the box")} is not shown on {page}");
-                    var box = Bounds(shown, w);
+                    var box = Rect(shown, w);
                     var area = Find<Grid>(w, "PageArea");
                     var hit = area.GetVisualDescendants().OfType<Control>()
                         .Where(c => c is Button or TextBlock or TextBox && c.IsEffectivelyVisible && c.Bounds.Width > 0
                                     && !layer.IsVisualAncestorOf(c) && c != layer)
-                        .FirstOrDefault(c => Bounds(c, w).Intersects(box));
+                        .FirstOrDefault(c => Rect(c, w).Intersects(box));
                     Check(hit is null, $"on {page} ({(narrow ? "narrow" : "wide")}) the box covers {hit?.GetType().Name} '{(hit as TextBlock)?.Text ?? hit?.Name}'");
                 }
             }
@@ -130,7 +130,4 @@ internal static partial class Program
         while (!task.IsCompleted && DateTime.Now < until) Pump();
         Check(task.IsCompleted, "the search did not finish");
     }
-
-    private static Rect Bounds(Control c, Visual root) =>
-        c.TranslatePoint(new Point(0, 0), root) is { } at ? new Rect(at, c.Bounds.Size) : default;
 }

@@ -203,4 +203,15 @@
   <!-- Database cylinder drawn by hand: MDL2 has no database glyph. -->
   <StreamGeometry x:Key="GeoDataBase">M2,4.5 A7,2.6 0 1 0 16,4.5 A7,2.6 0 1 0 2,4.5 M2,4.5 V13.5 A7,2.6 0 0 0 16,13.5 V4.5 M2,9 A7,2.6 0 0 0 16,9</StreamGeometry>
 
+  <!-- design 27, R73: the reader's highlight colours (the same in both themes, under dark ink; ReaderHighlights.Colours
+       holds the same values). ReaderHighlight is the chosen one; the reader page replaces it from the setting. -->
+  <SolidColorBrush x:Key="HighlightYellow" Color="#FFE58A" />
+  <SolidColorBrush x:Key="HighlightGreen" Color="#B7EBC0" />
+  <SolidColorBrush x:Key="HighlightBlue" Color="#BFDDFF" />
+  <SolidColorBrush x:Key="HighlightPink" Color="#FFC9DE" />
+  <SolidColorBrush x:Key="HighlightOrange" Color="#FFD0A1" />
+  <SolidColorBrush x:Key="ReaderHighlight" Color="#FFE58A" />
+  <SolidColorBrush x:Key="ReaderHighlightInk" Color="#1A1A1A" />
+  <SolidColorBrush x:Key="HighlightSwatchEdge" Color="#33000000" />
+
 </ResourceDictionary>

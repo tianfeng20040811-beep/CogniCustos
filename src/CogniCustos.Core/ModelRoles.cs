@@ -2,7 +2,7 @@ using CogniCustos.Contracts;
 
 namespace CogniCustos.Core;
 
-public enum ModelEngine { None, BuiltIn, Ollama, OllamaElsewhere, Cloud, WindowsSpeech }
+public enum ModelEngine { None, BuiltIn, Ollama, OllamaElsewhere, Cloud, WindowsSpeech, LocalSpeech }
 
 /// <summary>The six state words (design 04, M7).</summary>
 public enum ModelState { Ready, NotRunning, NotInstalled, NotConfigured, Untested, Failed, NotLocal }
@@ -26,7 +26,7 @@ public sealed record CloudLine(bool Configured, bool Enabled, string Model, stri
 public sealed record ModelRoleStatus(ModelRole Role, string SelectedKey, ModelEngine Engine, string Name, ModelState State,
     string Basis, DateTimeOffset? BasisAt, string Detail,
     IReadOnlyList<ModelOption> Options, IReadOnlyList<string> NextInLine, string? AnsweringInstead, bool Borrowed, bool InUse,
-    RoleInstallOffer? Install, CloudLine? Cloud);
+    RoleInstallOffer? Install, CloudLine? Cloud, string? Notice = null);
 
 public sealed record OllamaTags(bool Running, IReadOnlyList<string> Models);
 
@@ -72,6 +72,12 @@ public sealed class ModelRoleService
     public Func<string, CancellationToken, Task<OllamaTags>> OllamaList { get; set; } = (_, _) => Task.FromResult(new OllamaTags(false, []));
 
     public Func<SpeechInfo>? SpeechStatus { get; set; }
+
+    /// <summary>Design 29, R19: the local speech model is the chosen engine (it may be falling back to Windows).</summary>
+    public Func<bool>? SpeechWantsModel { get; set; }
+
+    /// <summary>R19: choose the local model (true) or Windows (false); saved in the settings. Null on success, else why.</summary>
+    public Func<bool, string?>? SpeechChoose { get; set; }
 
     public Func<string, CancellationToken, Task<RoleTestResult>>? VisionTest { get; set; }
 
@@ -287,33 +293,48 @@ public sealed class ModelRoleService
         new(ModelRole.Embedding, "none", ModelEngine.None, string.Empty, ModelState.NotInstalled, "none", null, string.Empty,
             [new ModelOption("none", ModelEngine.None, string.Empty, false, "embedding-unused")], [], null, false, EmbeddingInUse, null, null);
 
+    /// <summary>Design 29, R22: the turbo download offered in the speech row (null when it is there or not wanted).</summary>
+    public Func<RoleInstallOffer?>? SpeechInstallOffer { get; set; }
+
+    /// <summary>Design 29, R22: downloads the turbo speech model into the speech folder.</summary>
+    public Func<IProgress<double>?, CancellationToken, Task<(bool Ok, string Message)>>? SpeechInstall { get; set; }
+
     private ModelRoleStatus Speech()
     {
         var info = _speech;
         var ready = info is { Available: true };
+        // design 29, R19: two choices, the local model first (the default); the row follows what really answers
         var options = new List<ModelOption>
         {
+            new("speech-model", ModelEngine.LocalSpeech, string.Empty, true, null),
             new("windows", ModelEngine.WindowsSpeech, string.Empty, true, null),
-            new("speech-model", ModelEngine.None, string.Empty, false, "speech-model"),
         };
+        var wants = SpeechWantsModel?.Invoke() ?? false;
+        var answering = info?.Engine.StartsWith("model:", StringComparison.Ordinal) == true ? ModelEngine.LocalSpeech : ModelEngine.WindowsSpeech;
         var (state, basis, at, detail) = ready
             ? (ModelState.Ready, "speech", _probedAt, info!.Detail)
             : (ModelState.NotInstalled, "none", _probedAt, info?.Detail ?? string.Empty);
-        return new ModelRoleStatus(ModelRole.SpeechToText, "windows", ModelEngine.WindowsSpeech, string.Empty, state, basis, at, detail,
-            options, [], null, false, true, null, null);
+        return new ModelRoleStatus(ModelRole.SpeechToText, wants ? "speech-model" : "windows", answering, string.Empty, state, basis, at, detail,
+            options, [], wants && answering == ModelEngine.WindowsSpeech ? "windows" : null, false, true,
+            wants ? SpeechInstallOffer?.Invoke() : null, null);
     }
 
     private ModelRoleStatus Vision()
     {
         var saved = SettingsStore.Load(_settingsPath).VisionModel;
-        var configured = string.IsNullOrWhiteSpace(saved) ? RecommendedVision : saved;
+        // design 21, X4: a saved vision model that runs in the cloud, or is no longer in this computer's Ollama, counts as not
+        // set: the recommended local one is used, and for a cloud one the row says so
+        var savedCloud = !string.IsNullOrWhiteSpace(saved) && LocalModelService.IsHostedModel(saved);
+        var savedGone = !savedCloud && !string.IsNullOrWhiteSpace(saved) && _visionTags is { Running: true }
+                        && PickVisionTag(saved, _visionTags.Models) is null;
+        var configured = string.IsNullOrWhiteSpace(saved) || savedCloud || savedGone ? RecommendedVision : saved!;
         var options = new List<ModelOption>();
         if (_visionTags is { Running: true })
             // review round 3 (rows-ui-1): a hosted (cloud) tag is never offered, as in the reasoning row; pictures stay on this computer
             foreach (var name in _visionTags.Models.Where(n => Seeing.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase)) && !LocalModelService.IsHostedModel(n)))
                 options.Add(new ModelOption("ollama:" + name, ModelEngine.Ollama, name, true, null));
         // review 3 #16c: the same choice the picture path makes (PickVisionTag), so a Ready row is a model pictures really use
-        var notLocal = !_local.OllamaIsLocal || LocalModelService.IsHostedModel(configured);
+        var notLocal = !_local.OllamaIsLocal;
         var picked = !notLocal && _visionTags is { Running: true } ? PickVisionTag(configured, _visionTags.Models) : null;
         var model = picked ?? configured;
         var key = "ollama:" + model;
@@ -335,7 +356,14 @@ public sealed class ModelRoleService
         var offer = !notLocal && OllamaPull is not null && _visionTags is { Running: true } && !Has(_visionTags, RecommendedVision) && (state == ModelState.NotInstalled || thinking)
             ? new RoleInstallOffer("ollama:" + RecommendedVision, RecommendedVision, RecommendedVisionGb, "ollama.com", "ollama") { Reason = thinking ? "thinking" : null }
             : null;
-        return new ModelRoleStatus(ModelRole.Vision, key, ModelEngine.Ollama, model, state, basis, at, detail, options, [], null, false, true, offer, null);
+        return new ModelRoleStatus(ModelRole.Vision, key, ModelEngine.Ollama, model, state, basis, at, detail, options, [], null, false, true, offer, null,
+            savedCloud ? "vision-cloud-replaced" : null);
+    }
+
+    /// <summary>Design 21, X4: the vision model the picture path uses for what Settings saved (a cloud name means the recommended one).</summary>
+    public static string EffectiveVision(string? saved, string fallback)
+    {
+        return string.IsNullOrWhiteSpace(saved) || LocalModelService.IsHostedModel(saved) ? fallback : saved;
     }
 
     /// <summary>
@@ -379,8 +407,10 @@ public sealed class ModelRoleService
                 VisionChanged?.Invoke(model);
                 result = (true, model);
                 break;
-            case ModelRole.SpeechToText when optionKey == "windows":
-                result = (true, string.Empty);
+            case ModelRole.SpeechToText when optionKey is "windows" or "speech-model":
+                // design 29, R19: saved, and the one VoiceInput switches at once
+                var refused = SpeechChoose?.Invoke(optionKey == "speech-model");
+                result = refused is null ? (true, string.Empty) : (false, refused);
                 break;
             default:
                 result = (false, PromptLanguage.L("这一项现在不能选。", "This cannot be chosen now."));
@@ -507,6 +537,21 @@ public sealed class ModelRoleService
     {
         if (role == ModelRole.Vision && optionKey == "ollama:" + RecommendedVision && OllamaPull is { } pull)
             return await PullVisionAsync(pull, progress, ct).ConfigureAwait(false);
+        if (role == ModelRole.SpeechToText && optionKey == "speech:" + SpeechModelCatalog.Turbo.Id && SpeechInstall is { } speechInstall)
+        {
+            if (!_download.Wait(0)) return (false, PromptLanguage.L("正在下载另一个模型。", "Another model is being downloaded."));
+            try
+            {
+                var result = await speechInstall(progress, ct).ConfigureAwait(false);
+                await SnapshotAsync(probe: true, ct).ConfigureAwait(false);
+                return result;
+            }
+            finally
+            {
+                _download.Release();
+            }
+        }
+
         if (role != ModelRole.Reasoning || !optionKey.StartsWith("builtin:", StringComparison.Ordinal)
             || LocalModelCatalog.ById(optionKey["builtin:".Length..]) is not { } choice)
             return (false, PromptLanguage.L("这一项这一版不能安装。", "This cannot be installed in this version."));

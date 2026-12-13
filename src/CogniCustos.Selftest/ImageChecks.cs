@@ -62,7 +62,8 @@ internal static partial class Program
                                    && sent.First is null && sent.DateOnly is null);
         });
 
-        await Check("image: a picture alone stages one card from its text, a model's tool call runs nothing, and the same picture twice stages one", async () =>
+        // design 22a, P9: a picture alone stages nothing; its item is a button, and the press stages it (before: staged at once)
+        await Check("image: a picture alone stages nothing and offers its item as a button; a model's tool call runs nothing; the press stages one, the same item again none", async () =>
         {
             var folder = Own("image");
             try
@@ -74,17 +75,19 @@ internal static partial class Program
                     """{"action":"answer","text":"这是一条期中测验的通知。"}"""));
                 var reading = await rt.ReadImageAsync(TinyPng);
                 var reply = await rt.ChatReplyWithImageAsync("", reading);
-                var pending = rt.Gate.Pending();
-                var again = await rt.ChatReplyWithImageAsync("", await rt.ReadImageAsync(TinyPng));
+                var alone = rt.Gate.Pending().Count;
                 var record = ((SandboxStore)rt.Sandbox).Requests(1).First();
+                var button = reply.Actions?.FirstOrDefault(a => a.Label.Contains("SDLC"));
+                if (button is not null) await rt.ChatChoiceAsync(button.Id, button.Label);
+                var pending = rt.Gate.Pending();
+                var again = await rt.ChatReplyWithImageAsync("帮我加进日历", await rt.ReadImageAsync(TinyPng));
                 var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
                     .Where(f => !f.Contains("cognicustos.db") && File.ReadAllBytes(f).Take(4).SequenceEqual(TinyPng.Take(4))).ToList();
-                Console.WriteLine($"      read {reading.Outcome} '{reading.Model}'; pending {pending.Count} ({pending.FirstOrDefault()?.Title}); again pending {rt.Gate.Pending().Count}; record '{record.Question}' model '{record.Model}'; png files {files.Count}");
-                return reading.Ok && reply.ImageProposalId is not null && pending.Count == 1 && pending[0].Title.Contains("SDLC")
+                Console.WriteLine($"      read {reading.Outcome} '{reading.Model}'; alone {alone} [{string.Join(" | ", reply.Actions?.Select(a => a.Label) ?? [])}]; pressed pending {pending.Count} ({pending.FirstOrDefault()?.Title}); again '{again.Answer}' pending {rt.Gate.Pending().Count}; record '{record.Question}' model '{record.Model}'; png files {files.Count}");
+                return reading.Ok && reply.ImageProposalId is null && alone == 0 && button is not null && pending.Count == 1 && pending[0].Title.Contains("SDLC")
                        && !pending.Any(p => p.Title.Contains("model made this"))
                        && reply.Notes.Any(n => n.Contains("qwen3-vl:2b")) && rt.Gate.Pending().Count == 1
-                       // review 12-07: the program's reason closes the answer (no longer a note under it)
-                       && again.Answer.EndsWith("待确认里已经有这一条，没有再提。") && !again.Notes.Any(n => n.Contains("已经有这一条")) && record.Question == "（只发了图片）"
+                       && again.Answer.Contains("已经有这一条") && record.Question == "（只发了图片）"
                        && record.Model.StartsWith("qwen3-vl:2b", StringComparison.Ordinal) && files.Count == 0;
             }
             finally { Drop(folder); }
@@ -159,7 +162,7 @@ internal static partial class Program
                 var other = ImageMessages.Day(new DateTime(2027, 11, 16), today);
                 var said = ImageMessages.PastWritten(ImageMessages.Day(new DateTime(2026, 11, 26), today), "周四", "17:30", "19:00");
                 return Task.FromResult(plain == "11/26" && other == "2027/11/16" && ImageMessages.Day(new DateTime(2027, 1, 2), today, "M/d") == "2027/1/2"
-                                       && said == "图里的安排是 11/26（周四）17:30–19:00，已经过去了，没有提日程。");
+                                       && said == "图里的安排是 11/26（周四）17:30–19:00，已经过去了，没有提议。");
             }
             finally { PromptLanguage.Set(was); }
         });
@@ -181,10 +184,12 @@ internal static partial class Program
                 var callsAfterOnly = model.Users.Count;
                 var more = await rt.ChatReplyWithImageAsync("帮我添加进去，这是什么课？", await rt.ReadImageAsync(TinyPng));
                 var told = model.Users.LastOrDefault() ?? string.Empty;
-                Console.WriteLine($"      only: by program {only.ByProgram} '{only.Answer}' (model calls {callsAfterOnly}); more: model told the reason {told.Contains("没有从图里提日程")}");
-                return only.ByProgram && callsAfterOnly == 0 && only.Answer.Contains($"{lastYear}/11/26") && only.Answer.Contains("已经过去了")
-                       && !only.Answer.Contains("抱歉") && rt.Gate.Pending().Count == 0
-                       && model.Users.Count >= 1 && told.Contains("没有从图里提日程") && told.Contains("已经过去了");
+                Console.WriteLine($"      only: by program {only.ByProgram} '{only.Answer}' [{string.Join(" | ", only.Actions?.Select(a => a.Label) ?? [])}] (model calls {callsAfterOnly}); more '{more.Answer}'");
+                // design 22a, P8 and X2: the one item has passed, so the program asks T9 with two buttons (before: "已经过去了，没有提日程");
+                // the question in "…，这是什么课？" is not answered on this turn (待定 A｜22a)
+                return only.ByProgram && callsAfterOnly == 0 && only.Answer.Contains("11月26日") && only.Answer.Contains("已经过去了") && only.Answer.Contains("还要加吗")
+                       && only.Actions is { Count: 2 } && !only.Answer.Contains("抱歉") && rt.Gate.Pending().Count == 0
+                       && !StagedTruth.Claims(more.Answer);
             }
             finally { Drop(folder); }
         });
@@ -232,7 +237,7 @@ internal static partial class Program
             PromptLanguage.Set(was);
             Console.WriteLine($"      pure missed [{string.Join(" | ", missedPure)}] wrong [{string.Join(" | ", wrongPure)}]; claims missed [{string.Join(" | ", missed)}] advice caught [{string.Join(" | ", wrong)}]; '{guessed}'");
             return Task.FromResult(missedPure.Count == 0 && wrongPure.Count == 0 && missed.Count == 0 && wrong.Count == 0
-                                   && guessed == "图里的安排是 11/26（周四）17:30，已经过去了，没有提日程。");
+                                   && guessed == "图里的安排是 11/26（周四）17:30，已经过去了，没有提议。");
         });
 
         await Check("image review 12-07: nothing staged and the model claims an add: the claim goes and the program's reason closes; a guessed end is not shown", async () =>
@@ -251,9 +256,10 @@ internal static partial class Program
                 rt.Vision = new FakeVision($"Quiz 1: Thursday, 26 November {lastYear}, 5:30 PM");
                 var guessed = await rt.ChatReplyWithImageAsync("帮我加进日历", await rt.ReadImageAsync(TinyPng));
                 Console.WriteLine($"      '{reply.Answer.Replace("\n", "⏎")}'; guessed '{guessed.Answer}'");
-                return !reply.Answer.Contains("已经帮你") && !reply.Answer.Contains("我将") && reply.Answer.Contains("需要准备电脑")
-                       && reply.Answer.EndsWith("已经过去了，没有提日程。") && rt.Gate.Pending().Count == 0
-                       && guessed.ByProgram && guessed.Answer.Contains("17:30，已经过去了") && !guessed.Answer.Contains("18:30");
+                // design 22a, P8 and X2: a passed item is asked about (T9) by the program; no model claim reaches the student
+                return !reply.Answer.Contains("已经帮你") && !reply.Answer.Contains("我将") && !StagedTruth.Claims(reply.Answer)
+                       && reply.Answer.Contains("已经过去了") && rt.Gate.Pending().Count == 0
+                       && guessed.ByProgram && guessed.Answer.Contains("已经过去了") && !guessed.Answer.Contains("18:30");
             }
             finally
             {
@@ -281,7 +287,9 @@ internal static partial class Program
                 rt.Vision = new FakeVision(text);
                 rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"好的。"}"""));
                 var reading = await rt.ReadImageAsync(TinyPng);
-                var none = await rt.ChatReplyWithImageAsync("帮我把小组展示加进日历", reading);
+                // 22a, section 9 (d): "小组展示" now names "Group presentation" by the program (calendar case R25); words that name
+                // nothing in either language keep this listing (line A 12-10, logged in 线A_22a_图片_改前改后.md)
+                var none = await rt.ChatReplyWithImageAsync("帮我把那个活动加进日历", reading);
                 var afterNone = rt.Gate.Pending().Count;
                 var picked = await rt.ChatReplyWithImageAsync($"把 {d2.Month} 月 {d2.Day} 号那个加进日历", reading);
                 var pickedPayload = rt.Gate.Pending().FirstOrDefault()?.Changes[0].Payload ?? "";
@@ -293,15 +301,18 @@ internal static partial class Program
                 var en = ImageMessages.WhichOne(ImageEvents.Find(text, DateTime.Today).All, DateTime.Today);
                 Console.WriteLine($"      none '{none.Answer.Replace("\n", "⏎")}' staged {afterNone}; picked choices {picked.Choices is null} {pickedPayload}; bare '{bare.Answer}' pending {afterBare}; "
                                   + $"ask [{string.Join(" | ", ask.Choices ?? [])}]; expired '{expired.Answer}'");
-                return none.ByProgram && afterNone == 0 && none.Answer.Contains("Quiz 2") && none.Answer.Contains("Group presentation") && none.Answer.Contains("没有提日程")
-                       && none.Answer.Contains($"{d1:M/d}（") && none.Answer.Contains("10:00–11:00") && !StagedTruth.Claims(none.Answer)
-                       && picked.Choices is null && pickedPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"") && pickedPayload.Contains("\"start\":\"14:00\"")
+                // design 22a, P3: with no model to read "小组展示" as Group presentation, and for a bare add, the program asks T7 with
+                // one button per item; it never takes the first (before: listed in words, and a bare add staged the first)
+                var noneButtons = string.Join(" | ", none.Actions?.Select(a => a.Label) ?? []);
+                return none.ByProgram && afterNone == 0 && none.Answer.Contains("要加哪条") && noneButtons.Contains("Quiz 2") && noneButtons.Contains("Group presentation")
+                       && !StagedTruth.Claims(none.Answer)
+                       && pickedPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"") && pickedPayload.Contains("\"start\":\"14:00\"")
                        && pickedPayload.Contains("\"end\":\"16:00\"") && pickedPayload.Contains("Group presentation")
-                       && afterBare == 2 && bare.Answer.Contains("Quiz 2") && bare.Answer.Contains("其余的")
+                       && afterBare == 1 && bare.Answer.Contains("要加哪条")
                        && ask.Choices is { Count: 2 } && ask.Choices[1].StartsWith("按图里的 ") && ask.Choices.All(CogniCustosRuntime.IsChoiceLabel)
                        && expired.ByProgram && expired.Answer.Contains("过期")
                        && new[] { "Use the picture's: 12/18", "Use the text's: 1/2", "Use mine: 12/18", "按原文 11/26", "按我说的 2/3" }.All(CogniCustosRuntime.IsChoiceLabel)
-                       && en.Contains("nothing was staged") && en.Contains("Calendar page") && en.Contains("Group presentation");
+                       && en.Contains("nothing was put under To confirm") && en.Contains("Calendar page") && en.Contains("Group presentation");
             }
             finally
             {

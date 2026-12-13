@@ -60,15 +60,15 @@ public sealed class FallbackModelProvider : IModelProvider
         {
             var seconds = Math.Max(1, (int)Math.Ceiling((until - _router.Clock()).TotalSeconds));
             reason = cloud
-                ? PromptLanguage.L($"云端模型 {Primary.Id} 刚才连不上，{seconds} 秒内先不再尝试",
-                    $"the cloud model {Primary.Id} failed a moment ago and is not retried for {seconds} s")
-                : PromptLanguage.L($"本机模型 {Primary.Id} 刚才没有回答，{seconds} 秒内先不再尝试",
-                    $"the local model {Primary.Id} failed a moment ago and is not retried for {seconds} s");
+                ? PromptLanguage.A($"云端模型 {Primary.Id} 刚才连不上，{seconds} 秒内先不再尝试",
+                    $"the cloud model {Primary.Id} failed a moment ago and is not retried for {seconds} seconds")
+                : PromptLanguage.A($"本机模型 {Primary.Id} 刚才没有回答，{seconds} 秒内先不再尝试",
+                    $"the local model {Primary.Id} failed a moment ago and is not retried for {seconds} seconds");
         }
         else if (cloud && turn?.LocalRequested == true)
         {
             // the student chose the local model for this question (design 04, W5)
-            reason = PromptLanguage.L("你选了改用本机模型回答这个问题（问题已经发给过云端）",
+            reason = PromptLanguage.A("你选了改用本机模型回答这个问题（问题已经发给过云端）",
                 "you chose to have the local model answer this question (it had already been sent to the cloud)");
         }
         else
@@ -94,7 +94,7 @@ public sealed class FallbackModelProvider : IModelProvider
             catch (OperationCanceledException) when (cloud && turn?.LocalRequested == true)
             {
                 // not a failure of the cloud: no rest (W5)
-                reason = PromptLanguage.L("你选了改用本机模型回答这个问题（问题已经发给过云端）",
+                reason = PromptLanguage.A("你选了改用本机模型回答这个问题（问题已经发给过云端）",
                     "you chose to have the local model answer this question (it had already been sent to the cloud)");
             }
             catch (Exception ex)
@@ -104,10 +104,10 @@ public sealed class FallbackModelProvider : IModelProvider
                 _router.Evidence.Record(Primary.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, Elapsed(started), Short(ex.Message)));
                 reason = cloud
                     ? ex is TimeoutException
-                        ? PromptLanguage.L($"云端模型 {Primary.Id} 45 秒没有回答", $"the cloud model {Primary.Id} gave no answer in 45 s")
-                        : PromptLanguage.L($"云端模型 {Primary.Id} 这次没有连上（" + Short(ex.Message) + "）",
+                        ? PromptLanguage.A($"云端模型 {Primary.Id} 45 秒没有回答", $"the cloud model {Primary.Id} gave no answer in 45 seconds")
+                        : PromptLanguage.A($"云端模型 {Primary.Id} 这次没有连上（" + Short(ex.Message) + "）",
                             $"the cloud model {Primary.Id} could not be reached this time (" + Short(ex.Message) + ")")
-                    : PromptLanguage.L($"本机模型 {Primary.Id} 这次没有回答（" + Short(ex.Message) + "）",
+                    : PromptLanguage.A($"本机模型 {Primary.Id} 这次没有回答（" + Short(ex.Message) + "）",
                         $"the local model {Primary.Id} did not answer this time (" + Short(ex.Message) + ")");
             }
             finally
@@ -243,8 +243,8 @@ public static class ModelCalls
     }
 
     /// <summary>The line put in front of an answer the local model gave instead of the cloud one.</summary>
-    public static string FallbackNote(ModelReply reply) => PromptLanguage.L(
-        $"（{reply.FallbackReason}，这次由本地模型 {reply.ServedBy.Id} 回答。）",
+    public static string FallbackNote(ModelReply reply) => PromptLanguage.A(
+        $"（{reply.FallbackReason}，这次由本机模型 {reply.ServedBy.Id} 回答。）",
         $"({reply.FallbackReason}; the local model {reply.ServedBy.Id} answered instead.)");
 }
 

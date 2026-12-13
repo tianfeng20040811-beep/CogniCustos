@@ -157,6 +157,8 @@ public sealed partial class InboxEntry
                // a plain row (no heading) keeps its time in the "when" line
                ?? (string.IsNullOrWhiteSpace(Head.Heading) ? Head.When : string.Empty);
         Place = rows.Select(r => r.Place).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)) ?? string.Empty;
+        LinkHost = rows.Select(r => r.LinkHost).FirstOrDefault(h => !string.IsNullOrWhiteSpace(h)) ?? string.Empty;
+        LinkNote = rows.Select(r => r.LinkNote).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) ?? string.Empty;
         // a study plan has days, not a time and a place: its card says them in its own line
         if (Head.Plan is not null)
         {
@@ -212,11 +214,23 @@ public sealed partial class InboxEntry
 
     public bool HasPlace => !string.IsNullOrWhiteSpace(Place);
 
+    /// <summary>Design 26, section 4: "链接：abc-uni.webex.com" under the place; the card cannot open it.</summary>
+    public string LinkHost { get; }
+
+    public string LinkLine => LinkHost.Length == 0 ? string.Empty : string.Format(Localizer.Get("Link.Card.Host"), LinkHost);
+
+    public bool HasLinkLine => LinkHost.Length > 0;
+
+    /// <summary>Design 26, section 4: the link is in the original notice, the notice has several, or it came from a picture.</summary>
+    public string LinkNote { get; }
+
+    public bool HasLinkNote => LinkNote.Length > 0;
+
     /// <summary>An event with a time but no stated place: say so instead of leaving a gap (the portal never states one).</summary>
     public bool PlaceMissing => HasTime && !HasPlace && !IsPortal
                                 && (Head.Mail is null || Head.Mail.Category is MailCategory.Exam or MailCategory.Event);
 
-    public bool HasTimeOrPlace => HasTime || HasPlace || HasOldTime;
+    public bool HasTimeOrPlace => HasTime || HasPlace || HasOldTime || HasLinkLine || HasLinkNote;
 
     public string? Tag => Head.Mail is { } mail ? MailTag(mail) : Head.Tag;
 

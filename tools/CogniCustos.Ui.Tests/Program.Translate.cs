@@ -19,7 +19,7 @@ internal static partial class Program
         {
             var source = new RecordingSource
             {
-                NextReply = new AssistantReply("Test 1 is in week 9.", ["（云端连不上，这次由本地模型 qwen2.5:3b 回答。）"])
+                NextReply = new AssistantReply("Test 1 is in week 9.", ["（云端连不上，这次由本机模型 qwen2.5:3b 回答。）"])
                 {
                     TranslateTo = "zh",
                     AnsweredBy = "qwen2.5:3b",
@@ -108,7 +108,7 @@ internal static partial class Program
         {
             var source = new RecordingSource
             {
-                NextReply = new AssistantReply("面向对象编程是一种把数据和操作放在一起的写法。", [T1Zh, "（云端连不上，这次由本地模型 qwen2.5:3b 回答。）"]),
+                NextReply = new AssistantReply("面向对象编程是一种把数据和操作放在一起的写法。", [T1Zh, "（云端连不上，这次由本机模型 qwen2.5:3b 回答。）"]),
             };
             var shell = new ShellViewModel(source);
             var window = new ShellWindow(shell) { Width = 1280, Height = 720 };

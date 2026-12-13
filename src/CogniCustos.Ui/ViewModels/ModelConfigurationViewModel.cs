@@ -46,20 +46,34 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         CheckCommand = new RelayCommand(() => CheckRequested?.Invoke());
 
         // choosing a model comes before any download: the picker lists the sizes and a recommendation
+        // design 39, Z13c: a download is asked first; the row in use only closes the list; a file already here only switches
         PickModelCommand = new RelayCommand(parameter =>
         {
-            if (parameter is not LocalModelOption choice) return;
-            IsModelPickerOpen = false;
-            ModelInstallRequested?.Invoke(choice.Id);
+            if (parameter is LocalModelOption choice) Choose(choice);
         });
 
         UseRecommendedCommand = new RelayCommand(() =>
         {
-            var id = ModelChoices.FirstOrDefault(choice => choice.Recommended)?.Id ?? RecommendedModelId;
+            if (ModelChoices.FirstOrDefault(choice => choice.Recommended) is { } recommended)
+            {
+                Choose(recommended);
+                return;
+            }
+
+            var id = RecommendedModelId;
             if (id.Length == 0) return;
             IsModelPickerOpen = false;
             ModelInstallRequested?.Invoke(id);
         });
+        ConfirmDownloadCommand = new RelayCommand(() =>
+        {
+            if (PendingDownload is not { } choice) return;
+            PendingDownload = null;
+            IsModelPickerOpen = false;
+            ModelInstallRequested?.Invoke(choice.Id);
+        });
+        CancelDownloadCommand = new RelayCommand(() => PendingDownload = null);
+        CloseModelPickerCommand = new RelayCommand(CloseModelPicker);
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke());
         AddCommand = new RelayCommand(() => AddRequested?.Invoke());
 
@@ -384,7 +398,60 @@ public sealed class ModelConfigurationViewModel : ObservableObject
     }
 
     public void OpenModelPicker() => IsModelPickerOpen = true;
-    public void CloseModelPicker() => IsModelPickerOpen = false;
+    public void CloseModelPicker()
+    {
+        PendingDownload = null;
+        IsModelPickerOpen = false;
+    }
+
+    private LocalModelOption? _pendingDownload;
+
+    private void Choose(LocalModelOption choice)
+    {
+        if (choice.Installed)
+        {
+            IsModelPickerOpen = false;
+            return;
+        }
+
+        if (choice.OnDisk)
+        {
+            IsModelPickerOpen = false;
+            ModelInstallRequested?.Invoke(choice.Id);
+            return;
+        }
+
+        PendingDownload = choice;
+    }
+
+    /// <summary>Z13c R1: the model waiting for "Download" or "Cancel" in the confirmation window.</summary>
+    public LocalModelOption? PendingDownload
+    {
+        get => _pendingDownload;
+        private set
+        {
+            if (!Set(ref _pendingDownload, value)) return;
+            OnPropertyChanged(nameof(IsDownloadAskOpen));
+            OnPropertyChanged(nameof(DownloadAskText));
+            OnPropertyChanged(nameof(DownloadAskNote));
+        }
+    }
+
+    public bool IsDownloadAskOpen => PendingDownload is not null;
+
+    public string DownloadAskText => PendingDownload is { } choice
+        ? string.Format(Localizer.Get("Settings.Model.DownloadAsk"), choice.Title,
+            choice.SizeGb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture))
+        : string.Empty;
+
+    /// <summary>Z7 R6 in the confirmation too, when the model has one.</summary>
+    public string DownloadAskNote => PendingDownload?.LicenceNote ?? string.Empty;
+
+    public string DownloadLabel => Localizer.Get("Settings.Model.Download");
+    public string ClosePickerLabel => Localizer.Get("Settings.Model.ClosePicker");
+    public RelayCommand ConfirmDownloadCommand { get; }
+    public RelayCommand CancelDownloadCommand { get; }
+    public RelayCommand CloseModelPickerCommand { get; }
     public RelayCommand DeleteCommand { get; }
     public RelayCommand AddCommand { get; }
 
@@ -577,6 +644,9 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(OllamaWindowNote));
         OnPropertyChanged(nameof(OllamaEnableLabel));
         OnPropertyChanged(nameof(CancelLabel));
+        OnPropertyChanged(nameof(DownloadLabel));
+        OnPropertyChanged(nameof(ClosePickerLabel));
+        OnPropertyChanged(nameof(DownloadAskText));
         OnPropertyChanged(nameof(InstallNote));
         OnPropertyChanged(nameof(GpuLabel));
         OnPropertyChanged(nameof(GpuStateLabel));

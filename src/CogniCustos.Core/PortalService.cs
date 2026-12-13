@@ -464,7 +464,10 @@ public sealed partial class PortalService
         options ??= new PortalScanOptions();
         var at = _clock();
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        {
+            PortalReadLog.Refusal(Log, "read", seedUrl, "refused-busy", at);
             return Refused(seedUrl, PortalReadProblem.Busy, at);
+        }
 
         try
         {
@@ -480,14 +483,23 @@ public sealed partial class PortalService
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(seedUrl))
+        {
+            PortalReadLog.Refusal(Log, "read", null, "refused-no-address", at);
             return Refused(seedUrl, PortalReadProblem.NoSeed, at);
+        }
 
         if (!Uri.TryCreate(seedUrl.Trim(), UriKind.Absolute, out var seed) ||
             (seed.Scheme != Uri.UriSchemeHttp && seed.Scheme != Uri.UriSchemeHttps))
+        {
+            PortalReadLog.Refusal(Log, "read", null, "refused-bad-address", at);
             return Refused(seedUrl, PortalReadProblem.BadSeed, at);
+        }
 
         if (LoginStatus(seed.Host).State == PortalSessionState.SignedOut)
+        {
+            PortalReadLog.Refusal(Log, "read", seed.ToString(), "refused-signed-out", at);
             return Refused(seed.ToString(), PortalReadProblem.NotSignedIn, at);
+        }
 
         long readId = 0;
         PortalReader? reader = null;
@@ -1222,7 +1234,7 @@ public sealed partial class PortalService
     private async Task<ToolResult> ApplyDownloadAsync(string payload)
     {
         if (_knowledge is null || _filesDir is null)
-            return ToolResult.Fail(PromptLanguage.L("知识库没有接上，无法下载课件。", "The knowledge base is not attached; the file cannot be imported."));
+            return ToolResult.Fail(PromptLanguage.L("知识库没有接上，下载不了课件。", "The knowledge base is not attached, so the course file cannot be downloaded."));
 
         if (_prepared.TryGetValue(payload, out var prepared)) return Import(prepared);
 

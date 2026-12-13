@@ -142,6 +142,12 @@ public static class ReaderAsk
         Console.WriteLine(result.Text);
 
         var form = ReaderActionRules.Find(SettingsStore.Load(runtime.SettingsPath).Reader, actionId)?.Form;
+        // design 33, 7.3 (N2): how many steps the interface reads and how many numbers were hidden
+        if (result.IsOk && form == ReaderActionCatalog.FormFlow)
+        {
+            var steps = CogniCustos.Ui.ViewModels.AnswerFlow.Parse(result.Text);
+            Console.WriteLine($"flow   : {(steps is null ? "NOT READ (fewer than 3 steps)" : steps.Count + " steps")}, hidden numbers {result.HiddenNumbers}");
+        }
         if (result.IsOk && form == ReaderActionCatalog.FormMap)
         {
             var map = CogniCustos.Ui.ViewModels.MindMapOutline.Parse(result.Text, reader.Title + " · p" + page);

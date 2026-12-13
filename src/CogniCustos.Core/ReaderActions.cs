@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace CogniCustos.Core;
@@ -5,6 +6,10 @@ namespace CogniCustos.Core;
 /// <summary>Reader quick actions and reading preferences, as the settings file holds them (design 14).</summary>
 public sealed record ReaderSettings
 {
+    /// <summary>Design 21, X13: keys of the Reader section this build does not know, written back unchanged.</summary>
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? Unknown { get; init; }
+
     /// <summary>The student's list, in order. Null means the built-in list in its default order.</summary>
     public List<ReaderActionEntry>? Actions { get; init; }
 
@@ -17,6 +22,9 @@ public sealed record ReaderSettings
     /// <summary>Null means true.</summary>
     public bool? KeepTerms { get; init; }
 
+    /// <summary>Design 27, R31 (E12): look for supporting sentences after each result; null means true.</summary>
+    public bool? AutoEvidence { get; init; }
+
     /// <summary>User test round 2 (12-06): the reader's collapsed column ("left", "middle", "right"); null or empty: none.</summary>
     public string? Collapsed { get; init; }
 
@@ -28,6 +36,15 @@ public sealed record ReaderSettings
 
     /// <summary>The left column's share (0–1) of the two columns left when the page column is collapsed; null: half.</summary>
     public double? SplitShare { get; init; }
+
+    /// <summary>Design 27, R80: the mind map's language, "zh", "en" or "both"; null (or anything else): never chosen.</summary>
+    public string? MapLanguage { get; init; }
+
+    /// <summary>Design 27, R73: the reader opens with the AI's highlights shown; null means true.</summary>
+    public bool? ShowHighlights { get; init; }
+
+    /// <summary>R73: "yellow", "green", "blue", "pink" or "orange"; null (or anything else) means yellow.</summary>
+    public string? HighlightColour { get; init; }
 }
 
 public sealed record ReaderActionEntry
@@ -41,7 +58,7 @@ public sealed record ReaderActionEntry
     /// <summary>Null for a built-in action that keeps its default instruction.</summary>
     public string? Instruction { get; init; }
 
-    /// <summary>"text" or "map"; not used for built-in actions.</summary>
+    /// <summary>"text" or "map"; not used for built-in actions ("flow" is the built-in approach's alone).</summary>
     public string? Form { get; init; }
 
     public bool Hidden { get; init; }
@@ -64,6 +81,12 @@ public sealed record ReadingPrefs(string Language, string Depth, bool KeepTerms)
     public const string Standard = "standard";
     public const string Detailed = "detailed";
 
+    /// <summary>Design 27, R80: a map with Chinese nodes and the English term in brackets.</summary>
+    public const string Both = "both";
+
+    /// <summary>R80: a chosen map language, or null when none was chosen or the word is unknown.</summary>
+    public static string? MapLanguageOf(string? word) => word is Chinese or English or Both ? word : null;
+
     /// <summary>Missing or unknown words become auto, standard, true.</summary>
     public static ReadingPrefs From(ReaderSettings? settings) => new(
         settings?.AnswerLanguage is Chinese or English ? settings.AnswerLanguage : Auto,
@@ -80,9 +103,13 @@ public static class ReaderActionCatalog
     public const string Translate = "translate";
     public const string Quiz = "quiz";
     public const string MindMap = "mindmap";
+    /// <summary>Design 33, R50: the seventh built-in, an answer approach drawn as a flow (N2).</summary>
+    public const string Approach = "approach";
     public const string CustomPrefix = "c-";
     public const string FormText = "text";
     public const string FormMap = "map";
+    /// <summary>Design 33, R50: 3 to 6 steps drawn top to bottom; built-in only, a custom action cannot pick it.</summary>
+    public const string FormFlow = "flow";
 
     public static IReadOnlyList<BuiltInReaderAction> BuiltIns { get; } =
     [
@@ -110,6 +137,11 @@ public static class ReaderActionCatalog
             "把选中的内容整理成一份思维导图提纲。",
             "Turn the boxed passage into a mind-map outline.",
             UsesDepth: false, PageContext: false),
+        // design 33, R50 and 4.3: after the mind map
+        new(Approach, FormFlow,
+            "选中的内容是一道题。写出在考场上答这道题的步骤：先审题，再写必须提到的要点和作答顺序，最后写容易丢分的地方。只给方法，不要写最后的答案，不要算出结果。",
+            "The boxed passage is an exam question. Write the steps for answering it in the exam: what is asked, then the points to cover and their order, then where marks are usually lost. Give the method only: no final answer, no computed result.",
+            UsesDepth: false, PageContext: true),
     ];
 
     public static BuiltInReaderAction? Find(string id) => BuiltIns.FirstOrDefault(b => b.Id == id);
@@ -121,7 +153,7 @@ public static class ReaderActionCatalog
 /// <summary>Limits, cleaning and checking of the stored list (design 14, R11 to R17).</summary>
 public static class ReaderActionRules
 {
-    public const int MaxActions = 12;
+    public const int MaxActions = 13; // design 33, R51: 12 + approach, so Normalize keeps the student's own
     public const int MaxNameUnits = 16;
     public const int MaxInstructionChars = 400;
 
@@ -270,6 +302,69 @@ public static class ReaderPromptRules
         }
 
         return cjk > 0 && cjk * 10 >= (cjk + letters) * 3;
+    }
+
+    private static readonly Regex NumberToken = new(@"\d+(?:[.,]\d+)*%?", RegexOptions.Compiled);
+    private static readonly Regex LeadingNumber = new(@"^\s*(?:[-*+•·]\s*)?(?:(?:步骤|Step)\s*\d{1,2}\s*(?:[.)、:：](?!\d))?|第\s*\d{1,2}\s*步\s*(?:[.)、:：])?|\d{1,2}[.)、:：](?!\d))", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    public const string HiddenNumber = "＿＿";
+
+    /// <summary>
+    /// Design 33, R54 (N2): every number of <paramref name="text"/> that the material (the boxed text and the page) does
+    /// not hold becomes "＿＿"; the numbering at the start of a line stays. Numbers are compared after NFKC, so full-width
+    /// digits count; a number right after a Latin letter (Q1, ABC123) is a name, not a number of the material, and in the
+    /// answer such a name stays only when the material has the same name. Returns the text and how many were hidden.
+    /// </summary>
+    public static (string Text, int Hidden) HideNewNumbers(string text, string material)
+    {
+        if (string.IsNullOrEmpty(text)) return (text ?? string.Empty, 0);
+        var source = (material ?? string.Empty).Normalize(NormalizationForm.FormKC);
+        var numbers = new HashSet<string>(StringComparer.Ordinal);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match m in NumberToken.Matches(source))
+        {
+            if (m.Index > 0 && IsLatin(source[m.Index - 1])) names.Add(NameAt(source, m));
+            else numbers.Add(m.Value);
+        }
+
+        var hidden = 0;
+        var lines = text.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var lead = LeadingNumber.Match(line);
+            var start = lead.Success ? lead.Length : 0;
+            var output = new StringBuilder(line[..start]);
+            var at = start;
+            foreach (Match m in NumberToken.Matches(line, start))
+            {
+                output.Append(line, at, m.Index - at);
+                at = m.Index + m.Length;
+                var value = m.Value.Normalize(NormalizationForm.FormKC);
+                bool keep;
+                if (m.Index > 0 && IsLatin(line[m.Index - 1])) keep = names.Contains(NameAt(line, m).Normalize(NormalizationForm.FormKC));
+                else keep = numbers.Contains(value) || (value.EndsWith('%') && numbers.Contains(value[..^1]));
+                if (keep) output.Append(m.Value);
+                else
+                {
+                    output.Append(HiddenNumber);
+                    hidden++;
+                }
+            }
+
+            output.Append(line, at, line.Length - at);
+            lines[i] = output.ToString();
+        }
+
+        return (string.Join("\n", lines), hidden);
+
+        static bool IsLatin(char c) => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= 'Ａ' and <= 'Ｚ') or (>= 'ａ' and <= 'ｚ');
+
+        static string NameAt(string s, Match m)
+        {
+            var from = m.Index;
+            while (from > 0 && IsLatin(s[from - 1])) from--;
+            return s[from..(m.Index + m.Length)];
+        }
     }
 
     private static readonly Regex ListLine = new(@"^\s*(?:[-*+•·]|\d{1,2}[.)、])\s+(?<text>.+?)\s*$", RegexOptions.Compiled);

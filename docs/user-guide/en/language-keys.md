@@ -7,3 +7,5 @@ order: 180
 2. Ctrl+1 to Ctrl+6 switch pages; in a text box Enter sends and Shift+Enter starts a new line.
 3. Escape closes the top-most layer: a menu, a dialog, help, the reader, in that order.
 4. Rest the mouse on text cut off with "…" to see all of it.
+
+Answers follow the language of your question, not the interface language; see "Ask in one language about materials in another".

@@ -48,7 +48,7 @@ public static class ObjectiveTools
                 var allowed = layout.ReadRoots.Any(r => IsInside(full, r))
                               || (layout.Readme is { } readme && string.Equals(Path.GetFullPath(readme), full, StringComparison.OrdinalIgnoreCase));
                 if (!allowed)
-                    return Task.FromResult(ToolResult.Fail(PromptLanguage.L($"拒绝：只能读程序自带的使用说明、源码和 README（{readRoot}）",
+                    return Task.FromResult(ToolResult.Fail(PromptLanguage.L($"拒绝：只能读程序里的使用说明、源码和 README（{readRoot}）",
                         $"Refused: only the program's own guide, source and README can be read ({readRoot})")));
                 // The data folder holds the cloud key (state/settings.json), mail app passwords
                 // (state/secrets.json) and the student's data; the AI reaches data through tools,
@@ -105,7 +105,7 @@ public static class ObjectiveTools
                     : PromptLanguage.L("未发现敏感内容（规则检查；本机模型没有看）", "Nothing sensitive found (rule check; the local model did not look)"));
                 var sb = new StringBuilder(PromptLanguage.L("发现可能敏感的内容：\n", "Possibly sensitive content found:\n"));
                 foreach (var reason in r.Reasons) sb.AppendLine("  - " + reason);
-                sb.AppendLine(PromptLanguage.L("\n脱敏预览：\n", "\nRedacted preview:\n") + r.RedactedPreview);
+                sb.AppendLine(PromptLanguage.L("\n打码预览：\n", "\nMasked preview:\n") + r.RedactedPreview);
                 return ToolResult.Ok0(sb.ToString(), r);
             });
 

@@ -176,6 +176,45 @@ public static class ShellScenarios
                 vm.Study.ShowKnowledgeCommand.Execute(null);
                 vm.Study.Knowledge.Query = "用例";
                 break;
+            // design 36, 5.3: the other language of a pair for the report's screenshot list
+            case "knowledge-en":
+                vm.Navigate(NavPage.Study);
+                vm.Study.ShowKnowledgeCommand.Execute(null);
+                break;
+            case "settings-web-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenSettingsAt(vm, "Section.WebsiteBrowsing");
+                break;
+            case "reader-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                break;
+            // design 36, 5.3: the page index; a proposal confirmed inside the chat
+            case "reader-contents":
+            case "reader-contents-zh":
+            {
+                var zhContents = state.EndsWith("-zh", StringComparison.Ordinal);
+                if (zhContents) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                // the page marks load after the reader opens, so a named, flagged row cannot be set up here yet
+                OpenReader(vm);
+                break;
+            }
+            case "chat-confirm":
+            case "chat-confirm-zh":
+            {
+                var zhChat = state.EndsWith("-zh", StringComparison.Ordinal);
+                if (zhChat) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.InputText = zhChat ? "周五下午三点到五点 ABC123 小组讨论，周日晚上八点复习第 5 章" : "ABC123 group discussion Friday 3-5 pm, and revise chapter 5 on Sunday at 8 pm";
+                vm.SubmitInputCommand.Execute(null);
+                var asked = vm.Chat[^1];
+                asked.Text = zhChat
+                    ? "我准备了两条，确认后写进日历：" + Environment.NewLine + "1. 周五 15:00–17:00 ABC123 小组讨论" + Environment.NewLine + "2. 周日 20:00 复习第 5 章"
+                    : "I have two entries ready; they go into the calendar once you confirm:" + Environment.NewLine
+                      + "1. Friday 15:00–17:00 ABC123 group discussion" + Environment.NewLine + "2. Sunday 20:00 Revise chapter 5";
+                asked.IsPending = false;
+                asked.SetChoices(zhChat ? ["全部确认写进日历（2）", "都不要"] : ["Confirm all (2)", "Drop them all"], _ => { });
+                break;
+            }
             case "study-assistant":
                 vm.Navigate(NavPage.Study);
                 vm.ToggleAssistantCommand.Execute(null);
@@ -260,7 +299,7 @@ public static class ShellScenarios
                 vm.Chat[^1].Text = string.Join(Environment.NewLine,
                     "## 两者的区别", "- **include**：子流程一定执行", "- **extend**：满足条件才插入",
                     "1. 画图时箭头方向相反", "例如 `登录` 是常见的 include。");
-                vm.Chat[^1].Note = "参考资料：SAD notes week 3.pdf 第 2 页";
+                vm.Chat[^1].Note = "出处：SAD notes week 3.pdf 第 2 页";
                 vm.Chat[^1].IsPending = false;
                 break;
             case "chat-note-zh":
@@ -273,7 +312,7 @@ public static class ShellScenarios
                              + "1. 先把第三章的例题重新做一遍，只看题目，不看答案。" + Environment.NewLine
                              + "2. 对照讲义第 12 到 15 页，把做错的地方标出来。" + Environment.NewLine
                              + "3. 最后做课后练习一到五，做完再看答案。";
-                noted.Note = "（云端连不上，这次由本地模型 qwen2.5:3b 回答。）";
+                noted.Note = "（云端连不上，这次由本机模型 qwen2.5:3b 回答。）";
                 noted.IsPending = false;
                 break;
             case "chat":
@@ -295,6 +334,12 @@ public static class ShellScenarios
                 PinReminders(vm, 2);
                 break;
             case "reminder":
+                PinReminders(vm, 2);
+                break;
+            case "reminder-fixed-zh":
+                // 12-10: the same today page in the old fixed 1280x720 layout, to compare window sizes
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.IsFixedLayout = true;
                 PinReminders(vm, 2);
                 break;
             case "reminder-more-zh":
@@ -338,6 +383,14 @@ public static class ShellScenarios
             case "reader":
                 OpenReader(vm);
                 break;
+            // 12-10 walk-through ruling: reminders over the close-reading page, just popped up and folded
+            case "reader-reminder-zh":
+            case "reader-reminder-folded-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                OpenReader(vm);
+                PinReminders(vm, 2);
+                if (state == "reader-reminder-folded-zh") vm.FoldReminders();
+                break;
             // design 08, U20: the profile picture and its menu
             case "search-zh":
             case "search-recent-zh":
@@ -369,10 +422,11 @@ public static class ShellScenarios
             case "reader-quick":
             case "reader-quick-zh":
             case "reader-map-zh":
+            case "reader-map":
                 if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 OpenReader(vm);
                 vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
-                vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == (state == "reader-map-zh" ? ReaderActionIds.MindMap : ReaderActionIds.Explain)))
+                vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == (state.StartsWith("reader-map", StringComparison.Ordinal) ?ReaderActionIds.MindMap : ReaderActionIds.Explain)))
                     .GetAwaiter().GetResult();
                 break;
             case "reader-mapview-zh":
@@ -381,6 +435,14 @@ public static class ShellScenarios
                 vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
                 vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == ReaderActionIds.MindMap)).GetAwaiter().GetResult();
                 vm.Reader.OpenMapCommand.Execute(vm.Reader.Exchanges.LastOrDefault());
+                break;
+            // design 24, 4.1: 通用, after the sample check
+            case "settings-general":
+            case "settings-general-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.General");
+                vm.Settings.EnvCheck.Begin();
+                vm.Settings.EnvCheck.End(EnvCheckSample.Lines());
                 break;
             case "settings-reader-zh":
             case "settings-reader-edit-zh":

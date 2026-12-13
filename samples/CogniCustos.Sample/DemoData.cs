@@ -9,7 +9,7 @@ using CogniCustos.Ui.ViewModels;
 namespace CogniCustos.Sample;
 
 /// <summary>
-/// Design 35, E1 (steps 1, 2 and 5): build a demo data folder from nothing, the same way every time.
+/// Design 35, E1 (steps 1 to 5): build a demo data folder from nothing, the same way every time.
 ///
 ///   CogniCustos.exe --demo-data &lt;root&gt; [--reset] [--lang en|zh] [--model builtin|ollama:&lt;name&gt;] [--gpu]
 ///
@@ -173,21 +173,49 @@ internal static class DemoData
         if (result.Failure is not null) failures.Add("knowledge import: " + result.Failure);
         if (result.Imported.Count != 2) failures.Add($"knowledge import: {result.Imported.Count} of 2 materials stored");
 
+        // the merge point 2 microphone page: must read back as one page with text, and stays out of the knowledge base
+        var obPreview = source.KnowledgeReadAsync([Path.Combine(files, DemoFiles.OrgBehaviour)]).GetAwaiter().GetResult();
+        var ob = obPreview.Items.FirstOrDefault();
+        Say($"read     : {DemoFiles.OrgBehaviour} -> {ob?.Problem}, pages {ob?.Pages}, passages {ob?.Passages} (not imported)");
+        if (ob is null || ob.Problem != KnowledgeImportProblem.None || ob.Pages != 1 || ob.EmptyPages.Count > 0)
+            failures.Add($"{DemoFiles.OrgBehaviour} did not read back as 1 page with text");
+
         // the search the demo relies on, without a model
         CheckSearch(runtime, "Test 1", DemoFiles.CoursePlan, 2, Say, failures);
         CheckSearch(runtime, "泛化", DemoFiles.LectureNotes, 2, Say, failures);
+
+        // step 3: mail (design 28's folder and important senders). Read once and sort ahead of the demo, then
+        // write the four the demo reads live, so "Check email" finds exactly those.
+        var mailCounts = WriteMail(runtime, source, Path.Combine(files, "mail"), today, Say, failures);
+
+        // step 4 (35, E1): a named flag on the course plan's assessment page, and the tutorial's class link
+        var planPath = Path.Combine(files, DemoFiles.CoursePlan);
+        var marks = new ReaderMarksStore(runtime.Root);
+        var planKey = ReaderMarksStore.Hash(planPath);
+        marks.Save(planKey, new ReaderFileMarks(new Dictionary<int, string> { [2] = "Assessment" }, [2]));
+        var back = marks.Get(planKey, 2);
+        Say($"marks    : {DemoFiles.CoursePlan} flags {string.Join(",", back.Flags)}, page 2 named {(back.Names.TryGetValue(2, out var n2) ? n2 : "-")}");
+        if (!back.Flags.Contains(2) || n2 != "Assessment") failures.Add("course plan page 2 flag did not read back");
+        var tutorial = storedBlocks.FirstOrDefault(b => b.Date == Date(today, 0));
+        var linked = tutorial is not null && runtime.Schedule.SetLinkAsync(tutorial.Id, ClassLink).GetAwaiter().GetResult();
+        var linkBack = runtime.Schedule.ListRangeAsync(Date(today, 0), Date(today, 0)).GetAwaiter().GetResult()
+            .FirstOrDefault(b => b.Id == tutorial?.Id)?.Link;
+        Say($"link     : day 0 -> {linkBack ?? "-"}");
+        if (!linked || linkBack != ClassLink) failures.Add("day 0 class link did not read back");
 
         // preset entries against each other and against the slots the demo adds into
         foreach (var problem in Overlaps(storedBlocks)) failures.Add(problem);
 
         // only made-up domains in anything generated
         var generated = string.Join("\n", blocks.Select(b => b.Title).Concat(tasks.Select(t => t.Title)).Concat(notice)
-            .Concat(DemoFiles.CoursePlanPages().SelectMany(p => p)).Concat(DemoFiles.LectureNotePages().SelectMany(p => p)));
+            .Concat(DemoFiles.CoursePlanPages().SelectMany(p => p)).Concat(DemoFiles.LectureNotePages().SelectMany(p => p))
+            .Concat(DemoFiles.OrgBehaviourPages().SelectMany(p => p)).Append(ClassLink));
         var domains = OtherDomains(generated);
         Say(domains.Count == 0 ? $"domains  : none other than {Domain}" : $"domains  : {string.Join(", ", domains)}");
         if (domains.Count > 0) failures.Add("other domains in the generated text");
 
-        Say($"counts   : schedule {storedBlocks.Count}, tasks {storedTasks.Count}, materials {source.KnowledgeDocuments().Count}, files {written.Count}");
+        Say($"counts   : schedule {storedBlocks.Count}, tasks {storedTasks.Count}, materials {source.KnowledgeDocuments().Count}, files {written.Count}, " +
+            $"mail {mailCounts.Read} read ahead + {mailCounts.Live} for the demo");
         foreach (var f in failures) Say("FAILED   : " + f);
         Say(failures.Count == 0 ? "demo data: OK" : $"demo data: {failures.Count} problem(s)");
         return Finish(failures.Count == 0 ? 0 : 1);
@@ -266,6 +294,57 @@ internal static class DemoData
     private static void DeleteFolder(string folder)
     {
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+    }
+
+    /// <summary>35, E1 step 4: the class link on day 0's tutorial.</summary>
+    internal const string ClassLink = "https://meet.abc-uni.example/abc214";
+
+    /// <summary>The four mails left unread for the live demo (35, E1 step 3).</summary>
+    internal static readonly string[] LiveMails = ["05-bookstore.eml", "12-quiz.eml", "17-library.eml", "18-zh.eml"];
+
+    /// <summary>The important-sender entry the demo uses (35, E1 step 3).</summary>
+    public const string ImportantEntry = "@cs." + Domain;
+
+    /// <summary>
+    /// 35, E1 step 3: the six demo mails, the eight of design 28 and the one of design 39 Z6 (35, ruling 8) into
+    /// &lt;files&gt;\mail, all but <see cref="LiveMails"/> first; mail folder and important sender set; one read and one
+    /// sort; then the four live ones. Uses the program's own calls, like the window.
+    /// </summary>
+    private static (int Read, int Live) WriteMail(CogniCustosRuntime runtime, RuntimeShellDataSource source, string folder,
+        DateTime today, Action<string> say, List<string> failures)
+    {
+        var all = DemoMailSet.All(today, important: true, inject: true);
+        Directory.CreateDirectory(folder);
+        int Write(bool live)
+        {
+            var n = 0;
+            foreach (var mail in all.Where(m => LiveMails.Contains(m.File) == live))
+            {
+                File.WriteAllText(Path.Combine(folder, mail.File), DemoMailSet.Eml(mail, today), new UTF8Encoding(false));
+                n++;
+            }
+            return n;
+        }
+
+        var ahead = Write(live: false);
+        var trouble = runtime.SetMailFolder(folder);
+        say($"mail     : folder {trouble}; {ahead} written");
+        if (trouble != MailTrouble.None) failures.Add("mail folder: " + trouble);
+        var added = runtime.AddImportantSender(ImportantEntry);
+        say($"important: {ImportantEntry} -> {added}; list {string.Join(", ", runtime.ImportantSenderList)}");
+        if (added is not (ImportantSenderAdd.Added or ImportantSenderAdd.Same)) failures.Add("important sender: " + added);
+
+        var read = source.MailReadAsync().GetAwaiter().GetResult();
+        say($"mail read: new {read.NewMails}, cards {read.Cards}, routine {read.Routine}, promo {read.Promo}, unreadable {read.Unreadable}, problem {read.Problem}");
+        if (read.NewMails != ahead) failures.Add($"mail read: {read.NewMails} new of {ahead} written");
+
+        var digest = runtime.DigestImportantMailAsync().GetAwaiter().GetResult();
+        say(digest is null ? "digest   : already running"
+            : $"digest   : {digest.Done}/{digest.Total}, summaries {digest.Summaries}, model {digest.Model ?? "none"}{(digest.Stopped ? ", stopped at 5 minutes" : "")}");
+
+        var live = Write(live: true);
+        say($"mail     : {live} left unread for the demo ({string.Join(", ", LiveMails)})");
+        return (ahead, live);
     }
 
     private static string Date(DateTime today, int days) => today.AddDays(days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

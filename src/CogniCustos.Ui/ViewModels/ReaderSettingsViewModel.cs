@@ -40,7 +40,12 @@ public sealed class ReaderActionRow : ObservableObject
     public string Id => Action.Id;
     public string Name => Action.ShownName;
     public string Preview => Action.Instruction.Replace("\n", " ").Trim();
-    public string FormLabel => Localizer.Get(Action.Form == ReaderActionForms.Map ? "Settings.Reader.Form.Map" : "Settings.Reader.Form.Text");
+    public string FormLabel => Localizer.Get(Action.Form switch
+    {
+        ReaderActionForms.Map => "Settings.Reader.Form.Map",
+        ReaderActionForms.Flow => "Settings.Reader.Form.Flow", // design 33, Q10
+        _ => "Settings.Reader.Form.Text",
+    });
     public bool BuiltIn => Action.BuiltIn;
     public bool Edited => Action.BuiltIn && (Action.Name.Length > 0 || Action.InstructionEdited);
     public string BuiltInText => Localizer.Get("Settings.Reader.BuiltIn");
@@ -307,6 +312,47 @@ public sealed class ReaderSettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>Design 27, R31: E12.</summary>
+    public bool AutoEvidence
+    {
+        get => _prefs.AutoEvidence;
+        set
+        {
+            if (value == _prefs.AutoEvidence) return;
+            SavePrefs(_prefs with { AutoEvidence = value });
+        }
+    }
+
+    public string AutoEvidenceText => Localizer.Get("Settings.Reader.Prefs.AutoEvidence");
+
+    /// <summary>Design 27, R73: the reader opens with highlights shown.</summary>
+    public bool ShowHighlights
+    {
+        get => _prefs.ShowHighlights;
+        set
+        {
+            if (value == _prefs.ShowHighlights) return;
+            SavePrefs(_prefs with { ShowHighlights = value });
+        }
+    }
+
+    public string ShowHighlightsText => Localizer.Get("Settings.Reader.Prefs.ShowHighlights");
+    public string HighlightColourLabel => Localizer.Get("Settings.Reader.Prefs.HighlightColour");
+    public string HighlightColour => ReaderHighlights.ColourOf(_prefs.HighlightColour);
+    public bool ColourIsYellow => HighlightColour == "yellow";
+    public bool ColourIsGreen => HighlightColour == "green";
+    public bool ColourIsBlue => HighlightColour == "blue";
+    public bool ColourIsPink => HighlightColour == "pink";
+    public bool ColourIsOrange => HighlightColour == "orange";
+
+    private RelayCommand? _setHighlightColour;
+
+    public RelayCommand SetHighlightColourCommand => _setHighlightColour ??= new RelayCommand(p =>
+    {
+        if (p is string colour && ReaderHighlights.Colours.Any(c => c.Name == colour) && colour != HighlightColour)
+            SavePrefs(_prefs with { HighlightColour = colour });
+    });
+
     public RelayCommand SetLanguageCommand { get; }
     public RelayCommand SetDepthCommand { get; }
 
@@ -567,7 +613,9 @@ public sealed class ReaderSettingsViewModel : ObservableObject
     private void RaisePrefs()
     {
         foreach (var name in new[] { nameof(Language), nameof(Depth), nameof(LanguageIsAuto), nameof(LanguageIsChinese), nameof(LanguageIsEnglish),
-                     nameof(DepthIsBrief), nameof(DepthIsStandard), nameof(DepthIsDetailed), nameof(KeepTerms) })
+                     nameof(DepthIsBrief), nameof(DepthIsStandard), nameof(DepthIsDetailed), nameof(KeepTerms), nameof(AutoEvidence),
+                     nameof(ShowHighlights), nameof(HighlightColour), nameof(ColourIsYellow), nameof(ColourIsGreen), nameof(ColourIsBlue),
+                     nameof(ColourIsPink), nameof(ColourIsOrange) })
             OnPropertyChanged(name);
     }
 

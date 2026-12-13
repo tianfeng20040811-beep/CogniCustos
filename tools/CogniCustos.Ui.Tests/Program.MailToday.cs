@@ -45,7 +45,8 @@ internal static partial class Program
             PumpUntil(() => !vm.MailReading, "the read");
             vm.OpenMailReportCommand.Execute(null);
             Pump();
-            var verdicts = vm.MailReport.Rows.Select(r => r.Item.Verdict).ToList();
+            // design 28, R24: the advert is folded into the last row
+            var verdicts = vm.MailReport.Rows.Concat(vm.MailReport.AdRows).Select(r => r.Item.Verdict).ToList();
             Check(verdicts.Count == 5 && verdicts.Count(v => v == MailVerdict.Card) == 3 && verdicts.Contains(MailVerdict.Promo) && verdicts.Contains(MailVerdict.Routine),
                 $"verdicts {string.Join(",", verdicts)}");
             var sent = vm.MailReport.Rows.Select(r => r.Item.SentAt ?? DateTime.MinValue).ToList();

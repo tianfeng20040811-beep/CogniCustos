@@ -31,7 +31,7 @@ public static class DocumentOpener
         message = string.Empty;
         if (!File.Exists(path))
         {
-            message = "文件不存在：" + path;
+            message = (OfficePdfConverter.English ? "File not found: " : "文件不存在：") + path; // design 39, Z9 R2
             return null;
         }
 
@@ -51,13 +51,17 @@ public static class DocumentOpener
 
         if (!OfficePdfConverter.IsOfficeDocument(path))
         {
-            message = $"暂不支持 {ext} 文件（支持 PDF / Word / PowerPoint）。";
+            message = OfficePdfConverter.English
+                ? $"{ext} files are not supported yet. Supported: PDF, Word, PowerPoint."
+                : $"暂不支持 {ext} 文件（支持 PDF / Word / PowerPoint）。";
             return null;
         }
 
         if (!OperatingSystem.IsWindows())
         {
-            message = "只有 Windows 上才能自动转换 Office 文件；请另存为 PDF 再打开。";
+            message = OfficePdfConverter.English
+                ? "Office files can only be converted automatically on Windows; please save as PDF and open that."
+                : "只有 Windows 上才能自动转换 Office 文件；请另存为 PDF 再打开。";
             return null;
         }
 

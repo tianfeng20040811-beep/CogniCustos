@@ -11,15 +11,20 @@ public sealed record KnowledgeDocumentInfo(string Id, string Name, KnowledgeOrig
 
 public enum KnowledgeImportProblem { None, NotAvailable, NotFound, Unsupported, TooLarge, NoText, Unreadable, Cancelled, Failed }
 
+/// <param name="ImagePages">12-07: pages whose text was read from a picture by the local vision model ("1–3"); empty: none.</param>
+/// <param name="ImageSkipped">12-07: picture pages over the limit, not read.</param>
+/// <param name="NoVision">12-07: no text, and no local vision model to read the pictures.</param>
 public sealed record KnowledgeImportItem(string Path, string Name, KnowledgeImportProblem Problem, int Pages,
-    int Passages, IReadOnlyList<int> EmptyPages, bool Replaces, bool IsOffice);
+    int Passages, IReadOnlyList<int> EmptyPages, bool Replaces, bool IsOffice,
+    string ImagePages = "", int ImageSkipped = 0, bool NoVision = false);
 
 public sealed record KnowledgeImportPreview(string Id, IReadOnlyList<KnowledgeImportItem> Items, bool Trimmed)
 {
     public static KnowledgeImportPreview NotAvailable { get; } = new(string.Empty, [], false);
 }
 
-public sealed record KnowledgeReadProgress(int File, int Files, string Name, int Page, int Pages, bool Converting);
+/// <param name="FromPictures">12-07: the pages counted are being read from pictures.</param>
+public sealed record KnowledgeReadProgress(int File, int Files, string Name, int Page, int Pages, bool Converting, bool FromPictures = false);
 
 public sealed record KnowledgeImported(string DocumentId, string Name, int Pages, int Passages);
 

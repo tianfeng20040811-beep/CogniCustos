@@ -34,6 +34,9 @@ public sealed class DemoReaderService : IReaderService
     public Func<string, string?>? FormOf { get; set; }
 
     /// <summary>Tests (review B3/B7, 12-07): a slower or failing whole-file pass; null: the demo outline at once.</summary>
+    /// <summary>Tests (design 33, N2): the result of a quick action by its id; null answers as usual.</summary>
+    public Func<string, ReaderActionResult?>? ActionOverride { get; set; }
+
     public Func<CancellationToken, Task<ReaderOutline>>? OutlineOverride { get; set; }
 
     /// <summary>Tests (review B3): a slower answer; null: the demo answer at once.</summary>
@@ -112,13 +115,17 @@ public sealed class DemoReaderService : IReaderService
     public Task<ReaderActionResult> RunActionAsync(int page, double x0, double y0, double x1, double y1,
         string actionId, CancellationToken ct = default)
     {
+        if (ActionOverride?.Invoke(actionId) is { } given) return Task.FromResult(given);
         var selection = Localizer.Get("Demo.Reader.SelectionText").Length;
         var form = FormOf is null
-            ? (ReaderActionIds.IsBuiltIn(actionId) ? (actionId == ReaderActionIds.MindMap ? ReaderActionForms.Map : ReaderActionForms.Text) : null)
+            ? (ReaderActionIds.IsBuiltIn(actionId) ? ReaderActionForms.Of(actionId) : null)
             : FormOf(actionId);
         if (form is null)
             return Task.FromResult(new ReaderActionResult(ReaderActionStatus.Missing, string.Empty, string.Empty, string.Empty, selection, selection));
-        var text = form == ReaderActionForms.Map ? DemoOutline() : Localizer.Get("Demo.Reader.Answer");
+        // design 33, step 7: the answer approach answers a made-up four-step flow
+        var text = form == ReaderActionForms.Map ? DemoOutline()
+            : form == ReaderActionForms.Flow ? string.Join("\n", Enumerable.Range(1, 4).Select(i => $"{i}. " + Localizer.Get($"Demo.Reader.Flow.Step{i}")))
+            : Localizer.Get("Demo.Reader.Answer");
         return Task.FromResult(new ReaderActionResult(ReaderActionStatus.Ok, text, string.Empty, string.Empty, selection, selection));
     }
 
@@ -135,6 +142,21 @@ public sealed class DemoReaderService : IReaderService
         }
 
         return string.Join("\n", lines);
+    }
+
+    /// <summary>Design 33, 7.2: the tests swap the node card's answer (slow, empty, counted).</summary>
+    public Func<ReaderNodeRequest, CancellationToken, Task<ReaderNodeResult?>>? NodeOverride { get; set; }
+
+    /// <summary>Design 33, N1: two made-up points, the first one "found" (its sentence is the node itself).</summary>
+    public Task<ReaderNodeResult?> NodePointsAsync(ReaderNodeRequest request, TimeSpan limit, CancellationToken ct = default)
+    {
+        if (NodeOverride is { } swap) return swap(request, ct);
+        var node = request.Path.Split(" › ")[^1];
+        return Task.FromResult<ReaderNodeResult?>(new ReaderNodeResult(ReaderNodeStatuses.Ok,
+        [
+            new ReaderNodePoint(string.Format(Localizer.Get("Demo.Reader.Node.Point1"), node), node, true),
+            new ReaderNodePoint(Localizer.Get("Demo.Reader.Node.Point2"), string.Empty, false),
+        ], string.Empty, false));
     }
 
     /// <summary>The demo's "model" condenses every explanation into the same short point.</summary>

@@ -17,9 +17,12 @@ public static class RelativeDates
     private static readonly Regex Expression = new(
         @"(?<iso>\d{4}-\d{1,2}-\d{1,2})"
         + @"|(?:(?<y>\d{4})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*[日号]"
-        + @"|(?<![\d/])(?<sm>\d{1,2})/(?<sd>\d{1,2})(?![\d/])"
+        // design 21, X1: "18/12", "18/12/2026", "18/12/26" and "18.12.2026" are read day/month first, checked by a weekday
+        + @"|(?<![\d/.])(?<sa>\d{1,2})/(?<sb>\d{1,2})(?:/(?<sy>\d{4}|\d{2}))?(?![\d/])"
+        + @"|(?<![\d.])(?<sa>\d{1,2})\.(?<sb>\d{1,2})\.(?<sy>\d{4})(?![\d.])"
         + @"|(?<rel>大后天|后天|明天|明日|今天|今日|昨天|昨日|前天)"
-        + @"|(?<zp>上上个?|上个?|下下个?|下个?|本|这个?)?\s*(?<![每一二两三四五六七八九十几数半0-9])(?:周|星期|礼拜)(?<zw>[一二三四五六日天1-7])(?![次遍回趟])"
+        // design 22, R4: the 下 of 一下 is not next week's ("记一下下周一" is next Monday, "加一下周五" this Friday); the 一 of 周一 is not 一下's
+        + @"|(?:(?<=(?<![周期拜])一下)(?<zp>下个?)|(?<!(?<![周期拜])一)(?<zp>上上个?|上个?|下下个?|下个?|本|这个?))?\s*(?<![每一二两三四五六七八九十几数半0-9])(?:周|星期|礼拜)(?<zw>[一二三四五六日天1-7])(?![次遍回趟])"
         + @"|(?<![A-Za-z])(?<erel>day after tomorrow|tomorrow|today|yesterday)(?![A-Za-z])"
         + @"|(?<![A-Za-z])(?:(?<ep>next|this|last)\s+)?(?<ew>monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -40,7 +43,7 @@ public static class RelativeDates
         if (string.IsNullOrWhiteSpace(text)) return found;
         foreach (Match m in Expression.Matches(text))
         {
-            if (TryRead(m, today.Date, out var date)) found.Add((m.Value.Trim(), date));
+            if (TryRead(m, text, today.Date, out var date)) found.Add((m.Value.Trim(), date));
         }
 
         return found;
@@ -53,7 +56,7 @@ public static class RelativeDates
         var v = Tail.Replace(Lead.Replace((value ?? string.Empty).Trim(), string.Empty), string.Empty).Trim();
         if (v.Length == 0) return false;
         var m = Expression.Match(v);
-        return m.Success && m.Index == 0 && m.Length == v.Length && TryRead(m, today.Date, out date);
+        return m.Success && m.Index == 0 && m.Length == v.Length && TryRead(m, v, today.Date, out date);
     }
 
     /// <summary>A yyyy-MM-dd date stays; words the student used become one; anything else stays as it was.</summary>
@@ -84,7 +87,7 @@ public static class RelativeDates
         return "（日期换算，已按今天算好：" + string.Join("；", parts) + "）";
     }
 
-    private static bool TryRead(Match m, DateTime today, out DateTime date)
+    private static bool TryRead(Match m, string text, DateTime today, out DateTime date)
     {
         date = default;
         if (m.Groups["iso"].Success)
@@ -100,11 +103,7 @@ public static class RelativeDates
                 int.Parse(m.Groups["d"].Value, CultureInfo.InvariantCulture), today, out date);
         }
 
-        if (m.Groups["sm"].Success)
-        {
-            return MonthDay(null, int.Parse(m.Groups["sm"].Value, CultureInfo.InvariantCulture),
-                int.Parse(m.Groups["sd"].Value, CultureInfo.InvariantCulture), today, out date);
-        }
+        if (m.Groups["sa"].Success) return NumericDate(m, text, today, out date, out _);
 
         var relative = m.Groups["rel"].Success ? m.Groups["rel"].Value
             : m.Groups["erel"].Success ? m.Groups["erel"].Value.ToLowerInvariant()
@@ -169,6 +168,89 @@ public static class RelativeDates
     {
         "monday" => 1, "tuesday" => 2, "wednesday" => 3, "thursday" => 4, "friday" => 5, "saturday" => 6, _ => 7,
     };
+
+    /// <summary>
+    /// Design 21, X1: a numeric date is day/month first. A weekday on the same line decides: the reading it fits wins; when it
+    /// fits neither, the date is not read at all (<paramref name="mismatch"/>), so nothing is proposed from it. Without a weekday,
+    /// day/month when that is a real date, else month/day ("12/25").
+    /// </summary>
+    private static bool NumericDate(Match m, string text, DateTime today, out DateTime date, out bool mismatch)
+    {
+        date = default;
+        mismatch = false;
+        var a = int.Parse(m.Groups["sa"].Value, CultureInfo.InvariantCulture);
+        var b = int.Parse(m.Groups["sb"].Value, CultureInfo.InvariantCulture);
+        int? year = null;
+        if (m.Groups["sy"].Success)
+        {
+            var y = int.Parse(m.Groups["sy"].Value, CultureInfo.InvariantCulture);
+            year = y < 100 ? 2000 + y : y;
+        }
+
+        var dm = MonthDay(year, b, a, today, out var dayMonth);
+        var md = MonthDay(year, a, b, today, out var monthDay);
+        if (LineWeekday(text, m) is { } weekday)
+        {
+            if (dm && dayMonth.DayOfWeek == weekday) { date = dayMonth; return true; }
+            if (md && monthDay.DayOfWeek == weekday) { date = monthDay; return true; }
+            mismatch = dm || md;
+            return false;
+        }
+
+        if (dm) { date = dayMonth; return true; }
+        if (md) { date = monthDay; return true; }
+        return false;
+    }
+
+    private static readonly Regex AnyWeekday = new(
+        @"(?<![A-Za-z])(?<en>mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![A-Za-z])"
+        + @"|(?:周|星期|礼拜)(?<zh>[一二三四五六日天])"
+        + @"|(?<![A-Za-z])(?<ms>isnin|selasa|rabu|khamis|jumaat|sabtu|ahad)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>The one weekday written on the same line as the match (none, or two different ones, give null).</summary>
+    private static DayOfWeek? LineWeekday(string text, Match m)
+    {
+        var start = text.LastIndexOf('\n', Math.Max(0, m.Index - 1)) + 1;
+        var end = text.IndexOf('\n', m.Index);
+        var line = text[start..(end < 0 ? text.Length : end)];
+        var days = AnyWeekday.Matches(line).Select(w => w.Groups["zh"].Success ? (DayOfWeek)(ZhWeekday(w.Groups["zh"].Value[0]) % 7)
+                : w.Groups["ms"].Success ? MsWeekday(w.Groups["ms"].Value)
+                : ShortEnWeekday(w.Groups["en"].Value))
+            .Distinct().ToList();
+        return days.Count == 1 ? days[0] : null;
+    }
+
+    private static DayOfWeek ShortEnWeekday(string word) => word.ToLowerInvariant()[..2] switch
+    {
+        "mo" => DayOfWeek.Monday,
+        "tu" => DayOfWeek.Tuesday,
+        "we" => DayOfWeek.Wednesday,
+        "th" => DayOfWeek.Thursday,
+        "fr" => DayOfWeek.Friday,
+        "sa" => DayOfWeek.Saturday,
+        _ => DayOfWeek.Sunday,
+    };
+
+    private static DayOfWeek MsWeekday(string word) => word.ToLowerInvariant() switch
+    {
+        "isnin" => DayOfWeek.Monday,
+        "selasa" => DayOfWeek.Tuesday,
+        "rabu" => DayOfWeek.Wednesday,
+        "khamis" => DayOfWeek.Thursday,
+        "jumaat" => DayOfWeek.Friday,
+        "sabtu" => DayOfWeek.Saturday,
+        _ => DayOfWeek.Sunday,
+    };
+
+    /// <summary>Design 21, X1: the line has a numeric date whose weekday fits neither reading ("Fri 18/12/2026", a Friday-less date).</summary>
+    public static bool WeekdayMismatch(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return false;
+        foreach (Match m in Expression.Matches(line))
+            if (m.Groups["sa"].Success && !NumericDate(m, line, TurnClock.Today, out _, out var mismatch) && mismatch) return true;
+        return false;
+    }
 
     /// <summary>A month and day without a year is this year's, or next year's when it is more than a week past.</summary>
     private static bool MonthDay(int? year, int month, int day, DateTime today, out DateTime date)

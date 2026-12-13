@@ -45,7 +45,7 @@ public sealed partial class CogniCustosRuntime
     /// <summary>A path is a folder that exists (or can be made) and takes a file; a file path is refused with its own sentence.</summary>
     private static string? TryWrite(string folder)
     {
-        if (string.IsNullOrWhiteSpace(folder)) return PromptLanguage.L("请填一个文件夹。", "Please give a folder.");
+        if (string.IsNullOrWhiteSpace(folder)) return PromptLanguage.L("填一个文件夹。", "Give a folder.");
         string full;
         try { full = Path.GetFullPath(folder.Trim().Trim('"')); }
         catch (Exception) { return PromptLanguage.L("这不是一个能用的文件夹路径。", "This is not a usable folder path."); }

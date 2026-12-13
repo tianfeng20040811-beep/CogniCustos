@@ -116,6 +116,22 @@ public sealed partial class PortalReadLog
 
     // ---------- requests ----------
 
+    /// <summary>
+    /// Design 39, Z1: a read that was refused before any request leaves one row (no content, empty path, status 0). A failure to
+    /// write, or no log at all, never changes what the caller returns.
+    /// </summary>
+    public static void Refusal(PortalReadLog? log, string action, string? url, string result, DateTimeOffset at)
+    {
+        try
+        {
+            log?.Write(null, new PortalRequestRecord(at, action, WebReader.HostOf(url ?? string.Empty) ?? string.Empty, string.Empty, null, 0, result, 0));
+        }
+        catch (Exception)
+        {
+            // R4: the record is not worth failing the read over
+        }
+    }
+
     /// <summary>One request or refusal; <paramref name="readId"/> is null for downloads, sign-in and sign-out.</summary>
     public void Write(long? readId, PortalRequestRecord record)
     {

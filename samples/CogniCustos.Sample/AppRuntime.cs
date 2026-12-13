@@ -33,7 +33,7 @@ internal static class AppRuntime
 
         // the pre-1.0.5 layout kept the data next to the exe; copy it over on first start, and also
         // look in a sibling folder of an earlier version (a new release is unzipped elsewhere)
-        var legacy = explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory);
+        var legacy = explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory, root);
         var prepared = DataHome.Prepare(root, legacy, message => Console.WriteLine("[data] " + message));
 
         if (prepared.Warning is not null)
@@ -43,6 +43,7 @@ internal static class AppRuntime
         }
 
         if (prepared.Migrated) Console.WriteLine($"[data] moved from {prepared.MovedFrom} to {prepared.Root}");
+        if (prepared.Notice is not null) StartupNotices.Add(prepared.Notice); // design 39, Z13b
 
         return prepared.Root;
     }
@@ -95,6 +96,13 @@ internal static class AppRuntime
                 $"设置里的数据文件夹现在找不到（{missingDataRoot}），这次先用默认的数据文件夹（{runtime.Root}）。接上那个盘后重新打开程序，就会用回它。",
                 $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
 
+        // design 39, Z2 (R5): a saved key or app password this computer cannot open is said once at start
+        var unreadableMail = runtime.EmailAccounts.Accounts.Count(a => runtime.EmailAccounts.SecretUnreadable(a.Address));
+        if (runtime.CloudModels.KeyUnreadable || unreadableMail > 0)
+            StartupNotices.Add(PromptLanguage.L(
+                "这台电脑读不出保存的" + (runtime.CloudModels.KeyUnreadable ? "云端模型密钥" : "") + (runtime.CloudModels.KeyUnreadable && unreadableMail > 0 ? "和" : "") + (unreadableMail > 0 ? "邮箱应用密码" : "") + "，请在设置里重新填写。",
+                "The saved " + (runtime.CloudModels.KeyUnreadable ? "cloud model key" : "") + (runtime.CloudModels.KeyUnreadable && unreadableMail > 0 ? " and " : "") + (unreadableMail > 0 ? "mail app password" : "") + " cannot be read on this computer. Enter it again in Settings."));
+
         // review S8 (12-07): the built-in model will be copied to a plain-English folder before its first answer: said now, before the copy
         if (runtime.LocalModels.Settings.LocalModelSource == "builtin"
             && runtime.LocalModels.FindBuiltIn() is { } builtInFile
@@ -103,8 +111,13 @@ internal static class AppRuntime
 
         // the vision model: the saved choice, else the default (the roles table picks an installed one, design 04, M11)
         // pictures are read only by an Ollama on this computer: the address from the settings is checked in Probe (design 07, R4)
-        var vision = new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, SettingsStore.Load(runtime.SettingsPath).VisionModel ?? VisionModel);
+        var vision = new OllamaVisionModel(runtime.LocalModels.OllamaBaseUrl, ModelRoleService.EffectiveVision(SettingsStore.Load(runtime.SettingsPath).VisionModel, VisionModel));
         runtime.Vision = vision;
+        // design 22a, G7.1: the text reader that ships with the program reads first (its two model files: the data folder's
+        // models\ocr, then models\ocr beside the program); without them pictures go to the vision model as before
+        runtime.Ocr = CogniCustos.Adapters.OnnxOcrReader.Find(
+            [.. new[] { dataRoot, root }.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => Path.Combine(r!, "models", "ocr")),
+                Path.Combine(AppContext.BaseDirectory, "models", "ocr")]);
         WireModelRoles(runtime);
 
         if (borrowLocalModel) BorrowLocalModel(runtime);
@@ -161,8 +174,13 @@ internal static class AppRuntime
                 return new OllamaTags(false, []);
             }
         };
-        var voice = new VoiceInput(new SystemSpeechRecognizer(), new ModelSpeechRecognizer());
-        roles.SpeechStatus = () => voice.Status();
+        // design 29, R19: the one VoiceInput, shared with the microphones
+        var voice = SpeechSetup.For(runtime);
+        roles.SpeechStatus = () => SpeechSetup.Status(voice);
+        roles.SpeechWantsModel = () => voice.WantsModel;
+        roles.SpeechChoose = model => SpeechSetup.Choose(runtime, model);
+        roles.SpeechInstallOffer = () => SpeechSetup.TurboOffer(voice);
+        roles.SpeechInstall = (progress, ct) => SpeechSetup.InstallTurboAsync(runtime, progress, ct);
         // design 04, G14: the vision model is pulled only through the Ollama on this computer; review 3 #16b: the same address
         // the picture path uses (the settings' one), and nothing when that address is another machine
         roles.OllamaPull = (model, progress, ct) => runtime.LocalModels.OllamaIsLocal
@@ -206,8 +224,10 @@ internal static class AppRuntime
                 p.Role == ModelRole.Reasoning && p.IsAvailable && p is not ICloudModelProvider);
             if (already) return;
 
-            // a list answered within 2 s is Ollama running (its availability now also asks for one named model)
-            var probe = new OllamaModelProvider(OllamaUrl, "probe");
+            // a list answered within 2 s is Ollama running (its availability now also asks for one named model); at the address the
+            // settings name (design 36, 5.4: a closed port there means no Ollama, it used to borrow from the default address anyway)
+            var url = runtime.LocalModels.OllamaBaseUrl;
+            var probe = new OllamaModelProvider(url, "probe");
             IReadOnlyList<string> listed;
             using (var quick = new CancellationTokenSource(OllamaModelProvider.ProbeTimeout))
                 listed = probe.ListModelsAsync(quick.Token).GetAwaiter().GetResult();
@@ -221,7 +241,7 @@ internal static class AppRuntime
 
             if (string.IsNullOrWhiteSpace(pick)) return;
 
-            runtime.AddModel(new OllamaModelProvider(OllamaUrl, pick));
+            runtime.AddModel(new OllamaModelProvider(url, pick));
             Console.WriteLine($"borrowed local model: {pick}");
         }
         catch

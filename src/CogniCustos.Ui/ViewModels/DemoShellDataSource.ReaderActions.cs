@@ -20,7 +20,7 @@ public sealed partial class DemoShellDataSource
         if (ReaderActionValidation.Check(actions, a => a.ShownName) is { } refused) return refused;
         if (ReaderActionIds.BuiltIn.Any(id => actions.All(a => a.Id != id))) return Localizer.Get("Settings.Reader.Error.Unsupported");
         _readerActions = actions.Select(a => a.BuiltIn
-            ? a with { Form = a.Id == ReaderActionIds.MindMap ? ReaderActionForms.Map : ReaderActionForms.Text, Instruction = a.InstructionEdited ? a.Instruction : string.Empty }
+            ? a with { Form = ReaderActionForms.Of(a.Id), Instruction = a.InstructionEdited ? a.Instruction : string.Empty }
             : a).ToList();
         return null;
     }

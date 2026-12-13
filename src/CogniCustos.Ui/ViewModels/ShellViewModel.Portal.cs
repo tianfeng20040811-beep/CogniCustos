@@ -61,6 +61,7 @@ public sealed partial class ShellViewModel
         var portal = Settings.Portal;
         portal.SaveSeedRequested += SavePortalSeed;
         portal.SignInRequested += () => _ = SignInPortalAsync();
+        portal.BringLoginToFrontRequested += () => _source.BringPortalLoginToFront();
         portal.SignOutRequested += AskPortalSignOut;
         portal.ReadRequested += () => _ = ReadPortalCoreAsync(toast: false);
         portal.CancelRequested += CancelPortalRead;
@@ -85,6 +86,7 @@ public sealed partial class ShellViewModel
 
     public void RefreshPortalStatus()
     {
+        Settings.Portal.WebView2Missing = !_source.WebView2Installed();
         Settings.Portal.ShowStatus(ReadPortalStatus());
         Settings.Portal.Files.Refresh();
         // user test 12-06, round 2: the daily-read box was only read on the first half-minute tick, so right after a
@@ -258,6 +260,45 @@ public sealed partial class ShellViewModel
 
         Settings.Privacy.RefreshPortal();
         SetToast(Localizer.Get(cleared ? "Privacy.Portal.Clear.Done" : "Portal.Error.Failed"));
+    }
+
+    /// <summary>Design 39, Z3: the second step says how many texts go; with none there is nothing to ask.</summary>
+    private void AskClearReadText()
+    {
+        Settings.Privacy.RefreshReadText();
+        var stored = Settings.Privacy.ReadText;
+        if (stored.Total == 0)
+        {
+            SetToast(Localizer.Get("Privacy.ClearRead.Empty"));
+            return;
+        }
+
+        _dialogItem = null;
+        _dialogCard = null;
+        _dialogOrigin = DialogOrigin.None;
+        Dialog.Open(DialogKind.ReadTextClear, Localizer.Get("Privacy.ClearRead.Title"),
+            string.Format(Localizer.Get("Privacy.ClearRead.Body"), stored.Mails, stored.Pages),
+            BuildDialogButtons(DialogKind.ReadTextClear));
+    }
+
+    private void ClearReadText()
+    {
+        FinishDialog();
+        ReadTextClearResult result;
+        try
+        {
+            result = _source.ClearReadText(Localizer.Get("Proposal.SourceCleared"));
+        }
+        catch (Exception)
+        {
+            result = new ReadTextClearResult(false, false, 0, 0);
+        }
+
+        Settings.Privacy.RefreshPortal();
+        ReloadBoards();
+        SetToast(result.Ok ? string.Format(Localizer.Get("Privacy.ClearRead.Done"), result.Mails, result.Pages)
+            : result.Busy ? Localizer.Get("Privacy.ClearRead.Busy")
+            : Localizer.Get("Portal.Error.Failed"));
     }
 
     /// <summary>退出并清除登录信息 asks once: it deletes the sign-in window's data on this computer.</summary>

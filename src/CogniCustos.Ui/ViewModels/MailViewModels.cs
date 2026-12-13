@@ -119,7 +119,7 @@ public sealed partial class InboxEntry
         string.IsNullOrWhiteSpace(mail.Subject) ? Localizer.Get("Mail.Subject.None") : mail.Subject;
 
     private static string MailTag(MailCardInfo mail) =>
-        Localizer.Get(mail.Important ? "Card.Tag.Mail" : "Mail.Tag.Normal");
+        Localizer.Get(mail.Listed is not null ? "Mail.Tag.Listed" : mail.Important ? "Card.Tag.Mail" : "Mail.Tag.Normal"); // design 28, R23
 
     public static string MailCategoryText(MailCategory category) => Localizer.Get(category switch
     {

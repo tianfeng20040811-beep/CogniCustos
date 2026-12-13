@@ -63,6 +63,15 @@ public sealed class CardItem
     /// <summary>Incoming items: where the event takes place, when the source stated it.</summary>
     public string? Place { get; set; }
 
+    /// <summary>Design 26, section 4: the class link's host (only the host; the card cannot open it); null without one.</summary>
+    public string? LinkHost { get; set; }
+
+    /// <summary>
+    /// Design 26, section 4: what the card says about the link, worded by the source: it is in the original notice, the notice
+    /// has several, or it was read from a picture. Null: nothing to say.
+    /// </summary>
+    public string? LinkNote { get; set; }
+
     /// <summary>
     /// Incoming items: set when the item is a study plan draft. The inbox then draws the plan card
     /// (the small week instead of a list of rows) and "view plan" opens the plan page.

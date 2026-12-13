@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.ImportantSendersCard"
+             x:DataType="vm:ImportantSendersViewModel">
+  <!-- design 28, 4: Settings › Mail reading, between the Thunderbird card and "Read now" -->
+  <Border Name="ImportantSendersBox" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
+    <StackPanel Spacing="8">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{DynamicResource Mail.Imp.Title}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+        <TextBlock Grid.Column="1" Name="ImportantCount" Text="{Binding CountText}" FontSize="13" Foreground="{DynamicResource Text2}" />
+      </Grid>
+      <TextBlock Text="{DynamicResource Mail.Imp.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <!-- 12-11 review (T6 m8): in English at the smallest window the long placeholder did not fit; it wraps instead -->
+        <TextBox Name="ImportantInput" Classes="field" Text="{Binding Input, Mode=TwoWay}" PlaceholderText="{DynamicResource Mail.Imp.Placeholder}"
+                 TextWrapping="Wrap" />
+        <Button Grid.Column="1" Name="ImportantAdd" Classes="mini filled" MinHeight="36" Content="{DynamicResource Mail.Imp.Add}" Command="{Binding AddCommand}" />
+      </Grid>
+      <TextBlock Text="{DynamicResource Mail.Imp.NameHint}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+      <TextBlock Name="ImportantError" Text="{Binding ErrorText}" IsVisible="{Binding HasError}" FontSize="13" TextWrapping="Wrap"
+                 Classes="mailStatus warn" />
+
+      <!-- recent senders to pick from; none shown when there are none -->
+      <StackPanel Spacing="4" IsVisible="{Binding HasCandidates}">
+        <TextBlock Text="{DynamicResource Mail.Imp.Pick}" FontSize="13" Foreground="{DynamicResource Text2}" Margin="0,4,0,0" />
+        <ItemsControl Name="ImportantCandidates" ItemsSource="{Binding Candidates}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:RecentSenderRow">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" Margin="0,2">
+                <StackPanel VerticalAlignment="Center">
+                  <!-- the sender's own name and address are mail content, never translated (A4, UI test english_screens) -->
+                  <SelectableTextBlock Text="{Binding Name}" FontSize="13" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis" />
+                  <SelectableTextBlock Text="{Binding Address}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{Binding CountText}" FontSize="12.5" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="mini" Content="{DynamicResource Mail.Imp.Add}" Command="{Binding AddCommand}"
+                        AutomationProperties.Name="{Binding Address}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <!-- the list and its start date -->
+      <ItemsControl Name="ImportantEntries" ItemsSource="{Binding Entries}" IsVisible="{Binding HasEntries}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:ImportantEntryRow">
+            <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+              <TextBlock Text="{Binding Entry}" FontSize="13" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              <Button Grid.Column="1" Classes="mini" Content="{DynamicResource Mail.Imp.Remove}" Command="{Binding RemoveCommand}"
+                      AutomationProperties.Name="{Binding Entry}" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <StackPanel Spacing="4" IsVisible="{Binding HasEntries}">
+        <Grid ColumnDefinitions="Auto,140,Auto" ColumnSpacing="8">
+          <TextBlock Text="{DynamicResource Mail.Imp.Since}" FontSize="13" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />
+          <TextBox Grid.Column="1" Name="ImportantSince" Classes="field" Text="{Binding Since, Mode=TwoWay}" PlaceholderText="yyyy-MM-dd" />
+          <Button Grid.Column="2" Name="ImportantSinceSave" Classes="mini" MinHeight="36" Content="{DynamicResource Mail.Folder.Save}" Command="{Binding SaveSinceCommand}" />
+        </Grid>
+        <TextBlock Text="{DynamicResource Mail.Imp.Since.Note}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <TextBlock Text="{DynamicResource Mail.Imp.How}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+      <TextBlock Name="ImportantProgress" Text="{Binding ProgressText}" IsVisible="{Binding HasProgress}" FontSize="13" Foreground="{DynamicResource Text1}" />
+    </StackPanel>
+  </Border>
+</UserControl>

@@ -295,6 +295,19 @@ public sealed partial class DemoShellDataSource
         return true;
     }
 
+    // design 39, Z3: made-up stored texts (3 mails, 1 web page) for the two steps
+    private ReadTextInfo _readText = new(3, 1);
+
+    public ReadTextInfo ReadTextStored() => _readText;
+
+    public ReadTextClearResult ClearReadText(string marker)
+    {
+        var cleared = _readText;
+        _readText = new ReadTextInfo(0, 0);
+        _portalLog.Add(new PortalAccessRow(DateTime.Now, "clear-read", "", "", cleared.Total.ToString(System.Globalization.CultureInfo.InvariantCulture), "ok"));
+        return new ReadTextClearResult(true, false, cleared.Mails, cleared.Pages);
+    }
+
     // ---------- the cards ----------
 
     /// <summary>The waiting portal cards, newest read first, as the bridge groups them (one read's cards together).</summary>
@@ -402,6 +415,7 @@ public sealed partial class DemoShellDataSource
 
         return
         [
+            Row(13, 58, 0, "read", "", "refused-signed-out"), // design 39, Z1: a refused read leaves one row
             Row(14, 2, 0, "sign-in", "/login/index.php", "ok"),
             Row(14, 5, 1, "read", "/my/", "redirect"),
             Row(14, 5, 2, "read", "/my/courses.php", "ok"),

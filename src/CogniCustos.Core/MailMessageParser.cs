@@ -7,13 +7,23 @@ namespace CogniCustos.Core;
 /// <summary>A sender split into its parts; either may be empty.</summary>
 public sealed record MailSender(string Name, string Address);
 
+/// <summary>Design 26, R9: an http(s) address behind an HTML mail's link words, and the 0-based body line the words are on (-1: not in the body kept).</summary>
+public sealed record MailLink(string Url, int Line);
+
 /// <summary>One mail read whole (design 11, R8–R13): only text, names of attachments, nothing opened.</summary>
 /// <param name="MessageId">Without angle brackets; empty when the mail has none.</param>
 /// <param name="FromRaw">The decoded From header as it stands (TW's FetchedItem.From).</param>
 /// <param name="SentAt">The Date header, else the time after the last ';' of the first Received header (R10).</param>
 public sealed record ParsedMail(
     string MessageId, string Subject, MailSender From, string FromRaw, DateTimeOffset? SentAt,
-    string Body, bool BodyWasHtml, bool BodyTruncated, IReadOnlyList<string> Attachments);
+    string Body, bool BodyWasHtml, bool BodyTruncated, IReadOnlyList<string> Attachments)
+{
+    /// <summary>Design 28, R13: the host names of the http(s) links, found before HTML tags are removed (distinct, at most five).</summary>
+    public IReadOnlyList<string> LinkHosts { get; init; } = [];
+
+    /// <summary>Design 26, R9: an HTML body's &lt;a href&gt; addresses with the line their words are on; empty for a text/plain body.</summary>
+    public IReadOnlyList<MailLink> Links { get; init; } = [];
+}
 
 /// <summary>
 /// Reads one RFC 5322 message: headers (RFC 2047 words decoded), the text part (text/plain first, else text/html
@@ -43,13 +53,18 @@ public static class MailMessageParser
         }
 
         var attachments = new List<string>();
-        var (bodyText, wasHtml) = ExtractText(headers, body, 0, attachments);
+        var links = new List<string>();
+        var (bodyText, wasHtml, anchors) = ExtractText(headers, body, 0, attachments, links);
         bodyText = Tidy(bodyText).Trim();
         var truncated = bodyText.Length > MaxBodyChars;
         if (truncated) bodyText = SensitiveContentChecker.ClipSafely(bodyText, MaxBodyChars);
 
         return new ParsedMail(messageId, subject, SplitSender(fromRaw), fromRaw, sent, bodyText, wasHtml, truncated,
-            attachments.Take(MaxAttachmentNames).ToList());
+            attachments.Take(MaxAttachmentNames).ToList())
+        {
+            LinkHosts = HostsOf(links),
+            Links = anchors.Select(a => new MailLink(a.Url, LineAt(bodyText, a.At))).ToList(),
+        };
     }
 
     /// <summary>"Name" &lt;a@b&gt; → both; a bare address → address only; anything else → the name.</summary>
@@ -168,18 +183,34 @@ public static class MailMessageParser
 
     // ---------- body and attachments ----------
 
-    private static (string Text, bool Html) ExtractText(string headers, string body, int depth, List<string> attachments)
+    private static readonly Regex LinkPattern = new(@"https?://[^\s""'<>()\[\]]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Design 28, R13: the links of a decoded text part, kept as found (the host is taken later).</summary>
+    private static string Links(string decoded, List<string> links)
     {
-        if (depth > 4) return (string.Empty, false);
+        foreach (Match m in LinkPattern.Matches(decoded)) links.Add(m.Value);
+        return decoded;
+    }
+
+    /// <summary>Design 28, R13: host names, distinct, at most five.</summary>
+    public static IReadOnlyList<string> HostsOf(IEnumerable<string> links) =>
+        links.Select(WebReader.HostOf).Where(h => h.Length > 0).Distinct(StringComparer.Ordinal).Take(5).ToList();
+
+    /// <remarks>Design 26, R9: <c>Anchors</c> are the chosen HTML part's links (<see cref="AnchorsOf"/>); a text/plain body has none.</remarks>
+    private static (string Text, bool Html, IReadOnlyList<(string Url, int At)> Anchors) ExtractText(
+        string headers, string body, int depth, List<string> attachments, List<string> links)
+    {
+        if (depth > 4) return (string.Empty, false, []);
         var type = Header(headers, "Content-Type") ?? "text/plain";
 
         if (type.Contains("multipart", StringComparison.OrdinalIgnoreCase))
         {
             var boundary = Regex.Match(type, @"boundary=""?(?<b>[^"";]+)""?", RegexOptions.IgnoreCase);
-            if (!boundary.Success) return (string.Empty, false);
+            if (!boundary.Success) return (string.Empty, false, []);
             var separator = "--" + boundary.Groups["b"].Value.Trim();
             string? plain = null;
             string? html = null;
+            IReadOnlyList<(string Url, int At)> anchors = [];
             foreach (var part in body.Split(separator).Skip(1))
             {
                 if (part.StartsWith("--", StringComparison.Ordinal)) break;
@@ -196,33 +227,44 @@ public static class MailMessageParser
                 var partType = Header(partHeaders, "Content-Type") ?? "text/plain";
                 if (partType.Contains("multipart", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (nested, nestedHtml) = ExtractText(partHeaders, partBody, depth + 1, attachments);
+                    var (nested, nestedHtml, nestedAnchors) = ExtractText(partHeaders, partBody, depth + 1, attachments, links);
                     if (nested.Length > 0)
                     {
-                        if (nestedHtml) html ??= nested;
+                        if (nestedHtml)
+                        {
+                            if (html is null) (html, anchors) = (nested, nestedAnchors);
+                        }
                         else plain ??= nested;
                     }
                     continue;
                 }
 
                 if (partType.Contains("text/plain", StringComparison.OrdinalIgnoreCase))
-                    plain ??= PlainText(DecodeTransfer(partHeaders, partBody));
-                else if (partType.Contains("text/html", StringComparison.OrdinalIgnoreCase))
-                    html ??= HtmlToText(DecodeTransfer(partHeaders, partBody));
+                    plain ??= PlainText(Links(DecodeTransfer(partHeaders, partBody), links));
+                else if (partType.Contains("text/html", StringComparison.OrdinalIgnoreCase) && html is null)
+                {
+                    var decoded = Links(DecodeTransfer(partHeaders, partBody), links);
+                    (html, anchors) = (HtmlToText(decoded), AnchorsOf(decoded));
+                }
             }
 
-            return plain is not null ? (plain, false) : html is not null ? (html, true) : (string.Empty, false);
+            return plain is not null ? (plain, false, []) : html is not null ? (html, true, anchors) : (string.Empty, false, []);
         }
 
         if (AttachmentName(headers) is { } single)
         {
             attachments.Add(single);
-            return (string.Empty, false);
+            return (string.Empty, false, []);
         }
 
-        if (type.Contains("text/html", StringComparison.OrdinalIgnoreCase)) return (HtmlToText(DecodeTransfer(headers, body)), true);
-        if (type.Contains("text/", StringComparison.OrdinalIgnoreCase)) return (PlainText(DecodeTransfer(headers, body)), false);
-        return (string.Empty, false); // a single part that is not text has no body
+        if (type.Contains("text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            var decoded = Links(DecodeTransfer(headers, body), links);
+            return (HtmlToText(decoded), true, AnchorsOf(decoded));
+        }
+
+        if (type.Contains("text/", StringComparison.OrdinalIgnoreCase)) return (PlainText(Links(DecodeTransfer(headers, body), links)), false, []);
+        return (string.Empty, false, []); // a single part that is not text has no body
     }
 
     /// <summary>R12: Content-Disposition filename, else Content-Type name; inline parts with a Content-ID are not attachments.</summary>
@@ -287,6 +329,77 @@ public static class MailMessageParser
         text = Regex.Replace(text, @"[ \t]+\n", "\n");
         text = Regex.Replace(text, @"\n{3,}", "\n\n");
         return text.Trim();
+    }
+
+    /// <summary>Design 26, R9: an &lt;a&gt; start tag, spanning exactly what the tag removal in <see cref="HtmlToText"/> takes away.</summary>
+    private static readonly Regex AnchorTag = new(@"<a\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Href = new(@"\bhref\s*=\s*(?:""(?<u>[^""]*)""|'(?<u>[^']*)'|(?<u>[^\s""'>]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private const char MarkOpen = '\uE000', MarkClose = '\uE001';
+
+    /// <summary>A character that turning HTML into text and tidying never adds, drops or changes: not white space, control or format.</summary>
+    private static bool Kept(char c) =>
+        !char.IsWhiteSpace(c) && !char.IsControl(c) && CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.Format;
+
+    /// <summary>
+    /// Design 26, R9: the http(s) addresses of a part's &lt;a href&gt; tags, each with where its words start in the text
+    /// <see cref="HtmlToText"/> makes of the part: the number of <see cref="Kept"/> characters before them. The text itself is made
+    /// by <see cref="HtmlToText"/> alone, so the body stays as it was. Anything else in href (mailto:, a relative path) is left out.
+    /// </summary>
+    public static IReadOnlyList<(string Url, int At)> AnchorsOf(string html)
+    {
+        var urls = new List<string?>();
+        var text = (html ?? string.Empty).Replace("\r\n", "\n");
+        text = Regex.Replace(text, @"<!--.*?-->", " ", RegexOptions.Singleline);
+        text = Regex.Replace(text, @"<(head|script|style)\b[^>]*>.*?</\1\s*>", " ", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        text = AnchorTag.Replace(text, m =>
+        {
+            var href = Href.Match(m.Value);
+            urls.Add(href.Success ? MeetingLinks.Valid(System.Net.WebUtility.HtmlDecode(href.Groups["u"].Value))?.AbsoluteUri : null);
+            return $"{MarkOpen}{urls.Count - 1}{MarkClose}";
+        });
+        if (urls.All(u => u is null)) return [];
+
+        // the other tags go as in HtmlToText; what it turns into spaces and line breaks does not change the count
+        text = System.Net.WebUtility.HtmlDecode(Regex.Replace(text, @"<[^>]+>", ""));
+        var found = new List<(string, int)>();
+        var kept = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == MarkOpen)
+            {
+                var close = text.IndexOf(MarkClose, i + 1);
+                if (close > i + 1 && int.TryParse(text.AsSpan(i + 1, close - i - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n < urls.Count)
+                {
+                    if (urls[n] is { } url) found.Add((url, kept));
+                    i = close;
+                    continue;
+                }
+            }
+
+            if (Kept(text[i])) kept++;
+        }
+
+        return found;
+    }
+
+    /// <summary>Design 26, R9: the 0-based line of the body that holds its <paramref name="at"/>-th <see cref="Kept"/> character; -1 past the end.</summary>
+    private static int LineAt(string body, int at)
+    {
+        var kept = 0;
+        var line = 0;
+        foreach (var c in body)
+        {
+            if (Kept(c))
+            {
+                if (kept == at) return line;
+                kept++;
+            }
+            else if (c == '\n') line++;
+        }
+
+        return -1;
     }
 
     /// <summary>R11: head, script, style and comments out; block ends become line breaks; links keep their words only.</summary>

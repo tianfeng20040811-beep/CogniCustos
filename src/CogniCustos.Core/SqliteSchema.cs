@@ -26,7 +26,7 @@ public sealed class DatabaseTooNewException(int found, int supported)
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 18;
+    public const int Version = 20;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
@@ -55,6 +55,8 @@ public static class SqliteSchema
         if (version < 16) Step16MailLog(conn);
         if (version < 17) Step17KnowledgeIndex(conn);
         if (version < 18) Step18SearchHistory(conn);
+        if (version < 19) Step19ImportantSenders(conn);
+        if (version < 20) Step20ScheduleLink(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -506,6 +508,27 @@ public static class SqliteSchema
     /// Design 06, 6.4: a review point has exactly one passage (review_item_id), the vector table for search by
     /// meaning (empty until an embedding model exists), and the link from raw material to its proposal. Old rows stay.
     /// </summary>
+    /// <summary>Design 28, 5: important senders. Eight columns on the mail ledger and one index; old rows are not filled in.</summary>
+    // a v10 index rebuilt on a v19 file (selftest "knowledge: ... a v10 index is rebuilt") meets the columns already there
+    private static void Step19ImportantSenders(SqliteConnection conn)
+    {
+        var have = Columns(conn, "mail_messages");
+        foreach (var (name, type) in new[]
+        {
+            ("imp_sender", "TEXT NULL"), ("imp_topic", "TEXT NULL"), ("imp_topic_by", "TEXT NULL"),
+            ("link_hosts", "TEXT NOT NULL DEFAULT '[]'"), ("summary", "TEXT NULL"), ("summary_lang", "TEXT NULL"),
+            ("digest_model", "TEXT NULL"), ("digest_tries", "INTEGER NOT NULL DEFAULT 0"),
+        })
+            if (!have.Contains(name)) Exec(conn, $"ALTER TABLE mail_messages ADD COLUMN {name} {type};");
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_mail_messages_imp ON mail_messages(imp_sender);");
+    }
+
+    /// <summary>Design 26, 5: the class link of a calendar block (an http or https address). Old rows stay NULL.</summary>
+    private static void Step20ScheduleLink(SqliteConnection conn)
+    {
+        if (!Columns(conn, "schedule_blocks").Contains("link")) Exec(conn, "ALTER TABLE schedule_blocks ADD COLUMN link TEXT NULL;");
+    }
+
     /// <summary>Global search (三层规划 十.2): the terms searched recently, on this computer only.</summary>
     private static void Step18SearchHistory(SqliteConnection conn)
     {
