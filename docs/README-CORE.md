@@ -34,7 +34,7 @@ samples/CogniCustos.Sample/bin/Debug/net8.0/CogniCustos.Sample.exe --check   # �
 
 ```powershell
 dotnet publish samples/CogniCustos.Sample -c Release -r win-x64 --self-contained true `
-  -p:PublishSingleFile=false -p:Version=1.0.16 -o artifacts/pack/CogniCustos
+  -p:PublishSingleFile=false -p:Version=1.0.20 -o artifacts/pack/CogniCustos
 
 # 发布包里不该带的三类东西：调试符号、WebView2 的 XML 文档、别的平台的原生库
 Get-ChildItem artifacts/pack/CogniCustos -Recurse -File -Filter *.pdb | Remove-Item -Force
@@ -48,11 +48,23 @@ Get-ChildItem artifacts/pack/CogniCustos -File |
   Where-Object { $_.Name -like 'CogniCustos.Ui.exe' -or $_.Name -like 'CogniCustos.Ui.deps.json' -or $_.Name -like 'CogniCustos.Ui.runtimeconfig.json' } |
   Remove-Item -Force
 
+# 对外的程序名是 CogniCustos.exe（README 与使用说明都这么写）。只改 exe 文件名：apphost 内嵌的
+# 程序名是 CogniCustos.Sample，运行时配置与依赖清单仍按原名查找，两个 json 保持原名即可
+Move-Item artifacts/pack/CogniCustos/CogniCustos.Sample.exe artifacts/pack/CogniCustos/CogniCustos.exe -Force
+Remove-Item artifacts/pack/CogniCustos/createdump.exe -Force -ErrorAction SilentlyContinue
+
+# 原生库（LLamaSharp / ONNX Runtime）依赖 VC++ 运行库：拷到程序旁边，别的电脑不用另外装
+foreach ($d in 'msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll','vcomp140.dll') {
+  Copy-Item (Join-Path $env:SystemRoot "System32\$d") artifacts/pack/CogniCustos -Force
+}
+
 # 包里只有一个顶层文件夹，解开即用
-tar -a -c -f artifacts/CogniCustos-ver1.0.19_261201-win-x64.zip -C artifacts/pack CogniCustos
+tar -a -c -f artifacts/CogniCustos-ver1.0.20_261201-win-x64.zip -C artifacts/pack CogniCustos
 ```
 
-`Directory.Build.props` 已经在 Release 下关掉 `DebugType`（此前 pdb 占了 100 MB）；其余两项在 publish 之后清，因为 NuGet 的原生包会把所有平台的 `runtimes/` 一起复制。清理后从发布目录直接跑一次 `--check` 再打包，确认没有删到需要的文件。
+`Directory.Build.props` 已经在 Release 下关掉 `DebugType`（此前 pdb 占了 100 MB）；其余几项在 publish 之后清，因为 NuGet 的原生包会把所有平台的 `runtimes/` 一起复制。清理后从发布目录直接跑一次 `--check`（改名后是 `CogniCustos.exe --check`）再打包，确认没有删到需要的文件。
+
+协作者另有一份更完整的流水线 `scripts/publish-release.ps1`：在上述步骤之外还会装内置模型、OCR/语音模型、`THIRD-PARTY-NOTICES.txt`、做隐私扫描，并在新文件夹里验证 zip；它需要 `-RedistDir`、`-ModelFile`/`-NoModel`、`-OcrDir`/`-NoOcr`、`-SpeechModelFile`/`-NoSpeechModel` 与运行时包（默认 8.0.34），这些素材不在仓库里。上面的简版只做程序本体，模型留给用户在应用内下载。
 
 细节见 `samples/CogniCustos.Sample/README.md`。
 
