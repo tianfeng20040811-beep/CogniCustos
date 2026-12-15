@@ -115,7 +115,7 @@ internal static partial class Program
 
         await Check("--model (12-11 ruling): on a runtime (--reader-evidence, --reader-node) the Ollama address comes from the settings; a failure leaves the models as they were", () =>
         {
-            var home = Path.Combine(Path.GetTempPath(), "cc-named-model-" + Guid.NewGuid().ToString("N")[..6]);
+            var home = Path.Combine(Scratch.Root, "cc-named-model-" + Guid.NewGuid().ToString("N")[..6]);
             try
             {
                 Directory.CreateDirectory(Path.Combine(home, "state"));
@@ -143,7 +143,7 @@ internal static partial class Program
             using var stop = new CancellationTokenSource();
             var seen = new List<string>();
             var serve = FakeOllamaTags(listener, ["qwen2.5:7b", "qwen2.5:3b"], stop.Token, seen);
-            var home = Path.Combine(Path.GetTempPath(), "cc-ollama-address-" + Guid.NewGuid().ToString("N")[..6]);
+            var home = Path.Combine(Scratch.Root, "cc-ollama-address-" + Guid.NewGuid().ToString("N")[..6]);
             try
             {
                 var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
@@ -186,7 +186,7 @@ internal static partial class Program
             using var stop = new CancellationTokenSource();
             var seen = new List<string>();
             var serve = FakeOllamaTags(listener, ["qwen2.5:7b"], stop.Token, seen);
-            var home = Path.Combine(Path.GetTempPath(), "cc-ollama-far-" + Guid.NewGuid().ToString("N")[..6]);
+            var home = Path.Combine(Scratch.Root, "cc-ollama-far-" + Guid.NewGuid().ToString("N")[..6]);
             try
             {
                 var url = $"http://127.0.0.2:{((IPEndPoint)listener.LocalEndpoint).Port}";

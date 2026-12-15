@@ -149,7 +149,7 @@ internal static class PortalEvents
             var rootIndex = Array.IndexOf(args, "--root");
             var root = rootIndex >= 0 && rootIndex + 1 < args.Length
                 ? Path.GetFullPath(args[rootIndex + 1])
-                : Path.Combine(Path.GetTempPath(), "cc-portal-plan-" + Guid.NewGuid().ToString("N")[..6]);
+                : Path.Combine(Scratch.Root, "cc-portal-plan-" + Guid.NewGuid().ToString("N")[..6]);
 
             var runtime = CogniCustosRuntime.Create(root);
             var plan = PortalProposals.StageAsync(events, runtime.Tasks, runtime.Schedule, runtime.Gate, "elearning.usm.my")

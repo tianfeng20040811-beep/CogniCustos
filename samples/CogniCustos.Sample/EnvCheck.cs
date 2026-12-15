@@ -169,7 +169,7 @@ internal static class EnvCheck
     /// </summary>
     internal static async Task<IReadOnlyList<string>?> RunInChildAsync(string language)
     {
-        var file = Path.Combine(Path.GetTempPath(), "cognicustos-env-" + Guid.NewGuid().ToString("N")[..8] + ".txt");
+        var file = Path.Combine(Scratch.Root, "cognicustos-env-" + Guid.NewGuid().ToString("N")[..8] + ".txt");
         var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "CogniCustos.exe");
         var info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
         foreach (var a in new[] { "--env-check", "--from-app", "--lang", language, "--out", file })
@@ -424,7 +424,7 @@ internal static class EnvCheck
     /// <summary>12-10 ruling (22:35), test: Ollama on a closed port and both reader files present never says pictures cannot be read.</summary>
     internal static (bool Ok, string Summary) OllamaRowTest()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "cognicustos-ocr-" + Guid.NewGuid().ToString("N")[..8]);
+        var folder = Path.Combine(Scratch.Root, "cognicustos-ocr-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
         try
         {

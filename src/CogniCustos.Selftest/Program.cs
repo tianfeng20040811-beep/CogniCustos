@@ -1892,7 +1892,7 @@ internal static partial class Program
 
         await Check("fs.read: a folder whose name only starts like the root's is outside it", () =>
         {
-            var folder = Path.Combine(Path.GetTempPath(), "app");
+            var folder = Path.Combine(Scratch.Root, "app");
             return Task.FromResult(ObjectiveTools.IsInside(Path.Combine(folder, "README.md"), folder)
                                    && ObjectiveTools.IsInside(folder, folder)
                                    && !ObjectiveTools.IsInside(folder + "-old" + Path.DirectorySeparatorChar + "notes.txt", folder)
@@ -6096,7 +6096,7 @@ internal static partial class Program
 
         await Check("reader: picture text is kept per file and page, and forgotten on request (design 27, 10.8)", () =>
         {
-            var home = Path.Combine(Path.GetTempPath(), "cc-ocr-" + Guid.NewGuid().ToString("N"));
+            var home = Path.Combine(Scratch.Root, "cc-ocr-" + Guid.NewGuid().ToString("N"));
             try
             {
                 var file = Path.Combine(home, "ABC123_L3.pdf");

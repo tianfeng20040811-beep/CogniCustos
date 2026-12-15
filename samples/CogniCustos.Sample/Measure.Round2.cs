@@ -320,7 +320,7 @@ internal static partial class Measure
     private static int KbFindTry(IReadOnlyList<string> questions)
     {
         try { Console.OutputEncoding = Encoding.UTF8; } catch { }
-        var home = Path.Combine(Path.GetTempPath(), "cc-kbfind-try-" + Guid.NewGuid().ToString("N")[..6]);
+        var home = Path.Combine(Scratch.Root, "cc-kbfind-try-" + Guid.NewGuid().ToString("N")[..6]);
         try
         {
             var runtime = CogniCustosRuntime.Create(home);
@@ -355,7 +355,7 @@ internal static partial class Measure
     private static bool DryRunRound2(string folder, out string summary, IReadOnlyList<string>? searchFrom = null)
     {
         var lecture = LecturePdf(searchFrom) is not null;
-        var home = Path.Combine(Path.GetTempPath(), "cc-round2-check-" + Guid.NewGuid().ToString("N")[..6]);
+        var home = Path.Combine(Scratch.Root, "cc-round2-check-" + Guid.NewGuid().ToString("N")[..6]);
         try
         {
             var runtime = CogniCustosRuntime.Create(home);

@@ -13,7 +13,7 @@ internal static partial class SelfCheck
 {
     private static bool EvalOutputChecks()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "cc-header-" + Guid.NewGuid().ToString("N")[..6]);
+        var folder = Path.Combine(Scratch.Root, "cc-header-" + Guid.NewGuid().ToString("N")[..6]);
         var home = Path.Combine(folder, "home");
         var was = Console.Out;
         var homeWas = Environment.GetEnvironmentVariable(DataHome.RootVariable);

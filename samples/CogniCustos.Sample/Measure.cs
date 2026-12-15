@@ -226,7 +226,7 @@ internal static partial class Measure
             MeasureRetrieval(session, work, 20, 2);
             var round2 = DryRunRound2(folder, out var round2Summary);   // design 34, 5.3
             // 12-11: as in the package, where eval\ is not shipped: the evidence row says why and the check stays green
-            var bare = Path.Combine(Path.GetTempPath(), "cc-round2-bare-" + Guid.NewGuid().ToString("N")[..6]);
+            var bare = Path.Combine(Scratch.Root, "cc-round2-bare-" + Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(bare);
             bool round2Bare;
             string bareSummary;
