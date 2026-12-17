@@ -43,19 +43,34 @@ internal static class SpeechSetup
         return int.TryParse(digits, out var index) ? new SpeechGpu(index, d.Description) : null;
     }
 
-    /// <summary>Design 29, R22: the turbo download while it is not here.</summary>
-    public static RoleInstallOffer? TurboOffer(VoiceInput voice)
+    /// <summary>
+    /// Design 29, R22: the next speech model to offer while one is missing — Whisper small first (the
+    /// model that runs on the processor), then large-v3-turbo. Null when both are here or the local
+    /// model is not wanted. Nothing is bundled: both are downloaded in Settings on demand.
+    /// </summary>
+    public static RoleInstallOffer? Offer(CogniCustosRuntime runtime, VoiceInput voice)
     {
-        if (voice.Model is not WhisperSpeechRecognizer whisper || whisper.TurboPath is not null) return null;
-        var turbo = SpeechModelCatalog.Turbo;
-        return new RoleInstallOffer("speech:" + turbo.Id, turbo.Name, turbo.SizeGb, new Uri(turbo.Url).Host, "file");
+        if (voice.Model is not WhisperSpeechRecognizer whisper) return null;
+        var modelsRoot = Path.GetDirectoryName(runtime.LocalModels.Installer.Folder);
+        var small = SpeechModelCatalog.Locate(SpeechModelCatalog.Small, modelsRoot, AppContext.BaseDirectory, out _);
+        if (small is null) return OfferOf(SpeechModelCatalog.Small);
+        if (whisper.TurboPath is null) return OfferOf(SpeechModelCatalog.Turbo);
+        return null;
     }
 
-    /// <summary>Design 29, R22: turbo into &lt;models&gt;\speech\ (size and SHA-256 checked by the installer).</summary>
-    public static Task<(bool Ok, string Message)> InstallTurboAsync(CogniCustosRuntime runtime, IProgress<double>? progress, CancellationToken ct)
+    private static RoleInstallOffer OfferOf(LocalModelChoice choice) =>
+        new("speech:" + choice.Id, choice.Name, choice.SizeGb, new Uri(choice.Url).Host, "file");
+
+    /// <summary>Design 29, R22: the chosen speech model into &lt;models&gt;\speech\ (size and SHA-256 checked by the installer).</summary>
+    public static Task<(bool Ok, string Message)> InstallAsync(CogniCustosRuntime runtime, string choiceId, IProgress<double>? progress, CancellationToken ct)
     {
+        var choice = choiceId == SpeechModelCatalog.Small.Id ? SpeechModelCatalog.Small
+            : choiceId == SpeechModelCatalog.Turbo.Id ? SpeechModelCatalog.Turbo
+            : null;
+        if (choice is null)
+            return Task.FromResult((false, PromptLanguage.L("这一项这一版不能安装。", "This cannot be installed in this version.")));
         var modelsRoot = Path.GetDirectoryName(runtime.LocalModels.Installer.Folder) ?? runtime.Root;
-        return new BuiltInModelInstaller(modelsRoot, SpeechModelCatalog.Turbo, folderName: SpeechModelCatalog.FolderName).InstallAsync(progress, ct);
+        return new BuiltInModelInstaller(modelsRoot, choice, folderName: SpeechModelCatalog.FolderName).InstallAsync(progress, ct);
     }
 
     /// <summary>The language from the settings, the interface language, and the words for the prompt.</summary>

@@ -34,7 +34,7 @@ samples/CogniCustos.Sample/bin/Debug/net8.0/CogniCustos.Sample.exe --check   # �
 
 ```powershell
 dotnet publish samples/CogniCustos.Sample -c Release -r win-x64 --self-contained true `
-  -p:PublishSingleFile=false -p:Version=1.0.20 -o artifacts/pack/CogniCustos
+  -p:PublishSingleFile=false -p:Version=1.0.21 -o artifacts/pack/CogniCustos
 
 # 发布包里不该带的三类东西：调试符号、WebView2 的 XML 文档、别的平台的原生库
 Get-ChildItem artifacts/pack/CogniCustos -Recurse -File -Filter *.pdb | Remove-Item -Force
@@ -59,7 +59,7 @@ foreach ($d in 'msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_
 }
 
 # 包里只有一个顶层文件夹，解开即用
-tar -a -c -f artifacts/CogniCustos-ver1.0.20_261201-win-x64.zip -C artifacts/pack CogniCustos
+tar -a -c -f artifacts/CogniCustos-ver1.0.21_261201-win-x64.zip -C artifacts/pack CogniCustos
 ```
 
 `Directory.Build.props` 已经在 Release 下关掉 `DebugType`（此前 pdb 占了 100 MB）；其余几项在 publish 之后清，因为 NuGet 的原生包会把所有平台的 `runtimes/` 一起复制。清理后从发布目录直接跑一次 `--check`（改名后是 `CogniCustos.exe --check`）再打包，确认没有删到需要的文件。

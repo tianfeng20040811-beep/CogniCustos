@@ -279,7 +279,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
     public bool CanInstall => HasInstall && !_owner.Installing && !_owner.IsChecking;
 
     public string InstallText => _row?.Install is { } o
-        ? Role == "speech" ? Localizer.Get("Settings.Speech.Turbo.Download") : string.Format(Localizer.Get("Settings.Roles.Install"), o.Name, o.SizeGb.ToString("0.#", CultureInfo.InvariantCulture))
+        ? string.Format(Localizer.Get("Settings.Roles.Install"), o.Name, o.SizeGb.ToString("0.#", CultureInfo.InvariantCulture))
         : string.Empty;
 
     public string InstallFrom => _row?.Install is { } o

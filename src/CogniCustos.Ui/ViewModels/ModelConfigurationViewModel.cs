@@ -76,6 +76,10 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         CloseModelPickerCommand = new RelayCommand(CloseModelPicker);
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke());
         AddCommand = new RelayCommand(() => AddRequested?.Invoke());
+        InstallOcrCommand = new RelayCommand(() =>
+        {
+            if (CanInstallOcr) OcrInstallRequested?.Invoke();
+        });
 
         // connection test: what is in the fields right now, not what was last saved
         TestCommand = new RelayCommand(
@@ -599,6 +603,90 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public void SetLocalStatus(string status) => LocalStatus = status;
 
+    // ---------- the picture-text reader (PP-OCRv3): not bundled, downloaded here on demand ----------
+
+    private bool _ocrInstalled;
+    private bool _ocrAvailable;
+    private bool _ocrBusy;
+    private string _ocrProgress = string.Empty;
+
+    /// <summary>Raised when the person presses "download the reader".</summary>
+    public event Action? OcrInstallRequested;
+
+    public RelayCommand InstallOcrCommand { get; }
+
+    /// <summary>Whether the two model files are on this computer.</summary>
+    public bool OcrInstalled
+    {
+        get => _ocrInstalled;
+        private set
+        {
+            if (!Set(ref _ocrInstalled, value)) return;
+            OnPropertyChanged(nameof(OcrStatusText));
+            OnPropertyChanged(nameof(CanInstallOcr));
+        }
+    }
+
+    private bool OcrAvailable
+    {
+        get => _ocrAvailable;
+        set
+        {
+            if (!Set(ref _ocrAvailable, value)) return;
+            OnPropertyChanged(nameof(ShowOcrBlock));
+            OnPropertyChanged(nameof(CanInstallOcr));
+        }
+    }
+
+    /// <summary>The block shows when the reader can be installed or already is.</summary>
+    public bool ShowOcrBlock => _ocrInstalled || _ocrAvailable;
+
+    public string OcrHeader => Localizer.Get("Settings.Model.OcrHeader");
+    public string OcrStatusText => Localizer.Get(OcrInstalled ? "Settings.Model.OcrInstalled" : "Settings.Model.OcrMissing");
+    public string OcrNote => Localizer.Get("Settings.Model.OcrNote");
+    public string OcrInstallLabel => Localizer.Get("Settings.Model.OcrInstall");
+    public string OcrProgressText => _ocrProgress;
+    public bool CanInstallOcr => _ocrAvailable && !_ocrInstalled && !_ocrBusy;
+
+    public void SetOcrState(bool installed, bool available)
+    {
+        OcrAvailable = available;
+        OcrInstalled = installed;
+        OnPropertyChanged(nameof(ShowOcrBlock));
+        OnPropertyChanged(nameof(OcrStatusText));
+        OnPropertyChanged(nameof(CanInstallOcr));
+    }
+
+    public void BeginOcrInstall()
+    {
+        _ocrBusy = true;
+        OcrProgress = Localizer.Get("Settings.Model.OcrDownloading");
+        OnPropertyChanged(nameof(CanInstallOcr));
+    }
+
+    public void ReportOcrProgress(double fraction)
+    {
+        if (!_ocrBusy) return;
+        OcrProgress = $"{Localizer.Get("Settings.Model.OcrDownloading")} {fraction * 100:0}%";
+    }
+
+    public void EndOcrInstall(bool ok, string message)
+    {
+        _ocrBusy = false;
+        OcrProgress = message;
+        OnPropertyChanged(nameof(CanInstallOcr));
+    }
+
+    private string OcrProgress
+    {
+        get => _ocrProgress;
+        set
+        {
+            if (!Set(ref _ocrProgress, value)) return;
+            OnPropertyChanged(nameof(OcrProgressText));
+        }
+    }
+
     /// <summary>The shell reports back after trying to switch.</summary>
     public void CompleteOllamaSwitch(bool ok, string status)
     {
@@ -628,6 +716,11 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(TestStatus));
         OnPropertyChanged(nameof(LocalModelHeader));
         OnPropertyChanged(nameof(LocalModelNote));
+        OnPropertyChanged(nameof(OcrHeader));
+        OnPropertyChanged(nameof(OcrStatusText));
+        OnPropertyChanged(nameof(OcrNote));
+        OnPropertyChanged(nameof(OcrInstallLabel));
+        OnPropertyChanged(nameof(OcrProgressText));
         OnPropertyChanged(nameof(GpuLabel));
         OnPropertyChanged(nameof(GpuStateLabel));
         OnPropertyChanged(nameof(GpuNoteText));

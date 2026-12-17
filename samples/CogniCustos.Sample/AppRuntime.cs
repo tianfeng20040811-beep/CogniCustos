@@ -179,8 +179,8 @@ internal static class AppRuntime
         roles.SpeechStatus = () => SpeechSetup.Status(voice);
         roles.SpeechWantsModel = () => voice.WantsModel;
         roles.SpeechChoose = model => SpeechSetup.Choose(runtime, model);
-        roles.SpeechInstallOffer = () => SpeechSetup.TurboOffer(voice);
-        roles.SpeechInstall = (progress, ct) => SpeechSetup.InstallTurboAsync(runtime, progress, ct);
+        roles.SpeechInstallOffer = () => SpeechSetup.Offer(runtime, voice);
+        roles.SpeechInstall = (choice, progress, ct) => SpeechSetup.InstallAsync(runtime, choice, progress, ct);
         // design 04, G14: the vision model is pulled only through the Ollama on this computer; review 3 #16b: the same address
         // the picture path uses (the settings' one), and nothing when that address is another machine
         roles.OllamaPull = (model, progress, ct) => runtime.LocalModels.OllamaIsLocal

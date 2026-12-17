@@ -2025,6 +2025,14 @@
   <x:String x:Key="Reader.Ocr.Failed">这一页没能重新认出来，原来的字还在。</x:String>
   <!-- 第二轮 29（线 B，B3） -->
   <x:String x:Key="Settings.Speech.Turbo.Download">下载更准的语音模型（large-v3-turbo，约 574 MB）</x:String>
+  <!-- the picture-text reader (PP-OCRv3): not bundled, downloaded in Settings -->
+  <x:String x:Key="Settings.Model.OcrHeader">图片识字模型（PP-OCRv3）</x:String>
+  <x:String x:Key="Settings.Model.OcrInstalled">已安装：图片里的文字在这台电脑上读，不联网。</x:String>
+  <x:String x:Key="Settings.Model.OcrMissing">未安装。装上以后，不装 Ollama 也能读图片里的文字；不装也能用，只是图片要另装识图模型才能读。</x:String>
+  <x:String x:Key="Settings.Model.OcrInstall">下载识字模型（约 13 MB）</x:String>
+  <x:String x:Key="Settings.Model.OcrDownloading">正在下载识字模型</x:String>
+  <x:String x:Key="Settings.Model.OcrDone">识字模型已装好，现在可以读图片里的文字。</x:String>
+  <x:String x:Key="Settings.Model.OcrNote">来自 rapidocr-onnxruntime 1.2.3（PaddleOCR PP-OCRv3，Apache-2.0）。下载后会核对大小和 SHA-256。</x:String>
   <x:String x:Key="Voice.Term.Select">框选</x:String>
   <x:String x:Key="Settings.Speech.Language">语音语言：</x:String>
   <x:String x:Key="Settings.Speech.Language.auto">自动</x:String>

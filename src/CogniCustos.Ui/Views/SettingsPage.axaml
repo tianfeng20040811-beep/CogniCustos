@@ -1497,6 +1497,23 @@
                 </StackPanel>
               </StackPanel>
 
+              <!-- the picture-text reader (PP-OCRv3) is not bundled: downloaded here on demand -->
+              <StackPanel Name="OcrModelBlock" Spacing="6" IsVisible="{Binding Settings.Model.ShowOcrBlock}">
+                <TextBlock Text="{Binding Settings.Model.OcrHeader}" FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Text1}" Margin="0,6,0,0" />
+                <TextBlock Name="OcrModelStatus" Text="{Binding Settings.Model.OcrStatusText}" FontSize="13"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                <Button Name="OcrModelInstall" Classes="mini" HorizontalAlignment="Left"
+                        IsEnabled="{Binding Settings.Model.CanInstallOcr}"
+                        Command="{Binding Settings.Model.InstallOcrCommand}"
+                        Content="{Binding Settings.Model.OcrInstallLabel}" />
+                <TextBlock Name="OcrModelProgress" Text="{Binding Settings.Model.OcrProgressText}" FontSize="13"
+                           IsVisible="{Binding Settings.Model.OcrProgressText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                           Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Settings.Model.OcrNote}" FontSize="13" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Text2}" />
+              </StackPanel>
+
               <Grid ColumnDefinitions="*,Auto" Margin="0,10,0,0">
                 <StackPanel Spacing="2" Grid.Column="0">
                   <TextBlock Text="{Binding Settings.Model.GpuLabel}" FontSize="13" Foreground="{DynamicResource Text1}" />

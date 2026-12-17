@@ -34,7 +34,7 @@
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -OutDir D:\out\release -RedistDir D:\tools\vc-redist\x64 -ModelFile D:\models\qwen2.5-1.5b-instruct-q4_k_m.gguf -OcrDir D:\cc-work\models\ocr -SpeechModelFile D:\CogniCustos-models\speech\ggml-small-q5_1.bin
 ```
 
-- 少了 `-RedistDir`、`-ModelFile`、`-OcrDir` 或 `-SpeechModelFile`（或 `-OcrDir` 的文件夹里缺两个模型之一），脚本几秒内停下并说缺哪个。故意不带模型时加 `-NoModel`，不带离线识字时加 `-NoOcr`，不带语音模型时加 `-NoSpeechModel`；这样的包不给人。
+- 少了 `-RedistDir`、`-ModelFile`、`-OcrDir` 或 `-SpeechModelFile`（或 `-OcrDir` 的文件夹里缺两个模型之一），脚本几秒内停下并说缺哪个。故意不带模型时加 `-NoModel`，不带离线识字时加 `-NoOcr`，不带语音模型时加 `-NoSpeechModel`。现在三种模型都可以不内置：程序在 设置 › 模型配置 里按需下载（问答模型、PP-OCRv3 约 13 MB、Whisper small 约 190 MB / large-v3-turbo 约 574 MB），所以不带模型的包也是可用的默认做法。
 - 脚本默认只用本机的 NuGet 缓存。这台电脑第一次打包、缓存里没有 .NET 运行时包时，加 `-AllowRuntimeDownload`（会从 nuget.org 下载），或用 `-ExtraSource <文件夹>` 指向已下好的包。
 - 克隆里没有 `ver*` 标签时加 `-Version 1.0.14` 这样的三个数。
 - 工作区有没提交的改动时，包名里会带 `-dirty`；这样的包不给人。

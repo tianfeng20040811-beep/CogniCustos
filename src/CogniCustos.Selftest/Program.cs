@@ -4977,6 +4977,7 @@ internal static partial class Program
         await NodePointChecks(); // design 33, N1
         await EvidencePickChecks(); // 12-11 ruling on design 27
         await NamedModelChecks(); // 12-11 ruling: --model is the model used, or the run stops
+        await OcrModelChecks(); // the picture-text reader is downloaded in Settings, not bundled
         await SecretSealChecks(); // 12-11 pre-push review, data safety
         await FlowChecks(); // design 33, N2
 

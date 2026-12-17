@@ -28,6 +28,7 @@ public sealed partial class ShellViewModel
         roles.TestRequested += (role, cloud) => _ = TestRoleAsync(role, cloud);
         roles.InstallRequested += (role, key) => _ = InstallRoleAsync(role, key);
         roles.InstallCancelRequested += () => _install?.Cancel();
+        Settings.Model.OcrInstallRequested += () => _ = InstallOcrAsync();
         roles.CloudEnabledRequested += enabled =>
         {
             var failure = _source.SetCloudEnabled(enabled);
@@ -124,6 +125,40 @@ public sealed partial class ShellViewModel
             cancelled ? Localizer.Get("Settings.Roles.Install.Cancelled") : failure ?? Localizer.Get("Settings.Roles.Install.Done"), failure is not null && !cancelled));
         await RefreshRolesAsync(true).ConfigureAwait(false);
     }
+
+    /// <summary>The picture-text reader is not bundled: the person downloads it in Settings (one download at a time).</summary>
+    private async Task InstallOcrAsync()
+    {
+        var key = new CancellationTokenSource();
+        _ocrInstall = key;
+        OnUi(() =>
+        {
+            Settings.Model.SetOcrState(_source.OcrInstalled(), _source.OcrInstallAvailable());
+            Settings.Model.BeginOcrInstall();
+        });
+        var progress = new Progress<double>(f => OnUi(() => Settings.Model.ReportOcrProgress(Math.Clamp(f, 0, 1))));
+        string? failure;
+        try
+        {
+            failure = await Task.Run(() => _source.InstallOcrModelAsync(progress, key.Token)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            failure = ex.Message;
+        }
+
+        OnUi(() =>
+        {
+            Settings.Model.EndOcrInstall(failure is null, failure ?? Localizer.Get("Settings.Model.OcrDone"));
+            RefreshOcrState();
+        });
+    }
+
+    private CancellationTokenSource? _ocrInstall;
+
+    /// <summary>Re-read whether the picture-text reader is installed (cheap; no probe).</summary>
+    public void RefreshOcrState() =>
+        Settings.Model.SetOcrState(_source.OcrInstalled(), _source.OcrInstallAvailable());
 
     /// <summary>
     /// The badge says who the next question goes to first (T6), from the last table: never a probe. Nothing can answer:

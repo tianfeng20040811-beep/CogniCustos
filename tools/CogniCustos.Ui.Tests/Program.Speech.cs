@@ -29,8 +29,9 @@ internal static partial class Program
                 Check(window.GetVisualDescendants().OfType<ComboBox>().Any(c => c.Name == "SpeechLanguagePicker" && c.IsEffectivelyVisible),
                     "the language dropdown is not on screen");
 
-                // design 29, R22 (P2): the turbo download, in the speech row's own words
-                Check(row.HasInstall && row.InstallText == Localizer.Get("Settings.Speech.Turbo.Download"), "the turbo download is not offered: " + row.InstallText);
+                // design 29, R22: the speech model download is offered with its name and size (small first, then turbo)
+                Check(row.HasInstall && row.InstallText == string.Format(Localizer.Get("Settings.Roles.Install"), "Whisper large-v3-turbo", "0.6"),
+                    "the speech download is not offered: " + row.InstallText);
 
                 row.SelectedSpeechLanguage = row.SpeechLanguages.Single(l => l.Key == "en");
                 Check(source.SpeechLanguage() == "en", "the chosen language did not reach the store");

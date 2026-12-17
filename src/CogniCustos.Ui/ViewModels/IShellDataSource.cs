@@ -219,6 +219,19 @@ public partial interface IShellDataSource
     /// <summary>Download one chosen model. Null on success, else the reason.</summary>
     string? InstallLocalModel(string id, IProgress<double> progress) => InstallBuiltIn(progress);
 
+    /// <summary>
+    /// Whether the built-in picture-text reader (PP-OCRv3) is installed. It is not bundled with
+    /// the program: the student downloads it in Settings when wanted.
+    /// </summary>
+    bool OcrInstalled() => false;
+
+    /// <summary>Whether this host offers the reader download (the Settings block shows only then).</summary>
+    bool OcrInstallAvailable() => false;
+
+    /// <summary>Download the picture-text reader into this computer's data folder. Null on success, else the reason.</summary>
+    Task<string?> InstallOcrModelAsync(IProgress<double> progress, CancellationToken ct = default)
+        => Task.FromResult<string?>("This host cannot install the picture-text reader.");
+
     /// <summary>The data folder in use now (database, models, downloaded files).</summary>
     string DataRootPath() => string.Empty;
 

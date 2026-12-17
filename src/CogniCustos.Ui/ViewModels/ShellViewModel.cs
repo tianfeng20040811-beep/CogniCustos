@@ -1288,6 +1288,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         PortalBin.RefreshText();
         Settings.Storage.RefreshText();   // design 25, S7: the data-folder block stayed in the start-up language
         Settings.Model.SetLocalStatus(_source.LocalModelStatus());
+        RefreshOcrState();
         Settings.Model.SetGpuState(_source.GpuEnabled(), _source.GpuEnabled() && _source.GpuDevice() is { Length: > 0 } gpu ? string.Format(Localizer.Get("Settings.Model.GpuDevice"), gpu) : string.Empty); // user test 12-06 (#22); review T11: no card named when it is off
 
         Settings.EmailRetrieval.SetMailFolders(_source.MailFolders());

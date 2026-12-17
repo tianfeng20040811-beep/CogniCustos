@@ -849,6 +849,34 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    /// <summary>The picture-text reader (PP-OCRv3) is not bundled: it is installed in Settings when wanted.</summary>
+    public bool OcrInstalled() => FindOcr() is not null;
+
+    public bool OcrInstallAvailable() => true;
+
+    public async Task<string?> InstallOcrModelAsync(IProgress<double> progress, CancellationToken ct = default)
+    {
+        var installer = new OcrModelInstaller(OcrModelsRoot());
+        var (ok, message) = await installer.InstallAsync(progress, ct).ConfigureAwait(false);
+        if (!ok) return message;
+        _rt.Ocr = FindOcr();
+        return null;
+    }
+
+    private string OcrModelsRoot() =>
+        Path.GetDirectoryName(_rt.LocalModels.Installer.Folder) ?? Path.Combine(_rt.Root, "models");
+
+    private CogniCustos.Adapters.OnnxOcrReader? FindOcr() =>
+        CogniCustos.Adapters.OnnxOcrReader.Find(
+            OcrModelFolders());
+
+    private string[] OcrModelFolders() =>
+    [
+        .. new[] { _rt.Root, _rt.ConfigRoot }.Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => Path.Combine(r!, "models", OcrModelCatalog.FolderName)),
+        Path.Combine(AppContext.BaseDirectory, "models", OcrModelCatalog.FolderName),
+    ];
+
     /// <summary>The sizes the picker offers, with the one this machine's memory suggests.</summary>
     public IReadOnlyList<LocalModelOption> LocalModelOptions()
     {

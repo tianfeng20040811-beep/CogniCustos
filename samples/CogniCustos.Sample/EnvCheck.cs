@@ -270,7 +270,8 @@ internal static class EnvCheck
     {
         if (runtime is null) return new Row(false, true, name, buildFailed?.GetType().Name ?? "no runtime", RuntimeNote());
         if (runtime.LocalModels.FindBuiltIn() is not { } file)
-            return new Row(false, true, name, L("没有找到模型文件", "no model file found"), RuntimeNote());
+            return new Row(true, true, name, L("未安装（可选：在 设置 › 模型配置 下载本机模型，或改用 Ollama / 云端模型）",
+                "not installed (optional: download a local model in Settings › Model settings, or use Ollama / a cloud model)"), null);
 
         var label = Path.GetFileName(file.Path);
         if (LlamaInUse()) return new Row(true, true, name, label + L("，程序正在使用", ", in use by the app"), null);
@@ -330,7 +331,8 @@ internal static class EnvCheck
         var model = SpeechModelCatalog.Locate(SpeechModelCatalog.Small, null, AppContext.BaseDirectory, out _);
         return model is not null
             ? new Row(true, required, name, L("本机模型 small，可用", "local model small, ready"), null)
-            : new Row(false, required, name, L("用 Windows 语音识别（没有找到语音模型文件）", "Windows speech recognition (the speech model file was not found)"), null);
+            : new Row(true, required, name, L("用 Windows 语音识别（本机语音模型未下载，可在 设置 › 模型配置 下载）",
+            "Windows speech recognition (the local speech model is not downloaded; download it in Settings › Model settings)"), null);
     }
 
     private static Row WebView2Row(string name, bool required)
@@ -340,9 +342,17 @@ internal static class EnvCheck
             ok ? null : L("登录不了学校门户，装法见使用说明", "You cannot sign in to the school portal; see the read-me"));
     }
 
-    /// <summary>The picture reader that ships with the program (PP-OCRv3), in the data folder or beside the program.</summary>
-    private static bool LocalOcrReady() =>
-        OnnxOcrReader.Find(Path.Combine(AppRuntime.Home(), "models", "ocr"), Path.Combine(AppContext.BaseDirectory, "models", "ocr")) is not null;
+    /// <summary>The picture reader (PP-OCRv3), in the data folder (also a moved one), the settings folder or beside the program.</summary>
+    private static bool LocalOcrReady()
+    {
+        var home = AppRuntime.Home();
+        var folders = new List<string>();
+        if (SettingsStore.Load(Path.Combine(home, "state", "settings.json")).DataRoot is { Length: > 0 } data)
+            folders.Add(Path.Combine(data, "models", "ocr"));
+        folders.Add(Path.Combine(home, "models", "ocr"));
+        folders.Add(Path.Combine(AppContext.BaseDirectory, "models", "ocr"));
+        return OnnxOcrReader.Find([.. folders]) is not null;
+    }
 
     /// <summary>
     /// 12-10 ruling (22:35): without Ollama the built-in model and the shipped picture reader still work, so the row
@@ -353,7 +363,8 @@ internal static class EnvCheck
     {
         var note = localOcr
             ? L("内置模型照常用，图片里的字本机也能读；想换更大的模型再装", "The built-in model works as usual and text in pictures is read on this computer; install it only for a larger model")
-            : L("读不了图片里的字；要装 Ollama 和一个识图模型", "Text in pictures cannot be read; install Ollama and a vision model");
+            : L("读不了图片里的字；可在 设置 › 模型配置 下载识字模型（PP-OCRv3），或装 Ollama 和一个识图模型",
+                "Text in pictures cannot be read; download the reader (PP-OCRv3) in Settings › Model settings, or install Ollama and a vision model");
         if (vision is null) return new Row(localOcr, false, name, buildFailed?.GetType().Name ?? "no runtime", note);
         return vision.Probe() switch
         {

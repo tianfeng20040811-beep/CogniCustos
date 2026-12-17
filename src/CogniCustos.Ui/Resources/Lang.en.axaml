@@ -2026,6 +2026,14 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Ocr.Failed">This page could not be read again; the earlier text is kept.</x:String>
   <!-- 第二轮 29（线 B，B3） -->
   <x:String x:Key="Settings.Speech.Turbo.Download">Download the more accurate speech model (large-v3-turbo, about 574 MB)</x:String>
+  <!-- the picture-text reader (PP-OCRv3): not bundled, downloaded in Settings -->
+  <x:String x:Key="Settings.Model.OcrHeader">Picture text reader (PP-OCRv3)</x:String>
+  <x:String x:Key="Settings.Model.OcrInstalled">Installed: text in pictures is read on this computer, offline.</x:String>
+  <x:String x:Key="Settings.Model.OcrMissing">Not installed. Once installed, text in pictures is read without Ollama; without it, pictures still need a vision model.</x:String>
+  <x:String x:Key="Settings.Model.OcrInstall">Download the reader (about 13 MB)</x:String>
+  <x:String x:Key="Settings.Model.OcrDownloading">Downloading the reader</x:String>
+  <x:String x:Key="Settings.Model.OcrDone">The reader is installed; pictures' text can be read now.</x:String>
+  <x:String x:Key="Settings.Model.OcrNote">From rapidocr-onnxruntime 1.2.3 (PaddleOCR PP-OCRv3, Apache-2.0). Size and SHA-256 are checked after download.</x:String>
   <x:String x:Key="Voice.Term.Select">Select</x:String>
   <x:String x:Key="Settings.Speech.Language">Speech language:</x:String>
   <x:String x:Key="Settings.Speech.Language.auto">Automatic</x:String>

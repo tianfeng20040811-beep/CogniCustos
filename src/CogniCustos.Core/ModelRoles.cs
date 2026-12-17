@@ -293,11 +293,11 @@ public sealed class ModelRoleService
         new(ModelRole.Embedding, "none", ModelEngine.None, string.Empty, ModelState.NotInstalled, "none", null, string.Empty,
             [new ModelOption("none", ModelEngine.None, string.Empty, false, "embedding-unused")], [], null, false, EmbeddingInUse, null, null);
 
-    /// <summary>Design 29, R22: the turbo download offered in the speech row (null when it is there or not wanted).</summary>
+    /// <summary>Design 29, R22: the next speech download offered in the speech row (small first, then turbo; null when both are here).</summary>
     public Func<RoleInstallOffer?>? SpeechInstallOffer { get; set; }
 
-    /// <summary>Design 29, R22: downloads the turbo speech model into the speech folder.</summary>
-    public Func<IProgress<double>?, CancellationToken, Task<(bool Ok, string Message)>>? SpeechInstall { get; set; }
+    /// <summary>Design 29, R22: downloads the chosen speech model (its id, e.g. "whisper-small") into the speech folder.</summary>
+    public Func<string, IProgress<double>?, CancellationToken, Task<(bool Ok, string Message)>>? SpeechInstall { get; set; }
 
     private ModelRoleStatus Speech()
     {
@@ -537,12 +537,14 @@ public sealed class ModelRoleService
     {
         if (role == ModelRole.Vision && optionKey == "ollama:" + RecommendedVision && OllamaPull is { } pull)
             return await PullVisionAsync(pull, progress, ct).ConfigureAwait(false);
-        if (role == ModelRole.SpeechToText && optionKey == "speech:" + SpeechModelCatalog.Turbo.Id && SpeechInstall is { } speechInstall)
+        if (role == ModelRole.SpeechToText && optionKey.StartsWith("speech:", StringComparison.Ordinal)
+            && (optionKey == "speech:" + SpeechModelCatalog.Small.Id || optionKey == "speech:" + SpeechModelCatalog.Turbo.Id)
+            && SpeechInstall is { } speechInstall)
         {
             if (!_download.Wait(0)) return (false, PromptLanguage.L("正在下载另一个模型。", "Another model is being downloaded."));
             try
             {
-                var result = await speechInstall(progress, ct).ConfigureAwait(false);
+                var result = await speechInstall(optionKey["speech:".Length..], progress, ct).ConfigureAwait(false);
                 await SnapshotAsync(probe: true, ct).ConfigureAwait(false);
                 return result;
             }
