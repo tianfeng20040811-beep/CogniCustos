@@ -2,6 +2,7 @@
 title: Speak instead of typing
 asks: how do I use voice input; can I speak instead of typing; where is the microphone; voice input gives no text; how do I change the speech language
 order: 22
+about: speaking instead of typing, the microphone gives no text
 ---
 Click the microphone beside the assistant's input box and speak instead of typing.
 

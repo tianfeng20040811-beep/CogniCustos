@@ -400,7 +400,7 @@ public sealed class StudyViewModel : ObservableObject
         var day = when.Date;
         if (day == DateTime.Today) return Localizer.Get("Study.Today");
         if (day == DateTime.Today.AddDays(-1)) return Localizer.Get("Study.Yesterday");
-        return day.ToString("MM/dd", CultureInfo.InvariantCulture);
+        return WhenText.StampDay(day, DateTime.Today);   // design 25, R11 (C11)
     }
 
     private void ApplySelection(StudyDocumentRow? row)

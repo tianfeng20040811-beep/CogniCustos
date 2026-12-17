@@ -300,7 +300,7 @@
   <x:String x:Key="Help.Inbox">待确认：助手、邮件、门户和网页读取提出的改动，一条一条确认、修改或忽略。</x:String>
   <x:String x:Key="Help.Sandbox">AI 笔记：AI 给自己写下的内容和它做过的事，你可以直接改。</x:String>
   <x:String x:Key="Help.Privacy">隐私：内容发往云端模型之前，都先在这台电脑上检查；发送记录在「设置 › 隐私设置」里。</x:String>
-  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+6 切换页面，Enter 发送问题，Shift+Enter 换行，Esc 关闭最上层的窗口；资料精读里框选后，数字键 1 到 9 触发快捷操作。</x:String>
+  <x:String x:Key="Help.Keys">快捷键：Ctrl+1 到 Ctrl+7 切换页面，Enter 发送问题，Shift+Enter 换行，Esc 关闭最上层的窗口；资料精读里框选后，数字键 1 到 9 触发快捷操作。</x:String>
   <x:String x:Key="Study.OpenFile">打开资料</x:String>
   <x:String x:Key="Inbox.Title">待确认</x:String>
   <x:String x:Key="Inbox.Hint">助手和自动读取只能提议，你确认之后才会写进日历和任务。点一条看详情再决定。</x:String>
@@ -845,6 +845,9 @@
   <x:String x:Key="Mail.Detail.AttachmentsNote">只显示名字，没有下载</x:String>
   <x:String x:Key="Mail.Detail.AttachmentsMore">等 {0} 个</x:String>
   <x:String x:Key="Mail.Detail.Evidence">邮件原话：{0}</x:String>
+  <x:String x:Key="Fold.MailDetails">邮件信息</x:String>
+  <x:String x:Key="Fold.MailText">邮件内容</x:String>
+  <x:String x:Key="Fold.Writes.Many">共 {0} 项：{1}</x:String>
   <x:String x:Key="Mail.Detail.Writes">确认后会写入</x:String>
   <x:String x:Key="Mail.Detail.Open">查看邮件原文</x:String>
   <x:String x:Key="Mail.Source.Folder">邮件文件夹「{0}」</x:String>
@@ -1105,7 +1108,7 @@
   <x:String x:Key="Settings.Email.All">全部</x:String>
   <x:String x:Key="Settings.Email.Added">已添加 {0}</x:String>
   <x:String x:Key="Settings.Email.Removed">已删除 {0}</x:String>
-  <x:String x:Key="Settings.Email.EmptyNote">还没有账号：添加一个邮箱后，每天读取时会读最近若干天的新邮件。</x:String>
+  <x:String x:Key="Settings.Email.EmptyNote">还没有账号。这里可以保存邮箱账号和应用密码，并测试服务器能不能连上；程序现在读的是 Thunderbird 和邮件文件夹里的邮件，还不会用这里的账号收信。</x:String>
   <x:String x:Key="Settings.Web.Added">已添加</x:String>
   <x:String x:Key="Settings.Web.Removed">已删除</x:String>
   <x:String x:Key="Settings.Web.EmptyNote">还没有网址：添加通知页或教务页后，每天读取时只读正文，不做任何写操作。</x:String>
@@ -1288,14 +1291,18 @@
   <x:String x:Key="Assistant.Route.Kind.planner">安排与任务</x:String>
   <x:String x:Key="Assistant.Route.Kind.chat">聊天</x:String>
   <x:String x:Key="Assistant.Route.Kind.other">其他</x:String>
+  <x:String x:Key="Assistant.Route.Kind.mail">邮件</x:String>
   <x:String x:Key="Assistant.Route.Did.guide">出自使用说明 {0} 篇</x:String>
   <x:String x:Key="Assistant.Route.Did.guide-verbatim">使用说明原文</x:String>
+  <x:String x:Key="Assistant.Route.Did.guide-page">使用说明原文</x:String>
+  <x:String x:Key="Assistant.Route.Did.guide-names">使用说明原文</x:String>
   <x:String x:Key="Assistant.Route.Did.guide-none">使用说明里没有找到</x:String>
   <x:String x:Key="Assistant.Route.Did.selfdocs">出自程序内置的说明和代码</x:String>
   <x:String x:Key="Assistant.Route.Did.passages">查了 {0} 段资料</x:String>
   <x:String x:Key="Assistant.Route.Did.proposals">{0} 条提议待确认</x:String>
   <x:String x:Key="Assistant.Route.Did.no-proposal">没有生成提议</x:String>
   <x:String x:Key="Assistant.Route.Did.unsorted">没分出类型，按一般对话处理</x:String>
+  <x:String x:Key="Assistant.Route.Did.mail">列了 {0} 封邮件</x:String>
   <x:String x:Key="Assistant.Route.Tip.Head">这一行写的是：哪一类请求、实际是谁答的、做了什么</x:String>
   <x:String x:Key="Assistant.Route.Tip.Rule">分类：按规则（{0}）</x:String>
   <x:String x:Key="Assistant.Route.Tip.Model">分类：本机模型 {0} 判断的</x:String>
@@ -1304,10 +1311,13 @@
   <x:String x:Key="Assistant.Route.Basis.plan-request">要排学习计划</x:String>
   <x:String x:Key="Assistant.Route.Basis.howto-app">问的是这个程序</x:String>
   <x:String x:Key="Assistant.Route.Basis.howto-guide">问法和使用说明对得上</x:String>
+  <x:String x:Key="Assistant.Route.Basis.guide-pick">问的是这个程序怎么用</x:String>
+  <x:String x:Key="Assistant.Route.Basis.text-back">要把带来的一段文字翻译或改写</x:String>
   <x:String x:Key="Assistant.Route.Basis.change-request">要求改动</x:String>
   <x:String x:Key="Assistant.Route.Basis.question">是提问</x:String>
   <x:String x:Key="Assistant.Route.Basis.statement-with-time">带日期或时间的一句话</x:String>
   <x:String x:Key="Assistant.Route.Basis.small-talk">问候或道谢</x:String>
+  <x:String x:Key="Assistant.Route.Basis.mail-rule">问的是收到的邮件</x:String>
   <x:String x:Key="Help.Guide.Hint">点一篇看步骤，也可以直接问助手，例如「怎么添加日程」。</x:String>
   <x:String x:Key="Help.Guide.Back">‹ 目录</x:String>
   <x:String x:Key="Help.Guide.Missing">这份程序没有带使用说明，下面是各页面的简介。</x:String>
@@ -1322,9 +1332,47 @@
   <x:String x:Key="Prompt.Route.Title">请求分类</x:String>
   <x:String x:Key="Prompt.Route.Purpose">规则分不出类型时，让这台电脑上的模型在四个词里选一个。锁定：程序按这四个词分派。</x:String>
   <x:String x:Key="Prompt.Route.System">分类指令</x:String>
+  <x:String x:Key="Prompt.GuidePick.Title">找使用说明</x:String>
+  <x:String x:Key="Prompt.GuidePick.Purpose">学生的话不像是闲聊时，让这台电脑上的模型从最相近的几篇使用说明里挑一篇，免得模型自己编按钮。锁定：程序按篇名分派。</x:String>
+  <x:String x:Key="Prompt.GuidePick.Instruction">挑选规则</x:String>
+  <x:String x:Key="Prompt.GuidePick.Instruction.En">挑选规则（英文提问）</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Title">小模型说：是不是在问这个程序</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Purpose">随包的小模型挑不准是哪一篇说明，只让它说一句：这句话是不是在问这个程序。哪一篇由字面挑。</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Instruction">两种答案</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Instruction.En">两种答案（英文的话）</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Examples">例子</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Examples.En">例子（英文的话）</x:String>
+  <x:String x:Key="Prompt.GuideKind.Title">分清学生要什么</x:String>
+  <x:String x:Key="Prompt.GuideKind.Purpose">像是在问程序时，再问一次这台电脑上的模型：是在问程序怎么用，还是在查自己的课和作业。查自己的东西不拿使用说明回答。程序按回答分流，所以锁定。</x:String>
+  <x:String x:Key="Prompt.GuideKind.Instruction">五种要求</x:String>
+  <x:String x:Key="Prompt.GuideKind.Instruction.En">五种要求（英文提问）</x:String>
+  <x:String x:Key="Prompt.GuideKind.Examples">例句</x:String>
+  <x:String x:Key="Prompt.GuideKind.Examples.En">例句（英文提问）</x:String>
   <x:String x:Key="Prompt.Help.Title">回答“怎么用”</x:String>
   <x:String x:Key="Prompt.Help.Purpose">学生问这个程序怎么用时，只照使用说明回答。</x:String>
   <x:String x:Key="Prompt.Help.Instruction">回答规则</x:String>
+  <x:String x:Key="Prompt.GuideCan.Title">说明里写了能还是不能</x:String>
+  <x:String x:Key="Prompt.GuideCan.Purpose">问程序能不能做某件事时，让这台电脑上的模型看那一篇说明，从能、不能、看情况、没写里选一个。选了能或者看情况，才在说明原文上面写一句。</x:String>
+  <x:String x:Key="Prompt.GuideCan.Instruction">四种答案</x:String>
+  <x:String x:Key="Prompt.GuideCan.Instruction.En">四种答案（英文提问）</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Title">现在就答，还是记下来</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Purpose">一句话要被当成加日程、改日程以前，让这台电脑上的模型先说一句：学生要的是现在就在回答里给他，还是记进日历或任务。</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Instruction">两种去处</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Instruction.En">两种去处（英文的话）</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Examples">例子</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Examples.En">例子（英文的话）</x:String>
+  <x:String x:Key="Prompt.WorkJob.Title">带来的文字要改写，还是要回答</x:String>
+  <x:String x:Key="Prompt.WorkJob.Purpose">一句话里带着一段文字时，让这台电脑上的模型说一句：是把这段文字翻译、改写了还给学生，还是回答学生。</x:String>
+  <x:String x:Key="Prompt.WorkJob.Instruction">两种答案</x:String>
+  <x:String x:Key="Prompt.WorkJob.Instruction.En">两种答案（英文的话）</x:String>
+  <x:String x:Key="Prompt.WorkJob.Examples">例子</x:String>
+  <x:String x:Key="Prompt.WorkJob.Examples.En">例子（英文的话）</x:String>
+  <x:String x:Key="Prompt.WorkText.Title">翻译和改写一段文字</x:String>
+  <x:String x:Key="Prompt.WorkText.Purpose">把学生带来的文字翻译、润色、改短时用的说明。</x:String>
+  <x:String x:Key="Prompt.WorkText.Instruction">要求</x:String>
+  <x:String x:Key="Prompt.WorkText.Instruction.En">要求（英文的话）</x:String>
+  <x:String x:Key="Prompt.WorkText.Examples">例子</x:String>
+  <x:String x:Key="Prompt.WorkText.Examples.En">例子（英文的话）</x:String>
   <x:String x:Key="Demo.Guide.T1.Title">添加、修改、删除日程</x:String>
   <x:String x:Key="Demo.Guide.T2.Title">确认、修改或忽略助手的提议</x:String>
   <x:String x:Key="Demo.Guide.T3.Title">看和改 AI 笔记</x:String>
@@ -1408,14 +1456,17 @@
   <x:String x:Key="Knowledge.Origin.Mail">邮件</x:String>
   <x:String x:Key="Knowledge.Origin.Web">网页</x:String>
   <x:String x:Key="Knowledge.Origin.Legacy">旧版迁入</x:String>
+  <x:String x:Key="Knowledge.Origin.PortalPage">门户网页</x:String>
   <x:String x:Key="Knowledge.Row.EmptyPages">{0} 页没有文字</x:String>
   <x:String x:Key="Knowledge.Row.FileMissing">原文件不在原来的位置了</x:String>
   <x:String x:Key="Knowledge.Open">打开</x:String>
   <x:String x:Key="Knowledge.Delete.Tip">从知识库移除（不动你电脑上的原文件）</x:String>
   <x:String x:Key="Knowledge.Delete.TipPortal">从知识库移除，并删除下载到这台电脑的那份文件</x:String>
   <x:String x:Key="Knowledge.Delete.TipNoFile">从知识库移除（它没有原文件，删除后找不回来）</x:String>
+  <x:String x:Key="Knowledge.Delete.TipRead">从知识库移除（原文仍留在这台电脑上，可在「设置 › {0}」用「{1}」删除）</x:String>
   <x:String x:Key="Knowledge.Delete.Confirm">确认移除</x:String>
   <x:String x:Key="Knowledge.Deleted">已从知识库移除：{0}</x:String>
+  <x:String x:Key="Knowledge.DeletedRead">已从知识库移除：{0}。原文仍留在这台电脑上，和读到的其他内容一起，可在「设置 › {1}」用「{2}」一并删除。</x:String>
   <x:String x:Key="Knowledge.Delete.Failed">没有移除成：</x:String>
   <x:String x:Key="Knowledge.Review.Go">去复习表</x:String>
   <x:String x:Key="Knowledge.Review.Tip">这几条来自复习表：在复习表里改写或删除，这里跟着变。</x:String>
@@ -1578,6 +1629,9 @@
   <x:String x:Key="Knowledge.Preview.From.AiSummary">AI 写的摘要，你确认过</x:String>
   <x:String x:Key="Knowledge.Preview.From.Review">来自复习表里你留下的要点</x:String>
   <x:String x:Key="Knowledge.Preview.From.Raw">来自：{0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Mail">来自邮件：{0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Web">来自网页：{0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.PortalPage">来自门户网页：{0}</x:String>
   <x:String x:Key="Knowledge.Preview.From.Legacy">从旧版本的知识库迁入</x:String>
   <x:String x:Key="Knowledge.Preview.Page">第 {0} 页</x:String>
   <x:String x:Key="Knowledge.Preview.OpenPage">打开这一页</x:String>
@@ -1592,8 +1646,11 @@
   <x:String x:Key="Inbox.Caution.Edited">来自图片；日期或时间你已经改过。</x:String>
   <x:String x:Key="Inbox.Caution.Edited.Text">来自粘贴的原文；日期或时间你已经改过。</x:String>
   <x:String x:Key="Inbox.Caution.EndAssumed">图里没写结束时间，先按 1 小时算（结束时间是估的）。</x:String>
+  <x:String x:Key="Inbox.Caution.NextDay">原话到第二天 {0}；日历一天一条，先记到 23:59。</x:String>
   <x:String x:Key="Inbox.Caution.AmPm">图里写的是「{0}」，没写上午还是下午，先照字面记成 {1}，请核对。</x:String>
   <x:String x:Key="Inbox.Caution.AmPm.Text">原文写的是「{0}」，没写上午还是下午，先照字面记成 {1}，请核对。</x:String>
+  <x:String x:Key="Inbox.Caution.AmPmAfternoon">图里写的是「{0}」，没写上午还是下午，按下午记成 {1}，请核对。</x:String>
+  <x:String x:Key="Inbox.Caution.AmPmAfternoon.Text">原文写的是「{0}」，没写上午还是下午，按下午记成 {1}，请核对。</x:String>
   <x:String x:Key="Inbox.Tag.Image">图片</x:String>
   <x:String x:Key="Demo.Image.CardTitle">SDLC 期中测验（示例）</x:String>
   <x:String x:Key="Demo.Image.Words">下周四下午 2 点</x:String>
@@ -1961,7 +2018,7 @@
   <x:String x:Key="Reader.Evidence.NotChecked">AI 归纳，还没对照原文</x:String>
   <x:String x:Key="Reader.Evidence.Translation">AI 翻译</x:String>
   <x:String x:Key="Reader.Evidence.Source">依据：『{0}』</x:String>
-  <x:String x:Key="Reader.Evidence.NotFound">原文里没找到对应的句子</x:String>
+  <x:String x:Key="Reader.Evidence.NotFound">没有自动找到对应的句子，请对照原文看。</x:String>
   <x:String x:Key="Reader.Evidence.NoPlace">这句话在第 {0} 页，位置标不出来。</x:String>
   <x:String x:Key="Reader.Evidence.Tip">依据是 AI 从这一页指出的原句，程序核对过它确实在这一页上；不保证讲解没有错。</x:String>
   <x:String x:Key="Reader.Evidence.Picture">（这一页的字是识图得来的）</x:String>
@@ -2109,6 +2166,8 @@
   <x:String x:Key="Prompt.LectureEvidencePick.QuestionZh">问题（中文原文）</x:String>
   <x:String x:Key="Prompt.LectureEvidencePick.QuestionEn">问题（英文原文）</x:String>
   <x:String x:Key="Settings.Model.Api.EnterAgain">这台电脑解不开保存的 API 密钥，云端模型没有保存。请重新填写密钥。</x:String>
+  <x:String x:Key="Settings.Email.Secret.NotKept">这个版本不能加密保存应用密码，这次填的只用到关闭程序为止。</x:String>
+  <x:String x:Key="Settings.Email.Added.WithNote">已添加 {0}。{1}</x:String>
   <!-- 第二轮 23 -->
   <x:String x:Key="Assistant.Translate.ToChinese">翻成中文</x:String>
   <x:String x:Key="Assistant.Translate.ToEnglish">翻成英文</x:String>
@@ -2210,6 +2269,10 @@
   <x:String x:Key="Prompt.IntentFrame.Title">对话：意图表</x:String>
   <x:String x:Key="Prompt.IntentFrame.Purpose">学生的话像在加、改日程时，先让本机模型填一张固定格式的表；日期和钟点由程序从学生原话里读，模型只抄字。</x:String>
   <x:String x:Key="Prompt.IntentFrame.Prefix">说明和例子</x:String>
+  <!-- 第二轮 41 -->
+  <x:String x:Key="Prompt.MailAsk.Title">对话：问邮件</x:String>
+  <x:String x:Key="Prompt.MailAsk.Purpose">学生的话提到邮件、程序判不准是不是想看收到的邮件时，让本机模型只回 read、write、other 中的一个；只给这一句话，不给邮件的内容。</x:String>
+  <x:String x:Key="Prompt.MailAsk.Prefix">说明和例子</x:String>
   <!-- 第二轮 22a -->
   <x:String x:Key="Assistant.Image.FirstLoad">第一次要加载模型，可能要半分钟。</x:String>
   <!-- 第二轮 26 -->
@@ -2262,8 +2325,69 @@
   <!-- 第二轮 25 -->
   <x:String x:Key="Portal.Count.New.One">新的截止</x:String>
   <x:String x:Key="Portal.Count.Files.One">课件</x:String>
+  <x:String x:Key="When.Stamp">M月d日 HH:mm</x:String>
+  <x:String x:Key="When.StampDay">M月d日</x:String>
+  <x:String x:Key="When.StampYear">yyyy年M月d日</x:String>
   <!-- 第二轮 36 号稿 12-11 裁定：说明这条路跟提问的语言 -->
   <x:String x:Key="Prompt.Help.Instruction.En">回答规则（英文提问）</x:String>
   <!-- 第二轮 25 号稿 S7：截断 -->
   <x:String x:Key="Reader.Names.Suggest.Tip">只是建议，你点了才采用</x:String>
+  <!-- 第二轮 27 -->
+  <x:String x:Key="Reader.SummaryLanguage">概要是用{0}写的。</x:String>
+  <x:String x:Key="Reader.SummaryLanguage.Zh">中文</x:String>
+  <x:String x:Key="Reader.SummaryLanguage.En">英文</x:String>
+  <!-- 第二轮 22 -->
+  <x:String x:Key="Assistant.Route.Tip.Frame">分类：本机模型 {0} 读出的意图（{1}）</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-ask">是提问</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-chat">是聊天，没要求改动</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-change">要加、改或取消日程或任务</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-add">要加一条日程</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-supply">补上或改动正在加的那一条</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-pick">从列出的几条里选了一条</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-cancel">要取消正在加的那一条</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-light">本机模型读意图太慢，这句没读</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-failed">本机模型没读出意图</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-c1">要改某一条日程，程序先在日历和待确认里找了</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-c1-one">要改日历里的一条日程，只找到这一条</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-c13">要删日历里的一条日程，程序列出找到的，没有删</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-notice">问的是贴来的通知（总结、翻译、解释），没要求加日程</x:String>
+  <x:String x:Key="Assistant.Route.Basis.picture">带了图片</x:String>
+  <x:String x:Key="Assistant.Route.Basis.picture-only">只发了图片</x:String>
+  <!-- 第二轮 31 -->
+  <x:String x:Key="Plan.Material.Asked">建议看：{0} 第 {1} 页（这一页你问过 {2} 次）</x:String>
+  <x:String x:Key="Plan.Material.Asked.One">建议看：{0} 第 {1} 页（这一页你问过 {2} 次）</x:String>
+  <x:String x:Key="Plan.Material.Plain">相关资料：{0}</x:String>
+  <x:String x:Key="Plan.Material.Chip">资料建议 {0}</x:String>
+  <x:String x:Key="Plan.Material.Source">资料建议是程序按课程代码从你的知识库里找的，你在资料精读里问得多的页排在前面。</x:String>
+  <x:String x:Key="Plan.Material.Reply">按课程代码找到 {0} 条资料建议，在计划页上。</x:String>
+  <x:String x:Key="Plan.Material.Reply.One">按课程代码找到 {0} 条资料建议，在计划页上。</x:String>
+  <!-- 第二轮 31 A（C19）：撞期提示 -->
+  <x:String x:Key="Clash.Line">和「{0}」（{1}）时间重叠。</x:String>
+  <x:String x:Key="Clash.Line.Waiting">和待确认里的「{0}」（{1}）时间重叠。</x:String>
+  <x:String x:Key="Clash.More">另有 {0} 条。</x:String>
+  <x:String x:Key="Clash.Untitled">（没有标题）</x:String>
+  <x:String x:Key="Clash.Reply.Several">其中 {0} 条和别的安排时间重叠，卡片上写了是哪一条。</x:String>
+  <!-- 第二轮 22 §4.1（C12）：对话里的确认卡 -->
+  <x:String x:Key="Chat.Card.Said">依据：你说的「{0}」</x:String>
+  <x:String x:Key="Chat.Card.EndAssumed">结束时间没说，先按 1 小时</x:String>
+  <x:String x:Key="Chat.Card.Past">这一天已经过去</x:String>
+  <x:String x:Key="Chat.Card.Written">已写进日历</x:String>
+  <x:String x:Key="Chat.Card.GoCalendar">去日历</x:String>
+  <x:String x:Key="Chat.Card.Ignored">已忽略</x:String>
+  <x:String x:Key="Chat.Card.Gone">已在待确认页处理</x:String>
+  <x:String x:Key="Chat.Card.More">其余 {0} 条在待确认页。</x:String>
+  <x:String x:Key="Chat.Card.More.One">其余 {0} 条在待确认页。</x:String>
+  <!-- 第二轮 31 A（C19 第 6 步）：当天列表的撞期标记 -->
+  <x:String x:Key="Clash.Mark">时间重叠</x:String>
+  <!-- 第二轮 58：日历上的撞期和太满 -->
+  <x:String x:Key="Day.Mark.Clash">重叠</x:String>
+  <x:String x:Key="Day.Mark.Full">较满</x:String>
+  <x:String x:Key="Day.Clash">有 {0} 件时间重叠。</x:String>
+  <x:String x:Key="Day.Full">排得较满：{0}。</x:String>
+  <x:String x:Key="Day.Full.With">加上这件，这一天排得较满：{0}。</x:String>
+  <x:String x:Key="Day.Full.Waiting">加上待确认里的，这一天排得较满：{0}。</x:String>
+  <x:String x:Key="Day.Full.Things">{0} 件</x:String>
+  <x:String x:Key="Day.Full.Hours">共 {0} 小时</x:String>
+  <x:String x:Key="Day.Full.HoursMinutes">共 {0} 小时 {1} 分</x:String>
+  <x:String x:Key="Day.Full.Join">，</x:String>
 </ResourceDictionary>

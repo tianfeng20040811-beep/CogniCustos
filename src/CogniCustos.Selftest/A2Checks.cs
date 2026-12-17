@@ -83,7 +83,9 @@ internal static partial class Program
                 var rt = CogniCustosRuntime.Create(own);
                 rt.ClassifyByModel = false;
                 await ((SandboxStore)rt.Sandbox).SetGuidanceAsync("周五下午不排复习，这是学生的偏好");
-                var model = new A1Model(null, "1. 打开日历页，点「添加」。");
+                // design 42, A: the built-in model is no longer asked on the guide path, so this check, which needs the model's
+                // prompt, uses a 7B id
+                var model = new A1Model(null, "1. 打开日历页，点「添加」。") { Id = "ollama:qwen2.5:7b" };
                 rt.AddModel(model);
                 var reply = await rt.ChatReplyAsync("怎么添加日程？");
                 var sent = string.Join("\n", model.Others.Concat(model.ChatUsers));
@@ -127,12 +129,43 @@ internal static partial class Program
                 ("Mon 18/12/2026", null),                      // a Friday either way round: not read
             };
             var bad = cases.Where(c => One(c.Text) != c.Want).Select(c => $"{c.Text}={One(c.Text):yyyy-MM-dd}").ToList();
+            // C06 ruling 5 (Fable 12-17): the line whose date fits its weekday in neither order is an item too, read as written, and
+            // its clash is what T10 asks about with two buttons (the 18th, or Monday the 21st); the other line is read as before
             var scan = ImageEvents.Find("ABC123 Quiz\nMon 18/12/2026 2.00pm\nXYZ110 Lab\nFri 18/12/2026 2.00pm", today);
-            var lab = scan.All.SingleOrDefault();
-            var ok = bad.Count == 0 && RelativeDates.WeekdayMismatch("Mon 18/12/2026 2.00pm")
-                     && scan.Mismatched is { Count: 1 } && ImageMessages.WeekdayMismatch(scan.Mismatched).Contains("Mon 18/12/2026", StringComparison.Ordinal)
-                     && lab is not null && lab.Date == new DateTime(2026, 12, 18) && lab.Start == "14:00" && lab.End == "15:00" && lab.EndAssumed;
-            if (!ok) Console.WriteLine($"      bad={string.Join(", ", bad)} items={scan.All.Count} first={lab?.Date:yyyy-MM-dd} {lab?.Start}-{lab?.End} assumed={lab?.EndAssumed}");
+            var quiz = scan.All.FirstOrDefault(c => c.Title.Contains("Quiz", StringComparison.Ordinal));
+            var lab = scan.All.FirstOrDefault(c => c.Title.Contains("Lab", StringComparison.Ordinal));
+            var clash = quiz is null ? null : IntentFrame.PictureClash(quiz.SourceLine, quiz.Words, quiz.Date);
+            var ok = bad.Count == 0 && RelativeDates.WeekdayMismatch("Mon 18/12/2026 2.00pm") && scan.All.Count == 2
+                     && clash is not null && clash.Date == new DateTime(2026, 12, 18) && clash.ByWeekday == new DateTime(2026, 12, 21)
+                     && lab is not null && IntentFrame.PictureClash(lab.SourceLine, lab.Words, lab.Date) is null
+                     && lab.Date == new DateTime(2026, 12, 18) && lab.Start == "14:00" && lab.End == "15:00" && lab.EndAssumed;
+            if (!ok) Console.WriteLine($"      bad={string.Join(", ", bad)} items={scan.All.Count} clash={clash?.Date:yyyy-MM-dd}/{clash?.ByWeekday:yyyy-MM-dd} lab={lab?.Date:yyyy-MM-dd} {lab?.Start}-{lab?.End} assumed={lab?.EndAssumed}");
+            return await Task.FromResult(ok);
+        });
+
+        await Check("x1 dates (C23): Malay month names, each read as its month; a word that is no date stays out", async () =>
+        {
+            var today = new DateTime(2026, 12, 1);
+            DateTime? One(string text) => ImageEvents.DatesIn(text, today).Where(f => f.Text.Any(char.IsDigit)).Select(f => (DateTime?)f.Date).FirstOrDefault();
+            var cases = new (string Text, DateTime? Want)[]
+            {
+                ("18 Disember 2026", new DateTime(2026, 12, 18)),
+                ("5 Januari 2027", new DateTime(2027, 1, 5)),
+                ("14 Februari 2027", new DateTime(2027, 2, 14)),
+                ("3 Mac 2027", new DateTime(2027, 3, 3)),
+                ("20 Mei 2027", new DateTime(2027, 5, 20)),
+                ("Julai 1, 2027", new DateTime(2027, 7, 1)),
+                ("17 Ogos 2027", new DateTime(2027, 8, 17)),
+                ("9 Oktober 2027", new DateTime(2027, 10, 9)),
+                ("Khamis, 10 Disember", new DateTime(2026, 12, 10)),
+                ("Tarikh: 18 DISEMBER 2026", new DateTime(2026, 12, 18)),
+                ("Bring your Mac to class", null),
+                ("Mei and Mac are names", null),
+            };
+            var bad = cases.Where(c => One(c.Text) != c.Want).Select(c => $"{c.Text}={One(c.Text):yyyy-MM-dd}").ToList();
+            var item = ImageEvents.Find("ABC123 Kuiz 2\nKhamis, 17 Disember 2026, 2:00pm-3:00pm, DK1", today).First;
+            var ok = bad.Count == 0 && item is { Start: "14:00", End: "15:00" } && item.Date == new DateTime(2026, 12, 17);
+            if (!ok) Console.WriteLine($"      bad={string.Join(", ", bad)} item={item?.Date:yyyy-MM-dd} {item?.Start}-{item?.End}");
             return await Task.FromResult(ok);
         });
 

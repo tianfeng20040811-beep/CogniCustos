@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CogniCustos.Contracts;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -28,7 +29,8 @@ public sealed record McpServiceInfo(
 /// <see cref="OfflineProblems"/> says so in the self-check. Tools that only propose still only
 /// propose: the call reaches the same <see cref="ITool"/> as before. The full <see cref="ToolResult"/>
 /// (its Data, e.g. a staged proposal) stays in this process and is handed back by a ticket, because
-/// the chat loop needs the object, not its JSON.
+/// the chat loop needs the object, not its JSON. Each call runs in its caller's context (the turn that calls it), handed over the
+/// same way by a key in the request's _meta (12-17).
 /// </summary>
 public sealed class McpToolLayer : IAsyncDisposable
 {
@@ -36,6 +38,9 @@ public sealed class McpToolLayer : IAsyncDisposable
     public const string InProcess = "in-process";
 
     private const string TicketKey = "cc.ticket";
+
+    /// <summary>12-17: the key of the caller's context in a request's _meta (see <see cref="InvokeAsync"/>).</summary>
+    private const string CallerKey = "cc.caller";
 
     /// <summary>Step 2: which service each tool belongs to, by the tool name's prefix. Unknown prefixes go to "system".</summary>
     private static readonly (string Key, string[] Prefixes, string Zh, string En)[] Groups =
@@ -70,6 +75,7 @@ public sealed class McpToolLayer : IAsyncDisposable
 
     private readonly IToolRegistry _registry;
     private readonly ConcurrentDictionary<string, ToolResult> _results = new();
+    private readonly ConcurrentDictionary<string, ExecutionContext> _callers = new();
     private readonly Dictionary<string, McpClient> _byTool = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _refused = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(McpServer Server, McpClient Client, Task Running)> _parts = [];
@@ -78,6 +84,9 @@ public sealed class McpToolLayer : IAsyncDisposable
     private McpToolLayer(IToolRegistry registry) => _registry = registry;
 
     public IReadOnlyList<McpServiceInfo> Services => _services;
+
+    /// <summary>12-17, for the self-test: callers' contexts still held; 0 once every call has returned, failed or been cancelled.</summary>
+    public int CallersHeld => _callers.Count;
 
     /// <summary>Builds the services, connects a client to each and lists its tools (the listing is the proof the service answers).</summary>
     public static async Task<McpToolLayer> StartAsync(IToolRegistry registry, CancellationToken ct = default)
@@ -113,10 +122,12 @@ public sealed class McpToolLayer : IAsyncDisposable
             var options = new McpServerOptions
             {
                 ServerInfo = new Implementation { Name = "cognicustos-" + g.Key, Version = "1" },
-                ToolCollection = [.. offered.Select(t => (McpServerTool)new RegistryTool(t.Tool, t.D, _results))],
+                ToolCollection = [.. offered.Select(t => (McpServerTool)new RegistryTool(t.Tool, t.D, _results, _callers))],
             };
             var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()), options);
-            var running = server.RunAsync(CancellationToken.None);
+            // 12-17: the service's loop belongs to no turn. Started inside the turn that made the first tool call, it kept that turn's
+            // context (its words, clock, answer language) for every later call; each call now runs in its caller's context instead
+            var running = NoTurn.Run(() => server.RunAsync(CancellationToken.None));
             var client = await McpClient.CreateAsync(
                 new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()),
                 cancellationToken: ct).ConfigureAwait(false);
@@ -137,10 +148,22 @@ public sealed class McpToolLayer : IAsyncDisposable
         if (!_byTool.TryGetValue(name, out var client)) return ToolResult.Fail($"unknown tool '{name}'");
 
         var input = args.ToDictionary(kv => kv.Key, kv => (object?)kv.Value);
-        var reply = await client.CallToolAsync(name, input, cancellationToken: ct).ConfigureAwait(false);
-        if (reply.Meta?[TicketKey]?.GetValue<string>() is { } ticket && _results.TryRemove(ticket, out var full)) return full;
-        var text = string.Concat(reply.Content.OfType<TextContentBlock>().Select(c => c.Text));
-        return new ToolResult(reply.IsError != true, text);
+        // 12-17: the tool runs in the caller's context, the turn that calls it (design 22a S4's words, C1, S01, the clock, the answer
+        // language, the turn's model, the outbound focus), handed over in this process by a key in the request's _meta
+        var caller = Guid.NewGuid().ToString("N");
+        if (ExecutionContext.Capture() is { } here) _callers[caller] = here;
+        try
+        {
+            var options = new RequestOptions { Meta = new JsonObject { [CallerKey] = caller } };
+            var reply = await client.CallToolAsync(name, input, options: options, cancellationToken: ct).ConfigureAwait(false);
+            if (reply.Meta?[TicketKey]?.GetValue<string>() is { } ticket && _results.TryRemove(ticket, out var full)) return full;
+            var text = string.Concat(reply.Content.OfType<TextContentBlock>().Select(c => c.Text));
+            return new ToolResult(reply.IsError != true, text);
+        }
+        finally
+        {
+            _callers.TryRemove(caller, out _);
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -153,6 +176,7 @@ public sealed class McpToolLayer : IAsyncDisposable
         }
         _parts.Clear();
         _results.Clear();
+        _callers.Clear();
     }
 
     /// <summary>Step 3: one registry tool as an MCP tool. Arguments arrive as JSON and go to the tool as the strings it always took.</summary>
@@ -160,11 +184,13 @@ public sealed class McpToolLayer : IAsyncDisposable
     {
         private readonly ITool _tool;
         private readonly ConcurrentDictionary<string, ToolResult> _results;
+        private readonly ConcurrentDictionary<string, ExecutionContext> _callers;
 
-        public RegistryTool(ITool tool, ToolDescriptor d, ConcurrentDictionary<string, ToolResult> results)
+        public RegistryTool(ITool tool, ToolDescriptor d, ConcurrentDictionary<string, ToolResult> results, ConcurrentDictionary<string, ExecutionContext> callers)
         {
             _tool = tool;
             _results = results;
+            _callers = callers;
             ProtocolTool = new Tool
             {
                 Name = d.Name,
@@ -185,10 +211,11 @@ public sealed class McpToolLayer : IAsyncDisposable
                 foreach (var (k, v) in given)
                     args[k] = v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.GetRawText();
 
+            var caller = request.Params?.Meta?[CallerKey]?.GetValue<string>() is { } key && _callers.TryGetValue(key, out var context) ? context : null;
             ToolResult result;
             try
             {
-                result = await _tool.InvokeAsync(args, cancellationToken).ConfigureAwait(false);
+                result = await InContext(caller, () => _tool.InvokeAsync(args, cancellationToken)).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -203,6 +230,15 @@ public sealed class McpToolLayer : IAsyncDisposable
                 IsError = !result.Ok,
                 Meta = new JsonObject { [TicketKey] = ticket },
             };
+        }
+
+        /// <summary>12-17: the tool runs in its caller's context; a call that brings none runs in no turn's (never the loop's starter's).</summary>
+        private static Task<ToolResult> InContext(ExecutionContext? caller, Func<Task<ToolResult>> call)
+        {
+            if (caller is null) return call();
+            Task<ToolResult>? started = null;
+            ExecutionContext.Run(caller, _ => started = call(), null);
+            return started!;
         }
 
         private static JsonElement SchemaOf(ToolDescriptor d)

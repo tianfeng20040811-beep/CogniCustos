@@ -135,9 +135,10 @@ internal static partial class Program
                 Localizer.SetLanguage(lang);
                 var keys = new[] { "Reader.Title", "Section.Reader", "Settings.Subtitle", "Tile.ReadFile", "Help.Keys", "Settings.Reader.Shown" };
                 var words = string.Join(" ", keys.Select(Localizer.Get));
-                Check(!words.Contains("点读") && !words.Contains("Point read", StringComparison.OrdinalIgnoreCase), $"{lang}: {words}");
+                Check(!words.Contains("点读") && !words.Contains("Point read", StringComparison.OrdinalIgnoreCase)
+                      && !words.Contains("Close reading", StringComparison.OrdinalIgnoreCase), $"{lang}: {words}");
             }
-            Check(Localizer.Get("Reader.Title") == "Close reading", Localizer.Get("Reader.Title"));
+            Check(Localizer.Get("Reader.Title") == "Intensive reading", Localizer.Get("Reader.Title"));
             Localizer.SetLanguage(Localizer.Chinese);
             Check(Localizer.Get("Reader.Title") == "资料精读", Localizer.Get("Reader.Title"));
             Localizer.SetLanguage(Localizer.English);

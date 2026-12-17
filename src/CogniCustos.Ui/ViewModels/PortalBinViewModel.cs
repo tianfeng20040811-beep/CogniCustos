@@ -16,7 +16,8 @@ public sealed class SetAsideItem
 
     public PortalSetAsideRow Row { get; }
 
-    private static string Short(DateTime day) => day.ToString("MM/dd", CultureInfo.InvariantCulture);
+    // design 25, R10 (C11): a due date and a new time are when something is set to happen: the day with its weekday
+    private static string Short(DateTime day, string? clock = null) => WhenText.DateAndTime(day, clock);
 
     public string Line
     {
@@ -27,8 +28,7 @@ public sealed class SetAsideItem
             var fact = Row.Kind switch
             {
                 PortalCardKind.File => Localizer.Get("Inbox.SetAside.File"),
-                PortalCardKind.TimeChanged when Row.Due is { } d => string.Format(Localizer.Get("Inbox.SetAside.NewTime"),
-                    Short(d) + (string.IsNullOrEmpty(Row.DueTime) ? "" : " " + Row.DueTime)),
+                PortalCardKind.TimeChanged when Row.Due is { } d => string.Format(Localizer.Get("Inbox.SetAside.NewTime"), Short(d, Row.DueTime)),
                 _ when Row.Due is { } d => string.Format(Localizer.Get("Inbox.SetAside.Due"), Short(d)),
                 _ => null,
             };
@@ -76,10 +76,10 @@ public sealed class BinItem
     public string Title => Row.Kind == PortalBinKind.Card
         ? (string.IsNullOrWhiteSpace(Row.Course) ? Row.Title : Row.Title + " · " + Row.Course)
         : Row.ReadAt is { } at
-            ? string.Format(Localizer.Get("Portal.Bin.PagesTitle"), at.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture), Row.Pages)
+            ? string.Format(Localizer.Get("Portal.Bin.PagesTitle"), WhenText.Stamp(at, DateTime.Today), Row.Pages)   // R11 (C11)
             : string.Format(Localizer.Get("Portal.Bin.PagesOld"), Row.Pages);
 
-    public string Since => string.Format(Localizer.Get("Portal.Bin.Since"), Row.BinnedOn.ToString("MM/dd", CultureInfo.InvariantCulture));
+    public string Since => string.Format(Localizer.Get("Portal.Bin.Since"), WhenText.StampDay(Row.BinnedOn, DateTime.Today));   // R11 (C11)
 
     public bool IsCard => Row.Kind == PortalBinKind.Card;
 

@@ -15,6 +15,12 @@ public partial interface IShellDataSource
     /// <summary>Keep the pin for the next start. Null on success; failing to keep it never breaks the window.</summary>
     string? SetKeepOnTop(bool on) => null;
 
+    /// <summary>Design 54, R4: the parts of a card the student opened (true) or folded (false); a part never touched is not in it.</summary>
+    IReadOnlyDictionary<string, bool> PartsOpen() => new Dictionary<string, bool>();
+
+    /// <summary>Keep one part's state for the next start. Null on success; failing to keep it never breaks the window.</summary>
+    string? SetPartOpen(string part, bool open) => null;
+
     /// <summary>
     /// Design 24, R4a: 「检查这台电脑」, one line per row. The real app runs <c>--env-check</c> in its own process; this
     /// default is the sample's fourteen made-up rows (design 39, Z9 adds Office).

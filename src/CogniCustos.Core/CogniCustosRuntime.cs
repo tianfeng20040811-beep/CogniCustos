@@ -32,8 +32,26 @@ public sealed record ChatReply(string Answer, IReadOnlyList<string> Notes)
     /// <summary>Design 22, R19: buttons that carry an action id (pressing one calls ChatChoiceAsync, no model).</summary>
     public IReadOnlyList<ChatAction>? Actions { get; init; }
 
-    /// <summary>Design 22, 4.1: the proposal ids staged in this turn, one card each (at most five shown).</summary>
+    /// <summary>C13: a page the window opens with this answer ("cal:day:2026-12-11"); null for none. The command line only prints.</summary>
+    public string? Open { get; init; }
+
+    /// <summary>
+    /// Design 22, 4.1 ([C12]): the proposals this turn put under To confirm that each write one calendar entry, in the order they were
+    /// put there; the window draws one card each (at most five) and asks each card's state by its id. Null when there are none.
+    /// </summary>
     public IReadOnlyList<string>? Cards { get; init; }
+
+    /// <summary>
+    /// Design 31, R12 (ruling 2 in section 11): what the cards this turn staged or changed overlap, one line the program writes in the
+    /// answer's language. It is not part of <see cref="Answer"/>: printed and shown under it; null when nothing overlaps.
+    /// </summary>
+    public string? ClashLine { get; init; }
+
+    /// <summary>
+    /// [C09] Design 22, R20: the small chip under an answer that staged nothing although the sentence says exactly one future date and
+    /// one clock time. Its label is the date and the start; its id is <c>chip:N</c> (R19), pressed through ChatChoiceAsync.
+    /// </summary>
+    public ChatAction? Chip { get; init; }
 
     /// <summary>The model that really answered (its Id); "standby" when none could; null when no model was asked (design 04, T5).</summary>
     public string? ServedBy { get; init; }
@@ -601,7 +619,12 @@ public sealed partial class CogniCustosRuntime
         var schedule = new SqliteScheduleStore(tasks.DbPath);
         var raw = new SqliteRawStore(dataState);
         // the knowledge base lives in the same database; the earlier file-backed store moves in once
-        var knowledge = new SqliteKnowledgeBase(tasks.DbPath);
+        var knowledge = new SqliteKnowledgeBase(tasks.DbPath)
+        {
+            // 12-17: a passage of a mail or page put in with 收录 is called by that text's title, never "raw:<id>"
+            Label = name => name.StartsWith("raw:", StringComparison.Ordinal) && raw.Get(name["raw:".Length..]) is { } read
+                            && read.Title.Trim() is { Length: > 0 } title ? title : null,
+        };
         var legacyKnowledge = Path.Combine(state, "knowledge.json");
         var moved = knowledge.MigrateFrom(
             File.Exists(legacyKnowledge) ? legacyKnowledge : Path.Combine(dataState, "knowledge.json"), log);
@@ -856,12 +879,22 @@ public sealed partial class CogniCustosRuntime
     {
         // 22a S6-1 (line F 12-10 19:10): To confirm and the calendar are read before and after the turn; what changed is what happened
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
+        _chip = null; // [C09] R20: a chip lasts until the next typed turn
         var before = await ReadLedgerAsync(userMessage, ct).ConfigureAwait(false);
+        var remembered = _remembered;
         var reply = await ChatReplyTurnAsync(userMessage, turn, ct).ConfigureAwait(false);
         var after = await ReadLedgerAsync(userMessage, ct, before).ConfigureAwait(false);
         using var answerIn = PromptLanguage.AnswerIn(AnswerLanguage.Of(userMessage));
         using var clock = TurnClock.Use(FrameClock());
-        return Settle(userMessage, reply, before, after);
+        // design 57, R4: the dates and the "has been moved to Friday" in a translated text are the text's own, not what the assistant did
+        if (reply.Route?.Basis == "text-back") return reply;
+        // design 22, R28 (C08): a relative date of the sentence counted wrong in the model's answer gets one true line (T24), before
+        // S6 reads what happened (T43 comes after it)
+        reply = CheckRelativeDate(userMessage, reply);
+        reply = Settle(userMessage, reply, before, after);
+        reply = WithCards(reply, before.Waiting, after.Waiting); // [C12] design 22, 4.1: the cards this turn put under To confirm
+        // design 31, R12 (ruling 2): what the cards staged or changed in this turn overlap, from the same reads of To confirm
+        return await ClashLineAsync(before.Waiting, after.Waiting, ct).ConfigureAwait(false) is { } clash ? WithClashLine(reply, clash, remembered) : reply;
     }
 
     private async Task<ChatReply> ChatReplyTurnAsync(string userMessage, ChatTurn? turn, CancellationToken ct)
@@ -873,7 +906,7 @@ public sealed partial class CogniCustosRuntime
         using var clock = TurnClock.Use(FrameClock());   // design 22a, G9
         if (string.IsNullOrWhiteSpace(userMessage)) return ChatReply.Of("");
         // design 22a: a pressed button comes back as its label; the program acts on it and no model is asked
-        if (Pressed(userMessage) is { } pressed) return await ChatChoiceAsync(pressed.Id, pressed.Label, ct).ConfigureAwait(false);
+        if (Pressed(userMessage) is { } pressed) return await ChatChoiceTurnAsync(pressed.Id, pressed.Label, ct).ConfigureAwait(false);
         // review round 3 (RC-1): the answer to a picture's listing ("加 12/18 那个") stages the named item from that picture
         if (await AnswerWhichAsync(userMessage, ct).ConfigureAwait(false) is { } which)
         {
@@ -895,9 +928,14 @@ public sealed partial class CogniCustosRuntime
             RecordRequest(userMessage, new Trace { Model = "program:item" }, pasted.Answer, null);
             return pasted;
         }
+        // design 41, R8, R9: a sentence about the mails just listed is answered by the program before the intent frame
+        if (MailFollowUp(userMessage) is { } mailNext) return mailNext;
+        // design 57, R3: a text the student brought along and wants back in another form; the days and hours in it are not their plans
+        _where = default;
+        var textBack = await TextBackAsync(userMessage, ct).ConfigureAwait(false);
         // design 22, R6: a sentence that may be a calendar request is read by the intent frame first (local model only)
-        RouteDecision? framed = null;
-        var frameOn = ClassifyByModel && OnDevice.Reasoning(Models) is not null && StudyPlanner.Classify(userMessage).Kind == PlanAskKind.None;
+        RouteDecision? framed = textBack;
+        var frameOn = textBack is null && ClassifyByModel && OnDevice.Reasoning(Models) is not null && StudyPlanner.Classify(userMessage).Kind == PlanAskKind.None;
         if (frameOn)
         {
             var (handled, decided) = await FrameTurnAsync(userMessage, ct).ConfigureAwait(false);
@@ -910,7 +948,7 @@ public sealed partial class CogniCustosRuntime
             ClassifyByModel && !frameOn ? () => OnDevice.Reasoning(Models) : null, ct: ct).ConfigureAwait(false);
         // a request for a study plan is drafted by the program, not answered by a model (UC09)
         var planAsk = StudyPlanner.Classify(userMessage);
-        if (planAsk.Kind != PlanAskKind.None)
+        if (textBack is null && planAsk.Kind != PlanAskKind.None)
         {
             var planned = await StudyPlanReplyAsync(userMessage, planAsk, ct).ConfigureAwait(false);
             return planned with
@@ -920,12 +958,26 @@ public sealed partial class CogniCustosRuntime
             };
         }
 
+        // design 41, R1: a question about the student's own mail is answered by the program from the mail ledger; nothing is looked up
+        if (textBack is null && await MailAskAsync(userMessage, framed, decision, ct).ConfigureAwait(false) is { } mail) return mail;
+        // design 56, R3: a sentence on its way to small talk may be about this program; left there, a model makes up buttons that do not exist
+        var asksApp = textBack ?? await WithGuideAsync(userMessage, decision, ct).ConfigureAwait(false);
+        if (!ReferenceEquals(asksApp, decision) && asksApp.Route == RequestRoute.HowTo) framed = null;   // a guide answer carries no chip (R20)
+        decision = asksApp;
+
         // the answer to a command or a how-to question has nothing to do with the student's materials (A7 ④)
-        var notice = decision.Route is RequestRoute.Command or RequestRoute.HowTo ? null : MaterialNotice(userMessage);
+        var notice = textBack is not null || decision.Route is RequestRoute.Command or RequestRoute.HowTo ? null : MaterialNotice(userMessage);
         var trace = new Trace();
         var reply = await ChatCoreAsync(userMessage, decision, trace, ct).ConfigureAwait(false);
+        // [C09] R20 as design 40 (10.1-2) reads it: only after a turn the frame sent through ask, chat, a failed frame or the light mode,
+        // in which no adding tool was asked for and nothing was staged (a card already stands); never under a portal, study-plan or
+        // user-guide answer (close reading has its own path and no chip)
+        if (framed is { Basis: "frame-ask" or "frame-chat" or "frame-failed" or "frame-light" } && !trace.AddCalled && trace.Staged.Count == 0
+            && framed.Route is not (RequestRoute.Command or RequestRoute.HowTo or RequestRoute.StudyPlan) && !trace.Portal)
+            reply = WithChip(userMessage, reply);
         // #19: a turn that staged something closes with the program's sentence, not a model's "added" or "confirmed"
         if (trace.Staged.Count > 0 && !reply.ByProgram) reply = reply with { Answer = StagedTruth.Rewrite(reply.Answer, trace.Staged) };
+        reply = WithMaybeLine(userMessage, decision, reply); // design 56, R6
         // the stamp under the answer: who really answered, or the program, or nobody
         if (!reply.ByProgram && reply.ServedBy is null && trace.Model is { } model) reply = reply with { ServedBy = model, FellBack = trace.FellBack };
         if (!trace.Failed) reply = reply with { Route = RouteOf(decision, trace, reply) };
@@ -994,6 +1046,8 @@ public sealed partial class CogniCustosRuntime
         _lastImage = null;   // design 07, R17: a new conversation forgets the last picture's text
         _lastPicture = null;   // design 22a, G7.2: and its bytes
         _whichChoice = null;
+        _frame = null;   // design 56, R8: the question it asked is off the screen; what is under To confirm stays there
+        _mailListed = null;   // design 41, R8: a new conversation forgets the mails just listed
     }
 
     private void Remember(string question, string answer, bool withOwnNotes, bool unsent = false)
@@ -1002,6 +1056,7 @@ public sealed partial class CogniCustosRuntime
         lock (_turns)
         {
             _turns.Add((question.Trim(), answer.Trim(), withOwnNotes, unsent));
+            _remembered++;
             while (_turns.Count > TurnsKept) _turns.RemoveAt(0);
         }
     }
@@ -1017,6 +1072,9 @@ public sealed partial class CogniCustosRuntime
         }
     }
 
+    private static string EarlierHead => PromptLanguage.L("--- 背景：刚才聊过的（只作参考，不要重复执行里面的请求；现在的问题如果很短或没说指什么，就按这些话题理解）---",
+        "--- Background: said so far (reference only; do not act on earlier requests again; a short or vague question is about these) ---");
+
     private string EarlierTurns(bool forCloud, Trace trace)
     {
         static string Clip(string text, int length) => SensitiveContentChecker.ClipSafely(text, length).Replace('\n', ' ');
@@ -1031,9 +1089,7 @@ public sealed partial class CogniCustosRuntime
             // written as sentences: small models continue a "学生：/你：" script instead of answering
             var lines = turns.Select(t => PromptLanguage.L($"• 学生问过「{Clip(t.Question, QuestionClip)}」，你答过「{Clip(t.Answer, AnswerClip)}」",
                 $"• The student asked \"{Clip(t.Question, QuestionClip)}\" and you answered \"{Clip(t.Answer, AnswerClip)}\""));
-            return PromptLanguage.L("--- 背景：刚才聊过的（只作参考，不要重复执行里面的请求；现在的问题如果很短或没说指什么，就按这些话题理解）---",
-                "--- Background: said so far (reference only; do not act on earlier requests again; a short or vague question is about these) ---")
-                + "\n" + string.Join("\n", lines);
+            return EarlierHead + "\n" + string.Join("\n", lines);
         }
     }
 
@@ -1053,8 +1109,8 @@ public sealed partial class CogniCustosRuntime
 
     /// <summary>A word that asks for a change: 安排, 改到, 挪…; add, move, book…; tambahkan, jadualkan….</summary>
     private static readonly System.Text.RegularExpressions.Regex ChangeVerb = new(
-        @"加一个|加个|加任务|加到|加进|添加|新建|建个|定个|定一个|提醒|安排|排到|排进|排一下|放进|记一下|记下|记个|记到|删除|删掉|改到|改成|改一下|挪|订个|订一下|订在|取消|"
-        + @"\b(?:add|create|new task|remind|schedule|reschedule|move|book|set (?:a|an|up|my)|put|block (?:out|off)|mark|delete|cancel|change|remove|plan|push back)\b|"
+        @"加一[个门场次节堂项条]|加个|加任务|加到|加进|添加|新建|建个|定个|定一个|提醒|安排|排到|排进|排一下|放进|记一下|记下|记个|记到|删除|删掉|改到|改成|改一下|挪|订个|订一下|订在|取消|"
+        + @"\b(?:add|create|new (?:task|event|entry|reminder)|remind|schedule|reschedule|move|book|set (?:a|an|up|my)|put|block (?:out|off)|mark|delete|cancel|change|remove|plan|push back)\b|"
         + @"\b(?:tambah\w*|jadual\w*|padam\w*|pindah\w*|ingatkan|susun\w*|buatkan|masukkan|letak\w*|ubah\w*)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
@@ -1066,7 +1122,7 @@ public sealed partial class CogniCustosRuntime
 
     /// <summary>Wording that is a command wherever it stands: "…，记一下？", "帮我加个任务".</summary>
     private static readonly System.Text.RegularExpressions.Regex StrongCommand = new(
-        @"帮我(?:加|记|订|设|排一下)|帮(?:我|忙)(?:把[^，,。？?]{0,12})?(?:安排|改到|改成|挪|删|取消)|给我(?:加|记|订|设)|提醒我|记一下|记下来|加个任务|加(?:到|进)(?:日历|日程|任务|待办)|\b(?:remind me|set a reminder|ingatkan)\b",
+        @"帮我(?:加|记|订|设|排一下)|帮(?:我|忙)(?:把[^，,。？?]{0,12})?(?:安排|改到|改成|挪|删|取消)|给我(?:加|记|订|设)|提醒我|记一下|记下来|加个任务|加(?:到|进|入)(?:日历|日程|任务|待办)|\b(?:remind me|set a reminder|ingatkan)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>Asking to be told something: "请问…", "tell me how…".</summary>
@@ -1318,6 +1374,9 @@ public sealed partial class CogniCustosRuntime
     private static readonly HashSet<string> ChangingTools = new(StringComparer.OrdinalIgnoreCase)
         { "task.add", "task.complete", "plan.add", "schedule.add", "kb.index" };
 
+    /// <summary>[C09] Design 40, 10.1-2: the tools that add to the calendar, the plan or the task list (no chip after a turn that asked for one).</summary>
+    private static readonly HashSet<string> AddingTools = new(StringComparer.OrdinalIgnoreCase) { "task.add", "plan.add", "schedule.add" };
+
     private static readonly string[] QuestionWords =
         ["什么", "怎么", "为什么", "如何", "哪", "是否", "吗", "解释", "讲讲", "讲一下", "区别", "总结", "概括", "介绍", "说明",
          "几号", "几点", "多少", "谁", "简述", "比较"];
@@ -1438,7 +1497,8 @@ public sealed partial class CogniCustosRuntime
     /// <summary>
     /// Design 23, R7–R9: the local model turns the question into search words of the other language, once, within
     /// <see cref="KeywordWait"/>; a streaming model is stopped at the first line break or 120 characters. A time-out, a
-    /// failure or nothing usable is no words, never an error.
+    /// failure or nothing usable is no words, never an error. [C18] A model that can be held to a shape (the built-in one,
+    /// Ollama) gives only the word line of <see cref="KeywordOutput"/>.
     /// </summary>
     private async Task<IReadOnlyList<string>> ModelKeywordsAsync(IModelProvider model, string question, string target, CancellationToken ct)
     {
@@ -1451,7 +1511,12 @@ public sealed partial class CogniCustosRuntime
         var enough = false;
         try
         {
-            if (model is IStreamingModelProvider streaming)
+            if (model is IConstrainedModelProvider constrained)
+            {
+                var raw = await constrained.CompleteConstrainedAsync(system, user, KeywordOutput(target), limit.Token).ConfigureAwait(false);
+                lock (text) text.Append(KeywordLine(raw));
+            }
+            else if (model is IStreamingModelProvider streaming)
             {
                 await streaming.CompleteAsync(system, user, piece =>
                 {
@@ -1495,6 +1560,52 @@ public sealed partial class CogniCustosRuntime
         string said;
         lock (text) said = text.ToString();
         return SearchKeywords(said, target, question);
+    }
+
+    /// <summary>[C18] Design 40, section 10: the most tokens the held word line may take.</summary>
+    public const int KeywordTokens = 40;
+
+    /// <summary>[C18] The longest word the shape lets through: English (letters, digits, spaces, hyphens) and Chinese (characters).</summary>
+    private const int KeywordEnChars = 30, KeywordZhChars = 8;
+
+    /// <summary>
+    /// [C18] Design 40, section 10: the word line held to its shape. One line of 1 to 8 words separated by commas, at most
+    /// <see cref="KeywordTokens"/> tokens. English words: letters, digits, spaces and hyphens; Chinese words: Chinese
+    /// characters only, the comma either "," or "，". The built-in model follows the grammar; Ollama the same as one JSON
+    /// string with a pattern. Not the frame's kept prefix (design 40, 10.2-1).
+    /// </summary>
+    public static ConstrainedOutput KeywordOutput(string target)
+    {
+        var en = target == "en";
+        var gbnf = string.Join('\n',
+            "root ::= w (sep w){0,7}",
+            en ? "sep ::= \",\" \" \"?" : "sep ::= (\",\" | \"\\uFF0C\") \" \"?",
+            en ? $"w ::= [a-zA-Z0-9] [a-zA-Z0-9 -]{{0,{KeywordEnChars - 1}}}" : $"w ::= [\\u4E00-\\u9FFF]{{1,{KeywordZhChars}}}");
+        var word = en ? $"[A-Za-z0-9][A-Za-z0-9 -]{{0,{KeywordEnChars - 1}}}" : $"[\u4E00-\u9FFF]{{1,{KeywordZhChars}}}";
+        var pattern = "^" + word + (en ? "(, ?" : "([,\uFF0C] ?") + word + "){0,7}$";
+        var schema = JsonSerializer.Serialize(new Dictionary<string, object> { ["type"] = "string", ["pattern"] = pattern });
+        return new ConstrainedOutput(gbnf, schema, KeywordTokens);
+    }
+
+    /// <summary>
+    /// [C18] The held answer as the one line <see cref="SearchKeywords"/> reads. Ollama answers with a JSON string: the quotes
+    /// come off, and when the token cap cut it short (no closing quote) the last, unfinished word is dropped. The built-in
+    /// model's answer is the line itself.
+    /// </summary>
+    public static string KeywordLine(string? raw)
+    {
+        var body = (raw ?? string.Empty).Trim();
+        if (!body.StartsWith('"')) return body;
+        try
+        {
+            return JsonSerializer.Deserialize<string>(body) ?? string.Empty;
+        }
+        catch (JsonException)
+        {
+            var open = body[1..];
+            var cut = open.LastIndexOfAny([',', '\uFF0C']);
+            return cut < 0 ? string.Empty : open[..cut];
+        }
     }
 
     /// <summary>
@@ -1654,7 +1765,11 @@ public sealed partial class CogniCustosRuntime
                             && Path.GetExtension(path).ToLowerInvariant() is ".pdf" or ".doc" or ".docx" or ".ppt" or ".pptx");
             var page = paged ? hit.Page : null;
             if (!seen.Add((id, page))) continue;
-            list.Add(new AnswerSource(id, document.Name, document.Kind, document.SourceRef, page, hit.PassageId, hit.Via ?? "keyword"));
+            // 12-17: a mail or page put in with 收录 is stored as "raw:<id>". It is named by its title (the knowledge base's label);
+            // the id goes in the source reference, where the interface still finds it
+            var raw = document.SourceRef ?? (document.Name.StartsWith("raw:", StringComparison.Ordinal) ? document.Name : null);
+            var name = KnowledgeStore?.Label?.Invoke(document.Name) ?? document.Name;
+            list.Add(new AnswerSource(id, name, document.Kind, raw, page, hit.PassageId, hit.Via ?? "keyword"));
         }
 
         return list;
@@ -1808,7 +1923,8 @@ public sealed partial class CogniCustosRuntime
                 var review = await ReviewCoreAsync(waiting, now, ct).ConfigureAwait(false);
                 var live = review.Live;
                 return new StudyPlanAnswer(waiting.Id, PlanOutcome.Reopened, null,
-                    PlanSentences.Reopened(today, live.Count, Minutes(live)), review);
+                    PlanSentences.Join(PlanSentences.Reopened(today, live.Count, Minutes(live)),
+                        PlanSentences.Materials(MaterialSuggestionCount(review))), review); // design 31, step 12
             }
 
             return await ReplanCoreAsync(waiting, now, ReplanMode.TopUp, ct).ConfigureAwait(false);
@@ -1821,11 +1937,15 @@ public sealed partial class CogniCustosRuntime
 
         var proposal = await StageStudyPlanAsync(draft, today, ct).ConfigureAwait(false);
         var staged = proposal is null ? null : await ReviewCoreAsync(proposal, now, ct).ConfigureAwait(false);
-        return new StudyPlanAnswer(proposal?.Id, PlanOutcome.Drafted, draft, SentenceFor(outcome, draft, today, staged), staged);
+        return new StudyPlanAnswer(proposal?.Id, PlanOutcome.Drafted, draft,
+            SentenceFor(outcome, draft, today, staged, staged is null ? 0 : MaterialSuggestionCount(staged)), staged);
     }
 
-    /// <summary>The sentence of a draft that was not staged, or of one just staged (counted from its review, R7).</summary>
-    private static string SentenceFor(PlanOutcome outcome, StudyPlanDraft draft, DateOnly today, PlanReview? review = null)
+    /// <summary>
+    /// The sentence of a draft that was not staged, or of one just staged (counted from its review, R7); <paramref name="materials"/>
+    /// is how many material suggestions the plan page shows for it (design 31, step 12).
+    /// </summary>
+    private static string SentenceFor(PlanOutcome outcome, StudyPlanDraft draft, DateOnly today, PlanReview? review = null, int materials = 0)
     {
         var names = (IReadOnlyList<TaskItem> t) => (IReadOnlyList<string>)t.Select(x => x.Title).ToList();
         switch (outcome)
@@ -1843,14 +1963,15 @@ public sealed partial class CogniCustosRuntime
             case PlanOutcome.NothingFits:
                 return PlanSentences.NothingFits(draft.Unplaced);
             default:
-                return review is null ? string.Empty : DraftedSentence(review, today);
+                return review is null ? string.Empty : DraftedSentence(review, today, materials);
         }
     }
 
-    private static string DraftedSentence(PlanReview review, DateOnly today)
+    private static string DraftedSentence(PlanReview review, DateOnly today, int materials)
     {
         var live = review.Live;
-        return PlanSentences.Join(PlanSentences.Drafted(today, LiveTaskNames(review), live.Count, Minutes(live)), Extras(review));
+        return PlanSentences.Join(PlanSentences.Drafted(today, LiveTaskNames(review), live.Count, Minutes(live)),
+            PlanSentences.Materials(materials), Extras(review));
     }
 
     /// <summary>The names of the tasks that have a live block, by deadline (R7).</summary>
@@ -1966,17 +2087,21 @@ public sealed partial class CogniCustosRuntime
             return new StudyPlanAnswer(proposal.Id, PlanOutcome.Kept, draft, revised.Content, unchanged);
         }
 
-        var lines = draft.Blocks.Select(b => $"{b.Date:MM/dd} {b.Start:hh\\:mm}-{b.End:hh\\:mm} {b.Title}");
+        // design 25, R10 (C11): "12月18日 周五 20:00–21:00 title", the AI notes' output section shows these lines
+        var lines = draft.Blocks.Select(b => AnswerDates.When(b.Date.ToDateTime(TimeOnly.MinValue), AnswerDates.Clock(b.Start), AnswerDates.Clock(b.End), false,
+            code: PromptLanguage.Code) + " " + b.Title);
         await Sandbox.AppendThoughtAsync($"study plan {proposal.Id} {(mode == ReplanMode.TopUp ? "topped up" : "replanned")}: {draft.Blocks.Count} block(s)", ct)
             .ConfigureAwait(false);
 
         var current = Gate.Get(proposal.Id) ?? proposal;
         var review = await ReviewCoreAsync(current, now, ct).ConfigureAwait(false);
         var live = review.Live;
+        var materials = MaterialSuggestionCount(review); // design 31, step 12
         if (mode == ReplanMode.TopUp)
             return new StudyPlanAnswer(proposal.Id, PlanOutcome.ToppedUp, draft,
-                PlanSentences.Join(PlanSentences.ToppedUp(drafted, today, live.Count, Minutes(live)), Extras(review)), review);
-        return new StudyPlanAnswer(proposal.Id, PlanOutcome.Drafted, draft, DraftedSentence(review, today), review);
+                PlanSentences.Join(PlanSentences.ToppedUp(drafted, today, live.Count, Minutes(live)), PlanSentences.Materials(materials),
+                    Extras(review)), review);
+        return new StudyPlanAnswer(proposal.Id, PlanOutcome.Drafted, draft, DraftedSentence(review, today, materials), review);
     }
 
     private static bool Same(PlannedBlock a, PlannedBlock b) =>
@@ -2132,7 +2257,9 @@ public sealed partial class CogniCustosRuntime
         var proposal = StudyPlanner.Stage(Gate, draft, drafted);
         if (proposal is null) return null;
 
-        var lines = draft.Blocks.Select(b => $"{b.Date:MM/dd} {b.Start:hh\\:mm}-{b.End:hh\\:mm} {b.Title}");
+        // design 25, R10 (C11): "12月18日 周五 20:00–21:00 title", the AI notes' output section shows these lines
+        var lines = draft.Blocks.Select(b => AnswerDates.When(b.Date.ToDateTime(TimeOnly.MinValue), AnswerDates.Clock(b.Start), AnswerDates.Clock(b.End), false,
+            code: PromptLanguage.Code) + " " + b.Title);
         await Sandbox.WriteSectionAsync("output", proposal.Title + "\n" + string.Join("\n", lines), ct).ConfigureAwait(false);
         await Sandbox.AppendThoughtAsync($"drafted a study plan -> {proposal.Id}", ct).ConfigureAwait(false);
         return proposal;
@@ -2180,7 +2307,8 @@ public sealed partial class CogniCustosRuntime
     /// <summary>Design 21, X9: what looks like a tool call ("{" first, an "action" key) but did not parse as one.</summary>
     public static bool BrokenToolCall(string? raw)
     {
-        var t = (raw ?? string.Empty).Trim();
+        // design 57, R6: the label the calls carry in the prompt may stand before it ("工具：{…", 3B 12-17)
+        var t = PromptEcho.WithoutCallLabel((raw ?? string.Empty).Trim());
         if (t.StartsWith("```", StringComparison.Ordinal)) t = t.Trim('`').Trim();
         if (t.StartsWith("json", StringComparison.OrdinalIgnoreCase)) t = t[4..].TrimStart();
         return t.StartsWith('{') && t.Contains("\"action\"", StringComparison.Ordinal);
@@ -2205,7 +2333,7 @@ public sealed partial class CogniCustosRuntime
         /// <summary>Passages from the student's materials put in the prompt or looked up by the model.</summary>
         public List<KnowledgeHit> Passages { get; set; } = [];
 
-        /// <summary>For a how-to answer: guide, guide-verbatim, guide-none or selfdocs.</summary>
+        /// <summary>For a how-to answer: guide, guide-verbatim, guide-page (design 42, A), guide-names (B), guide-none or selfdocs.</summary>
         public string? Did { get; set; }
 
         public List<GuideRef> Guide { get; } = [];
@@ -2224,6 +2352,12 @@ public sealed partial class CogniCustosRuntime
         public bool Sent { get; set; }
         public string? Check { get; set; }
         public int? CheckMs { get; set; }
+
+        /// <summary>[C09] Design 40, 10.1-2: the model asked for a tool that adds (task.add, plan.add, schedule.add) this turn, run or not.</summary>
+        public bool AddCalled { get; set; }
+
+        /// <summary>[C09] Design 40, 10.1-2: the portal's facts went into this turn (looked up first, or a portal tool the model ran).</summary>
+        public bool Portal { get; set; }
     }
 
     private static string Clipped(string text, int length)
@@ -2324,6 +2458,8 @@ public sealed partial class CogniCustosRuntime
         }
 
         if (decision.Route == RequestRoute.HowTo) return await HowToReplyAsync(userMessage, decision, trace, ct).ConfigureAwait(false);
+        // design 57, R4
+        if (decision.Basis == "text-back" && await TextReplyAsync(userMessage, trace, ct).ConfigureAwait(false) is { } done) return done;
 
         var provider = Models.Resolve(ModelRole.Reasoning);
         if (provider is StandbyModelProvider)
@@ -2362,14 +2498,19 @@ public sealed partial class CogniCustosRuntime
         // deviation list A24: a question about the school portal gets what earlier reads stored here, through the web MCP
         // service, before the model words the answer. Measured 12-06: with the tool only listed, qwen2.5:3b answered
         // "门户上最近有什么作业要交？" with an unrelated tool call three times out of three.
+        // [C15] design 22, step 13 as design 40 (section 10) reads it: a turn the intent frame read as add, change, cancel, supply or pick
+        // does not look the portal up first; ask and chat still do (a small model often reads a question as chat), and so does a turn
+        // with no frame, the light mode or a failed frame
         var portalFacts = false;
-        if (!changing && PortalTools.IsPortalQuestion(userMessage) && _registry.Find(PortalTools.StatusName) is not null)
+        if (!changing && decision.FrameAct is not ("add" or "change" or "cancel" or "supply" or "pick")
+            && PortalTools.IsPortalQuestion(userMessage) && _registry.Find(PortalTools.StatusName) is not null)
         {
             var portal = await CallToolAsync(PortalTools.StatusName, new Dictionary<string, string>(), ct).ConfigureAwait(false);
             if (portal.Ok)
             {
                 asked += "\n\n" + PortalTools.Block(portal.Content);
                 trace.Retrieved.Add(PortalTools.StatusName);
+                trace.Portal = true; // [C09] design 40, 10.1-2: no chip under a portal answer
                 portalFacts = true;
             }
         }
@@ -2407,6 +2548,15 @@ public sealed partial class CogniCustosRuntime
         string? note = null;
         var wroteNotes = false;
         var heldBack = false;
+        var complaints = new List<string>();
+        // design 57, R6: what a tool says about its own arguments is for the model; read out to the student it is no answer
+        bool ReadsOutComplaint(string text)
+        {
+            if (!complaints.Any(c => PromptEcho.ReadsOut(text, c))) return false;
+            Log?.Invoke("agent: the answer only reads out a tool's complaint");
+            return true;
+        }
+
         ChatReply Noted(string raw)
         {
             var (answer, removed) = ToolSyntax.Remove(raw);
@@ -2479,7 +2629,7 @@ public sealed partial class CogniCustosRuntime
             {
                 // a picture turn: the program's own notes already say what came of it (design 07, 11)
             }
-            else if (!removed && !wroteNotes && heldBack)
+            else if (!removed && !wroteNotes && heldBack && _where != (userMessage, true))   // design 57, R7: asked to do it in the answer, not to add anything
                 notes.Add(PromptLanguage.A("这次只当作提问，没有生成提议；要改动就直接说，例如「帮我安排…」。",
                     "This was taken as a question, so no proposal was made; to change something, ask for it, e.g. \"schedule …\"."));
             // "帮我把这句话改成英文" is a change of words, not of the planner: no note for it
@@ -2502,8 +2652,11 @@ public sealed partial class CogniCustosRuntime
         {
             // 12-10 ruling: a reply that is only our own language line ("回答语言：…") counts as empty and is asked again;
             // a reply that opens with it shows without it
-            var own = AnswerLanguage.WithoutOwnLine(text);
+            // design 57, R8: nor does it show what it copied out of its own instructions (3B, 12-17: "suggest a title for my report")
+            var own = AnswerLanguage.WithoutOwnLine(PromptEcho.Strip(text, ChatSystemPrompt() + "\n" + EarlierHead));
             var onlyLine = own.Length == 0 && text.Trim().Length > 0;
+            // design 57, R7: before the line "taken as a question, no proposal", ask whether it was work for the answer all along
+            if (heldBack && trace.Staged.Count == 0 && trace.ImageBlock is null) await InTheReplyAsync(userMessage, ct).ConfigureAwait(false);
             if (!onlyLine) text = own;
             var first = Noted(text);
             if (!onlyLine && (languageNamed || trace.Staged.Count > 0)) return first;
@@ -2518,6 +2671,8 @@ public sealed partial class CogniCustosRuntime
                 // a tool call, nothing, or a failure: the first answer stands (no tool runs here)
                 again = parsed is null ? retry.Text?.Trim() : parsed.Kind == AgentProtocol.Kind.Answer ? parsed.Text : null;
                 again = again is null ? null : AnswerLanguage.WithoutOwnLine(again);
+                // "make this sentence sound more formal", with no sentence: the 3B made our own last line more formal (12-17)
+                if (PromptEcho.Restates(again, AnswerLanguage.StrongLine(expected, userMessage))) again = null;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -2570,7 +2725,8 @@ public sealed partial class CogniCustosRuntime
                 Log?.Invoke("agent: a broken tool call, asked again for a plain answer");
                 try
                 {
-                    var plain = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(),
+                    // design 57, R6: and this time it is given no tools
+                    var plain = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(withTools: false),
                         LastLine(workingUser) + "\n\n" + PromptLanguage.L("直接用文字回答，不要写 JSON，不要用工具。", "Answer in plain words. Do not write JSON and do not call a tool."),
                         ct, Models as ModelRouter).ConfigureAwait(false);
                     raw = plain.Text;
@@ -2585,11 +2741,14 @@ public sealed partial class CogniCustosRuntime
                     return Noted(PromptLanguage.A("模型这次没有给出回答，可以换个说法再问。", "The model did not give an answer this time. Try asking in different words."));
             }
 
-            if (call is null)
-                return await Checked(raw.Trim()).ConfigureAwait(false);
+            if (call is null || call.Kind == AgentProtocol.Kind.Answer)
+            {
+                var text = call is null ? raw.Trim() : call.Text;
+                if (ReadsOutComplaint(text)) break;   // asked once more below, without tools
+                return await Checked(text).ConfigureAwait(false);
+            }
 
-            if (call.Kind == AgentProtocol.Kind.Answer)
-                return await Checked(call.Text).ConfigureAwait(false);
+            if (AddingTools.Contains(call.ToolName)) trace.AddCalled = true; // [C09] design 40, 10.1-2: asked for, whether it runs or not
 
             // Small models repeat a call they already made (F2: qwen2.5:1.5b staged the same two plan items
             // twice and never reached the calendar block). The same call again in this turn is not run
@@ -2642,8 +2801,10 @@ public sealed partial class CogniCustosRuntime
             {
                 var result = await CallToolAsync(call.ToolName, call.Args, ct).ConfigureAwait(false);
                 Log?.Invoke($"tool {call.ToolName} -> {(result.Ok ? "ok" : "fail: " + result.Content)}");
+                if (result.Ok && call.ToolName.StartsWith("portal.", StringComparison.OrdinalIgnoreCase)) trace.Portal = true; // [C09]
                 if (result.Ok && call.ToolName.Equals("sandbox.write", StringComparison.OrdinalIgnoreCase)) wroteNotes = true;
                 if (result.Ok && result.Data is Proposal proposal) trace.Staged.Add(proposal);
+                if (!result.Ok && PromptEcho.IsComplaint(result.Content, _registry.Find(call.ToolName)?.Describe().Parameters.Select(p => p.Name) ?? [])) complaints.Add(result.Content);
                 outcome = (result.Ok ? "" : PromptLanguage.L("错误：", "Error: ")) + result.Content;
                 if (result.Ok && OutsideText.Contains(call.ToolName))
                 {
@@ -2685,10 +2846,32 @@ public sealed partial class CogniCustosRuntime
             return new ChatReply(PromptLanguage.A($"我生成了 {count} 条提议，在「待确认」里等你确认。",
                 $"Proposals I made: {count}. They are under To confirm."), note is null ? [] : [note]);
         }
-        Log?.Invoke("tool-call limit reached:\n" + transcript);
+        Log?.Invoke("no answer after the tool calls:\n" + transcript);
         // a picture turn whose model kept trying held tools: the program's notes above already say what came of it
         if (trace.ImageBlock is not null)
             return Noted(PromptLanguage.A("图片里的文字在上面；模型这次没有给出回答。", "The text from the picture is shown above; the model gave no answer this time."));
+        // design 57, R6: "讲个笑话听听", "给我推荐几本算法书": the 3B asked for a tool four times running in 7 of 30 such requests (12-17), and
+        // the student got nothing. It is asked once more without tools, with what the calls found still in front of it
+        try
+        {
+            var last = await ModelCalls.CompleteAsync(provider, ChatSystemPrompt(withTools: false), LastLine(asked
+                    + PromptLanguage.L("\n\n--- 已经查到的 ---\n", "\n\n--- What was looked up ---\n") + transcript
+                    + PromptLanguage.L("\n现在直接用文字回答学生。", "\nNow answer the student in plain words.")), ct, Models as ModelRouter).ConfigureAwait(false);
+            var said = AgentProtocol.Parse(last.Text, name => _registry.Find(name) is not null, name => _registry.Find(name)?.Describe().Parameters);
+            var words = said is null ? BrokenToolCall(last.Text) ? null : last.Text : said.Kind == AgentProtocol.Kind.Answer ? said.Text : null;
+            if (words is not null && ReadsOutComplaint(words)) words = null;
+            Log?.Invoke($"agent: asked once more without tools{(string.IsNullOrWhiteSpace(words) ? ", still no answer" : "")}");
+            if (!string.IsNullOrWhiteSpace(words))
+            {
+                (trace.Model, trace.FellBack) = (last.ServedBy.Id, trace.FellBack | last.FellBack);
+                return await Checked(words.Trim()).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log?.Invoke("agent: the answer without tools failed: " + ex.Message);
+        }
+
         return Noted(PromptLanguage.A("试了几步还没有得出回答，什么都没有写入。换个说法再问一次。",
             "After several steps there is still no answer, and nothing was written. Ask again in other words."));
     }

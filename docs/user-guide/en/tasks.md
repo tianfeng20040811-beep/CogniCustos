@@ -2,6 +2,7 @@
 title: Tasks and deadlines
 asks: how do I add a task; how to add a task; how do I set a due date; how do I mark a task as done; how do I delete a task; where are overdue tasks
 order: 40
+about: writing down assignments, due dates, ticking them off, where overdue ones are
 ---
 1. Click **Tasks** on the left.
 2. Type the task in the box at the top, pick a date in **Deadline (optional)** if you like, then press Enter or click **Add**.

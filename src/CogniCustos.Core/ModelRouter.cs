@@ -9,7 +9,7 @@ namespace CogniCustos.Core;
 public sealed class ModelRouter : IModelRouter
 {
     private readonly List<IModelProvider> _providers = new();
-    private readonly StandbyModelProvider _standby = new();
+    private readonly StandbyModelProvider _standby = new(NoModelCatalog.Text);
     private readonly Dictionary<string, DateTimeOffset> _resting = new(StringComparer.Ordinal);
     private readonly object _sync = new();
 
@@ -116,11 +116,14 @@ public sealed class ModelRouter : IModelRouter
 /// </summary>
 public sealed class StandbyModelProvider : IModelProvider
 {
-    private readonly Func<string> _catalog;
+    private readonly Func<string>? _catalog;
 
+    /// <param name="catalog">What works without a model (the router gives <see cref="NoModelCatalog.Text"/>). Without one the
+    /// answer is the first sentence only: it used to end with an English placeholder, "(tool catalog unavailable)", in both
+    /// interface languages (coordinator's ruling 12-17, ①).</param>
     public StandbyModelProvider(Func<string>? catalog = null)
     {
-        _catalog = catalog ?? (() => "(tool catalog unavailable)");
+        _catalog = catalog;
     }
 
     public string Id => "standby";
@@ -133,10 +136,11 @@ public sealed class StandbyModelProvider : IModelProvider
     public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
     {
         // design 04, G17: one sentence that says where to look, then what works without a model
-        var reply = PromptLanguage.L(
-            "现在没有能回答的模型。打开 设置 › 模型配置，看每个角色的状态和下一步。\n不用模型也能做的事：\n\n",
-            "Nothing can answer right now. Open Settings › Model configuration to see each role's state and what to do next.\nWhat works without a model:\n\n")
-            + _catalog();
-        return Task.FromResult(reply);
+        var first = PromptLanguage.L(
+            "现在没有能回答的模型。打开 设置 › 模型配置，看每个角色的状态和下一步。",
+            "Nothing can answer right now. Open Settings › Model configuration to see each role's state and what to do next.");
+        var catalog = _catalog?.Invoke()?.Trim();
+        if (string.IsNullOrEmpty(catalog)) return Task.FromResult(first);
+        return Task.FromResult(first + PromptLanguage.L("\n不用模型也能做的事：\n\n", "\nWhat works without a model:\n\n") + catalog);
     }
 }

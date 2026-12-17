@@ -61,14 +61,14 @@ public sealed class RuntimeReaderService : IReaderService
         return key;
     }
 
-    /// <summary>10.8: a page as it is read: in memory, and kept for the next time the file opens.</summary>
-    private void Keep(string? key, int page, string text)
+    /// <summary>10.8: a page as it is read: in memory, and kept for the next time the file opens, with the reader that read it.</summary>
+    private void Keep(string? key, int page, string text, string model)
     {
         _pictureText[page] = text;
         if (key is null) return;
         try
         {
-            ReaderOcrStore.Save(_runtime.Root, key, page, text, (_vision as CogniCustos.Adapters.OllamaVisionModel)?.ConfiguredModel ?? string.Empty);
+            ReaderOcrStore.Save(_runtime.Root, key, page, text, model);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -85,9 +85,9 @@ public sealed class RuntimeReaderService : IReaderService
         if (_book is not { } book || !IsPicturePage(page)) return false;
         var key = await OcrKeyAsync().ConfigureAwait(false);
         var png = book.Render(page).ToPng();
-        var reading = await _runtime.ReadImageAsync(png, ct).ConfigureAwait(false);
+        var reading = await _runtime.ReadPagePictureAsync(png, ct).ConfigureAwait(false);
         if (reading.Outcome != ImageReadOutcome.Read || string.IsNullOrWhiteSpace(reading.Text)) return false;
-        Keep(key, page, ImagePageText.Mark + " " + reading.Text.Trim());
+        Keep(key, page, ImagePageText.Mark + " " + reading.Text.Trim(), reading.Model);
         return true;
     }
 
@@ -112,8 +112,9 @@ public sealed class RuntimeReaderService : IReaderService
         if (_book is null || !_noTextLayer) return;
         var key = await OcrKeyAsync().ConfigureAwait(false); // 10.8
         var texts = Enumerable.Range(1, _book.PageCount).Select(p => _pictureText.GetValueOrDefault(p, _book.Text(p))).ToList();
-        var read = await ImagePageText.FillAsync(_book.Path, _runtime.Root, texts, (png, c) => _runtime.ReadImageAsync(png, c),
-            progress, ct, alreadyRead: _pictureText.Count, pageRead: (page, text) => Keep(key, page, text)).ConfigureAwait(false);
+        var model = string.Empty;
+        var read = await ImagePageText.FillAsync(_book.Path, _runtime.Root, texts, (png, c) => ReadPageAsync(png, m => model = m, c),
+            progress, ct, alreadyRead: _pictureText.Count, pageRead: (page, text) => Keep(key, page, text, model)).ConfigureAwait(false);
         _log?.Invoke($"reader: read every page: {read.ImagePages.Count} more pages, {_pictureText.Count} in all");
     }
 
@@ -127,10 +128,18 @@ public sealed class RuntimeReaderService : IReaderService
     /// <summary>12-07: the text in a box without a text layer, read from its picture (marked); empty when nothing was read.</summary>
     private async Task<string> BoxFromPictureAsync(int page, double x0, double y0, double x1, double y1, CancellationToken ct)
     {
-        if (_book is null || _runtime.ProbeVision() != CogniCustos.Contracts.VisionAvailability.Ready) return string.Empty;
-        var reading = await _runtime.ReadImageAsync(ImagePageText.BoxPicture(_book, page, x0, y0, x1, y1), ct).ConfigureAwait(false);
+        if (_book is null || _runtime.ProbePagePictures() != CogniCustos.Contracts.VisionAvailability.Ready) return string.Empty;
+        var reading = await _runtime.ReadPagePictureAsync(ImagePageText.BoxPicture(_book, page, x0, y0, x1, y1), ct).ConfigureAwait(false);
         _log?.Invoke($"reader: box on page {page} read from its picture: {reading.Outcome}, {reading.Text.Length} chars");
         return reading.Ok ? ImagePageText.Mark + " " + reading.Text.Trim() : string.Empty;
+    }
+
+    /// <summary>A page for <see cref="ImagePageText.FillAsync"/>: read as a page (not as a chat picture), telling which reader read it.</summary>
+    private async Task<ImageReading> ReadPageAsync(byte[] png, Action<string> readBy, CancellationToken ct)
+    {
+        var reading = await _runtime.ReadPagePictureAsync(png, ct).ConfigureAwait(false);
+        readBy(reading.Model);
+        return reading;
     }
 
     public RuntimeReaderService(CogniCustosRuntime runtime, CogniCustos.Contracts.IVisionModel? vision = null,
@@ -164,7 +173,7 @@ public sealed class RuntimeReaderService : IReaderService
         var book = _book;
         _ = Task.Run(() =>
         {
-            var ready = _runtime.ProbeVision() == CogniCustos.Contracts.VisionAvailability.Ready;
+            var ready = _runtime.ProbePagePictures() == CogniCustos.Contracts.VisionAvailability.Ready;
             if (ReferenceEquals(book, _book)) _canReadPictures = ready;
         });
         return null;
@@ -208,15 +217,18 @@ public sealed class RuntimeReaderService : IReaderService
         _noTextLayer = texts.All(string.IsNullOrWhiteSpace);
         // design 27, 10.8: pages read on an earlier opening come from the kept file, even without the vision model now
         var key = _noTextLayer ? await OcrKeyAsync().ConfigureAwait(false) : null;
-        if (_noTextLayer && _pictureText.Count > 0 && _runtime.ProbeVision() != CogniCustos.Contracts.VisionAvailability.Ready)
+        // 12-16 ruling: the built-in text reader counts as well as the vision model in Ollama (asked once: Ollama may take 2 s)
+        var canRead = _noTextLayer && _runtime.ProbePagePictures() == CogniCustos.Contracts.VisionAvailability.Ready;
+        if (_noTextLayer && _pictureText.Count > 0 && !canRead)
             texts = texts.Select((text, i) => ImagePageText.Unmarked(_pictureText.GetValueOrDefault(i + 1, text))).ToList();
-        if (_noTextLayer && _runtime.ProbeVision() == CogniCustos.Contracts.VisionAvailability.Ready)
+        if (canRead)
         {
             // design 27, R52: "regenerate" after a cancel starts where it stopped: the pages read before come in filled
             // and count against the limit; 10.2: opening reads only the first ImagePageText.OpeningPages pages
             var known = texts.Select((text, i) => _pictureText.GetValueOrDefault(i + 1, text)).ToList();
-            var read = await ImagePageText.FillAsync(_book.Path, _runtime.Root, known, (png, c) => _runtime.ReadImageAsync(png, c),
-                    pictures, ct, alreadyRead: _pictureText.Count, pageRead: (page, text) => Keep(key, page, text),
+            var model = string.Empty;
+            var read = await ImagePageText.FillAsync(_book.Path, _runtime.Root, known, (png, c) => ReadPageAsync(png, m => model = m, c),
+                    pictures, ct, alreadyRead: _pictureText.Count, pageRead: (page, text) => Keep(key, page, text, model),
                     limit: Math.Max(ImagePageText.OpeningPages, _pictureText.Count))
                 .ConfigureAwait(false);
             // the contents take a page's first line as its title: no mark there (the reader labels an excerpt anyway)
@@ -245,11 +257,13 @@ public sealed class RuntimeReaderService : IReaderService
         // No words under a real box means it is a picture (a chart, a scanned slide). Render the
         // page once at reading resolution and hand the cropped pixels to the vision model.
         byte[]? regionPng = null;
-        if (hasBox && string.IsNullOrWhiteSpace(regionText) && _vision is { IsAvailable: true })
+        // 12-16 ruling: the built-in text reader reads the box too, so this no longer waits for Ollama; a box it finds no words
+        // in (a chart) still goes as a picture only to the vision model
+        if (hasBox && string.IsNullOrWhiteSpace(regionText) && _runtime.ProbePagePictures() == CogniCustos.Contracts.VisionAvailability.Ready)
         {
             // 12-07: first read the words in the picture and ask with them; only a picture without words (a chart) goes as a picture
             regionText = await BoxFromPictureAsync(page, x0, y0, x1, y1, ct).ConfigureAwait(false);
-            if (regionText.Length == 0)
+            if (regionText.Length == 0 && _vision is { IsAvailable: true })
             {
                 var full = _book.Render(page, 1600);
                 regionPng = full.Crop(x0, y0, x1, y1).ToPng();

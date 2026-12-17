@@ -98,8 +98,8 @@ internal static partial class Program
             Check(!vm.IsCompact, "1280x720 is not compact");
             var area = Find<Grid>(w, "PageArea");
             Check(Math.Abs(area.Bounds.Width - 844) < 1, $"the page should be 844 wide with the panel open, is {area.Bounds.Width}");
-            // B 待定: with PageMargin unchanged the strip has 738 here, less than 7 x 116, so it scrolls (R2h keeps 112).
-            AssertWeekFits(w, mayScroll: true);
+            // FB-31 (12-16): PageMargin unchanged, the strip has 738 here; with days at least 100 (7 x 104 = 728) the week fits
+            AssertWeekFits(w, mayScroll: false);
             vm.AssistantOpen = false;
             Pump();
             AssertWeekFits(w, mayScroll: false);
@@ -283,18 +283,18 @@ internal static partial class Program
         });
     }
 
-    /// <summary>R2h: no day narrower than 112; the strip scrolls sideways only when the page is too narrow for that.</summary>
+    /// <summary>R2h: no day narrower than 100 (FB-31); the strip scrolls sideways only when the page is too narrow for that.</summary>
     private static void AssertWeekFits(ShellWindow w, bool mayScroll)
     {
         var days = w.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("dayColumn") && b.IsEffectivelyVisible).ToList();
         Check(days.Count == 7, $"expected 7 day columns, got {days.Count}");
-        Check(days.All(d => d.Bounds.Width >= 112 - 0.5), $"a day column is narrower than 112: {string.Join(",", days.Select(d => d.Bounds.Width.ToString("F0")))}");
+        Check(days.All(d => d.Bounds.Width >= 100 - 0.5), $"a day column is narrower than 100: {string.Join(",", days.Select(d => d.Bounds.Width.ToString("F0")))}");
         var scroll = Find<ScrollViewer>(w, "WeekStripScroll");
-        var fits = scroll.Viewport.Width >= 812 - 0.5;
+        var fits = scroll.Viewport.Width >= 728 - 0.5;
         if (fits || !mayScroll)
             Check(scroll.Extent.Width <= scroll.Viewport.Width + 0.5, $"the week scrolls sideways: {scroll.Extent.Width} > {scroll.Viewport.Width}");
         else
-            Check(Math.Abs(scroll.Extent.Width - 812) < 1, $"a narrow strip should keep 812 and scroll, extent {scroll.Extent.Width}");
+            Check(Math.Abs(scroll.Extent.Width - 728) < 1, $"a narrow strip should keep 728 and scroll, extent {scroll.Extent.Width}");
     }
 
     /// <summary>Y1: the menu opens to the right of the button and grows upwards, so all four edges stay in the window.</summary>

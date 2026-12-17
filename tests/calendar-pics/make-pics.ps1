@@ -113,4 +113,129 @@ New-Pic 'p7_no_date.png' 760 240 '#ffffff' {
     Text $g '- Use cases describe what the user does' 30 124 22
     Text $g '- Keep each requirement testable' 30 164 22
 }
+# p8 (C06, 22a C18): a clock time with no am, pm or 上午 / 下午
+New-Pic 'p8_bare_time.png' 760 200 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 group discussion' 30 24 26 -bold
+    Text $g 'Friday, 18 December 2026, 3:00' 30 80 22
+    Text $g 'Room DK1' 30 120 22
+}
+
+# p9 (C06, 22a C09): the weekday does not match the date (17 December 2026 is a Thursday)
+New-Pic 'p9_weekday_clash.png' 760 200 '#ffffff' {
+    param($g)
+    Text $g 'ABC221 lab test' 30 24 26 -bold
+    Text $g 'Fri 17 Dec 2026, 9:00am-10:00am' 30 80 22
+    Text $g 'Lab 2' 30 120 22
+}
+
+# p10 (C06, 22a C10): day first, with the weekday (5 June 2027 is a Saturday)
+New-Pic 'p10_day_first.png' 760 200 '#ffffff' {
+    param($g)
+    Text $g 'XYZ110 field trip' 30 24 26 -bold
+    Text $g '05/06/2027 Sat, 8:00am-5:00pm' 30 80 22
+    Text $g 'Meet at the main gate.' 30 120 22
+}
+
+# p11 (C06, 22a C11): a date and no clock time
+New-Pic 'p11_date_only.png' 760 200 '#ffffff' {
+    param($g)
+    Text $g 'ABC221 Assignment 2' 30 24 26 -bold
+    Text $g 'Submit report by 20 Dec 2026.' 30 80 22
+    Text $g 'Late work loses ten marks a day.' 30 120 22
+}
+
+# p12 (C06, 22a C17): a week heading over one item
+New-Pic 'p12_week_heading.png' 760 200 '#ffffff' {
+    param($g)
+    Text $g 'Week 13: 14 December - 20 December' 30 24 26 -bold
+    Text $g 'ABC123 consultation' 30 80 22
+    Text $g 'Wed 16 Dec 2026, 3:00pm-4:00pm, DK3' 30 120 22
+}
+
+# p13 (C06, 22a C13): one item past, one to come (today 10 December 2026)
+New-Pic 'p13_past_and_future.png' 760 200 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 quizzes' 30 24 26 -bold
+    Text $g 'Quiz 1: Tue 8 Dec 2026, 10:00am-11:00am, DK1' 30 80 22
+    Text $g 'Quiz 3: Tue 22 Dec 2026, 10:00am-11:00am, DK1' 30 120 22
+}
+
+# p14 (C06, 22a C14): only a past item
+New-Pic 'p14_past_only.png' 760 160 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Quiz 1' 30 24 26 -bold
+    Text $g 'Tue 8 Dec 2026, 10:00am-11:00am, DK1' 30 80 22
+}
+
+# p15 (C06, 22a C08): one course at two times, no words saying it moved
+New-Pic 'p15_two_times.png' 760 200 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 tutorial' 30 24 26 -bold
+    Text $g 'Tue 15 Dec 2026, 10:00am-11:00am, DK1' 30 80 22
+    Text $g 'Thu 17 Dec 2026, 2:00pm-3:00pm, DK1' 30 120 22
+}
+
+# pv10 (line A, V10): one item to come and one already past (today 16 December 2026)
+New-Pic 'pv10_two_items.png' 860 140 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Group presentation: Fri 18 Dec 2026, 2:00pm-4:00pm, DK2' 30 30 22
+    Text $g 'ABC123 Quiz 2: Tue 15 Dec 2026, 10:00am-11:00am, DK1' 30 80 22
+}
+
+# pv10b (line A, V10): the same two and one more to come
+New-Pic 'pv10b_three_items.png' 860 190 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Group presentation: Fri 18 Dec 2026, 2:00pm-4:00pm, DK2' 30 30 22
+    Text $g 'ABC123 Quiz 2: Tue 15 Dec 2026, 10:00am-11:00am, DK1' 30 80 22
+    Text $g 'ABC123 Quiz 3: Tue 22 Dec 2026, 10:00am-11:00am, DK1' 30 130 22
+}
+
+# pv14 (line A, V14): one item to come
+New-Pic 'pv14_one_item.png' 860 90 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Group presentation: Fri 18 Dec 2026, 2:00pm-4:00pm, DK2' 30 30 22
+}
+
+# pv57 (line A, C06 ruling 4): two items with a date and no time
+New-Pic 'pv57_dates_only.png' 760 130 '#ffffff' {
+    param($g)
+    Text $g 'ABC221 Assignment 3 report due: Fri 18 Dec 2026' 30 30 22
+    Text $g 'ABC221 Lab journal due: Mon 21 Dec 2026' 30 80 22
+}
+
+# pv58 (line A, C06 ruling 4): one item as it stands, one at 3:00 with no am or pm, one whose date and weekday disagree
+New-Pic 'pv58_mixed_three.png' 860 190 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Lab 4: Mon 14 Dec 2026, 10:00am-12:00pm, Lab 2' 30 30 22
+    Text $g 'ABC123 Group meeting: Tue 15 Dec 2026, 3:00, DK1' 30 80 22
+    Text $g 'ABC123 Project talk: Fri 17 Dec 2026, 2:00pm-3:00pm, DK2' 30 130 22
+}
+
+# pv59 (line A, C06 ruling 4): two items whose dates and weekdays disagree
+New-Pic 'pv59_weekdays_off.png' 760 130 '#ffffff' {
+    param($g)
+    Text $g 'XYZ110 Field visit 1: Fri 17 Dec 2026, 9:00am-12:00pm' 30 30 22
+    Text $g 'XYZ110 Field visit 2: Mon 22 Dec 2026, 9:00am-12:00pm' 30 80 22
+}
+
+# pv60 (line A, C06 ruling 5): a numeric date whose weekday fits neither order
+New-Pic 'pv60_numeric_clash.png' 760 80 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Quiz 3: Fri 17/12/2026, 10:00am-11:00am, DK1' 30 25 22
+}
+
+# pv61 (line A, C06 ruling 5): that item and one whose numeric date fits
+New-Pic 'pv61_numeric_two.png' 760 130 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Quiz 3: Fri 17/12/2026, 10:00am-11:00am, DK1' 30 30 22
+    Text $g 'ABC123 Lab 5: Mon 21/12/2026, 2:00pm-4:00pm, Lab 2' 30 80 22
+}
+
+# pv62 (line A, C06 ruling 5): only month/day fits the weekday
+New-Pic 'pv62_month_first.png' 760 80 '#ffffff' {
+    param($g)
+    Text $g 'ABC123 Tutorial 5: Thu 12/10/2026, 2:00pm-3:00pm, DK3' 30 25 22
+}
+
 "done: $Out"

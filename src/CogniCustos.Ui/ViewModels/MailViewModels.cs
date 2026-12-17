@@ -17,10 +17,13 @@ public sealed partial class InboxEntry
     /// <summary>Design 07, F12: a pending entry from a picture.</summary>
     public bool IsImage => Head.Origin is not null;
 
-    /// <summary>The date's basis and the checks it needs, one line each (13 px, amber).</summary>
-    public IReadOnlyList<string> Cautions => ImageCautions.Of(Head.Origin);
+    /// <summary>
+    /// The date's basis and the checks it needs, one line each (13 px, amber); then what the entry overlaps (design 31, R8 and
+    /// section 4: the basis lines first, the overlap lines after them, in the same style).
+    /// </summary>
+    public IReadOnlyList<string> Cautions => [.. ImageCautions.Of(Head.Origin), .. Head.TimeHints];
 
-    public bool HasCautions => Head.Origin is not null;
+    public bool HasCautions => Cautions.Count > 0;   // C17: a typed task with no due date has none
 
     // ---------- the third and fourth lines ----------
 
@@ -72,7 +75,7 @@ public sealed partial class InboxEntry
     public string SenderFull => SenderText;
 
     public string SentFull => Head.Mail is { SentAt: { } at }
-        ? at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+        ? WhenText.Stamp(at, DateTime.Today)   // design 25, R11 (C11)
         : Localizer.Get("Mail.Sent.Unknown");
 
     public string SourceText => Head.Mail is { } m
@@ -102,6 +105,50 @@ public sealed partial class InboxEntry
     public bool HasEvidence => EvidenceText is not null;
 
     public string WritesHeading => Localizer.Get("Mail.Detail.Writes");
+
+    // ---------- design 54: the parts of the details that fold away, and the line each shows while folded ----------
+
+    public string DetailsHeading => Localizer.Get("Fold.MailDetails");
+
+    public string TextHeading => Localizer.Get("Fold.MailText");
+
+    /// <summary>"name · address · 1 个附件": who it is from stays readable while the details are folded.</summary>
+    public string DetailsSummary => HasAttachments ? SenderFull + " · " + AttachmentText : SenderFull;
+
+    /// <summary>The words the date was taken from, else how the mail starts.</summary>
+    public string TextSummary => Head.Mail is { Evidence: { Length: > 0 } words } ? words : Preview;
+
+    /// <summary>The lines confirming really writes; a plain row has none, only where it came from.</summary>
+    public bool HasWrites => HasDetails && !string.IsNullOrWhiteSpace(Head.Heading) && !IsPlan;
+
+    public bool HasPlainDetails => HasDetails && !HasWrites;
+
+    public string WritesSummary => Details.Count switch
+    {
+        0 => string.Empty,
+        1 => Details[0],
+        var n => string.Format(Localizer.Get("Fold.Writes.Many"), n, Details[0]),
+    };
+
+    /// <summary>R7: the preview in three pieces, the middle one being the words the date was taken from; then it is not said twice.</summary>
+    public string PreviewBefore => PreviewCut.Before;
+
+    public string PreviewWords => PreviewCut.Words;
+
+    public string PreviewAfter => PreviewCut.After;
+
+    public bool HasOwnEvidence => HasEvidence && PreviewWords.Length == 0;
+
+    private (string Before, string Words, string After) PreviewCut
+    {
+        get
+        {
+            var text = MailText.WholeWords(Preview);
+            var words = Head.Mail?.Evidence is { Length: > 0 } e ? System.Text.RegularExpressions.Regex.Replace(e, @"\s+", " ").Trim() : string.Empty;
+            var at = words.Length == 0 ? -1 : text.IndexOf(words, StringComparison.OrdinalIgnoreCase);
+            return at < 0 ? (text, string.Empty, string.Empty) : (text[..at], text.Substring(at, words.Length), text[(at + words.Length)..]);
+        }
+    }
 
     public string MailOpenText => Localizer.Get("Mail.Detail.Open");
 
@@ -155,9 +202,25 @@ public sealed partial class InboxEntry
 /// <summary>The program's words about mail (design 11, 6.5).</summary>
 public static class MailText
 {
-    /// <summary>Within the year: "今天 14:05", "昨天 09:10", "11/28 14:05"; another year: yyyy-MM-dd HH:mm.</summary>
-    public static string When(DateTime at, DateTime now) =>
-        at.Year == now.Year ? PortalText.When(at, now) : at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    /// <summary>
+    /// Design 54, R7: a preview cut at its length limit ends at a whole sentence or word and says that it goes on; a shorter one,
+    /// or one that ends its sentence, is left as it is.
+    /// </summary>
+    public static string WholeWords(string preview)
+    {
+        const int cutFrom = 150; // the readers keep at most 160
+        var text = preview.TrimEnd();
+        if (preview.Length < cutFrom || (preview.Length < 160 && text.Length > 0 && ".。!！?？".Contains(text[^1]))) return preview;
+        var keep = text.Length * 6 / 10;
+        var sentence = Math.Max(Math.Max(text.LastIndexOf(". ", StringComparison.Ordinal), text.LastIndexOf('。')),
+            Math.Max(text.LastIndexOfAny(['！', '？']), Math.Max(text.LastIndexOf("! ", StringComparison.Ordinal), text.LastIndexOf("? ", StringComparison.Ordinal))));
+        if (sentence >= keep) return text[..(sentence + 1)] + " …";
+        var space = text.LastIndexOf(' ');
+        return (space >= keep && text[^1] < 0x2E80 ? text[..space] : text) + " …";
+    }
+
+    /// <summary>"今天 14:05", "昨天 09:10", "11月28日 14:05"; the year only when R11 asks for it ("2025年11月28日 14:05"; C11).</summary>
+    public static string When(DateTime at, DateTime now) => PortalText.When(at, now);
 
     /// <summary>"12月11日 周五" / "Fri 11 Dec": the one date format (design 12, F16).</summary>
     public static string Day(DateTime date) => WhenText.Date(date);
@@ -229,7 +292,7 @@ public sealed class MailViewerViewModel : ObservableObject
     public string SenderText => _mail is null ? string.Empty : MailText.Sender(_mail.SenderName, _mail.SenderAddress);
 
     public string SentAndSource => _mail is null ? string.Empty
-        : (_mail.SentAt is { } at ? at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : Localizer.Get("Mail.Sent.Unknown"))
+        : (_mail.SentAt is { } at ? WhenText.Stamp(at, DateTime.Today) : Localizer.Get("Mail.Sent.Unknown"))   // R11 (C11)
           + " · " + MailText.Source(_mail.Source, _mail.Mailbox, _mail.Folder);
 
     public bool HasAttachments => _mail is { Attachments.Count: > 0 };

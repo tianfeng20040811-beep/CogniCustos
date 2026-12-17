@@ -158,13 +158,105 @@ internal static partial class Program
             {
                 PromptLanguage.Set("zh");
                 var today = new DateTime(2026, 12, 7);
+                // design 25, S4 (C01): the dates are AnswerDates' (R10, R11); a year only when R11 asks, never a slash
                 var plain = ImageMessages.Day(new DateTime(2026, 11, 26), today);
                 var other = ImageMessages.Day(new DateTime(2027, 11, 16), today);
-                var said = ImageMessages.PastWritten(ImageMessages.Day(new DateTime(2026, 11, 26), today), "周四", "17:30", "19:00");
-                return Task.FromResult(plain == "11/26" && other == "2027/11/16" && ImageMessages.Day(new DateTime(2027, 1, 2), today, "M/d") == "2027/1/2"
-                                       && said == "图里的安排是 11/26（周四）17:30–19:00，已经过去了，没有提议。");
+                var said = ImageMessages.PastWritten(new DateTime(2026, 11, 26), today, "17:30", "19:00");
+                Console.WriteLine($"      plain '{plain}' other '{other}' near '{ImageMessages.Day(new DateTime(2027, 1, 2), today)}' said '{said}'");
+                return Task.FromResult(plain == "11月26日 周四" && other == "2027年11月16日 周二" && ImageMessages.Day(new DateTime(2027, 1, 2), today) == "1月2日 周六"
+                                       && said == "图里的安排是 11月26日 周四 17:30–19:00，已经过去了，没有提议。");
             }
             finally { PromptLanguage.Set(was); }
+        });
+
+        await Check("dates S4 (C01, design 25 R10, R11): AnswerDates writes one form in both languages, and every form reads back as the same day", () =>
+        {
+            var was = PromptLanguage.Code;
+            var culture = System.Globalization.CultureInfo.CurrentCulture;
+            var problems = new List<string>();
+            try
+            {
+                System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("ms-MY");
+                var today = new DateTime(2026, 12, 10);
+                var fri = new DateTime(2026, 12, 18);
+                void Expect(string got, string want, string what) { if (got != want) problems.Add($"{what}: '{got}' (want '{want}')"); }
+                Expect(AnswerDates.Day(fri, today, "zh"), "12月18日 周五", "zh day");
+                Expect(AnswerDates.Day(fri, today, "en"), "Fri 18 Dec", "en day");
+                Expect(AnswerDates.Range("19:00", "20:00"), "19:00–20:00", "range");
+                Expect(AnswerDates.When(fri, "19:00", "20:00", false, today, "zh"), "12月18日 周五 19:00–20:00", "zh when");
+                Expect(AnswerDates.When(fri, "19:00", "20:00", false, today, "en"), "Fri 18 Dec, 19:00–20:00", "en when");
+                Expect(AnswerDates.When(fri, null, null, true, today, "zh"), "12月18日 周五 全天", "zh all day");
+                Expect(AnswerDates.When(fri, null, null, true, today, "en"), "Fri 18 Dec, all day", "en all day");
+                Expect(AnswerDates.Stamp(fri.AddHours(14).AddMinutes(5), today, "zh"), "12月18日 14:05", "zh stamp");
+                Expect(AnswerDates.Stamp(fri.AddHours(14).AddMinutes(5), today, "en"), "18 Dec, 14:05", "en stamp");
+                // R11: within the next 180 days no year; further on, or a past year, with it
+                Expect(AnswerDates.Day(new DateTime(2027, 1, 5), today, "zh"), "1月5日 周二", "zh next January");
+                Expect(AnswerDates.Day(new DateTime(2027, 8, 1), today, "en"), "Sun 1 Aug 2027", "en far");
+                Expect(AnswerDates.Date(new DateTime(2025, 11, 26), today, "zh"), "2025年11月26日", "zh past year");
+                // design 22's FrameMessages write through AnswerDates too (the year rule, the comma before the time)
+                using (TurnClock.Use(today))
+                using (PromptLanguage.AnswerIn("en"))
+                {
+                    Expect(FrameMessages.When(fri, "19:00", "20:00", false), "Fri 18 Dec, 19:00\u201320:00", "frame en when");
+                    Expect(FrameMessages.Day(new DateTime(2027, 8, 1)), "Sun 1 Aug 2027", "frame en far");
+                }
+
+                PromptLanguage.Set("zh");
+                var dateOnly = ImageMessages.DateOnly(ImageMessages.Day(new DateTime(2027, 1, 5), today));
+                if (dateOnly.Contains('/')) problems.Add("slash in " + dateOnly);
+                // the student copies these back: each form is read as the same day (the listing's example, the buttons, the sentences)
+                foreach (var day in new[] { fri, new DateTime(2027, 1, 5), new DateTime(2027, 8, 1), new DateTime(2025, 11, 26) })
+                    foreach (var text in new[] { AnswerDates.Date(day, today, "zh"), AnswerDates.Date(day, today, "en"), AnswerDates.Day(day, today, "zh"), AnswerDates.Day(day, today, "en") })
+                    {
+                        var read = ImageEvents.DatesIn(text, today);
+                        if (read.Count == 0 || read[0].Date.Date != day) problems.Add($"'{text}' read as {(read.Count == 0 ? "nothing" : read[0].Date.ToString("yyyy-MM-dd"))}");
+                    }
+
+                foreach (var code in new[] { "zh", "en" })
+                {
+                    PromptLanguage.Set(code);
+                    var (mine, theirs) = CogniCustosRuntime.ChoiceLabelsForTests(fri, new DateTime(2027, 8, 1), "image");
+                    if (!CogniCustosRuntime.IsChoiceLabel(mine) || !CogniCustosRuntime.IsChoiceLabel(theirs) || mine.Contains('/'))
+                        problems.Add($"buttons '{mine}' '{theirs}'");
+                }
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                System.Globalization.CultureInfo.CurrentCulture = culture;
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("[C01] design 40 Q5: the date question and its two buttons are in the question's language, not the interface's", () =>
+        {
+            static bool Han(string s) => s.Any(c => c >= 0x4E00 && c <= 0x9FFF);
+            var was = PromptLanguage.Code;
+            var problems = new List<string>();
+            try
+            {
+                foreach (var (ui, asked) in new[] { ("zh", "en"), ("en", "zh"), ("zh", "zh"), ("en", "en") })
+                {
+                    PromptLanguage.Set(ui);
+                    using (PromptLanguage.AnswerIn(asked))
+                        foreach (var kind in new[] { "image", "text" })
+                        {
+                            var question = CogniCustosRuntime.ChoiceQuestion(new DateTime(2026, 12, 18), new DateTime(2026, 12, 17), new DateTime(2026, 12, 7), kind);
+                            var (mine, theirs) = CogniCustosRuntime.ChoiceLabelsForTests(new DateTime(2026, 12, 18), new DateTime(2026, 12, 17), kind);
+                            Console.WriteLine($"      {ui} interface, {asked} question, {kind}: '{question}' [{mine} | {theirs}]");
+                            foreach (var s in new[] { question, mine, theirs })
+                                if (Han(s) != (asked == "zh")) problems.Add($"{ui}/{asked}/{kind}: '{s}' is not in the question's language");
+                            if (!CogniCustosRuntime.IsChoiceLabel(mine) || !CogniCustosRuntime.IsChoiceLabel(theirs))
+                                problems.Add($"{ui}/{asked}/{kind}: '{mine}' '{theirs}' are not read back as date buttons");
+                        }
+                }
+            }
+            finally { PromptLanguage.Set(was); }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
         });
 
         await Check("image 12-07: '帮我添加进去' with nothing to stage is answered by the program; words that ask more reach the model with the reason", async () =>
@@ -233,11 +325,11 @@ internal static partial class Program
             var wrong = advice.Where(StagedTruth.Claims).ToList();
             var was = PromptLanguage.Code;
             PromptLanguage.Set("zh");
-            var guessed = ImageMessages.PastWritten("11/26", "周四", "17:30", null);
+            var guessed = ImageMessages.PastWritten(new DateTime(2026, 11, 26), new DateTime(2026, 12, 7), "17:30", null);   // C01: AnswerDates
             PromptLanguage.Set(was);
             Console.WriteLine($"      pure missed [{string.Join(" | ", missedPure)}] wrong [{string.Join(" | ", wrongPure)}]; claims missed [{string.Join(" | ", missed)}] advice caught [{string.Join(" | ", wrong)}]; '{guessed}'");
             return Task.FromResult(missedPure.Count == 0 && wrongPure.Count == 0 && missed.Count == 0 && wrong.Count == 0
-                                   && guessed == "图里的安排是 11/26（周四）17:30，已经过去了，没有提议。");
+                                   && guessed == "图里的安排是 11月26日 周四 17:30，已经过去了，没有提议。");
         });
 
         await Check("image review 12-07: nothing staged and the model claims an add: the claim goes and the program's reason closes; a guessed end is not shown", async () =>
@@ -311,7 +403,8 @@ internal static partial class Program
                        && afterBare == 1 && bare.Answer.Contains("要加哪条")
                        && ask.Choices is { Count: 2 } && ask.Choices[1].StartsWith("按图里的 ") && ask.Choices.All(CogniCustosRuntime.IsChoiceLabel)
                        && expired.ByProgram && expired.Answer.Contains("过期")
-                       && new[] { "Use the picture's: 12/18", "Use the text's: 1/2", "Use mine: 12/18", "按原文 11/26", "按我说的 2/3" }.All(CogniCustosRuntime.IsChoiceLabel)
+                       && new[] { "Use the picture's: 12/18", "Use the text's: 1/2", "Use mine: 12/18", "按原文 11/26", "按我说的 2/3",
+                                   "Use the picture's: 18 Dec", "Use mine: 3 Feb 2027", "按原文 11月26日", "按我说的 2027年2月3日" }.All(CogniCustosRuntime.IsChoiceLabel)
                        && en.Contains("nothing was put under To confirm") && en.Contains("Calendar page") && en.Contains("Group presentation");
             }
             finally
@@ -341,7 +434,7 @@ internal static partial class Program
                 Console.WriteLine($"      ask '{ask.Answer}' [{string.Join(" | ", ask.Choices ?? [])}] staged {askStaged}; agree '{agree.Answer}'");
                 return ask.ByProgram && ask.Answer == CogniCustosRuntime.ChoiceQuestion(said, source, DateTime.Today) && askStaged == 0
                        && ask.Choices is { Count: 2 } && ask.Choices[1].StartsWith("按原文 ")
-                       && fixedText == "你说的是 12/18（周五），原文写的是 12/17（周四）。按哪个加？"
+                       && fixedText == "你说的是 12月18日 周五，原文写的是 12月17日 周四。按哪个加？"   // C01: AnswerDates
                        && agree.ByProgram && agree.Answer.StartsWith("已放进待确认") && rt.Gate.Pending().Count == 1
                        && CogniCustosRuntime.IsChangeRequest("帮我在 12 月 18 号加这节课") && !CogniCustosRuntime.IsChangeRequest("加上这个条件会怎样");
             }
@@ -388,6 +481,80 @@ internal static partial class Program
                 var forgot = !after.Notes.Any(n => n.Contains("参考了刚才那张图片"));
                 Console.WriteLine($"      carried {carried}, said {said}, forgot after a new conversation {forgot}, pending {rt.Gate.Pending().Count}");
                 return carried && said && forgot && rt.Gate.Pending().Count == 0;
+            }
+            finally { Drop(folder); }
+        });
+
+        // design 40, R32 (C16): after a picture, only words that name a picture ask about it; the sentence goes on without the picture's text
+        await Check("[C16] design 40, R32: after a picture, 图书馆, 地图上, 导图里, 试图上传, 把图上传 and 意图 do not ask about it; 截图里, 图里, 这张图, 图上, 上一张图 and picture do", async () =>
+        {
+            var folder = Own("c16words");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                rt.Vision = new FakeVision(notice);
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"一条通知。"}""", """{"action":"answer","text":"晚上十点。"}""");
+                rt.AddModel(model);
+                await rt.ChatReplyWithImageAsync("这张图说了什么？", await rt.ReadImageAsync(TinyPng));
+                string[] about = ["刚才那张截图里第二条是什么", "图里的测验在哪里考？", "这张图说了什么", "图上写的地点是哪里", "上一张图里的时间对吗", "What does the picture say?"];
+                string[] not = ["图书馆几点关门", "地图上那个地方在哪", "导图里少了一条", "我试图上传作业", "把图上传到知识库", "这道题的意图是什么"];
+                var missed = about.Where(m => !rt.AsksAboutLastPicture(m)).ToList();
+                var taken = not.Where(rt.AsksAboutLastPicture).ToList();
+                var library = await rt.ChatReplyAsync("图书馆几点关门");
+                // R17's reference block is what a follow-up carries; the history line of the picture turn (its first 120 characters,
+                // as for any earlier turn) is not a follow-up and stays
+                var carried = model.Users.Count >= 2 && model.Users[^1].Contains("图片里识别出的文字");
+                var said = library.Notes.Any(n => n.Contains("参考了刚才那张图片"));
+                Console.WriteLine($"      named but not taken: [{string.Join(" / ", missed)}]; taken but not named: [{string.Join(" / ", taken)}]; 图书馆: the picture's reference block {carried}, said {said}");
+                return missed.Count == 0 && taken.Count == 0 && !carried && !said;
+            }
+            finally { Drop(folder); }
+        });
+
+        // design 40, R33 (C16): a follow-up form with a date or a time that asks for a change is a new thing; a question or a picture word is not
+        await Check("[C16] design 40, R33: after a picture, 还有周三下午三点的小组会也加上 is a new thing; 那周三下午三点呢, a picture word and 还有呢 stay on the picture", async () =>
+        {
+            var folder = Own("c16new");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                rt.Vision = new FakeVision(notice);
+                rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"一条通知。"}"""));
+                await rt.ChatReplyWithImageAsync("这张图说了什么？", await rt.ReadImageAsync(TinyPng));
+                using var clock = TurnClock.Use(new DateTime(2026, 12, 10, 9, 0, 0));
+                var newThing = rt.AsksAboutLastPicture("还有周三下午三点的小组会也加上");
+                var english = rt.AsksAboutLastPicture("And add the group meeting on Wednesday at 3pm");
+                var question = rt.AsksAboutLastPicture("那周三下午三点呢");
+                var pictureWord = rt.AsksAboutLastPicture("还有图里周三下午三点那个也加上");
+                var bare = rt.AsksAboutLastPicture("还有呢");
+                Console.WriteLine($"      new thing {newThing}, English {english}, a question with a time {question}, with a picture word {pictureWord}, bare follow-up {bare}");
+                // what R33 leaves to the follow-up path: no word that asks for an add or a change (shown, not checked)
+                Console.WriteLine($"      left to the follow-up (no add word): 然后周五下午两点开会 {rt.AsksAboutLastPicture("然后周五下午两点开会")}, 还有明天下午两点的讨论课 {rt.AsksAboutLastPicture("还有明天下午两点的讨论课")}");
+                return !newThing && !english && question && pictureWord && bare;
+            }
+            finally { Drop(folder); }
+        });
+
+        // Fable's ruling of 12-17 on C16: a statement with a time that has a date and a clock time and no pointing word is a new thing
+        await Check("[C16] Fable 12-17, R33: after a picture, 然后周五下午两点开会 and 还有明天下午两点的讨论课 are new things; 那明天下午两点的是什么 and 那周五两点那个 stay on the picture", async () =>
+        {
+            var folder = Own("c16stmt");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                rt.Vision = new FakeVision(notice);
+                rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"一条通知。"}"""));
+                await rt.ChatReplyWithImageAsync("这张图说了什么？", await rt.ReadImageAsync(TinyPng));
+                using var clock = TurnClock.Use(new DateTime(2026, 12, 10, 9, 0, 0));
+                string[] fresh = ["然后周五下午两点开会", "还有明天下午两点的讨论课", "And a meeting on Friday at 2pm"];
+                string[] stays = ["那明天下午两点的是什么", "那周五下午两点呢", "那周五两点那个", "还有周五下午两点那个", "And that one on Friday at 2pm", "那周五呢", "然后下午两点"];
+                var wrong = fresh.Where(rt.AsksAboutLastPicture).Concat(stays.Where(s => !rt.AsksAboutLastPicture(s))).ToList();
+                // Fable's fourth sentence opens with no follow-up word, so it never was a follow-up (shown, not checked)
+                Console.WriteLine($"      wrong [{string.Join(" / ", wrong)}]; 周五两点那个 follow-up {rt.AsksAboutLastPicture("周五两点那个")}");
+                return wrong.Count == 0;
             }
             finally { Drop(folder); }
         });

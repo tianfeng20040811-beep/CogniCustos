@@ -51,13 +51,23 @@ public interface IModelProvider
     Task<float[]> EmbedAsync(string text, CancellationToken ct = default);
 }
 
-/// <summary>Design 22, R2: the shape an answer must take. The bundled model follows <see cref="Gbnf"/>, Ollama follows <see cref="JsonSchema"/>.</summary>
-public sealed record ConstrainedOutput(string Gbnf, string JsonSchema, int MaxTokens);
+/// <summary>
+/// Design 22, R2: the shape an answer must take. The bundled model follows <see cref="Gbnf"/>, Ollama follows <see cref="JsonSchema"/>.
+/// Design 40, 10.2-1: <paramref name="KeepPrefix"/> (only the intent frame) lets the bundled model keep the computed prompt prefix
+/// between calls; any other constrained call is run the plain way with the grammar and leaves that prefix alone.
+/// </summary>
+public sealed record ConstrainedOutput(string Gbnf, string JsonSchema, int MaxTokens, bool KeepPrefix = false);
 
 /// <summary>Design 22, R2: a local model that can be held to a fixed output shape (the intent frame).</summary>
 public interface IConstrainedModelProvider : IModelProvider
 {
     Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default);
+
+    /// <summary>
+    /// Design 40, 10.2-4: compute in the background what a later call with this system prompt and output keeps (the bundled model's
+    /// frame prefix), so that call does not wait for it. Nothing by default.
+    /// </summary>
+    Task WarmUpAsync(string system, ConstrainedOutput output, CancellationToken ct = default) => Task.CompletedTask;
 }
 
 /// <summary>A model reached at a network address (Ollama, an OpenAI-compatible server).</summary>

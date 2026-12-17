@@ -624,11 +624,12 @@
                     <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1" Padding="0,8">
                       <Grid>
                         <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="92" />
+                          <!-- C11: the time grows with its year (R11), "2025年12月18日 14:05"; 92 is the old width -->
+                          <ColumnDefinition Width="Auto" MinWidth="92" SharedSizeGroup="PrivacyTime" />
                           <ColumnDefinition Width="Auto" SharedSizeGroup="PrivacyDecision" />
                           <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                        <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="13" Foreground="{DynamicResource Text2}" Margin="0,0,12,0" />
                         <Border Grid.Column="1" Classes="decisionChip" Classes.refused="{Binding WasRefused}"
                                 Classes.checked="{Binding WasSentAfterCheck}" Classes.failed="{Binding Failed}"
                                 Margin="0,0,12,0" VerticalAlignment="Top" HorizontalAlignment="Left">
@@ -669,11 +670,11 @@
                       <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1" Padding="0,8">
                         <Grid>
                           <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="Auto" MinWidth="92" SharedSizeGroup="PortalAccessTime" />
                             <ColumnDefinition Width="Auto" SharedSizeGroup="PortalAccessResult" />
                             <ColumnDefinition Width="*" />
                           </Grid.ColumnDefinitions>
-                          <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                          <TextBlock Grid.Column="0" Text="{Binding Time}" FontSize="13" Foreground="{DynamicResource Text2}" Margin="0,0,12,0" />
                           <Border Grid.Column="1" Classes="accessChip" Classes.failed="{Binding Failed}"
                                   Margin="0,0,12,0" VerticalAlignment="Top" HorizontalAlignment="Left">
                             <TextBlock Text="{Binding ResultText}" />

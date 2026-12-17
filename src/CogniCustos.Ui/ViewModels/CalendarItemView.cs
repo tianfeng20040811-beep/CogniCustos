@@ -24,6 +24,15 @@ public sealed record CalendarItemView(
     /// <summary>The number after the colon: the entry's or the task's id.</summary>
     public string Id => Ref[(Ref.IndexOf(':') + 1)..];
 
+    /// <summary>
+    /// Design 31, R13: what this entry overlaps on its day (a timed entry, or one waiting in To confirm); empty for everything else
+    /// and when the source does not say.
+    /// </summary>
+    public IReadOnlyList<ClashInfo> Clashes { get; init; } = [];
+
+    /// <summary>Design 58: it is marked. A deadline never is, whatever the source says.</summary>
+    public bool HasClash => !IsDeadline && Clashes.Count > 0;
+
     /// <summary>An entry from a source that only knows entries; its times are read like 6.2 step 1.</summary>
     public static CalendarItemView FromEntry(CalendarEntry entry)
     {
@@ -54,8 +63,13 @@ public sealed record CalendarItemView(
 /// <summary>A small strip in a month cell: an entry, or a deadline drawn red.</summary>
 public sealed record DayChip(string Title, bool IsDeadline, bool IsWaiting)
 {
+    /// <summary>Design 58: the entry shares its time with another (amber and bold); its hover then says the time and with what.</summary>
+    public bool IsClash => ClashTip is not null;
+
+    public string? ClashTip { get; init; }
+
     /// <summary>The hover text: the name, or "截止 · 名字" for a deadline.</summary>
-    public string Tip => IsWaiting ? string.Format(Localizer.Get("Calendar.Chip.Waiting"), Title)
+    public string Tip => ClashTip is { } clash ? clash : IsWaiting ? string.Format(Localizer.Get("Calendar.Chip.Waiting"), Title)
         : IsDeadline ? string.Format(Localizer.Get("Calendar.Chip.Deadline"), Title) : Title;
 
     /// <summary>Design 12, F13: a waiting chip says so on its face too ("待确认 · 名字").</summary>

@@ -15,6 +15,9 @@ public sealed record StudyDocumentRecord(
 /// <summary>One question the user asked in the point-read window (the question only, never the answer).</summary>
 public sealed record StudyQuestionRecord(long Id, string Path, int Page, string Question, DateTimeOffset AskedAt);
 
+/// <summary>Design 31, R19: how many questions were asked on one page of one file (a quick action counts as one).</summary>
+public sealed record AskedPage(string Path, int Page, int Count);
+
 /// <summary>
 /// One entry of the review sheet: an explanation the user chose to keep, reduced to a key
 /// point they can take in at a glance. The full explanation and the boxed text stay with it
@@ -191,6 +194,19 @@ public sealed class SqliteStudyLog
         cmd.Parameters.AddWithValue("$at", Stamp(at));
         cmd.Parameters.AddWithValue("$ref", $"file:{path}#p{page}");
         return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Design 31, R19: the questions counted by file and page, in one read (the plan's material suggestions).</summary>
+    public IReadOnlyList<AskedPage> AskedPages()
+    {
+        var list = new List<AskedPage>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT path, page, COUNT(*) FROM study_questions GROUP BY path, page;";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            list.Add(new AskedPage(reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2)));
+        return list;
     }
 
     /// <summary>

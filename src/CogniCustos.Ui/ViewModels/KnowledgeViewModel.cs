@@ -36,7 +36,7 @@ public sealed class KnowledgeRow : ObservableObject
     {
         get
         {
-            var added = Info.AddedAt.ToString("MM/dd", CultureInfo.InvariantCulture);
+            var added = WhenText.StampDay(Info.AddedAt, DateTime.Today);   // design 25, R11 (C11)
             return Info.Pages > 0 && Info.Origin is KnowledgeOrigin.Local or KnowledgeOrigin.Portal
                 ? string.Format(Localizer.Get("Knowledge.Row.Detail"), Info.Pages, Info.Passages, added)
                 : string.Format(Localizer.Get("Knowledge.Row.DetailNoPages"), Info.Passages, added);
@@ -56,8 +56,20 @@ public sealed class KnowledgeRow : ObservableObject
 
     public bool IsReview => !Info.CanDelete;
 
-    public string RemoveTip => Localizer.Get(Info.DeletesFile ? "Knowledge.Delete.TipPortal"
-        : Info.Path is null ? "Knowledge.Delete.TipNoFile" : "Knowledge.Delete.Tip");
+    public string RemoveTip => ReadTextClear(Info) is { } clear
+        ? string.Format(Localizer.Get("Knowledge.Delete.TipRead"), clear.Section, clear.Button)
+        : Localizer.Get(Info.DeletesFile ? "Knowledge.Delete.TipPortal" : Info.Path is null ? "Knowledge.Delete.TipNoFile" : "Knowledge.Delete.Tip");
+
+    /// <summary>
+    /// 12-17: removing a mail, web page or portal page that was put into the knowledge base gives its text back to what was read,
+    /// which stays on this computer until it is cleared in Settings: the section and the button, by their own keys so the names match
+    /// the screen. Null for every other material, and for one whose text is gone (it names no source).
+    /// </summary>
+    internal static (string Section, string Button)? ReadTextClear(KnowledgeDocumentInfo info) =>
+        info.From is not { Length: > 0 } ? null
+        : info.Origin is KnowledgeOrigin.Mail or KnowledgeOrigin.Web ? (Localizer.Get("Section.Privacy"), Localizer.Get("Privacy.ClearRead.Link"))
+        : info.Origin is KnowledgeOrigin.PortalPage ? (Localizer.Get("Section.Portal"), Localizer.Get("Portal.Clear.Link"))
+        : null;
 
     /// <summary>The first press arms; the red 「确认移除」 shows instead of the icon.</summary>
     public bool Armed
@@ -229,7 +241,9 @@ public sealed partial class KnowledgeViewModel : ObservableObject
         var next = Rows.Where(r => !ReferenceEquals(r, row)).Skip(Math.Max(0, index - 0)).FirstOrDefault()?.Info.Id
                    ?? Rows.Where(r => !ReferenceEquals(r, row)).LastOrDefault()?.Info.Id;
         Refresh(next);
-        Notice = string.Format(Localizer.Get("Knowledge.Deleted"), row.Info.Name);
+        Notice = KnowledgeRow.ReadTextClear(row.Info) is { } clear
+            ? string.Format(Localizer.Get("Knowledge.DeletedRead"), row.Info.Name, clear.Section, clear.Button)
+            : string.Format(Localizer.Get("Knowledge.Deleted"), row.Info.Name);
     }
 
     internal void GoReview() => _goReview();

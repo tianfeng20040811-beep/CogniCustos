@@ -44,6 +44,8 @@ internal static class Program
         // design 36, 5.3: the other language of a pair in scripts\report\screens.csv
         "knowledge-en", "settings-reader", "settings-web-zh", "reader-zh", "reader-map",
         "reader-contents", "reader-contents-zh", "chat-confirm", "chat-confirm-zh",
+        // design 58: overlaps and a full day
+        "calendar-marks", "calendar-marks-zh", "calendar-marks-assistant-zh", "home-marks", "home-marks-zh", "home-marks-assistant-zh", "plan-marks-zh",
     ];
 
     /// <summary>Only the states whose names start with one of these (CC_SHOTS_ONLY, comma-separated), for a quick look at one area.</summary>

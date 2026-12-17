@@ -33,24 +33,54 @@ public sealed class EmailAccountsService
     public (bool Ok, string Message) Add(string address, string host, int port, string secret,
         int lookbackDays, bool unreadOnly)
     {
+        var (ok, message, note) = AddAccount(address, host, port, secret, lookbackDays, unreadOnly);
+        return (ok, note is null ? message : message + PromptLanguage.L("。", ". ") + note);
+    }
+
+    /// <summary>
+    /// 12-14 review of the post-push fixes: as <see cref="Add"/>, with what happened to the password as its own sentence
+    /// (null when it was sealed and saved), so the settings page can show it under "Added".
+    /// </summary>
+    public (bool Ok, string Message, string? Note) AddAccount(string address, string host, int port, string secret,
+        int lookbackDays, bool unreadOnly)
+    {
         address = (address ?? "").Trim();
         host = (host ?? "").Trim();
 
-        if (address.Length == 0 || !address.Contains('@')) return (false, PromptLanguage.L("请填写邮箱地址。", "Enter the email address."));
-        if (host.Length == 0) return (false, PromptLanguage.L("请填写 IMAP 服务器。", "Enter the IMAP server."));
-        if (port is <= 0 or > 65535) return (false, PromptLanguage.L("端口应该在 1-65535 之间。", "The port must be in the range 1-65535."));
+        if (address.Length == 0 || !address.Contains('@')) return (false, PromptLanguage.L("请填写邮箱地址。", "Enter the email address."), null);
+        if (host.Length == 0) return (false, PromptLanguage.L("请填写 IMAP 服务器。", "Enter the IMAP server."), null);
+        if (port is <= 0 or > 65535) return (false, PromptLanguage.L("端口应该在 1-65535 之间。", "The port must be in the range 1-65535."), null);
         if (string.IsNullOrWhiteSpace(secret)) return (false, PromptLanguage.L("请填写应用专用密码（不是登录密码）。",
-            "Enter the app password (not the sign-in password)."));
+            "Enter the app password (not the sign-in password)."), null);
 
-        SaveSecret(address, secret);
+        var kept = SaveSecret(address, secret);
 
         var settings = SettingsStore.Load(_settingsPath);
         var accounts = (settings.EmailAccounts ?? []).Where(a => a.Address != address).ToList();
         accounts.Add(new EmailAccount(address, host, port, Math.Clamp(lookbackDays, 1, 90), unreadOnly));
 
         SettingsStore.Save(_settingsPath, settings with { EmailAccounts = accounts });
-        return (true, PromptLanguage.L($"已添加 {address}（{host}:{port}）", $"Added {address} ({host}:{port})"));
+        var added = PromptLanguage.L($"已添加 {address}（{host}:{port}）", $"Added {address} ({host}:{port})");
+        return (true, added, NoteFor(kept));
     }
+
+    /// <summary>12-14 reviews: what the student is told about the password just added; null when it was sealed and saved.</summary>
+    public static string? NoteFor(SecretSave kept) => kept switch
+    {
+        SecretSave.FileBusy => PromptLanguage.L(
+            "保存应用密码的文件正被别的程序占用，这次的密码没有存下，只用到关闭程序为止；稍后再添加一次就能存上。",
+            "The file that keeps app passwords is in use by another program, so this password was not saved and is used only until the app closes; add the account again later to save it."),
+        SecretSave.FileBrokenReplaced => PromptLanguage.L(
+            "原来保存应用密码的文件读不出来，已在同一文件夹留了副本；这次的密码已经存好，别的邮箱要重新输入密码。",
+            "The old file that kept app passwords could not be read; a copy of it was kept in the same folder. This password is saved; enter the passwords of the other accounts again."),
+        SecretSave.FileBrokenNotSaved => PromptLanguage.L(
+            "保存应用密码的文件读不出来，也没能挪开，这次的密码没有存下，只用到关闭程序为止。",
+            "The file that keeps app passwords cannot be read and could not be moved aside, so this password was not saved and is used only until the app closes."),
+        SecretSave.NotSealed => PromptLanguage.L(
+            "这个版本不能加密保存应用密码，这次填的只用到关闭程序为止。",
+            "This version cannot store the app password encrypted; the one you entered is used only until the app closes."),
+        _ => null,
+    };
 
     /// <summary>
     /// Where the app password goes. There is no credential vault yet, so it is a local file
@@ -69,21 +99,45 @@ public sealed class EmailAccountsService
     /// Design 39, Z2 (R3, R6): only the value written now is sealed; the others stay exactly as the file has them. With no way to
     /// seal, the new password is not written and lives only until the app closes; the file keeps what it had.
     /// </summary>
-    public void SaveSecret(string address, string secret)
+    public SecretSave SaveSecret(string address, string secret)
     {
         lock (SecretsGate)
         {
-            var secrets = LoadSecrets();
+            // 12-14 reviews: a busy file is not taken for an empty one (that write would wipe the other passwords): nothing is
+            // written and the password lives until the app closes
+            var (secrets, state) = ReadSecrets();
+            if (state == SecretsFile.Busy)
+            {
+                Unsaved[address] = secret;
+                return SecretSave.FileBusy;
+            }
+
             if (SecretBox.Seal(secret) is not { } sealedSecret)
             {
                 Unsaved[address] = secret;
-                return;
+                return SecretSave.NotSealed;
+            }
+
+            // a broken file (read, but not the expected JSON) is moved aside under its own name, then saving starts from an
+            // empty file; if it cannot be moved, nothing is written, as for a busy file
+            var replaced = false;
+            if (state == SecretsFile.Broken)
+            {
+                if (!MoveBrokenAside())
+                {
+                    Unsaved[address] = secret;
+                    return SecretSave.FileBrokenNotSaved;
+                }
+
+                secrets = [];
+                replaced = true;
             }
 
             Unsaved.Remove(address);
-            secrets[address] = sealedSecret;
+            secrets![address] = sealedSecret;
             SealPlain(secrets);
             WriteSecrets(secrets);
+            return replaced ? SecretSave.FileBrokenReplaced : SecretSave.Sealed;
         }
     }
 
@@ -97,7 +151,7 @@ public sealed class EmailAccountsService
     {
         lock (SecretsGate)
         {
-            var secrets = LoadSecrets();
+            if (LoadSecrets() is not { } secrets) return 0;
             var count = SealPlain(secrets);
             if (count == 0) return 0;
             try
@@ -132,8 +186,7 @@ public sealed class EmailAccountsService
         lock (SecretsGate)
         {
             if (Unsaved.TryGetValue(address, out var unsaved)) return unsaved;
-            var secrets = LoadSecrets();
-            if (!secrets.TryGetValue(address, out var stored)) return null;
+            if (LoadSecrets() is not { } secrets || !secrets.TryGetValue(address, out var stored)) return null;
             if (!SecretBox.IsSealed(stored) && SecretBox.Seal(stored) is { } sealedNow)
             {
                 // R4: a plain password from an older file is sealed at once; a failed write is not an error
@@ -156,7 +209,11 @@ public sealed class EmailAccountsService
     {
         lock (SecretsGate)
         {
-            return !Unsaved.ContainsKey(address) && LoadSecrets().TryGetValue(address, out var stored)
+            if (Unsaved.ContainsKey(address)) return false;
+            var (secrets, state) = ReadSecrets();
+            // 12-14 review: a broken file holds no password this computer can read, so every account needs its password again
+            if (state == SecretsFile.Broken) return true;
+            return secrets is not null && secrets.TryGetValue(address, out var stored)
                    && SecretBox.IsSealed(stored) && SecretBox.Open(stored) is null;
         }
     }
@@ -167,8 +224,7 @@ public sealed class EmailAccountsService
         lock (SecretsGate)
         {
             Unsaved.Remove(address);
-            var secrets = LoadSecrets();
-            if (secrets.Remove(address)) WriteSecrets(secrets);
+            if (LoadSecrets() is { } secrets && secrets.Remove(address)) WriteSecrets(secrets);
         }
     }
 
@@ -196,20 +252,76 @@ public sealed class EmailAccountsService
     }
 
     /// <summary>Never returns values, only which addresses have a secret.</summary>
-    public IReadOnlyCollection<string> AddressesWithSecrets() => LoadSecrets().Keys;
+    public IReadOnlyCollection<string> AddressesWithSecrets() => LoadSecrets()?.Keys ?? (IReadOnlyCollection<string>)[];
 
-    private Dictionary<string, string> LoadSecrets()
+    /// <summary>Null when the file is there but busy or broken; no caller writes the file after a null.</summary>
+    private Dictionary<string, string>? LoadSecrets() => ReadSecrets().Secrets;
+
+    private enum SecretsFile
     {
+        Read,
+        Busy,
+        Broken,
+    }
+
+    /// <summary>
+    /// 12-14 reviews: a busy file is read again with <see cref="SettingsStore"/>'s retries; still busy, it is Busy (not broken).
+    /// Text that is not the expected JSON is Broken. Reading never copies or moves the file: only <see cref="SaveSecret"/> moves a
+    /// broken one aside, so starting the app again and again leaves no extra copies.
+    /// </summary>
+    private (Dictionary<string, string>? Secrets, SecretsFile State) ReadSecrets()
+    {
+        if (!File.Exists(SecretsPath)) return ([], SecretsFile.Read);
+        string text;
         try
         {
-            return File.Exists(SecretsPath)
-                ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SecretsPath)) ?? []
-                : [];
+            text = SettingsStore.ReadWhenFree(SecretsPath);
         }
-        catch
+        catch (FileNotFoundException)
         {
-            return [];
+            return ([], SecretsFile.Read);
         }
+        catch (Exception)
+        {
+            return (null, SecretsFile.Busy);
+        }
+
+        if (text.Trim().Length == 0) return ([], SecretsFile.Read);
+        try
+        {
+            return (System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(text) ?? [], SecretsFile.Read);
+        }
+        catch (Exception)
+        {
+            return (null, SecretsFile.Broken);
+        }
+    }
+
+    /// <summary>Rename the broken file to secrets.broken-&lt;time&gt;[-n].json, never over another one; false when it cannot be moved.</summary>
+    private bool MoveBrokenAside()
+    {
+        var folder = Path.GetDirectoryName(SecretsPath)!;
+        var stamp = $"secrets.broken-{DateTime.Now:yyyyMMdd-HHmmss}";
+        for (var n = 1; n <= 50; n++)
+        {
+            var target = Path.Combine(folder, n == 1 ? stamp + ".json" : $"{stamp}-{n}.json");
+            if (File.Exists(target)) continue;
+            try
+            {
+                File.Move(SecretsPath, target, overwrite: false);
+                return true;
+            }
+            catch (IOException) when (File.Exists(target) && File.Exists(SecretsPath))
+            {
+                // taken in between: try the next name
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -297,4 +409,23 @@ public sealed class EmailAccountsService
             return (false, PromptLanguage.L($"连接失败：{ex.Message}", $"Connection failed: {ex.Message}"));
         }
     }
+}
+
+/// <summary>12-14 review, after the push: what happened to an app password when it was saved.</summary>
+public enum SecretSave
+{
+    /// <summary>Sealed and written.</summary>
+    Sealed,
+
+    /// <summary>No way to seal on this computer: kept only until the app closes.</summary>
+    NotSealed,
+
+    /// <summary>secrets.json is held by another program: nothing written (the other passwords stay), kept only until the app closes.</summary>
+    FileBusy,
+
+    /// <summary>secrets.json could not be read as passwords: moved aside as secrets.broken-&lt;time&gt;.json, this password saved in a new file.</summary>
+    FileBrokenReplaced,
+
+    /// <summary>secrets.json could not be read and could not be moved aside: nothing written, kept only until the app closes.</summary>
+    FileBrokenNotSaved,
 }

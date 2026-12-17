@@ -24,6 +24,33 @@ public sealed record PlanTask(string Key, string Title, DateTime Due,
 
     /// <summary>The time it needs in all (R12), in minutes.</summary>
     public int NeedMinutes => Blocks * BlockMinutes;
+
+    /// <summary>Design 31: materials from the knowledge base that go with it by course code, two at most; worked out, never stored.</summary>
+    public IReadOnlyList<PlanMaterial> Materials { get; init; } = [];
+}
+
+/// <summary>
+/// Design 31, R21: one material suggested for a task. <paramref name="DocumentId"/> is the knowledge base id as a decimal
+/// string; <paramref name="Page"/> is the page asked about most in Close reading and <paramref name="Asked"/> how often
+/// (null and 0 when no question was asked on it: it opens at page 1).
+/// </summary>
+public sealed record PlanMaterial(string DocumentId, string Name, int? Page, int Asked)
+{
+    /// <summary>Names longer than this are cut with "…" on a link; the whole name shows on hover.</summary>
+    public const int NameChars = 40;
+
+    public string ShortName => Name.Length > NameChars ? Name[..NameChars] + "…" : Name;
+
+    /// <summary>"建议看：{name} 第 3 页（这一页你问过 2 次）", or "相关资料：{name}" with no question on it.</summary>
+    public string Text => Line(ShortName);
+
+    /// <summary>The same with the whole name (a block's tip, a screen reader).</summary>
+    public string FullText => Line(Name);
+
+    private string Line(string name) =>
+        Page is { } page && Asked > 0
+            ? StudyPlanText.Counted("Plan.Material.Asked", Asked, name, page, Asked)
+            : string.Format(Localizer.Get("Plan.Material.Plain"), name);
 }
 
 /// <summary>"Already planned" (R6 Covered): the tasks that have their time, how many entries are still to come, the next one.</summary>
@@ -244,8 +271,9 @@ public static class StudyPlanText
     }
 
     /// <summary>"12/2 周三 19:00" / "Wed 12/2 19:00".</summary>
+    /// <summary>Design 25, S4 (C11): written as WhenText.Standalone is: "明天 19:00", "12月18日 周五 19:00" / "Fri 18 Dec, 19:00".</summary>
     public static string When(DateTime at) =>
-        string.Format(Localizer.Get("Plan.When"), ShortDate(at), Weekday(at), at.ToString("HH:mm", CultureInfo.InvariantCulture));
+        string.Format(Localizer.Get("Reminder.When.Block"), WhenText.Day(at.Date, DateTime.Today), at.ToString("HH:mm", CultureInfo.InvariantCulture));
 
     /// <summary>The "already planned" sentence (5.5 Covered): who has their time, how many still to come, the next one.</summary>
     public static string Covered(PlanCovered covered) =>
@@ -327,6 +355,9 @@ public static class StudyPlanText
                 : Counted("Plan.Reply", live.Count, Range(plan), Counted("Plan.TaskCount", tasks.Count, tasks.Count),
                     Names(tasks.Select(t => t.Title).ToList()), live.Count, Hours(Minutes(live))),
         };
+        // design 31, step 12: the suggestions on the plan page, right after the first sentence (as the program says it)
+        var materials = plan.Tasks.Sum(t => t.Materials.Count);
+        if (materials > 0) parts.Add(Counted("Plan.Material.Reply", materials, materials));
         var late = LateBlocks(plan);
         if (late > 0) parts.Add(Counted("Plan.Facts.Late", late, late) + Localizer.Get("Plan.Stop"));
         if (plan.Unplaced.Count > 0) parts.Add(Counted("Plan.Reply.Short", plan.Unplaced.Count, plan.Unplaced.Count));

@@ -13,7 +13,32 @@ public static class ReaderEvidenceCheck
     /// <summary>Design 34, 5.5 and 10.1: the build, model and time lines first, and no path anywhere in the output.</summary>
     public static int Run(string[] args)
     {
-        using (EvalOutput.Begin()) return RunPathless(args);
+        using (EvalOutput.Begin())
+        {
+            try
+            {
+                return RunPathless(args);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 12-14 review, after the push: a file that is busy or not allowed stopped the run with the exception and its
+                // path on stderr; now one line without the path (the message is left out because it holds the path)
+                if (!EvalOutput.HeaderDone) EvalOutput.Header("none (stopped before a model was chosen)");
+                Console.WriteLine($"cannot read a file: {ex.GetType().Name}");
+                return 2;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 12-14 review of the post-push fixes: an early exit (the usage line, no local model) also starts with build, model, time,
+    /// as <c>--voice-file</c>'s Stop does.
+    /// </summary>
+    private static int Stop(string model, string line, int code)
+    {
+        if (!EvalOutput.HeaderDone) EvalOutput.Header(model);
+        Console.WriteLine(line);
+        return code;
     }
 
     private static int RunPathless(string[] args)
@@ -49,10 +74,8 @@ public static class ReaderEvidenceCheck
             return Names(args);
 
         if (args.Length < 4 || !File.Exists(args[1]) || !int.TryParse(args[2], out var page))
-        {
-            Console.WriteLine("usage: --reader-evidence <file> <page> <explain|deep|example|quiz|mindmap|translate> [--model name] [--map-lang zh|en|both]");
-            return 1;
-        }
+            return Stop("none (not started)",
+                "usage: --reader-evidence <file> <page> <explain|deep|example|quiz|mindmap|translate> [--model name] [--map-lang zh|en|both]", 1);
 
         var actionId = args[3];
         // 12-11 ruling (10:14): --points <file> looks up fixed points ("point || known sentence" or "point || -") instead of a result
@@ -75,7 +98,7 @@ public static class ReaderEvidenceCheck
         else if (resolved is null or StandbyModelProvider)
         {
             // as --reader-check: no model set up in this home borrows a local Ollama one
-            if (CogniCustos.Adapters.NamedModel.NotLocal(runtime) is { } notLocal) { Console.WriteLine(notLocal); return 2; }
+            if (CogniCustos.Adapters.NamedModel.NotLocal(runtime) is { } notLocal) return Stop("none (no local model)", notLocal, 2);
             CogniCustos.Adapters.NamedModel.BorrowWhenNone(runtime); // the settings' Ollama address (12-11 ruling)
             resolved = runtime.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
         }
@@ -230,7 +253,7 @@ public static class ReaderEvidenceCheck
         else
         {
             // no --model: borrow qwen2.5:7b when Ollama has it, as before
-            if (CogniCustos.Adapters.NamedModel.NotLocal(runtime) is { } notLocal) { Console.WriteLine(notLocal); return 2; }
+            if (CogniCustos.Adapters.NamedModel.NotLocal(runtime) is { } notLocal) return Stop("none (no local model)", notLocal, 2);
             CogniCustos.Adapters.NamedModel.BorrowWhenNone(runtime); // the settings' Ollama address (12-11 ruling)
         }
 

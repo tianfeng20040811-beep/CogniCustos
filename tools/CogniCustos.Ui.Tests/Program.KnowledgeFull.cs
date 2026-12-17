@@ -106,6 +106,47 @@ internal static partial class Program
                 Pump();
             }
         });
+
+        // design 40, R11 (C03): a card whose end was said on the next day says so among its caution lines, in both languages;
+        // a card without one, or one the student changed, does not
+        Test("picture_card_says_the_end_said_on_the_next_day", (vm, _) =>
+        {
+            var day = new DateTime(2026, 12, 12);
+            var origin = new CardOrigin("10pm-2", "said", day, day, "22:00", false, false, false, false, false) { EndNextDay = "02:00" };
+            foreach (var (language, want) in new[]
+                     {
+                         (Localizer.English, "You said until 02:00 the next day; one entry covers one day, so it ends at 23:59."),
+                         (Localizer.Chinese, "原话到第二天 02:00；日历一天一条，先记到 23:59。"),
+                     })
+            {
+                vm.SetLanguageCommand.Execute(language);
+                Pump();
+                var lines = ImageCautions.Of(origin);
+                Check(lines.Count == 2 && lines[1] == want, $"{language} cautions: {string.Join(" | ", lines)}");
+                Check(!ImageCautions.Of(origin with { EndNextDay = null }).Any(l => l.Contains("23:59", StringComparison.Ordinal)), $"{language}: a card without a next day says 23:59");
+                Check(ImageCautions.Of(origin with { Edited = true }).SequenceEqual([Localizer.Get("Inbox.Caution.Edited")]), $"{language}: a changed card still says the next day");
+            }
+        });
+
+        // C06 ruling 4 (Fable 12-17): 都加 takes a 1:00 to 6:59 with no am or pm as afternoon; the card says so in both languages,
+        // and a clock taken as it was written still says "literally"
+        Test("picture_card_says_a_clock_taken_as_afternoon", (vm, _) =>
+        {
+            var day = new DateTime(2026, 12, 15);
+            var origin = new CardOrigin("Tue 15 Dec 2026", "written", day, day, "15:00", false, false, false, true, false);
+            foreach (var (language, want, literal) in new[]
+                     {
+                         (Localizer.English, "The picture says \"Tue 15 Dec 2026\" without am or pm; it is taken as afternoon, 15:00. Check it.", "taken literally as 03:00"),
+                         (Localizer.Chinese, "图里写的是「Tue 15 Dec 2026」，没写上午还是下午，按下午记成 15:00，请核对。", "照字面记成 03:00"),
+                     })
+            {
+                vm.SetLanguageCommand.Execute(language);
+                Pump();
+                var lines = ImageCautions.Of(origin);
+                Check(lines.Contains(want), $"{language} cautions: {string.Join(" | ", lines)}");
+                Check(ImageCautions.Of(origin with { Start = "03:00" }).Any(l => l.Contains(literal, StringComparison.Ordinal)), $"{language}: a clock taken as written says so");
+            }
+        });
     }
 }
 

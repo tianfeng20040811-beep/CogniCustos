@@ -52,10 +52,13 @@ public sealed partial class CogniCustosRuntime
     /// <summary>A tool's name in the answer ("已调用 schedule.add 工具"): the student does not need it.</summary>
     private static readonly Regex ToolName = new(@"\b(?:schedule|task|plan|kb|sandbox|proposal|doc|time|model)\.[a-z]+\b", RegexOptions.CultureInvariant);
 
+    private static readonly string HowToKind = RequestClassifier.Code(RequestRoute.HowTo);
+
     /// <summary>S6-1, S6-2, S6-3 on the answer of a turn.</summary>
     private ChatReply Settle(string message, ChatReply reply, Ledger before, Ledger after)
     {
-        if (reply.ByProgram || !AsksCalendar(message) || !Same(before, after)) return reply;
+        // K1 (12-14): a question the guide answered is not a calendar request (22a §9.2, S6-3), even when it says "remind me"
+        if (reply.ByProgram || reply.Route?.Kind == HowToKind || !AsksCalendar(message) || !Same(before, after)) return reply;
         // S6-2: nothing happened; the model's word that it added, changed, cancelled or will do so goes, and so do tool names
         var answer = StagedTruth.Strip(reply.Answer, piece => StagedTruth.IsClaimForLedger(piece) || ChangedClaim.IsMatch(piece) || ToolName.IsMatch(piece));
         if (FillerOnly.IsMatch(answer)) answer = string.Empty;

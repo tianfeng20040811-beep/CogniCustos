@@ -29,7 +29,7 @@ public sealed class OutboundLogItem
     {
         Row = row;
         Decision = Label("Privacy.Decision.", row.Decision);
-        Time = row.At.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        Time = WhenText.Stamp(row.At, DateTime.Today);   // design 25, R11 (C11)
         Where = Uri.TryCreate(row.Provider, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host) ? uri.Host : row.Provider;
 
         // what the check found, kept apart from what a failed send says about itself
@@ -112,7 +112,7 @@ public sealed class PortalAccessItem
     public PortalAccessItem(PortalAccessRow row)
     {
         Row = row;
-        Time = row.At.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        Time = WhenText.Stamp(row.At, DateTime.Today);   // design 25, R11 (C11)
         var action = "Privacy.Portal.Action." + row.Action;
         ActionText = Localizer.HasKey(action)
             ? string.Format(Localizer.Get(action), row.FileName ?? string.Empty)

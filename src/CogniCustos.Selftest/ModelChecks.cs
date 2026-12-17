@@ -322,6 +322,55 @@ internal static partial class Program
                 try { Directory.Delete(own, true); } catch { }
             }
         });
+
+        await Check("[G17] no model: the answer ends with what works without a model, in the interface language, never \"unavailable\"; " +
+                    "each line's guide page is there in both languages and says its words (coordinator 12-17)", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "standby-" + Guid.NewGuid().ToString("N")[..6]);
+            var runtime = CogniCustosRuntime.Create(own);
+            var was = PromptLanguage.Code;
+            var problems = new List<string>();
+            try
+            {
+                foreach (var (language, said, head) in new[] { ("zh", "你好", "不用模型也能做的事："), ("en", "Hello there", "What works without a model:") })
+                {
+                    PromptLanguage.Set(language);
+                    var reply = await runtime.ChatReplyAsync(said);
+                    if (reply.ServedBy != "standby") problems.Add($"{language}: answered by {reply.ServedBy}");
+                    if (reply.Answer.Contains("unavailable", StringComparison.OrdinalIgnoreCase)) problems.Add($"{language}: says unavailable");
+                    if (!reply.Answer.Contains(head, StringComparison.Ordinal)) problems.Add($"{language}: no '{head}'");
+                    problems.AddRange(NoModelCatalog.Items.Select(i => "- " + (language == "zh" ? i.Zh : i.En))
+                        .Where(line => !reply.Answer.Contains(line, StringComparison.Ordinal)).Select(line => $"{language}: no line '{line}'"));
+                }
+
+                // ① a standby given no list says its first sentence only
+                PromptLanguage.Set("zh");
+                var bare = await new StandbyModelProvider().CompleteAsync("", "你好");
+                if (bare.Contains('\n') || bare.Contains("不用模型", StringComparison.Ordinal) || !bare.StartsWith("现在没有能回答的模型。", StringComparison.Ordinal))
+                    problems.Add("no list: " + bare);
+
+                // every line has its page in the guide, in both languages, and the page says the words the line names (outside a
+                // repository there is no guide to read, as in "guide 36 (5.4)")
+                if (RepoRoot() is { } repo)
+                    foreach (var item in NoModelCatalog.Items)
+                        foreach (var (language, words) in new[] { ("zh", item.ZhWords), ("en", item.EnWords) })
+                        {
+                            var page = Path.Combine(repo, "docs", "user-guide", language, item.Page + ".md");
+                            if (!File.Exists(page)) { problems.Add($"{language}/{item.Page}.md is missing"); continue; }
+                            var text = File.ReadAllText(page);
+                            problems.AddRange(words.Where(w => !text.Contains(w, StringComparison.Ordinal)).Select(w => $"{language}/{item.Page}.md lacks '{w}'"));
+                        }
+
+                Console.WriteLine($"      {NoModelCatalog.Items.Count} lines; problems: {string.Join(" | ", problems)}");
+                return problems.Count == 0;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
     }
 
     /// <summary>A download: declares a length, sends some bytes, then ends or hangs.</summary>

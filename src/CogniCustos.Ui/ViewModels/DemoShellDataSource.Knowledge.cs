@@ -17,12 +17,13 @@ public sealed partial class DemoShellDataSource
         Demo("3", "AI 摘要：需求分析", KnowledgeOrigin.AiSummary, null, 1, [], 1, -3, false),
         Demo("4", "SAD 第 3 讲（复习表）", KnowledgeOrigin.ReviewSheet, DemoSadPath, 0, [], 2, -4, true),
         Demo("5", "CAT304 Week 5 slides.pdf", KnowledgeOrigin.Portal, "portal-files/CAT304/week5.pdf", 18, [], 36, -6, false, missing: true),
-        Demo("6", "组会通知（收录的邮件）", KnowledgeOrigin.Mail, null, 1, [], 1, -8, false),
+        Demo("6", "组会通知（收录的邮件）", KnowledgeOrigin.Mail, null, 1, [], 1, -8, false, from: "学校邮箱 · 收件箱（演示）"),
     ];
 
+    /// <param name="from">What follows "from" when it is not the path: where a mail put into the knowledge base was read (12-17).</param>
     private static KnowledgeDocumentInfo Demo(string id, string name, KnowledgeOrigin origin, string? path, int pages, IReadOnlyList<int> empty,
-        int passages, int daysAgo, bool canOpen, bool missing = false) =>
-        new(id, name, origin, path, path, canOpen, missing, false, pages, empty, passages, -1, DateTime.Today.AddDays(daysAgo).AddHours(9),
+        int passages, int daysAgo, bool canOpen, bool missing = false, string? from = null) =>
+        new(id, name, origin, path, from ?? path, canOpen, missing, false, pages, empty, passages, -1, DateTime.Today.AddDays(daysAgo).AddHours(9),
             origin != KnowledgeOrigin.ReviewSheet, origin == KnowledgeOrigin.Portal);
 
     public IReadOnlyList<KnowledgeDocumentInfo> KnowledgeDocuments() => Knowledge.OrderByDescending(d => d.AddedAt).ToList();

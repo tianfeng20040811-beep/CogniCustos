@@ -162,14 +162,14 @@ public sealed partial class RuntimeShellDataSource
                 // design 02, F2-1: against the guidance or after the deadline, as the review found now
                 b.Issue == BlockIssue.Guidance ? PlanIssues.Guidance : b.Issue == BlockIssue.AfterDue ? PlanIssues.AfterDue : null))
             .ToList();
-        return Picture(review.Now, review.Preferences, tasks, blocks, review.Busy, review.Unplaced, review.ProposalId) with
+        return WithMaterials(Picture(review.Now, review.Preferences, tasks, blocks, review.Busy, review.Unplaced, review.ProposalId) with
         {
             DraftedOn = ToDate(review.Drafted),
             Passed = review.Passed,
             PastExams = review.PastExams.Select(t => t.Title).ToList(),
             TooLate = review.TooLate,
             MoreFits = review.MoreFits,
-        };
+        });
     }
 
     /// <summary>A week that was not staged (no task, already planned, not one block fitted).</summary>
@@ -181,12 +181,69 @@ public sealed partial class RuntimeShellDataSource
             PastExams = draft.PastExams.Select(t => t.Title).ToList(),
             TooLate = draft.TooLate,
         };
-        if (outcome != PlanOutcome.Covered) return picture;
+        if (outcome != PlanOutcome.Covered) return WithMaterials(picture);
         var coming = draft.Work.SelectMany(w => w.Coming).Select(StartOf).Where(s => s is not null).Select(s => s!.Value).ToList();
-        return picture with
+        return WithMaterials(picture with
         {
             Covered = new PlanCovered(draft.Work.Select(w => w.Task.Title).ToList(), coming.Count, coming.Count == 0 ? null : coming.Min()),
+        });
+    }
+
+    // ---------- design 31, part B: the materials that go with the plan's tasks, worked out each time (R22) ----------
+
+    /// <summary>R17 and R22: the materials that can be suggested and the questions by page, each read once; none when they cannot be read.</summary>
+    private (IReadOnlyList<MaterialFile> Materials, IReadOnlyList<AskedPage> Asked) MaterialsNow()
+    {
+        try
+        {
+            var materials = _rt.SuggestableMaterials();
+            return materials.Count == 0 ? ([], []) : (materials, _rt.Study.AskedPages());
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[materials] not read: {ex.Message}");
+            return ([], []);
+        }
+    }
+
+    private static PlanMaterial PlanMaterialOf(MaterialSuggestion suggestion) =>
+        new(suggestion.DocumentId.ToString(CultureInfo.InvariantCulture), suggestion.Name, suggestion.Page, suggestion.Asked);
+
+    /// <summary>Every picture of a plan passes here (TaskOf and Picture are static): each task gets its suggestions (R18–R21).</summary>
+    private StudyPlanSnapshot WithMaterials(StudyPlanSnapshot plan)
+    {
+        if (plan.Tasks.Count == 0) return plan;
+        var (materials, asked) = MaterialsNow();
+        if (materials.Count == 0) return plan;
+        return plan with
+        {
+            Tasks = plan.Tasks.Select(t => t with { Materials = StudyMaterials.For(t.Title, materials, asked).Select(PlanMaterialOf).ToList() }).ToList(),
         };
+    }
+
+    /// <summary>R23: that day's study-plan blocks in the calendar and their suggestions, keyed entry:{id}; no plan block, no read.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<PlanMaterial>> StudyMaterialsFor(DateTime day)
+    {
+        var found = new Dictionary<string, IReadOnlyList<PlanMaterial>>(StringComparer.Ordinal);
+        try
+        {
+            var date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var blocks = _rt.Schedule.ListRangeAsync(date, date).GetAwaiter().GetResult().Where(b => StudyPlanner.IsStudyTitle(b.Title)).ToList();
+            if (blocks.Count == 0) return found;
+            var (materials, asked) = MaterialsNow();
+            if (materials.Count == 0) return found;
+            foreach (var block in blocks)
+            {
+                var suggestions = StudyMaterials.For(block.Title, materials, asked);
+                if (suggestions.Count > 0) found[$"{CalendarItemView.Entry}:{block.Id}"] = suggestions.Select(PlanMaterialOf).ToList();
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[materials] not shown for the day: {ex.Message}");
+        }
+
+        return found;
     }
 
     private static StudyPlanSnapshot Picture(DateTime now, PlanPreferences preferences, IReadOnlyList<PlanTask> tasks,

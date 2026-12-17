@@ -474,6 +474,9 @@ public sealed partial class DocLecture
     /// 200 characters; pages not in the batch, copied examples and empty titles are dropped; titles are cut to 12 Chinese
     /// characters or 6 English words; when most titles are not in the interface language it asks once more. Null: no
     /// model (A14). Page names the student gave never go in (R8): only page text does.
+    /// FB-33 (2), 12-16 ruling: a local model that can be held to a shape fills one name per page of the batch
+    /// (<see cref="PageNameOutput"/>); the page numbers are the program's, so none is left out or renumbered. A model that
+    /// cannot be held (a cloud one first in the chain) is asked for the same object and read by key, then as before.
     /// </summary>
     public async Task<IReadOnlyList<LectureSection>?> NamePagesAsync(string title, IReadOnlyList<(int Page, string Text)> pages,
         CancellationToken ct = default)
@@ -490,10 +493,11 @@ public sealed partial class DocLecture
             .AppendLine(PromptCatalog.Segment(PromptKeys.LectureOutline, "format-names"))
             .Append(OutlineLanguageLine());
 
-        var keep = wanted.Select(p => p.Page).ToHashSet();
+        var batch = wanted.Select(p => p.Page).ToList();
+        var keep = batch.ToHashSet();
         var chinese = PromptLanguage.Code == "zh";
         IReadOnlyList<LectureSection> Clean(string raw) =>
-            (ParseOutline(raw, int.MaxValue)?.Sections is { Count: > 0 } parsed ? parsed : PageLines(raw))
+            (KeyedNames(raw, batch) ?? (ParseOutline(raw, int.MaxValue)?.Sections is { Count: > 0 } parsed ? parsed : PageLines(raw)))
             .Where(x => keep.Contains(x.Page))
             .Select(x => x with { Title = ClipName(x.Title) })
             .Where(x => x.Title.Length > 0)
@@ -501,17 +505,49 @@ public sealed partial class DocLecture
         bool WrongLanguage(IReadOnlyList<LectureSection> names) =>
             names.Count > 0 && names.Count(x => ReaderPromptRules.MostlyChinese(x.Title) != chinese) * 2 > names.Count;
 
+        // FB-33 (2): the model that answers first, when it is on this computer and can be held to a shape, is called directly the
+        // way the intent frame is (design 22, R2); a cloud model first in the chain is asked plainly through the chain, as before
+        // (R10: the send check). When the shaped call fails, the plain call through the chain (its pauses, its other local models)
+        // takes over.
+        var held = (provider is FallbackModelProvider chain ? chain.CloudFirst ? null : chain.Primary : provider) as IConstrainedModelProvider;
+        var shape = PageNameOutput(batch);
+        var shaped = false;
+        async Task<string> AskAsync()
+        {
+            PromptTrace?.Invoke(Persona, user.ToString());
+            shaped = false;
+            if (held is not null)
+            {
+                try
+                {
+                    var text = await held.CompleteConstrainedAsync(Persona, user.ToString(), shape, ct).ConfigureAwait(false);
+                    shaped = true;
+                    return text;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _log?.Invoke("page names: the shaped call failed, asked plainly: " + ex.Message);
+                }
+            }
+
+            return (await ModelCalls.CompleteAsync(provider, Persona, user.ToString(), ct).ConfigureAwait(false)).Text;
+        }
+
         IReadOnlyList<LectureSection> names;
         try
         {
-            PromptTrace?.Invoke(Persona, user.ToString());
-            var raw = (await ModelCalls.CompleteAsync(provider, Persona, user.ToString(), ct).ConfigureAwait(false)).Text;
+            var raw = await AskAsync().ConfigureAwait(false);
             names = Clean(raw);
             if (names.Count == 0) _log?.Invoke("page names unreadable: " + Clip(Collapse(raw), 400));
-            if (WrongLanguage(names))
+            if (WrongLanguage(names) && shaped && held!.Id.StartsWith("builtin:", StringComparison.Ordinal))
             {
-                PromptTrace?.Invoke(Persona, user.ToString());
-                var again = Clean((await ModelCalls.CompleteAsync(provider, Persona, user.ToString(), ct).ConfigureAwait(false)).Text);
+                // R11's one more try would come back word for word: the built-in model's shaped answer is greedy, in a fresh window
+                // each time (FB-33, 12-17 line B). Ollama's came back different once in the 12-17 runs, so it is asked once more as before.
+                _log?.Invoke("page names: most are not in the interface language; the built-in model's shaped answer comes back the same, so it is not asked again");
+            }
+            else if (WrongLanguage(names))
+            {
+                var again = Clean(await AskAsync().ConfigureAwait(false));
                 if (again.Count > 0) names = again;
             }
         }
@@ -527,6 +563,100 @@ public sealed partial class DocLecture
 
         return names;
     }
+
+    /// <summary>FB-33 (2): the fewest and the most characters a suggested name may have (R11 cuts it shorter afterwards).</summary>
+    public const int NameMinChars = 2, NameMaxChars = 40;
+
+    /// <summary>FB-33 (2): a page's key in the answer, "p21".</summary>
+    public static string PageKey(int page) => "p" + page.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// FB-33 (2), 12-16 ruling: the shape a page-name answer must take: one key per page of the batch ("p21", "p22", … in that
+    /// order, every one required), each value 2 to 40 characters. The bundled model follows the grammar, Ollama the schema.
+    /// </summary>
+    public static ConstrainedOutput PageNameOutput(IReadOnlyList<int> pages)
+    {
+        var keys = pages.Select(PageKey).ToList();
+        var gbnf = string.Join('\n',
+            "root ::= \"{\" " + string.Join(" \", \" ", keys.Select(k => "\"\\\"" + k + "\\\": \" name")) + " \"}\"",
+            "name ::= \"\\\"\" ch{" + NameMinChars + "," + NameMaxChars + "} \"\\\"\"",
+            "ch ::= [^\"\\\\\\n\\r]");
+        var schema = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["type"] = "object",
+            ["properties"] = keys.ToDictionary(k => k, _ => (object)new Dictionary<string, object>
+            {
+                ["type"] = "string", ["minLength"] = NameMinChars, ["maxLength"] = NameMaxChars,
+            }),
+            ["required"] = keys,
+            ["additionalProperties"] = false,
+        });
+        return new ConstrainedOutput(gbnf, schema, 16 + 48 * keys.Count);
+    }
+
+    /// <summary>
+    /// FB-33 (2): the names in an answer shaped like <see cref="PageNameOutput"/>, read by key: the batch's pages only, in their
+    /// order; a value that is not text, empty or a copied example gives none. An answer cut off before the object closes (the
+    /// token limit) keeps the pairs that were finished. Null when the answer has none of the batch's keys (then it is read the
+    /// older ways).
+    /// </summary>
+    public static IReadOnlyList<LectureSection>? KeyedNames(string? raw, IReadOnlyList<int> pages)
+    {
+        raw ??= string.Empty;
+        foreach (var candidate in TopLevelObjects(raw))
+        {
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(candidate);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            using (doc)
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !pages.Any(p => root.TryGetProperty(PageKey(p), out _))) continue;
+                var list = new List<LectureSection>();
+                foreach (var page in pages)
+                {
+                    if (!root.TryGetProperty(PageKey(page), out var value) || value.ValueKind != JsonValueKind.String) continue;
+                    var name = (value.GetString() ?? string.Empty).Trim();
+                    if (name.Length > 0 && !IsExampleTitle(name)) list.Add(new LectureSection(page, Clip(name, 60)));
+                }
+
+                return list;
+            }
+        }
+
+        // no whole object: the finished "p21": "…" pairs, the first of each page
+        var found = new Dictionary<int, string>();
+        foreach (System.Text.RegularExpressions.Match m in KeyedPair.Matches(raw))
+        {
+            if (!int.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var page)
+                || found.ContainsKey(page)) continue;
+            string name;
+            try
+            {
+                name = JsonSerializer.Deserialize<string>("\"" + m.Groups[2].Value + "\"") ?? string.Empty;
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            found[page] = name.Trim();
+        }
+
+        if (!pages.Any(found.ContainsKey)) return null;
+        return pages.Where(p => found.TryGetValue(p, out var n) && n.Length > 0 && !IsExampleTitle(n))
+            .Select(p => new LectureSection(p, Clip(found[p], 60))).ToList();
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex KeyedPair = new(
+        "\"p(\\d{1,4})\"\\s*:\\s*\"((?:[^\"\\\\\\r\\n]|\\\\.)*)\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex PageLine = new(
         @"(?:\[?\s*第\s*(\d{1,4})\s*页\s*\]?|\b[Pp]age\s+(\d{1,4}))\s*[:：\]\-–—]?\s*(.+?)(?=\s*(?:\[?\s*第\s*\d{1,4}\s*页|\b[Pp]age\s+\d{1,4}\b)|$)",

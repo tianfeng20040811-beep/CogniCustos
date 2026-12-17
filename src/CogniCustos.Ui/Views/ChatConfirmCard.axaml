@@ -1,0 +1,67 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sys="using:System"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.ChatConfirmCard"
+             x:DataType="vm:ChatMessage">
+  <!-- [C12] design 22, 4.1: under the answer, one card for each proposal it put under To confirm (at most five), then T17.
+       Five lines: title; when (WhenText, 全天 for a whole day); where (only when there is a place); the basis; the hints.
+       确认 / 修改 / 忽略 use the To confirm page's words (Dialog.Confirm, Dialog.Revise, Dialog.Ignore). -->
+  <StackPanel Spacing="6" Margin="0,4,0,0" IsVisible="{Binding HasCards}">
+    <ItemsControl Name="AnswerCards" ItemsSource="{Binding Cards}">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <StackPanel Spacing="6" />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:ChatCardViewModel">
+          <Border Name="ChatCard" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                  CornerRadius="10" Padding="10,8">
+            <StackPanel Spacing="3">
+              <TextBlock Name="ChatCardTitle" Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Text1}" />
+              <TextBlock Name="ChatCardWhen" Text="{Binding When}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+              <TextBlock Name="ChatCardPlace" Text="{Binding Place}" IsVisible="{Binding HasPlace}" FontSize="13" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Text2}" />
+              <!-- the basis and the hints, as on To confirm (13 px, amber) -->
+              <ItemsControl Name="ChatCardLines" ItemsSource="{Binding Lines}" IsVisible="{Binding HasLines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="sys:String">
+                    <TextBlock Text="{Binding}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource CloudBadgeInk}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <WrapPanel Name="ChatCardButtons" Orientation="Horizontal" Margin="0,4,0,0" IsVisible="{Binding IsWaiting}">
+                <Button Name="ChatCardConfirm" Classes="mini filled" Margin="0,0,8,4" Content="{DynamicResource Dialog.Confirm}"
+                        IsEnabled="{Binding CanPress}" Command="{Binding ConfirmCommand}" />
+                <Button Name="ChatCardRevise" Classes="mini" Margin="0,0,8,4" Content="{DynamicResource Dialog.Revise}"
+                        IsVisible="{Binding CanRevise}" IsEnabled="{Binding CanPress}" Command="{Binding ReviseCommand}" />
+                <Button Name="ChatCardIgnore" Classes="mini" Margin="0,0,8,4" Content="{DynamicResource Dialog.Ignore}"
+                        IsEnabled="{Binding CanPress}" Command="{Binding IgnoreCommand}" />
+              </WrapPanel>
+              <TextBlock Name="ChatCardWorking" Text="{DynamicResource Confirm.Working}" IsVisible="{Binding Busy}" FontSize="12"
+                         TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+              <TextBlock Name="ChatCardFailure" Text="{Binding Failure}" IsVisible="{Binding HasFailure}" FontSize="12" TextWrapping="Wrap"
+                         Foreground="{DynamicResource AlertInk}" />
+              <!-- design 40, 3-3: what became of it, whichever way it was decided -->
+              <WrapPanel Name="ChatCardWritten" Orientation="Horizontal" Margin="0,4,0,0" IsVisible="{Binding IsWritten}">
+                <TextBlock Text="{DynamicResource Chat.Card.Written}" FontSize="13" Margin="0,0,8,4" VerticalAlignment="Center"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+                <Button Name="ChatCardGoCalendar" Classes="mini ghost" Margin="0,0,0,4" Content="{DynamicResource Chat.Card.GoCalendar}"
+                        Command="{Binding GoCalendarCommand}" />
+              </WrapPanel>
+              <TextBlock Name="ChatCardIgnored" Text="{DynamicResource Chat.Card.Ignored}" IsVisible="{Binding IsIgnored}" FontSize="13"
+                         Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+              <TextBlock Name="ChatCardGone" Text="{DynamicResource Chat.Card.Gone}" IsVisible="{Binding IsGone}" FontSize="13"
+                         Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <!-- T17: the rest are under To confirm -->
+    <TextBlock Name="AnswerCardsMore" Text="{Binding MoreCardsText}" IsVisible="{Binding HasMoreCards}" FontSize="13" TextWrapping="Wrap"
+               Foreground="{DynamicResource Text2}" />
+  </StackPanel>
+</UserControl>

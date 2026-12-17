@@ -8,7 +8,7 @@ Read each card aloud. Do not show how to click. / 照念，不教怎么点。
    桌面上的 `notice.png` 是一张补课通知。把图发给助手，让补课进日历。
 3. The knowledge base holds the ABC221 course plan. Ask when Assignment 1 is due, then say which page the answer comes from.
    知识库里有一份英文的 ABC221 课程计划。请用中文问：作业 1 什么时候交？再说出答案出自哪一页。
-4. Open page 2 of `ABC123_L3.pdf` in Close reading, select the paragraph about the stack and have it explained; then click one "Source" line to see where it is on the page.
+4. Open page 2 of `ABC123_L3.pdf` in Intensive reading, select the paragraph about the stack and have it explained; then click one "Source" line to see where it is on the page.
    在「资料精读」打开 `ABC123_L3.pdf` 第 2 页，选中讲栈的那段，让程序讲明白；再点讲解里的一条「依据」看原文在哪。
 5. Have the program plan your study for the next 7 days and keep the plan.
    让程序排接下来 7 天的学习计划，并留下来。

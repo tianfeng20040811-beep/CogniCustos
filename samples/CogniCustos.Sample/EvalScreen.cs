@@ -42,6 +42,7 @@ internal static class EvalScreen
         Console.WriteLine($"build : {Measure.BuildId()}");
         Console.WriteLine($"model : {(rulesOnly ? "(rules only)" : modelId ?? "(none on this computer)")}");
         Console.WriteLine($"time  : {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+        Console.WriteLine(Measure.OllamaLine(runtime.LocalModels.OllamaBaseUrl));   // FB-21
 
         var withModel = modelId is not null;
         if (withModel)

@@ -13,7 +13,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// (the data source keeps that choice with the draft), "plan again" replaces the draft, and only
 /// "confirm" writes into the calendar (through the data source and its approval gate).
 /// </summary>
-public sealed class StudyPlanViewModel : ObservableObject
+public sealed partial class StudyPlanViewModel : ObservableObject
 {
     /// <summary>Below this column width the blocks drop the tick and the time line (assistant open).</summary>
     public const double CompactColumnBelow = 120;
@@ -73,6 +73,7 @@ public sealed class StudyPlanViewModel : ObservableObject
             }
 
             Colors.Close();
+            MaterialsOpen = false;
             Looks.Open(BusyLook.Key);
         });
     }
@@ -166,6 +167,7 @@ public sealed class StudyPlanViewModel : ObservableObject
         Message = string.Empty;
         Colors.Close();
         Looks.Close();
+        MaterialsOpen = false;
         IsOpen = false;
     }
 
@@ -302,6 +304,7 @@ public sealed class StudyPlanViewModel : ObservableObject
 
         _plan = null;
         Colors.Close();
+        MaterialsOpen = false;
         IsOpen = false;
         Changed?.Invoke();
     }
@@ -373,6 +376,7 @@ public sealed class StudyPlanViewModel : ObservableObject
         var first = (wrote.Count > 0 ? wrote : chosen).Min(b => b.Date).Date;
         _plan = null;
         Colors.Close();
+        MaterialsOpen = false;
         IsOpen = false;
         Changed?.Invoke();
         Written?.Invoke(first, written.Count);
@@ -882,6 +886,7 @@ public sealed class StudyPlanViewModel : ObservableObject
         }
 
         Colors.Refresh(_plan);
+        BuildMaterials(_plan);
         OnPropertyChanged(nameof(Plan));
         OnPropertyChanged(nameof(DayCount));
         OnPropertyChanged(nameof(IsStaged));
@@ -956,6 +961,7 @@ public sealed class StudyPlanViewModel : ObservableObject
     {
         if (_plan is null) return;
         Looks.Close();
+        MaterialsOpen = false;
         if (Colors.IsOpen && Colors.TaskKey == chip.TaskKey)
         {
             Colors.Close(); // a second click on the same chip closes the panel
@@ -1030,9 +1036,13 @@ public sealed class StudyPlanViewModel : ObservableObject
                 continue;
             }
 
+            // design 58: an entry that shares its time with another one of the calendar; a day that is over is not marked
+            var over = date < plan.Now.Date ? []
+                : ClashText.Lines(busy.Where(o => !ReferenceEquals(o, entry) && o.Start < entry.End && entry.Start < o.End)
+                    .Select(o => new ClashInfo(o.Title, StudyPlanText.TimeRange(o.Start, o.End), o.Waiting)).ToList());
             var placedBox = entry.Waiting
-                ? new PlanBusyBox(entry.Start, entry.End, string.Format(Localizer.Get("Plan.Busy.Waiting"), entry.Title), lane, PlanBusyLook.Waiting) { IsWaiting = true }
-                : new PlanBusyBox(entry.Start, entry.End, entry.Title, lane, BusyLook);
+                ? new PlanBusyBox(entry.Start, entry.End, string.Format(Localizer.Get("Plan.Busy.Waiting"), entry.Title), lane, PlanBusyLook.Waiting) { IsWaiting = true, ClashLines = over }
+                : new PlanBusyBox(entry.Start, entry.End, entry.Title, lane, BusyLook) { ClashLines = over };
             lanes[lane] = placedBox;
             placed.Add(placedBox);
         }
@@ -1059,6 +1069,7 @@ public sealed class StudyPlanViewModel : ObservableObject
             {
                 Chosen = block.Chosen && !IsOver(block),
                 Compact = _compact,
+                MaterialLines = TipMaterials(task),
             };
             day.Blocks.Add(item);
         }
@@ -1212,20 +1223,25 @@ public sealed class PlanBusyBox : PlanBox
 
     public string Fill => _look.Fill;
 
-    public string Line => _look.Line;
+    public string Line => IsClash ? "ClashEdge" : _look.Line;
+
+    /// <summary>Design 58: what else of the calendar is at this time; the box then has an amber edge and bar, and bold text.</summary>
+    public IReadOnlyList<string> ClashLines { get; init; } = [];
+
+    public bool IsClash => ClashLines.Count > 0;
 
     /// <summary>Design 02, R35 (F3-4): another proposal's entry still waiting: dashed outline, "待确认：…".</summary>
     public bool IsWaiting { get; init; }
 
-    public string? Bar => _look.Bar;
+    public string? Bar => IsClash ? "ClashEdge" : _look.Bar;
 
-    public bool HasBar => _look.HasBar;
+    public bool HasBar => IsClash || _look.HasBar;
 
     public string Ink => _look.Ink;
 
     public string TimeInk => _look.TimeInk;
 
-    public Thickness TextMargin => _look.TextMargin;
+    public Thickness TextMargin => IsClash ? PlanBusyLook.Grey.TextMargin : _look.TextMargin;
 
     public string Title { get; }
 
@@ -1245,7 +1261,7 @@ public sealed class PlanBusyBox : PlanBox
     public bool ShowTime => Height > 36;
 
     /// <summary>The whole entry (and any folded into it) when the pointer rests on it.</summary>
-    public string Tip => string.Join(Environment.NewLine, _folded.Prepend($"{Title} · {StudyPlanText.TimeRange(Start, _ownEnd ?? End)}"));
+    public string Tip => string.Join(Environment.NewLine, _folded.Prepend($"{Title} · {StudyPlanText.TimeRange(Start, _ownEnd ?? End)}").Concat(ClashLines));
 
     public string AccessibleName => Tip.Replace(Environment.NewLine, Localizer.Get("Plan.Separator"));
 
@@ -1372,11 +1388,15 @@ public sealed class PlanBlockItem : PlanBox
 
     public string TipTitle { get; }
 
+    /// <summary>Design 31: the task's material suggestions, one line each, shown in the tip after the due line.</summary>
+    public IReadOnlyList<string> MaterialLines { get; init; } = [];
+
     public string TipBody
     {
         get
         {
             var lines = new List<string> { _tipDue };
+            lines.AddRange(MaterialLines); // design 31: after the due line, one line each
             if (IsProblem) lines.Add(SecondLine);
             if (IsOver) lines.Add(Localizer.Get("Plan.Tip.Over"));
             else if (IsRemoved) lines.Add(Localizer.Get("Plan.Tip.Removed"));
@@ -1428,7 +1448,7 @@ public sealed class PlanDayColumn : ObservableObject
         Date = date;
         IsToday = isToday;
         NumberText = date.Day == 1
-            ? date.ToString("M/d", CultureInfo.InvariantCulture)
+            ? WhenText.MonthDay(date)   // design 25, S9 (C11): "1月1日" / "1 Jan" where a month begins
             : date.Day.ToString(CultureInfo.InvariantCulture);
         WeekdayText = StudyPlanText.WeekdayShort(date);
     }

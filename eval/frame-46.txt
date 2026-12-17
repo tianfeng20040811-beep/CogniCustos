@@ -1,3 +1,5 @@
+# 正式的数用 -cases 那份：eval\frame-46-cases.txt（FB-08，12-16）；这份留着给人看。
+# 第 1、2、18、20、25、29、30、31、32、34、43、44、46 行在 -cases 那份里换了说法（FB-08 ③，Fable 12-16：原句和意图表提示里的例子一样或很近）；原句在 eval\frame-46-seen.txt，同一次跑、单独记数。
 # Set a: request understanding (design 22, 7.3; design 34, 3.3). UTF-8. Made-up inputs only.
 #   CogniCustos.Sample.exe --ask-seq eval\frame-46.txt
 # One turn per line, a blank line between conversations, "#" a comment. "| imagetext=frame/X.txt" sends a picture
@@ -125,8 +127,8 @@ add this to my calendar | imagetext=frame/A.txt
 加进日历 | imagetext=frame/C.txt
 # 38a | 不问模型 → 问 T9
 !press pick:3
-# 38b | 不问模型 → 提 1：Lab test 26 Nov 09:00–10:00
-!press past:yes
+# 38b | 不问模型 → 提 1：Lab test 26 Nov 09:00–10:00（12-16：图里那条的按钮是 pastpick:3；past:yes 是打字那条路的，按不到）
+!press pastpick:3
 
 # 39 | add → 问 T9（P8：只有一条而且已过去）
 加一下 | imagetext=frame/D.txt

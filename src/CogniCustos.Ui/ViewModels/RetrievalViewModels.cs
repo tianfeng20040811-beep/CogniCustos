@@ -559,8 +559,14 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         set => Set(ref _port, value);
     }
 
-    /// <summary>Design 39, Z2: how the app password is kept, under its box.</summary>
-    public string SecretNote => Localizer.Get("Settings.Email.Secret.Note");
+    private string? _secretNote;
+
+    /// <summary>Design 39, Z2: how the app password is kept, under its box; the data source sets it (12-14: "not kept" when it cannot seal).</summary>
+    public string SecretNote
+    {
+        get => _secretNote ?? Localizer.Get("Settings.Email.Secret.Note");
+        set => Set(ref _secretNote, value);
+    }
 
     /// <summary>An app password: the box hides it and it is never read back.</summary>
     public string Secret

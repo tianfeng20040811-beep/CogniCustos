@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.PlanMaterialsPanel"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 31, section 4: where the suggestions come from first, then each task with its links; a link closes the
+       panel and opens the material in Close reading at the page asked about most -->
+  <Border Classes="surface" Padding="16,14" BoxShadow="0 12 34 0 #24000000">
+    <StackPanel Spacing="10">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Grid.Column="0" Name="PlanMaterialsSource" Text="{DynamicResource Plan.Material.Source}" FontSize="13"
+                   TextWrapping="Wrap" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Name="PlanMaterialsClose" Classes="icon" Width="32" Height="32" Margin="8,-6,-8,-6"
+                VerticalAlignment="Top" Command="{Binding StudyPlan.CloseMaterialsCommand}"
+                ToolTip.Tip="{DynamicResource Plan.Color.Close}" AutomationProperties.Name="{DynamicResource Plan.Color.Close}">
+          <TextBlock Classes="glyph" Text="&#xE711;" FontSize="11" />
+        </Button>
+      </Grid>
+      <ItemsControl Name="PlanMaterialGroups" ItemsSource="{Binding StudyPlan.MaterialGroups}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Spacing="8" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:PlanMaterialGroup">
+            <StackPanel Spacing="2">
+              <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+              <ItemsControl ItemsSource="{Binding Links}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PlanMaterialLink">
+                    <Button Name="PlanMaterialLink" Classes="textLink" HorizontalAlignment="Left" Padding="0,0,4,0"
+                            Command="{Binding OpenCommand}" ToolTip.Tip="{Binding FullText}"
+                            AutomationProperties.Name="{Binding FullText}">
+                      <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </Border>
+</UserControl>

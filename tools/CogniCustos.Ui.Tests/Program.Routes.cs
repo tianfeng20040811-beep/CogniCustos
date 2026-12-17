@@ -49,6 +49,45 @@ internal static partial class Program
             Localizer.SetLanguage(Localizer.English);
         });
 
+        // design 41: the program's answer about the student's mail says so under it, with how many were listed, in both languages
+        Test("mail_answer_line_says_mail_and_how_many_in_both_languages", (_, _) =>
+        {
+            var route = new AnswerRoute("mail", "mail", 3, Basis: "mail-rule");
+            var stamp = new AnswerStamp("program", string.Empty, false);
+            foreach (var language in new[] { Localizer.English, Localizer.Chinese })
+            {
+                Localizer.SetLanguage(language);
+                var line = RouteText.Line(route, stamp);
+                var expected = Localizer.Get("Assistant.Route.Kind.mail") + " · " + Localizer.Get("Assistant.Stamp.Program") + " · "
+                               + string.Format(Localizer.Get("Assistant.Route.Did.mail"), 3);
+                Console.WriteLine($"      {language}: {line} | {RouteText.Basis(route)}");
+                Check(line == expected && !line.Contains('!'), $"the line reads '{line}'");
+                Check(RouteText.Basis(route).Contains(Localizer.Get("Assistant.Route.Basis.mail-rule")), $"the basis reads '{RouteText.Basis(route)}'");
+            }
+
+            Localizer.SetLanguage(Localizer.English);
+        });
+
+        // 12-17 (line C, design 56's window run): the built-in 1.5B's answer to "提醒怎么关掉" said "!Assistant.Route.Did.guide-page!"
+        // under it: the ways the program gives a guide topic as written had no words in the language files (since ba52a90)
+        Test("guide_answer_lines_have_words_for_every_way_a_topic_is_given", (_, _) =>
+        {
+            var stamp = new AnswerStamp("program", string.Empty, false);
+            foreach (var language in new[] { Localizer.English, Localizer.Chinese })
+            {
+                Localizer.SetLanguage(language);
+                foreach (var did in new[] { "guide-verbatim", "guide-page", "guide-names", "guide-none" })
+                {
+                    var line = RouteText.Line(new AnswerRoute("how-to", did, 1), stamp);
+                    Console.WriteLine($"      {language} {did}: {line}");
+                    Check(!line.Contains('!') && line.EndsWith(" · " + Localizer.Get("Assistant.Route.Did." + did), StringComparison.Ordinal),
+                        $"the line reads '{line}'");
+                }
+            }
+
+            Localizer.SetLanguage(Localizer.English);
+        });
+
         Test("help_panel_lists_the_guide_and_opens_a_topic", (vm, w) =>
         {
             vm.ToggleHelpCommand.Execute(null);
@@ -211,6 +250,69 @@ internal static partial class Program
             var unscreened = new OutboundLogItem(new OutboundLogRow(DateTime.Now, "sent-unscreened", "https://api.example.com", 20, [], "model-timeout", 8000));
             Check(unscreened.Decision == Localizer.Get("Privacy.Decision.sent-unscreened") && unscreened.WasSentAfterCheck
                   && unscreened.Detail.Contains(Localizer.Get("Privacy.Log.Check.model-timeout")), unscreened.Detail);
+        });
+
+        // design 22, section 5 (C10): every basis Core can give, frame-* included, has words in both languages (a missing key shows as
+        // "!key!" in the answer's tip and on the AI notes page), and an intent the local model read names that model, not "by rule"
+        Test("every_route_basis_has_words_and_says_who_sorted_it", (_, _) =>
+        {
+            var bases = new SortedSet<string>(StringComparer.Ordinal);
+            var acts = new List<string>();
+            foreach (var path in Directory.EnumerateFiles(Path.Combine(RepoRoot(), "src", "CogniCustos.Core"), "*.cs", SearchOption.AllDirectories))
+            {
+                if (path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")) continue;
+                var text = File.ReadAllText(path);
+                // new RouteDecision(RequestRoute.Chat, "question", ...), the target-typed new(RequestRoute.HowTo, "guide-pick", ...) and
+                // Made(RequestRoute.HowTo, "frame-ask", ...), a ternary giving two
+                foreach (Match m in Regex.Matches(text, @"(?:new RouteDecision|new|Made)\(RequestRoute\.\w+,\s*([^,]+),"))
+                    foreach (Match lit in Regex.Matches(m.Groups[1].Value, "\"([a-z0-9-]+)\""))
+                        bases.Add(lit.Groups[1].Value);
+                foreach (Match m in Regex.Matches(text, "new RouteTrace\\(\"[a-z-]+\",\\s*\"([a-z0-9-]+)\""))
+                    bases.Add(m.Groups[1].Value);
+                foreach (Match m in Regex.Matches(text, "undecided with \\{ Basis = \"([a-z0-9-]+)\""))
+                    bases.Add(m.Groups[1].Value);
+                // the frame flow's own answers, Program(message, reply, "frame-c1", ...); "frame-" + an act stands for every act of the frame
+                foreach (Match m in Regex.Matches(text, "\"(frame-[a-z0-9-]*[a-z0-9])\"(?!\\s*\\+)"))
+                    bases.Add(m.Groups[1].Value);
+                if (Path.GetFileName(path) == "IntentFrame.cs" && Regex.Match(text, @"Acts = \[([^\]]+)\]") is { Success: true } a)
+                    acts.AddRange(Regex.Matches(a.Groups[1].Value, "\"([a-z]+)\"").Select(x => x.Groups[1].Value));
+            }
+            foreach (var act in acts) bases.Add("frame-" + act);
+
+            string[] known = ["slash", "plan-request", "howto-app", "howto-guide", "change-request", "question", "statement-with-time", "small-talk",
+                "model", "undecided", "picture", "picture-only", "frame-ask", "frame-chat", "frame-change", "frame-add", "frame-supply", "frame-pick",
+                "frame-cancel", "frame-light", "frame-failed", "frame-c1", "frame-c1-one", "guide-pick", "text-back"];
+            Check(acts.Count >= 7 && known.All(bases.Contains), "the scan of Core missed bases: " + string.Join(", ", known.Where(k => !bases.Contains(k))));
+
+            var was = Localizer.Current;
+            var failing = new List<string>();
+            try
+            {
+                foreach (var lang in new[] { Localizer.Chinese, Localizer.English })
+                {
+                    Localizer.SetLanguage(lang);
+                    var rule = Localizer.Get("Assistant.Route.Tip.Rule");
+                    var byRule = rule[..rule.IndexOf("{0}", StringComparison.Ordinal)];
+                    foreach (var basis in bases)
+                    {
+                        if (basis is not ("model" or "undecided") && Localizer.Get("Assistant.Route.Basis." + basis).Contains('!'))
+                            failing.Add($"{lang}: no words for {basis}");
+                        var tip = RouteText.Basis(new AnswerRoute("planner", "", Basis: basis, ClassifierModel: "ollama:qwen2.5:3b"));
+                        if (tip.Contains('!')) failing.Add($"{lang}: {basis} -> '{tip}'");
+                        var readByModel = basis is "guide-pick" or "text-back" || basis.StartsWith("frame-", StringComparison.Ordinal) && basis is not ("frame-light" or "frame-failed");
+                        if (readByModel && (!tip.Contains("qwen2.5:3b") || tip.StartsWith(byRule, StringComparison.Ordinal)))
+                            failing.Add($"{lang}: {basis} must name the model that read it: '{tip}'");
+                        if (basis is "frame-light" or "frame-failed" && !tip.StartsWith(byRule, StringComparison.Ordinal))
+                            failing.Add($"{lang}: {basis} was sorted by rule: '{tip}'");
+                    }
+                }
+            }
+            finally
+            {
+                Localizer.SetLanguage(was);
+            }
+
+            Check(failing.Count == 0, string.Join(" | ", failing));
         });
     }
 }

@@ -24,9 +24,13 @@ internal static partial class Program
         ("today", "home", "home-zh"),
         ("assistant", "assistant", "assistant-zh"),
         ("chat", "chat", "chat-note-zh"),
+        ("chat-picture", "chat-picture", "chat-picture"), // a picture sent with no words: its read text and the sample answer
         ("to-confirm", "inbox", "inbox-zh"),
         ("to-confirm-mail", "inbox-mail", "inbox-mail"),
         ("calendar", "calendar", "calendar-zh"),
+        ("calendar-clash", "calendar-clash", "calendar-clash"), // design 31, R11: the hint under the add form's two times
+        ("calendar-day-clash", "calendar-day-clash", "calendar-day-clash"), // design 31, R13: the mark after the time of two rows
+        ("revise-clash", "revise-clash", "revise-clash"), // design 31, R11: the hint in the edit form of a waiting item
         ("tasks", "tasks", "tasks-zh"),
         ("knowledge", "knowledge-en", "knowledge-zh"),
         ("study", "study", "study-zh"),

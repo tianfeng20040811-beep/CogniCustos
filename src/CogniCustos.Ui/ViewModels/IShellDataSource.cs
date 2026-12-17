@@ -61,6 +61,9 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
     /// <summary>User test 12-06 (#19): buttons under the answer; pressing one sends its label as the student's next message.</summary>
     public IReadOnlyList<string>? Choices { get; init; }
 
+    /// <summary>C13: a page this answer opens ("cal:day:2026-12-11": the calendar on that day); null for none.</summary>
+    public string? Open { get; init; }
+
     /// <summary>The materials and pages this answer used (design 06, F3), shown as tags under it.</summary>
     public IReadOnlyList<AnswerSourceInfo> Sources { get; init; } = [];
 
@@ -72,7 +75,28 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
 
     /// <summary>The model that wrote the answer (its id), so a translation is asked of the same one; null: the reasoning model.</summary>
     public string? AnsweredBy { get; init; }
+
+    /// <summary>Design 31, R12 (ruling 2): what the cards of this turn overlap, one line under the answer, not part of it; null: nothing.</summary>
+    public string? ClashLine { get; init; }
+
+    /// <summary>[C09] Design 22, R20: the small chip under the answer (the date and the start); pressing it calls PressChipAsync.</summary>
+    public ReplyChip? Chip { get; init; }
+
+    /// <summary>
+    /// [C12] Design 22, 4.1: the proposals this answer put under To confirm that each write one calendar entry, in the order they were
+    /// put there; the panel draws a card for each (at most five) and asks each card's state by its id. Null: none.
+    /// </summary>
+    public IReadOnlyList<string>? Cards { get; init; }
+
+    /// <summary>
+    /// [C12] Design 40, 3-2: the action id of each of <see cref="Choices"/> (same order), null for a button that has none. With one card
+    /// the panel leaves out the buttons whose id ends ":ok" or ":drop" (the card has them). Null: no ids known.
+    /// </summary>
+    public IReadOnlyList<string?>? ChoiceIds { get; init; }
 }
+
+/// <summary>[C09] Design 22, R20: a chip's label and its action id (chip:N).</summary>
+public sealed record ReplyChip(string Label, string ActionId);
 
 /// <summary>Design 23, R19: an answer translated, and the note that replaces the old ones above it (T5).</summary>
 public sealed record AnswerTranslation(string Text, string Note);
@@ -146,6 +170,13 @@ public partial interface IShellDataSource
     /// <summary>Write the student's corrections into the proposal; it stays pending. Null on success.</summary>
     string? RevisePending(CardItem item, PendingDraft draft) => CogniCustos.Ui.Localization.Localizer.Get("Revise.Unsupported");
 
+    /// <summary>
+    /// [C12] Design 40, 3-3: where the proposal behind a card in the conversation stands now, asked by its id each time the card is
+    /// drawn and each time To confirm is read again. This default can only tell whether To confirm still lists it.
+    /// </summary>
+    ChatCardState ChatCardStateOf(string reference) =>
+        PendingCard().Items.Any(i => i.Ref == reference) ? ChatCardState.Waiting : ChatCardState.Gone;
+
     void NoteEdited(CardItem item, string text);
 
     /// <summary>Free-text question from the input box; the whole answer, notes first, as one text.</summary>
@@ -176,6 +207,15 @@ public partial interface IShellDataSource
 
     /// <summary>The same question with its cloud wait reported and the switch to the local model wired (design 04, W4).</summary>
     Task<AssistantReply?> AskReplyAsync(string instruction, AskProgress progress) => AskReplyAsync(instruction);
+
+    /// <summary>[C09] Design 22, R20: the chip under an answer pressed; the program answers (no model). Null: this source has none.</summary>
+    Task<AssistantReply?> PressChipAsync(string actionId, string label) => Task.FromResult<AssistantReply?>(null);
+
+    /// <summary>
+    /// Design 40, 10.2-4: the cursor entered an ask box for the first time in this run; the source may get the local model ready for the
+    /// first sentence in the background. Must return at once. Nothing by default.
+    /// </summary>
+    void WarmUpAsk() { }
 
     // ---------- which model each role uses (design 04, G8) ----------
 
@@ -270,6 +310,9 @@ public partial interface IShellDataSource
     /// </summary>
     string CloudKeyNote() => string.Empty;
 
+    /// <summary>12-14 review, after the push: the line under the app password box; says so when this computer cannot seal it.</summary>
+    string EmailSecretNote() => CogniCustos.Ui.Localization.Localizer.Get("Settings.Email.Secret.Note");
+
     /// <summary>Save and apply the primary model. Null on success, else the reason.</summary>
     string? SaveCloud(string model, string url, string apiKey);
 
@@ -311,6 +354,13 @@ public partial interface IShellDataSource
     /// <summary>Add an account. Null on success, else the reason.</summary>
     string? AddEmailAccount(string address, string host, int port, string secret, int lookbackDays,
         bool unreadOnly);
+
+    /// <summary>
+    /// 12-14 review of the post-push fixes: as <see cref="AddEmailAccount"/>, plus what happened to the password when the account
+    /// was added (not saved, file busy, old file moved aside); null when there is nothing to say.
+    /// </summary>
+    (string? Failure, string? Note) AddEmailAccountWithNote(string address, string host, int port, string secret, int lookbackDays,
+        bool unreadOnly) => (AddEmailAccount(address, host, port, secret, lookbackDays, unreadOnly), null);
 
     bool RemoveEmailAccount(string address);
 
@@ -832,6 +882,20 @@ public partial interface IShellDataSource
 
     IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to) =>
         CalendarItemView.Ordered(CalendarEntries(from, to).Select(CalendarItemView.FromEntry));
+
+    /// <summary>
+    /// Design 31, R23: the material suggestions for that day's study-plan blocks in the calendar, keyed <c>entry:{id}</c>
+    /// (other entries are not in it). Asked once per day shown, not per row; a day with no plan block reads no materials.
+    /// </summary>
+    IReadOnlyDictionary<string, IReadOnlyList<PlanMaterial>> StudyMaterialsFor(DateTime day) =>
+        new Dictionary<string, IReadOnlyList<PlanMaterial>>();
+
+    /// <summary>
+    /// Design 31, R11 (R1–R7): what <paramref name="start"/>–<paramref name="end"/> on that day overlaps among the day's timed
+    /// entries and the calendar entries waiting in To confirm, the study plan's draft left out. <paramref name="exceptRef"/> is the
+    /// one being changed (<c>entry:{id}</c> or <c>waiting:{proposal}</c>). Worked out when asked and never kept; a failure reads as none.
+    /// </summary>
+    IReadOnlyList<ClashInfo> Clashes(DateTime day, TimeSpan start, TimeSpan end, string? exceptRef = null) => [];
 
     /// <summary>The Today list at <paramref name="now"/>, in order; rows with Reminding are the reminder cards.</summary>
     IReadOnlyList<ReminderNotice> Attention(DateTime now) => [];

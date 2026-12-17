@@ -15,7 +15,9 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public IReadOnlyList<CalendarItemView> CalendarItems(DateTime from, DateTime to)
     {
-        var entries = CalendarEntries(from, to).Select(CalendarItemView.FromEntry);
+        // design 31, R13: a timed entry carries what it overlaps on its day, worked out by the sample's own Clashes
+        var entries = CalendarEntries(from, to).Select(CalendarItemView.FromEntry)
+            .Select(i => i.Start is { } start && Clashes(i.Day, start, i.End ?? start, i.Ref) is { Count: > 0 } hits ? i with { Clashes = hits } : i);
         var deadlines = Tasks()
             .Where(t => !t.Done && t.Due is { } d && d.Date >= from.Date && d.Date <= to.Date)
             .Select(t => new CalendarItemView(CalendarItemView.Deadline + ":" + t.Id, CalendarItemView.Deadline, t.Due!.Value.Date,
@@ -72,6 +74,9 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     /// <summary>Sample cards confirmed or ignored: the reload after it does not bring them back.</summary>
     private readonly HashSet<string> _demoDecided = new(StringComparer.Ordinal);
+
+    /// <summary>[C12] The sample cards confirmed (the others in <see cref="_demoDecided"/> were ignored): a card in the conversation says which.</summary>
+    private readonly HashSet<string> _demoConfirmed = new(StringComparer.Ordinal);
 
     /// <summary>Puts made-up tasks due today in the list (the long-list screenshot).</summary>
     public void AddSampleTasksDueToday(int count, string title)
@@ -345,9 +350,9 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     public (string Title, string Empty, IReadOnlyList<CardItem> Items) CalendarCard()
     {
         var rows = CalendarEntries(DateTime.Today, DateTime.Today.AddDays(14))
-            .Select(e => new CardItem(e.Title, $"{e.Date:MM/dd} {e.Start}–{e.End}") { Ref = e.Id })
+            .Select(e => new CardItem(e.Title, WhenText.Block(e.Date, e.Start, e.End)) { Ref = e.Id })   // design 25, R10 (C11)
             .ToList();
-        return (DateTime.Today.ToString("yy/MM/dd"), string.Empty, rows);
+        return (WhenText.Date(DateTime.Today), string.Empty, rows);
     }
 
     public IReadOnlyList<CalendarEntry> CalendarEntries(DateTime from, DateTime to)
@@ -415,6 +420,9 @@ public sealed partial class DemoShellDataSource : IShellDataSource
                 draft.Start.Length == 0 && draft.End.Length == 0) is var span && span.Length > 0
                 ? $"{day} {span}".Trim() : day;
             if (_demoEdits.ContainsKey(item.Ref!)) item.Place = draft.Place.Length == 0 ? null : draft.Place;
+            item.Clashes = SampleClashes(item, draft); // design 31, section 5
+            if (draft is { HasEvent: true, Date: { } on } && on.Date >= DateTime.Today && CalendarItemView.ReadClock(draft.Start) is { } from) // design 58
+                item.Day = DayLoad.Of(CalendarItems(on, on), from, CalendarItemView.ReadClock(draft.End));
         }
 
         // a waiting study plan draft is newer than the sample items, so it comes first; the school portal's
@@ -430,8 +438,9 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public PendingDraft? PendingDraftOf(CardItem item)
     {
-        if (item.Ref is not ("demo-1" or "demo-2")) return null; // only the sample items can be edited
-        if (_demoEdits.TryGetValue(item.Ref, out var edit)) return edit;
+        if (item.Ref is not ("demo-1" or "demo-2") && !IsImageRef(item.Ref)) return null; // only the sample items can be edited
+        if (_demoEdits.TryGetValue(item.Ref!, out var edit)) return edit;
+        if (IsImageRef(item.Ref)) return ImageDraft(); // [C12] the picture's entry, as its card shows it
         // demo-1 is mail 01 (D6 09:00-11:00, DK A); demo-2 the assistant's item on today + 3
         var day = DateTime.Today.AddDays(item.Ref == "demo-1" ? 6 : 3);
         var (start, end) = ("09:00", "11:00");
@@ -444,7 +453,10 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     {
         if (item.Ref is null) return Localizer.Get("Revise.Nothing");
         if (draft.Title.Trim().Length == 0) return Localizer.Get("Calendar.Error.Title");
+        var was = IsImageRef(item.Ref) ? ImageDraft() : null;
         _demoEdits[item.Ref] = draft;
+        // [C12] design 07, R21: a picture's entry whose date or time changed says so instead of its basis (as the real one does)
+        if (was is not null && (was.Date != draft.Date || was.Start != draft.Start || was.End != draft.End)) DemoImageEdited = true;
         return null;
     }
 
@@ -563,12 +575,13 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     public string? IncomingConfirmed(CardItem item)
     {
         if (MailDecided(item)) return null;
-        if (item.Ref is "demo-1" or "demo-2")
+        if (item.Ref is { } sample && (sample is "demo-1" or "demo-2" || IsImageRef(sample)))
         {
-            // a sample card confirmed really lands on the sample calendar (design 12, F12)
+            // a sample card confirmed really lands on the sample calendar (design 12, F12); [C12] so does the picture's entry
             var draft = PendingDraftOf(item)!;
             _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), (draft.Date ?? DateTime.Today).Date, draft.Start, draft.End, draft.Title));
-            _demoDecided.Add(item.Ref);
+            _demoDecided.Add(sample);
+            _demoConfirmed.Add(sample);
             return null;
         }
 
@@ -580,9 +593,9 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     public string? IncomingIgnored(CardItem item)
     {
         if (MailDecided(item)) return null;
-        if (item.Ref is "demo-1" or "demo-2")
+        if (item.Ref is { } sample && (sample is "demo-1" or "demo-2" || IsImageRef(sample)))
         {
-            _demoDecided.Add(item.Ref);
+            _demoDecided.Add(sample);
             return null;
         }
 

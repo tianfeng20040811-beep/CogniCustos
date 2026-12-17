@@ -2,6 +2,7 @@
 title: Check this computer
 asks: how do I check whether this computer can run everything; how do I check this computer; how do I copy the computer check result; the app does not open
 order: 172
+about: check which features work on this computer and what is missing, the app does not open
 ---
 See which features work on this computer. It is checked locally; nothing is sent.
 

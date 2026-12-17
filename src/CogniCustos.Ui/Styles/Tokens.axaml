@@ -13,7 +13,7 @@
   <Color x:Key="ChipColor">#FFE3E3E3</Color>
   <Color x:Key="InkColor">#FF23232B</Color>
   <Color x:Key="InkSoftColor">#FF6B6B79</Color>
-  <Color x:Key="InkFaintColor">#FF9A9AA7</Color>
+  <Color x:Key="InkFaintColor">#FF666B80</Color>
   <Color x:Key="LineColor">#FFECECF1</Color>
 
   <SolidColorBrush x:Key="AppBg" Color="{StaticResource AppBgColor}" />
@@ -87,7 +87,7 @@
   <SolidColorBrush x:Key="HairlineStrong" Color="#FFC9CDDB" />
   <SolidColorBrush x:Key="Text1" Color="#FF1F2130" />
   <SolidColorBrush x:Key="Text2" Color="#FF5B6075" />
-  <SolidColorBrush x:Key="Text3" Color="#FF8D92A6" />
+  <SolidColorBrush x:Key="Text3" Color="#FF666B80" />
   <SolidColorBrush x:Key="NavBg" Color="#FFECEEF7" />
   <SolidColorBrush x:Key="TodayTint" Color="#FFF1F3FD" />
   <SolidColorBrush x:Key="TodayChip" Color="#FFDCE1FA" />
@@ -97,6 +97,10 @@
   <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
   <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
   <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
+  <!-- design 58: two things at the same time, and a full day: amber, between the calm blue and the red of a deadline -->
+  <SolidColorBrush x:Key="ClashBg" Color="#FFFFE4BF" />
+  <SolidColorBrush x:Key="ClashInk" Color="#FF7A4300" />
+  <SolidColorBrush x:Key="ClashEdge" Color="#FFC2660A" />
 
   <!-- design 08, U16: the date picker's calendar icon in the grey of the other icons; the theme draws it near black (#CC000000) -->
   <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="Text2" />

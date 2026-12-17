@@ -65,10 +65,11 @@ internal static partial class Program
             vm.CheckMailCommand.Execute(null);
             PumpMail(vm);
             var exam = vm.Inbox.First(e => e.IsMail && e.Mail!.Subject.StartsWith("ABC101", StringComparison.Ordinal));
+            vm.SetPartOpen("mail.details", true); // design 54: folded until the student opens them
             exam.Command!.Execute(exam.Head);
             Pump();
             Check(vm.Dialog.IsOpen && vm.Dialog.Entry is InboxEntry { IsMail: true } entry && entry.EvidenceText!.Contains("Date :", StringComparison.Ordinal)
-                  && entry.SentFull.Length == 16, "the details do not show the mail's facts and words");
+                  && entry.SentFull == WhenText.Stamp(entry.Mail!.SentAt!.Value, DateTime.Today), "the details do not show the mail's facts and words");   // R11 (C11)
             Check(w.GetVisualDescendants().OfType<Grid>().Any(g => g.Name == "DialogMailFacts" && g.IsEffectivelyVisible)
                   && w.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "DialogMailOpen" && b.IsEffectivelyVisible), "the facts block or the open link is missing");
             var urgent = vm.Inbox.First(e => e.IsMail && e.Mail!.Subject.StartsWith("Urgent", StringComparison.Ordinal));

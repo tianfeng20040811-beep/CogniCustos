@@ -129,6 +129,42 @@ internal static partial class Program
             Check(knowledge.Notice == string.Format(Localizer.Get("Knowledge.Deleted"), row.Name), knowledge.Notice);
         });
 
+        // 12-17, the coordinator's second knowledge fix: a mail put into the knowledge base is shown as a mail and says where it was
+        // read; removing it says its text stays on this computer and where that is cleared. A portal page is cleared on the portal's
+        // page; one whose text is gone (it names no source) keeps the old warning.
+        Test("knowledge_a_mail_put_in_says_where_it_came_from_and_where_its_text_goes", (vm, w) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowKnowledgeCommand.Execute(null);
+            Pump();
+            var knowledge = vm.Study.Knowledge;
+            var row = knowledge.Rows.First(r => r.Info.Origin == KnowledgeOrigin.Mail);
+            row.SelectCommand.Execute(null);
+            Pump();
+            var portalPage = new KnowledgeRow(row.Info with { Origin = KnowledgeOrigin.PortalPage, From = "https://portal.abc-uni.example/ABC123" },
+                knowledge);
+            var gone = new KnowledgeRow(row.Info with { From = null }, knowledge);
+            foreach (var language in new[] { Localizer.English, Localizer.Chinese })
+            {
+                Localizer.SetLanguage(language);
+                Check(row.OriginText == Localizer.Get("Knowledge.Origin.Mail"), $"{language}: the tag reads '{row.OriginText}'");
+                Check(row.Info.From is { Length: > 0 } && knowledge.PreviewFrom == string.Format(Localizer.Get("Knowledge.Preview.From.Mail"), row.Info.From),
+                    $"{language}: the preview says '{knowledge.PreviewFrom}'");
+                var privacy = string.Format(Localizer.Get("Knowledge.Delete.TipRead"), Localizer.Get("Section.Privacy"), Localizer.Get("Privacy.ClearRead.Link"));
+                Check(row.RemoveTip == privacy, $"{language}: the tip reads '{row.RemoveTip}'");
+                Check(portalPage.OriginText == Localizer.Get("Knowledge.Origin.PortalPage"), $"{language}: a portal page's tag reads '{portalPage.OriginText}'");
+                var portal = string.Format(Localizer.Get("Knowledge.Delete.TipRead"), Localizer.Get("Section.Portal"), Localizer.Get("Portal.Clear.Link"));
+                Check(portalPage.RemoveTip == portal, $"{language}: a portal page's tip reads '{portalPage.RemoveTip}'");
+                Check(gone.RemoveTip == Localizer.Get("Knowledge.Delete.TipNoFile"), $"{language}: a text that is gone reads '{gone.RemoveTip}'");
+            }
+
+            row.RemoveCommand.Execute(null);
+            row.RemoveCommand.Execute(null);
+            Check(knowledge.Rows.All(r => r.Info.Id != row.Info.Id), "the second press did not remove the mail");
+            Check(knowledge.Notice == string.Format(Localizer.Get("Knowledge.DeletedRead"), row.Name, Localizer.Get("Section.Privacy"),
+                Localizer.Get("Privacy.ClearRead.Link")), knowledge.Notice);
+        });
+
         Test("knowledge_review_rows_cannot_be_removed_and_lead_to_the_sheet", (vm, w) =>
         {
             vm.Navigate(NavPage.Study);

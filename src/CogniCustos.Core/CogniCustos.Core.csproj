@@ -9,6 +9,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="ModelContextProtocol.Core" />
+    <!-- only to lift the version the line above brings in (see Directory.Packages.props) -->
+    <PackageReference Include="System.Text.Json" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CogniCustos.Contracts\CogniCustos.Contracts.csproj" />

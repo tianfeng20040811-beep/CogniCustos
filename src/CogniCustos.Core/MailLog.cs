@@ -198,6 +198,15 @@ public sealed class MailLog
             Enum.TryParse<MailTrouble>(r.GetString(10), out var t) ? t : MailTrouble.Failed, sources);
     }
 
+    /// <summary>Design 41, R7: when the newest read that finished without trouble started; null when none did.</summary>
+    public DateTimeOffset? LastGoodAt()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT started_at FROM mail_reads WHERE finished_at IS NOT NULL AND trouble = 'None' ORDER BY id DESC LIMIT 1;";
+        return cmd.ExecuteScalar() is string at ? DateTimeOffset.Parse(at, CultureInfo.InvariantCulture) : null;
+    }
+
     public DateTimeOffset? ReadAt(long readId) =>
         Scalar("SELECT started_at FROM mail_reads WHERE id = $id;", readId) is string s
             ? DateTimeOffset.Parse(s, CultureInfo.InvariantCulture) : null;
@@ -318,6 +327,31 @@ public sealed class MailLog
         WHERE imp_sender IS NOT NULL AND (sent_at IS NULL OR substr(sent_at, 1, 10) >= $since)
         ORDER BY sent_at DESC LIMIT $n;
         """, ("$since", since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("$n", limit));
+
+    /// <summary>
+    /// Design 41, R5: mails sent from <paramref name="since"/> to <paramref name="until"/> (whole days, as the ledger keeps them),
+    /// newest first; those that looked like ads are left out, and so are mails with no date.
+    /// </summary>
+    public IReadOnlyList<MailFacts> Recent(DateTime since, DateTime until, int limit) => Query($"""
+        SELECT {Columns} FROM mail_messages
+        WHERE label <> 'promo' AND sent_at IS NOT NULL AND substr(sent_at, 1, 10) >= $since AND substr(sent_at, 1, 10) <= $until
+        ORDER BY sent_at DESC LIMIT $n;
+        """, ("$since", since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+        ("$until", until.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("$n", limit));
+
+    /// <summary>Design 41, R5, R7: how many mails of those days looked like ads (they are counted, never listed).</summary>
+    public int PromoCount(DateTime since, DateTime until)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT count(*) FROM mail_messages
+            WHERE label = 'promo' AND sent_at IS NOT NULL AND substr(sent_at, 1, 10) >= $since AND substr(sent_at, 1, 10) <= $until;
+            """;
+        cmd.Parameters.AddWithValue("$since", since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$until", until.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
 
     /// <summary>Design 28, 4: recent senders with their mail count, newest first; senders whose every mail looked like an ad are left out.</summary>
     public IReadOnlyList<(string Name, string Address, int Count)> RecentSenders(int limit)

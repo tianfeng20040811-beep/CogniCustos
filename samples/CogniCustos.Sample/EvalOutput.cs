@@ -23,7 +23,10 @@ internal static class EvalOutput
 
     private static PathlessWriter? _current;
 
-    /// <summary>The three lines; the model is named by its Id or file name.</summary>
+    /// <summary>12-14 review: whether this command's header is out already, so an error exit prints it once.</summary>
+    public static bool HeaderDone => _current?.HeaderDone ?? false;
+
+    /// <summary>The header lines (design 34, 5.5; FB-21 adds the Ollama version); the model is named by its Id or file name.</summary>
     public static void Header(string model)
     {
         if (_current is { } writer) writer.Header(model);
@@ -35,6 +38,7 @@ internal static class EvalOutput
         to.WriteLine($"build : {Measure.BuildId()}");
         to.WriteLine($"model : {Pathless(model)}");
         to.WriteLine($"time  : {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+        to.WriteLine(Measure.OllamaLine());   // FB-21
     }
 
     // a drive path (C:\…, D:/…, also with the long-path prefix \\?\ or \\.\), the user folder already made "<home>", or a
@@ -92,6 +96,8 @@ internal static class EvalOutput
         private bool _headerDone;
 
         public override Encoding Encoding => inner.Encoding;
+
+        public bool HeaderDone => _headerDone;
 
         public void Header(string model)
         {

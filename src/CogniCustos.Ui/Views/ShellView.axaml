@@ -10,7 +10,8 @@
              ClipToBounds="True">
 
   <!-- Re-layout v2 (plan task A8): left navigation, page area, assistant panel.
-       Ctrl+1..4 switch pages; the same shortcuts appear in each item's tooltip.
+       Ctrl+1..7 switch pages in the order of the navigation icons, top to bottom (open question 743,
+       12-17: the knowledge icon had none and Ctrl+5 opened the next one); each item's tooltip shows its key.
        Sizes follow the spec after table A in the plan: 76 nav, 40 page padding, 28 gaps,
        cards with 20 padding and radius 14, type 24 / 16 / 15 / 13. -->
   <UserControl.KeyBindings>
@@ -18,8 +19,9 @@
     <KeyBinding Gesture="Ctrl+D2" Command="{Binding NavigateCommand}" CommandParameter="Calendar" />
     <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateCommand}" CommandParameter="Tasks" />
     <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateCommand}" CommandParameter="Study" />
-    <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateCommand}" CommandParameter="Inbox" />
-    <KeyBinding Gesture="Ctrl+D6" Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
+    <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateCommand}" CommandParameter="Knowledge" />
+    <KeyBinding Gesture="Ctrl+D6" Command="{Binding NavigateCommand}" CommandParameter="Inbox" />
+    <KeyBinding Gesture="Ctrl+D7" Command="{Binding NavigateCommand}" CommandParameter="Sandbox" />
     <KeyBinding Gesture="Ctrl+F" Command="{Binding FocusSearchCommand}" />
   </UserControl.KeyBindings>
 
@@ -289,7 +291,8 @@
                 </StackPanel>
               </Button>
             </Grid>
-            <!-- design 24, R2h: each day at least 112 wide; the strip scrolls sideways only when the page is narrower than that -->
+            <!-- design 24, R2h (FB-31, 12-16: 100, so the week fits beside the open assistant at 1280x720): each day at least 100 wide;
+                 the strip scrolls sideways only when the page is narrower than that -->
             <ScrollViewer Grid.Row="1" Name="WeekStripScroll" Margin="-8,12,-8,-8"
                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
             <ItemsControl Name="WeekStrip" ItemsSource="{Binding Strip}" MinHeight="168" HorizontalAlignment="Left">
@@ -300,7 +303,7 @@
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:StripDay">
-                  <Button Classes="dayColumn" Classes.today="{Binding IsToday}" Margin="2,0"
+                  <Button Classes="dayColumn" Classes.today="{Binding IsToday}" Margin="2,0" ToolTip.Tip="{Binding DayTip}"
                           Command="{Binding OpenCommand}"
                           AutomationProperties.Name="{Binding AccessibleName}">
                     <StackPanel Spacing="8">
@@ -315,16 +318,17 @@
                                    FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
                                    VerticalAlignment="Center" />
                         <TextBlock Classes="caption" Text="{Binding Weekday}" VerticalAlignment="Center" />
+                        <!-- design 58: one word at most: 重叠 (no shown entry carries it), or else 较满 -->
+                        <TextBlock Name="StripMark" Classes="dayMark" Classes.clash="{Binding MarkIsClash}" Text="{Binding Mark}"
+                                   IsVisible="{Binding HasMark}" VerticalAlignment="Center" />
                       </StackPanel>
                       <ItemsControl ItemsSource="{Binding Entries}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:StripEntry">
-                            <Border Classes="stripChip" Classes.deadline="{Binding IsDeadline}" ToolTip.Tip="{Binding FullTip}">
+                            <Border Classes="stripChip" Classes.deadline="{Binding IsDeadline}" Classes.clash="{Binding IsClash}" ToolTip.Tip="{Binding FullTip}">
                               <StackPanel>
-                                <TextBlock Text="{Binding Time}" FontSize="13"
-                                           Foreground="{DynamicResource Text2}" />
-                                <TextBlock Text="{Binding Title}" FontSize="14"
-                                           Foreground="{DynamicResource Text1}"
+                                <TextBlock Classes="stripTime" Text="{Binding Time}" FontSize="13" />
+                                <TextBlock Classes="stripTitle" Text="{Binding ShownTitle}" FontSize="14"
                                            TextWrapping="Wrap" MaxLines="2"
                                            TextTrimming="CharacterEllipsis" />
                               </StackPanel>
@@ -1800,7 +1804,7 @@
                       <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="15"
                                            Foreground="{DynamicResource Text1}" />
                       <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasPictureText}">
-                        <TextBlock Text="{Binding PictureTextHeader}" FontSize="12" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding PictureTextHeader}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Classes="chipGhost" FontSize="12" Content="{Binding PictureToggleText}" Command="{Binding TogglePictureTextCommand}" />
                       </Grid>
                       <ScrollViewer MaxHeight="220" IsVisible="{Binding PictureTextOpen}">
@@ -1819,6 +1823,11 @@
                                    TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Text2}" />
                         <SelectableTextBlock Name="AnswerText" mvvm:MarkdownText.Source="{Binding Text}" TextWrapping="Wrap"
                                              FontSize="15" Foreground="{DynamicResource Text1}" />
+                        <!-- design 31, R12 (ruling 2): what the staged card overlaps, under the answer in the cards' amber 13 px; not when a card below says it (step 5) -->
+                        <TextBlock Name="AnswerClash" Text="{Binding ClashLine}" IsVisible="{Binding ShowsClashLine}" FontSize="13"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource CloudBadgeInk}" />
+                        <!-- [C12] design 22, 4.1: the cards this answer put under To confirm (ChatConfirmCard.axaml) -->
+                        <views:ChatConfirmCard />
                         <!-- design 06, 5.5: where the answer came from; a click always goes somewhere -->
                         <TextBlock Name="AnswerSourcesHeading" Text="{DynamicResource Source.Heading}" FontSize="12"
                                    Foreground="{DynamicResource Text2}" Margin="0,4,0,0" IsVisible="{Binding HasSources}" />
@@ -1858,6 +1867,10 @@
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <!-- [C09] design 22, R20: the fallback chip, the date and the start; a press stages it (24, 3.3 mini ghost) -->
+                        <Button Name="AnswerChip" Classes="mini ghost" Margin="0,4,0,4" HorizontalAlignment="Left"
+                                IsVisible="{Binding HasChip}" Content="{Binding ChipLabel}" Command="{Binding ChipCommand}"
+                                AutomationProperties.Name="{Binding ChipLabel}" />
                         <ItemsControl Name="AnswerGuide" ItemsSource="{Binding GuideChips}" IsVisible="{Binding HasGuideChips}">
                           <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:GuideChip">
@@ -2173,7 +2186,7 @@
                     IsVisible="{Binding Dialog.ShowRemember}" />
 
           <!-- a decision about a pending item: the same tag, time, place and source lines as its row -->
-          <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding Dialog.HasEntry}">
+          <ScrollViewer Name="DialogEntryScroll" MaxHeight="440" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding Dialog.HasEntry}">
           <ContentControl Name="DialogEntry" Content="{Binding Dialog.Entry}" IsVisible="{Binding Dialog.HasEntry}">
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="vm:InboxEntry">
@@ -2210,7 +2223,11 @@
                                IsVisible="{Binding HasPortalLine}" TextWrapping="Wrap" />
                     <!-- a mail card (design 11, 5.3): who, when, where from, attachments, the mail's words, how it starts -->
                     <TextBlock Classes="cautionLine" Text="{Binding MailCaution}" IsVisible="{Binding HasMailCaution}" />
-                    <Grid Name="DialogMailFacts" ColumnDefinitions="96,*" RowDefinitions="Auto,Auto,Auto,Auto" IsVisible="{Binding IsMail}">
+                    <!-- design 54: what a mail says beyond the decision is in parts the student can fold away; each head keeps one line -->
+                    <StackPanel Spacing="0">
+                    <views:FoldSection Name="DialogMailDetails" Part="mail.details" Header="{Binding DetailsHeading}" Summary="{Binding DetailsSummary}"
+                                       IsVisible="{Binding IsMail}">
+                    <Grid Name="DialogMailFacts" ColumnDefinitions="76,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4">
                       <TextBlock Grid.Row="0" Classes="mailFactLabel" Text="{Binding FromLabel}" />
                       <SelectableTextBlock Grid.Row="0" Grid.Column="1" Classes="mailFact" Text="{Binding SenderFull}" />
                       <TextBlock Grid.Row="1" Classes="mailFactLabel" Text="{Binding SentLabel}" />
@@ -2220,23 +2237,39 @@
                       <TextBlock Grid.Row="3" Classes="mailFactLabel" Text="{Binding AttachmentsLabel}" IsVisible="{Binding HasAttachments}" />
                       <SelectableTextBlock Grid.Row="3" Grid.Column="1" Classes="mailFact" Text="{Binding AttachmentsFull}" IsVisible="{Binding HasAttachments}" />
                     </Grid>
-                    <Border Name="DialogMailEvidence" Classes="quote" IsVisible="{Binding HasEvidence}">
-                      <TextBlock Text="{Binding EvidenceText}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                    </views:FoldSection>
+                    <views:FoldSection Name="DialogMailText" Part="mail.text" Header="{Binding TextHeading}" Summary="{Binding TextSummary}"
+                                       IsExpanded="True" IsVisible="{Binding IsMail}">
+                    <StackPanel Spacing="6">
+                    <!-- the words the date came from stand out inside the text; on their own only when the text does not have them -->
+                    <Border Name="DialogMailEvidence" Classes="quote" IsVisible="{Binding HasOwnEvidence}">
+                      <TextBlock Text="{Binding EvidenceText}" FontSize="13" LineHeight="21" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
                     </Border>
                     <Border Name="DialogMailPreview" Classes="quote" IsVisible="{Binding HasPreview}">
-                      <TextBlock Text="{Binding Preview}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                      <TextBlock FontSize="13" LineHeight="21" Foreground="{DynamicResource Text2}" TextWrapping="Wrap"><Run Text="{Binding PreviewBefore, Mode=OneWay}" /><Run Text="{Binding PreviewWords, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" /><Run Text="{Binding PreviewAfter, Mode=OneWay}" /></TextBlock>
                     </Border>
-                    <Button Name="DialogMailOpen" Classes="link" HorizontalAlignment="Left" MinHeight="36" FontSize="13" Content="{Binding MailOpenText}"
-                            IsVisible="{Binding IsMail}"
+                    <Button Name="DialogMailOpen" Classes="link" HorizontalAlignment="Left" MinHeight="36" FontSize="13" Margin="-10,-4,0,-6" Content="{Binding MailOpenText}"
                             Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).OpenMailOriginalCommand}"
                             CommandParameter="{Binding}" />
-                    <TextBlock Classes="caption" Text="{Binding WritesHeading}" IsVisible="{Binding IsMail}" />
+                    </StackPanel>
+                    </views:FoldSection>
+                    <views:FoldSection Name="DialogWrites" Part="writes" Header="{Binding WritesHeading}" Summary="{Binding WritesSummary}"
+                                       IsExpanded="True" IsVisible="{Binding HasWrites}">
+                    <ItemsControl ItemsSource="{Binding Details}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="sys:String">
+                          <TextBlock Text="{Binding}" FontSize="13" LineHeight="21" Margin="0,1" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    </views:FoldSection>
+                    </StackPanel>
                     <!-- a study plan: its days and its small week, as on its card -->
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PlanFactLine}"
                                     HorizontalAlignment="Left" IsVisible="{Binding IsPlan}" />
                     <ContentControl Name="DialogPlanThumb" Content="{Binding PlanThumb}" IsVisible="{Binding IsPlan}"
                                     ContentTemplate="{StaticResource PlanThumbTemplate}" HorizontalAlignment="Left" />
-                    <ItemsControl ItemsSource="{Binding Details}" IsVisible="{Binding HasDetails}">
+                    <ItemsControl ItemsSource="{Binding Details}" IsVisible="{Binding HasPlainDetails}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="sys:String">
                           <TextBlock Classes="caption" Text="{Binding}" Margin="0,1" TextWrapping="Wrap"
@@ -2315,6 +2348,14 @@
                       </ItemsControl>
                     </StackPanel>
                   </Grid>
+                  <!-- design 31, R11: what the date and times overlap, in the cards' amber 13 px; no space when nothing does -->
+                  <ItemsControl Name="ReviseClash" ItemsSource="{Binding ClashLines}" IsVisible="{Binding HasClash}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="sys:String">
+                        <TextBlock Text="{Binding}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource CloudBadgeInk}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
                   <TextBlock Name="ReviseError" Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="13"
                              Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
                 </StackPanel>

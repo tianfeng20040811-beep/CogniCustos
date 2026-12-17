@@ -26,7 +26,7 @@ public static class OfficePdfConverter
     private static readonly string[] OfficeExtensions = [".doc", ".docx", ".ppt", ".pptx"];
 
     internal const string SaveAsZh = "请用 Office 的「另存为 → PDF」导出一份，再用资料精读打开那个 PDF。";
-    internal const string SaveAsEn = "Please export a copy with Office's \"Save as → PDF\" and open that PDF in Close reading.";
+    internal const string SaveAsEn = "Please export a copy with Office's \"Save as → PDF\" and open that PDF in Intensive reading.";
 
     public static bool IsOfficeDocument(string path) =>
         OfficeExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());

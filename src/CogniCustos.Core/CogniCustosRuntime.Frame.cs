@@ -28,6 +28,34 @@ public sealed partial class CogniCustosRuntime
         }
     }
 
+    private int _frameWarm;
+
+    /// <summary>Design 40, 10.2-4: the frame prefix warm-up has been started in this run (for checks).</summary>
+    public bool FrameWarmUpStarted => Volatile.Read(ref _frameWarm) == 1;
+
+    /// <summary>
+    /// Design 40, 10.2-4: the first time the cursor enters an ask box, the built-in model computes the intent frame's prefix in the
+    /// background, so the first sentence does not wait for it. Only with a window (<see cref="WarmUpAllowed"/>; the selftest and the
+    /// command line never set it), only when the frame is on and the model on this computer is the built-in one, once per run. It goes
+    /// past <see cref="FrameAsync"/>, so it is not counted in the light mode's times (R26). A warm-up that fails changes nothing.
+    /// </summary>
+    public async Task WarmUpFrameAsync(CancellationToken ct = default)
+    {
+        if (!WarmUpAllowed || !ClassifyByModel) return;
+        if (OnDevice.Reasoning(Models) is not IConstrainedModelProvider model || !model.Id.StartsWith("builtin:", StringComparison.Ordinal)) return;
+        if (Interlocked.Exchange(ref _frameWarm, 1) == 1) return;
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            await model.WarmUpAsync(PromptCatalog.Segment(PromptKeys.IntentFrame, "prefix"), IntentFrame.Output, ct).ConfigureAwait(false);
+            Log?.Invoke($"intent frame: prefix warmed in {clock.ElapsedMilliseconds} ms by {model.Id}");
+        }
+        catch (Exception ex)
+        {
+            Log?.Invoke($"intent frame: prefix warm-up not done ({ex.GetType().Name})");
+        }
+    }
+
     /// <summary>
     /// Design 22, R2: asks the local reasoning model (never a cloud one, R22) to fill the frame. A model that can be held to the shape
     /// is; any other is asked plainly and read strictly, once more if that fails. Timeout, exception or a broken answer: Frame is null.
@@ -71,6 +99,7 @@ public sealed partial class CogniCustosRuntime
         {
             var ms = clock.ElapsedMilliseconds;
             NoteFrameTime(ms);
+            if (raw.Length > 0) _smallAnswered = DateTime.UtcNow; // design 56: it is loaded, so the small questions after this one are quick
             Log?.Invoke($"intent frame: {(frame is null ? "failed (" + failure + ")" : frame.Act + "/" + frame.Kind)} in {ms} ms by {model.Id}");
             return new FrameCall(raw, frame, ms, model.Id, failure);
         }

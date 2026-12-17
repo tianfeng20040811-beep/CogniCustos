@@ -157,4 +157,79 @@ public static class SpokenTimes
 
     private static string Clock(int hour, int minute) =>
         hour.ToString("00", CultureInfo.InvariantCulture) + ":" + minute.ToString("00", CultureInfo.InvariantCulture);
+
+    // 22a K5 (C03): spans whose end is not after the start. Their own patterns, so the readers above (pictures, mail) are unchanged
+    private static readonly Regex CrossZh = new(
+        $@"(?<p1>{Period})?\s*(?<h1>{Hour})\s*[点时](?<m1>{Minute})?\s*(?:到|至|-|~|～|—|－)\s*(?<nd>第二天|次日)?\s*(?<p2>{Period})?\s*(?<h2>{Hour})\s*[点时](?<m2>{Minute})?",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex CrossEn = new(
+        @"(?<![\d:])(?<h1>\d{1,2})(?::(?<m1>\d{2}))?\s*(?<a1>[ap]\.?m\.?)\s*(?:-|–|~|to|until)\s*(?<nd>the next day\s*)?(?<h2>\d{1,2})(?::(?<m2>\d{2}))?\s*(?<a2>[ap]\.?m\.?)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // 40 R10: "9pm to 12", "10pm-2"; not an end with am or pm (CrossEn reads those) and not a length ("10pm to 2 hours")
+    private static readonly Regex CrossEnBare = new(
+        @"(?<![\d:])(?<h1>\d{1,2})(?::(?<m1>\d{2}))?\s*p\.?m\.?\s*(?:-|–|~|to|until|till)\s*(?<h2>\d{1,2})(?::(?<m2>\d{2}))?(?![\d:])"
+        + @"(?!\s*(?:[ap]\.?m(?![A-Za-z])|hours?\b|hrs?\b|h\b|mins?\b|minutes?\b))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>40 R10: a start of 18:00 or later and a bare end hour of 1 to 5 or 12 is an end on the next morning.</summary>
+    private static bool EveningToNight(int startHour, int endHour) => startHour >= 18 && endHour is (>= 1 and <= 5) or 12;
+
+    private static readonly Regex Cross24 = new(
+        @"(?<![\d:])(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*(?:-|–|~|到|至|to)\s*(?<nd>第二天|次日)?\s*(?<p2>凌晨)?\s*(?<h2>\d{1,2})[:：](?<m2>\d{2})(?!\d)",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 22a K5 (C03): a span in the student's words whose end is not after its start ("晚上10点到凌晨2点", "10pm-2am", "下午3点到2点").
+    /// <c>NextDay</c> when the end says so (凌晨, am, 第二天, 次日, the next day); null when the start cannot be told or the end is later.
+    /// Design 40 R10: <c>NextDay</c> too when the start is 18:00 or later and the end is a bare 1 to 5 or 12 ("晚上10点到2点",
+    /// "晚上9点到12点", "9pm to 12"), or a 24-hour end from 0:00 to 5:59 ("21:00-2:00").
+    /// </summary>
+    public static (string Text, string Start, string End, bool NextDay)? Backwards(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        foreach (Match m in CrossZh.Matches(text))
+        {
+            var p1 = m.Groups["p1"].Success ? m.Groups["p1"].Value : null;
+            if (Number(m.Groups["h1"].Value) is not { } h1 || Minutes(m.Groups["m1"]) is not { } m1 || Hour24(p1, h1) is not { } s) continue;
+            if (Number(m.Groups["h2"].Value) is not { } h2 || Minutes(m.Groups["m2"]) is not { } m2) continue;
+            var nd = m.Groups["nd"].Success;
+            var p2 = m.Groups["p2"].Success ? m.Groups["p2"].Value : null;
+            if (p2 is null && !nd && EveningToNight(s, h2)) return (m.Value.Trim(), Clock(s, m1), Clock(h2 % 12, m2), true);   // 40 R10
+            int? e = p2 is not null ? Hour24(p2, h2) : nd ? (h2 <= 23 ? h2 : null) : Hour24(p1, h2);
+            if (e is not { } end) continue;
+            if (p2 is null && !nd && end * 60 + m2 <= s * 60 + m1 && end + 12 < 24) end += 12;   // "上午十一点到一点"
+            if (end * 60 + m2 > s * 60 + m1) continue;
+            return (m.Value.Trim(), Clock(s, m1), Clock(end, m2), nd || p2 == "凌晨");
+        }
+
+        foreach (Match m in CrossEn.Matches(text))
+        {
+            if (!Half(m.Groups["h1"].Value, m.Groups["m1"], m.Groups["a1"].Value, out var sh, out var sm)) continue;
+            if (!Half(m.Groups["h2"].Value, m.Groups["m2"], m.Groups["a2"].Value, out var eh, out var em)) continue;
+            if (eh * 60 + em > sh * 60 + sm) continue;
+            return (m.Value.Trim(), Clock(sh, sm), Clock(eh, em), m.Groups["nd"].Success || m.Groups["a2"].Value.StartsWith('a') || m.Groups["a2"].Value.StartsWith('A'));
+        }
+
+        // 40 R10: "9pm to 12", "10pm-2": an evening start and a bare end that can only be the next morning
+        foreach (Match m in CrossEnBare.Matches(text))
+        {
+            if (!Half(m.Groups["h1"].Value, m.Groups["m1"], "pm", out var sh, out var sm)) continue;
+            if (!int.TryParse(m.Groups["h2"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var h2) || Minutes(m.Groups["m2"]) is not { } m2) continue;
+            if (EveningToNight(sh, h2)) return (m.Value.Trim(), Clock(sh, sm), Clock(h2 % 12, m2), true);
+        }
+
+        foreach (Match m in Cross24.Matches(text))
+        {
+            int h1 = int.Parse(m.Groups["h1"].Value, CultureInfo.InvariantCulture), mm1 = int.Parse(m.Groups["m1"].Value, CultureInfo.InvariantCulture);
+            int h2 = int.Parse(m.Groups["h2"].Value, CultureInfo.InvariantCulture), mm2 = int.Parse(m.Groups["m2"].Value, CultureInfo.InvariantCulture);
+            // only a start that is clear on its own (K1: 13:00 and later, or 0:xx); "9:00-8:00" is left to K2
+            if (h1 > 23 || h2 > 23 || mm1 > 59 || mm2 > 59 || h1 is >= 1 and <= 12 || h2 * 60 + mm2 > h1 * 60 + mm1) continue;
+            // 40 R10: an evening start and an end from 0:00 to 5:59 ("21:00-2:00") is the next morning, as "晚上9点到2点" is
+            return (m.Value.Trim(), Clock(h1, mm1), Clock(h2, mm2), m.Groups["nd"].Success || m.Groups["p2"].Success || h1 >= 18 && h2 <= 5);
+        }
+
+        return null;
+    }
 }

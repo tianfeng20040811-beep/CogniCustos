@@ -71,15 +71,20 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
         var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
         var trusted = TrustedHosts();
-        var items = CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+        var built = CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to));
+        // design 12, F13: what waits in To confirm shows too, always labelled, after the day's own items
+        var waiting = CalendarWaiting.Items(_rt.Gate.Pending(), DateOnly.FromDateTime(from), DateOnly.FromDateTime(to));
+        var marks = DayClashes(built, waiting); // design 31, R13: what each of them overlaps on its own day
+        var items = built
             .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), i.Title,
                 AllDay: i.Clock == CalendarItem.AllDay && i.Kind == CalendarItem.Entry, RawTime: i.RawTime,
-                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null, Link: LinkOf(i.Link, trusted)))
+                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null, Link: LinkOf(i.Link, trusted))
+                { Clashes = marks.GetValueOrDefault(i.Ref) ?? [] })
             .ToList();
-        // design 12, F13: what waits in To confirm shows too, always labelled, after the day's own items
-        items.AddRange(CalendarWaiting.Items(_rt.Gate.Pending(), DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+        items.AddRange(waiting
             .Select(w => new CalendarItemView($"{CalendarWaiting.Kind}:{w.ProposalId}", w.Kind == "task" ? CalendarItemView.Deadline : CalendarItemView.Entry,
-                w.Day.ToDateTime(TimeOnly.MinValue), w.Start?.ToTimeSpan(), w.End?.ToTimeSpan(), w.Title, Waiting: true, ProposalId: w.ProposalId)));
+                w.Day.ToDateTime(TimeOnly.MinValue), w.Start?.ToTimeSpan(), w.End?.ToTimeSpan(), w.Title, Waiting: true, ProposalId: w.ProposalId)
+                { Clashes = marks.GetValueOrDefault($"{CalendarWaiting.Kind}:{w.ProposalId}") ?? [] }));
         return items;
     }
 
@@ -363,7 +368,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             .Select(b => new CardItem(b.Title, FormatWhen(b.Date, b.Start, b.End)) { Ref = b.Id.ToString() })
             .ToList();
 
-        return (from.ToString("yy/MM/dd"), PromptLanguage.L("接下来两周没有安排。", "Nothing planned in the next two weeks."), items);
+        return (WhenText.Date(from), PromptLanguage.L("接下来两周没有安排。", "Nothing planned in the next two weeks."), items);
     }
 
     // ---------- calendar window: the user's own entries (written directly, no proposal) ----------
@@ -448,7 +453,10 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             var preview = _rt.Gate.Preview(proposal.Id);
             if (portal.TryGetValue(proposal.Id, out var portalCard))
             {
-                items.AddRange(PortalRows(proposal, preview, portalCard));
+                var rows = PortalRows(proposal, preview, portalCard).ToList();
+                // design 31, R8b: a card that moves one calendar entry says on its first row what the new time overlaps
+                if (rows.Count > 0 && MovedClashes(proposal, pending) is { Count: > 0 } moved) rows[0].Clashes = moved;
+                items.AddRange(rows);
                 continue;
             }
 
@@ -487,16 +495,24 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                     items[^1].EventTime = facts.Time;
                     items[^1].Place = facts.Place;
                     (items[^1].LinkHost, items[^1].LinkNote) = LinkFacts(proposal); // design 26, section 4
+                    items[^1].Said = SaidOf(proposal); // [C12] design 22, 4.1: a typed entry's basis for its card in the conversation
                     // design 07, F12: an entry from a picture carries where its date came from, and the 图片 tag
+                    // C17 (design 40, section 10): a task typed in the chat carries the 对话 tag
                     if (ImageOrigin(proposal) is { } origin)
                     {
                         items[^1].Origin = origin;
-                        items[^1].Tag ??= origin.Kind == "text" ? PromptLanguage.L("粘贴的原文", "Pasted text") : PromptLanguage.L("图片", "Picture"); // review T5
+                        items[^1].Tag ??= origin.Kind switch
+                        {
+                            "text" => PromptLanguage.L("粘贴的原文", "Pasted text"), // review T5
+                            "typed" => PromptLanguage.L("对话", "Chat"),
+                            _ => PromptLanguage.L("图片", "Picture"),
+                        };
                     }
                 }
             }
         }
 
+        FillClashes(items, pending); // design 31, R8–R9: what each waiting calendar entry overlaps, worked out now
         return (PromptLanguage.L("待确认", "To confirm"), PromptLanguage.L("没有等你决定的事。", "Nothing waiting for a decision."), items);
     }
 
@@ -534,7 +550,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     /// <summary>Design 07, F12: the basis kept in a schedule.add payload's "from" (written by the program for a picture), or null.</summary>
     private static CardOrigin? ImageOrigin(Proposal proposal)
     {
-        if (proposal.Changes is not [{ Target: PlannerTools.TargetScheduleAdd } change]) return null;
+        if (proposal.Changes is not [{ Target: PlannerTools.TargetScheduleAdd or BuiltinTools.TargetTasksAdd } change]) return null;
         try
         {
             using var doc = JsonDocument.Parse(change.Payload);
@@ -542,10 +558,19 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             if (!root.TryGetProperty("from", out var from) || from.ValueKind != JsonValueKind.Object) return null;
             string S(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
             bool B(string name) => from.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
-            if (S(from, "kind") is not ("image" or "text")) return null;
             DateTime Day(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.Today;
+            // C17 (design 40, section 10): of the tasks, only one typed in the chat shows where it came from; no end or am/pm notes
+            if (change.Target == BuiltinTools.TargetTasksAdd)
+                return S(from, "kind") == "typed"
+                    ? new CardOrigin(S(from, "words"), "said", DateTime.Today, Day(S(root, "due")), "", false, false, false, false, false) { Kind = "typed" }
+                    : null;
+            if (S(from, "kind") is not ("image" or "text")) return null;
             return new CardOrigin(S(from, "words"), S(from, "basis"), Day(S(from, "anchor")), Day(S(root, "date")), S(root, "start"),
-                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited")) { Kind = S(from, "kind"), YearInImage = B("yearInImage") };
+                B("yearAssumed"), B("slash"), B("endAssumed"), B("amPmUnclear"), B("edited"))
+            {
+                Kind = S(from, "kind"), YearInImage = B("yearInImage"),
+                EndNextDay = S(from, "endNextDay") is { Length: > 0 } nextDay ? nextDay : null,   // design 40, R11 (C03)
+            };
         }
         catch (JsonException)
         {
@@ -769,6 +794,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                 if (node["from"] is JsonObject from
                     && (node["date"]?.GetValue<string>() != DueText(draft.Date) || node["start"]?.GetValue<string>() != start || node["end"]?.GetValue<string>() != end))
                     from["edited"] = true;
+                // design 40, R11 (C03): the end said on the next day holds only while the card still runs to 23:59 for it
+                if (node["from"] is JsonObject said && end != "23:59") said.Remove("endNextDay");
                 node["date"] = DueText(draft.Date);
                 node["start"] = start;
                 node["end"] = end;
@@ -787,7 +814,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
         // what it said before goes into the proposal's record and the AI notes' activity list
         var was = string.Join(" / ", _rt.Gate.Preview(proposal.Id).Changes.Select(c => c.Line));
-        var note = PromptLanguage.L($"你改过（{DateTime.Now:MM/dd HH:mm}）。原来是：{was}", $"Edited by you ({DateTime.Now:MM/dd HH:mm}). Was: {was}");
+        var stamp = AnswerDates.Stamp(DateTime.Now, code: PromptLanguage.Code);   // design 25, R11 (C11)
+        var note = PromptLanguage.L($"你改过（{stamp}）。原来是：{was}", $"Edited by you ({stamp}). Was: {was}");
         var result = _rt.Gate.Revise(proposal.Id, changes, title, note);
         if (!result.Ok) return PromptLanguage.L("没能保存：", "Not saved: ") + result.Content;
 
@@ -986,6 +1014,16 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return (cloud.Model, cloud.BaseUrl, cloud.IsConfigured);
     }
 
+    /// <summary>12-14 review, after the push: as the cloud key's line, the mail page says "stored encrypted" only when it can be.</summary>
+    public string EmailSecretNote()
+    {
+        // 12-14 review: a saved password this computer cannot read (sealed elsewhere, or the file is broken) is said first
+        var mail = _rt.EmailAccounts;
+        if (mail.Accounts.Any(a => mail.SecretUnreadable(a.Address)))
+            return CogniCustos.Ui.Localization.Localizer.Get("Settings.Email.Secret.Unreadable");
+        return CogniCustos.Ui.Localization.Localizer.Get(SecretBox.Seal("probe") is null ? "Settings.Email.Secret.NotKept" : "Settings.Email.Secret.Note");
+    }
+
     /// <summary>Design 39, Z2: the line under the API key.</summary>
     public string CloudKeyNote()
     {
@@ -1134,6 +1172,14 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return ok ? null : message;
     }
 
+    /// <summary>12-14 review of the post-push fixes: the note about the password reaches the settings page.</summary>
+    public (string? Failure, string? Note) AddEmailAccountWithNote(string address, string host, int port, string secret,
+        int lookbackDays, bool unreadOnly)
+    {
+        var (ok, message, note) = _rt.EmailAccounts.AddAccount(address, host, port, secret, lookbackDays, unreadOnly);
+        return ok ? (null, note) : (message, null);
+    }
+
     public bool RemoveEmailAccount(string address) => _rt.EmailAccounts.Remove(address);
 
     public (bool Ok, string Message) TestEmailAccount(string address)
@@ -1189,6 +1235,23 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             ? new AnswerTranslation(text, CogniCustosRuntime.TranslatedNote())
             : null;
 
+    /// <summary>[C09] Design 22, R20: the runtime's chip for the panel.</summary>
+    private static ReplyChip? ChipOf(ChatReply reply) => reply.Chip is { } c ? new ReplyChip(c.Label, c.Id) : null;
+
+    /// <summary>Design 41, R7: the names of things on the screen in the program's sentences are the interface's own words.</summary>
+    static RuntimeShellDataSource() => InterfaceNames.Lookup ??= CogniCustos.Ui.Localization.Localizer.Get;
+
+    /// <summary>Design 40, 10.2-4: the cursor entered an ask box; the runtime warms the built-in model's frame prefix in the background.</summary>
+    public void WarmUpAsk() => _ = Task.Run(() => _rt.WarmUpFrameAsync());
+
+    /// <summary>[C09] Design 22, R20: the chip pressed goes to the runtime's button path (ChatChoiceAsync, no model).</summary>
+    public async Task<AssistantReply?> PressChipAsync(string actionId, string label)
+    {
+        var reply = await _rt.ChatChoiceAsync(actionId, label);
+        if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Route = RouteOf(reply.Route), Choices = reply.Choices, Chip = ChipOf(reply) };
+    }
+
     public async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
         var reply = await _rt.ChatReplyAsync(instruction);
@@ -1197,32 +1260,20 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
+            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy, Chip = ChipOf(reply) };
         }
 
-        if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
+        if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0 && reply.Chip is null) return null;
+        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, Open = reply.Open, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy, Chip = ChipOf(reply) };
     }
 
     // ---------- helpers ----------
 
-    private static string FormatWhen(string date, string start, string end)
-    {
-        var day = DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
-            ? parsed.ToString("MM/dd", CultureInfo.InvariantCulture)
-            : date;
-        return $"{day} {Clock(start)} – {Clock(end)}";
-    }
-
-    private static string Clock(string hhmm)
-    {
-        if (!TimeOnly.TryParse(hhmm, CultureInfo.InvariantCulture, out var time)) return hhmm;
-
-        var hour = time.Hour % 12;
-        if (hour == 0) hour = 12;
-        var suffix = time.Hour < 12 ? "am" : "pm";
-        return time.Minute == 0 ? $"{hour}{suffix}" : $"{hour}:{time.Minute:00}{suffix}";
-    }
+    // design 25, S9 (C11): R10, 24-hour clock and "–" (was "12/18 7pm – 8pm")
+    private static string FormatWhen(string date, string start, string end) =>
+        DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? WhenText.Block(parsed, start, end)
+            : $"{date} {start}–{end}";
 
     /// <summary>"From x · File y" → ("From x", "File y").</summary>
     private static (string? Source, string? File) SplitSummary(string summary)

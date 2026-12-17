@@ -21,4 +21,7 @@ public sealed record CardOrigin(string Words, string Basis, DateTime Anchor, Dat
 
     /// <summary>Real window 12-10: the year is not on the item's line but is written elsewhere in the picture or text.</summary>
     public bool YearInImage { get; init; }
+
+    /// <summary>Design 40, R11 (C03): the end said on the next day ("02:00") when the card ends at 23:59 for it, or null.</summary>
+    public string? EndNextDay { get; init; }
 }

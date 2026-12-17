@@ -22,8 +22,92 @@ internal static partial class Program
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
     }
 
+    /// <summary>[10.2] A constrained model that records its warm-ups (system text and whether the output keeps the prefix).</summary>
+    private sealed class WarmFrameModel(string id) : IConstrainedModelProvider
+    {
+        public List<string> Warmed { get; } = [];
+        public int FrameCalls { get; private set; }
+        public string Id => id;
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) => Task.FromResult("好的。");
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+
+        public Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default)
+        {
+            FrameCalls++;
+            return Task.FromResult(string.Empty);
+        }
+
+        public Task WarmUpAsync(string system, ConstrainedOutput output, CancellationToken ct = default)
+        {
+            lock (Warmed) Warmed.Add(system + (output.KeepPrefix ? "|keep" : "|plain"));
+            return Task.CompletedTask;
+        }
+    }
+
     private static async Task WarmUpChecksAsync()
     {
+        // design 40, 10.2-1 and -4: only the intent frame keeps the built-in model's prefix; it is warmed once, with a window only
+        await Check("[10.2] only the intent frame's output keeps the prefix; any other constrained output does not", () =>
+        {
+            var other = new ConstrainedOutput("root ::= \"NO\"", "{\"type\":\"string\"}", 4);
+            Console.WriteLine($"      frame keeps {IntentFrame.Output.KeepPrefix}, other keeps {other.KeepPrefix}");
+            return Task.FromResult(IntentFrame.Output.KeepPrefix && !other.KeepPrefix);
+        });
+
+        await Check("[10.2] frame warm-up: none without a window; with one, once (asked twice), the frame's own prefix, no frame call", async () =>
+        {
+            var folder = Path.Combine(AppContext.BaseDirectory, "warmf-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                var model = new WarmFrameModel("builtin:warm-test");
+                rt.AddModel(model);
+                await rt.WarmUpFrameAsync();                     // the selftest and the command line never warm
+                var withoutWindow = model.Warmed.Count;
+                rt.WarmUpAllowed = true;
+                await rt.WarmUpFrameAsync();
+                await rt.WarmUpFrameAsync();                     // once per run
+                var expected = PromptCatalog.Segment(PromptKeys.IntentFrame, "prefix") + "|keep";
+                Console.WriteLine($"      no window {withoutWindow}, window {model.Warmed.Count} warm-up(s), frame prefix {model.Warmed.FirstOrDefault() == expected}, frame calls {model.FrameCalls}, light {rt.FrameLight}");
+                return withoutWindow == 0 && model.Warmed.Count == 1 && model.Warmed[0] == expected && model.FrameCalls == 0 && rt.FrameWarmUpStarted && !rt.FrameLight;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(folder, true); } catch { }
+            }
+        });
+
+        await Check("[10.2] frame warm-up: not for a model that is not the built-in one, not with the frame off", async () =>
+        {
+            var folder = Path.Combine(AppContext.BaseDirectory, "warmo-" + Guid.NewGuid().ToString("N")[..6]);
+            var folder2 = folder + "b";
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                var ollama = new WarmFrameModel("ollama:qwen2.5:3b");
+                rt.AddModel(ollama);
+                rt.WarmUpAllowed = true;
+                await rt.WarmUpFrameAsync();
+                var off = CogniCustosRuntime.Create(folder2);
+                var builtin = new WarmFrameModel("builtin:warm-test");
+                off.AddModel(builtin);
+                off.WarmUpAllowed = true;
+                off.ClassifyByModel = false;
+                await off.WarmUpFrameAsync();
+                Console.WriteLine($"      other model {ollama.Warmed.Count}, frame off {builtin.Warmed.Count}");
+                return ollama.Warmed.Count == 0 && builtin.Warmed.Count == 0;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(folder, true); } catch { }
+                try { Directory.Delete(folder2, true); } catch { }
+            }
+        });
+
         await Check("warm-up: a fixed sentence with nothing of the student's; false without a local model", async () =>
         {
             var model = new SeenModel("NO");

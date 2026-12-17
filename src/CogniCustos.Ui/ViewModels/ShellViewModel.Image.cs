@@ -33,6 +33,22 @@ public sealed class ImageAttachment
 /// <summary>Design 07 in the shell: attach, the reason it cannot, send with a picture, cancel reading.</summary>
 public sealed partial class ShellViewModel
 {
+    /// <summary>
+    /// C13 (design 40, section 10): an answer that opens a page. Core gives only the id ("cal:day:2026-12-11"); the calendar opens on
+    /// that day with nothing else changed. An id this window does not know opens nothing.
+    /// </summary>
+    public void OpenFromAnswer(string? open)
+    {
+        const string day = "cal:day:";
+        if (open is null || !open.StartsWith(day, StringComparison.Ordinal)
+            || !DateTime.TryParseExact(open[day.Length..], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var date))
+            return;
+        Navigate(NavPage.Calendar);
+        if (StudyPlan.IsOpen) StudyPlan.BackCommand.Execute(null);
+        Calendar.ShowDay(date, string.Empty);
+    }
+
     private ImageAttachment? _attachment;
     private string _imageNotice = string.Empty;
     private bool _imageNoticeHasSettings;
@@ -242,9 +258,11 @@ public sealed partial class ShellViewModel
 
         pending.CanCancelImage = false;
         pending.InboxLink = reply?.PendingReference is not null;
-        pending.SetChoices(reply?.Choices, Ask); // #19: the picture's date and the student's differ
+        pending.SetChoices(ChoicesBesideCards(reply), Ask); // #19: the picture's date and the student's differ; [C12] 40, 3-2
         pending.SetTranslate(reply?.TranslateTo, TranslatorFor(reply)); // design 23, R19
+        pending.ClashLine = reply?.ClashLine; // design 31, R12: under the answer, not in it
         ShowAnswer(pending, reply?.Answer ?? Localizer.Get("Assistant.NoAnswer"),
             reply is null || reply.Notes.Count == 0 ? null : string.Join("\n", reply.Notes));
+        ShowCards(pending, reply); // [C12] design 22, 4.1: the card the picture put under To confirm (read again just above)
     }
 }

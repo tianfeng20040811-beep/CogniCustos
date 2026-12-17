@@ -29,12 +29,36 @@ public sealed partial class DemoShellDataSource
 
         var text = Localizer.Get("Demo.Image.Text");
         progress?.Report(new ImageAskProgress(ImageAskStage.Read, text));
-        if (instruction.Length == 0) DemoImageStaged = true;
-        return new AssistantReply(Localizer.Get("Demo.Image.Answer"), []) { PendingReference = instruction.Length == 0 ? "demo-image" : null };
+        if (instruction.Length == 0)
+        {
+            // [C12] the entry of the last picture was decided: this picture puts a new one there, under its own id, so the card
+            // under the earlier answer keeps saying what became of its own
+            if (_demoDecided.Contains(_imageRef))
+            {
+                _imageRef = $"demo-image-{++_imageCount}";
+                DemoImageEdited = false;
+            }
+
+            DemoImageStaged = true;
+        }
+
+        // [C12] design 22, 4.1: the sample answer that carries a card (the entry the picture put under To confirm)
+        return new AssistantReply(Localizer.Get("Demo.Image.Answer"), [])
+        {
+            PendingReference = instruction.Length == 0 ? _imageRef : null,
+            Cards = instruction.Length == 0 ? [_imageRef] : null,
+        };
     }
 
     /// <summary>A picture sent with no words staged the demo's entry from a picture (design 07, F12).</summary>
     public bool DemoImageStaged { get; set; }
+
+    /// <summary>[C12] The id of the picture's entry now under To confirm ("demo-image", then "demo-image-2", …).</summary>
+    private string _imageRef = "demo-image";
+
+    private int _imageCount = 1;
+
+    private bool IsImageRef(string? reference) => reference is not null && reference == _imageRef;
 
     /// <summary>Set by the demo's edit form: the date or time of the picture's entry changed (R21).</summary>
     public bool DemoImageEdited { get; set; }
@@ -42,15 +66,31 @@ public sealed partial class DemoShellDataSource
     /// <summary>The demo's pending entry from a picture: "下周四 14:00-16:00", counted from today, with no end written.</summary>
     private CardItem? ImageRow()
     {
-        if (!DemoImageStaged) return null;
-        var day = DateTime.Today.AddDays(((int)DayOfWeek.Thursday - (int)DateTime.Today.DayOfWeek + 7) % 7 + 7);
-        return new CardItem(Localizer.Get("Demo.Image.CardTitle"), string.Empty, tag: Localizer.Get("Inbox.Tag.Image"))
+        if (!DemoImageStaged || _demoDecided.Contains(_imageRef)) return null; // [C12] a decided entry leaves To confirm
+        var draft = ImageDraft();
+        var day = (draft.Date ?? ImageDay()).Date;
+        var span = WhenText.Range(CalendarItemView.ReadClock(draft.Start), CalendarItemView.ReadClock(draft.End), draft.Start.Length == 0 && draft.End.Length == 0);
+        return new CardItem(draft.Title, string.Empty, tag: Localizer.Get("Inbox.Tag.Image"))
         {
-            Ref = "demo-image",
-            Heading = Localizer.Get("Demo.Image.CardTitle"),
-            EventTime = WhenText.Date(day) + " 14:00–15:00",
-            Place = "DK A",
-            Origin = new CardOrigin(Localizer.Get("Demo.Image.Words"), "today", DateTime.Today, day, "14:00", false, false, true, false, DemoImageEdited),
+            Ref = _imageRef,
+            Heading = draft.Title,
+            EventTime = span.Length > 0 ? $"{WhenText.Date(day)} {span}" : WhenText.Date(day),
+            Place = draft.Place.Length == 0 ? null : draft.Place,
+            Origin = new CardOrigin(Localizer.Get("Demo.Image.Words"), "today", DateTime.Today, day, draft.Start, false, false, true, false, DemoImageEdited),
         };
     }
+
+    /// <summary>The picture's day: next week's Thursday ("下周四"), counted from today.</summary>
+    private static DateTime ImageDay() => DateTime.Today.AddDays(((int)DayOfWeek.Thursday - (int)DateTime.Today.DayOfWeek + 7) % 7 + 7);
+
+    /// <summary>[C12] What the picture's entry would write: as read (14:00–15:00, DK A), or as the edit form left it.</summary>
+    private PendingDraft ImageDraft() => _demoEdits.TryGetValue(_imageRef, out var edit) ? edit
+        : new PendingDraft(Localizer.Get("Demo.Image.CardTitle"), ImageDay(), "14:00", "15:00", "DK A", null, HasEvent: true, HasTask: false);
+
+    /// <summary>[C12] Design 40, 3-3: a sample card asked by its id: still under To confirm, confirmed, ignored, or not there.</summary>
+    public ChatCardState ChatCardStateOf(string reference) =>
+        PendingCard().Items.Any(i => i.Ref == reference) ? ChatCardState.Waiting
+        : _demoConfirmed.Contains(reference) ? ChatCardState.Written
+        : _demoDecided.Contains(reference) ? ChatCardState.Ignored
+        : ChatCardState.Gone;
 }

@@ -16,4 +16,12 @@ public static class CourseCodes
     /// <summary>The first code in the text, without its space and in capitals ("CAT 304" → "CAT304"); null when none.</summary>
     public static string? First(string? text) =>
         Pattern.Match(text ?? string.Empty) is { Success: true } m ? Regex.Replace(m.Value, @"\s+", "").ToUpperInvariant() : null;
+
+    /// <summary>
+    /// Design 31, R14: every code in the text, each without its space and in capitals, in the order they come and once each
+    /// ("ABC 123" and "abc123" both give "ABC123"; "abc 123" gives none).
+    /// </summary>
+    public static IReadOnlyList<string> All(string? text) =>
+        Pattern.Matches(text ?? string.Empty).Select(m => Regex.Replace(m.Value, @"\s+", "").ToUpperInvariant())
+            .Distinct(StringComparer.Ordinal).ToList();
 }

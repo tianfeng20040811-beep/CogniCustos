@@ -14,7 +14,8 @@ namespace CogniCustos.Ui.Views;
 /// </summary>
 public sealed partial class ShellView
 {
-    private const double StripMinWidth = 7 * (112 + 4);
+    // FB-31 (12-16): 100, not 112; 7 x (100 + 4) = 728 fits the 738 the page has at 1280x720 with the assistant open
+    private const double StripMinWidth = 7 * (100 + 4);
     private Control? _canvasHost;
     private Window? _hookedWindow;
     private ShellViewModel? _canvasVm;
@@ -126,7 +127,7 @@ public sealed partial class ShellView
         }
     }
 
-    /// <summary>R2h: the week strip fills the page, but no day column is narrower than 112.</summary>
+    /// <summary>R2h: the week strip fills the page, but no day column is narrower than 100 (FB-31).</summary>
     private void FitWeekStrip()
     {
         if (this.FindControl<ScrollViewer>("WeekStripScroll") is not { } scroll

@@ -2,6 +2,7 @@
 title: Important senders
 asks: where do I add an important sender; how do I set important senders; how do I remove an important sender; pick from recent senders; what happens to mail from important senders
 order: 132
+about: choosing whose mail counts as important
 ---
 Every message from a sender on this list is read: never treated as an ad, sorted, and summarised in one sentence. The list and the mail stay on this computer.
 

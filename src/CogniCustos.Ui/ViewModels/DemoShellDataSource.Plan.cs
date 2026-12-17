@@ -52,6 +52,29 @@ public sealed partial class DemoShellDataSource
     // the student's subject colours (the real source keeps them in the settings on this computer)
     private readonly List<SubjectColor> _subjectColors = [];
 
+    // ---------- design 31: material suggestions (the real source matches them by course code; the demo names them) ----------
+
+    // the study-plan entries this demo wrote into the calendar, and their task
+    private readonly Dictionary<string, string> _planEntryTasks = new(StringComparer.Ordinal);
+
+    /// <summary>The first task gets two of the demo's materials, one asked about in Close reading and one not; the others none.</summary>
+    private IReadOnlyList<PlanMaterial> DemoMaterials(string taskKey) =>
+        taskKey != "p1"
+            ? []
+            :
+            [
+                new PlanMaterial("1", KnowledgeDocument("1")?.Name ?? "1", 3, 2),
+                new PlanMaterial("2", KnowledgeDocument("2")?.Name ?? "2", null, 0),
+            ];
+
+    /// <summary>R23: a study-plan entry written from the plan shows its task's suggestions; other entries none.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<PlanMaterial>> StudyMaterialsFor(DateTime day) =>
+        CalendarEntriesKept(day, day)
+            .Where(e => _planEntryTasks.ContainsKey(e.Id))
+            .Select(e => (Key: CalendarItemView.Entry + ":" + e.Id, Materials: DemoMaterials(_planEntryTasks[e.Id])))
+            .Where(x => x.Materials.Count > 0)
+            .ToDictionary(x => x.Key, x => x.Materials, StringComparer.Ordinal);
+
     // ---------- hooks for the screenshot states and the tests ----------
 
     /// <summary>No task with a deadline: the plan page's empty state.</summary>
@@ -168,7 +191,8 @@ public sealed partial class DemoShellDataSource
         foreach (var block in writing)
         {
             var title = string.Format(Localizer.Get("Demo.Plan.EntryTitle"), plan.TaskOf(block.TaskKey)?.Title ?? block.TaskKey);
-            AddCalendarEntry(block.Date, StudyPlanText.Clock(block.Start), StudyPlanText.Clock(block.End), title);
+            if (AddCalendarEntry(block.Date, StudyPlanText.Clock(block.Start), StudyPlanText.Clock(block.End), title) is null)
+                _planEntryTasks[_entries[^1].Id] = block.TaskKey; // design 31, R23: its row shows the task's suggestions
         }
 
         _planWritten.AddRange(writing);
@@ -206,8 +230,24 @@ public sealed partial class DemoShellDataSource
             ? []
             : new[] { new UnconfirmedMaterialInfo("demo-raw-1", Localizer.Get("Demo.Raw.Title"), Localizer.Get("Demo.Raw.Kind")) };
         if (unconfirmed.Length > 0) text ??= Localizer.Get("Demo.Raw.Answer");
-        return text is null ? null : new AssistantReply(text, []) { Route = new AnswerRoute("chat", "", Basis: "question"), Unconfirmed = unconfirmed };
+        // [C09] design 22, R20: the demo shows the chip under its scripted question (the runtime reads any sentence with one future date and time)
+        var chip = instruction.Contains("明天下午三点", StringComparison.Ordinal) && instruction.TrimEnd().EndsWith('吗')
+            ? new ReplyChip(Localizer.Current == Localizer.English
+                ? $"Add to calendar: {WhenText.Date(DateTime.Today.AddDays(1))}, 15:00"   // design 40, 10.1-2: the runtime's wording
+                : $"加进日历：{WhenText.Date(DateTime.Today.AddDays(1))} 15:00", "chip:demo")
+            : null;
+        // the demo has no answer of its own (AskAsync gives none): with a chip the panel shows its own line and the chip under it
+        return text is null && chip is null ? null
+            : new AssistantReply(text ?? string.Empty, []) { Route = new AnswerRoute("chat", "", Basis: "question"), Unconfirmed = unconfirmed, Chip = chip };
     }
+
+    /// <summary>
+    /// [C09] Design 22, R20: the demo has no checked title for its chip, so a press asks for one (T3), as the runtime does; it stages nothing.
+    /// </summary>
+    public Task<AssistantReply?> PressChipAsync(string actionId, string label) =>
+        Task.FromResult<AssistantReply?>(actionId == "chip:demo"
+            ? new AssistantReply("这件事叫什么？", []) { Route = new AnswerRoute("planner", "", Basis: "chip") }
+            : null);
 
     private readonly HashSet<string> _demoRawDone = [];
 
@@ -360,7 +400,7 @@ public sealed partial class DemoShellDataSource
         var tasks = PlannedTasks()
             .Select(t => new PlanTask(t.Key, Localizer.Get(t.TitleKey), today.AddDays(t.DueInDays),
                 (t.Blocks, t.Minutes) switch { (3, 90) => "exam", (2, 90) => "work", _ => "other" }, t.Blocks, t.Minutes,
-                t.DueInDays < 0 ? -t.DueInDays : null))
+                t.DueInDays < 0 ? -t.DueInDays : null) { Materials = DemoMaterials(t.Key) })
             .ToList();
         var shortfalls = missing.Select(m => m with { Title = Localizer.Get(_planTasks.FirstOrDefault(t => t.Key == m.TaskKey)?.TitleKey ?? m.Title) }).ToList();
 

@@ -33,6 +33,11 @@ public static class AnswerLanguage
     private static string QuestionLine(string? message)
     {
         var text = message ?? string.Empty;
+        // C06 ruling 3 (22a P11) follow-up, line A 12-17: a notice pasted first and the request after it ("<notice>\n帮我加进日历"):
+        // the request is the student's own line, so it sets the language, as R15 keeps a pasted paragraph from setting it
+        if (text.Contains('\n') && CogniCustosRuntime.SplitAttached(text) is { } parts
+            && !text.TrimStart().StartsWith(parts.Words.Split('\n')[0].Trim(), StringComparison.Ordinal))
+            text = parts.Words;
         var line = text.Replace("\r", "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
         if (line.Length > 200) line = line[..200];
         return line.Any(char.IsLetter) ? line : text;
@@ -41,8 +46,25 @@ public static class AnswerLanguage
     /// <summary>12-14 ruling: the question is English, read from the same line as <see cref="Of"/>.</summary>
     public static bool IsEnglishQuestion(string? question) => IsEnglish(QuestionLine(question));
 
-    /// <summary>The message names a language itself ("翻成英文", "in Malay"): no last line, no check.</summary>
-    public static bool Named(string? message) => ReaderPromptRules.NamesLanguage(message ?? string.Empty);
+    /// <summary>
+    /// The message names a language itself ("翻成英文", "in Malay"): no last line, no check. FB-19 (3) (12-16 Fable): only
+    /// asking for the answer's language counts, so a message that names the language the student asks, types or searches in
+    /// does not ("用中文问英文资料行吗", "Can I ask in Chinese about English materials?"; Q10 of the how-to set was answered in
+    /// Chinese by 3B and 7B). <see cref="ReaderPromptRules.NamesLanguage"/> stays as it is.
+    /// </summary>
+    public static bool Named(string? message)
+    {
+        var text = message ?? string.Empty;
+        return ReaderPromptRules.NamesLanguage(text) && !AsksInLanguage.IsMatch(text);
+    }
+
+    /// <summary>FB-19 (3): a language followed by 问、提问、输入、搜、查; "in {language}" within 20 characters after ask, type,
+    /// search or speak.</summary>
+    private static readonly Regex AsksInLanguage = new(
+        @"(?:中文|汉语|华语|简体|繁体|英文|英语|马来文|马来语|日文|日语|韩文|韩语|法文|法语|德文|德语|(?:西班牙|阿拉伯|泰米尔|淡米尔)[文语]?)\s*(?:提问|问(?!题)|输入|搜|查)"
+        + @"|\b(?:ask(?:s|ed|ing)?|typ(?:e|es|ed|ing)|search(?:es|ed|ing)?|speak(?:s|ing)?|spoke)\b.{0,20}?\bin\s+"
+        + @"(?:english|chinese|mandarin|malay|melayu|bahasa|japanese|korean|french|german|spanish|arabic|tamil)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>R16: the last line of the chat turn's user message.</summary>
     public static string ChatLine(string code) => code == "en"
@@ -89,7 +111,7 @@ public static class AnswerLanguage
     private static readonly Regex SentenceStart = new(@"(?:^|[.!?:;]\s*|\n\s*)$", RegexOptions.CultureInvariant);
 
     /// <param name="seen">12-14 ruling: when given, a word of another language that stands in the question or the
-    /// material, or that starts with a capital away from the start of a sentence (a name: "Yang Li", "Lim Dan Ni"), is not
+    /// material, or that starts with a capital away from the start of a sentence (a name: "Yang Qiu", "Ooi Dan Mei"), is not
     /// counted as that language.</param>
     private static (int English, int Other) SmallWords(string text, string? seen = null)
     {

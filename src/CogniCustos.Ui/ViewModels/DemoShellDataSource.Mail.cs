@@ -169,7 +169,7 @@ public sealed partial class DemoShellDataSource
             var reference = card.Key == "mail:demo-01" ? "demo-1" : card.Key;
             var name = InboxEntry.MailCategoryText(card.Category) + Localizer.Get("Mail.Demo.Colon") + card.Subject;
             var lines = new List<string> { string.Format(Localizer.Get("Mail.Demo.Task"), name) };
-            if (card.HasEvent && card.Date is { } d) lines.Add(string.Format(Localizer.Get("Mail.Demo.Entry"), $"{d:MM/dd} {card.Start}–{card.End}", name));
+            if (card.HasEvent && card.Date is { } d) lines.Add(string.Format(Localizer.Get("Mail.Demo.Entry"), WhenText.Block(d, card.Start, card.End), name));
             // one row per card, like the sample's other items; the second line that would be written goes to the details
             yield return new CardItem(lines[0], string.Empty, null, lines.Count > 1 ? lines[1] : null, tag: Localizer.Get("Card.Tag.Mail"))
             {

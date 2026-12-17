@@ -123,10 +123,12 @@ public sealed partial class CogniCustosRuntime
 
     /// <summary>
     /// 22a S6-2, change words (line F 12-10 18:40): the assistant says it changed or cancelled something ("已经改到周五", "已取消",
-    /// "I've moved it"). The school's own arrangement ("老师把考试改到 20 日了") is not the assistant's.
+    /// "I've moved it"). The school's own arrangement ("老师把考试改到 20 日了") is not the assistant's. 12-17 (coordinator 08:55, S6-2
+    /// on a turn that staged a card): "I've also moved", "it has already been cancelled": also, already, just or now may stand
+    /// before the verb.
     /// </summary>
     internal static readonly Regex ChangedClaim = new(
         @"(?<!(?:学校|学院|院系|系里|教务|老师|教授|讲师|助教|辅导员|校方|官方|主办方)[^。！!？?\n]{0,8})(?:已经?|帮你|为你|给你)[^。！!？?\n]{0,24}?(?:改到|改成(?!英文|中文|英语|汉语|马来文|马来语|繁体|简体)|改为|改至|挪到|调到|换到|推迟到|提前到|延到|更新了|取消了|删除了|删掉了|去掉了)|已取消"
-        + @"|\b(?:I(?:'ve| have)?|it(?:'s| has| is)|this(?:'s| has| is)|they(?:'ve| have| are)|the (?:\w+ )?(?:event|lecture|class|meeting|entry|item)(?:'s| has| is| has been)?)\s+(?:been\s+|now\s+)?(?:moved|rescheduled|changed|updated|cancelled|canceled|removed|deleted)\b",
+        + @"|\b(?:I(?:'ve| have)?|it(?:'s| has| is)|this(?:'s| has| is)|they(?:'ve| have| are)|the (?:\w+ )?(?:event|lecture|class|meeting|entry|item)(?:'s| has| is| has been)?)\s+(?:(?:also|already|just|now|been)\s+){0,3}(?:moved|rescheduled|changed|updated|cancelled|canceled|removed|deleted)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

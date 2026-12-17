@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using CogniCustos.Ui.Localization;
+using CogniCustos.Ui.Mvvm;
 using CogniCustos.Ui.ViewModels;
 
 namespace CogniCustos.Ui.Views;
@@ -25,7 +26,11 @@ public static class ImagePicker
         return files.Count == 0 ? null : files[0].TryGetLocalPath();
     }
 
-    /// <summary>The prepared picture, or the key of the sentence that says why not.</summary>
+    /// <summary>
+    /// The prepared picture, or the key of the sentence that says why not. A phone photo is turned upright by its
+    /// JPEG orientation first, the same way as the avatar (design 08, A2 and A7): Avalonia does not read it, so a
+    /// photo taken upright reached the text reader and the model on its side (line D, 12-17, open questions 694–695).
+    /// </summary>
     public static (ImageAttachment? Image, string? ProblemKey) Load(string path)
     {
         try
@@ -33,9 +38,10 @@ public static class ImagePicker
             var info = new FileInfo(path);
             if (!info.Exists) return (null, "Composer.Image.NotImage");
             if (info.Length > ImageAttachment.MaxFileBytes) return (null, "Composer.Image.TooBig");
-            using var stream = File.OpenRead(path);
+            var file = File.ReadAllBytes(path);
+            using var stream = new MemoryStream(file, writable: false);
             using var bitmap = new Bitmap(stream);
-            return (FromBitmap(bitmap, Path.GetFileName(path)), null);
+            return (FromBitmap(bitmap, Path.GetFileName(path), AvatarImage.JpegOrientation(file)), null);
         }
         catch (Exception)
         {
@@ -43,17 +49,30 @@ public static class ImagePicker
         }
     }
 
-    public static ImageAttachment FromBitmap(Bitmap bitmap, string name)
+    /// <summary>
+    /// Scales the long side to 1600 first and turns afterwards, so the turn works on the smaller picture; the turned
+    /// picture is only drawn and saved, never scaled again. Orientation 3, 6 or 8 turns; anything else keeps it as it is.
+    /// </summary>
+    public static ImageAttachment FromBitmap(Bitmap bitmap, string name, int orientation = 1)
     {
         var size = bitmap.PixelSize;
         var scale = Math.Min(1.0, (double)ImageAttachment.MaxSide / Math.Max(size.Width, size.Height));
         var target = new PixelSize(Math.Max(1, (int)(size.Width * scale)), Math.Max(1, (int)(size.Height * scale)));
         using var scaled = scale < 1.0 ? bitmap.CreateScaledBitmap(target) : null;
         var use = scaled ?? bitmap;
+        var turn = orientation is 3 or 6 or 8;
+        using var upright = turn ? AvatarImage.Upright(use, orientation) : null;
         using var png = new MemoryStream();
-        use.Save(png);
+        (upright ?? use).Save(png);
         var thumbScale = Math.Min(1.0, 96.0 / Math.Max(target.Width, target.Height));
-        var thumb = bitmap.CreateScaledBitmap(new PixelSize(Math.Max(1, (int)(target.Width * thumbScale)), Math.Max(1, (int)(target.Height * thumbScale))));
-        return new ImageAttachment(name, target.Width, target.Height, png.ToArray(), thumb);
+        var small = bitmap.CreateScaledBitmap(new PixelSize(Math.Max(1, (int)(target.Width * thumbScale)), Math.Max(1, (int)(target.Height * thumbScale))));
+        Avalonia.Media.IImage thumb = small;
+        if (turn)
+        {
+            using (small) thumb = AvatarImage.Upright(small, orientation);
+        }
+
+        var sideways = orientation is 6 or 8;
+        return new ImageAttachment(name, sideways ? target.Height : target.Width, sideways ? target.Width : target.Height, png.ToArray(), thumb);
     }
 }

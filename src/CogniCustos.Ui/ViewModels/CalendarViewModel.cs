@@ -78,6 +78,24 @@ public sealed class CalendarDay : ObservableObject
     public string MoreText => "+" + (_entryCount - Chips.Count).ToString(CultureInfo.InvariantCulture);
 
     public bool IsOtherDay => !_isToday;
+
+    /// <summary>Design 58: an overlap on this day: the count (all a narrow month shows) turns amber and bold.</summary>
+    public bool HasClash { get; init; }
+
+    /// <summary>Design 58: one word at most beside the number: 重叠 when no chip shows the overlap, or else 较满.</summary>
+    public string Mark { get; init; } = string.Empty;
+
+    public bool HasMark => Mark.Length > 0;
+
+    public bool MarkIsClash { get; init; }
+
+    /// <summary>The word in a narrow month, under the count: no chip is drawn there, so any overlap says it.</summary>
+    public string NarrowMark { get; init; } = string.Empty;
+
+    public bool HasNarrowMark => NarrowMark.Length > 0;
+
+    /// <summary>Design 58: the hover on the day, away from its chips; null when the day has nothing to say.</summary>
+    public string? Tip { get; init; }
 }
 
 /// <summary>One entry in the selected day's list, with its own edit and two-step delete.</summary>
@@ -146,6 +164,28 @@ public sealed class CalendarEntryRow : ObservableObject
     public string JoinText => Localizer.Get("Link.Join");
 
     public RelayCommand JoinCommand { get; }
+
+    /// <summary>Design 31, R23: a study-plan block's material suggestions (two at most); empty for any other entry.</summary>
+    public IReadOnlyList<PlanMaterialLink> Materials { get; init; } = [];
+
+    public bool HasMaterials => Materials.Count > 0;
+
+    /// <summary>
+    /// Design 31, R13: what the source says this entry overlaps on its day; the row then shows <see cref="ClashMark"/> after its
+    /// time, and the card's sentences when the mark is hovered.
+    /// </summary>
+    public IReadOnlyList<ClashInfo> Clashes { get; init; } = [];
+
+    public bool HasClash => Clashes.Count > 0;
+
+    public string ClashMark => Localizer.Get("Clash.Mark");
+
+    public string ClashTip => string.Join("\n", ClashText.Lines(Clashes));
+
+    /// <summary>Design 58: the hover on the row and on its title: the whole name; with an overlap, the time and with what too.</summary>
+    public string Tip { get => _tip ?? Title; init => _tip = value; }
+
+    private readonly string? _tip;
 }
 
 /// <summary>
@@ -204,6 +244,22 @@ public sealed class CalendarDayRow : ObservableObject
     public string DoneName => Localizer.Get("Tasks.MarkDone");
 
     public string OpenTasksName => Localizer.Get("Reminder.OpenTasks");
+
+    /// <summary>Design 31, R23: the entry's study-plan suggestions (from its own row); empty for every other row.</summary>
+    public IReadOnlyList<PlanMaterialLink> Materials => Entry?.Materials ?? [];
+
+    /// <summary>
+    /// Design 31, R13: a waiting row that overlaps something shows <see cref="ClashMark"/> after its time (an entry's mark is on the
+    /// entry's own row); a deadline row never does, nor one on a day that is over (design 58, R9).
+    /// </summary>
+    public bool HasClash { get; init; }
+
+    public string ClashMark => Localizer.Get("Clash.Mark");
+
+    public string ClashTip => string.Join("\n", ClashText.Lines(Item.Clashes));
+
+    /// <summary>Design 58: the hover on the row and on its title, as on an entry's own row.</summary>
+    public string Tip => HasClash ? DayMarks.TipOf(Item) : Title;
 }
 
 /// <summary>One week row (always seven cells, so the grid never reflows).</summary>
@@ -273,6 +329,9 @@ public sealed class CalendarViewModel : ObservableObject
     private string _formLink = string.Empty;
     private string _message = string.Empty;
     private bool _messageIsError;
+    private (DateTime Day, TimeSpan Start, TimeSpan End, string? Except)? _formClashKey;
+    private IReadOnlyList<string> _formClashLines = [];
+    private bool _fillingForm;
 
     /// <summary>
     /// Connect the window to where entries live. <paramref name="changed"/> runs after every
@@ -303,6 +362,9 @@ public sealed class CalendarViewModel : ObservableObject
 
     /// <summary>Design 12, F13: a waiting row's button.</summary>
     public event Action? InboxRequested;
+
+    /// <summary>Design 31, R24: a suggestion under a study-plan block was clicked: open that material at this page (null: page 1).</summary>
+    public event Action<string, int?>? MaterialRequested;
 
     public DateTime SelectedDate => _selectedDate;
 
@@ -339,15 +401,8 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(HeaderTitle));
     }
 
-    public string SelectedDayTitle
-    {
-        get
-        {
-            var headers = WeekdayHeaders;
-            var weekday = headers[((int)_selectedDate.DayOfWeek + 6) % 7];
-            return $"{_selectedDate:yyyy-MM-dd} {weekday}";
-        }
-    }
+    /// <summary>Design 25, R10 (C11): the selected day the tasks page's way, "12月17日 周四" / "Thu 17 Dec".</summary>
+    public string SelectedDayTitle => WhenText.Date(_selectedDate);
 
     public string DayEmptyText => Localizer.Get("Calendar.Day.Empty");
 
@@ -368,20 +423,35 @@ public sealed class CalendarViewModel : ObservableObject
     public string FormTitle
     {
         get => _formTitle;
-        set => Set(ref _formTitle, value ?? string.Empty);
+        set
+        {
+            if (Set(ref _formTitle, value ?? string.Empty)) CheckFormClashes();
+        }
     }
 
     public string FormStart
     {
         get => _formStart;
-        set => Set(ref _formStart, value ?? string.Empty);
+        set
+        {
+            if (Set(ref _formStart, value ?? string.Empty)) CheckFormClashes();
+        }
     }
 
     public string FormEnd
     {
         get => _formEnd;
-        set => Set(ref _formEnd, value ?? string.Empty);
+        set
+        {
+            if (Set(ref _formEnd, value ?? string.Empty)) CheckFormClashes();
+        }
     }
+
+    /// <summary>Design 31, R11: what the form's day and times overlap, in the cards' words (two named, then how many more).</summary>
+    public IReadOnlyList<string> FormClashLines => _formClashLines;
+
+    /// <summary>R11: shown under the two times only when there is an overlap; saving is never held back by it.</summary>
+    public bool HasFormClash => _formClashLines.Count > 0;
 
     /// <summary>Design 26, R15: the class link as typed; empty is no link (and removes one when editing).</summary>
     public string FormLink
@@ -487,6 +557,7 @@ public sealed class CalendarViewModel : ObservableObject
         {
             DayEntries.Clear();
             DayRows.Clear();
+            DayNote = string.Empty;
         }
         else
         {
@@ -515,22 +586,50 @@ public sealed class CalendarViewModel : ObservableObject
                     OnPropertyChanged(nameof(SelectedDate));
                 }
 
+                CheckFormClashes(again: true);
                 return;
             }
 
             _shownDate = _selectedDate;
 
+            // design 31, R23: the day's study-plan suggestions, asked once for the day; a source that cannot answer shows none
+            IReadOnlyDictionary<string, IReadOnlyList<PlanMaterial>> materials;
+            try
+            {
+                materials = _source.StudyMaterialsFor(_selectedDate);
+            }
+            catch (Exception)
+            {
+                materials = new Dictionary<string, IReadOnlyList<PlanMaterial>>();
+            }
+
             DayEntries.Clear();
             DayRows.Clear();
 
-            var rows = entries.ToDictionary(e => CalendarItemView.Entry + ":" + e.Id, e => new CalendarEntryRow(e, BeginEdit, Delete, Join));
+            // design 58: a day that is over is not marked; the line at the top and the rows' marks come from the same rows
+            var today = _today().Date;
+            var live = _selectedDate >= today;
+            DayNote = new DayMarks(_selectedDate, items, today).Note;
+            // design 31, R13: what the source says an entry overlaps on the day goes on the entry's own row
+            var marks = items.Where(i => live && !i.Waiting && i.HasClash)
+                .GroupBy(i => i.Ref, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            var rows = entries.ToDictionary(e => CalendarItemView.Entry + ":" + e.Id, e => new CalendarEntryRow(e, BeginEdit, Delete, Join)
+            {
+                Materials = materials.TryGetValue(CalendarItemView.Entry + ":" + e.Id, out var found)
+                    ? found.Take(StudyMaterialLinks).Select(m => new PlanMaterialLink(m, OpenMaterial)).ToList()
+                    : [],
+                Clashes = marks.TryGetValue(CalendarItemView.Entry + ":" + e.Id, out var over) ? over.Clashes : [],
+                Tip = over is null ? e.Title : DayMarks.TipOf(over),
+            });
             foreach (var row in rows.Values) DayEntries.Add(row);
             foreach (var item in items)
             {
                 if (item.Waiting)
                 {
                     // design 12, F13: labelled, and the one button goes to To confirm
-                    DayRows.Add(new CalendarDayRow(item, null, null, null) { InboxCommand = new RelayCommand(() => InboxRequested?.Invoke()) });
+                    DayRows.Add(new CalendarDayRow(item, null, null, null)
+                        { InboxCommand = new RelayCommand(() => InboxRequested?.Invoke()), HasClash = live && item.HasClash });
                     continue;
                 }
 
@@ -552,15 +651,36 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedDayTitle));
         OnPropertyChanged(nameof(SelectedDayLong));
         OnPropertyChanged(nameof(SelectedDate));
+        CheckFormClashes(again: true); // design 31, R11: the day was read again
     }
+
+    private string _dayNote = string.Empty;
+
+    /// <summary>Design 58: one amber line under the day's date: how many of its entries overlap, and that the day is full.</summary>
+    public string DayNote
+    {
+        get => _dayNote;
+        private set
+        {
+            if (Set(ref _dayNote, value)) OnPropertyChanged(nameof(HasDayNote));
+        }
+    }
+
+    public bool HasDayNote => _dayNote.Length > 0;
 
     private void Join(CalendarEntryRow row)
     {
         if (row.Entry.Link is { } link) LinkRequested?.Invoke(link);
     }
 
+    /// <summary>Design 31, section 4: at most this many suggestions under a study-plan block.</summary>
+    private const int StudyMaterialLinks = 2;
+
+    private void OpenMaterial(PlanMaterial material) => MaterialRequested?.Invoke(material.DocumentId, material.Page);
+
     private void BeginEdit(CalendarEntryRow row)
     {
+        _fillingForm = true;
         _editingId = row.Entry.Id;
         FormTitle = row.Entry.Title;
         FormStart = row.Entry.Start;
@@ -568,10 +688,13 @@ public sealed class CalendarViewModel : ObservableObject
         FormLink = row.Entry.Link?.Url ?? string.Empty;
         Message = string.Empty;
         NotifyFormMode();
+        _fillingForm = false;
+        CheckFormClashes();
     }
 
     private void ResetForm()
     {
+        _fillingForm = true;
         _editingId = null;
         FormTitle = string.Empty;
         FormStart = "09:00";
@@ -579,6 +702,49 @@ public sealed class CalendarViewModel : ObservableObject
         FormLink = string.Empty;
         Message = string.Empty;
         NotifyFormMode();
+        _fillingForm = false;
+        CheckFormClashes();
+    }
+
+    /// <summary>
+    /// Design 31, R11: the hint under the two times. Worked out when both times can be read and the end is after the start (an
+    /// entry being changed leaves itself out, R5); again when the day or a time changes (the same values are not asked twice),
+    /// and with <paramref name="again"/> each time the day is read again. A data source that fails reads as no overlap.
+    /// The add form starts filled with 09:00–10:00, so it is asked only once the form is in use: a title typed, or an entry
+    /// being changed; an untouched form on a day with a nine o'clock class says nothing.
+    /// </summary>
+    private void CheckFormClashes(bool again = false)
+    {
+        if (_fillingForm) return;
+        var inUse = IsEditing || _formTitle.Trim().Length > 0;
+        (DateTime Day, TimeSpan Start, TimeSpan End, string? Except)? key =
+            _source is not null && inUse && TryParseTime(_formStart, out var start) && TryParseTime(_formEnd, out var end) && end > start
+                ? (_selectedDate, start, end, _editingId is { } id ? $"{CalendarItemView.Entry}:{id}" : null)
+                : null;
+        if (!again && key == _formClashKey) return;
+        _formClashKey = key;
+
+        IReadOnlyList<ClashInfo> found = [];
+        string? full = null;
+        try
+        {
+            if (key is { } at)
+            {
+                found = _source!.Clashes(at.Day, at.Start, at.End, at.Except);
+                // design 58: the day with this entry in it: its calendar rows without the one being changed, and this one
+                if (at.Day >= _today().Date)
+                    full = DayLoad.Of(_source.CalendarItems(at.Day, at.Day).Where(i => !i.Waiting && i.Ref != at.Except), at.Start, at.End)
+                        .Sentence("Day.Full.With");
+            }
+        }
+        catch (Exception)
+        {
+            found = [];
+        }
+
+        _formClashLines = full is null ? ClashText.Lines(found) : [.. ClashText.Lines(found), full];
+        OnPropertyChanged(nameof(FormClashLines));
+        OnPropertyChanged(nameof(HasFormClash));
     }
 
     private void NotifyFormMode()
@@ -1014,14 +1180,21 @@ public sealed class CalendarViewModel : ObservableObject
             {
                 var date = start.AddDays(week * 7 + day);
                 var entries = byDay.TryGetValue(date.Date, out var found) ? found : [];
+                var marks = new DayMarks(date, entries, today, CalendarDay.MaxChips);
                 var cell = new CalendarDay
                 {
+                    HasClash = marks.HasClash,
+                    Mark = marks.Word,
+                    MarkIsClash = marks.Hidden,
+                    NarrowMark = marks.NarrowWord,
+                    Tip = marks.Tip,
                     Date = date,
                     Number = date.Day.ToString(CultureInfo.InvariantCulture),
                     InMonth = date.Month == _month,
                     IsToday = date.Date == today,
                     IsSelected = date.Date == _selectedDate,
-                    Chips = entries.Take(CalendarDay.MaxChips).Select(e => new DayChip(e.Title, e.IsDeadline, e.Waiting)).ToList(),
+                    Chips = entries.Take(CalendarDay.MaxChips).Select(e => new DayChip(e.Title, e.IsDeadline, e.Waiting)
+                        { ClashTip = date.Date >= today && e.HasClash ? DayMarks.TipOf(e) : null }).ToList(),
                     EntryCount = entries.Count(e => !e.Waiting), // F13: waiting items are not counted
                 };
                 cell.SelectCommand = new RelayCommand(() => SelectDay(cell.Date));

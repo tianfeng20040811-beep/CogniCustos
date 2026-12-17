@@ -67,14 +67,42 @@ internal static partial class SelfCheck
             var wav = Path.Combine(folder, "silence.wav");
             using (var writer = new WaveFileWriter(wav, new WaveFormat(16000, 16, 1))) writer.Write(new byte[32000], 0, 32000);
             var voice = Captured(() => VoiceCheck.RunFile(["--voice-file", wav, "--speech-model", Path.Combine(folder, "missing-model.bin")]));
+            // 12-14 review: the error exits start with the header too: a file that is not there, a wrong format, not a wav at all
+            var voiceMissing = Captured(() => VoiceCheck.RunFile(["--voice-file", Path.Combine(folder, "not-there.wav")]));
+            var stereo = Path.Combine(folder, "stereo.wav");
+            using (var writer = new WaveFileWriter(stereo, new WaveFormat(44100, 16, 2))) writer.Write(new byte[4000], 0, 4000);
+            var voiceFormat = Captured(() => VoiceCheck.RunFile(["--voice-file", stereo]));
+            var notWav = Path.Combine(folder, "not-a-wav.wav");
+            File.WriteAllText(notWav, "made-up text, not audio");
+            var voiceNotWav = Captured(() => VoiceCheck.RunFile(["--voice-file", notWav]));
+            // 12-14 review of the post-push fixes: --after-llm with a model file that is not there
+            var voiceNoLlm = Captured(() => VoiceCheck.RunFile(["--voice-file", wav, "--after-llm", Path.Combine(folder, "not-there.gguf")]));
+            var noLlmTold = voiceNoLlm.Contains("llm model not found: not-there.gguf");
 
             // a made-up page and a model name Ollama cannot have: the run stops after the header, without loading a model
             var pdf = Path.Combine(folder, "made-up-page.pdf");
             BuildTextPdf(pdf, ["A made-up page about stacks. A stack keeps the last item on top."]);
             var evidence = Captured(() => ReaderEvidenceCheck.Run(["--reader-evidence", pdf, "1", "explain", "--model", "made-up-missing:0b"]));
+            // 12-14 review: a points file another program holds shut stops the run with one line, not the exception and its path
+            var points = Path.Combine(folder, "made-up-points.txt");
+            File.WriteAllText(points, "stack||A stack keeps the last item on top.");
+            string evidenceBusy;
+            using (new FileStream(points, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                evidenceBusy = Captured(() => ReaderEvidenceCheck.Run(["--reader-evidence", pdf, "1", "--points", points, "--model", "made-up-missing:0b"]));
+            var busyTold = evidenceBusy.Contains("cannot read a file: IOException");
+            // 12-14 review of the post-push fixes: the usage line starts with the header too
+            var evidenceUsage = Captured(() => ReaderEvidenceCheck.Run(["--reader-evidence"]));
+            var usageTold = evidenceUsage.Contains("usage: --reader-evidence");
 
             var problems = new List<string>(wrong);
-            foreach (var (name, output) in new[] { ("--voice-file", voice), ("--reader-evidence", evidence) })
+            if (!usageTold) problems.Add("--reader-evidence (usage) does not print the usage line");
+            if (!noLlmTold) problems.Add("--voice-file --after-llm (no file) does not say the model file is not there");
+            if (!busyTold) problems.Add("--reader-evidence (busy file) does not say it cannot read the file");
+            foreach (var (name, output) in new[]
+                     {
+                         ("--voice-file", voice), ("--voice-file (no file)", voiceMissing), ("--voice-file (stereo)", voiceFormat),
+                         ("--voice-file (not a wav)", voiceNotWav), ("--voice-file (no llm file)", voiceNoLlm), ("--reader-evidence", evidence), ("--reader-evidence (busy file)", evidenceBusy), ("--reader-evidence (usage)", evidenceUsage),
+                     })
             {
                 var lines = output.Replace("\r", "").Split('\n');
                 if (lines.Length < 3 || !lines[0].StartsWith("build : ", StringComparison.Ordinal) || !lines[1].StartsWith("model : ", StringComparison.Ordinal)

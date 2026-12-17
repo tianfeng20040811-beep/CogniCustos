@@ -296,7 +296,7 @@ internal static partial class Program
                 ("跟助手说一句就能加日程吗", "chat-schedule"), ("Can I add a calendar entry by chatting?", "chat-schedule"),
                 ("截图里的考试时间能加进日历吗", "picture-schedule"), ("How do I add events from a screenshot?", "picture-schedule"),
                 ("线上课的链接在哪里点", "online-class"), ("How do I join an online class?", "online-class"),
-                ("页码目录怎么改名", "reader-pages"), ("How do I flag a page in close reading?", "reader-pages"),
+                ("页码目录怎么改名", "reader-pages"), ("How do I flag a page in intensive reading?", "reader-pages"),
                 ("讲解的依据在哪里看", "reader-evidence"), ("How do I check an explanation against the page?", "reader-evidence"),
                 ("讲解怎么导出成文件", "reader-save"), ("How do I export an explanation?", "reader-save"),
                 ("回答的语言不对怎么办", "other-language"), ("The answer came in the wrong language, what do I do?", "other-language"),
@@ -321,6 +321,37 @@ internal static partial class Program
             var asked = Route("帮我把图片里的通知加进日历");
             Console.WriteLine($"      how {how}, with a time {timed}, a request {asked}");
             return Task.FromResult(how == RequestRoute.HowTo && timed == RequestRoute.Planner && asked == RequestRoute.Planner);
+        });
+
+        await Check("design 42 (5.4, X1): a how question about deadlines goes to the guide by the rules; deadlines asked about or set do not", () =>
+        {
+            RequestRoute? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s))?.Route;
+            var how = new[] { "How do I add a deadline?", "How can I change a deadline?", "怎么加截止日期", "截止日期怎么设置？", "How do I set a due date for a task?" };
+            var notHow = new[]
+            {
+                "Is there a deadline for the SAD report?", "有没有截止日期？", "What deadlines do I have this week?", "我这周有哪些截止？",
+                "Add a deadline for the SAD report on Friday", "把SAD报告的截止日期改到周五", "How do I add the SAD deadline on Friday 3pm?",
+                "I'm in the middle of my report",
+            };
+            var wrong = how.Where(q => Route(q) != RequestRoute.HowTo).Select(q => $"{q} -> {Route(q)}")
+                .Concat(notHow.Where(q => Route(q) == RequestRoute.HowTo).Select(q => $"{q} -> how-to")).ToList();
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("FB-09: 怎么还、怎么没、怎么办、怎么回事 and the like do not open a how question; 怎么样才能 and 该怎么 still do", () =>
+        {
+            RequestRoute? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s))?.Route;
+            var notHow = new[]
+            {
+                "怎么还没加进日历？", "怎么没把作业加进日历", "怎么办，我把考试加错了", "怎么回事，加进日历的组会不见了", "怎么又把组会加了两遍",
+                "怎么样了，组会加进日历了吗", "怎么不把作业加进日历",
+            };
+            var how = new[] { "怎么把图片里的通知加进日历", "怎么样才能把图片里的通知加进日历", "怎么样把图片里的通知加进日历", "该怎么把图片里的通知加进日历" };
+            var wrong = notHow.Where(q => Route(q) == RequestRoute.HowTo).Select(q => $"{q} -> how-to")
+                .Concat(how.Where(q => Route(q) != RequestRoute.HowTo).Select(q => $"{q} -> {Route(q)}")).ToList();
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
         });
 
         await Check("review 12-11 (m2): a how question that names a time the calendar reads (15:00, 8:00, 三点) is an add, not the guide", () =>
@@ -491,6 +522,134 @@ internal static partial class Program
             finally { Drop(folder); }
         });
 
+        // design 42, A (R1-R4) and C (R9-R10), 12-16 coordinator
+        await Check("howto: a small model on this computer gets the guide topic as written, no model call; the size rule (design 42, A)", async () =>
+        {
+            var folder = Own("howtosmall");
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var builtin = new GuideSizeModel("builtin:test-1.5b");
+                var runtime = CogniCustosRuntime.Create(folder);
+                runtime.AddModel(builtin);
+                var page = await runtime.ChatReplyAsync("怎么添加日程？");
+                // a fallback chain is judged by its first model: built-in first is small, a 7B first is not
+                var mixedFolder = Own("howtosmall-chain");
+                var big = new GuideSizeModel("ollama:qwen2.5:7b");
+                var chained = CogniCustosRuntime.Create(mixedFolder);
+                chained.AddModel(big);
+                chained.AddModel(new GuideSizeModel("builtin:test-1.5b"));
+                var worded = await chained.ChatReplyAsync("怎么添加日程？");
+                Drop(mixedFolder);
+                bool Small(string id) => OnDevice.IsSmall(new GuideSizeModel(id));
+                var sizes = Small("builtin:x") && Small("ollama:qwen2.5:1.5b") && Small("ollama:smollm2:360m")
+                            && !Small("ollama:qwen2.5:3b") && !Small("ollama:qwen2.5:7b") && !Small("ollama:llama3.2")
+                            && !Small("stub:scripted") && !Small("cloud:qwen2.5:1.5b");
+                Console.WriteLine($"      built-in: {page.Route?.Did}, {builtin.Calls} call(s), {page.Answer.Split('\n')[0]}; 7B first: {worded.Route?.Did}, {big.Calls} call(s); sizes {sizes}");
+                return page.Route is { Kind: "how-to", Did: "guide-page", ByProgram: true } && builtin.Calls == 0
+                       && page.Answer.StartsWith("使用说明《", StringComparison.Ordinal) && page.Answer.Contains("》里写着：\n\n")
+                       && page.Answer.Contains("新增日程") && !page.Answer.Contains("没有答上来") && !page.Answer.Contains("中 / EN")
+                       && worded.Route?.Did == "guide" && big.Calls >= 1 && sizes;
+            }
+            finally { PromptLanguage.Set(was); Drop(folder); }
+        });
+
+        await Check("howto: the see-also line, and T51 under a guide answer when the screen is in the other language (design 42, A R3 and C)", async () =>
+        {
+            var folder = Own("howtot51");
+            var bareFolder = Own("howtot51-none");
+            var was = PromptLanguage.Code;
+            try
+            {
+                // R3 on made-up topics: a second topic at nine tenths of the first and with a title term is named, not pasted
+                var first = new GuideHit("a", "zh", "添加日程", "1. 点「日历」。", 1.0, 2);
+                var near = new GuideHit("b", "zh", "修改日程", "1. 点那一条。", 0.95, 1);
+                var named = GuideAnswers.Page([first, near]);
+                var r3 = named == "使用说明《添加日程》里写着：\n\n1. 点「日历」。\n\n相近的还有《修改日程》。"
+                         && GuideAnswers.Page([first, near with { Score = 0.85 }]) == "使用说明《添加日程》里写着：\n\n1. 点「日历」。"
+                         && GuideAnswers.Page([first, near with { TitleHits = 0 }]) == "使用说明《添加日程》里写着：\n\n1. 点「日历」。"
+                         && GuideAnswers.Page([new GuideHit("a", "en", "Add an entry", "1. Click **Calendar**.", 1.0, 2), near with { Language = "en", Title = "Change an entry" }])
+                            == "From the guide topic \"Add an entry\":\n\n1. Click **Calendar**.\n\nSee also \"Change an entry\"."
+                         && GuideAnswers.ScreenLanguageLine("zh", "zh") is null && GuideAnswers.ScreenLanguageLine("en", "en") is null;
+
+                var builtin = new GuideSizeModel("builtin:test-1.5b");
+                var runtime = CogniCustosRuntime.Create(folder);
+                runtime.AddModel(builtin);
+                PromptLanguage.Set("zh");
+                var same = await runtime.ChatReplyAsync("怎么添加日程？");
+                var enOnZh = await runtime.ChatReplyAsync("How do I add a calendar entry?");
+                PromptLanguage.Set("en");
+                var zhOnEn = await runtime.ChatReplyAsync("怎么添加日程？");
+                // with no model the topic as written (guide-verbatim) gets the line too; "nothing found" does not
+                var bare = CogniCustosRuntime.Create(bareFolder);
+                var verbatim = await bare.ChatReplyAsync("怎么添加日程？");
+                var none = await bare.ChatReplyAsync("这个软件支持蓝牙耳机吗？");
+                PromptLanguage.Set(was);
+                const string ZhLine = "上面的按钮名是中文界面的叫法，你现在用的是英文界面；点左下角的语言按钮（中 / EN）可以换。";
+                const string EnLine = "The button names above are the English ones; your screen is in Chinese. Use the language button at the bottom left (中 / EN) to change it.";
+                Console.WriteLine($"      R3 {r3}; same {same.Route?.Did}; en on zh {enOnZh.Route?.Did}; zh on en {zhOnEn.Route?.Did}; no model {verbatim.Route?.Did}; none {none.Route?.Did}");
+                return r3 && same.Route?.Did == "guide-page" && !same.Answer.Contains("中 / EN")
+                       && enOnZh.Route?.Did == "guide-page" && enOnZh.Answer.StartsWith("From the guide topic", StringComparison.Ordinal) && enOnZh.Answer.EndsWith("\n\n" + EnLine, StringComparison.Ordinal)
+                       && zhOnEn.Route?.Did == "guide-page" && zhOnEn.Answer.EndsWith("\n\n" + ZhLine, StringComparison.Ordinal)
+                       && verbatim.Route?.Did == "guide-verbatim" && verbatim.Answer.EndsWith("\n\n" + ZhLine, StringComparison.Ordinal)
+                       && none.Route?.Did == "guide-none" && !none.Answer.Contains("中 / EN") && builtin.Calls == 0;
+            }
+            finally { PromptLanguage.Set(was); Drop(folder); Drop(bareFolder); }
+        });
+
+        await Check("howto: the names in a model's guide answer are checked against the guide it was given (design 42, B R5-R8)", () =>
+        {
+            const string Guide = "1. 点「日历」，再点「新增日程」。\n2. Click **New entry** on the **Today** page.";
+            static bool Kept(string answer, string question = "怎么添加日程？") => GuideNames.Unsourced(answer, Guide, question, ["添加、修改、删除日程"]).Count == 0;
+            var found = GuideNames.Find("先打开设置页，再点「发送」；click the Settings page, then press **Got it**. 下午三点开会，按照说明来。");
+            Console.WriteLine("      found: " + string.Join(" | ", found.Select(n => n.Core is null ? n.Text : $"{n.Text} ({n.Core})")));
+            return Task.FromResult(found.Select(n => n.Text).SequenceEqual(["发送", "Got it", "设置页", "Settings page"])
+                && found.Single(n => n.Text == "设置页").Core == "设置" && found.Single(n => n.Text == "Settings page").Core == "Settings"
+                && Kept("点「新增日程」。") && Kept("点 **新增日程**。") && Kept("点“新增日程。”") && Kept("Click **NEW ENTRY**.") && Kept("Click **ｎｅｗ ｅｎｔｒｙ**.")
+                && Kept("打开日历页，点「新增日程」。") && Kept("Go to the Today page.")      // a verb-led name counts when its core is in the guide
+                && Kept("点「周四组会」。", "把「周四组会」加进日历怎么做？")                  // the student's own words
+                && Kept("点「添加、修改、删除日程」那一篇。")                                   // the topic's title is not checked
+                && Kept("先想好时间，再写下来。")                                             // R8: no names, kept
+                && !Kept("点 **Add reminder**。") && !Kept("打开提醒页。") && !Kept("Click the Reminders tab.")
+                && GuideNames.Unsourced("Click **Add** then **New entry**", "Click **Address book**.", "", []).SequenceEqual(["Add", "New entry"]));
+        });
+
+        await Check("howto: a 7B answer with a made-up button is replaced by the topic as written; one with the guide's names is kept (design 42, B)", async () =>
+        {
+            var was = PromptLanguage.Code;
+            var folders = new List<string>();
+            async Task<(ChatReply Reply, int Calls)> Ask(string question, string answer)
+            {
+                var folder = Own("howtonames");
+                folders.Add(folder);
+                var model = new GuideSizeModel("ollama:qwen2.5:7b", answer, answer);
+                var runtime = CogniCustosRuntime.Create(folder);
+                runtime.AddModel(model);
+                return (await runtime.ChatReplyAsync(question), model.Calls);
+            }
+
+            try
+            {
+                PromptLanguage.Set("zh");
+                var madeUp = await Ask("提醒怎么设置？", "1. 打开日历，点 **Add reminder** 按钮，选好提醒的时间。");
+                var gotIt = await Ask("提醒卡怎么关掉？", "点「知道了」就关掉了。");
+                var plain = await Ask("提醒怎么设置？", "不用设置，给日程写上时间就行。");
+                PromptLanguage.Set("en");
+                var madeUpEn = await Ask("How do I set a reminder?", "1. Open the **Reminders** section.\n2. Tap **New Reminder**.");
+                PromptLanguage.Set(was);
+                Console.WriteLine($"      made up: {madeUp.Reply.Route?.Did}, {madeUp.Reply.Answer.Split('\n')[0]}; 知道了: {gotIt.Reply.Route?.Did}; no names: {plain.Reply.Route?.Did}; en: {madeUpEn.Reply.Route?.Did}, {madeUpEn.Reply.Answer.Split('\n')[0]}");
+                return madeUp.Reply.Route is { Kind: "how-to", Did: "guide-names", ByProgram: true } && madeUp.Calls == 1
+                       && madeUp.Reply.Answer.StartsWith("模型写的步骤和说明对不上，下面是使用说明《", StringComparison.Ordinal) && !madeUp.Reply.Answer.Contains("Add reminder")
+                       && madeUp.Reply.Notes.Count == 0 && madeUp.Reply.Route.Guide.Count == 1
+                       && gotIt.Reply.Route?.Did == "guide" && gotIt.Reply.Answer.StartsWith("点「知道了」", StringComparison.Ordinal)
+                       && plain.Reply.Route?.Did == "guide" && plain.Reply.Answer.StartsWith("不用设置", StringComparison.Ordinal)
+                       && madeUpEn.Reply.Route?.Did == "guide-names" && madeUpEn.Reply.Answer.StartsWith("The model's steps did not match the guide, so here is the topic \"", StringComparison.Ordinal)
+                       && !madeUpEn.Reply.Answer.Contains("New Reminder") && !madeUpEn.Reply.Answer.Contains("中 / EN");
+            }
+            finally { PromptLanguage.Set(was); foreach (var f in folders) Drop(f); }
+        });
+
         await Check("howto: nothing found is said by the program, not invented by a model", async () =>
         {
             var folder = Own("howtonone");
@@ -520,5 +679,22 @@ internal static partial class Program
                             && !PromptCatalog.Get(PromptKeys.RouteClassify).WantsLanguage));
 
         Drop(own);
+    }
+
+    /// <summary>Design 42: a model known only by its id (size rule tests); counts the calls and answers a guide question with the
+    /// given words (by default plain steps whose names are in the calendar topic).</summary>
+    private sealed class GuideSizeModel(string id, string zh = "1. 在「今天」页点「新增日程」。", string en = "1. On **Today** click **New entry**.") : IModelProvider
+    {
+        public int Calls;
+        public string Id => id;
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult(user.Contains("学生的问题") ? zh : en);
+        }
     }
 }

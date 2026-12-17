@@ -15,7 +15,7 @@ internal static partial class Program
         public List<string> ChatUsers { get; } = [];
         public List<string> ChatSystems { get; } = [];
         public List<string> Others { get; } = [];
-        public string Id => "builtin:a1";
+        public string Id { get; init; } = "builtin:a1";
         public ModelRole Role => ModelRole.Reasoning;
         public bool IsAvailable => true;
 
@@ -61,6 +61,40 @@ internal static partial class Program
     }
 
     private static string Says(string text) => "{\"action\":\"answer\",\"text\":\"" + text + "\"}";
+
+    /// <summary>
+    /// [C18] A local model that can be held to a shape. Held, it gives <paramref name="line"/> for search words; asked the plain way
+    /// it talks first ("Here are the keywords:" on a line of its own), as small models do.
+    /// </summary>
+    private sealed class HeldModel(string line, params string[] chat) : IConstrainedModelProvider
+    {
+        public TimeSpan? Delay { get; init; }
+        public List<ConstrainedOutput> Held { get; } = [];
+        public int PlainKeywordCalls { get; private set; }
+        public string Id => "builtin:held";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        private static bool AsksWords(string system) =>
+            system.StartsWith("You turn a student", StringComparison.Ordinal) || system.StartsWith("你把学生的问题", StringComparison.Ordinal);
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            if (!AsksWords(system)) return Task.FromResult(chat.Length > 0 ? chat[^1] : "");
+            PlainKeywordCalls++;
+            return Task.FromResult("Here are the keywords:\n" + line.Trim('"'));
+        }
+
+        public async Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default)
+        {
+            if (!AsksWords(system)) throw new InvalidOperationException("only search words are held in this test");
+            Held.Add(output);
+            if (Delay is { } wait) await Task.Delay(wait, ct);
+            return line;
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
 
     private static readonly string[] LibraryE =
     [
@@ -266,6 +300,140 @@ internal static partial class Program
             finally { Drop(own); }
         });
 
+        await Check("[C18] the held word line: one line of 1 to 8 comma words, English letters, digits, spaces, hyphens; Chinese characters; 40 tokens", () =>
+        {
+            var en = CogniCustosRuntime.KeywordOutput("en");
+            var zh = CogniCustosRuntime.KeywordOutput("zh");
+            string Pattern(ConstrainedOutput o)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(o.JsonSchema);
+                return doc.RootElement.GetProperty("type").GetString() == "string" ? doc.RootElement.GetProperty("pattern").GetString()! : "";
+            }
+
+            bool Fits(string pattern, string line) => System.Text.RegularExpressions.Regex.IsMatch(line, pattern);
+            var enPattern = Pattern(en);
+            var zhPattern = Pattern(zh);
+            var nine = string.Join(", ", Enumerable.Repeat("model", 9));
+            var shape = en.MaxTokens == 40 && zh.MaxTokens == 40 && !en.KeepPrefix && !zh.KeepPrefix
+                        && en.Gbnf.StartsWith("root ::= w (sep w){0,7}", StringComparison.Ordinal) && !en.Gbnf.Contains("\\n", StringComparison.Ordinal)
+                        && zh.Gbnf.Contains("w ::= [\\u4E00-\\u9FFF]{1,8}", StringComparison.Ordinal) && zh.Gbnf.Contains("\\uFF0C", StringComparison.Ordinal);
+            var enOk = Fits(enPattern, "use case modelling, use-case diagram, UML 2") && Fits(enPattern, "requirements")
+                       && !Fits(enPattern, "用例建模") && !Fits(enPattern, "use case modelling\nactors") && !Fits(enPattern, "Here are: models")
+                       && !Fits(enPattern, nine) && Fits(enPattern, string.Join(", ", Enumerable.Repeat("model", 8)));
+            var zhOk = Fits(zhPattern, "关系模型，关系代数") && Fits(zhPattern, "关系模型, 范式") && Fits(zhPattern, "范式")
+                       && !Fits(zhPattern, "relational model") && !Fits(zhPattern, "关系模型。") && !Fits(zhPattern, "第3周")
+                       && !Fits(zhPattern, string.Join("，", Enumerable.Repeat("范式", 9)));
+            Console.WriteLine($"      shape={shape} en={enOk} zh={zhOk}");
+            return Task.FromResult(shape && enOk && zhOk);
+        });
+
+        await Check("[C18] Ollama's word line comes as a JSON string: quotes off; cut short by the cap, the unfinished last word is dropped", () =>
+        {
+            var pairs = new (string Raw, string Line)[]
+            {
+                ("\"use case modelling, actors\"", "use case modelling, actors"), ("\"use case modelling, act", "use case modelling"),
+                ("\"modell", ""), ("use case modelling, actors", "use case modelling, actors"), ("\"关系模型，关系代", "关系模型"),
+                ("  \"范式\"  ", "范式"), ("", ""),
+            };
+            var wrong = pairs.Where(p => CogniCustosRuntime.KeywordLine(p.Raw) != p.Line).Select(p => $"{p.Raw} -> {CogniCustosRuntime.KeywordLine(p.Raw)}").ToList();
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("[C18] a model held to the word line: its English words find page 1 where its plain, talking answer did not; its Chinese words reach the record line", async () =>
+        {
+            var folders = new List<string>();
+            string Next() { var f = Own("c18"); folders.Add(f); return f; }
+            try
+            {
+                var english = new HeldModel("use case modelling, use case diagram", Says("第 3 周讲用例建模。"));
+                var week = await Make(Next(), english).ChatReplyAsync("用例建模是哪一周讲的？");
+                var quoted = new HeldModel("\"use case modelling\"", Says("第 3 周。"));
+                var fromOllama = await Make(Next(), quoted).ChatReplyAsync("用例建模是哪一周讲的？");
+                var chinese = new HeldModel("关系模型，关系代数", Says("In week 2."));
+                var relational = await Make(Next(), chinese, english: false, chinese: true).ChatReplyAsync("Which week covers the relational model?");
+                bool Found(ChatReply r) => r.Sources.Select(s => s.Page).SequenceEqual(new int?[] { 1 }) && r.Retrieval!.Contains("stage=model");
+                // Chinese material: C18 holds the words only. The widened search does not find this Chinese page from the model's words
+                // yet: its course code counts as English, so the question's own words stay in the coverage (C18 ②, open items)
+                var ok = Found(week) && Found(fromOllama) && relational.Retrieval!.Contains("model-words=关系模型|关系代数")
+                         && english.Held.Count == 1 && english.PlainKeywordCalls == 0 && english.Held[0] == CogniCustosRuntime.KeywordOutput("en")
+                         && chinese.Held.Count == 1 && chinese.Held[0] == CogniCustosRuntime.KeywordOutput("zh") && chinese.PlainKeywordCalls == 0;
+                Console.WriteLine($"      {week.Retrieval} | {fromOllama.Retrieval} | {relational.Retrieval} | held {english.Held.Count}/{chinese.Held.Count} plain {english.PlainKeywordCalls}/{chinese.PlainKeywordCalls}");
+                return ok;
+            }
+            finally { folders.ForEach(Drop); }
+        });
+
+        await Check("[C18 ①] the model's Chinese words go to the full-text query in two-character pieces: 关系模型，数据库原理 find a Chinese page with no Latin letters (page 1); 宿舍，奖学金 find nothing", async () =>
+        {
+            var own = Own("c18pieces");
+            Directory.CreateDirectory(own);
+            try
+            {
+                var kb = new SqliteKnowledgeBase(Path.Combine(own, "kb.db"));
+                kb.Import(new MaterialImport("数据库原理_课程安排.pdf", "material", null,
+                [
+                    "数据库原理 课程安排。讲师：讲师甲。地点：三号楼二层。第 1 周：绪论。第 2 周：关系模型。第 3 周：范式。",
+                    "考核方式。作业一占 10%，第 5 周交。期中小测在第 8 周，占 20%。小组汇报在第 12 周，占 10%。期末考试占 60%。",
+                ]));
+                // both words are on page 1 and longer than a two-character piece: sent whole, neither meets the index
+                var hits = await kb.SearchWidenedAsync("Which week covers the relational model?", GlossaryMatch.None, ["关系模型", "数据库原理"], 3);
+                var other = await kb.SearchWidenedAsync("Which week covers the relational model?", GlossaryMatch.None, ["宿舍", "奖学金"], 3);
+                Console.WriteLine($"      found [{string.Join(",", hits.Select(h => "p" + h.Page))}] {hits.FirstOrDefault()?.Snippet}; unrelated words found {other.Count}");
+                return hits.Select(h => (int?)h.Page).SequenceEqual(new int?[] { 1 }) && other.Count == 0;
+            }
+            finally { Drop(own); }
+        });
+
+        await Check("[C18 ②] an English question on a Chinese page with only a course code in letters: the question's own words leave and more than half of the model's must be there; 关系模型，范式 find page 1, 关系模型，关系代数 and 游泳池，地点 (half) find nothing", async () =>
+        {
+            var own = Own("c18cover");
+            Directory.CreateDirectory(own);
+            try
+            {
+                var kb = new SqliteKnowledgeBase(Path.Combine(own, "kb.db"));
+                kb.Import(new MaterialImport("XYZ110_课程安排.pdf", "material", null, LibraryC));
+                const string Q = "Which week covers the relational model?";
+                var both = await kb.SearchWidenedAsync(Q, GlossaryMatch.None, ["关系模型", "范式"], 3);
+                var half = await kb.SearchWidenedAsync(Q, GlossaryMatch.None, ["关系模型", "关系代数"], 3);
+                // Fable's example: 地点 is on every course plan, so one general word of two is not enough
+                var pool = await kb.SearchWidenedAsync("Where is the swimming pool?", GlossaryMatch.None, ["游泳池", "地点"], 3);
+                Console.WriteLine($"      both [{string.Join(",", both.Select(h => "p" + h.Page))}] {both.FirstOrDefault()?.Score:0.00}; half {half.Count}; pool {pool.Count}");
+                return both.Select(h => (int?)h.Page).SequenceEqual(new int?[] { 1 }) && half.Count == 0 && pool.Count == 0;
+            }
+            finally { Drop(own); }
+        });
+
+        await Check("[C18] a held model that takes 10 seconds for the word line is left after about 6 (KeywordWait), nothing found", async () =>
+        {
+            var own = Own("c18slow");
+            try
+            {
+                var slow = new HeldModel("use case modelling", Says("不知道。")) { Delay = TimeSpan.FromSeconds(10) };
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var reply = await Make(own, slow).ChatReplyAsync("用例建模是哪一周讲的？");
+                var seconds = clock.Elapsed.TotalSeconds;
+                var ok = reply.Sources.Count == 0 && seconds is > 5 and < 9 && reply.Answer.Length > 0 && slow.Held.Count == 1;
+                Console.WriteLine($"      seconds={seconds:0.0} sources={reply.Sources.Count} {reply.Retrieval}");
+                return ok;
+            }
+            finally { Drop(own); }
+        });
+
+        await Check("FB-19 (3): only asking for the answer's language names it; asking, typing or searching in a language does not", () =>
+        {
+            var not = new[]
+            {
+                "Can I ask in Chinese about English materials?", "用中文问英文资料行吗", "Can I type in Malay?", "能用英文搜中文资料吗",
+                "I searched in English but found nothing", "可以用马来语提问吗",
+            };
+            var named = new[] { "用英文回答", "in Malay please", "翻成中文", "Please answer in English", "帮我翻成英文", "用中文解释一下", "英文问题用中文回答" };
+            var wrong = not.Where(AnswerLanguage.Named).Select(s => s + " -> named")
+                .Concat(named.Where(s => !AnswerLanguage.Named(s)).Select(s => s + " -> not named")).ToList();
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
         await Check("a1 language: Of, the last line (also after a tool), and Wrong", async () =>
         {
             var cases = AnswerLanguage.Of("ABC221 的 Test 1 在第几周") == "zh" && AnswerLanguage.Of("What does 封装 mean?") == "en"
@@ -343,7 +511,7 @@ internal static partial class Program
                          && AnswerLanguage.Wrong(German, "en", Q + Para, Q + Para);
             // 12-14 review: names and a citation in a short English answer are not another language; German still is
             const string Who = "Who are the members of group 3?";
-            var names = !AnswerLanguage.Wrong("Tan Wei Ming, Yang Li, Lim Dan Ni and Ke Xin.", "en", Who, Who)
+            var names = !AnswerLanguage.Wrong("Goh Kai Ren, Yang Qiu, Ooi Dan Mei and Ke Lan.", "en", Who, Who)
                         && !AnswerLanguage.Wrong("The idea of the stack is from Smith et al. 2020, as the slides say.", "en", Q, Q)
                         && !AnswerLanguage.Wrong("Smith et al. 2020; Jones et al. 2021.", "en", "Which papers does the reading list give?", "Which papers does the reading list give?")
                         && AnswerLanguage.Wrong("Die Gruppe hat vier Mitglieder und die Namen sind auf der Folie.", "en", Who, Who);

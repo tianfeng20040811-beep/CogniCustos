@@ -27,6 +27,9 @@ public sealed partial class ShellView : UserControl
         // the same way as one chosen with the picture button; pasted text is pasted as before
         foreach (var name in new[] { "InputBox", "PanelInputBox" })
             this.FindControl<TextBox>(name)?.AddHandler(TextBox.PastingFromClipboardEvent, OnAskPasting, RoutingStrategies.Bubble);
+        // design 40, 10.2-4: the first time the cursor enters either ask box, the local model gets ready for the first sentence
+        foreach (var name in new[] { "InputBox", "PanelInputBox" })
+            this.FindControl<TextBox>(name)?.AddHandler(GotFocusEvent, (_, _) => _vm?.AskBoxFocused(), RoutingStrategies.Bubble);
         foreach (var name in new[] { "AssistantPanel", "AskPill" })
             if (this.FindControl<Control>(name) is { } target)
             {
@@ -41,6 +44,7 @@ public sealed partial class ShellView : UserControl
         WireCanvas();
         WireTodayRoom(); // 12-10 window-size rulings
         WireReminderFold(); // 12-10 walk-through ruling
+        WireDialogFolds(); // design 54
 
         // The VS Code XAML previewer instantiates the view without a host window,
         // so give the designer a view-model to bind against.

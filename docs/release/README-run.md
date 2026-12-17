@@ -21,6 +21,7 @@
 - 打开显卡加速后，第一次回答要等大约一分钟，之后就快了。
 
 **要下载的模型**（在 设置 › 模型配置 里按需下载，程序包里不内置）
+- 有的包带着内置的本机问答模型 Qwen2.5 1.5B（比如课程交付包）。设置 › 模型配置 里本机问答模型已经显示装好的，就不用再下载，直接提问。
 - 本机问答模型（Qwen2.5，0.5B – 7B，约 0.4 – 4.7 GB）：点「检查」选一个大小再下载；也可以改用 Ollama 或云端模型。
 - 图片识字模型 PP-OCRv3（约 13 MB）：下载后，图片里的文字在本机读，不用 Ollama。
 - 语音模型 Whisper small（约 190 MB）或更准的 large-v3-turbo（约 574 MB）：下载后语音输入在本机识别，不联网；不装时用 Windows 自带的语音识别。
@@ -68,12 +69,13 @@
 - After you turn on graphics acceleration, the first answer takes about a minute. Later answers are fast.
 
 **Models to download** (in Settings › Model settings, on demand; nothing is bundled in the zip)
+- Some packages, such as the course delivery package, include the built-in local chat model Qwen2.5 1.5B. If Settings › Model settings already shows the local chat model as installed, there is nothing to download: just ask.
 - Local chat model (Qwen2.5, 0.5B – 7B, about 0.4 – 4.7 GB): click Check, pick a size, then download. Or use Ollama or a cloud model instead.
 - Picture text reader PP-OCRv3 (about 13 MB): once downloaded, text in pictures is read on this computer without Ollama.
 - Speech model Whisper small (about 190 MB) or the more accurate large-v3-turbo (about 574 MB): once downloaded, speech input is recognised offline; without it Windows speech recognition is used.
 - It also works without downloading any model: no chat model means Ollama / cloud, no reader means the Ollama vision model, no speech model means Windows speech recognition.
 
-**Works offline**: questions, the study plan, Close reading (open a PDF, box a part, ask), the knowledge base, the calendar and tasks. Nothing is written until you click Confirm.
+**Works offline**: questions, the study plan, Intensive reading (open a PDF, box a part, ask), the knowledge base, the calendar and tasks. Nothing is written until you click Confirm.
 
 **Speech input**: Windows speech recognition is used by default; in Settings › Model settings, the speech row offers the local Whisper model (offline). If the microphone button does nothing, allow desktop apps to use the microphone in Windows Settings › Privacy & security › Microphone.
 

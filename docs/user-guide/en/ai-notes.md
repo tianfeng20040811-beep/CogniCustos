@@ -2,6 +2,7 @@
 title: AI notes and your guidance
 asks: where do I see what the AI wrote; how do I write guidance for the assistant; where are the AI notes; how do I see the request records; how do I clear the records; how do I mark a wrong note
 order: 70
+about: what the AI wrote down, marking a wrong note, standing guidance for the assistant, the request record
 ---
 1. Open **AI notes** on the left.
 2. **What the AI wrote** holds the assistant's brief, notes and drafts; click **Edit** to change them and **Save** when done.

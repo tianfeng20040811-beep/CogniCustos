@@ -105,7 +105,8 @@ internal static class EnvCheck
             Safe(false, L("麦克风", "Microphone"), MicrophoneRow),
             Safe(true, L("数据文件夹可写", "Data folder writable"), DataFolderRow),
             Safe(true, L("程序文件夹可写", "App folder writable"), AppFolderRow),
-            Safe(true, L("路径里的非英文字符", "Non-English characters in the path"), PathRow),
+            Safe(true, L("路径里的非英文字符", "Non-English characters in the path"), (name, required) => PathRow(name, required,
+                AppContext.BaseDirectory, runtime?.LocalModels.FindBuiltIn()?.Path, LlamaModelProvider.MirrorPlan, LlamaModelProvider.ProbeMirror)),
             // design 39, Z9: row 14, optional
             Safe(false, L("Office（打开 Word 和 PowerPoint 文件）", "Office (to open Word and PowerPoint files)"),
                 name => OfficeRow(name, runtime?.Root ?? AppRuntime.Home())),
@@ -432,6 +433,36 @@ internal static class EnvCheck
         return (ok, $"vision qwen3-vl:4b-instruct chosen on a closed port: \"{text.Trim()}\"");
     }
 
+    /// <summary>FB-31 (2), test: row 13 adds the copy sentence only when MirrorPlan says a copy will be made.</summary>
+    internal static (bool Ok, string Summary) PathRowTest()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "cognicustos-path-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        var model = Path.Combine(folder, "builtin.gguf");
+        try
+        {
+            File.WriteAllBytes(model, [0]);
+            const string chinese = @"D:\中文文件夹\CogniCustos\";
+            var direct = PathRow("path", true, chinese, model, _ => null, () => @"C:\mirror");
+            var copied = PathRow("path", true, chinese, model, _ => "a copy is planned", () => @"C:\mirror");
+            var nowhere = PathRow("path", true, chinese, model, _ => "a copy is planned", () => null);
+            var noModel = PathRow("path", true, chinese, null, _ => null, () => @"C:\mirror");
+            var english = PathRow("path", true, @"D:\CogniCustos\", model, _ => "a copy is planned", () => null);
+            bool Copies(Row r) => r.Note is { } n && (n.Contains("复制一份模型", StringComparison.Ordinal) || n.Contains("copied once", StringComparison.Ordinal));
+            var ok = direct.Ok && direct.Note is null && direct.Value is "有，能直接读" or "yes, read directly"
+                     && copied.Ok && Copies(copied)
+                     && !nowhere.Ok && !Copies(nowhere)
+                     && noModel.Ok && Copies(noModel)
+                     && english.Ok && english.Note is null;
+            return (ok, $"read directly \"{Format([direct]).Trim()}\"; to be copied \"{Format([copied]).Trim()}\"; nowhere to copy passes {nowhere.Ok}; "
+                        + $"no model file copies {Copies(noModel)}; English path \"{Format([english]).Trim()}\"");
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); } catch (Exception) { }
+        }
+    }
+
     /// <summary>12-10 ruling (22:35), test: Ollama on a closed port and both reader files present never says pictures cannot be read.</summary>
     internal static (bool Ok, string Summary) OllamaRowTest()
     {
@@ -528,11 +559,18 @@ internal static class EnvCheck
             ok ? null : L("请把文件夹放到桌面或文档里", "Move the folder to the Desktop or Documents"));
     }
 
-    private static Row PathRow(string name, bool required)
+    /// <summary>
+    /// Row 13 (design 24, 4.2). FB-31 (2), 12-16: the sentence about a copy only when the built-in model will really be copied
+    /// (<see cref="LlamaModelProvider.MirrorPlan"/>); a model this computer reads as it is (an English short path, an English
+    /// data folder, or the copy already made) passes as "有，能直接读". Without the model file it asks where a copy could go, as before.
+    /// </summary>
+    internal static Row PathRow(string name, bool required, string appDir, string? modelPath, Func<string, string?> mirrorPlan,
+        Func<string?> probeMirror)
     {
-        var dir = AppContext.BaseDirectory;
-        if (dir.All(c => c < 128)) return new Row(true, required, name, L("没有", "none"), null);
-        return LlamaModelProvider.ProbeMirror() is not null
+        if (appDir.All(c => c < 128)) return new Row(true, required, name, L("没有", "none"), null);
+        if (modelPath is not null && File.Exists(modelPath) && mirrorPlan(modelPath) is null)
+            return new Row(true, required, name, L("有，能直接读", "yes, read directly"), null);
+        return probeMirror() is not null
             ? new Row(true, required, name, L("有", "yes"), L("第一次用内置模型前要复制一份模型", "The built-in model is copied once before its first use"))
             : new Row(false, required, name, L("有", "yes"), L("请把文件夹移到只有英文字母的路径", "Move the folder to a path with English letters only"));
     }

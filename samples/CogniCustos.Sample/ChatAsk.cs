@@ -49,14 +49,17 @@ public static class ChatAsk
         // design 07, F9: --image <png> sends a picture with the message (a PNG file, given as it is)
         // user test 12-07: "--then <message> [--image <png>]" asks again in the same conversation, for the replies that need the
         // turn before them ("还有这个", "我是晚上7点的飞机", "两个都要")
-        var turns = Turns(args.Skip(1).ToArray());
-        if (turns.Count == 0 || turns.Any(turn => turn.Text.Length == 0 && turn.Image is null))
+        // 12-17 ruling (待定 item 4): "--today 2026-12-14 [HH:mm]" fixes the day the turns count from, for the package check
+        var (words, today, problem) = AskToday.Take(args.Skip(1).ToArray());
+        var turns = Turns(words);
+        if (problem is not null || turns.Count == 0 || turns.Any(turn => turn.Text.Length == 0 && turn.Image is null))
         {
-            Console.WriteLine("usage: --ask <message> [--image <png>] [--then <message> [--image <png>]]...");
+            Console.WriteLine(problem ?? "usage: --ask <message> [--image <png>] [--then <message> [--image <png>]]... [--today yyyy-MM-dd [HH:mm]]");
             return 1;
         }
 
         var (runtime, vision) = AppRuntime.Build(AppRuntime.Home());
+        AskToday.Use(runtime, today, Console.Out);
         var source = new RuntimeShellDataSource(runtime, vision);
         // design F1: which tools ran, and whether through the MCP services
         var toolLines = new List<string>();
@@ -131,6 +134,8 @@ public static class ChatAsk
         else reply = source.AskReplyAsync(text, new CogniCustos.Ui.ViewModels.AskProgress()).GetAwaiter().GetResult();
         Console.WriteLine($"time     : {clock.Elapsed.TotalSeconds:0.0}s");
         Console.WriteLine($"answer   : {reply?.Answer}");
+        if (reply?.ClashLine is { } overlap) Console.WriteLine($"clash    : {overlap}"); // design 31, R12: on its own line after the answer
+        if (reply?.Cards is { Count: > 0 } cards) Console.WriteLine($"cards    : {cards.Count} ({string.Join(", ", cards)})"); // [C12] the window draws one card each
         foreach (var note in reply?.Notes ?? []) Console.WriteLine($"note     : {note}");
         if (reply?.TranslateTo is { } to) Console.WriteLine($"translate: button offered, to {to}");
         // who really answered (design 04, T5): the engine and the name, or the program, or nobody
@@ -156,6 +161,11 @@ public static class ChatAsk
                 var clash = block.ConflictWith is null ? "" : $" (over: {block.ConflictWith})";
                 Console.WriteLine($"  {block.Date:MM-dd} {block.Start:hh\\:mm}-{block.End:hh\\:mm} {plan.TaskOf(block.TaskKey)?.Title}{clash}");
             }
+
+            // design 31, step 8: the materials suggested for each task (a page only when one was asked about)
+            foreach (var task in plan.Tasks)
+                foreach (var material in task.Materials)
+                    Console.WriteLine($"material : {task.Title} -> {material.Name}{(material.Page is { } page ? $" p.{page} (asked {material.Asked})" : "")}");
         }
 
         lock (toolLines)

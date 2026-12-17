@@ -187,6 +187,40 @@ internal static partial class Program
             finally { Drop(folder); }
         });
 
+        await Check("knowledge (12-17): a mail put in with 收录 is called by its title wherever its passages are read (the prompt, the answer's sources and their line, the kb.search tool, the global search, the request record); it stays stored as raw:<id>", async () =>
+        {
+            var folder = Own("label");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(folder);
+                rt.ClassifyByModel = false;
+                var mail = rt.Raw.Put("email", "Thunderbird · ABC/Inbox", "The ABC123 lab test moves to Thursday at 3 pm in room DK B.",
+                    "ABC123 lab test moved");
+                var raw = "raw:" + mail.Id;
+                var accepted = (await rt.AcceptRawAsync(mail.Id)).Ok;
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"It moves to Thursday."}""");
+                rt.AddModel(model);
+                var reply = await rt.ChatReplyAsync("What is the ABC123 lab test?");
+                var prompt = string.Join("\n", model.Users);
+                var tool = await rt.CallToolAsync("kb.search", new Dictionary<string, string> { ["query"] = "ABC123 lab test" });
+                var found = await rt.Search.SearchAsync("Thursday");
+                var record = (rt.Sandbox as SandboxStore)?.Requests(5).FirstOrDefault()?.Retrieved ?? [];
+
+                var passage = prompt.Split('\n').FirstOrDefault(l => l.StartsWith("[1] ", StringComparison.Ordinal)) ?? "";
+                var inPrompt = passage.StartsWith("[1] " + mail.Title, StringComparison.Ordinal) && !prompt.Contains(raw);
+                var inSources = reply.Sources is [{ } source] && source.Name == mail.Title && source.SourceRef == raw;
+                var inLine = reply.Combined.Contains(mail.Title) && !reply.Combined.Contains(raw);
+                var inTool = tool.Content.Contains("[" + mail.Title) && !tool.Content.Contains(raw);
+                var inSearch = found.Any(h => h.Kind == SearchKind.Material && h.Title == mail.Title) && found.All(h => !h.Title.Contains(raw));
+                var inRecord = record.Any(r => r.StartsWith(mail.Title, StringComparison.Ordinal)) && record.All(r => !r.Contains(raw));
+                var stored = rt.KnowledgeStore?.Documents().Any(d => d.Name == raw) == true;
+                Console.WriteLine($"      accepted {accepted}, stored as {raw} {stored}; prompt {inPrompt}, sources {inSources}, line {inLine}, tool {inTool}, global search {inSearch}, record {inRecord}");
+                Console.WriteLine($"      the prompt's passage: {(passage.Length > 60 ? passage[..60] + "…" : passage)}");
+                return accepted && stored && inPrompt && inSources && inLine && inTool && inSearch && inRecord;
+            }
+            finally { Drop(folder); }
+        });
+
         await Check("schema: v17 adds the review link, the vector table and the raw link", () =>
         {
             var folder = Own("schema17");

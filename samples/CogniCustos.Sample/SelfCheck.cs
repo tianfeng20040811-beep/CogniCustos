@@ -373,8 +373,15 @@ internal static partial class SelfCheck
             var routesOk = RouteChecks(root);
             var knowledgeOk = KnowledgeChecks(root);
             var imageOk = ImageChecks(root);
+            var typedTaskOk = TypedTaskChecks(root); // C17 (design 40, section 10): a typed task's card
+            var deleteOk = DeleteListChecks(root); // C13 (design 40, section 10): a delete is listed and opens the day
             var picturesOk = PicturePdfChecks(root); // 12-07: picture-only PDFs
             var ocrOk = ReaderOcrChecks(root); // design 27, 10.8: picture text kept per file
+            var pagesOk = PagePictureChecks(root); // 12-16 ruling: picture pages read without Ollama
+            var materialsOk = MaterialChecks(root); // design 31, part B (C20): material suggestions for the study plan
+            var clashOk = ClashChecks(root); // design 31, part A (C19): what a waiting entry overlaps, through the data source
+            var askTodayOk = AskTodayChecks(root); // 12-17 ruling (待定 item 4): --ask --today, SelfCheck.Today.cs
+            var chatCardsOk = ChatCardChecks(root); // [C12] design 22 4.1, design 40 section 3: the cards in the conversation, SelfCheck.ChatCards.cs
             var marksOk = ReaderMarksChecks(root); // design 27, R7: page names and flags
             var readerOk = ReaderActionChecks(root); // design 14, 8.3
             var evidenceOk = EvidenceChecks(); // design 27, 7.1
@@ -385,6 +392,8 @@ internal static partial class SelfCheck
             var settingsKeptOk = RestartChecks(root); // user test 12-06, round 2: settings survive a restart
             var linksOk = LinkChecks(root); // design 26
             var headerOk = EvalOutputChecks(); // design 34, 5.5 and 10.1: evaluation output starts with build, model, time and has no path
+            var secretNoteOk = SecretNoteChecks(); // 12-14 review: the mail page says "stored encrypted" only when it can be
+            var startNoticeOk = StartNoticeChecks(); // 12-14 ruling (R35): the start notice does not mention mail passwords
             // design 08, 8.3: the measuring pipeline with a made-up streaming model and a small corpus
             var measureOk = Measure.DryRun(Path.Combine(root, "measure"), out var measureSummary);
             Console.WriteLine($"measure  : {measureSummary}, ok {measureOk}");
@@ -410,8 +419,12 @@ internal static partial class SelfCheck
             var (visionRowOk, visionRowSummary) = EnvCheck.OllamaVisionChosenRowTest();
             Console.WriteLine($"envcheck : Ollama row, vision model chosen: {visionRowSummary}, ok {visionRowOk}");
             envOk &= visionRowOk;
+            // FB-31 (2), 12-16: row 13 says the model is copied only when MirrorPlan says it will be
+            var (pathRowOk, pathRowSummary) = EnvCheck.PathRowTest();
+            Console.WriteLine($"envcheck : path row {pathRowSummary}, ok {pathRowOk}");
+            envOk &= pathRowOk;
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && measureOk && captureOk && readerOk && settingsKeptOk && envOk && picturesOk && marksOk && evidenceOk && notesOk && readerLanguageOk && modelListOk && sampleLanguageOk && ocrOk && linksOk && headerOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && typedTaskOk && deleteOk && measureOk && captureOk && readerOk && settingsKeptOk && envOk && picturesOk && marksOk && evidenceOk && notesOk && readerLanguageOk && modelListOk && sampleLanguageOk && ocrOk && linksOk && headerOk && secretNoteOk && startNoticeOk && pagesOk && materialsOk && clashOk && askTodayOk && chatCardsOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

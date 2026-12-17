@@ -93,7 +93,8 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:CalendarDay">
                       <!-- the whole cell is a button: click selects the day on the right -->
-                      <Button Classes="dayCell" Classes.selected="{Binding IsSelected}"
+                      <Button Classes="dayCell" Classes.selected="{Binding IsSelected}" ToolTip.Tip="{Binding Tip}"
+                              AutomationProperties.HelpText="{Binding Tip}"
                               Command="{Binding SelectCommand}" Margin="1,2">
                         <StackPanel Spacing="2">
                           <Grid ColumnDefinitions="Auto,*,Auto" Height="24">
@@ -108,19 +109,26 @@
                                        Text="{Binding Number}" FontSize="13" Margin="6,0,0,0"
                                        Foreground="{DynamicResource Text1}" Opacity="{Binding TextOpacity}"
                                        VerticalAlignment="Center" />
-                            <Panel Grid.Column="2" IsVisible="{Binding HasMore}" VerticalAlignment="Center">
-                              <TextBlock Classes="dayMore" Text="{Binding MoreText}" />
-                            </Panel>
-                            <Panel Grid.Column="2" IsVisible="{Binding HasEntries}" VerticalAlignment="Center">
-                              <TextBlock Classes="dayCount" Text="{Binding EntryCountText}" />
-                            </Panel>
+                            <StackPanel Grid.Column="2" Classes="dayCorner" Orientation="Horizontal" VerticalAlignment="Center">
+                              <!-- design 58: one word at most: 重叠 (no chip shows it), or else 较满 -->
+                              <TextBlock Name="DayMark" Classes="dayMark" Classes.clash="{Binding MarkIsClash}" Text="{Binding Mark}"
+                                         IsVisible="{Binding HasMark}" />
+                              <TextBlock Classes="dayMore" Text="{Binding MoreText}" IsVisible="{Binding HasMore}" />
+                            </StackPanel>
                           </Grid>
+                          <!-- a narrow month: the count under the number (beside it, it was cut), then the same one word -->
+                          <StackPanel Classes="dayNarrow" Spacing="2">
+                            <TextBlock Name="DayCount" Classes="dayCount" Classes.clash="{Binding HasClash}" Text="{Binding EntryCountText}"
+                                       IsVisible="{Binding HasEntries}" />
+                            <TextBlock Name="DayNarrowMark" Classes="dayMark" Classes.clash="{Binding HasClash}" Text="{Binding NarrowMark}"
+                                       IsVisible="{Binding HasNarrowMark}" Margin="6,0,0,0" />
+                          </StackPanel>
                           <ItemsControl Classes="dayChips" ItemsSource="{Binding Chips}"
                                         Opacity="{Binding TextOpacity}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate x:DataType="vm:DayChip">
                                 <!-- a cut title is shown whole when the pointer rests on it; a deadline is red (design 12, 5.3) -->
-                                <Border Classes="dayChip" Classes.deadline="{Binding IsDeadline}" Classes.waiting="{Binding IsWaiting}" ToolTip.Tip="{Binding Tip}">
+                                <Border Classes="dayChip" Classes.deadline="{Binding IsDeadline}" Classes.waiting="{Binding IsWaiting}" Classes.clash="{Binding IsClash}" ToolTip.Tip="{Binding Tip}">
                                   <TextBlock Text="{Binding Shown}" FontSize="12"
                                              TextTrimming="CharacterEllipsis" />
                                 </Border>
@@ -143,7 +151,12 @@
     <Border Grid.Row="2" Grid.RowSpan="1" Grid.Column="2" Name="DayPanel" Classes="surface">
       <Grid RowDefinitions="Auto,*,Auto">
 
-        <TextBlock Grid.Row="0" Classes="sectionTitle" Text="{Binding Calendar.SelectedDayLong}" />
+        <StackPanel Grid.Row="0" Spacing="4">
+          <TextBlock Classes="sectionTitle" Text="{Binding Calendar.SelectedDayLong}" />
+          <!-- design 58: how many entries overlap, and that the day is full; no space when there is nothing to say -->
+          <TextBlock Name="DayNote" Text="{Binding Calendar.DayNote}" IsVisible="{Binding Calendar.HasDayNote}" FontSize="13"
+                     TextWrapping="Wrap" Foreground="{DynamicResource ClashInk}" />
+        </StackPanel>
 
         <Grid Grid.Row="1" Margin="0,12,0,12">
           <TextBlock Classes="caption" Text="{Binding Calendar.DayEmptyText}" TextWrapping="Wrap"
@@ -159,18 +172,37 @@
                       <ContentControl Content="{Binding Entry}" IsVisible="{Binding IsEntry}">
                         <ContentControl.ContentTemplate>
                         <DataTemplate x:DataType="vm:CalendarEntryRow">
-                          <Border Classes="entryRow">
+                          <Border Classes="entryRow" Classes.clash="{Binding HasClash}" ToolTip.Tip="{Binding Tip}">
                             <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
                               <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                                <TextBlock Classes="caption" Text="{Binding TimeText}" />
-                                <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap"
-                                           MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                                <!-- design 31, R13 and design 58: 时间重叠 after the time when this entry overlaps another on the day; hovering it says with what -->
+                                <WrapPanel Orientation="Horizontal">
+                                  <TextBlock Classes="caption rowTime" Text="{Binding TimeText}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                  <Border Name="DayRowClash" Classes="tagChip clash" VerticalAlignment="Center" IsVisible="{Binding HasClash}"
+                                          ToolTip.Tip="{Binding ClashTip}" AutomationProperties.Name="{Binding ClashTip}">
+                                    <TextBlock Text="{Binding ClashMark}" />
+                                  </Border>
+                                </WrapPanel>
+                                <TextBlock Classes="body rowTitle" Text="{Binding Title}" TextWrapping="Wrap"
+                                           MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Tip}" />
                                 <!-- design 26: the class link; only a press opens it, and the window may ask first -->
                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" IsVisible="{Binding HasLink}">
                                   <Button Name="EntryJoin" Classes="mini" Content="{Binding JoinText}" Command="{Binding JoinCommand}" />
                                   <TextBlock Classes="caption" Text="{Binding LinkHost}" VerticalAlignment="Center"
                                              TextTrimming="CharacterEllipsis" MaxWidth="220" ToolTip.Tip="{Binding LinkHost}" />
                                 </StackPanel>
+                                <!-- design 31, R23: a study-plan block's material suggestions, two at most; a click opens Close reading -->
+                                <ItemsControl Name="DayRowMaterials" ItemsSource="{Binding Materials}" IsVisible="{Binding HasMaterials}"
+                                              Margin="-4,2,0,0">
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PlanMaterialLink">
+                                      <Button Classes="textLink" HorizontalAlignment="Left" Command="{Binding OpenCommand}"
+                                              ToolTip.Tip="{Binding FullText}" AutomationProperties.Name="{Binding FullText}">
+                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                      </Button>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                               </StackPanel>
                               <Button Grid.Column="1" Classes="icon" Width="36" Height="36"
                                       Command="{Binding EditCommand}" IsVisible="{Binding !DeleteArmed}"
@@ -198,15 +230,21 @@
                         </ContentControl.ContentTemplate>
                       </ContentControl>
                       <!-- design 12, F13: still waiting in To confirm: labelled, one way to it -->
-                      <Border Classes="entryRow waiting" Name="WaitingRow" IsVisible="{Binding IsWaiting}">
+                      <Border Classes="entryRow waiting" Classes.clash="{Binding HasClash}" Name="WaitingRow" IsVisible="{Binding IsWaiting}"
+                              ToolTip.Tip="{Binding Tip}">
                         <Grid ColumnDefinitions="*,Auto">
                           <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                              <Border Classes="tagChip portal"><TextBlock Text="{Binding WaitingTag}" /></Border>
-                              <TextBlock Classes="caption" Text="{Binding When}" VerticalAlignment="Center" />
-                            </StackPanel>
-                            <TextBlock Classes="body" Text="{Binding Title}" TextWrapping="Wrap" Foreground="{DynamicResource Text2}"
-                                       MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                            <WrapPanel Orientation="Horizontal">
+                              <Border Classes="tagChip portal" Margin="0,0,6,0"><TextBlock Text="{Binding WaitingTag}" /></Border>
+                              <TextBlock Classes="caption rowTime" Text="{Binding When}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                              <!-- design 31, R13: the same mark on a waiting row -->
+                              <Border Name="DayRowClash" Classes="tagChip clash" VerticalAlignment="Center" IsVisible="{Binding HasClash}"
+                                      ToolTip.Tip="{Binding ClashTip}" AutomationProperties.Name="{Binding ClashTip}">
+                                <TextBlock Text="{Binding ClashMark}" />
+                              </Border>
+                            </WrapPanel>
+                            <TextBlock Classes="body rowTitle" Text="{Binding Title}" TextWrapping="Wrap" Foreground="{DynamicResource Text2}"
+                                       MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Tip}" />
                           </StackPanel>
                           <Button Grid.Column="1" Name="WaitingOpenInbox" Classes="mini" Margin="8,0,8,0" VerticalAlignment="Center"
                                   Content="{Binding InboxLabel}" Command="{Binding InboxCommand}" />
@@ -274,6 +312,14 @@
                          PlaceholderText="{DynamicResource Calendar.AllDay}" />
               </StackPanel>
             </Grid>
+            <!-- design 31, R11: what the day and these two times overlap, in the cards' amber 13 px; no space when nothing does -->
+            <ItemsControl Name="FormClash" ItemsSource="{Binding Calendar.FormClashLines}" IsVisible="{Binding Calendar.HasFormClash}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="sys:String">
+                  <TextBlock Text="{Binding}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource CloudBadgeInk}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
             <!-- design 26, R15: the class link, pasted; empty is none -->
             <StackPanel Spacing="4">
               <TextBlock Classes="caption" Text="{Binding Calendar.FormLinkLabel}" />

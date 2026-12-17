@@ -278,7 +278,7 @@ internal static partial class Program
             finally { PromptLanguage.Set(was); }
         });
 
-        await Check("review B5 (12-07): Office conversion messages follow the UI language and name Close reading, not 点读", () =>
+        await Check("review B5 (12-07): Office conversion messages follow the UI language and name Intensive reading, not 点读", () =>
         {
             var was = PromptLanguage.Code;
             try
@@ -295,7 +295,7 @@ internal static partial class Program
                 var saveEn = t.GetField("SaveAsEn", flags)?.GetValue(null) as string ?? string.Empty;
                 Console.WriteLine($"      en: {en}; zh: {zh}");
                 return Task.FromResult(en.StartsWith("File not found", StringComparison.Ordinal) && zh.StartsWith("文件不存在", StringComparison.Ordinal)
-                                       && saveZh.Contains("资料精读") && !saveZh.Contains("点读") && saveEn.Contains("Close reading"));
+                                       && saveZh.Contains("资料精读") && !saveZh.Contains("点读") && saveEn.Contains("Intensive reading"));
             }
             finally { PromptLanguage.Set(was); }
         });

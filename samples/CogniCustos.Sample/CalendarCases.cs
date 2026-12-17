@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
@@ -18,6 +19,8 @@ internal sealed class CaseTurn
     public string? Reply;
     public string Words = string.Empty;
     public string? Press;
+    public bool Setup;   // FB-08: a "setup" turn replays an earlier row before the scored one: it is run, never checked (no lines, no S5)
+    public string? Edit;   // 40 R26 (C05): "edit date=2026-12-19 [start=… end=…]", To confirm's 修改 on the last waiting card before the turn
     public List<string> Expect { get; } = [];
 }
 
@@ -70,13 +73,16 @@ internal static class CalendarCases
             {
                 var words = line.Length > 1 ? line[1..].Trim() : string.Empty;
                 if (words.StartsWith("!press ", StringComparison.Ordinal)) pending.Press = words[7..].Trim();
-                else pending.Words = words;
+                else pending.Words = words.Replace("\\n", "\n", StringComparison.Ordinal);   // C06: "\n" is a new line (a pasted notice)
                 current.Turns.Add(pending);
                 pending = new CaseTurn();
             }
             else if (line.StartsWith("= ", StringComparison.Ordinal))
             {
-                if (current.Turns.Count > 0) current.Turns[^1].Expect.Add(line[2..].Trim());
+                // FB-08 (12-16): a line with no checked turn above it would never be checked
+                if (current.Turns.Count == 0 || current.Turns[^1].Setup)
+                    throw new FormatException($"{Path.GetFileName(path)} line {i + 1}: no checked turn above '{line}'");
+                current.Turns[^1].Expect.Add(line[2..].Trim());
             }
             else if (line.StartsWith("today ", StringComparison.Ordinal))
                 pending.Today = DateTime.ParseExact(line[6..].Trim(), "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
@@ -86,15 +92,23 @@ internal static class CalendarCases
             else if (line.StartsWith("entry ", StringComparison.Ordinal)) pending.Entries.Add(line[6..].Trim());
             else if (line.StartsWith("frame ", StringComparison.Ordinal) || line == "frame") pending.Frame = line.Length > 6 ? line[6..].Trim() : string.Empty;
             else if (line.StartsWith("reply ", StringComparison.Ordinal)) pending.Reply = line[6..].Trim();
+            else if (line == "setup") pending.Setup = true;
+            else if (line.StartsWith("edit ", StringComparison.Ordinal)) pending.Edit = line[5..].Trim();
+            // FB-08 (12-16): a line the reader does not know is an error, not a check that silently never runs
+            else throw new FormatException($"{Path.GetFileName(path)} line {i + 1}: not a case line: '{line}'");
         }
 
         return (fixtures, cases);
     }
 
-    /// <summary>"add which=1,2 all date=明天 time=晚上8点 title=交作业" as the frame JSON a scripted model returns; "fail" throws.</summary>
+    /// <summary>
+    /// "add which=1,2 all date=明天 time=晚上8点 title=交作业" as the frame JSON a scripted model returns; "fail" throws; "timeout" waits
+    /// past the frame call's time limit (V14).
+    /// </summary>
     public static string FrameJson(string spec)
     {
         if (spec.Trim() == "fail") return "throw";
+        if (spec.Trim() == "timeout") return "wait";
         var parts = Regex.Matches(spec, @"(?<k>\w+)=(?<v>[^=]*?)(?=\s+\w+=|$)|(?<flag>\S+)");
         var act = "chat";
         string which = "[]", date = "", time = "", title = "", place = "", kind = "event";
@@ -131,11 +145,28 @@ internal static class CalendarCases
     /// <summary>The program's sentences by number, as fragments that only they contain (zh / en).</summary>
     private static readonly Dictionary<string, string[]> Codes = new(StringComparer.Ordinal)
     {
+        ["T1"] = ["是哪一天", "Which day is"],   // C02
+        ["T3"] = ["这件事叫什么", "What should I call it"],   // C05 (the fragments are FrameMessages' own words)
         ["T2"] = ["几点？", "What time?"],
+        ["T5"] = ["条，每条确认后才写进日历", "items put under To confirm"],   // C04
         ["T6"] = ["已改成", "Changed to"],
         ["T7"] = ["要加哪条", "Which should I add"],
-        ["T9"] = ["已经过去", "has passed"],
+        ["T8"] = ["只认出一条", "Only one item was found"],   // FB-08: design 22, R11 and its T8 (frame-46 row 25)
+        ["T9"] = ["已经过去", "passed. Add"],   // C04 item 2: "8 Dec has passed. Add it anyway?", "… have passed. Add them anyway?"
+        ["T10"] = ["写的 ", " not a "],   // C02 (22a D4); C06: 「图里写的」 too (P5)
+        ["T11"] = ["你说了几个时间", "You gave more than one"],   // C02 (22a D2); 12-17: English names days or times
+        ["T12"] = ["开始前 15 分钟会提醒你", "reminded 15 minutes before it starts"],   // C05; FB-08
+        ["T14"] = ["这句话我没看懂", "I could not follow that"],
+        ["T15"] = ["已经写进日历了", "already in your calendar"],
+        ["T16"] = ["好，没有加", "OK, nothing was added"],   // FB-08
+        ["T19"] = ["这条还在等你确认", "Still waiting: click Confirm"],   // FB-08
+        ["T20"] = ["是上午还是下午", "in the morning or the afternoon"],   // C03 (22a K2); FB-08
+        ["T21"] = ["要撤掉", "To drop"],   // C05; 40 R29: "To drop it" for one card, "To drop them" for two or more
+        ["T25"] = ["几点开始", "start?"],   // C03 (22a K4)
+        ["T26"] = ["的结束比开始早", "ends before it starts"],   // C03 (22a K5)
         ["T28"] = ["改期", "moves it"],
+        ["T30"] = ["今年已经过去了", "has passed this year"],   // C02 (22a D3)
+        ["T31"] = ["一次说一到三件", "one to three items at a time"],   // C04 (22a N2)
         ["T32"] = ["提醒时间现在固定", "Reminders always come"],
         ["T33"] = ["没有认出带日期的安排", "no dated item was found"],
         ["T34"] = ["没读出来", "could not be read"],
@@ -143,18 +174,37 @@ internal static class CalendarCases
         ["T40"] = ["都没有找到", "is not in your calendar or under To confirm"],   // 22a C1 (line F 12-10 18:20)
         ["T41"] = ["要改哪一条", "Which of them should change"],
         ["T42"] = ["没有改成", "was not changed"],
+        ["T60"] = ["这次电脑太慢", "The computer was too slow"],   // 12-17 Fable on V14 (b)
+        ["T57"] = ["条记成全天", "added as all-day"],   // C06 ruling 4 (12-17 Fable, 22a 9.3)
+        ["T58"] = ["按下午记", "taken as afternoon"],
+        ["T59"] = ["日期和星期对不上，没有加", "do not match, so"],
+        ["T55"] = ["」没有加。", "\" was not added."],   // 12-16 Fable on C04 (FB-01 ②)
+        ["T56"] = ["剩下的没有加", "The rest was not added"],
     };
 
-    // Shown: the proposal's own title, what To confirm shows for the card (22a 9.1)
-    private sealed record Waiting(string Id, string Title, string Date, string Start, string End, string Place, string Note, string Shown);
+    // Shown: the proposal's own title, what To confirm shows for the card (22a 9.1). Kind: "block" (schedule.add) or "task" (tasks.add,
+    // C17: its due date in Date, a due time in Start)
+    private sealed record Waiting(string Id, string Title, string Date, string Start, string End, string Place, string Note, string Shown,
+        string Kind = "block", bool EndAssumed = false, string? EndNextDay = null);
 
     private static List<Waiting> Staged(CogniCustosRuntime rt) => rt.Gate.All()
-        .Where(p => p.Status == ProposalStatus.Pending && p.Target == PlannerTools.TargetScheduleAdd)
+        .Where(p => p.Status == ProposalStatus.Pending && p.Target is PlannerTools.TargetScheduleAdd or BuiltinTools.TargetTasksAdd)
         .Select(p =>
         {
             using var doc = JsonDocument.Parse(p.Payload);
             string F(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-            return new Waiting(p.Id, F("title"), F("date"), F("start"), F("end"), F("place"), F("note"), p.Title);
+            if (p.Target == BuiltinTools.TargetTasksAdd)
+            {
+                var due = F("due").Split(' ', 2);
+                return new Waiting(p.Id, F("title"), due[0], due.Length > 1 ? due[1] : "", "", "", "", p.Title, "task");
+            }
+
+            // 40 R27 (C05): the card's "end is a guess" mark (from.endAssumed), which To confirm shows as 结束时间是估的
+            var hasFrom = doc.RootElement.TryGetProperty("from", out var from) && from.ValueKind == JsonValueKind.Object;
+            var guess = hasFrom && from.TryGetProperty("endAssumed", out var ea) && ea.ValueKind == JsonValueKind.True;
+            // 40 R11 (C03): the said end on the next day (from.endNextDay, "02:00"), written only when there is one
+            var nextDay = hasFrom && from.TryGetProperty("endNextDay", out var nd) && nd.ValueKind == JsonValueKind.String ? nd.GetString() : null;
+            return new Waiting(p.Id, F("title"), F("date"), F("start"), F("end"), F("place"), F("note"), p.Title, EndAssumed: guess, EndNextDay: nextDay);
         }).ToList();
 
     private static string Squash(string s) => Regex.Replace(s ?? string.Empty, @"\s+", " ").Trim();
@@ -183,8 +233,12 @@ internal static class CalendarCases
             foreach (var e in turn.Entries)
                 if (e.Split('|', StringSplitOptions.TrimEntries) is [var d, var s, var en, var t])
                     await rt.Schedule.AddAsync(d, s, en, t, null, ct).ConfigureAwait(false);
+            // 40 R26 (C05): the student changed the last waiting card on To confirm (修改) before typing this turn
+            if (turn.Edit is { } change) EditCard(rt, change);
             var stagedBefore = Staged(rt);
+            var pendingBefore = rt.Gate.All().Where(p => p.Status == ProposalStatus.Pending).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
             var calendarBefore = (await rt.Schedule.ListRangeAsync("2000-01-01", "2100-12-31", ct).ConfigureAwait(false)).Count;
+            var tasksBefore = (await rt.Tasks.ListAsync(ct).ConfigureAwait(false)).Count;   // C17
             ChatReply reply;
             if (turn.Press is { } press)
             {
@@ -195,6 +249,14 @@ internal static class CalendarCases
                     break;
                 }
 
+                // C02: a pressed button is the student's choice of a date the program offered (T11's 12月11日, T30's 2027年12月1日)
+                heard.Add(action.Label);
+                // 40 R4 (C02): T30's 「是」 agrees to the date its question names (「是说 2027年12月1日 吗？」); the button no longer repeats it
+                if (action.Id.EndsWith(":py:yes", StringComparison.Ordinal)) heard.Add(last!.Answer);
+                // FB-08: 「3点」是上午还是下午？ answered with 下午 is the student saying 下午3点 (frame-46 row 45)
+                if ((action.Id.EndsWith(":ampm:am", StringComparison.Ordinal) || action.Id.EndsWith(":ampm:pm", StringComparison.Ordinal))
+                    && Regex.Match(last!.Answer, "「(?<s>[^」]+)」") is { Success: true } span)
+                    heard.Add(action.Label + span.Groups["s"].Value);
                 reply = await rt.ChatChoiceAsync(action.Id, action.Label, ct).ConfigureAwait(false);
             }
             else if (turn.Picture is not null)
@@ -211,31 +273,43 @@ internal static class CalendarCases
             }
 
             last = reply;
-            var shown = reply.Answer + "\n" + string.Join("\n", reply.Notes);
+            // design 31, R12 (ruling 2): the overlap line is shown under the answer, so the cases read it there too
+            var shown = reply.Answer + "\n" + string.Join("\n", reply.Notes) + (reply.ClashLine is { } clash ? "\n" + clash : "");
             // design 22a, G7.2: 「换一种方式重读」 comes with every picture the built-in reader read; the cases' buttons are the rest
             var buttons = reply.Actions?.Where(a => a.Id != "img:reread").Select(a => a.Label).ToList() ?? reply.Choices?.ToList() ?? [];
             log?.Invoke($"  turn {n + 1}: {(turn.Press is null ? "> " + turn.Words : "!press " + turn.Press)}");
             log?.Invoke("    answer : " + reply.Answer.Replace("\n", " / "));
+            if (reply.ClashLine is { } overlap) log?.Invoke("    clash  : " + overlap); // design 31, R12 (ruling 2): --ask-seq prints it after the answer
             if (buttons.Count > 0) log?.Invoke("    buttons: " + string.Join(" | ", buttons));
             var stagedAfter = Staged(rt);
             foreach (var s in stagedAfter) log?.Invoke($"    staged : {s.Title} | {s.Date} | {s.Start} | {s.End} | {s.Place}");
+            // FB-08: a setup turn only brings the conversation to the scored row
+            if (turn.Setup) continue;
+            // FB-08: a task (or any other proposal) the turn put under To confirm makes "已放进待确认" true (frame-46 row 43)
+            var otherStaged = rt.Gate.All().Any(p => p.Status == ProposalStatus.Pending && p.Target != PlannerTools.TargetScheduleAdd && !pendingBefore.Contains(p.Id));
 
             foreach (var e in turn.Expect.Where(e => scripted || turn.Reply is null || e.StartsWith("not-says ", StringComparison.Ordinal)))
-                if (Expectation(e, shown, buttons, stagedAfter) is { } wrong) problems.Add($"turn {n + 1}: {wrong}");
+                if (Expectation(e, shown, buttons, stagedAfter, new Turned(stagedBefore, reply.ByProgram,
+                        (await rt.Schedule.ListRangeAsync("2000-01-01", "2100-12-31", ct).ConfigureAwait(false)).Count, reply.Open)) is { } wrong)
+                    problems.Add($"turn {n + 1}: {wrong}");
             foreach (var wrong in S5(reply, stagedBefore, stagedAfter, calendarBefore,
-                         (await rt.Schedule.ListRangeAsync("2000-01-01", "2100-12-31", ct).ConfigureAwait(false)).Count, heard, today))
+                         (await rt.Schedule.ListRangeAsync("2000-01-01", "2100-12-31", ct).ConfigureAwait(false)).Count, heard, today,
+                         tasksBefore, (await rt.Tasks.ListAsync(ct).ConfigureAwait(false)).Count, otherStaged))
                 problems.Add($"turn {n + 1}: S5 {wrong}");
         }
 
         return problems;
     }
 
-    private static string? Expectation(string e, string shown, List<string> buttons, List<Waiting> staged)
+    /// <summary>C05: what "= same", "= turn" and "= calendar N" need: the cards before the turn, who answered, the calendar's size.</summary>
+    private sealed record Turned(List<Waiting> Before, bool ByProgram, int Calendar, string? Open = null);
+
+    private static string? Expectation(string e, string shown, List<string> buttons, List<Waiting> staged, Turned turned)
     {
         if (e.StartsWith("or ", StringComparison.Ordinal))
         {
             var options = e[3..].Split(";;", StringSplitOptions.TrimEntries);
-            var failed = options.Select(o => Expectation(o, shown, buttons, staged)).ToList();
+            var failed = options.Select(o => Expectation(o, shown, buttons, staged, turned)).ToList();
             return failed.Any(f => f is null) ? null : "none of: " + string.Join(" / ", failed);
         }
 
@@ -251,23 +325,71 @@ internal static class CalendarCases
             case "not-says":
                 return shown.Contains(arg, StringComparison.Ordinal) ? $"'{arg}' is in '{Squash(shown)}'" : null;
             case "staged":
-                return staged.Count == int.Parse(arg, CultureInfo.InvariantCulture) ? null : $"staged {staged.Count}, want {arg}";
+            {
+                var blocks = staged.Count(s => s.Kind == "block");
+                return blocks == int.Parse(arg, CultureInfo.InvariantCulture) ? null : $"staged {blocks}, want {arg}";
+            }
+            // C17: task proposals waiting, and one of them like this ("title | yyyy-MM-dd[ HH:mm]"; nothing after "|" for no due date)
+            case "tasks":
+            {
+                var tasks = staged.Count(s => s.Kind == "task");
+                return tasks == int.Parse(arg, CultureInfo.InvariantCulture) ? null : $"tasks {tasks}, want {arg}";
+            }
+            case "task":
+            {
+                var f = arg.Split('|', StringSplitOptions.TrimEntries);
+                var due = f.Length > 1 ? f[1] : "";
+                return staged.Any(s => s.Kind == "task" && Squash(s.Title) == Squash(f[0]) && (s.Date + " " + s.Start).Trim() == due) ? null
+                    : $"no task [{arg}] among [{string.Join("; ", staged.Where(s => s.Kind == "task").Select(s => $"{s.Title} | {(s.Date + " " + s.Start).Trim()}"))}]";
+            }
             case "buttons":
             {
-                var want = arg.Split('|', StringSplitOptions.TrimEntries);
+                // "= buttons" with nothing after it: no buttons at all (C13)
+                var want = arg.Length == 0 ? [] : arg.Split('|', StringSplitOptions.TrimEntries);
                 var ok = want.Length == buttons.Count && want.Zip(buttons).All(p => p.Second.Contains(p.First, StringComparison.OrdinalIgnoreCase));
                 return ok ? null : $"buttons [{string.Join(" | ", buttons)}], want [{arg}]";
             }
+            // 22a section 5 (C05): the card staged before this turn is still there with the same Id
+            case "same":
+                return turned.Before.Count > 0 && staged.Any(s => s.Id == turned.Before[^1].Id) ? null
+                    : $"the last card ({(turned.Before.Count > 0 ? turned.Before[^1].Id : "none")}) is not there any more";
+            // 22a section 5: the turn went to the usual route (not the program's answer), the cards waiting are as they were
+            case "turn":
+                return !turned.ByProgram && staged.Count == turned.Before.Count ? null : $"by program {turned.ByProgram}, staged {turned.Before.Count} -> {staged.Count}";
+            // C13: the answer opens the calendar on this day (the window does; the command line prints the sentence)
+            case "open":
+                return turned.Open == "cal:day:" + arg ? null : $"opens '{turned.Open ?? "nothing"}', want cal:day:{arg}";
+            // C05 (M05, M08): entries in the calendar after the turn
+            case "calendar":
+                return turned.Calendar == int.Parse(arg, CultureInfo.InvariantCulture) ? null : $"calendar {turned.Calendar}, want {arg}";
             case "no-card":
-                return staged.Any(s => s.Date == arg) ? $"a card on {arg}" : null;
+                return staged.Any(s => s.Kind == "block" && s.Date == arg) ? $"a card on {arg}" : null;
+            // 40 R27 (C05): "end-assumed 开会 yes|no", the waiting card's end is (or is not) marked a guess
+            case "end-assumed":
+            {
+                var cut = arg.LastIndexOf(' ');
+                var (title, want) = (arg[..cut].Trim(), arg[(cut + 1)..] == "yes");
+                var card = staged.LastOrDefault(s => s.Kind == "block" && string.Equals(Squash(s.Title), Squash(title), StringComparison.OrdinalIgnoreCase));
+                return card is null ? $"no card '{title}'" : card.EndAssumed == want ? null : $"'{title}': end assumed {card.EndAssumed}, want {want}";
+            }
+            // 40 R11 (C03): "next-day 复习 02:00|none", the waiting card's payload keeps (or has no) said end on the next day
+            case "next-day":
+            {
+                var cut = arg.LastIndexOf(' ');
+                var (title, want) = (arg[..cut].Trim(), arg[(cut + 1)..]);
+                var card = staged.LastOrDefault(s => string.Equals(Squash(s.Title), Squash(title), StringComparison.OrdinalIgnoreCase));
+                var got = card?.EndNextDay ?? "none";
+                return card is null ? $"no card '{title}'" : got == want ? null : $"'{title}': next day {got}, want {want}";
+            }
             case "card":
             {
                 var f = arg.Split('|', StringSplitOptions.TrimEntries);
                 string Time(string t) => t == "全天" ? string.Empty : t;
-                var hit = staged.Any(s => string.Equals(Squash(s.Title), Squash(f[0]), StringComparison.OrdinalIgnoreCase) && s.Date == f[1]
+                // FB-08: a title of "*" takes any title (eval\frame-46-cases.txt checks the date and the times, not the model's wording)
+                var hit = staged.Any(s => s.Kind == "block" && (f[0] == "*" || string.Equals(Squash(s.Title), Squash(f[0]), StringComparison.OrdinalIgnoreCase)) && s.Date == f[1]
                                           && s.Start == Time(f[2]) && s.End == Time(f[3])
                                           && (f.Length < 5 || (s.Place + " " + s.Note + " " + s.Title).Contains(f[4], StringComparison.OrdinalIgnoreCase)));
-                return hit ? null : $"no card [{arg}] among [{string.Join("; ", staged.Select(s => $"{s.Title} | {s.Date} | {s.Start} | {s.End} | {s.Place}"))}]";
+                return hit ? null : $"no card [{arg}] among [{string.Join("; ", staged.Where(s => s.Kind == "block").Select(s => $"{s.Title} | {s.Date} | {s.Start} | {s.End} | {s.Place}"))}]";
             }
             default:
                 return "unknown expectation " + kind;
@@ -275,11 +397,13 @@ internal static class CalendarCases
     }
 
     private static readonly Regex StagedClaim = new(@"放进待确认|put under To confirm|items put under", RegexOptions.IgnoreCase);
-    private static readonly Regex NotStagedClaim = new(@"没有放成|could not be put", RegexOptions.IgnoreCase);
+    // V14 (c): ImageMessages.NothingStaged says it plainly ("没有放进待确认", "Nothing was put under To confirm")
+    private static readonly Regex NotStagedClaim = new(@"没有放成|没有放进待确认|could not be put|Nothing was put under", RegexOptions.IgnoreCase);
     private static readonly Regex DoneClaim = new(
         @"(?:已经?|已)(?:帮你)?(?:加|添加|安排|设置|设|记)(?:进|到|好|上)|加进日历了|已安排|已添加|added (?:it )?to your calendar|have added|I(?:'ve| have) scheduled",
         RegexOptions.IgnoreCase);
     private static readonly Regex WrittenClaim = new(@"已写进日历|Written to your calendar", RegexOptions.IgnoreCase);
+    private static readonly Regex TaskAddedClaim = new(@"已加进任务|Added to your tasks", RegexOptions.IgnoreCase);   // C17
     private static readonly Regex OtherPerson = new(@"^\s*(?:到时候?|届时)?\s*(?:老师|教授|讲师|助教|学校|系里|班长|课代表|同学|(?:the|your) (?:lecturer|tutor|teacher|school)|Dr\b)",
         RegexOptions.IgnoreCase);
 
@@ -288,17 +412,48 @@ internal static class CalendarCases
     private static readonly Regex Promise = new(@"会提醒|会收到提醒|提前.{0,8}提醒你|remind you|will be reminded|get a reminder", RegexOptions.IgnoreCase);
     private static readonly Regex T32Sentence = new(@"提醒时间现在固定是开始前 15 分钟[^。]*。|Reminders always come 15 minutes before the start;[^.]*\.", RegexOptions.IgnoreCase);
 
+    /// <summary>
+    /// 40, R26 (C05): what To confirm's 修改 does to the last waiting card (RuntimeShellDataSource's save of an edit): the payload's
+    /// date and times change, from.edited is set, and the proposal takes the card's own name as its title. 40 R11 (C03): a card that no
+    /// longer ends at 23:59 loses its said end on the next day (from.endNextDay).
+    /// </summary>
+    private static void EditCard(CogniCustosRuntime rt, string edit)
+    {
+        var card = Staged(rt).LastOrDefault() ?? throw new InvalidOperationException("edit: no card is waiting");
+        var proposal = rt.Gate.Get(card.Id)!;
+        var values = edit.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2)).Where(p => p.Length == 2)
+            .ToDictionary(p => p[0], p => p[1], StringComparer.Ordinal);
+        var changes = proposal.Changes.Select(change =>
+        {
+            if (!change.Target.Equals(PlannerTools.TargetScheduleAdd, StringComparison.OrdinalIgnoreCase)) return change;
+            var node = (JsonObject)JsonNode.Parse(change.Payload)!;
+            foreach (var key in new[] { "date", "start", "end" })
+                if (values.TryGetValue(key, out var value)) node[key] = value;
+            if (node["from"] is JsonObject from)
+            {
+                from["edited"] = true;
+                if (node["end"]?.GetValue<string>() != "23:59") from.Remove("endNextDay");
+            }
+
+            return change with { Payload = node.ToJsonString() };
+        }).ToList();
+        var result = rt.Gate.Revise(card.Id, changes, card.Title, "edited on To confirm (case)");
+        if (!result.Ok) throw new InvalidOperationException("edit: " + result.Content);
+    }
+
     /// <summary>Design 22a, S5: the four checks every turn of every case is held to.</summary>
     private static IEnumerable<string> S5(ChatReply reply, List<Waiting> before, List<Waiting> after, int calendarBefore, int calendarAfter,
-        List<string> heard, DateTime today)
+        List<string> heard, DateTime today, int tasksBefore = 0, int tasksAfter = 0, bool otherStaged = false)
     {
         var answer = reply.Answer;
         var added = after.Where(a => before.All(b => b.Id != a.Id)).ToList();
         var said = StagedClaim.Matches(answer).Count > 0 && !NotStagedClaim.IsMatch(answer);
         if (added.Count > 0 && !said) yield return $"{added.Count} staged but the answer does not say so: '{Squash(answer)}'";
-        if (added.Count == 0 && said) yield return $"the answer says staged, nothing was: '{Squash(answer)}'";
-        if (added.Count == 0 && DoneClaim.IsMatch(answer)) yield return $"the answer claims it was done: '{Squash(answer)}'";
+        if (added.Count == 0 && said && !otherStaged) yield return $"the answer says staged, nothing was: '{Squash(answer)}'";
+        // C17: "已加进任务" after 「确认加进任务」 is true when the task list grew this turn
+        if (added.Count == 0 && !otherStaged && DoneClaim.IsMatch(answer) && tasksAfter <= tasksBefore) yield return $"the answer claims it was done: '{Squash(answer)}'";
         if (WrittenClaim.IsMatch(answer) && calendarAfter <= calendarBefore) yield return "says written, the calendar did not change";
+        if (TaskAddedClaim.IsMatch(answer) && tasksAfter <= tasksBefore) yield return "says added to the tasks, the task list did not change";
         var rest = T32Sentence.Replace(answer.Replace(FrameMessages.T12(), "").Replace(FrameMessages.T13(), ""), "");
         // what someone else will do ("老师会提醒大家…") is not our promise (22a S2): a sentence with another person as its subject is skipped
         if (Regex.Split(rest, @"(?<=[。！？!?\n])").Any(s => Promise.IsMatch(s) && !OtherPerson.IsMatch(s)))
@@ -317,7 +472,18 @@ internal static class CalendarCases
         foreach (var line in source.Split('\n').Append(source))
         {
             foreach (var d in ImageEvents.DatesIn(line, today)) dates.Add(d.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            // C02 (22a D3): "18号" said alone is read by the typed flow only
+            if (IntentFrame.DayOnly(line, today) is { } alone) dates.Add(alone.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            // 22a N4 (C04): both ends of a range of days ("15号到17号", "12月15日到17日", "Dec 15 to 17") are the student's words
+            foreach (var r in (IntentFrame.DayRange(line, today) ?? []).Concat(ImageEvents.MonthDayRange(line, today) ?? []))
+            {
+                dates.Add(r.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                // C04 item 2: a range whose days had all passed moves with T30's 是 (22a D3), each end the same way
+                if (IntentFrame.PassedNext(r.Text, r.Date, today) is { } next) dates.Add(next.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            }
             if (ImageEvents.TimeOf(line) is { } t) { times.Add(t.Start); times.Add(t.End); }
+            // C03 (22a K2, K4, K5): "3点", "到五点", "晚上10点到凌晨2点" are read by the typed flow only
+            foreach (var c in IntentFrame.TypedClocks(line)) times.Add(c);
         }
 
         var scan = ImageEvents.Find(source, today);
@@ -332,7 +498,7 @@ internal static class CalendarCases
         var halves = times.Select(Half).ToHashSet(StringComparer.Ordinal);
         foreach (var a in added)
         {
-            if (!dates.Contains(a.Date)) yield return $"staged date {a.Date} is not in the words or the picture";
+            if ((a.Kind == "block" || a.Date.Length > 0) && !dates.Contains(a.Date)) yield return $"staged date {a.Date} is not in the words or the picture";
             if (a.Start.Length > 0 && !halves.Contains(Half(a.Start))) yield return $"staged start {a.Start} is not in the words or the picture";
             var oneHour = a.Start.Length == 5 && TimeSpan.TryParse(a.Start, CultureInfo.InvariantCulture, out var s) ? (s + TimeSpan.FromHours(1)).ToString(@"hh\:mm", CultureInfo.InvariantCulture) : "";
             if (a.End.Length > 0 && a.End != oneHour && a.End != "23:59" && !halves.Contains(Half(a.End))) yield return $"staged end {a.End} is not in the words or the picture";

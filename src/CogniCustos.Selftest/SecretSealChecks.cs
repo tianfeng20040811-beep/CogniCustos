@@ -13,6 +13,72 @@ internal static partial class Program
 {
     private static async Task SecretSealChecks()
     {
+        await Check("secrets 12-14 reviews: a broken secrets.json is moved aside once and the new password saved; a busy one is left alone, not called a copy, and saves once free", () =>
+        {
+            var was = SecretBox.Protector;
+            var own = Path.Combine(AppContext.BaseDirectory, "seal-" + Guid.NewGuid().ToString("N")[..6]);
+            var state = Path.Combine(own, "state");
+            try
+            {
+                SecretBox.Protector = new FlipProtector();
+                var rt = CogniCustosRuntime.Create(own);
+                var mail = rt.EmailAccounts;
+                // own addresses: passwords that could not be written stay in a static list until the process ends (all made up)
+                mail.SaveSecret("a@example.edu", "made-up-pass-a");
+                var secretsFile = Path.Combine(state, "secrets.json");
+                var good = File.ReadAllText(secretsFile);
+                int Copies() => Directory.GetFiles(state, "secrets.broken-*.json").Length;
+                string? InFile(string address)
+                {
+                    var map = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(secretsFile))!;
+                    return map.TryGetValue(address, out var v) ? SecretBox.Open(v) : null;
+                }
+
+                // broken: half a file. Starting the app reads it, copies nothing, and calls the password unreadable
+                File.WriteAllText(secretsFile, good[..(good.Length / 2)]);
+                var startCopies = Copies();
+                var rtBroken = CogniCustosRuntime.Create(own);
+                var copiesAfterStart = Copies() - startCopies;
+                var unreadable = rtBroken.EmailAccounts.SecretUnreadable("a@example.edu");
+
+                // adding an account moves it aside once and saves the new password; the student is told about the copy
+                var (ok, message) = mail.Add("b-1214@example.edu", "imap.example.edu", 993, "made-up-pass-b", 7, true);
+                var copiesAfterAdd = Copies();
+                var savedB = InFile("b-1214@example.edu") == "made-up-pass-b";
+                var toldCopy = message.Contains("留了副本") || message.Contains("a copy of it was kept");
+                CogniCustosRuntime.Create(own);
+                var copiesAfterRestart = Copies();
+
+                // broken twice in the same second: a second copy under its own name
+                File.WriteAllText(secretsFile, "{ not json");
+                var second = mail.SaveSecret("d-1214@example.edu", "made-up-pass-d");
+                var copiesAfterSecond = Copies();
+
+                // busy: another program holds it shut; nothing written, no copy, no word of a copy; once free it saves
+                var before = File.ReadAllText(secretsFile);
+                (bool, string) busyAdd;
+                using (new FileStream(secretsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    busyAdd = mail.Add("c-1214@example.edu", "imap.example.edu", 993, "made-up-pass-c", 7, true);
+                var busyKept = File.ReadAllText(secretsFile) == before && Copies() == copiesAfterSecond;
+                var busyNoCopyWord = !busyAdd.Item2.Contains("副本") && !busyAdd.Item2.Contains("copy");
+                var busyTold = busyAdd.Item2.Contains("占用") || busyAdd.Item2.Contains("in use");
+                var free = mail.SaveSecret("c-1214@example.edu", "made-up-pass-c");
+                var savedC = InFile("c-1214@example.edu") == "made-up-pass-c" && InFile("d-1214@example.edu") == "made-up-pass-d";
+
+                Console.WriteLine($"      broken: start copies {copiesAfterStart}, unreadable {unreadable}; add {ok} saved {savedB}, copies {copiesAfterAdd}, told {toldCopy}, after restart {copiesAfterRestart}; again {second} copies {copiesAfterSecond}; busy kept {busyKept}, no copy word {busyNoCopyWord}, told {busyTold}, once free {free}/{savedC}");
+                return Task.FromResult(copiesAfterStart == 0 && unreadable && ok && savedB && copiesAfterAdd == startCopies + 1 && toldCopy
+                                       && copiesAfterRestart == copiesAfterAdd && second == SecretSave.FileBrokenReplaced
+                                       && copiesAfterSecond == copiesAfterAdd + 1 && busyKept && busyNoCopyWord && busyTold
+                                       && free == SecretSave.Sealed && savedC);
+            }
+            finally
+            {
+                SecretBox.Protector = was;
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
         await Check("secrets 12-11 review: an older data folder's plain app passwords are sealed when the runtime loads it, and read back the same", () =>
         {
             var was = SecretBox.Protector;

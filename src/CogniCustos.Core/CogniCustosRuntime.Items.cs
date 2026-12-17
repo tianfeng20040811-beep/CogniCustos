@@ -141,7 +141,11 @@ public sealed partial class CogniCustosRuntime
         return (counts.Count > 0 || AllWords.IsMatch(message)) && Blank.Replace(rest, "").Length == 0;
     }
 
-    private static readonly Regex ChoiceLabel = new(@"^(?:按我说的|按原文|按图里的) \d{1,2}/\d{1,2}$|^Use (?:mine|the text's|the picture's): \d{1,2}/\d{1,2}$", RegexOptions.CultureInvariant);
+    // design 25, S4 (C01): the labels write the day as AnswerDates does; the old "12/18" labels, still on buttons from before, count too
+    private static readonly Regex ChoiceLabel = new(@"^(?:按我说的|按原文|按图里的) (?:(?:\d{4}年)?\d{1,2}月\d{1,2}日|\d{1,2}/\d{1,2})$|^Use (?:mine|the text's|the picture's): (?:\d{1,2} [A-Z][a-z]{2}(?: \d{4})?|\d{1,2}/\d{1,2})$", RegexOptions.CultureInvariant);
+
+    /// <summary>For tests: the two date buttons' labels.</summary>
+    public static (string Said, string Source) ChoiceLabelsForTests(DateTime said, DateTime source, string kind) => ChoiceLabels(said, source, kind);
 
     /// <summary>For tests: a sent text is one of the date buttons (any kind, any language).</summary>
     public static bool IsChoiceLabel(string text) => ChoiceLabel.IsMatch((text ?? string.Empty).Trim());
@@ -157,28 +161,49 @@ public sealed partial class CogniCustosRuntime
     /// <summary>Review 12-07: a picture's button says 按图里的 / the picture's; pasted text keeps 按原文.</summary>
     internal static (string Said, string Source) ChoiceLabels(DateTime said, DateTime source, string kind = "text")
     {
-        var s = said.ToString("M/d", System.Globalization.CultureInfo.InvariantCulture);
-        var o = source.ToString("M/d", System.Globalization.CultureInfo.InvariantCulture);
-        return (PromptLanguage.L($"按我说的 {s}", $"Use mine: {s}"),
-            kind == "image" ? PromptLanguage.L($"按图里的 {o}", $"Use the picture's: {o}") : PromptLanguage.L($"按原文 {o}", $"Use the text's: {o}"));
+        // design 25, S4: the day as the messages write it (R11, without the weekday); design 40 Q5 (C01): buttons that answer a
+        // question are in the question's language, as the question is (action buttons stay in the interface language)
+        var today = TurnClock.Today;
+        var s = AnswerDates.Date(said, today, PromptLanguage.AnswerCode);
+        var o = AnswerDates.Date(source, today, PromptLanguage.AnswerCode);
+        return (PromptLanguage.A($"按我说的 {s}", $"Use mine: {s}"),
+            kind == "image" ? PromptLanguage.A($"按图里的 {o}", $"Use the picture's: {o}") : PromptLanguage.A($"按原文 {o}", $"Use the text's: {o}"));
     }
 
-    /// <summary>"你说的是 12/11（周五），原文写的是 11/26（周四，已经过去了）。按哪个加？"</summary>
+    /// <summary>"你说的是 12月11日 周五，原文写的是 11月26日 周四（已经过去了）。按哪个加？"</summary>
     public static string ChoiceQuestion(DateTime said, DateTime source, DateTime today, string kind = "text")
     {
         var past = source.Date < today.Date;
         // 12-07: a picture is not "原文"; pasted text is
         var where = kind == "image" ? "图里写的是" : "原文写的是";
         var whereEn = kind == "image" ? "the picture says" : "the text says";
-        return PromptLanguage.L(
-            $"你说的是 {ImageMessages.Day(said, today, "M/d")}（{RelativeDates.WeekdayName(said)}），{where} {ImageMessages.Day(source, today, "M/d")}（{RelativeDates.WeekdayName(source)}{(past ? "，已经过去了" : "")}）。按哪个加？",
-            $"You said {ImageMessages.Day(said, today, "M/d")} ({RelativeDates.WeekdayName(said)}); {whereEn} {ImageMessages.Day(source, today, "M/d")} ({RelativeDates.WeekdayName(source)}{(past ? ", already past" : "")}). Which one should I add?");
+        // design 40 Q5 (C01): the question is in the language the student asked in, as its two buttons are
+        var code = PromptLanguage.AnswerCode;
+        return PromptLanguage.A(
+            $"你说的是 {AnswerDates.Day(said, today, code)}，{where} {AnswerDates.Day(source, today, code)}{(past ? "（已经过去了）" : "")}。按哪个加？",
+            $"You said {AnswerDates.Day(said, today, code)}; {whereEn} {AnswerDates.Day(source, today, code)}{(past ? " (already past)" : "")}. Which one should I add?");
     }
 
-    /// <summary>The words of the student and the content they attached, or null when nothing is attached.</summary>
+    /// <summary>
+    /// The words of the student and the content they attached, or null when nothing is attached. C06 (Fable 12-17, 22a P11): the
+    /// first line as before; when it is no request to add, the request may stand after the notice (see RequestAtEnd), and a first
+    /// line that asks something else (a question, a summary) and such a request at the end are both the student's words.
+    /// </summary>
     public static (string Words, string Attached)? SplitAttached(string message)
     {
         var text = (message ?? string.Empty).Replace("\r\n", "\n").Trim();
+        var first = FirstLineSplit(text);
+        if (first is { } head && IsChangeRequest(head.Words)) return first;
+        if (!text.Contains('\n') || RequestAtEnd(text) is not { } end) return first;
+        if (first is not { } asked || !AsksSomethingElse(asked.Words)) return end;
+        var cut = end.Attached.IndexOf('\n');
+        var middle = cut < 0 ? string.Empty : end.Attached[(cut + 1)..].Trim();
+        return ImageEvents.LooksLikeNotice(middle) ? (asked.Words + "\n" + end.Words, middle) : first;
+    }
+
+    /// <summary>The first line (or, on one line, what stands before the first label colon) and the notice after it.</summary>
+    private static (string Words, string Attached)? FirstLineSplit(string text)
+    {
         var cut = text.IndexOf('\n');
         if (cut < 0)
         {
@@ -195,8 +220,57 @@ public sealed partial class CogniCustosRuntime
         return ImageEvents.LooksLikeNotice(attached) ? (words, attached) : null;
     }
 
+    /// <summary>
+    /// C06 (Fable 12-17, 22a P11): a request written after the pasted notice. The last line when all of it asks to add (dates,
+    /// times and words that point at the notice may stand in it: 「帮我在12月18号加这节课」); else the longest end of the last line
+    /// made only of add words that is a request (「地点：DK2帮我加进日历」 is 「地点：DK2」 and 「帮我加进日历」). A last line
+    /// written to the reader ("Please add this to your calendar.", 「请各位同学…」) is the notice's own words. Two lines or more only.
+    /// </summary>
+    private static (string Words, string Attached)? RequestAtEnd(string text)
+    {
+        var lines = text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        if (lines.Count < 2) return null;
+        var last = lines[^1];
+        if (ToReader.IsMatch(last)) return null;
+        var before = string.Join("\n", lines.Take(lines.Count - 1));
+        if (IsChangeRequest(last) && OnlyAsksToAdd(RequestFiller.Replace(IntentFrame.WithoutDatesAndTimes(last), " ")))
+            return ImageEvents.LooksLikeNotice(before) ? (last, before) : null;
+        for (var i = 1; i < last.Length - 1; i++)
+        {
+            // the request starts on a word, never inside one ("calen|dar") or on the notice's closing ")." 
+            if (char.IsAsciiLetterOrDigit(last[i - 1]) && char.IsAsciiLetterOrDigit(last[i])
+                || char.IsPunctuation(last[i]) || char.IsSymbol(last[i]) || char.IsWhiteSpace(last[i])) continue;
+            var tail = last[i..].Trim(' ', '，', ',', '。', '.', '；', ';', '：', ':');
+            if (tail.Length < 2 || !OnlyAsksToAdd(tail) || !IsChangeRequest(tail)) continue;
+            var notice = (before + "\n" + last[..i].Trim()).Trim();
+            return ImageEvents.LooksLikeNotice(notice) ? (tail, notice) : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>C06 (Fable 12-17, 22a P11): what a notice says to its readers ("your", 各位, 同学, 大家, 请于).</summary>
+    private static readonly Regex ToReader = new(@"各位|同学|大家|请于|\byour\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>C06: words a request about the notice may hold besides add words: ones that point at it ("加这节课", "add this
+    /// class") and the 在 or 于 before a date.</summary>
+    private static readonly Regex RequestFiller = new(@"这节课|这门课|这堂课|这次课|这件事|这场|这次|在|于|\bthis (?:class|event|one|lecture)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>C06: words that ask about the pasted notice itself: a summary, a translation, what it says or means.</summary>
+    private static readonly Regex AboutTheNotice = new(
+        @"总结|概括|归纳|翻译|译成|解释一下|什么意思|说的是什么|说了什么|讲的是什么|\b(?:summari[sz]e|summary|translate|explain (?:this|it)|what does (?:this|it) (?:say|mean))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>C06 (Fable 12-17, 22a P11): a first line that asks something other than an add: a question, a summary, a translation.</summary>
+    private static bool AsksSomethingElse(string words) => OtherAsk.IsMatch(words);
+
+    private static readonly Regex OtherAsk = new(
+        @"[？?]\s*$|[吗呢]\s*[。.]?\s*$|总结|概括|归纳|翻译|译成|解释|讲讲|讲解|什么意思|说的是什么|说了什么|\b(?:summari[sz]e|summary|translate|explain|what does|meaning)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>The first ':' or '：' that is not between two digits ("15:30" is a time, not a label).</summary>
-    private static int LabelColon(string text)
+    internal static int LabelColon(string text)
     {
         for (var i = 0; i < text.Length; i++)
         {
@@ -248,12 +322,17 @@ public sealed partial class CogniCustosRuntime
         // items: that one, with no question; several, or none named: list them, stage nothing
         var (picked, choose) = Resolve(parts.Words, scan.All, said);
         if (picked is not null)
+        {
+            // C06 ruling 5 (Fable 12-17): a date that disagrees with its weekday is asked about first (T10, two buttons)
+            if (await AskClashFirstAsync(picked, scan.All, parts.Words, "text", ct).ConfigureAwait(false) is { } pickedClash) return pickedClash;
             return ChatReply.Of((await StageItemAsync(picked, "text", ct).ConfigureAwait(false)).Sentence) with { ByProgram = true };
+        }
         if (choose is not null) return ChatReply.Of(ImageMessages.WhichOne(choose, today, "text")) with { ByProgram = true };
         if (said is { } s && s.Date.Date != item.Date.Date) return AskDate(item, s.Date, s.Words, "text", today, []);
         if (scan.First is null)
-            return ChatReply.Of(PromptLanguage.A($"原文里的日期「{item.Words}」是 {ImageMessages.Day(item.Date, today, "M/d")}，已经过去了，没有提议。",
-                $"The text's date \"{item.Words}\" is {ImageMessages.Day(item.Date, today, "M/d")}, which has passed, so nothing was put under To confirm.")) with { ByProgram = true };
+            return ChatReply.Of(PromptLanguage.A($"原文里的日期「{item.Words}」是 {ImageMessages.Day(item.Date, today)}，已经过去了，没有提议。",
+                $"The text's date \"{item.Words}\" is {ImageMessages.Day(item.Date, today)}, which has passed, so nothing was put under To confirm.")) with { ByProgram = true };
+        if (await AskClashFirstAsync(scan.First, scan.All, parts.Words, "text", ct).ConfigureAwait(false) is { } firstClash) return firstClash;
         var (sentence, _) = await StageItemAsync(scan.First, "text", ct).ConfigureAwait(false);
         // review C1: never drop the others silently
         if (scan.Timed > 1) sentence += "\n\n" + MoreInText(scan.Timed);
@@ -273,7 +352,7 @@ public sealed partial class CogniCustosRuntime
     }
 
     /// <summary>One schedule proposal for the item, and the program's sentence about it (or why it was not staged).</summary>
-    private async Task<(string Sentence, string? ProposalId)> StageItemAsync(ImageEventCandidate item, string kind, CancellationToken ct)
+    private async Task<(string Sentence, string? ProposalId)> StageItemAsync(ImageEventCandidate item, string kind, CancellationToken ct, string? note = null)
     {
         var payload = ImageEvents.Payload(item, kind);
         if (BuiltinTools.WaitingAlready((ApprovalGate)Gate, PlannerTools.TargetScheduleAdd, payload) is not null)
@@ -289,8 +368,10 @@ public sealed partial class CogniCustosRuntime
             _ => PromptLanguage.L("来自粘贴的原文", "From pasted text"),
         };
         // design 26, R22: an address in the summary's 原文 line shows as [链接 host]; the stored picture text and paste are not changed
-        var summary = $"{origin}（{DateTime.Now:MM/dd HH:mm}）\n" + PromptLanguage.L("原文：", "Text: ")
-                      + MeetingLinks.MaskForDisplay(item.SourceLine, PromptLanguage.Code == "en" ? "en" : "zh");
+        var stamp = AnswerDates.Stamp(DateTime.Now, code: PromptLanguage.Code);   // design 25, R11 (C11): "12月17日 00:23"
+        var summary = $"{origin}（{stamp}）\n" + PromptLanguage.L("原文：", "Text: ")
+                      + MeetingLinks.MaskForDisplay(item.SourceLine, PromptLanguage.Code == "en" ? "en" : "zh")
+                      + (note is null ? string.Empty : "\n" + note);   // 22a K5 (C03): the card's own line about the end
         var proposal = ((ApprovalGate)Gate).Propose(
             PromptLanguage.L($"{origin}的安排：{day0} {item.Start}-{item.End} {item.Title}", $"{origin}: {day0} {item.Start}-{item.End} {item.Title}"),
             summary, PlannerTools.TargetScheduleAdd, payload);
@@ -413,11 +494,11 @@ public static class StagedTruth
     private static bool ClaimIn(string text) =>
         Claim.IsMatch(text) || ReminderPromise.IsMatch(text) || (AlreadyArranged.IsMatch(text) && !text.Contains("确认"));
 
-    /// <summary>"已放进待确认：12/11（周五）17:30–19:00 CAT304W 在线课。确认后才会写进日历。"</summary>
+    /// <summary>"已放进待确认：12月11日 周五 17:30–19:00 CAT304W 在线课。确认后才会写进日历。"</summary>
     public static string Sentence(DateTime date, string start, string end, string title, bool endAssumed) =>
         PromptLanguage.A(
-            $"已放进待确认：{ImageMessages.Day(date, TurnClock.Today, "M/d")}（{RelativeDates.WeekdayName(date)}）{start}–{end} {title}。{(endAssumed ? "结束时间是估的。" : "")}确认后才会写进日历。",
-            $"Put under To confirm: {ImageMessages.Day(date, TurnClock.Today, "M/d")} ({date.ToString("ddd", System.Globalization.CultureInfo.InvariantCulture)}) {start}–{end} {title}. {(endAssumed ? "The end time is a guess. " : "")}It goes into the calendar only after you confirm it.");
+            $"已放进待确认：{AnswerDates.When(date, start, end, false)} {title}。{(endAssumed ? "结束时间是估的。" : "")}确认后才会写进日历。",
+            $"Put under To confirm: {AnswerDates.When(date, start, end, false)} {title}. {(endAssumed ? "The end time is a guess. " : "")}It goes into the calendar only after you confirm it.");
 
     /// <summary>
     /// User test 12-07: several picture items staged at once ("两个都要"): "已放进待确认 2 条：", one line each as the listing
@@ -433,15 +514,32 @@ public static class StagedTruth
             $"Put {items.Count} items under To confirm:\n{lines}\n{(guessed ? "Some end times are guesses. " : "")}They go into the calendar only after you confirm them.");
     }
 
-    /// <summary>"12/18（周五）14:00–16:00 Group presentation", as the listing shows an item.</summary>
+    /// <summary>"Fri 18 Dec, 14:00–16:00 Group presentation", as the listing shows an item.</summary>
     internal static string Line(ImageEventCandidate c) =>
-        $"{ImageMessages.Day(c.Date, TurnClock.Today, "M/d")}{PromptLanguage.L($"（{RelativeDates.WeekdayName(c.Date)}）", $" ({RelativeDates.WeekdayName(c.Date)}) ")}{c.Start}–{c.End} {c.Title}";
+        $"{AnswerDates.When(c.Date, c.Start, c.End, false)} {c.Title}";
 
-    /// <summary>The model's sentences that claim something was added or confirmed go; the program's sentence for each staged item is added.</summary>
+    /// <summary>
+    /// The model's sentences that claim something was added, confirmed, changed or cancelled go (<see cref="StripForStaged"/>);
+    /// the program's sentence for each staged item is added.
+    /// </summary>
     public static string Rewrite(string answer, IEnumerable<Proposal> staged)
     {
         var lines = staged.Select(Closing).ToList();
-        return Append(Strip(answer), string.Join("\n", lines));
+        return Append(StripForStaged(answer), string.Join("\n", lines));
+    }
+
+    /// <summary>
+    /// 22a S6-2 on a turn that staged a card (coordinator 12-17 08:55): the model's word that it added, confirmed or will remind
+    /// goes (<see cref="Strip(string)"/>), and so does its word that it changed or cancelled something, as on a turn where nothing
+    /// happened (the ledger's Settle, the same ChangedClaim). Quoted words, a quoted line and a change the school or a teacher
+    /// made stay.
+    /// </summary>
+    public static string StripForStaged(string answer) => Strip(Strip(answer), ClaimsChange);
+
+    private static bool ClaimsChange(string piece)
+    {
+        var p = piece.Trim();
+        return !p.StartsWith('>') && CogniCustosRuntime.ChangedClaim.IsMatch(Unquoted(p));
     }
 
     /// <summary>The kept answer, then the program's sentence on its own paragraph (review T1: never glued to the last word).</summary>
@@ -500,11 +598,19 @@ public static class StagedTruth
         return !p.StartsWith('>') && CalendarWords.IsMatch(Quoted.Replace(p, " "));
     }
 
-    /// <summary>Review T3: the closing clause names where the item goes once confirmed; a task completion names the task.</summary>
+    /// <summary>C17: the closing sentence of one proposal the program staged itself (a task typed in the chat).</summary>
+    public static string Staged(Proposal p) => Closing(p);
+
+    /// <summary>
+    /// Review T3: the closing clause names where the item goes once confirmed; a task completion names the task. 12-17
+    /// (coordinator 08:55): the whole sentence is in this turn's answer language, the item's line too; the card keeps the
+    /// interface language.
+    /// </summary>
     private static string Closing(Proposal p)
     {
         var target = p.Changes.Count > 0 ? p.Changes[0].Target : string.Empty;
-        var line = target == BuiltinTools.TargetTasksComplete || p.Changes.Count == 0 ? p.Title : ChangeRenderer.Describe(p.Changes[0]).Line;
+        var line = target == BuiltinTools.TargetTasksComplete ? CompleteLine(p)
+            : p.Changes.Count == 0 ? p.Title : ChangeRenderer.DescribeInAnswer(p.Changes[0]).Line;
         var (zh, en) = target switch
         {
             PlannerTools.TargetScheduleAdd or PlannerTools.TargetScheduleUpdate or PortalProposals.TargetAdd or PortalProposals.TargetRetime
@@ -516,6 +622,18 @@ public static class StagedTruth
             _ => ("确认后才会生效。", "It takes effect only after you confirm it."),
         };
         return PromptLanguage.A($"已放进待确认：{line.TrimEnd('。', '.')}。{zh}", $"Put under To confirm: {line.TrimEnd('。', '.')}. {en}");
+    }
+
+    /// <summary>
+    /// tasks.complete: the card's title names the task in the interface language ("完成任务 #3：Read chapter 3", BuiltinTools);
+    /// the answer says it in the answer's language. A title of another shape stays as it is.
+    /// </summary>
+    private static string CompleteLine(Proposal p)
+    {
+        var named = Regex.Match(p.Title, @"#(?<id>\d+)(?:：|: )(?<task>.+)$", RegexOptions.CultureInvariant);
+        if (!named.Success) return p.Title;
+        var (id, task) = (named.Groups["id"].Value, named.Groups["task"].Value);
+        return PromptLanguage.A($"完成任务 #{id}：{task}", $"Complete task #{id}: {task}");
     }
 
     /// <summary>

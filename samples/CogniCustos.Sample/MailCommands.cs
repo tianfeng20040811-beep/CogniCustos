@@ -93,6 +93,7 @@ internal static class MailCommands
             // the model that sorts the mail (MailDigestModel), which may be a borrowed one, not the one the settings name
             Console.WriteLine($"model : {(args.Contains("--rules-only") ? "(rules only)" : runtime.MailDigestModel?.Id ?? "(none on this computer)")}");
             Console.WriteLine($"time  : {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+            Console.WriteLine(Measure.OllamaLine(runtime.LocalModels.OllamaBaseUrl));   // FB-21
         }
 
         var result = await source.MailReadAsync();

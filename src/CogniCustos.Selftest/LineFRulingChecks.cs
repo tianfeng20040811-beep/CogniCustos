@@ -1,5 +1,6 @@
 using CogniCustos.Contracts;
 using CogniCustos.Core;
+using CogniCustos.Testing;
 
 namespace CogniCustos.Selftest;
 
@@ -88,6 +89,30 @@ internal static partial class Program
                                    && all[1].Title.EndsWith("group presentation") && all[1].Place == "Room 108" && all[1].Start == "14:00");
         });
 
+        await Check("22a G5 (12-17, line A): a room at the end of the date line is the place, and the title line above still gives the title ('ABC221 Lab test' over '…, Lab 2')", () =>
+        {
+            // Place null: not checked here
+            (string Text, string Title, string? Place)[] cases =
+            [
+                ("ABC221 Lab test\nThu 17 Dec 2026, 9:00am-10:00am, Lab 2", "ABC221 Lab test", "Lab 2"),
+                ("ABC221 Lab test\nThu 17 Dec 2026, 9:00am-10:00am at Lab 2", "ABC221 Lab test", "Lab 2"),
+                ("ABC221 Lab test\nThu 17 Dec 2026, 9:00am-10:00am\nLab 2", "ABC221 Lab test", null),
+                ("ABC123 group discussion\nFriday, 18 December 2026, 3:00pm, Room 108", "ABC123 group discussion", "Room 108"),
+                ("Week 12 timetable\nWed 16 Dec 2026 14:00-16:00 ABC123 Lab Lab 3", "ABC123 Lab", "Lab 3"),
+                ("Mon 14 Dec 2026 09:00-10:00 ABC101 Lecture DK1", "ABC101 Lecture", "DK1"),
+            ];
+            var wrong = new List<string>();
+            foreach (var (text, title, place) in cases)
+            {
+                var all = ImageEvents.Find(text, new DateTime(2026, 12, 10)).All;
+                if (all.Count != 1 || all[0].Title != title || place is not null && all[0].Place != place)
+                    wrong.Add($"{text.Replace("\n", " / ")} -> [{string.Join(" | ", all.Select(c => c.Title + " @" + c.Place))}]");
+            }
+
+            foreach (var w in wrong) Console.WriteLine("      " + w);
+            return Task.FromResult(wrong.Count == 0);
+        });
+
         await Check("line F ruling (22a P3, 12-10): words that name nothing (嗯好, 好的加吧, ok) do not take the model's pick; words that name something do", () =>
         {
             string[] nothing = ["嗯好", "好的，加吧", "ok", "嗯", "行", "好"];
@@ -96,6 +121,207 @@ internal static partial class Program
             Console.WriteLine($"      wrong [{string.Join(" | ", wrong)}]");
             return Task.FromResult(wrong.Count == 0);
         });
+
+        // FB-08 follow-up (Fable 12-16, 待定 477–486): frame-46 rows 25 and 40. Words first, then the turns, with scripted frames
+        await Check("FB-08 follow-up (Fable 12-16): '还有这个', '这个也加上', 'and this one too' name nothing, '还有展示那个' and '另外那个小测' name one; another kind of thing is two kinds that share none", () =>
+        {
+            string[] nothing = ["还有这个", "这个也加上", "and this one too", "嗯好", "是的", "加吧", "yes"];
+            string[] something = ["还有展示那个", "另外那个小测", "不都要", "还有 Quiz 2", "and the quiz too"];
+            var wrong = nothing.Where(w => !CogniCustosRuntime.NamesNothingForTests(w)).Concat(something.Where(CogniCustosRuntime.NamesNothingForTests)).ToList();
+            (string Said, string Title, bool Other)[] kinds =
+            [
+                ("小组展示", "ABC123 Week 12 online class", true), ("考试", "ABC123 Week 12 online class", true),
+                ("group meeting", "ABC123 Quiz 2", true), ("作业", "ABC123 讲座", true),
+                ("这节课", "ABC123 Week 12 online class", false), ("讲座", "ABC123 网课", false), ("考试", "ABC221 Lab test", false),
+                ("报告", "ABC221 Assignment 2", false), ("presentation", "ABC123 Group presentation", false),
+                // a side that shows no kind: put under To confirm as before
+                ("活动", "ABC123 Week 12 online class", false), ("小组展示", "XYZ110 field trip", false), ("talk", "ABC123 Quiz 2", false),
+                // 下课, 课后 are no class
+                ("下课以后", "ABC123 Quiz 2", false),
+            ];
+            var kindWrong = kinds.Where(k => CogniCustosRuntime.OtherKindForTests(k.Said, k.Title) != k.Other).Select(k => $"{k.Said} / {k.Title}").ToList();
+            Console.WriteLine($"      words wrong [{string.Join(" | ", wrong)}]; kinds wrong [{string.Join(" | ", kindWrong)}]");
+            return Task.FromResult(wrong.Count == 0 && kindWrong.Count == 0);
+        });
+
+        const string fb08Cases = """
+            fixture b1
+            ABC123 Week 12 online class
+            Fri 25 Dec 2026, 5:30pm-7:00pm
+
+            fixture b2
+            ABC221 Lab test
+            Thu 17 Dec 2026, 9:00am-10:00am
+            Lab 2
+
+            fixture b3
+            ABC123 Quiz 2: Tue 22 Dec 2026, 10:00am-11:00am, DK1
+            ABC123 Group presentation: Wed 23 Dec 2026, 2:00pm-4:00pm, Room 108
+
+            ## B01 one online class, 「帮我把小组展示加进日历」: T8 with its two buttons, no card; 「是的」 puts that one under To confirm
+            picture b1
+            frame add title=小组展示
+            > 帮我把小组展示加进日历
+            = code T8
+            = says 只认出一条：12月25日 周五 17:30–19:00 ABC123 Week 12 online class。你说的是「小组展示」。加这一条吗？
+            = buttons 是，加这一条 | 不加
+            = staged 0
+            > 是的
+            = card ABC123 Week 12 online class | 2026-12-25 | 17:30 | 19:00
+            = staged 1
+
+            ## B02 the same class, 「帮我把这节课加进日历」: the same kind, put under To confirm
+            picture b1
+            frame add title=这节课
+            > 帮我把这节课加进日历
+            = not-says 只认出一条
+            = card ABC123 Week 12 online class | 2026-12-25 | 17:30 | 19:00
+            = staged 1
+
+            ## B02a the same class, 「把这个讲座加进日历」: 讲座 is a class too, put under To confirm
+            picture b1
+            frame add title=讲座
+            > 把这个讲座加进日历
+            = not-says 只认出一条
+            = card ABC123 Week 12 online class | 2026-12-25 | 17:30 | 19:00
+            = staged 1
+
+            ## B03 a lab test, 「考试帮我记到日历里」: one kind the same (考), put under To confirm
+            picture b2
+            frame add title=考试
+            > 考试帮我记到日历里
+            = card ABC221 Lab test | 2026-12-17 | 09:00 | 10:00
+            = staged 1
+
+            ## B04 「小组展示」 with no frame (the model failed): put under To confirm as before
+            picture b1
+            frame fail
+            > 帮我把小组展示加进日历
+            = not-says 只认出一条
+            = staged 1
+
+            ## B05 T8, then 不加 pressed: T16, nothing
+            picture b1
+            frame add title=小组展示
+            > 帮我把小组展示加进日历
+            = code T8
+            > !press no
+            = code T16
+            = staged 0
+
+            ## B06 two items, only the model named one (「要上台讲的那个」): T35; 「好」 puts that one under To confirm
+            picture b3
+            frame add which=2
+            > 帮我把要上台讲的那个加进日历
+            = says 没完全对上。你说的是「ABC123 Group presentation 12月23日 周三」吗？
+            = staged 0
+            > 好
+            = card ABC123 Group presentation | 2026-12-23 | 14:00 | 16:00
+            = no-card 2026-12-22
+            = staged 1
+
+            ## B07 T35, then words the program cannot place: T7, which forgets the item T35 asked about; 「嗯好」 lists again
+            picture b3
+            frame add which=2
+            > 帮我把要上台讲的那个加进日历
+            = staged 0
+            > 我再想想
+            = code T7
+            = staged 0
+            > 嗯好
+            = code T7
+            = buttons ABC123 Quiz 2 | ABC123 Group presentation | 都加（2）
+            = staged 0
+
+            ## B08 one card from another picture, then two items and 「还有这个」 (frame-46 row 40): the model's which is not taken, T7
+            picture b1
+            frame add
+            > 加一下
+            = staged 1
+            picture b3
+            frame add which=1
+            > 还有这个
+            = code T7
+            = buttons ABC123 Quiz 2 | ABC123 Group presentation | 都加（2）
+            = no-card 2026-12-22
+            = no-card 2026-12-23
+            = staged 1
+
+            ## B09 English: "add the group presentation" with one online class: T8 in English; "yes" puts it under To confirm
+            picture b1
+            frame add title=group presentation
+            > add the group presentation to my calendar
+            = code T8
+            = says Only one item was found: Fri 25 Dec, 17:30–19:00 ABC123 Week 12 online class. You said "group presentation". Add it?
+            = buttons Yes, add this one | Don't add
+            = staged 0
+            > yes
+            = card ABC123 Week 12 online class | 2026-12-25 | 17:30 | 19:00
+            = staged 1
+
+            ## B10 22a M5: T8, then 「算了，不加了」 (the frame reads cancel): T16 and the question closes; a later 「是的」 adds nothing
+            picture b1
+            frame add title=小组展示
+            > 帮我把小组展示加进日历
+            = code T8
+            frame cancel
+            > 算了，不加了
+            = code T16
+            = staged 0
+            > 是的
+            = not-says 已放进待确认
+            = staged 0
+
+            ## B11 22a M5 in English: a listing (T7), then "never mind" (the frame reads cancel): T16, nothing
+            picture b3
+            frame add
+            > add it to my calendar
+            = code T7
+            frame cancel
+            > never mind
+            = says OK, nothing was added.
+            = staged 0
+            """;
+        var fb08File = Path.Combine(AppContext.BaseDirectory, "fb08-cases-" + Guid.NewGuid().ToString("N")[..6] + ".txt");
+        File.WriteAllText(fb08File, fb08Cases);
+        var (fb08Fixtures, fb08List) = CalendarCases.Parse(fb08File);
+        File.Delete(fb08File);
+        foreach (var c in fb08List)
+        {
+            await Check($"FB-08 follow-up case {c.Id} {c.Title}", async () =>
+            {
+                var folder = Own("fb08" + c.Id);
+                var was = PromptLanguage.Code;
+                try
+                {
+                    PromptLanguage.Set("zh");
+                    var rt = CogniCustosRuntime.Create(folder);
+                    var model = new CaseModel();
+                    rt.AddModel(model);
+                    var clock = CalendarCases.DefaultToday;
+                    rt.FrameClock = () => clock;
+                    var seen = new List<string>();
+                    var problems = await CalendarCases.RunAsync(c, rt, fb08Fixtures,
+                        turn =>
+                        {
+                            clock = turn.Today ?? clock;
+                            model.NextFrame = turn.Frame is null ? null : CalendarCases.FrameJson(turn.Frame);
+                            model.NextReply = turn.Reply;
+                            rt.Vision = new FakeVision(turn.Picture is { } p && fb08Fixtures.TryGetValue(p, out var text) ? text : null);
+                        },
+                        _ => rt.ReadImageAsync(TinyPng), seen.Add);
+                    // the turns are printed only when a case fails
+                    foreach (var line in problems.Count > 0 ? seen : []) Console.WriteLine("    " + line);
+                    foreach (var p in problems) Console.WriteLine("      " + p);
+                    return problems.Count == 0;
+                }
+                finally
+                {
+                    PromptLanguage.Set(was);
+                    Drop(folder);
+                }
+            });
+        }
 
         await Check("line F ruling (22a S2, 12-10): one promise pattern: ours or no subject goes, someone else's stays, in both strips", () =>
         {

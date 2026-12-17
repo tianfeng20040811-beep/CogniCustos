@@ -11,19 +11,79 @@ internal static partial class Program
     {
         private int _next;
         public int FrameCalls { get; private set; }
+        public int PlainCalls { get; private set; }   // [C17] a plain call is the tool loop's (or the chat's)
         public string Id => "builtin:frame-test";
         public ModelRole Role => ModelRole.Reasoning;
         public bool IsAvailable => true;
-        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) => Task.FromResult("好的。");
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            PlainCalls++;
+            return Task.FromResult("好的。");
+        }
+
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
 
         public Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default)
         {
+            if (!output.KeepPrefix) return Task.FromResult("""{"about_app": false}""");   // design 56: the guide pick is not a frame
             FrameCalls++;
             var next = _next < frames.Length ? frames[_next++] : J("chat");
             if (next == "throw") throw new InvalidOperationException("scripted failure");
             return Task.FromResult(next);
         }
+    }
+
+    /// <summary>[C15] Answers a frame call with <paramref name="frame"/> (or "chat"); keeps what each plain call was given.</summary>
+    private sealed class PromptModel(string? frame) : IConstrainedModelProvider
+    {
+        public List<string> Users { get; } = [];
+        public string Id => "builtin:prompt-test";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Users.Add(user);
+            return Task.FromResult("好的。");
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+
+        public Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default) =>
+            Task.FromResult(frame ?? J("chat"));
+    }
+
+    /// <summary>[C09] Answers a frame call with <paramref name="frame"/>; the first plain call asks for <paramref name="tool"/>, the rest answer.</summary>
+    private sealed class ToolModel(string frame, string tool) : IConstrainedModelProvider
+    {
+        public bool ToolAsked { get; private set; }
+        public string Id => "builtin:tool-test";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            if (ToolAsked) return Task.FromResult("""{"action":"answer","text":"好的。"}""");
+            ToolAsked = true;
+            return Task.FromResult(tool);
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+
+        public Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default) =>
+            Task.FromResult(frame);
+    }
+
+    /// <summary>[C15] A cloud model (not on this computer, so no frame) that hands each call to <paramref name="inner"/>.</summary>
+    private sealed class PromptCloud(PromptModel inner) : ICloudModelProvider
+    {
+        public string Endpoint => "stub://cloud";
+        public string Id => "stub:cloud-prompt";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) => inner.CompleteAsync(system, user, ct);
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
     }
 
     private static string J(string act, string kind = "event", string which = "[]", bool all = false, string date = "", string time = "", string title = "", string place = "") =>
@@ -50,6 +110,273 @@ internal static partial class Program
 
         static IReadOnlyList<Proposal> Waiting(CogniCustosRuntime rt) =>
             rt.Gate.All().Where(p => p.Status == ProposalStatus.Pending && p.Target == PlannerTools.TargetScheduleAdd).ToList();
+
+        // [C07] 22 R25 / step 15: where the model writes the values, the one date the student said wins and the answer gets T23;
+        // a sentence with two dates is left as the model wrote it
+        async Task<(string Payload, ChatReply Reply)> R25(string name, string said, string modelDate)
+        {
+            var own = Own3(name);
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => thursday;
+                rt.ClassifyByModel = false; // the tool loop writes the values here; the frame is not under test
+                rt.AddModel(new ScriptedChatProvider(
+                    $$$"""{"action":"tool","tool":"schedule.add","args":{"date":"{{{modelDate}}}","start":"15:00","end":"16:00","title":"测验"}}""",
+                    """{"action":"answer","text":"好的，已经放进待确认。"}"""));
+                var reply = await rt.ChatReplyAsync(said);
+                var payload = rt.Gate.Pending().FirstOrDefault()?.Payload ?? string.Empty;
+                return (payload, reply);
+            }
+            finally { Drop3(own); }
+        }
+
+        await Check("[C07] R25: the model writes the wrong day; the proposal has the day the student said and the answer carries T23", async () =>
+        {
+            var (payload, reply) = await R25("r25one", "帮我安排 12 月 22 日下午三点到四点的测验", "2026-12-23");
+            var text = reply.Answer + "\n" + string.Join("\n", reply.Notes);
+            var ok = payload.Contains("2026-12-22", StringComparison.Ordinal) && !payload.Contains("2026-12-23", StringComparison.Ordinal)
+                     && (text.Contains("日期按你说的", StringComparison.Ordinal) || text.Contains("follows your words", StringComparison.Ordinal));
+            if (!ok) Console.WriteLine($"      payload={payload} answer={reply.Answer} notes={string.Join(" | ", reply.Notes)}");
+            return ok;
+        });
+
+        await Check("[C07] R25: two dates in one sentence are not checked; the model's date stays and there is no T23", async () =>
+        {
+            var (payload, reply) = await R25("r25two", "帮我安排 12 月 22 日或者 12 月 23 日下午三点到四点的测验", "2026-12-24");
+            var text = reply.Answer + "\n" + string.Join("\n", reply.Notes);
+            var ok = payload.Contains("2026-12-24", StringComparison.Ordinal)
+                     && !text.Contains("日期按你说的", StringComparison.Ordinal) && !text.Contains("follows your words", StringComparison.Ordinal);
+            if (!ok) Console.WriteLine($"      payload={payload} answer={reply.Answer} notes={string.Join(" | ", reply.Notes)}");
+            return ok;
+        });
+
+        // [C15] 22 step 13: a turn the frame read looks the portal up first (portal.status) only when the frame read a question
+        async Task<(bool Looked, string Basis)> PortalFirst(string name, string said, string? frame, bool local = true)
+        {
+            var own = Own3(name);
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => thursday;
+                rt.AddTool(PortalTools.Read(_ => Task.FromResult("read once"), rt.Portal, () => thursday));
+                rt.SetMcp(true);
+                var model = new PromptModel(local ? frame : null);
+                if (local) rt.AddModel(model);
+                else rt.AddModel(new PromptCloud(model));
+                var reply = await rt.ChatReplyAsync(said);
+                var looked = model.Users.Any(u => u.Contains("portal.status", StringComparison.Ordinal));
+                return (looked, reply.Route?.Basis ?? "");
+            }
+            finally { Drop3(own); }
+        }
+
+        await Check("[C15] step 13: 「门户上明天有作业要交吗」 read as ask looks the portal up first", async () =>
+        {
+            var (looked, basis) = await PortalFirst("c15ask", "门户上明天有作业要交吗", J("ask", date: "明天", title: "作业"));
+            Console.WriteLine($"      portal.status first: {looked}; basis {basis}");
+            return looked && basis == "frame-ask";
+        });
+
+        // design 40, section 10: only add, change, cancel, supply and pick skip it; a question the small model read as chat still looks it up
+        await Check("[C15] design 40: 「门户上明天有什么作业」 read as chat still looks the portal up first", async () =>
+        {
+            var (looked, basis) = await PortalFirst("c15chat", "门户上明天有什么作业", J("chat"));
+            Console.WriteLine($"      portal.status first: {looked}; basis {basis}");
+            return looked && basis == "frame-chat";
+        });
+
+        await Check("[C15] step 13: 「把门户上的作业加进日历」 read as add does not look the portal up first", async () =>
+        {
+            var (looked, basis) = await PortalFirst("c15add", "把门户上的作业加进日历", J("add", kind: "task", title: "作业"));
+            Console.WriteLine($"      portal.status first: {looked}; basis {basis}");
+            return !looked;
+        });
+
+        // 「把…加进日历」 is a command (IsChangeRequest) and never looked the portal up; a statement the frame reads as add did
+        await Check("[C15] step 13: 「门户上的那个测验下周三截止」 read as add (not a command) does not look the portal up first", async () =>
+        {
+            var (looked, basis) = await PortalFirst("c15add2", "门户上的那个测验下周三截止", J("add", kind: "task", date: "下周三", title: "测验"));
+            Console.WriteLine($"      command: {CogniCustosRuntime.IsChangeRequest("门户上的那个测验下周三截止")}; portal.status first: {looked}; basis {basis}");
+            return !looked;
+        });
+
+        await Check("[C15] step 13: with no local model (no frame) a portal question still looks the portal up first", async () =>
+        {
+            var (looked, basis) = await PortalFirst("c15none", "门户上明天有作业要交吗", null, local: false);
+            Console.WriteLine($"      portal.status first: {looked}; basis {basis}");
+            return looked;
+        });
+
+        // [C09] 22 R20 / R26, step 16 and 7.1: the fallback chip and the light mode (Thursday 2026-12-10 09:00)
+        await Check("[C09] 7.1: 「考试是12月20日吗」 is ask: no card, no chip (no clock time)", async () =>
+        {
+            var (rt, own) = Make("c09ask", J("ask", date: "12月20日", title: "考试"));
+            try
+            {
+                var reply = await rt.ChatReplyAsync("考试是12月20日吗");
+                var ok = Waiting(rt).Count == 0 && reply.Chip is null;
+                if (!ok) Console.WriteLine($"      cards={Waiting(rt).Count} chip={reply.Chip?.Label}");
+                return ok;
+            }
+            finally { Drop3(own); }
+        });
+
+        await Check("[C09] 7.1: 「明天下午三点有课吗」 stages nothing and shows the chip with the date and start", async () =>
+        {
+            var (rt, own) = Make("c09chip", J("ask", date: "明天", time: "下午三点", title: "课"));
+            try
+            {
+                var reply = await rt.ChatReplyAsync("明天下午三点有课吗");
+                var ok = Waiting(rt).Count == 0 && reply.Chip is { } chip && chip.Id.StartsWith("chip:", StringComparison.Ordinal)
+                         && chip.Label.Contains("15:00", StringComparison.Ordinal) && chip.Label.Contains("12月11日 周五", StringComparison.Ordinal);
+                if (!ok) Console.WriteLine($"      cards={Waiting(rt).Count} chip={reply.Chip?.Label} {reply.Chip?.Id} answer={reply.Answer}");
+                return ok;
+            }
+            finally { Drop3(own); }
+        });
+
+        await Check("[C09] step 16: after three 9-second frames, 「明天下午三点有课吗」 asks no frame, has the chip, basis frame-light", async () =>
+        {
+            var model = new FrameModel(J("ask", date: "明天", time: "下午三点", title: "课"));
+            var own = Own3("c09light");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => thursday;
+                rt.AddModel(model);
+                rt.NoteFrameTime(9000);
+                rt.NoteFrameTime(9000);
+                rt.NoteFrameTime(9000);
+                var reply = await rt.ChatReplyAsync("明天下午三点有课吗");
+                var ok = rt.FrameLight && model.FrameCalls == 0 && reply.Chip is not null && reply.Route?.Basis == "frame-light" && Waiting(rt).Count == 0;
+                if (!ok) Console.WriteLine($"      light={rt.FrameLight} frames={model.FrameCalls} chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
+                return ok;
+            }
+            finally { Drop3(own); }
+        });
+
+        await Check("[C09] R20: pressing the chip stages one card on that date and start; after the next turn it has expired", async () =>
+        {
+            var (rt, own) = Make("c09press", J("ask", date: "明天", time: "下午三点", title: "课"), J("ask", date: "明天", time: "下午三点", title: "课"));
+            try
+            {
+                var first = await rt.ChatReplyAsync("明天下午三点有课吗");
+                var pressed = first.Chip is { } c ? await rt.ChatChoiceAsync(c.Id, c.Label) : null;
+                var cards = Waiting(rt);
+                var staged = cards.Count == 1 && cards[0].Payload.Contains("\"date\":\"2026-12-11\"", StringComparison.Ordinal)
+                             && cards[0].Payload.Contains("\"start\":\"15:00\"", StringComparison.Ordinal);
+                // a second chip, then another typed turn: pressing it answers the expired sentence and stages nothing
+                var second = await rt.ChatReplyAsync("明天下午三点有课吗");
+                await rt.ChatReplyAsync("谢谢");
+                var late = second.Chip is { } c2 ? await rt.ChatChoiceAsync(c2.Id, c2.Label) : null;
+                var expired = late is not null && late.Answer == FrameMessages.Expired() && Waiting(rt).Count == 1;
+                var ok = staged && expired;
+                if (!ok) Console.WriteLine($"      pressed={pressed?.Answer} cards={cards.Count} {cards.FirstOrDefault()?.Payload} second-chip={second.Chip?.Id} late={late?.Answer}");
+                return ok;
+            }
+            finally { Drop3(own); }
+        });
+
+        // [C09] design 40, 10.1-2: the chip's words and language, and the turns that get none
+        await Check("[C09] design 40: the chip reads 「加进日历：12月11日 周五 15:00」, with the interface in English \"Add to calendar: Fri 11 Dec, 15:00\"", async () =>
+        {
+            var was = PromptLanguage.Code;
+            var (rt, own) = Make("c09words", J("ask", date: "明天", time: "下午三点", title: "课"), J("ask", date: "明天", time: "下午三点", title: "课"));
+            try
+            {
+                PromptLanguage.Set("zh");
+                var zh = (await rt.ChatReplyAsync("明天下午三点有课吗")).Chip?.Label;
+                PromptLanguage.Set("en"); // an action button follows the interface language (design 40, Q5), not the question's
+                var en = (await rt.ChatReplyAsync("明天下午三点有课吗")).Chip?.Label;
+                Console.WriteLine($"      zh: {zh}; en: {en}");
+                return zh == "加进日历：12月11日 周五 15:00" && en == "Add to calendar: Fri 11 Dec, 15:00";
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Drop3(own);
+            }
+        });
+
+        await Check("[C09] design 40: the model asked for schedule.add (held, it is a question): no chip", async () =>
+        {
+            var own = Own3("c09held");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => thursday;
+                var model = new ToolModel(J("chat"),
+                    """{"action":"tool","tool":"schedule.add","args":{"date":"2026-12-11","start":"15:00","end":"16:00","title":"小组讨论"}}""");
+                rt.AddModel(model);
+                var reply = await rt.ChatReplyAsync("明天下午三点有小组讨论吗");
+                var ok = model.ToolAsked && Waiting(rt).Count == 0 && reply.Chip is null && reply.Route?.Basis == "frame-chat";
+                if (!ok) Console.WriteLine($"      tool asked={model.ToolAsked} cards={Waiting(rt).Count} chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
+                return ok;
+            }
+            finally { Drop3(own); }
+        });
+
+        await Check("[C09] design 40: a portal answer (「门户上明天下午三点的测验要交吗」) gets no chip", async () =>
+        {
+            var own = Own3("c09portal");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => thursday;
+                rt.AddTool(PortalTools.Read(_ => Task.FromResult("read once"), rt.Portal, () => thursday));
+                rt.SetMcp(true);
+                var model = new PromptModel(J("ask", date: "明天", time: "下午三点", title: "测验"));
+                rt.AddModel(model);
+                var reply = await rt.ChatReplyAsync("门户上明天下午三点的测验要交吗");
+                var looked = model.Users.Any(u => u.Contains("portal.status", StringComparison.Ordinal));
+                var ok = looked && reply.Chip is null;
+                if (!ok) Console.WriteLine($"      portal looked up={looked} chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
+                return ok;
+            }
+            finally { Drop3(own); }
+        });
+
+        // a guard, not a test of the change: a move goes the change way (the rules' change-request), never through ask or chat
+        await Check("[C09] design 40: 「小组会挪到明天下午三点」 with a failed frame goes the change way: no chip", async () =>
+        {
+            var (rt, own) = Make("c09move", "throw");
+            try
+            {
+                var reply = await rt.ChatReplyAsync("小组会挪到明天下午三点");
+                var ok = reply.Chip is null && Waiting(rt).Count == 0 && reply.Route?.Basis == "change-request";
+                if (!ok) Console.WriteLine($"      chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
+                return ok;
+            }
+            finally { Drop3(own); }
+        });
+
+        await Check("[C09] design 40: light mode, 「明天下午三点小组讨论」 goes to the planner, the model adds nothing: the chip shows", async () =>
+        {
+            var was = PromptLanguage.Code;
+            var model = new FrameModel();
+            var own = Own3("c09lightplan");
+            try
+            {
+                PromptLanguage.Set("zh");
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => thursday;
+                rt.AddModel(model);
+                rt.NoteFrameTime(9000);
+                rt.NoteFrameTime(9000);
+                rt.NoteFrameTime(9000);
+                var reply = await rt.ChatReplyAsync("明天下午三点小组讨论");
+                var ok = rt.FrameLight && model.FrameCalls == 0 && reply.Route is { Kind: "planner", Basis: "frame-light" }
+                         && reply.Chip?.Label == "加进日历：12月11日 周五 15:00" && Waiting(rt).Count == 0;
+                if (!ok) Console.WriteLine($"      light={rt.FrameLight} frames={model.FrameCalls} route={reply.Route?.Kind}/{reply.Route?.Basis} chip={reply.Chip?.Label} cards={Waiting(rt).Count} answer={reply.Answer}");
+                return ok;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Drop3(own);
+            }
+        });
 
         await Check("frame flow: the flight in three turns asks the time, stages one at 19:00, and a reminder line adds nothing", async () =>
         {
@@ -189,6 +516,11 @@ internal static partial class Program
                 {
                     ("明天晚上8点提醒我交作业", "交作业"), ("周三下午三点还有个小组会，也加上", "小组会"), ("帮我设一个周五下午三点的小组会，提前半小时提醒我", "小组会"),
                     ("周四下午两点还有个讲座，提前十分钟提醒我", "讲座"), ("Also add the study group at 3pm on Wednesday", "study group"), ("也帮我加上", ""),
+                    // 12-17: "把 … 放进日历" and "你能 …" left "把 的实验课" as the name
+                    ("你能帮我把明天下午的小组会记下来吗", "小组会"), ("可以把后天的讲座加进日历吗", "讲座"), ("能不能把周五三点的牙医预约存一下", "牙医预约"),
+                    ("你可以帮我记一下明天上午十点的面试吗", "面试"), ("麻烦把下周一的实验课放进日历", "实验课"), ("帮我把明天的考试写进日历好吗", "考试"),
+                    ("把放映会加进日历", "放映会"), ("把明天和Ali的讨论记下来", "和Ali的讨论"), ("周五上午十点会议", "会议"), ("明天下午茶活动", "下午茶活动"),
+                    ("你能帮我把明天的会记下来吗", ""),
                 };
                 foreach (var (said, want) in titles)
                     if (CogniCustosRuntime.TitleFromSentenceForTests(said) is var got && got != want) problems.Add($"title of '{said}': '{got}', want '{want}'");
@@ -294,6 +626,481 @@ internal static partial class Program
 
             foreach (var p in problems) Console.WriteLine("      " + p);
             return problems.Count == 0;
+        });
+
+        await Check("[C05] 12-16 ruling: a length said with the new start is read; a reminder lead or a bare clock is not a length", () =>
+        {
+            var lengths = new (string Said, int? Minutes)[]
+            {
+                ("改成下午三点，一个小时", 60), ("改成下午三点，一小时", 60), ("改到三点开两个小时", 120), ("改成下午三点，一个半小时", 90),
+                ("改成下午三点，半小时", 30), ("改成下午三点，半个小时", 30), ("改成下午三点 1.5小时", 90), ("改成下午三点，90分钟", 90),
+                ("改成下午三点，一个钟头", 60), ("move it to 3pm for an hour", 60), ("move it to 3pm, 2 hours", 120),
+                ("move it to 3pm for half an hour", 30), ("move it to 3pm for an hour and a half", 90), ("move it to 3pm, 45 minutes", 45),
+                ("改成下午三点", null), ("改成下午三点到四点", null), ("改成下午三点，提前一小时提醒我", null), ("move it to 3pm", null),
+                ("改成下午三点，几个小时", null), ("改成下午三点，24小时", null), ("move it to 3pm and remind me an hour before", null),
+            };
+            var wrong = lengths.Where(l => CogniCustosRuntime.SaidLengthForTests(l.Said) is var got
+                                           && (got is null ? l.Minutes is not null : l.Minutes != (int)got.Value.TotalMinutes))
+                .Select(l => $"'{l.Said}' -> {CogniCustosRuntime.SaidLengthForTests(l.Said)?.TotalMinutes.ToString() ?? "none"}, want {l.Minutes?.ToString() ?? "none"}").ToList();
+            foreach (var w in wrong) Console.WriteLine("      " + w);
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("[C02] design 40 R2-R4: which passed dates T30 asks about, the next month that has the day, and T30's two buttons", () =>
+        {
+            var problems = new List<string>();
+            var dec10 = new DateTime(2026, 12, 10);
+            DateTime Parsed(string words, DateTime today) => ImageEvents.DatesIn(words, today)[0].Date.Date;
+            foreach (var (words, today, want) in new (string, DateTime, DateTime?)[]
+            {
+                ("12月3号", dec10, null),                          // 7 days past: T9 asks (R2)
+                ("12月2号", dec10, new DateTime(2027, 12, 2)),     // 8 days past, next year's is 357 days ahead: T30
+                ("1月5号", dec10, null),                           // next year's within 180 days: taken without a question
+                ("6月8号", dec10, null),                           // the 180th day
+                ("6月9号", dec10, new DateTime(2027, 6, 9)),       // the 181st day: T30
+                ("12月18号", dec10, null),                         // still to come
+            })
+            {
+                var got = IntentFrame.PassedNext(words, Parsed(words, today), today);
+                if (got != want) problems.Add($"'{words}' on {today:yyyy-MM-dd}: {got?.ToString("yyyy-MM-dd") ?? "no question"}, want {want?.ToString("yyyy-MM-dd") ?? "no question"}");
+            }
+
+            var jan31 = new DateTime(2027, 1, 31);
+            foreach (var (words, today, want) in new (string, DateTime, DateTime?)[]
+            {
+                ("30号", jan31, new DateTime(2027, 3, 30)),       // no 30 February: the next month that has it (R3)
+                ("29号", jan31, new DateTime(2027, 3, 29)),       // 2027 is not a leap year
+                ("31号", jan31, null),                            // today
+                ("18号", new DateTime(2026, 12, 20), new DateTime(2027, 1, 18)),
+            })
+            {
+                var day = IntentFrame.DayOnly(words, today)?.Date;
+                var got = day is { } d ? IntentFrame.PassedNext(words, d, today) : null;
+                if (got != want) problems.Add($"'{words}' on {today:yyyy-MM-dd}: {got?.ToString("yyyy-MM-dd") ?? "no question"}, want {want?.ToString("yyyy-MM-dd") ?? "no question"}");
+            }
+
+            var was = PromptLanguage.Code;
+            try
+            {
+                foreach (var (code, yes, no) in new[] { ("zh", "是", "不加"), ("en", "Yes", "Don't add") })
+                {
+                    PromptLanguage.Set(code);
+                    if (FrameMessages.Yes() != yes || FrameMessages.DontAdd() != no) problems.Add($"{code}: T30 buttons '{FrameMessages.Yes()}' '{FrameMessages.DontAdd()}'");
+                }
+            }
+            finally { PromptLanguage.Set(was); }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("[C23] design 40 R6, R8: weekday words in Chinese, English and Malay; the Malay month short forms Okt and Dis", () =>
+        {
+            var problems = new List<string>();
+            foreach (var (word, want) in new (string, DayOfWeek?)[]
+            {
+                ("周四", DayOfWeek.Thursday), ("星期四", DayOfWeek.Thursday), ("礼拜天", DayOfWeek.Sunday), ("Thu", DayOfWeek.Thursday),
+                ("Thursday", DayOfWeek.Thursday), ("THURS", DayOfWeek.Thursday), ("Khamis", DayOfWeek.Thursday), ("jumaat", DayOfWeek.Friday),
+                ("Isnin", DayOfWeek.Monday), ("Selasa", DayOfWeek.Tuesday), ("Rabu", DayOfWeek.Wednesday), ("Sabtu", DayOfWeek.Saturday),
+                ("Ahad", DayOfWeek.Sunday), ("Thursdays", null), ("discussi", null), ("Mac", null), ("depan", null), ("esok", null),
+            })
+                if (RelativeDates.WeekdayNamed(word) != want) problems.Add($"'{word}' -> {RelativeDates.WeekdayNamed(word)?.ToString() ?? "none"}, want {want?.ToString() ?? "none"}");
+
+            var dec10 = new DateTime(2026, 12, 10);
+            foreach (var (text, want) in new (string, string?)[]
+            {
+                ("18 Dis 2026", "2026-12-18"), ("18 DIS 2026", "2026-12-18"), ("18 Okt 2027", "2027-10-18"), ("18 OKT 2027", "2027-10-18"),
+                ("18 okt 2027", "2027-10-18"), ("18 Disember 2026", "2026-12-18"), ("18 dis 2026", null), ("Display 18 2026", null),
+            })
+            {
+                var got = ImageEvents.DatesIn(text, dec10).Select(d => d.Date.ToString("yyyy-MM-dd")).FirstOrDefault();
+                if (got != want) problems.Add($"'{text}' -> {got ?? "no date"}, want {want ?? "no date"}");
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("[C03] design 40 R10, R12: an evening start and a bare end of 1 to 5 or 12 is the next morning; a start or end said alone follows the other's half of the day", () =>
+        {
+            var problems = new List<string>();
+            foreach (var (text, want) in new (string, string?)[]
+            {
+                ("晚上9点到12点", "21:00 00:00 next"), ("晚上10点到2点", "22:00 02:00 next"), ("晚上11点半到1点", "23:30 01:00 next"),
+                ("晚上9点到12点半", "21:00 00:30 next"), ("下午7点到1点", "19:00 01:00 next"), ("晚上10点到凌晨2点", "22:00 02:00 next"),
+                ("晚上9点到6点", "21:00 18:00 ask"), ("下午5点到2点", "17:00 14:00 ask"), ("下午3点到2点", "15:00 14:00 ask"),
+                ("9pm to 12", "21:00 00:00 next"), ("10pm-2", "22:00 02:00 next"), ("10:30pm until 1:30", "22:30 01:30 next"),
+                ("10pm-2am", "22:00 02:00 next"), ("21:00-2:00", "21:00 02:00 next"), ("21:00-0:30", "21:00 00:30 next"),
+                ("21:00-12:00", "21:00 12:00 ask"), ("13:00-2:00", "13:00 02:00 ask"),
+                ("晚上8点到10点", null), ("9pm to 11", null), ("10pm for 2 hours", null), ("10pm to 2 hours", null), ("5pm to 2", null),
+            })
+            {
+                var got = SpokenTimes.Backwards(text) is { } b ? $"{b.Start} {b.End} {(b.NextDay ? "next" : "ask")}" : null;
+                if (got != want) problems.Add($"Backwards('{text}') = {got ?? "none"}, want {want ?? "none"}");
+            }
+
+            foreach (var (end, start, en, want) in new (string, string, bool, string?)[]
+            {
+                ("五点", "15:00", false, "17:00"), ("两点", "15:00", false, null), ("一点", "11:00", false, "13:00"), ("12点", "11:00", false, "12:00"),
+                ("下午五点", "15:00", false, "17:00"), ("下午两点", "15:00", false, null), ("5", "15:00", true, "17:00"), ("1", "11:00", true, "13:00"),
+            })
+                if (IntentFrame.EndAfter(end, start, en) != want) problems.Add($"EndAfter('{end}', {start}) = {IntentFrame.EndAfter(end, start, en) ?? "none"}, want {want ?? "none"}");
+
+            foreach (var (start, end, en, want) in new (string, string, bool, string?)[]
+            {
+                ("三点", "下午五点", false, "15:00"), ("七点", "晚上九点", false, "19:00"), ("九点", "上午十一点", false, "09:00"),
+                ("三点", "五点", false, null), ("十点", "下午一点", false, null), ("三点", "下午两点", false, null), ("at 3", "5pm", true, "15:00"),
+                ("3", "17:00", true, "15:00"),
+            })
+                if (IntentFrame.StartBefore(start, end, en) != want) problems.Add($"StartBefore('{start}', '{end}') = {IntentFrame.StartBefore(start, end, en) ?? "none"}, want {want ?? "none"}");
+
+            // R11: the payload says the end on the next day only when there is one, so other payloads stay the same strings
+            var day = new DateTime(2026, 12, 12);
+            var plain = new ImageEventCandidate(day, "21:00", "23:59", "复习", null, "周六", "said", day, false, false, false, false, "周六晚上9点到12点复习");
+            if (ImageEvents.Payload(plain, "typed").Contains("endNextDay", StringComparison.Ordinal)) problems.Add("a payload without a next day has endNextDay");
+            if (!ImageEvents.Payload(plain with { EndNextDay = "00:00" }, "typed").Contains("\"endNextDay\":\"00:00\"", StringComparison.Ordinal))
+                problems.Add("the payload does not keep endNextDay 00:00");
+
+            using (PromptLanguage.AnswerIn("en"))
+                if (FrameMessages.Overnight("02:00") != "You said until 02:00 the next day; one entry covers one day, so it ends at 23:59.")
+                    problems.Add($"T44 en: {FrameMessages.Overnight("02:00")}");
+            using (PromptLanguage.AnswerIn("zh"))
+                if (FrameMessages.Overnight("02:00") != "原话到第二天 02:00；日历一天一条，先记到 23:59。") problems.Add($"T44 zh: {FrameMessages.Overnight("02:00")}");
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("[C06-3] 12-17 Fable (22a P11): a request after a pasted notice is the student's; one the notice writes to its readers is not", () =>
+        {
+            var problems = new List<string>();
+            const string notice = "ABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).";
+            void Expect(string message, string? words, string? attached)
+            {
+                var got = CogniCustosRuntime.SplitAttached(message);
+                if (got?.Words != words || attached is not null && got?.Attached != attached)
+                    problems.Add($"'{message.Replace("\n", "/")}': words '{got?.Words?.Replace("\n", "/")}', attached '{got?.Attached?.Replace("\n", "/")}'");
+            }
+
+            Expect("帮我加进日历\n" + notice, "帮我加进日历", notice);                      // first, as before
+            Expect(notice + "\n帮我加进日历", "帮我加进日历", notice);                      // on a line of its own
+            Expect(notice + "帮我加进日历", "帮我加进日历", notice);                        // after the last sentence, no new line
+            Expect(notice + "\nPlease add it to my calendar", "Please add it to my calendar", notice);
+            Expect(notice + "\n帮我在12月18号加这节课", "帮我在12月18号加这节课", notice);     // a date and 这节课 may stand in it
+            Expect("帮我总结一下\n" + notice + "\nPlease add this to your calendar.", "帮我总结一下", null);   // the notice's own words
+            Expect("这个通知说的是什么？\n" + notice + "\n帮我加进日历", "这个通知说的是什么？\n帮我加进日历", notice);
+            Expect(notice + "\n请各位同学准时参加", "ABC123 replacement class", null);       // to the readers: no request at the end
+            Expect("明天下午三点开会\n帮我加上", null, null);                                // typed on two lines, no notice
+            Expect("明天下午三点开会，帮我加上", null, null);                                 // one line: the typed way
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("[C06-3b] a request after a pasted notice sets the answer's language; a first line of the student's own still does (R15)", () =>
+        {
+            var problems = new List<string>();
+            const string en = "ABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).";
+            const string zh = "ABC123 补课通知\n12月17日（周四）晚上8点到9点，线上上课，链接在 e-learning。";
+            void Expect(string message, string want)
+            {
+                if (AnswerLanguage.Of(message) != want) problems.Add($"'{message.Replace("\n", "/")}': {AnswerLanguage.Of(message)}, want {want}");
+            }
+
+            Expect(en + "\n帮我加进日历", "zh");                                      // the request after an English notice
+            Expect(en + "帮我加进日历", "zh");                                          // after its last sentence, no new line
+            Expect(zh + "\nPlease add it to my calendar", "en");                       // the other way round
+            Expect("帮我加进日历\n" + en, "zh");                                       // the request first: R15 as before
+            Expect("帮我总结一下\n" + en + "\nPlease add this to your calendar.", "zh"); // the notice's own last line is no request
+            Expect("What does this say?\n" + zh + "\n帮我加进日历", "en");              // a first line of the student's own
+            Expect(en + "\n请各位同学准时参加", "en");                                 // no request at the end: the first line
+            Expect("明天下午三点开会\nPlease add it", "zh");                             // typed on two lines, no notice: the first line
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("[C04c] 12-16 Fable on C04 item 2: after 都加, T9 lists every day that has passed; 过去的也加 / 只加后面的, and 仍按…加 with the days", () =>
+        {
+            var problems = new List<string>();
+            void Expect(string got, string want)
+            {
+                if (got != want) problems.Add($"'{got}', want '{want}'");
+            }
+
+            var (d7, d8, d9) = (new DateTime(2026, 12, 7), new DateTime(2026, 12, 8), new DateTime(2026, 12, 9));
+            using (TurnClock.Use(new DateTime(2026, 12, 10, 9, 0, 0)))
+            {
+                using (PromptLanguage.AnswerIn("zh"))
+                {
+                    Expect(FrameMessages.T9([d8]), "12月8日 周二已经过去了。还要加吗？");
+                    Expect(FrameMessages.T9([d7, d9]), "12月7日 周一、12月9日 周三已经过去了。还要加吗？");
+                    Expect(FrameMessages.AddAnyway([d7, d9]), "仍按12月7日 周一、12月9日 周三加");
+                    Expect(FrameMessages.AddPastToo(2), "过去的也加");
+                    Expect(FrameMessages.OnlyLater(), "只加后面的");
+                }
+
+                using (PromptLanguage.AnswerIn("en"))
+                {
+                    Expect(FrameMessages.T9([d8]), "Tue 8 Dec has passed. Add it anyway?");
+                    Expect(FrameMessages.T9([d7, d8, d9]), "Mon 7 Dec, Tue 8 Dec and Wed 9 Dec have passed. Add them anyway?");
+                    Expect(FrameMessages.AddAnyway([d7, d9]), "Add on Mon 7 Dec and Wed 9 Dec anyway");
+                    Expect(FrameMessages.AddPastToo(1), "Add it too");
+                    Expect(FrameMessages.AddPastToo(2), "Add them too");
+                    Expect(FrameMessages.OnlyLater(), "Only the later ones");
+                }
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("[C04b] 12-16 Fable on C04: a range of days with its month gives both ends; two bare numbers beside a date are its hours; \"9-11 Dec 15\" is 15 Dec; T55, T56", () =>
+        {
+            var problems = new List<string>();
+            var dec10 = new DateTime(2026, 12, 10);
+            foreach (var (text, want) in new (string, string?)[]
+            {
+                ("12月15日到17日下午两点培训", "12月15日 2026-12-15 | 12月17日 2026-12-17"), ("12月15号到17号", "12月15号 2026-12-15 | 12月17号 2026-12-17"),
+                ("12/15-17 下午两点培训", "12/15 2026-12-15 | 12/17 2026-12-17"), ("15/12-17 培训", "15/12 2026-12-15 | 17/12 2026-12-17"),
+                ("Training Dec 15 to 17 at 2pm", "Dec 15 2026-12-15 | Dec 17 2026-12-17"), ("Training 15–17 Dec 2pm", "15 Dec 2026-12-15 | 17 Dec 2026-12-17"),
+                ("12月30日到1月2日下午两点培训", "12月30日 2026-12-30 | 1月2日 2027-01-02"), ("9-11 Dec 2026", "9 Dec 2026-12-09 | 11 Dec 2026-12-11"),
+                ("12/15 15-17 培训", null), ("12/15-17:00 培训", null), ("Training 9-11 Dec 15", null), ("12月17日到15日下午两点", null),
+                ("5/6-8 培训", null), ("12/15-17点", null), ("Dec 15 to 17:00", null), ("Dec 15 to 5pm", null), ("15-17 Dec 15", null),
+            })
+            {
+                var got = ImageEvents.MonthDayRange(text, dec10) is { } r ? string.Join(" | ", r.Select(d => $"{d.Text} {d.Date:yyyy-MM-dd}")) : null;
+                if (got != want) problems.Add($"MonthDayRange('{text}') = {got ?? "none"}, want {want ?? "none"}");
+            }
+
+            // the picture and mail readers keep "11 Dec" where no day follows the month
+            foreach (var (text, want) in new (string, string)[]
+            {
+                ("Training 9-11 Dec 15", "2026-12-15"), ("11 Dec 10-12", "2026-12-11"), ("9-11 Dec 2026", "2026-12-11"), ("Seminar 9-11 Dec", "2026-12-11"),
+                ("9-11 Dec 3pm", "2026-12-11"), ("9-11 Dec 15:00", "2026-12-11"), ("Dec 15", "2026-12-15"),
+            })
+            {
+                var got = string.Join(",", ImageEvents.DatesIn(text, dec10).Select(d => d.Date.ToString("yyyy-MM-dd")));
+                if (got != want) problems.Add($"DatesIn('{text}') = {got}, want {want}");
+            }
+
+            foreach (var (text, want) in new (string, string?)[]
+            {
+                ("12/15 15-17 培训", "15-17 15:00 17:00 clear"), ("Training 9-11 Dec 15", "9-11 09:00 11:00 ask"), ("12月15日 1-3 培训", "1-3 01:00 03:00 ask"),
+                ("12月15日 11-13 培训", "11-13 11:00 13:00 clear"), ("12/15-17 培训", null), ("12/15 15-17日", null), ("12/15 15-17点", null),
+                ("12/15 17-15", null), ("12/15 9-11am", null),
+            })
+            {
+                var got = IntentFrame.HoursBesideDate(text, dec10) is { } h ? $"{h.Text} {h.Start} {h.End} {(h.Unclear ? "ask" : "clear")}" : null;
+                if (got != want) problems.Add($"HoursBesideDate('{text}') = {got ?? "none"}, want {want ?? "none"}");
+            }
+
+            foreach (var (words, pm, want) in new (string, bool, string?)[]
+            {
+                ("9-11", false, "09:00 11:00"), ("9-11", true, "21:00 23:00"), ("11-1", false, "11:00 13:00"), ("1-3", true, "13:00 15:00"),
+            })
+            {
+                var got = IntentFrame.WithPeriod(words, pm, false) is { } w ? $"{w.Start} {w.End}" : null;
+                if (got != want) problems.Add($"WithPeriod('{words}', {(pm ? "pm" : "am")}) = {got ?? "none"}, want {want ?? "none"}");
+            }
+
+            using (PromptLanguage.AnswerIn("en"))
+            {
+                if (FrameMessages.T55("Seminar") != "\"Seminar\" was not added.") problems.Add($"T55 en: {FrameMessages.T55("Seminar")}");
+                if (FrameMessages.T56(2) != "The rest was not added. Still under To confirm: 2.") problems.Add($"T56 en: {FrameMessages.T56(2)}");
+            }
+
+            using (PromptLanguage.AnswerIn("zh"))
+            {
+                if (FrameMessages.T55("交流会") != "「交流会」没有加。") problems.Add($"T55 zh: {FrameMessages.T55("交流会")}");
+                if (FrameMessages.T56(1) != "剩下的没有加。待确认里还有 1 条。") problems.Add($"T56 zh: {FrameMessages.T56(1)}");
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        // [C17] design 22, step 17: a task typed in the chat goes through the program's flow. The model writes no value and the tool
+        // loop is not called (no plain model call at all)
+        (CogniCustosRuntime Rt, string Own, FrameModel Model) Task3(string name, params string[] frames)
+        {
+            var own = Own3(name);
+            var model = new FrameModel(frames);
+            var rt = CogniCustosRuntime.Create(own);
+            rt.FrameClock = () => thursday;
+            rt.AddModel(model);
+            return (rt, own, model);
+        }
+
+        static List<string> TasksWaiting(CogniCustosRuntime rt) => rt.Gate.All()
+            .Where(p => p.Status == ProposalStatus.Pending && p.Target == BuiltinTools.TargetTasksAdd)
+            .Select(p =>
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(p.Payload);
+                string F(string n) => doc.RootElement.TryGetProperty(n, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() ?? "" : "";
+                return F("title") + " | " + F("due");
+            }).ToList();
+
+        await Check("[C17] 「周五前交报告，记个任务」: one task under To confirm due Fri 12-11, by the program with no plain model call; confirmed, it is in the task list", async () =>
+        {
+            var (rt, own, model) = Task3("c17due", J("add", kind: "task", date: "周五前", title: "交报告"));
+            try
+            {
+                var reply = await rt.ChatReplyAsync("周五前交报告，记个任务");
+                var waiting = TasksWaiting(rt);
+                var labels = (reply.Actions ?? []).Select(a => a.Label).ToList();
+                var staged = waiting is ["交报告 | 2026-12-11"] && Waiting(rt).Count == 0 && reply.ByProgram
+                             && reply.Answer.Contains("放进待确认", StringComparison.Ordinal) && labels is ["确认加进任务", "忽略这一条"];
+                var press = reply.Actions?.FirstOrDefault(a => a.Id.EndsWith(":ok", StringComparison.Ordinal));
+                var done = press is null ? null : await rt.ChatChoiceAsync(press.Id, press.Label);
+                var listed = (await rt.Tasks.ListAsync()).Any(t => t.Title == "交报告" && t.Due == "2026-12-11" && !t.Done);
+                Console.WriteLine($"      '{reply.Answer}' [{string.Join(" | ", labels)}] -> '{done?.Answer}'; waiting [{string.Join("; ", waiting)}]; plain {model.PlainCalls}, frame {model.FrameCalls}");
+                return staged && listed && done?.Answer == "已加进任务：交报告，截止 12月11日 周五。" && model.PlainCalls == 0 && model.FrameCalls == 1;
+            }
+            finally { Drop3(own); }
+        });
+
+        await Check("[C17] 「记个任务：读第三章」: asks 什么时候截止？ with 不设截止 and stages nothing; pressed (or 没有截止 typed), one task with no due date, no plain model call", async () =>
+        {
+            var problems = new List<string>();
+            foreach (var answer in new[] { "press", "没有截止" })
+            {
+                var (rt, own, model) = Task3("c17nodue", J("add", kind: "task", title: "读第三章"));
+                try
+                {
+                    var asked = await rt.ChatReplyAsync("记个任务：读第三章");
+                    if (asked.Answer != "什么时候截止？" || (asked.Actions ?? []).Select(a => a.Label).ToList() is not ["不设截止"] || TasksWaiting(rt).Count != 0)
+                        problems.Add($"asked: '{asked.Answer}' [{string.Join(" | ", (asked.Actions ?? []).Select(a => a.Label))}], waiting {TasksWaiting(rt).Count}");
+                    var nodue = asked.Actions?.FirstOrDefault(a => a.Id.EndsWith(":nodue", StringComparison.Ordinal));
+                    var staged = answer == "press"
+                        ? nodue is null ? null : await rt.ChatChoiceAsync(nodue.Id, nodue.Label)
+                        : await rt.ChatReplyAsync(answer);
+                    var waiting = TasksWaiting(rt);
+                    Console.WriteLine($"      {answer}: '{staged?.Answer}'; waiting [{string.Join("; ", waiting)}]; plain {model.PlainCalls}, frame {model.FrameCalls}");
+                    if (waiting is not ["读第三章 | "] || Waiting(rt).Count != 0) problems.Add($"{answer}: waiting [{string.Join("; ", waiting)}]");
+                    if (staged is null || !staged.Answer.Contains("放进待确认", StringComparison.Ordinal)) problems.Add($"{answer}: '{staged?.Answer}'");
+                    if (model.PlainCalls != 0 || model.FrameCalls != 1) problems.Add($"{answer}: plain {model.PlainCalls}, frame {model.FrameCalls}");
+                }
+                finally { Drop3(own); }
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return problems.Count == 0;
+        });
+
+        await Check("[C17] the due date answered (下周一 → 12-14); a staged task is not changed by 改成周六; 帮我写一封邮件给老师请假 read as add/task goes the old way", async () =>
+        {
+            var problems = new List<string>();
+            var (rt, own, model) = Task3("c17answer", J("add", kind: "task", title: "读第三章"), J("supply", date: "下周一"), J("change", date: "周六"));
+            try
+            {
+                await rt.ChatReplyAsync("记个任务：读第三章");
+                var staged = await rt.ChatReplyAsync("下周一");
+                if (TasksWaiting(rt) is not ["读第三章 | 2026-12-14"]) problems.Add($"下周一: waiting [{string.Join("; ", TasksWaiting(rt))}] '{staged.Answer}'");
+                var change = await rt.ChatReplyAsync("改成周六");
+                if (TasksWaiting(rt) is not ["读第三章 | 2026-12-14"] || Waiting(rt).Count != 0)
+                    problems.Add($"改成周六: waiting [{string.Join("; ", TasksWaiting(rt))}], cards {Waiting(rt).Count}, '{change.Answer}'");
+                Console.WriteLine($"      下周一: '{staged.Answer}'; 改成周六: '{change.Answer}'");
+            }
+            finally { Drop3(own); }
+
+            var (rt2, own2, model2) = Task3("c17mail", J("add", kind: "task", title: "写一封邮件给老师请假"));
+            try
+            {
+                var reply = await rt2.ChatReplyAsync("帮我写一封邮件给老师请假");
+                Console.WriteLine($"      写邮件: '{reply.Answer}' by program {reply.ByProgram}; plain {model2.PlainCalls}; frame open {rt2.CurrentFrame is not null}");
+                if (reply.ByProgram || model2.PlainCalls == 0 || TasksWaiting(rt2).Count != 0 || rt2.CurrentFrame is { IsTask: true })
+                    problems.Add($"写邮件: by program {reply.ByProgram}, plain {model2.PlainCalls}, tasks {TasksWaiting(rt2).Count}");
+            }
+            finally { Drop3(own2); }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return problems.Count == 0;
+        });
+
+        await Check("[C17] the task gate: a request to write, draft or send a mail, a letter or a message stays on the old way; a task stays a task (Fable, open item 620)", () =>
+        {
+            var tasks = new[]
+            {
+                "周五前交报告，记个任务", "下周三之前交实验报告", "记个任务：读第三章", "周五要交报告", "交信息系统作业，周五截止",
+                "回家前交报告，记个待办", "记个任务：周五前给老师发邮件交报告", "remind me to submit the lab report by Friday",
+                "add a task: email the lecturer about the deadline", "the report is due on Friday",
+            };
+            var writes = new[]
+            {
+                "帮我写封邮件跟老师说作业要晚点交", "write an email asking to submit my report late", "给老师发个消息说我明天交不了作业",
+                "帮我起草一封信，说报告周五前交", "回复老师的邮件，说作业周五截止", "email my lecturer that I will submit late",
+                "draft a message to my group about the deadline", "帮我写一封邮件，问作业能不能晚点交",
+            };
+            var wrong = tasks.Where(s => !CogniCustosRuntime.TaskTurnSaidForTests(s)).Select(s => s + " -> not a task")
+                .Concat(writes.Where(CogniCustosRuntime.TaskTurnSaidForTests).Select(s => s + " -> a task")).ToList();
+            Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        // [C13] design 22, 10.3; design 40, 10: a delete is listed and led to the Calendar page, nothing is deleted
+        await Check("[C13] the thing to delete is read from the model's title words, else from the sentence; none for 删掉它 / 不要了", () =>
+        {
+            var cases = new (string Said, string Title, string Want)[]
+            {
+                ("把明天的小组会删掉", "", "小组会"), ("帮我把周五的讲座删了", "", "讲座"), ("取消明天的作业提醒", "", "作业"), ("小组会不去了", "", "小组会"),
+                ("delete tomorrow's group meeting", "", "group meeting"), ("cancel the quiz on Friday", "", "quiz"), ("把明天的小组会删掉", "明天的小组会", "小组会"),
+                ("删掉它", "", ""), ("不要了", "", ""), ("把明天的都删了", "", ""),
+            };
+            var wrong = cases.Select(c => (c, Got: CogniCustosRuntime.DeleteThingForTests(c.Said, c.Title))).Where(x => x.Got != x.c.Want)
+                .Select(x => $"'{x.c.Said}' -> '{x.Got}', want '{x.c.Want}'").ToList();
+            foreach (var w in wrong) Console.WriteLine("      " + w);
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("[C13] the listed answer and the press, word for word, in Chinese and English; the calendar keeps its entry", async () =>
+        {
+            var problems = new List<string>();
+            foreach (var (said, frame, title, list, label, pressed) in new[]
+            {
+                ("把明天的小组会删掉", J("cancel", date: "明天", title: "小组会"), "小组会",
+                    "日历里找到 1 条「小组会」：\n- 小组会 12月11日 周五 15:00–16:00\n删除要在日历页做，我没有删任何东西。", "去日历页看这一天", "在日历页看 12月11日 周五，要删的那一条在那里删。"),
+                ("delete tomorrow's group meeting", J("cancel", date: "tomorrow", title: "group meeting"), "Group meeting",
+                    "1 calendar entry matches \"group meeting\":\n- Group meeting Fri 11 Dec, 15:00–16:00\nDeleting is done on the Calendar page. I have not deleted anything.",
+                    "Open this day in the calendar", "Fri 11 Dec on the Calendar page: delete the entry there."),
+            })
+            {
+                var own = Own3("c13text");
+                try
+                {
+                    var rt = CogniCustosRuntime.Create(own);
+                    rt.FrameClock = () => thursday;
+                    rt.AddModel(new FrameModel([frame]));
+                    await rt.Schedule.AddAsync("2026-12-11", "15:00", "16:00", title, null);
+                    var reply = await rt.ChatReplyAsync(said);
+                    var buttons = (reply.Actions ?? []).Select(a => a.Label + "=" + a.Id).ToList();
+                    var press = await rt.ChatReplyAsync(label);
+                    Console.WriteLine($"      '{reply.Answer.Replace("\n", " / ")}' [{string.Join(" | ", buttons)}] -> '{press.Answer}' open {press.Open}");
+                    if (reply.Answer != list || buttons is not [var b] || b != label + "=cal:day:2026-12-11" || !reply.ByProgram) problems.Add(said + ": listed");
+                    if (press.Answer != pressed || press.Open != "cal:day:2026-12-11") problems.Add(said + ": pressed");
+                    if ((await rt.Schedule.ListRangeAsync("2026-01-01", "2027-12-31")).Count != 1 || rt.Gate.Pending().Count != 0) problems.Add(said + ": something changed");
+                }
+                finally { Drop3(own); }
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return problems.Count == 0;
+        });
+
+        await Check("[C13] a card under To confirm that is not in the calendar: the answer says it is there and how to drop it; nothing changes", async () =>
+        {
+            var own = Own3("c13wait");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => thursday;
+                rt.AddModel(new FrameModel([J("cancel", date: "明天", title: "小组会")]));
+                rt.Gate.ProposeSet("新增日程：小组会", "", [new CogniCustos.Contracts.Change(PlannerTools.TargetScheduleAdd,
+                    """{"title":"小组会","date":"2026-12-11","start":"15:00","end":"16:00"}""")]);
+                var reply = await rt.ChatReplyAsync("把明天的小组会删掉");
+                var pending = rt.Gate.Pending().Count;
+                Console.WriteLine($"      '{reply.Answer}' [{string.Join(" | ", reply.Choices ?? [])}]; pending {pending}");
+                return reply.Answer == "「小组会」还在待确认里，没有进日历。要撤掉，点卡片上的「忽略」。" && (reply.Choices ?? []).Count == 0 && pending == 1 && reply.ByProgram;
+            }
+            finally { Drop3(own); }
         });
     }
 }

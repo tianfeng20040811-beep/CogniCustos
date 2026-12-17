@@ -87,6 +87,24 @@ public sealed class CardItem
     /// <summary>A mail card's facts (design 11): sender, sent time, preview, attachments, what the proposal holds now.</summary>
     public MailCardInfo? Mail { get; set; }
 
+    /// <summary>
+    /// Design 31, R8: what this waiting calendar entry overlaps, worked out when the card is drawn (R9); only the first row of a
+    /// proposal carries it. Empty: nothing overlaps, or the row is not a timed calendar entry.
+    /// </summary>
+    public IReadOnlyList<ClashInfo> Clashes { get; set; } = [];
+
+    /// <summary>Design 58: the day this entry would be on, with everything waiting for it; its sentence comes last on the card.</summary>
+    public DayLoad? Day { get; set; }
+
+    /// <summary>The overlaps, then that the day is full: the hints of a card after its basis lines.</summary>
+    public IReadOnlyList<string> TimeHints => Day?.Sentence("Day.Full.Waiting") is { } full ? [.. ClashText.Lines(Clashes), full] : ClashText.Lines(Clashes);
+
+    /// <summary>
+    /// [C12] Design 22, 4.1: an entry typed in the conversation: the student's words for its date and time and whether its end was set
+    /// by rule, for the basis line of its card in the conversation. Null for every other row (a picture's basis is <see cref="Origin"/>).
+    /// </summary>
+    public CardSaid? Said { get; set; }
+
     /// <summary>The one-line form used in dialogs and tooltips.</summary>
     public string Summary => HasWhen ? $"{When} · {Title}" : Title;
 }

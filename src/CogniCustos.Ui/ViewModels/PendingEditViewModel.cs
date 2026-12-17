@@ -28,8 +28,21 @@ public sealed class PendingEditViewModel : ObservableObject
     private DateTime? _due;
     private string _link;
     private string _error = string.Empty;
+    private readonly Func<DateTime, TimeSpan, TimeSpan, IReadOnlyList<ClashInfo>>? _clashes;
+    private (DateTime Day, TimeSpan Start, TimeSpan End)? _clashKey;
+    private readonly Func<DateTime, TimeSpan, TimeSpan, DayLoad?>? _load;
+    private IReadOnlyList<ClashInfo> _clashFound = [];
+    private DayLoad? _loadFound;
+    private IReadOnlyList<string> _clashLines = [];
 
-    public PendingEditViewModel(PendingDraft draft)
+    /// <param name="draft">What the item would write now.</param>
+    /// <param name="clashes">
+    /// Design 31, R11: what a day and two times overlap, with this item itself left out (the data source's <c>Clashes</c> with
+    /// <c>waiting:{id}</c>); null shows no overlap hint.
+    /// </param>
+    /// <param name="load">Design 58: how full that day is with this item and everything else waiting for it; null says nothing.</param>
+    public PendingEditViewModel(PendingDraft draft, Func<DateTime, TimeSpan, TimeSpan, IReadOnlyList<ClashInfo>>? clashes = null,
+        Func<DateTime, TimeSpan, TimeSpan, DayLoad?>? load = null)
     {
         _original = draft;
         // a mail deadline is both the calendar day and the task's due date: one field then
@@ -42,6 +55,9 @@ public sealed class PendingEditViewModel : ObservableObject
         _due = draft.Due;
         _link = draft.Link;
         Choices = (draft.LinkChoices ?? []).Select(url => new LinkChoiceView(url, LinkView.Short(url), new RelayCommand(() => Link = url))).ToList();
+        _clashes = clashes;
+        _load = load;
+        CheckClashes();
     }
 
     /// <summary>Design 26, R15: the class link, shown in full so the student can check it; empty removes it.</summary>
@@ -81,20 +97,30 @@ public sealed class PendingEditViewModel : ObservableObject
         get => _date;
         set
         {
-            if (Set(ref _date, value)) Error = string.Empty;
+            if (!Set(ref _date, value)) return;
+            Error = string.Empty;
+            CheckClashes();
         }
     }
 
     public string Start
     {
         get => _start;
-        set => Change(ref _start, value ?? string.Empty);
+        set
+        {
+            Change(ref _start, value ?? string.Empty);
+            CheckClashes();
+        }
     }
 
     public string End
     {
         get => _end;
-        set => Change(ref _end, value ?? string.Empty);
+        set
+        {
+            Change(ref _end, value ?? string.Empty);
+            CheckClashes();
+        }
     }
 
     public string Place
@@ -123,6 +149,52 @@ public sealed class PendingEditViewModel : ObservableObject
 
     public bool HasError => _error.Length > 0;
 
+    /// <summary>Design 31, R11: what the date and times overlap, in the cards' words (two named, then how many more).</summary>
+    public IReadOnlyList<string> ClashLines => _clashLines;
+
+    /// <summary>R11: shown under the times only when there is an overlap; it never stops the form from being saved.</summary>
+    public bool HasClash => ShowEvent && _clashLines.Count > 0;
+
+    /// <summary>
+    /// R11: worked out when there is a date and both times can be read with the end after the start; again when one of them
+    /// changes (the same values are not asked twice), and with <paramref name="again"/> after the calendar or To confirm is read
+    /// again. A data source that fails reads as no overlap.
+    /// </summary>
+    public void CheckClashes(bool again = false)
+    {
+        (DateTime Day, TimeSpan Start, TimeSpan End)? key = ShowEvent && _clashes is not null && _date is { } day
+            && Clock(_start) is { } start && Clock(_end) is { } end && end > start
+                ? (day.Date, start, end)
+                : null;
+        if (!again && key == _clashKey) return;
+        _clashKey = key;
+
+        IReadOnlyList<ClashInfo> found;
+        try
+        {
+            found = key is { } at ? _clashes!(at.Day, at.Start, at.End) : [];
+            _loadFound = key is { } on ? _load?.Invoke(on.Day, on.Start, on.End) : null;
+        }
+        catch (Exception)
+        {
+            found = [];
+            _loadFound = null;
+        }
+
+        _clashFound = found;
+        SayClashes();
+    }
+
+    private void SayClashes()
+    {
+        _clashLines = _loadFound?.Sentence("Day.Full.Waiting") is { } full ? [.. ClashText.Lines(_clashFound), full] : ClashText.Lines(_clashFound);
+        OnPropertyChanged(nameof(ClashLines));
+        OnPropertyChanged(nameof(HasClash));
+    }
+
+    /// <summary>The times the form saves: "9:00", "09:00", or with the full-width colon a Chinese keyboard types.</summary>
+    private static TimeSpan? Clock(string text) => CalendarItemView.ReadClock(text.Replace('\uFF1A', ':'));
+
     /// <summary>The corrected values; fields the form does not show stay as they were.</summary>
     public PendingDraft ToDraft() => _original with
     {
@@ -141,6 +213,7 @@ public sealed class PendingEditViewModel : ObservableObject
         OnPropertyChanged(nameof(LinkLabel));
         OnPropertyChanged(nameof(LinkHint));
         OnPropertyChanged(nameof(ChoicesLabel));
+        SayClashes(); // R11: the same overlaps in the new language; nothing is asked again (the shell reads the calendar after this)
     }
 
     private void Change(ref string field, string value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)

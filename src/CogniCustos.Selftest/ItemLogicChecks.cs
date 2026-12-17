@@ -10,7 +10,9 @@ internal static partial class Program
     {
         const string past = "CAT304W Group Innovation Project\nWeek 9 online class via Webex\nThursday, 26 November 2026, 5:30-7pm\nPlease join on time.";
         var nextYear = DateTime.Today.Year + 1;
-        var future = $"CAT304W Group Innovation Project\nWeek 9 online class via Webex\nThursday, 17 December {nextYear}, 5.30pm to 7pm";
+        // C06: the weekday comes from the date (a fixed "Thursday" is wrong for 17 December 2027), since a picture whose
+        // weekday disagrees with its date now asks first
+        var future = $"CAT304W Group Innovation Project\nWeek 9 online class via Webex\n{new DateTime(nextYear, 12, 17).ToString("dddd", System.Globalization.CultureInfo.InvariantCulture)}, 17 December {nextYear}, 5.30pm to 7pm";
         static string Own() => Path.Combine(AppContext.BaseDirectory, "items-" + Guid.NewGuid().ToString("N")[..6]);
         static void Drop(string folder)
         {
@@ -44,7 +46,8 @@ internal static partial class Program
                 var pending = rt.Gate.Pending();
                 var payload = pending.FirstOrDefault()?.Changes[0].Payload ?? "";
                 Console.WriteLine($"      ask '{ask.Answer}' [{string.Join(" | ", ask.Choices ?? [])}] staged then {waitingAfterAsk}; done '{done.Answer}'; {payload}");
-                return ask.ByProgram && ask.Answer.Contains("11/26") && ask.Answer.Contains("已经过去了") && ask.Choices is { Count: 2 } && waitingAfterAsk == 0
+                return ask.ByProgram && ask.Answer.Contains("11月26日") &&   // C01: AnswerDates (was "11/26")
+                       ask.Answer.Contains("已经过去了") && ask.Choices is { Count: 2 } && waitingAfterAsk == 0
                        && pending.Count == 1 && payload.Contains($"\"date\":\"{said}\"") && payload.Contains("\"start\":\"17:30\"") && payload.Contains("\"end\":\"19:00\"")
                        && payload.Contains("CAT304W Week 9 online class") && payload.Contains("\"basis\":\"said\"")
                        && done.Answer.StartsWith("已放进待确认") && done.Answer.Contains("确认后才会写进日历");

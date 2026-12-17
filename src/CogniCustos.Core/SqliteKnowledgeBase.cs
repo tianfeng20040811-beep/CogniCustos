@@ -347,6 +347,17 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         }
     }
 
+    /// <summary>
+    /// 12-17: what a passage's material is called where a person or a model reads it: the passages in a prompt, the knowledge
+    /// tools, the global search, the request record. A mail or page put in with 收录 is stored as "raw:&lt;id&gt;", not under its
+    /// title, because two materials with one name and no file replace each other (<see cref="Resolve"/>); the runtime gives the
+    /// title. Null, or a null answer, keeps the stored name. An answer's source is named by it too, and its "raw:&lt;id&gt;" goes in
+    /// the source reference, where the interface reads it.
+    /// </summary>
+    public Func<string, string?>? Label { get; set; }
+
+    private string LabelOf(string name) => Label?.Invoke(name) ?? name;
+
     public Task IndexAsync(string source, string text, CancellationToken ct = default)
     {
         Import(new MaterialImport(source, "material", null, [text]));
@@ -484,7 +495,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
                 var name = reader.GetString(1);
                 var (matched, coverage) = Match(terms, text, name);
                 if (matched.Count == 0 || coverage < SearchTerms.Enough) continue;
-                found.Add((new KnowledgeHit(name, Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
+                found.Add((new KnowledgeHit(LabelOf(name), Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
                     reader.GetInt64(6), "keyword"), reader.GetDouble(5)));
             }
 
@@ -588,8 +599,10 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         var terms = SearchTerms.ForQuery(query).Where(t => !glossary.Covered.Contains(t)).ToList();
         var topics = glossary.Groups.Where(g => g.Topic).ToList();
         var questions = glossary.Groups.Where(g => !g.Topic).ToList();
-        // 12-11 ruling: the glossary's and the model's English words also in their other British/American spelling, as an "or"
-        var english = glossary.Groups.SelectMany(g => g.QueryWords()).Concat(keywords.SelectMany(k => k.Split(' '))).ToList();
+        // 12-11 ruling: the glossary's and the model's English words also in their other British/American spelling, as an "or".
+        // C18 ① (ruling of 12-17 03:13): the model's Chinese words go in two-character pieces, as the glossary's sayings do, for the
+        // index holds two-character pieces and single characters; whether a passage holds one is still read on the whole word
+        var english = glossary.Groups.SelectMany(g => g.QueryWords()).Concat(keywords.SelectMany(QueryPieces)).ToList();
         var words = terms.Concat(SpellingVariants.WithOthers(english))
             .Where(w => w.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         if (words.Count == 0 || topK <= 0 || topics.Count + keywords.Count == 0) return Task.FromResult<IReadOnlyList<KnowledgeHit>>([]);
@@ -625,7 +638,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
                 if (matched.Count == 0 || coverage < SearchTerms.Enough) continue;
                 var index = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
                 var asking = questions.Count(q => q.FoundIn(text, index) is not null);
-                found.Add((new KnowledgeHit(name, Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
+                found.Add((new KnowledgeHit(LabelOf(name), Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
                     reader.GetInt64(6), "keyword"), asking, reader.GetDouble(5)));
             }
 
@@ -640,6 +653,11 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         }
     }
 
+    /// <summary>C18 ①: a model word as the full-text query looks for it: a Chinese one in its two-character pieces, else its words.</summary>
+    private static IEnumerable<string> QueryPieces(string word) => word.Length > 2 && word.All(SearchTerms.IsCjk)
+        ? Enumerable.Range(0, word.Length - 1).Select(i => word.Substring(i, 2))
+        : word.Split(' ');
+
     /// <summary>R6 for one passage: the words found (for the snippet) and the coverage; empty when no row or model word is in it.</summary>
     private static (List<string> Matched, double Coverage) MatchWidened(IReadOnlyList<string> terms, IReadOnlyList<GlossaryGroup> topics,
         IReadOnlyList<string> keywords, string text, string name)
@@ -647,7 +665,13 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         var body = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
         var title = SearchTerms.ForIndex(Path.GetFileNameWithoutExtension(name)).ToHashSet(StringComparer.Ordinal);
         var hasCjk = text.Any(SearchTerms.IsCjk);
-        var hasLetters = text.Any(c => char.IsLetter(c) && !SearchTerms.IsCjk(c));
+        // C18 ② (Fable 12-17): a Chinese page with a course code or two ("XYZ110", "SQL") is not one an English question's own words
+        // can be found on. Only for a question with no Chinese in it, as the ruling says (line C): a Chinese question's course code
+        // on a Chinese page counts as before
+        var englishAsked = terms.Any(t => t.Any(char.IsAsciiLetter)) && !terms.Any(t => t.Any(SearchTerms.IsCjk));
+        var hasLetters = hasCjk && englishAsked
+            ? body.Count(w => w.Length >= 4 && w.All(char.IsAsciiLetter)) >= 5
+            : text.Any(c => char.IsLetter(c) && !SearchTerms.IsCjk(c));
 
         // (what it is, whether the passage could hold it, what of it the passage holds, a plain number)
         var units = new List<(bool Widened, bool Fits, string? Found, bool Number)>();
@@ -667,7 +691,14 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
 
         // R1 and R2 as in the first search: words this passage's script cannot hold leave, while two or more remain and not only numbers
         var fitting = units.Where(u => u.Fits).ToList();
-        if (fitting.Count >= 2 && fitting.Count < units.Count && fitting.Any(u => !u.Number)) units = fitting;
+        // an English question on a Chinese page: only the glossary's and the model's words are left, and a general one among them
+        // ("地点", "课程") is on every course page, so more than half of them have to be there
+        if (hasCjk && !hasLetters && englishAsked)
+        {
+            units = fitting.Where(u => u.Widened).ToList();
+            if (units.Count(u => u.Found is not null) * 2 <= units.Count) return ([], 0);
+        }
+        else if (fitting.Count >= 2 && fitting.Count < units.Count && fitting.Any(u => !u.Number)) units = fitting;
         if (units.Count == 0 || !units.Any(u => u.Widened && u.Found is not null)) return ([], 0);
         var matched = units.Where(u => u.Found is not null).Select(u => u.Found!.Split(' ')[0]).ToList();
         return (matched, (double)matched.Count / units.Count);

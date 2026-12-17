@@ -13,15 +13,22 @@
 #   ocr off|on                 the reader that ships with the program (22a G7.1): off = not there; on = there. Default: the
 #                              real run uses it when its model files are found, the self-test has none unless "ocr on"
 #   frame <act> [which=1,2] [all] [date=…] [time=…] [title=…] [place=…]   the scripted frame of this turn (self-test only)
+#   (in "> words", "\n" is a new line: a pasted notice; C06)
 #   reply <text>               what the scripted model writes when the turn goes to the normal chat (self-test only)
 # and followed by expectations (all checked after the turn):
 #   = code Tn                  the program's sentence Tn is in the answer
 #   = buttons a | b | c        exactly these buttons, each label containing its fragment, in order
 #   = staged N                 schedule proposals waiting
+#   = tasks N                  task proposals waiting (C17)
+#   = task title | due         a waiting task proposal like this; due is yyyy-MM-dd[ HH:mm], nothing after "|" for no due date (C17)
 #   = card title | date | start | end [| words]   a waiting proposal like this ("全天 | 全天" for all day); words: in its place or note
 #   = no-card date             no waiting proposal on this date
 #   = says text / = not-says text
 #   = or <expectation> ;; <expectation>   either one
+#   = same                     the card waiting before this turn is still there, with the same Id (22a section 5; C05)
+#   = turn                     the usual route answered (not the program), the cards waiting are as they were (22a section 5)
+#   = calendar N               entries in the calendar after the turn (C05)
+#   = open D                   the answer opens the calendar on day D (yyyy-MM-dd); "= buttons" alone: no buttons (C13)
 # After every turn the S5 checks run as well (22a, 8.3): what the answer says was staged or written matches the store; a
 # reminder promise is only T12, T13 or T32; each new proposal's date and times are found in the words or the picture's text.
 
@@ -77,6 +84,80 @@ Chapter 3: Requirements
 - Functional and non-functional requirements
 - Use cases describe what the user does
 - Keep each requirement testable
+
+fixture p8
+ABC123 group discussion
+Friday, 18 December 2026, 3:00
+Room DK1
+
+fixture p9
+ABC221 lab test
+Fri 17 Dec 2026, 9:00am-10:00am
+Lab 2
+
+fixture p10
+XYZ110 field trip
+05/06/2027 Sat, 8:00am-5:00pm
+Meet at the main gate.
+
+fixture p11
+ABC221 Assignment 2
+Submit report by 20 Dec 2026.
+Late work loses ten marks a day.
+
+fixture p12
+Week 13: 14 December - 20 December
+ABC123 consultation
+Wed 16 Dec 2026, 3:00pm-4:00pm, DK3
+
+fixture p13
+ABC123 quizzes
+Quiz 1: Tue 8 Dec 2026, 10:00am-11:00am, DK1
+Quiz 3: Tue 22 Dec 2026, 10:00am-11:00am, DK1
+
+fixture p14
+ABC123 Quiz 1
+Tue 8 Dec 2026, 10:00am-11:00am, DK1
+
+fixture p15
+ABC123 tutorial
+Tue 15 Dec 2026, 10:00am-11:00am, DK1
+Thu 17 Dec 2026, 2:00pm-3:00pm, DK1
+
+fixture pv10
+ABC123 Group presentation: Fri 18 Dec 2026, 2:00pm-4:00pm, DK2
+ABC123 Quiz 2: Tue 15 Dec 2026, 10:00am-11:00am, DK1
+
+fixture pv10b
+ABC123 Group presentation: Fri 18 Dec 2026, 2:00pm-4:00pm, DK2
+ABC123 Quiz 2: Tue 15 Dec 2026, 10:00am-11:00am, DK1
+ABC123 Quiz 3: Tue 22 Dec 2026, 10:00am-11:00am, DK1
+
+fixture pv14
+ABC123 Group presentation: Fri 18 Dec 2026, 2:00pm-4:00pm, DK2
+
+fixture pv57
+ABC221 Assignment 3 report due: Fri 18 Dec 2026
+ABC221 Lab journal due: Mon 21 Dec 2026
+
+fixture pv58
+ABC123 Lab 4: Mon 14 Dec 2026, 10:00am-12:00pm, Lab 2
+ABC123 Group meeting: Tue 15 Dec 2026, 3:00, DK1
+ABC123 Project talk: Fri 17 Dec 2026, 2:00pm-3:00pm, DK2
+
+fixture pv59
+XYZ110 Field visit 1: Fri 17 Dec 2026, 9:00am-12:00pm
+XYZ110 Field visit 2: Mon 22 Dec 2026, 9:00am-12:00pm
+
+fixture pv60
+ABC123 Quiz 3: Fri 17/12/2026, 10:00am-11:00am, DK1
+
+fixture pv61
+ABC123 Quiz 3: Fri 17/12/2026, 10:00am-11:00am, DK1
+ABC123 Lab 5: Mon 21/12/2026, 2:00pm-4:00pm, Lab 2
+
+fixture pv62
+ABC123 Tutorial 5: Thu 12/10/2026, 2:00pm-3:00pm, DK3
 
 ## R01 改期通知，「帮我加进日历」→ T28；加新的
 picture p1
@@ -452,7 +533,7 @@ frame change time=下午四点
 = code T6
 = card 小组会 | 2026-12-11 | 16:00 | 17:00
 
-## S09 课表都加了三张卡，「改成下午四点」→ 问改哪一张，不猜；点了只改那一张；「把ABC205改到12月17日」→ 点了名的那张（(a′) 第二半）
+## S09 课表都加了三张卡，「改成下午四点」→ 问改哪一张，不猜；点了只改那一张，时长跟原卡（16:00–18:00，12-16 Fable 裁定 C05 第 2 件、40 号稿 R25）；「把ABC205改到12月17日」→ 点了名的那张（(a′) 第二半）
 picture p2
 frame add
 > 帮我加进日历
@@ -467,7 +548,7 @@ frame change time=下午四点
 = card ABC123 Lab | 2026-12-16 | 14:00 | 16:00
 = card ABC205 Tutorial | 2026-12-18 | 10:00 | 11:00
 > !press card:1
-= card ABC123 Lab | 2026-12-16 | 16:00 | 17:00
+= card ABC123 Lab | 2026-12-16 | 16:00 | 18:00
 = card ABC101 Lecture | 2026-12-14 | 09:00 | 10:00
 = card ABC205 Tutorial | 2026-12-18 | 10:00 | 11:00
 = staged 3
@@ -475,7 +556,7 @@ frame change date=12月17日 title=ABC205
 > 把ABC205改到12月17日
 = not-says 要改哪一张
 = card ABC205 Tutorial | 2026-12-17 | 10:00 | 11:00
-= card ABC123 Lab | 2026-12-16 | 16:00 | 17:00
+= card ABC123 Lab | 2026-12-16 | 16:00 | 18:00
 = card ABC101 Lecture | 2026-12-14 | 09:00 | 10:00
 = staged 3
 
@@ -517,3 +598,2055 @@ reply 已经把讲座改到下周一了。
 = not-says 无需更改
 = not-says 不需要再更改
 = not-says schedule.add
+
+## S13 「周五前交报告，记个任务」→ 程序放一条任务，截止 12-11，不放日程卡；确认后加进任务（22 号稿步骤 17；C17）
+frame add kind=task date=周五前 title=交报告
+> 周五前交报告，记个任务
+= task 交报告 | 2026-12-11
+= tasks 1
+= staged 0
+= says 放进待确认
+= buttons 确认加进任务 | 忽略这一条
+> !press ok
+= says 已加进任务：交报告
+= tasks 0
+
+## S14 「记个任务：读第三章」→ 问「什么时候截止？」；按「不设截止」→ 一条任务，没有截止（C17）
+frame add kind=task title=读第三章
+> 记个任务：读第三章
+= says 什么时候截止？
+= buttons 不设截止
+= tasks 0
+> !press nodue
+= task 读第三章 |
+= tasks 1
+= staged 0
+
+## S15 「记个任务：读第三章」，答「下周一」→ 截止 12-14（C17）
+frame add kind=task title=读第三章
+> 记个任务：读第三章
+= says 什么时候截止？
+frame supply date=下周一
+> 下周一
+= task 读第三章 | 2026-12-14
+= tasks 1
+
+## S16 「记个任务：读第三章」，打字答「没有截止」→ 程序读，一条任务，没有截止（C17）
+frame add kind=task title=读第三章
+> 记个任务：读第三章
+= says 什么时候截止？
+> 没有截止
+= task 读第三章 |
+= tasks 1
+= staged 0
+
+## S17 意图表把「帮我写一封邮件给老师请假」读成 add/task → 照旧走，不问截止，不放任务（C17；待定第 620 行 (a)）
+frame add kind=task title=写一封邮件给老师请假
+reply 好的，下面是请假邮件的草稿。
+> 帮我写一封邮件给老师请假
+= turn
+= not-says 什么时候截止
+= tasks 0
+
+## S18 「帮我写封邮件跟老师说作业要晚点交」有「交」，意图表读成 add/task → 照旧走，不问截止，不放任务（C17；待定第 654 行第 9 条）
+frame add kind=task title=写封邮件跟老师说作业要晚点交
+reply 好的，下面是邮件的草稿。
+> 帮我写封邮件跟老师说作业要晚点交
+= turn
+= not-says 什么时候截止
+= tasks 0
+
+## S19 "write an email asking to submit my report late" 有 submit，意图表读成 add/task → 照旧走，不问截止，不放任务（C17；待定第 654 行第 9 条）
+frame add kind=task title=write an email asking to submit my report late
+reply Here is a draft of the email.
+> write an email asking to submit my report late
+= turn
+= not-says When is it due
+= tasks 0
+
+## S20 「记个任务：周五前给老师发邮件交报告」自己说了记任务 → 还是任务，走程序（C17；待定第 654 行第 9 条只管叫助手写的话）
+frame add kind=task date=周五前 title=给老师发邮件交报告
+> 记个任务：周五前给老师发邮件交报告
+= task 给老师发邮件交报告 | 2026-12-11
+= tasks 1
+= says 放进待确认
+
+## E01 日历里有明天的小组会，「把明天的小组会删掉」→ 列出这一条，说删除要在日历页做、没有删；一个按钮「去日历页看这一天」，按了打开那一天；日历和待确认都不变（22 号稿 10.3；C13）
+entry 2026-12-11 | 15:00 | 16:00 | 小组会
+frame cancel date=明天 title=小组会
+> 把明天的小组会删掉
+= says 删除要在日历页做，我没有删任何东西。
+= says 小组会 12月11日 周五 15:00–16:00
+= buttons 去日历页看这一天
+= staged 0
+= calendar 1
+> !press 2026-12-11
+= open 2026-12-11
+= staged 0
+= calendar 1
+
+## E02 日历里没有讲座，「把明天的讲座删掉」→ 说没找到，没有按钮，什么都不变（C13）
+entry 2026-12-11 | 15:00 | 16:00 | 小组会
+frame cancel date=明天 title=讲座
+> 把明天的讲座删掉
+= says 日历里没有找到「讲座」
+= says 我没有删任何东西
+= buttons
+= staged 0
+= calendar 1
+
+## E03 日历里有 6 次小组会，「把小组会都删了」→ 说找到 6 条，只列前 5 条，一天一个按钮（C13）
+entry 2026-12-11 | 15:00 | 16:00 | 小组会
+entry 2026-12-14 | 15:00 | 16:00 | 小组会
+entry 2026-12-15 | 15:00 | 16:00 | 小组会
+entry 2026-12-16 | 15:00 | 16:00 | 小组会
+entry 2026-12-17 | 15:00 | 16:00 | 小组会
+entry 2026-12-18 | 15:00 | 16:00 | 小组会
+frame cancel title=小组会
+> 把小组会都删了
+= says 日历里找到 6 条「小组会」，先列出 5 条
+= says 小组会 12月17日 周四 15:00–16:00
+= not-says 12月18日
+= buttons 12月11日 | 12月14日 | 12月15日 | 12月16日 | 12月17日
+= calendar 6
+
+## E04 已放了小组会的卡，日历里有明天的讲座：「把明天的讲座删掉」→ 列出讲座，卡不动；「把小组会删了」「不要了」→ T21（22a M5；C13）
+entry 2026-12-11 | 10:00 | 12:00 | ABC123 讲座
+frame add date=周五 time=下午三点 title=小组会
+> 周五下午三点小组会
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+frame cancel date=明天 title=讲座
+> 把明天的讲座删掉
+= says ABC123 讲座 12月11日 周五 10:00–12:00
+= says 删除要在日历页做
+= buttons 去日历页看这一天
+= same
+= staged 1
+frame cancel title=小组会
+> 把小组会删了
+= code T21
+= staged 1
+frame cancel
+> 不要了
+= code T21
+= staged 1
+
+## E05 日历里明天有两件事，「把明天的都删了」→ 列出那一天的两条，一个按钮（C13）
+entry 2026-12-11 | 10:00 | 12:00 | ABC123 讲座
+entry 2026-12-11 | 15:00 | 16:00 | 小组会
+frame cancel date=明天
+> 把明天的都删了
+= says 12月11日 周五 的日历里有 2 条
+= says ABC123 讲座 12月11日 周五 10:00–12:00
+= says 小组会 12月11日 周五 15:00–16:00
+= buttons 去日历页看这一天
+= calendar 2
+
+## E06 "delete tomorrow's group meeting" → the entry is listed in English, one button (C13)
+entry 2026-12-11 | 15:00 | 16:00 | Group meeting
+frame cancel date=tomorrow title=group meeting
+> delete tomorrow's group meeting
+= says 1 calendar entry matches "group meeting":
+= says Deleting is done on the Calendar page. I have not deleted anything.
+= buttons Open this day in the calendar
+= calendar 1
+
+## E07 意图表把「今天好累，明天再说吧」读成 cancel，没有卡也没有在问的表 → 照旧走，不列日历（C13 只认点了名的事，或说了哪天又说了删）
+entry 2026-12-11 | 15:00 | 16:00 | 小组会
+frame cancel date=明天
+reply 辛苦了，早点休息。
+> 今天好累，明天再说吧
+= turn
+= not-says 删除要在日历页做
+= calendar 1
+
+## E08 同一句，意图表读成 cancel，标题写成「再说」（3B 12-17 实跑）→ 照旧走，不说没找到，不列日历（C13：句子里没有删的字，只有模型给的标题，又什么都没找到）
+entry 2026-12-11 | 15:00 | 16:00 | 小组会
+frame cancel date=明天 title=再说
+reply 辛苦了，早点休息。
+> 今天好累，明天再说吧
+= turn
+= not-says 删除要在日历页做
+= not-says 没有找到
+= staged 0
+= calendar 1
+
+## T01 「周五下午三点到五点去图书馆」→ 一张卡 12-11 15:00–17:00（22a D2、K1；C02）
+frame add date=周五 time=下午三点到五点 title=去图书馆
+> 周五下午三点到五点去图书馆
+= card 去图书馆 | 2026-12-11 | 15:00 | 17:00
+= staged 1
+
+## T02 「帮我记一下下周一开会」→ T2；「记成全天」→ 全天卡 12-14（22a D2、K3；C02）
+frame add date=下周一 title=开会
+> 帮我记一下下周一开会
+= code T2
+= buttons 记成全天
+= staged 0
+> !press allday
+= card 开会 | 2026-12-14 | 全天 | 全天
+= staged 1
+
+## T03 「帮我加上周六的聚餐，晚上七点」→ 12-12 19:00；加上的「上」不是上周（22a D2；C02）
+frame add date=周六 time=晚上七点 title=聚餐
+> 帮我加上周六的聚餐，晚上七点
+= card 聚餐 | 2026-12-12 | 19:00 | 20:00
+= no-card 2026-12-05
+= staged 1
+
+## T04 「next Friday 3pm project meeting」→ T11 两个按钮，本周五和下周五；按第二个 → 12-18（22a D2；C02）
+# 句子是英文，按钮跟回答的语言：Fri 11 Dec / Fri 18 Dec（22a 写的 12月11日 / 12月18日 是中文的样子）
+frame add date=next Friday time=3pm title=project meeting
+> next Friday 3pm project meeting
+= code T11
+= buttons 11 Dec | 18 Dec
+= staged 0
+> !press date:1
+= card project meeting | 2026-12-18 | 15:00 | 16:00
+= staged 1
+
+## T04a 今天 12-11 周五，「next Friday 3pm project meeting」→ 不问，直接 12-18（C02 补充）
+today 2026-12-11 09:00
+frame add date=next Friday time=3pm title=project meeting
+> next Friday 3pm project meeting
+= card project meeting | 2026-12-18 | 15:00 | 16:00
+= not-says You gave more than one
+= staged 1
+
+## T04b 今天 12-10 周四，「next Friday 下午三点开会」→ T11，按钮 12月11日 和 12月18日（C02 补充）
+frame add date=next Friday time=下午三点 title=开会
+> next Friday 下午三点开会
+= code T11
+= buttons 12月11日 | 12月18日
+= staged 0
+
+## T05 「12月1号下午两点复诊」→ T30；按「是」→ 2027-12-01（22a D3；C02；按钮照 40 号稿 R4 只写「是」）
+frame add date=12月1号 time=下午两点 title=复诊
+> 12月1号下午两点复诊
+= code T30
+= buttons 是 | 不加
+= staged 0
+> !press py:yes
+= card 复诊 | 2027-12-01 | 14:00 | 15:00
+= staged 1
+
+## T05a 「12月1号下午两点复诊」→ T30；按「不加」→ 什么都没加（C02 补充）
+frame add date=12月1号 time=下午两点 title=复诊
+> 12月1号下午两点复诊
+= code T30
+> !press no
+= staged 0
+= says 没有加
+
+## T06 「18号下午两点交流会」→ 12-18（22a D3；C02）
+frame add date=18号 time=下午两点 title=交流会
+> 18号下午两点交流会
+= card 交流会 | 2026-12-18 | 14:00 | 15:00
+= staged 1
+
+## T06a 今天 12-20，「18号下午两点交流会」→ T30；按「是」→ 2027-01-18（C02 补充）
+today 2026-12-20 09:00
+frame add date=18号 time=下午两点 title=交流会
+> 18号下午两点交流会
+= code T30
+= staged 0
+> !press py:yes
+= card 交流会 | 2027-01-18 | 14:00 | 15:00
+= staged 1
+
+## T07 「12月18日周四下午两点小组讨论」→ T10；按日期 → 12-18（22a D4；C02）
+frame add date=12月18日周四 time=下午两点 title=小组讨论
+> 12月18日周四下午两点小组讨论
+= code T10
+= buttons 按 12月18日 周五 | 按 12月17日 周四
+= staged 0
+> !press mm:date
+= card 小组讨论 | 2026-12-18 | 14:00 | 15:00
+= staged 1
+
+## T18 「晚上7点和阿明吃饭」→ T1；「明天」→ 一张卡（22a D5、M1；C02）
+frame add time=晚上7点 title=和阿明吃饭
+> 晚上7点和阿明吃饭
+= code T1
+= staged 0
+frame supply date=明天
+> 明天
+= card 和阿明吃饭 | 2026-12-11 | 19:00 | 20:00
+= staged 1
+
+## T08 「明天3点开会」→ T20；按「下午」→ 15:00–16:00，结束是估的（22a K2、K3；C03）
+frame add date=明天 time=3点 title=开会
+> 明天3点开会
+= code T20
+= buttons 上午 | 下午
+= staged 0
+> !press ampm:pm
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= says 结束时间是估的
+= staged 1
+
+## T08a 模型没抄钟点，「明天3点开会」→ 仍问 T20（22a K2、L1：整句为准；C03 补充）
+frame add date=明天 title=开会
+> 明天3点开会
+= code T20
+= staged 0
+
+## T08b 在问几点时说「那三点吧」→ T20，不当成列出来的几点（FB-11：ListPoint 只在问怎么做的句子里用；12-16 Fable 认可，加这一条守着）
+frame add date=明天 title=开会
+> 明天开会
+= code T2
+= staged 0
+frame supply time=三点
+> 那三点吧
+= code T20
+= buttons 上午 | 下午
+= staged 0
+> !press ampm:pm
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= staged 1
+
+## T09 「明天 8:00 上课」→ T20；按「上午」→ 08:00（22a K2；C03）
+frame add date=明天 time=8:00 title=上课
+> 明天 8:00 上课
+= code T20
+= staged 0
+> !press ampm:am
+= card 上课 | 2026-12-11 | 08:00 | 09:00
+= staged 1
+
+## T10 「明天开会到五点」→ T25；「下午三点」→ 15:00–17:00（22a K4；C03）
+# 补上开始以后，「五点」跟着开始的下午读（K2：一头带了词，另一头跟着它）
+frame add date=明天 time=到五点 title=开会
+> 明天开会到五点
+= code T25
+= staged 0
+frame supply time=下午三点
+> 下午三点
+= card 开会 | 2026-12-11 | 15:00 | 17:00
+= staged 1
+
+## T10a 「Meeting tomorrow until 5pm」→ T25（22a K4；C03 补充）
+frame add date=tomorrow time=until 5pm title=Meeting
+> Meeting tomorrow until 5pm
+= code T25
+= staged 0
+
+## T11 「周六晚上10点到凌晨2点通宵自习」→ 一张卡 22:00–23:59，说明里有「第二天 02:00」（22a K5；C03）
+frame add date=周六 time=晚上10点到凌晨2点 title=通宵自习
+> 周六晚上10点到凌晨2点通宵自习
+= card 通宵自习 | 2026-12-12 | 22:00 | 23:59
+= says 第二天 02:00
+= staged 1
+
+## T11a 「Saturday 10pm-2am study night」→ 一张卡 22:00–23:59（22a K5；C03 补充）
+frame add date=Saturday time=10pm-2am title=study night
+> Saturday 10pm-2am study night
+= card study night | 2026-12-12 | 22:00 | 23:59
+= says 02:00 the next day
+= staged 1
+
+## T12 「明天下午3点到2点开会」→ T26，按钮「只记开始」「不加」；按「只记开始」→ 15:00 的卡（22a K5；C03）
+frame add date=明天 time=下午3点到2点 title=开会
+> 明天下午3点到2点开会
+= code T26
+= buttons 只记开始 | 不加
+= staged 0
+> !press k5:start
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= staged 1
+
+## K1a 「明天下午三点半开会」→ 15:30；「明天晚上七点一刻吃饭」→ 19:15（22a K1；C03 补充）
+frame add date=明天 time=下午三点半 title=开会
+> 明天下午三点半开会
+= card 开会 | 2026-12-11 | 15:30 | 16:30
+= staged 1
+frame add date=明天 time=晚上七点一刻 title=吃饭
+> 明天晚上七点一刻吃饭
+= card 吃饭 | 2026-12-11 | 19:15 | 20:15
+= staged 2
+
+## X03 现在 16:00，「今天下午三点开会」→ T9（22a X2、K6；C03）
+today 2026-12-10 16:00
+frame add date=今天 time=下午三点 title=开会
+> 今天下午三点开会
+= code T9
+= buttons 仍按 | 不加
+= staged 0
+
+## T19 「帮我加个日程」→ T3（22a L2；C05）
+frame add
+> 帮我加个日程
+= code T3
+= staged 0
+
+## T20 「dentist next Tuesday at 3pm」→ 一张卡（22a 各条；C05）
+frame add date=next Tuesday time=3pm title=dentist
+> dentist next Tuesday at 3pm
+= card dentist | 2026-12-15 | 15:00 | 16:00
+= staged 1
+
+## T20a 「lunch tomorrow 12:30-1:30pm at Cafe 5」→ 一张卡带地点（22a 各条；C05）
+frame add date=tomorrow time=12:30-1:30pm title=lunch place=Cafe 5
+> lunch tomorrow 12:30-1:30pm at Cafe 5
+= card lunch | 2026-12-11 | 12:30 | 13:30 | Cafe 5
+= staged 1
+
+## T20b 「add meeting」→ T1（22a 表上写 T3，但照 L2，剩下的「meeting」够两个字就是标题，先问哪一天；记在待定；C05）
+frame add
+> add meeting
+= code T1
+= staged 0
+
+## M01 航班三轮：问几点 → 19:00 的卡 →「记得提醒我」T19 加 T12 →「改成晚上8点」同一张卡 20:00（22a M1、M2、M6；C05）
+frame add date=明天 title=航班
+> 明天的航班帮我记一下
+= code T2
+= staged 0
+frame supply time=晚上7点
+> 晚上7点
+= card 航班 | 2026-12-11 | 19:00 | 20:00
+= staged 1
+frame add
+> 记得提醒我
+= code T19
+= code T12
+= same
+= staged 1
+frame change time=晚上8点
+> 改成晚上8点
+= card 航班 | 2026-12-11 | 20:00 | 21:00
+= same
+= staged 1
+
+## M02 14:00–16:00 的卡，「改成三点」→ 同一张卡 15:00–17:00（22a M3；C05）
+frame add date=明天 time=下午两点到四点 title=开会
+> 明天下午两点到四点开会
+= card 开会 | 2026-12-11 | 14:00 | 16:00
+frame change time=三点
+> 改成三点
+= card 开会 | 2026-12-11 | 15:00 | 17:00
+= same
+= staged 1
+
+## M02a 14:00–16:00 的卡，「改成下午三点」→ 同一张卡 15:00–17:00，时长跟原卡（40 号稿 R28；12-16 Fable 裁定 C05 第 2 件）
+frame add date=明天 time=下午两点到四点 title=开会
+> 明天下午两点到四点开会
+= card 开会 | 2026-12-11 | 14:00 | 16:00
+frame change time=下午三点
+> 改成下午三点
+= card 开会 | 2026-12-11 | 15:00 | 17:00
+= end-assumed 开会 no
+= same
+= staged 1
+
+## M02b 同一张卡，「改成下午三点到四点」→ 15:00–16:00，这一句说了结束就照它（12-16 Fable 裁定 C05 第 2 件）
+frame add date=明天 time=下午两点到四点 title=开会
+> 明天下午两点到四点开会
+= card 开会 | 2026-12-11 | 14:00 | 16:00
+frame change time=下午三点到四点
+> 改成下午三点到四点
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= same
+= staged 1
+
+## M02c 同一张卡，「改成下午三点，一个小时」→ 15:00–16:00，这一句说了时长就照它（12-16 Fable 裁定 C05 第 2 件）
+frame add date=明天 time=下午两点到四点 title=开会
+> 明天下午两点到四点开会
+= card 开会 | 2026-12-11 | 14:00 | 16:00
+frame change time=下午三点
+> 改成下午三点，一个小时
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= end-assumed 开会 no
+= same
+= staged 1
+
+## M02d 两张卡在等，「交流会改成下午三点」→ 交流会 15:00–17:00，时长跟原卡，小组会不变（40 号稿 R28，点名改一张那条路）
+frame add date=周五 time=下午两点到四点 title=交流会
+> 周五下午两点到四点交流会，周六上午十点小组会
+= card 交流会 | 2026-12-11 | 14:00 | 16:00
+= staged 2
+frame change time=下午三点
+> 交流会改成下午三点
+= card 交流会 | 2026-12-11 | 15:00 | 17:00
+= card 小组会 | 2026-12-12 | 10:00 | 11:00
+= staged 2
+
+## M02e 22:00–23:30 的卡，「改成晚上十一点」→ 23:00–23:59，回答说「算下来到第二天 00:30」（12-16 裁定「过了半夜的照 K5」；待定第 607 行；C05）
+frame add date=明天 time=晚上10点到11点半 title=复习
+> 明天晚上10点到11点半复习
+= card 复习 | 2026-12-11 | 22:00 | 23:30
+frame change time=晚上十一点
+> 改成晚上十一点
+= card 复习 | 2026-12-11 | 23:00 | 23:59
+= says 算下来到第二天 00:30
+= next-day 复习 none
+= same
+= staged 1
+
+## M02f 「周六晚上10点到2点复习」，再说「改成晚上9点」→ 照原来 4 个小时算，21:00–23:59，回答说「算下来到第二天 01:00」（40 号稿 R11、R28；待定第 607 行；C05）
+frame add date=周六 time=晚上10点到2点 title=复习
+> 周六晚上10点到2点复习
+= card 复习 | 2026-12-12 | 22:00 | 23:59
+frame change time=晚上9点
+> 改成晚上9点
+= card 复习 | 2026-12-12 | 21:00 | 23:59
+= says 算下来到第二天 01:00
+= same
+= staged 1
+
+## M02g 20:00–22:00 的卡，「改成晚上十点半，两个小时」→ 22:30–23:59，回答说「算下来到第二天 00:30」（说了时长；待定第 607 行；C05）
+frame add date=明天 time=晚上8点到10点 title=复习
+> 明天晚上8点到10点复习
+= card 复习 | 2026-12-11 | 20:00 | 22:00
+frame change time=晚上十点半
+> 改成晚上十点半，两个小时
+= card 复习 | 2026-12-11 | 22:30 | 23:59
+= says 算下来到第二天 00:30
+= same
+= staged 1
+
+## M02h 「Revision tomorrow 10pm to 11:30pm」，再说「change it to 11pm」→ 23:00–23:59，回答说「00:30 the next day」（待定第 607 行；C05）
+frame add date=tomorrow time=10pm to 11:30pm title=Revision
+> Revision tomorrow 10pm to 11:30pm
+= card Revision | 2026-12-11 | 22:00 | 23:30
+frame change time=11pm
+> change it to 11pm
+= card Revision | 2026-12-11 | 23:00 | 23:59
+= says That runs until 00:30 the next day
+= same
+= staged 1
+
+## M02i 14:00–16:00 的卡，「改成晚上十点」→ 22:00–23:59 还是 2 个小时，只到 24:00，回答说「算下来到第二天 00:00」（待定第 607 行；C05）
+frame add date=明天 time=下午两点到四点 title=复习
+> 明天下午两点到四点复习
+= card 复习 | 2026-12-11 | 14:00 | 16:00
+frame change time=晚上十点
+> 改成晚上十点
+= card 复习 | 2026-12-11 | 22:00 | 23:59
+= says 算下来到第二天 00:00
+= same
+= staged 1
+
+## M02j 14:00–16:00 的卡，「改成晚上九点」→ 21:00–23:00，不过半夜，回答没有「第二天」（待定第 607 行的反面；C05）
+frame add date=明天 time=下午两点到四点 title=复习
+> 明天下午两点到四点复习
+= card 复习 | 2026-12-11 | 14:00 | 16:00
+frame change time=晚上九点
+> 改成晚上九点
+= card 复习 | 2026-12-11 | 21:00 | 23:00
+= not-says 第二天
+= same
+= staged 1
+
+## M03 14:00–16:00 的卡，「改到周六」→ 同一张卡，日期变、钟点不变（22a M2；C05）
+frame add date=明天 time=下午两点到四点 title=开会
+> 明天下午两点到四点开会
+= card 开会 | 2026-12-11 | 14:00 | 16:00
+frame change date=周六
+> 改到周六
+= card 开会 | 2026-12-12 | 14:00 | 16:00
+= same
+= staged 1
+
+## M04 全天的卡，「改成三点」→ T20（22a M3；C05）
+frame add date=明天 title=开会
+> 明天开会
+= code T2
+> !press allday
+= card 开会 | 2026-12-11 | 全天 | 全天
+frame change time=三点
+> 改成三点
+= code T20
+= staged 1
+
+## M05 卡已确认，「改成三点」→ T15，日历不变（22a M4；C05）
+frame add date=明天 time=下午两点到四点 title=开会
+> 明天下午两点到四点开会
+= card 开会 | 2026-12-11 | 14:00 | 16:00
+> !press ok
+= calendar 1
+= staged 0
+frame change time=三点
+> 改成三点
+= code T15
+= calendar 1
+= staged 0
+
+## M06 在等几点时「算了不加了」→ T16，0 条（22a M5；C05）
+frame add date=明天 title=开会
+> 明天开会
+= code T2
+frame cancel
+> 算了不加了
+= code T16
+= staged 0
+
+## M07 已出卡，「不要了」→ T21 加按钮「忽略这一条」；按了才撤，0 条（22a M5；C05）
+frame add date=明天 time=下午三点 title=开会
+> 明天下午三点开会
+= staged 1
+frame cancel
+> 不要了
+= code T21
+= buttons 忽略这一条
+= staged 1
+> !press drop
+= staged 0
+
+## M08 已出卡，「确认」→ T19，日历 0 条（22a M6、I5；C05）
+frame add date=明天 time=下午三点 title=开会
+> 明天下午三点开会
+= staged 1
+frame add
+> 确认
+= code T19
+= calendar 0
+= staged 1
+
+## M09 T7 之后隔一句闲聊再说「第一个」→ 第 1 条（22a M7；C05）
+picture p5
+frame add
+> 加进日历
+= code T7
+frame chat
+reply 是啊，今天天气不错。
+> 今天天气不错
+= staged 0
+frame pick which=1
+> 第一个
+= card ABC123 Quiz 2 | 2026-12-15 | 10:00 | 11:00
+= staged 1
+
+## M10 已出卡，再说一件新的事 → 第 2 张卡，第 1 张不变（22a M8；C05）
+frame add date=周五 time=下午三点 title=小组会
+> 帮我设一个周五下午三点的小组会
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+frame add date=明天 time=晚上8点 title=交作业
+> 明天晚上8点交作业
+= card 交作业 | 2026-12-11 | 20:00 | 21:00
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+= same
+= staged 2
+
+## X01 同一句说两遍 → 第二遍不提，说明已有（22a X1；C05）
+frame add date=明天 time=下午三点 title=开会
+> 明天下午三点开会
+= staged 1
+frame add date=明天 time=下午三点 title=开会
+> 明天下午三点开会
+= says 已经有这一条
+= staged 1
+
+## X02 「昨天下午三点开会，帮我记上」→ T9；按「不加」→ 0 条（22a X2；C05）
+frame add date=昨天 time=下午三点 title=开会
+> 昨天下午三点开会，帮我记上
+= code T9
+= buttons 仍按 | 不加
+> !press no
+= staged 0
+
+## L01 模型把日期抄成 2026-12-10（原话「大后天」）→ 卡上是 12-13（22a L1、I1；C05）
+frame add date=2026-12-10 time=下午三点 title=开会
+> 大后天下午三点开会
+= card 开会 | 2026-12-13 | 15:00 | 16:00
+= staged 1
+
+## L02 模型只抄「7点」（原话「晚上7点」）→ 19:00（22a L1；C05）
+frame add date=明天 time=7点 title=吃饭
+> 明天晚上7点吃饭
+= card 吃饭 | 2026-12-11 | 19:00 | 20:00
+= staged 1
+
+## L03 在等几点，模型把「晚上7点」认成 add → 当补充，仍是同一件（22a L3；C05）
+frame add date=明天 title=开会
+> 明天开会
+= code T2
+frame add time=晚上7点
+> 晚上7点
+= card 开会 | 2026-12-11 | 19:00 | 20:00
+= staged 1
+
+## L04 卡已出，模型把「今天好累，明天再说吧」认成 cancel → T21，提议还在（22a M5、I6；C05）
+frame add date=明天 time=下午三点 title=开会
+> 明天下午三点开会
+= staged 1
+frame cancel
+> 今天好累，明天再说吧
+= code T21
+= same
+= staged 1
+
+## L05 模型抛错，「帮我加明天下午三点开会」→ T14，0 条（22a L4；C05）
+frame fail
+> 帮我加明天下午三点开会
+= code T14
+= staged 0
+
+## L06 模型编了标题「重要会议」（原话没有）→ 标题用程序剩下的字（22a L2、I1；C05）
+frame add date=明天 time=下午三点 title=重要会议
+> 明天下午三点开会
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= staged 1
+
+## L06a 模型给的标题不在原话里，「你能帮我把明天下午三点的小组会记下来吗」→ 标题「小组会」，不是整句（22a L2，12-17 Fable）
+frame add date=明天 time=下午三点 title=重要会议
+> 你能帮我把明天下午三点的小组会记下来吗
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+= staged 1
+
+## L06b 模型没给标题，「麻烦把下周一的实验课放进日历」→ 问几点时叫它「实验课」，不是「把 的实验课」（22a L2，12-17 Fable）
+frame add date=下周一
+> 麻烦把下周一的实验课放进日历
+= code T2
+= says 「实验课」
+= not-says 把 的
+= staged 0
+
+## L06c 模型没给标题，「你能帮我把明天的会记下来吗」→ 只剩「会」一个字，问 T3（22a L2，12-17 Fable）
+frame add date=明天
+> 你能帮我把明天的会记下来吗
+= code T3
+= staged 0
+
+## T13 「明天或者后天下午两点开会，帮我加上」→ T11，两个按钮，没有「都加」（22a N1；C04）
+frame add date=明天 time=下午两点 title=开会
+> 明天或者后天下午两点开会，帮我加上
+= code T11
+= buttons 明天 | 后天
+= staged 0
+
+## T14 「周五下午两点交流会，周六上午十点小组会」→ 两张卡（22a N2；C04）
+frame add date=周五 time=下午两点 title=交流会
+> 周五下午两点交流会，周六上午十点小组会
+= card 交流会 | 2026-12-11 | 14:00 | 15:00
+= card 小组会 | 2026-12-12 | 10:00 | 11:00
+= code T5
+= staged 2
+
+## T15 「明天上午九点上课，下午三点开会」→ 两张卡，都是明天（22a N2；C04）
+frame add date=明天 time=上午九点 title=上课
+> 明天上午九点上课，下午三点开会
+= card 上课 | 2026-12-11 | 09:00 | 10:00
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= staged 2
+
+## T16 「周五下午两点交流会，还有周六的小组会」→ 一张卡，再问第二件几点（22a N2；C04）
+frame add date=周五 time=下午两点 title=交流会
+> 周五下午两点交流会，还有周六的小组会
+= card 交流会 | 2026-12-11 | 14:00 | 15:00
+= code T2
+= staged 1
+frame supply time=上午十点
+> 上午十点
+= card 小组会 | 2026-12-12 | 10:00 | 11:00
+= card 交流会 | 2026-12-11 | 14:00 | 15:00
+= staged 2
+
+## T17 「周一和周三下午两点开会」→ T11，两个按钮加「都加（2）」；按「都加」→ 两张卡（22a N3；C04）
+frame add date=周一 time=下午两点 title=开会
+> 周一和周三下午两点开会
+= code T11
+= buttons 周一 | 周三 | 都加（2）
+= staged 0
+> !press all
+= card 开会 | 2026-12-14 | 14:00 | 15:00
+= card 开会 | 2026-12-16 | 14:00 | 15:00
+= staged 2
+
+## T17a 「15号到17号下午两点培训」→ 日期范围不铺开：T11，两头的日期加「都加（2）」（22a N4；C04 补充）
+frame add time=下午两点 title=培训
+> 15号到17号下午两点培训
+= code T11
+= buttons 15号 | 17号 | 都加（2）
+= staged 0
+
+## T17b 「周一和周三下午两点开会」，模型没给标题 → 程序取的标题是「开会」，不带「和」（12-17 线 B 用内置 1.5B 实跑看到两张卡都叫「和 开会」；C04）
+frame add date=周一 time=下午两点
+> 周一和周三下午两点开会
+= code T11
+= buttons 周一 | 周三 | 都加（2）
+= staged 0
+> !press all
+= card 开会 | 2026-12-14 | 14:00 | 15:00
+= card 开会 | 2026-12-16 | 14:00 | 15:00
+= staged 2
+
+## T17c 「meeting Monday and Wednesday at 2 pm」→ 和中文一样问 T11，问的是哪一天；按「Add all」→ 两张卡（12-17 线 B 用内置 1.5B 实跑：and 后面剩下的 at 被当成第二件事的标题，只问了周一几点；C04）
+frame add date=Monday time=2 pm title=meeting
+> meeting Monday and Wednesday at 2 pm
+= code T11
+= says more than one day
+= buttons Monday | Wednesday | Add all (2)
+= staged 0
+> !press all
+= card meeting | 2026-12-14 | 14:00 | 15:00
+= card meeting | 2026-12-16 | 14:00 | 15:00
+= staged 2
+
+## T17d 「seminar on Friday and on Saturday at 10 am」，模型没给标题 → 一件事两天：T11；按「Add all」→ 两张卡，标题 seminar（剩下的 on 不算第二件事的标题；C04）
+frame add date=Friday time=10 am
+> seminar on Friday and on Saturday at 10 am
+= code T11
+= buttons Friday | Saturday | Add all (2)
+= staged 0
+> !press all
+= card seminar | 2026-12-11 | 10:00 | 11:00
+= card seminar | 2026-12-12 | 10:00 | 11:00
+= staged 2
+
+## T17e 「Training tomorrow at 2pm or 4pm」→ T11，问的是几点：按钮 2pm、4pm，没有「Add all」（22a N1；12-17 英文 T11 分开说哪一天、几点；C04）
+frame add date=tomorrow time=2pm title=Training
+> Training tomorrow at 2pm or 4pm
+= code T11
+= says more than one time
+= buttons 2pm | 4pm
+= staged 0
+
+## Q01 「周五下午两点交流会，还有昨天下午三点的小组会」→ 交流会出卡，小组会问 T9；按「不加」→ T55，交流会那张还在（12-16 Fable C04 第 1 件；C04）
+frame add date=周五 time=下午两点 title=交流会
+> 周五下午两点交流会，还有昨天下午三点的小组会
+= card 交流会 | 2026-12-11 | 14:00 | 15:00
+= code T9
+= staged 1
+> !press no
+= says 「小组会」没有加。
+= not-says 好，没有加
+= buttons 确认写进日历 | 忽略这一条
+= staged 1
+
+## Q02 「周五下午两点交流会，周六小组会，周日下午三点讲座」→ 小组会问 T2 时说「算了」→ T55，接着出讲座的卡（12-16 Fable C04 第 1 件；C04）
+frame add date=周五 time=下午两点 title=交流会
+> 周五下午两点交流会，周六小组会，周日下午三点讲座
+= card 交流会 | 2026-12-11 | 14:00 | 15:00
+= code T2
+= says 小组会
+= staged 1
+frame cancel
+> 算了
+= says 「小组会」没有加。
+= card 讲座 | 2026-12-13 | 15:00 | 16:00
+= staged 2
+
+## Q03 同一句，小组会问 T2 时说「剩下的都不要了」→ T56，n 照实，带「忽略」按钮，讲座没有出卡（12-16 Fable C04 第 1 件；C04）
+frame add date=周五 time=下午两点 title=交流会
+> 周五下午两点交流会，周六小组会，周日下午三点讲座
+= card 交流会 | 2026-12-11 | 14:00 | 15:00
+= staged 1
+frame cancel
+> 剩下的都不要了
+= says 剩下的没有加。待确认里还有 1 条。
+= buttons 忽略这一条
+= no-card 2026-12-13
+= staged 1
+
+## Q04 「周五交流会，周六小组会」→ 交流会问 T2；「都不要了」→ T16（一件都没放进待确认；12-16 Fable C04 第 1 件；C04）
+frame add date=周五 title=交流会
+> 周五交流会，周六小组会
+= code T2
+= says 交流会
+= staged 0
+frame cancel
+> 都不要了
+= code T16
+= staged 0
+
+## Q05 「周五交流会，周六小组会」→ 交流会问 T2；「这个不加了」→ T55「「交流会」没有加。」，接着问小组会（12-16 Fable C04 第 1 件；C04）
+frame add date=周五 title=交流会
+> 周五交流会，周六小组会
+= code T2
+= staged 0
+frame cancel
+> 这个不加了
+= says 「交流会」没有加。
+= code T2
+= says 小组会
+= staged 0
+
+## Q06 "Seminar Friday 2pm, group meeting Saturday, talk Sunday 3pm" → 小组会问 T2 时说 "skip it" → T55 英文，接着出 talk 的卡（12-16 Fable C04 第 1 件；C04）
+frame add date=Friday time=2pm title=Seminar
+> Seminar Friday 2pm, group meeting Saturday, talk Sunday 3pm
+= card Seminar | 2026-12-11 | 14:00 | 15:00
+= staged 1
+frame cancel
+> skip it
+= says was not added.
+= card * | 2026-12-13 | 15:00 | 16:00
+= staged 2
+
+## Q07 「周五交流会，周六下午两点小组会」→ 交流会问 T2；「这个不加，后面的都加」→ T55，小组会照样出卡（「后面的都加」不是不要；12-16 Fable C04 第 1 件；C04）
+frame add date=周五 title=交流会
+> 周五交流会，周六下午两点小组会
+= code T2
+= staged 0
+frame cancel
+> 这个不加，后面的都加
+= code T55
+= card 小组会 | 2026-12-12 | 14:00 | 15:00
+= staged 1
+
+## Q08 "Seminar Friday 2pm, group meeting Saturday, talk Sunday 3pm" → group meeting 问 T2 时说 "skip the rest" → T56 英文，n 照实，talk 没有出卡（12-16 Fable C04 第 1 件；C04）
+frame add date=Friday time=2pm title=Seminar
+> Seminar Friday 2pm, group meeting Saturday, talk Sunday 3pm
+= staged 1
+frame cancel
+> skip the rest
+= code T56
+= says Still under To confirm: 1.
+= buttons 忽略这一条
+= no-card 2026-12-13
+= staged 1
+
+## Y01 「12月15日到17日下午两点培训」→ T11，按钮「12月15日」「12月17日」「都加（2）」；按「都加」→ 两张卡（带月份的范围照 N4；12-16 Fable C04 第 4 件；C04）
+frame add date=12月15日到17日 time=下午两点 title=培训
+> 12月15日到17日下午两点培训
+= code T11
+= buttons 12月15日 | 12月17日 | 都加（2）
+= staged 0
+> !press all
+= card 培训 | 2026-12-15 | 14:00 | 15:00
+= card 培训 | 2026-12-17 | 14:00 | 15:00
+= staged 2
+
+## Y02 「12/15-17 下午两点培训」→ T11，按钮「12/15」「12/17」「都加（2）」（12-16 Fable C04 第 4 件；C04）
+frame add date=12/15-17 time=下午两点 title=培训
+> 12/15-17 下午两点培训
+= code T11
+= buttons 12/15 | 12/17 | 都加（2）
+= staged 0
+
+## Y03 「Training Dec 15 to 17 at 2pm」→ T11，按钮 Dec 15、Dec 17、Add all (2)（12-16 Fable C04 第 4 件；C04）
+frame add date=Dec 15 to 17 time=2pm title=Training
+> Training Dec 15 to 17 at 2pm
+= code T11
+= buttons Dec 15 | Dec 17 | Add all (2)
+= staged 0
+
+## Y04 「Training 15–17 Dec 2pm」→ T11，按钮 15 Dec、17 Dec、Add all (2)（12-16 Fable C04 第 4 件；C04）
+frame add date=15–17 Dec time=2pm title=Training
+> Training 15–17 Dec 2pm
+= code T11
+= buttons 15 Dec | 17 Dec | Add all (2)
+= staged 0
+
+## Y05 「12月30日到1月2日下午两点培训」→ T11，按钮「12月30日」「1月2日」「都加（2）」，跨年的那天是 2027-01-02（照 D3；12-16 Fable C04 第 4 件；C04）
+frame add date=12月30日到1月2日 time=下午两点 title=培训
+> 12月30日到1月2日下午两点培训
+= code T11
+= buttons 12月30日 | 1月2日 | 都加（2）
+= staged 0
+> !press all
+= card 培训 | 2026-12-30 | 14:00 | 15:00
+= card 培训 | 2027-01-02 | 14:00 | 15:00
+= staged 2
+
+## Y06 「12/15 15-17 培训」→ 一张卡 12-15 15:00–17:00（日子后面隔着空格的两个数是钟点；12-16 Fable C04 第 4 件；C04）
+frame add date=12/15 time=15-17 title=培训
+> 12/15 15-17 培训
+= not-says 你说了几个时间
+= no-card 2026-12-17
+= card 培训 | 2026-12-15 | 15:00 | 17:00
+= staged 1
+
+## Y07 「12/15-17:00 培训」→ 12-15 的一件，不当范围（后一个数跟着冒号的是钟点；12-16 Fable C04 第 4 件；C04）
+frame add date=12/15 time=17:00 title=培训
+> 12/15-17:00 培训
+= not-says 你说了几个时间
+= no-card 2026-12-17
+= card 培训 | 2026-12-15 | 17:00 | 18:00
+= staged 1
+
+## Y08 「Training 9-11 Dec 15」→ 不当范围：12 月 15 日 9 点到 11 点，没说上午下午照 K2 问 T20；按「上午」→ 09:00–11:00（两个数和月份后面又跟着一个日子；12-16 Fable C04 第 4 件；C04）
+frame add date=Dec 15 time=9-11 title=Training
+> Training 9-11 Dec 15
+= not-says You gave more than one
+= code T20
+= staged 0
+> !press ampm:am
+= card Training | 2026-12-15 | 09:00 | 11:00
+= no-card 2026-12-11
+= staged 1
+
+## Y08a 「12月15日 9-11 培训」→ T20；按「下午」→ 21:00–23:00（钟点在日子后面，中文的上午下午照样能补；C04）
+frame add date=12月15日 time=9-11 title=培训
+> 12月15日 9-11 培训
+= code T20
+= staged 0
+> !press ampm:pm
+= card 培训 | 2026-12-15 | 21:00 | 23:00
+= staged 1
+
+## Y09 「12月17日到15日下午两点培训」→ 后一半比前一半小又没写月份，不当范围：卡在 12-17（12-16 Fable C04 第 4 件；C04）
+frame add date=12月17日 time=下午两点 title=培训
+> 12月17日到15日下午两点培训
+= not-says 你说了几个时间
+= card 培训 | 2026-12-17 | 14:00 | 15:00
+= staged 1
+
+## Y10 10 号说「8号到12号下午两点开会」→ T11；按「都加（2）」→ T9 只问 8 号，按钮「过去的也加」「只加后面的」；按「只加后面的」→ 只有 12 号一张（12-16 Fable C04 第 2 件）
+frame add time=下午两点 title=开会
+> 8号到12号下午两点开会
+= code T11
+= buttons 8号 | 12号 | 都加（2）
+= staged 0
+> !press all
+= code T9
+= says 12月8日
+= not-says 12月12日
+= buttons 过去的也加 | 只加后面的
+= staged 0
+> !press past:later
+= card 开会 | 2026-12-12 | 14:00 | 15:00
+= no-card 2026-12-08
+= staged 1
+
+## Y10a 同一句，按「都加（2）」再按「过去的也加」→ 8 号和 12 号两张（12-16 Fable C04 第 2 件）
+frame add time=下午两点 title=开会
+> 8号到12号下午两点开会
+= code T11
+> !press all
+= code T9
+> !press past:yes
+= card 开会 | 2026-12-08 | 14:00 | 15:00
+= card 开会 | 2026-12-12 | 14:00 | 15:00
+= staged 2
+
+## Y10b 两头都过去了：「12月7日到9日下午两点开会」，按「都加（2）」→ T9 两天都列出来，按钮「仍按…加」「不加」；按「不加」→ 0 条（12-16 Fable C04 第 2 件）
+frame add time=下午两点 title=开会
+> 12月7日到9日下午两点开会
+= code T11
+> !press all
+= code T9
+= says 12月7日
+= says 12月9日
+= buttons 仍按12月7日 周一、12月9日 周三加 | 不加
+= staged 0
+> !press no
+= staged 0
+
+## Y10c 一句里就说了「都加」：「8号到12号下午两点开会，都加」→ 不再问 T11，直接 T9 只问 8 号（12-16 Fable C04 第 2 件的用例原句）
+frame add time=下午两点 title=开会
+> 8号到12号下午两点开会，都加
+= code T9
+= says 12月8日
+= not-says 12月12日
+= buttons 过去的也加 | 只加后面的
+= staged 0
+> !press past:later
+= card 开会 | 2026-12-12 | 14:00 | 15:00
+= staged 1
+
+## Y10d 问 T11 时打字「都加」→ 和按「都加（2）」一样，T9 只问 8 号（12-16 Fable C04 第 2 件）
+frame add time=下午两点 title=开会
+> 8号到12号下午两点开会
+= code T11
+frame add
+> 都加
+= code T9
+= says 12月8日
+= buttons 过去的也加 | 只加后面的
+= staged 0
+
+## Y10e 英文：「Meeting Dec 8 to 12 at 2pm」，按 Add all (2) → T9 英文只问 Dec 8，按钮 Add it too、Only the later ones（12-16 Fable C04 第 2 件）
+frame add time=2pm title=Meeting
+> Meeting Dec 8 to 12 at 2pm
+= code T11
+= buttons Dec 8 | Dec 12 | Add all (2)
+> !press all
+= code T9
+= says Tue 8 Dec has passed
+= not-says 12 Dec
+= buttons Add it too | Only the later ones
+= staged 0
+> !press past:later
+= card Meeting | 2026-12-12 | 14:00 | 15:00
+= staged 1
+
+## Y10f 后说的那天过去了：「12月12日和12月8日下午两点开会」，按「都加（2）」→ 仍问 T9 只列 8 号，不悄悄加进去（12-16 Fable C04 第 2 件）
+frame add time=下午两点 title=开会
+> 12月12日和12月8日下午两点开会
+= code T11
+> !press all
+= code T9
+= says 12月8日
+= not-says 12月12日
+= staged 0
+> !press past:later
+= card 开会 | 2026-12-12 | 14:00 | 15:00
+= no-card 2026-12-08
+= staged 1
+
+## Y10g 只说了号、两头都过去了：「7号到9号下午两点开会」，按「都加（2）」→ 先问 T30（是不是下个月）；按「是」→ 两天都挪到 1 月，不是只挪第一天（12-16 Fable C04 第 2 件；22a D3）
+frame add time=下午两点 title=开会
+> 7号到9号下午两点开会
+= code T11
+> !press all
+= code T30
+= staged 0
+> !press py:yes
+= card 开会 | 2027-01-07 | 14:00 | 15:00
+= card 开会 | 2027-01-09 | 14:00 | 15:00
+= no-card 2026-12-07
+= no-card 2026-12-09
+= staged 2
+
+## V14a 打字「明天下午三点开会，帮我加上」，意图表超时 → T60，什么都没写入（12-17 Fable 对 V14 的裁定 (b)；别的失败照旧 T14）
+frame timeout
+> 明天下午三点开会，帮我加上
+= code T60
+= not-says 这句话我没看懂
+= staged 0
+
+## V14b 英文打字 "Add a meeting tomorrow at 3pm"，意图表超时 → T60 英文，不写 Please（V14 (b)）
+frame timeout
+> Add a meeting tomorrow at 3pm
+= code T60
+= not-says Please
+= staged 0
+
+## V14c 发图说「加一下」，意图表超时 → 照老办法当要加，图里那一条放进待确认（V14 (a)；原来答「这一轮没有提议。」）
+picture pv14
+frame timeout
+> 加一下
+= card ABC123 Group presentation | 2026-12-18 | 14:00 | 16:00 | DK2
+= not-says 这次电脑太慢
+= staged 1
+
+## V14d 发图问「这是什么」，意图表超时 → 是问句，不当要加；模型照常回答，什么都不放（V14 (a) 的反面）
+picture pv14
+frame timeout
+reply 这是 ABC123 小组展示的通知，12月18日下午两点到四点，在 DK2。
+> 这是什么
+= says 小组展示的通知
+= no-card 2026-12-18
+= staged 0
+
+## V14e 发图问「这是什么」，意图表超时，模型只说了「已经帮你加进日历了」→ 这句去掉，回 T60（V14 (b)）
+picture pv14
+frame timeout
+reply 已经帮你加进日历了。
+> 这是什么
+= code T60
+= not-says 已经帮你加进日历了
+= staged 0
+
+## V14f 发图问「这是什么」，意图表照常读出，模型只说了「已经帮你加进日历了」→ 回新的 NothingStaged（V14 (c)）
+picture pv14
+frame chat
+reply 已经帮你加进日历了。
+> 这是什么
+= says 这次什么都没有放进待确认，也没有写进日历。
+= not-says 已经帮你加进日历了
+= staged 0
+
+## T31 一句话四件事 → T31，待确认 0 条（22a N2；C04 补充）
+frame add date=周一 time=上午九点 title=上课
+> 周一上午九点上课，周二下午两点开会，周三晚上七点吃饭，周四上午十点小组会
+= code T31
+= staged 0
+
+## T14a 「Lunch tomorrow at 12:30pm and dinner at 7pm」→ 两张卡，晚饭沿用明天（22a N2；C04 补充）
+frame add date=tomorrow time=12:30pm title=Lunch
+> Lunch tomorrow at 12:30pm and dinner at 7pm
+= card Lunch | 2026-12-11 | 12:30 | 13:30
+= card dinner | 2026-12-11 | 19:00 | 20:00
+= code T5
+= staged 2
+
+## T13a 「Meeting on Monday or Wednesday at 2pm」→ T11，没有「Add all」（22a N1；C04 补充）
+frame add date=Monday time=2pm title=Meeting
+> Meeting on Monday or Wednesday at 2pm
+= code T11
+= buttons Monday | Wednesday
+= staged 0
+
+## W01 模型答「大后天是 12 月 27 日」→ 回答末尾加 T24，写 12月13日（22 号稿 R28，步骤 19；C08）
+frame chat
+reply 大后天是 12 月 27 日，可以安排复习。
+> 大后天我有空吗
+= says 按今天（12月10日 周四）算，「大后天」是 12月13日 周日。
+= staged 0
+
+## W02 模型答「大后天（12 月 13 日）有空」→ 不加（R28；C08）
+frame chat
+reply 大后天（12 月 13 日）有空。
+> 大后天我有空吗
+= not-says 按今天
+= staged 0
+
+## W03 说错日期的那一句没有「大后天」→ 不加（R28；C08）
+frame chat
+reply 大后天可以。另外 12 月 27 日也行。
+> 大后天我有空吗
+= not-says 按今天
+
+## W04 学生一句话里有两个日期说法 → 不查（R28；C08）
+frame chat
+reply 大后天是 12 月 27 日。
+> 明天和大后天哪天有空
+= not-says 按今天
+
+## W05 「12-27」写法：DatesIn 读不出不带年份的「12-27」，查不到，不加（R28 第 5 点；C08 补充）
+frame chat
+reply 大后天是 12-27。
+> 大后天我有空吗
+= not-says 按今天
+
+## W06 「27/12」写法（R28；C08 补充）
+frame chat
+reply 大后天是 27/12。
+> 大后天我有空吗
+= says 「大后天」是 12月13日 周日
+
+## W07 英文：「tomorrow」算成 27 December → T24（R28；C08 补充）
+frame chat
+reply Tomorrow is 27 December, so you can revise then.
+> Am I free tomorrow?
+= says Counting from today (Thu 10 Dec), "tomorrow" is Fri 11 Dec.
+
+# 线 A 12-16 加：22a §6 的 C01–C18（图片和通知，P1–P10、D3、D4、K2；C06）
+
+## C01 图里一条，「加一下」→ 1 张卡（22a P2）
+picture p3
+frame add
+> 加一下
+= card ABC123 期中小测 | 2026-12-16 | 14:00 | 15:30 | DK1
+= staged 1
+
+## C02 图里两件事，没指明 → T7，两个按钮加「都加（2）」；按第 2 个 → 第 2 条（22a P3）
+picture p5
+frame add
+> 帮我加进日历
+= code T7
+= buttons Quiz 2 | group presentation | 都加（2）
+= staged 0
+> !press pick:2
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= no-card 2026-12-15
+= staged 1
+
+## C03 图里两件事，「帮我把小组展示加进日历」（which=2）→ 第 2 条，不是第 1 条（22a P3）
+picture p5
+frame add which=2
+> 帮我把小组展示加进日历
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= no-card 2026-12-15
+= staged 1
+
+## C04 图里两件事，「加 12/18 那个」→ 第 2 条（22a P3）
+picture p5
+frame add
+> 加 12/18 那个
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= no-card 2026-12-15
+= staged 1
+
+## C04a 图里两件事，「加 12/18 那个」，模型 which=1 和日期冲突 → 程序按日期定的第 2 条（22a P3 写 T7；照第 9 节 (d) 程序自己对出唯一一条就放卡，任务单「P3 以 §9 为准」；记在待定）
+picture p5
+frame add which=1
+> 加 12/18 那个
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= no-card 2026-12-15
+= staged 1
+
+## C04b 图里两件事，「加 12/18 那个 Quiz 2」：日期指 12/18 那条，标题词指 12/15 的 Quiz 2，对不上 → T7，都不放；模型说第 2 条也照样问（12-17 Fable 裁定 C06 第 1 问；22a P3）
+picture p5
+frame add which=2
+> 加 12/18 那个 Quiz 2
+= code T7
+= buttons Quiz 2 12月15日 | group presentation 12月18日 | 都加（2）
+= staged 0
+
+## C04c 图里两件事，「加 12/18 下午2点那个 presentation」：日期和标题词指同一条，钟点里的 2 不算「Quiz 2」的 2 → 放 12/18 那条，不问（C06 第 1 问的对照）
+picture p5
+frame add
+> 加 12/18 下午2点那个 presentation
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= no-card 2026-12-15
+= staged 1
+
+## C05 图里两件事，「这两个都帮我记上」→ 2 张卡（22a P3）
+picture p5
+frame add all
+> 这两个都帮我记上
+= card ABC123 Quiz 2 | 2026-12-15 | 10:00 | 11:00 | DK1
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= staged 2
+
+## C06 图里两件事，「下午那个」→ 第 2 条（22a P3）
+picture p5
+frame add
+> 下午那个
+= card ABC123 group presentation | 2026-12-18 | 14:00 | 16:00 | Room 108
+= no-card 2026-12-15
+= staged 1
+
+## C07 改期通知，「加进日历」→ T28；按「加新的」→ 周四 14:00（22a P4）
+picture p1
+frame add
+> 加进日历
+= code T28
+= buttons 加新的 | 加原来的 | 不加
+= staged 0
+> !press pick:2
+= card ABC123 lecture | 2026-12-17 | 14:00 | 16:00 | DK2
+= no-card 2026-12-15
+= staged 1
+
+## C08 同一门课两个时间、没有改期的字 → T7（22a P4）
+picture p15
+frame add
+> 加进日历
+= code T7
+= not-says 改期
+= staged 0
+
+## C09 图里「Fri 17 Dec 2026」（17 日是周四）→ T10，两个按钮（22a P5）
+picture p9
+frame add
+> 加进日历
+= code T10
+= says 图里写的
+= buttons 12月17日 | 12月18日
+= staged 0
+> !press mm:weekday
+= card ABC221 lab test | 2026-12-18 | 09:00 | 10:00
+= staged 1
+
+## C10 图里「05/06/2027 Sat」（6 月 5 日是周六）→ 读成 6 月 5 日（22a D3、D4）
+picture p10
+frame add
+> 加进日历
+= card XYZ110 field trip | 2027-06-05 | 08:00 | 17:00
+= staged 1
+
+## C11 图里只有日期（Submit report by 20 Dec 2026）→ T2；按「记成全天」→ 全天卡（22a P6）
+picture p11
+frame add
+> 加进日历
+= code T2
+= buttons 全天
+= staged 0
+> !press allday
+= card ABC221 Assignment 2 | 2026-12-20 | 全天 | 全天
+= staged 1
+
+## C12 图里 12/17，「帮我在12月18号加这节课」→ 问按我说的 / 按图里的（22a P7）
+picture p6
+frame add date=12月18号
+> 帮我在12月18号加这节课
+= buttons 按我说的 | 按图里的
+= staged 0
+
+## C13 图里一条未来一条过去，「都加」→ 只加未来那条，说明过去的没加（22a P8）
+picture p13
+frame add all
+> 都加
+= card ABC123 Quiz 3 | 2026-12-22 | 10:00 | 11:00 | DK1
+= no-card 2026-12-08
+= says 已经过去
+= staged 1
+
+## C13a 图里一条未来一条过去，「这两个都帮我记上」，模型没读出「全部」→ 只加未来那条，说明过去的没加（22a 第 79 行「这俩」算全部、P8；V10：内置 1.5B 原来反问要加哪条）
+today 2026-12-16 09:00
+picture pv10
+frame add
+> 这两个都帮我记上
+= card ABC123 Group presentation | 2026-12-18 | 14:00 | 16:00 | DK2
+= no-card 2026-12-15
+= not-says 要加哪条
+= says 已经过去
+= staged 1
+
+## C13b 同一张图，"add both of them"，模型没读出 all → 只加未来那条（V10，英文）
+today 2026-12-16 09:00
+picture pv10
+frame add
+> add both of them
+= card * | 2026-12-18 | 14:00 | 16:00 | DK2
+= no-card 2026-12-15
+= not-says Which should I add
+= staged 1
+
+## C13c 三条里一条过去，先说「帮我加进日历」列出来，再说「这三个都加」→ 只加未来两条（22a 第 79 行、P8；V10）
+today 2026-12-16 09:00
+picture pv10b
+frame add
+> 帮我加进日历
+= code T7
+= staged 0
+frame add
+> 这三个都加
+= card ABC123 Group presentation | 2026-12-18 | 14:00 | 16:00 | DK2
+= card ABC123 Quiz 3 | 2026-12-22 | 10:00 | 11:00 | DK1
+= no-card 2026-12-15
+= staged 2
+
+## C13d 同一张图（两条未来一条过去），「这四个都加」→ 数对不上，不当全部，照旧问要加哪条（V10 的反面）
+today 2026-12-16 09:00
+picture pv10b
+frame add
+> 这四个都加
+= code T7
+= staged 0
+
+## C14 图里只有过去的一条 → T9（22a P8）
+picture p14
+frame add
+> 加进日历
+= code T9
+= staged 0
+
+## C15 只发图 → 不提，下面有候选按钮（22a P9）
+picture p5
+reply 这是课程群里的两条消息。
+>
+= staged 0
+= buttons Quiz 2 | group presentation | 都加（2）
+= not-says 已放进待确认
+
+## C16 贴通知加「帮我加进日历」→ 1 张卡 20:00–21:00（22a P2）
+frame add
+> 帮我加进日历\nABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).
+= card ABC123 replacement class | 2026-12-17 | 20:00 | 21:00
+= staged 1
+
+## C16a 贴通知，「帮我加进日历」写在最后一行 → 1 张卡（12-17 Fable 裁定 C06 第 3 问；22a P11）
+frame add
+> ABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).\n帮我加进日历
+= card ABC123 replacement class | 2026-12-17 | 20:00 | 21:00
+= staged 1
+
+## C16b 贴通知，「帮我加进日历」接在最后一句后面，没换行 → 1 张卡（C06 第 3 问；22a P11）
+frame add
+> ABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).帮我加进日历
+= card ABC123 replacement class | 2026-12-17 | 20:00 | 21:00
+= staged 1
+
+## C16c 第一行「帮我总结一下」，通知最后一句是「Please add this to your calendar.」→ 不加日程，照常回答（C06 第 3 问；22a P11）
+frame ask
+reply 这是 ABC123 的补课通知：12 月 17 日周四晚上 8 点到 9 点上网课，链接在 e-learning 上。
+> 帮我总结一下\nABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).\nPlease add this to your calendar.
+= staged 0
+= turn
+
+## C16d 同 C16c，模型把这一轮读成要加 → 仍不加：学生自己的话只要总结（C06 第 3 问的反面）
+frame add
+reply 这是 ABC123 的补课通知：12 月 17 日周四晚上 8 点到 9 点上网课，链接在 e-learning 上。
+> 帮我总结一下\nABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).\nPlease add this to your calendar.
+= staged 0
+= turn
+
+## C16e 第一行问「这个通知说的是什么？」，最后一行「帮我加进日历」→ 两句都是学生的话；有加的请求，和请求写在前面一样放 1 张卡（C06 第 3 问；22a P11）
+frame add
+> 这个通知说的是什么？\nABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).\n帮我加进日历
+= card ABC123 replacement class | 2026-12-17 | 20:00 | 21:00
+= staged 1
+
+## C16f 英文通知贴在前，最后一行用中文写「帮我加进日历」→ 回答用中文（学生自己的话定语言，R15；C06 第 3 问的后续）
+frame add
+> ABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).\n帮我加进日历
+= card ABC123 replacement class | 2026-12-17 | 20:00 | 21:00
+= says 已放进待确认
+= staged 1
+
+## C16g 贴两行的通知，没写要加，模型读成要加 → 照模型的放 1 张卡（通知自己的话不算学生的话；线 C 12-17 查到 dcdd7a9 让一行的 Webex 通知不出卡）
+frame add date=Thursday, 17 December 2026 time=8.00pm-9.00pm title=ABC123 replacement class
+> ABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).
+= card ABC123 replacement class | 2026-12-17 | 20:00 | 21:00
+= staged 1
+
+## C16h 第一行问「这个要带什么？」，通知最后一句是「Please add this to your calendar.」，模型读成要加 → 不加：学生自己的话在问别的（C06 第 3 问）
+frame add
+reply 通知里没写要带什么。
+> 这个要带什么？\nABC123 replacement class\nThursday, 17 December 2026, 8.00pm-9.00pm, online (link in e-learning).\nPlease add this to your calendar.
+= staged 0
+
+## C17 图里有周标题「14 December - 20 December」和正文一条 → 1 张卡，不把周标题当候选（22a P1）
+picture p12
+frame add
+> 加进日历
+= card ABC123 consultation | 2026-12-16 | 15:00 | 16:00 | DK3
+= no-card 2026-12-14
+= no-card 2026-12-20
+= staged 1
+
+## C18 图里「3:00」（没带词）→ T20（22a K2）
+picture p8
+frame add
+> 加进日历
+= code T20
+= no-card 2026-12-18
+= staged 0
+> !press ampm:pm
+= card ABC123 group discussion | 2026-12-18 | 15:00 | 16:00
+= staged 1
+
+## C19 图里三件事，「都加」：一条照常；「3:00」没写上下午的按下午记成 15:00–16:00（T58）；日期和星期对不上的不放（T59），它的按钮接在「全部确认」「全部忽略」后面；按它 → T10；按「按日期」→ 第三张（12-17 Fable 裁定 C06 第 4 问；22a P5、K2、9.3）
+picture pv58
+frame add all
+> 都加
+= code T5
+= code T58
+= code T59
+= card ABC123 Lab 4 | 2026-12-14 | 10:00 | 12:00
+= card ABC123 Group meeting | 2026-12-15 | 15:00 | 16:00
+= no-card 2026-12-17
+= staged 2
+= buttons 全部确认 | 全部忽略 | Project talk
+> !press pick:3
+= code T10
+= staged 2
+> !press mm:date
+= card ABC123 Project talk | 2026-12-17 | 14:00 | 15:00
+= staged 3
+
+## C19a 图里两件事都只写了日期，「都加」→ 两张全天卡，说 T57（C06 第 4 问；22a P6）
+picture pv57
+frame add all
+> 都加
+= code T5
+= code T57
+= card ABC221 Assignment 3 report due | 2026-12-18 | 全天 | 全天
+= card ABC221 Lab journal due | 2026-12-21 | 全天 | 全天
+= staged 2
+
+## C19b 图里两件事的日期和星期都对不上，「都加」→ 一张都不放，只回 T59 和两个按钮（C06 第 4 问）
+picture pv59
+frame add all
+> 都加
+= code T59
+= not-says 放进待确认：
+= staged 0
+= buttons Field visit 1 | Field visit 2
+
+## C19c 图里一件事写「Fri 17/12/2026」（17 号是周四），「帮我加进日历」→ T10 带两个按钮，不放；按「按周五那天」→ 12-18 的卡（C06 第 5 问，12-17 Fable：数字日期和写月份名的一样，问 T10 加两个按钮；22a P5、D4）
+picture pv60
+frame add
+> 帮我加进日历
+= code T10
+= says 图里写的 17/12/2026
+= staged 0
+= buttons 12月17日 | 12月18日
+> !press mm:weekday
+= card ABC123 Quiz 3 | 2026-12-18 | 10:00 | 11:00
+= staged 1
+
+## C19d 图里写「Thu 12/10/2026」：日/月读是 10 月 12 日（周一），月/日读是 12 月 10 日（周四）；对得上星期的那种直接用，不问（C06 第 5 问；22a D4）
+picture pv62
+frame add
+> 帮我加进日历
+= not-says 按哪个
+= card ABC123 Tutorial 5 | 2026-12-10 | 14:00 | 15:00
+= staged 1
+
+## C19e 图里两件事，一件写「Fri 17/12/2026」（17 号是周四），「都加」→ 放另一件，说 T59，它的按钮接在后面（C06 第 4、5 问）
+picture pv61
+frame add all
+> 都加
+= code T59
+= card ABC123 Lab 5 | 2026-12-21 | 14:00 | 16:00
+= no-card 2026-12-17
+= staged 1
+= buttons 确认写进日历 | 忽略这一条 | Quiz 3
+
+## C19f 发过图问了一句，再说「把图里那条加进日历」（接着上一张图）：日期和星期对不上的，也先问 T10，不照图上的日期直接放（C06 第 5 问）
+picture pv60
+frame ask
+reply 这是一条小测的通知。
+> 这张图说了什么
+= staged 0
+> 把图里那条加进日历
+= code T10
+= staged 0
+= buttons 12月17日 | 12月18日
+
+## C19g 贴来的通知写「Fri 17/12/2026」，最后一行「帮我加进日历」→ T10 说「原文写的」，两个按钮，不放；按「按日期那天」→ 12-17 的卡（C06 第 5 问）
+> ABC123 Quiz 3 will be held on Fri 17/12/2026, 10:00am-11:00am at DK1.\n帮我加进日历
+= code T10
+= or says 原文写的 17/12/2026 ;; says The text's 17/12/2026
+= staged 0
+= buttons 17 | 18
+> !press mm:date
+= card ABC123 Quiz 3 | 2026-12-17 | 10:00 | 11:00
+= staged 1
+
+## C19h 贴来的通知写月份名「Fri 17 Dec 2026」（17 号是周四），最后一行「帮我加进日历」→ 也先问 T10，不照写的日期直接放（C06 第 5 问：两种写法一样）
+> ABC123 Quiz 3 will be held on Fri 17 Dec 2026, 10:00am-11:00am at DK1.\n帮我加进日历
+= code T10
+= staged 0
+= buttons 17 | 18
+
+## D01 今天 12-10，「12月8号下午两点复诊」→ T9，不问 T30（今年那天过去 1 到 7 天；40 号稿 R2；C02）
+frame add date=12月8号 time=下午两点 title=复诊
+> 12月8号下午两点复诊
+= code T9
+= not-says 今年已经过去了
+= buttons 仍按 | 不加
+= staged 0
+
+## D01a 「1月5号下午两点复诊」→ 卡 2027-01-05 14:00，不问 T30（下一年那天在今后 180 天内；40 号稿 R2；C02）
+frame add date=1月5号 time=下午两点 title=复诊
+> 1月5号下午两点复诊
+= not-says 今年已经过去了
+= card 复诊 | 2027-01-05 | 14:00 | 15:00
+= staged 1
+
+## D01b 「7月1号下午两点复诊」→ T30（下一年那天超过 180 天；40 号稿 R2；C02）
+frame add date=7月1号 time=下午两点 title=复诊
+> 7月1号下午两点复诊
+= code T30
+= says 2027年7月1日
+= buttons 是 | 不加
+= staged 0
+> !press py:yes
+= card 复诊 | 2027-07-01 | 14:00 | 15:00
+= staged 1
+
+## D01c 2027-01-31 说「30号下午两点复诊」→ T30 问 3 月 30 日（2 月没有 30 号，用再下一个有的月；40 号稿 R3；C02）
+today 2027-01-31 09:00
+frame add date=30号 time=下午两点 title=复诊
+> 30号下午两点复诊
+= code T30
+= says 2027年3月30日
+= staged 0
+> !press py:yes
+= card 复诊 | 2027-03-30 | 14:00 | 15:00
+= staged 1
+
+## D02 「Thu 18 Dec 2pm discussion」→ T10，两个按钮写全日期和星期：Fri 18 Dec、Thu 17 Dec（40 号稿 R6、R7；C02）
+frame add date=Thu 18 Dec time=2pm title=discussion
+> Thu 18 Dec 2pm discussion
+= code T10
+= buttons Fri 18 Dec | Thu 17 Dec
+= staged 0
+
+## D02a 「2026-12-18 周四下午两点讨论」→ T10（横线写法也比星期；40 号稿 R6；C02）
+frame add date=2026-12-18 周四 time=下午两点 title=讨论
+> 2026-12-18 周四下午两点讨论
+= code T10
+= buttons 12月18日 周五 | 12月17日 周四
+= staged 0
+
+## D02b 「18 December, Thursday 2pm discussion」→ T10（英文全称，日期在前；40 号稿 R6；C02）
+frame add date=18 December, Thursday time=2pm title=discussion
+> 18 December, Thursday 2pm discussion
+= code T10
+= buttons Fri 18 Dec | Thu 17 Dec
+= staged 0
+
+## D02c 「Fri 18 Dec 2pm discussion」→ 星期对得上，卡 12-18 14:00，不问（40 号稿 R6 的反面；C02）
+frame add date=Fri 18 Dec time=2pm title=discussion
+> Fri 18 Dec 2pm discussion
+= card discussion | 2026-12-18 | 14:00 | 15:00
+= staged 1
+
+## D02d 「12月18日 下周四下午两点讨论」→ 星期和日期隔着「下」字，不比（40 号稿 R6「写在一起」只许空格、逗号、括号；C02）
+frame add date=12月18日 time=下午两点 title=讨论
+> 12月18日 下周四下午两点讨论
+= not-says 不是
+= staged 1
+
+## D03 「18 Disember 2pm tutorial」→ 卡 12-18 14:00（马来文月份全称；40 号稿 R8；C23）
+frame add date=18 Disember time=2pm title=tutorial
+> 18 Disember 2pm tutorial
+= card tutorial | 2026-12-18 | 14:00 | 15:00
+= staged 1
+
+## D03a 「18 Dis 2pm tutorial」→ 卡 12-18 14:00（马来文月份缩写；40 号稿 R8；C23）
+frame add date=18 Dis time=2pm title=tutorial
+> 18 Dis 2pm tutorial
+= card tutorial | 2026-12-18 | 14:00 | 15:00
+= staged 1
+
+## D03b 「18 Disember (Khamis) 2pm tutorial」→ T10，按钮 Fri 18 Dec、Thu 17 Dec（马来文星期；40 号稿 R6；C23）
+frame add date=18 Disember time=2pm title=tutorial
+> 18 Disember (Khamis) 2pm tutorial
+= code T10
+= buttons Fri 18 Dec | Thu 17 Dec
+= staged 0
+
+## D03c 「18 Disember (Jumaat) 2pm tutorial」→ 星期对得上，卡 12-18 14:00（40 号稿 R6 的反面；C23）
+frame add date=18 Disember time=2pm title=tutorial
+> 18 Disember (Jumaat) 2pm tutorial
+= card tutorial | 2026-12-18 | 14:00 | 15:00
+= staged 1
+
+## D03d 「Jumaat depan 2pm tutorial」→ T1，马来文的相对说法这一版不当日期（40 号稿 R8；C23）
+frame add date=Jumaat depan time=2pm title=tutorial
+> Jumaat depan 2pm tutorial
+= code T1
+= staged 0
+
+## D03e 「esok 2pm tutorial」→ T1（40 号稿 R8；C23）
+frame add date=esok time=2pm title=tutorial
+> esok 2pm tutorial
+= code T1
+= staged 0
+
+## D02e 「18/12 周四下午两点讨论」→ T10（斜杠写法；40 号稿 R6；C02、C23）
+frame add date=18/12 周四 time=下午两点 title=讨论
+> 18/12 周四下午两点讨论
+= code T10
+= buttons 12月18日 周五 | 12月17日 周四
+= staged 0
+
+## D02f 「18/12 Thu 2pm discussion」→ T10（斜杠写法加英文缩写；40 号稿 R6「MismatchOf 不认英文缩写」；C23）
+frame add date=18/12 Thu time=2pm title=discussion
+> 18/12 Thu 2pm discussion
+= code T10
+= buttons Fri 18 Dec | Thu 17 Dec
+= staged 0
+
+## D03f 「18/12 (Khamis) 2pm tutorial」→ T10（斜杠写法加马来文星期；40 号稿 R6；C23）
+frame add date=18/12 time=2pm title=tutorial
+> 18/12 (Khamis) 2pm tutorial
+= code T10
+= buttons Fri 18 Dec | Thu 17 Dec
+= staged 0
+
+## D04 「周六晚上9点到12点复习」→ 卡 21:00–23:59，回答有 T44「第二天 00:00」，载荷记第二天 00:00（40 号稿 R10、R11；C03）
+frame add date=周六 time=晚上9点到12点 title=复习
+> 周六晚上9点到12点复习
+= card 复习 | 2026-12-12 | 21:00 | 23:59
+= says 第二天 00:00
+= next-day 复习 00:00
+= staged 1
+
+## D04a 「周六晚上10点到2点复习」→ 卡 22:00–23:59，不问 T26（40 号稿 R10；C03）
+frame add date=周六 time=晚上10点到2点 title=复习
+> 周六晚上10点到2点复习
+= card 复习 | 2026-12-12 | 22:00 | 23:59
+= says 第二天 02:00
+= next-day 复习 02:00
+= staged 1
+
+## D04b 「Saturday 9pm to 12 revision」→ 卡 21:00–23:59（40 号稿 R10 的英文写法；C03）
+frame add date=Saturday time=9pm to 12 title=revision
+> Saturday 9pm to 12 revision
+= card revision | 2026-12-12 | 21:00 | 23:59
+= says You said until 00:00 the next day
+= next-day revision 00:00
+= staged 1
+
+## D04c 「Saturday 10pm-2 study night」→ 卡 22:00–23:59（40 号稿 R10；C03）
+frame add date=Saturday time=10pm-2 title=study night
+> Saturday 10pm-2 study night
+= card study night | 2026-12-12 | 22:00 | 23:59
+= next-day study night 02:00
+= staged 1
+
+## D04d 「周六晚上9点到6点复习」→ T26（结束的数字不在 1 到 5、12 里，不当第二天；40 号稿 R10 的反面；C03）
+frame add date=周六 time=晚上9点到6点 title=复习
+> 周六晚上9点到6点复习
+= code T26
+= staged 0
+
+## D04e 「周六下午5点到2点复习」→ T26（开始不在 18:00 以后，不当第二天；40 号稿 R10 的反面；C03）
+frame add date=周六 time=下午5点到2点 title=复习
+> 周六下午5点到2点复习
+= code T26
+= staged 0
+
+## D04f 「周六 21:00-2:00 复习」→ 卡 21:00–23:59（24 小时写法，结束 0 到 5 点当第二天；40 号稿 R10；C03）
+frame add date=周六 time=21:00-2:00 title=复习
+> 周六 21:00-2:00 复习
+= card 复习 | 2026-12-12 | 21:00 | 23:59
+= next-day 复习 02:00
+= staged 1
+
+## D04g 「明天下午3点到5点开会」→ 载荷不记第二天（40 号稿 R11：只在有时写；C03）
+frame add date=明天 time=下午3点到5点 title=开会
+> 明天下午3点到5点开会
+= card 开会 | 2026-12-11 | 15:00 | 17:00
+= next-day 开会 none
+= staged 1
+
+## D05 「明天开会到五点」→ T25；「三点」→ T20；「下午」→ 卡 15:00–17:00，结束不是估的（40 号稿 R12；C03）
+frame add date=明天 time=到五点 title=开会
+> 明天开会到五点
+= code T25
+= staged 0
+frame supply time=三点
+> 三点
+= code T20
+= staged 0
+frame supply time=下午
+> 下午
+= card 开会 | 2026-12-11 | 15:00 | 17:00
+= end-assumed 开会 no
+= staged 1
+
+## D05a 「明天开会到下午五点」→ T25；「三点」→ 卡 15:00–17:00，不问 T20（结束带了词，开始跟着；40 号稿 R12；C03）
+frame add date=明天 time=到下午五点 title=开会
+> 明天开会到下午五点
+= code T25
+= staged 0
+frame supply time=三点
+> 三点
+= card 开会 | 2026-12-11 | 15:00 | 17:00
+= end-assumed 开会 no
+= staged 1
+
+## D05b 「明天开会到两点」→ T25；「下午三点」→ T26（定完结束早于开始；40 号稿 R12）；「只记开始」→ 15:00–16:00，结束是估的（R13；C03）
+frame add date=明天 time=到两点 title=开会
+> 明天开会到两点
+= code T25
+= staged 0
+frame supply time=下午三点
+> 下午三点
+= code T26
+= buttons 只记开始 | 不加
+= staged 0
+> !press k5:start
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= end-assumed 开会 yes
+= staged 1
+
+## D05c 「Meeting tomorrow until 5」→ T25；「at 3」→ T20；按「下午」→ 15:00–17:00（40 号稿 R12 的英文写法；C03）
+frame add date=tomorrow time=until 5 title=Meeting
+> Meeting tomorrow until 5
+= code T25
+= staged 0
+frame supply time=at 3
+> at 3
+= code T20
+= staged 0
+> !press ampm:pm
+= card Meeting | 2026-12-11 | 15:00 | 17:00
+= end-assumed Meeting no
+= staged 1
+
+## D05d 「明天下午3点到2点开会」→ T26；「只记开始」→ 结束是估的（40 号稿 R13；C03）
+frame add date=明天 time=下午3点到2点 title=开会
+> 明天下午3点到2点开会
+= code T26
+= staged 0
+> !press k5:start
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= end-assumed 开会 yes
+= staged 1
+
+## D05e 现在 16:00，「Meeting today at 3pm」→ T9，问句写出钟点（40 号稿 R14；C03）
+today 2026-12-10 16:00
+frame add date=today time=at 3pm title=Meeting
+> Meeting today at 3pm
+= code T9
+= says 15:00 has passed
+= staged 0
+
+## D05f 现在 16:00，「今天开会」→ T2；「记成全天」→ 全天的卡，不问 T9（记成全天的今天不算过去；40 号稿 R14；C03）
+today 2026-12-10 16:00
+frame add date=今天 title=开会
+> 今天开会
+= code T2
+= staged 0
+> !press allday
+= card 开会 | 2026-12-10 | 全天 | 全天
+= staged 1
+
+## D05g 「明天 11:30 交报告」→ T20（打字的 7:00–11:59 没带词也问；40 号稿 R9；C03）
+frame add date=明天 time=11:30 title=交报告
+> 明天 11:30 交报告
+= code T20
+= staged 0
+
+## D04h 「周六晚上10点到2点复习」→「改到周日」：日期变，仍记第二天 02:00；「改成晚上9点到11点」：不再记（40 号稿 R11；C03）
+frame add date=周六 time=晚上10点到2点 title=复习
+> 周六晚上10点到2点复习
+= card 复习 | 2026-12-12 | 22:00 | 23:59
+= next-day 复习 02:00
+frame change date=周日
+> 改到周日
+= card 复习 | 2026-12-13 | 22:00 | 23:59
+= next-day 复习 02:00
+= same
+frame change time=晚上9点到11点
+> 改成晚上9点到11点
+= card 复习 | 2026-12-13 | 21:00 | 23:00
+= next-day 复习 none
+= same
+= staged 1
+
+## D04i 「周六晚上10点到2点复习」，在待确认里把结束改成 23:00 → 不再记第二天；再说「改到周日」→ 也不记（40 号稿 R11；C03）
+frame add date=周六 time=晚上10点到2点 title=复习
+> 周六晚上10点到2点复习
+= card 复习 | 2026-12-12 | 22:00 | 23:59
+edit end=23:00
+frame change date=周日
+> 改到周日
+= card 复习 | 2026-12-13 | 22:00 | 23:00
+= next-day 复习 none
+= same
+= staged 1
+
+## D05h 「明天开会到一点」→ T25；「上午11点」→ 卡 11:00–13:00（结束跟着开始，过了中午算下午；22a K2「上午11点到1点」；40 号稿 R12；C03）
+frame add date=明天 time=到一点 title=开会
+> 明天开会到一点
+= code T25
+= staged 0
+frame supply time=上午11点
+> 上午11点
+= card 开会 | 2026-12-11 | 11:00 | 13:00
+= end-assumed 开会 no
+= staged 1
+
+## D05i 「明天开会到下午一点」→ T25；「十点」→ T20（开始照结束读成 22:00 不在结束前，不猜）；按「上午」→ 10:00–13:00（40 号稿 R12；C03）
+frame add date=明天 time=到下午一点 title=开会
+> 明天开会到下午一点
+= code T25
+= staged 0
+frame supply time=十点
+> 十点
+= code T20
+= says 「十点」
+= staged 0
+> !press ampm:am
+= card 开会 | 2026-12-11 | 10:00 | 13:00
+= staged 1
+
+## D05j 「明天开会到五点」→ T25；「三点」→ T20 问句写「三点到五点」，一个按钮定两头（40 号稿 R12；C03）
+frame add date=明天 time=到五点 title=开会
+> 明天开会到五点
+= code T25
+frame supply time=三点
+> 三点
+= code T20
+= says 「三点到五点」
+> !press ampm:pm
+= card 开会 | 2026-12-11 | 15:00 | 17:00
+= staged 1
+
+## D12 放卡后在待确认页把日期改成 12-19，再说「改到下午四点」→ 同一张卡，12-19 16:00（40 号稿 R26；C05）
+frame add date=明天 time=下午两点 title=开会
+> 明天下午两点开会
+= card 开会 | 2026-12-11 | 14:00 | 15:00
+edit date=2026-12-19
+frame change time=下午四点
+> 改到下午四点
+= card 开会 | 2026-12-19 | 16:00 | 17:00
+= same
+= staged 1
+
+## D13 结束是估的那张卡，「改到周六」→ 日期变，仍标「结束时间是估的」（40 号稿 R27；C05）
+frame add date=明天 time=下午三点 title=开会
+> 明天下午三点开会
+= card 开会 | 2026-12-11 | 15:00 | 16:00
+= end-assumed 开会 yes
+frame change date=周六
+> 改到周六
+= card 开会 | 2026-12-12 | 15:00 | 16:00
+= end-assumed 开会 yes
+= same
+= staged 1
+
+## D13a 两张卡在等，「小组会改到周日」→ 日期变，仍标「结束时间是估的」（40 号稿 R27，点名改一张那条路；C05）
+frame add date=周五 time=下午两点 title=交流会
+> 周五下午两点交流会，周六上午十点小组会
+= staged 2
+= end-assumed 小组会 yes
+frame change date=周日
+> 小组会改到周日
+= card 小组会 | 2026-12-13 | 10:00 | 11:00
+= end-assumed 小组会 yes
+= staged 2
+
+## D14 两张卡在等，「不要了」→ T21，两个按钮「忽略「小组会」」「全部忽略（2）」，一张没撤；按第一个只撤最后放的那张（40 号稿 R29；C05）
+frame add date=周五 time=下午两点 title=交流会
+> 周五下午两点交流会，周六上午十点小组会
+= staged 2
+frame cancel
+> 不要了
+= code T21
+= buttons 忽略「小组会」 | 全部忽略（2）
+= staged 2
+> !press droplast
+= staged 1
+= card 交流会 | 2026-12-11 | 14:00 | 15:00
+= no-card 2026-12-12
+
+## D17 发过图以后「图书馆几点关门」→ 不带上一张图的字（40 号稿 R32；C16）
+picture p3
+frame ask
+reply 这是一条期中小测的通知。
+> 这张图说了什么
+= staged 0
+frame ask
+reply 图书馆的开放时间请看图书馆的公告。
+> 图书馆几点关门
+= not-says 参考了刚才那张图片
+= staged 0
+
+## D18 发过图以后「还有周三下午三点的小组会也加上」→ 卡 12-16 15:00「小组会」（40 号稿 R33；C16）
+picture p4
+frame ask
+reply 这是一条小组展示的通知。
+> 这张图说了什么
+= staged 0
+frame add date=周三 time=下午三点 title=小组会
+> 还有周三下午三点的小组会也加上
+= card 小组会 | 2026-12-16 | 15:00 | 16:00
+= staged 1
+= not-says 参考了刚才那张图片
+
+## D19 发过图以后「然后周五下午两点开会」→ 新的事：卡 12-11 14:00「开会」，不带上一张图的字（40 号稿 R33；C16，Fable 12-17 裁定）
+picture p4
+frame ask
+reply 这是一条小组展示的通知。
+> 这张图说了什么
+= staged 0
+frame add date=周五 time=下午两点 title=开会
+> 然后周五下午两点开会
+= card 开会 | 2026-12-11 | 14:00 | 15:00
+= staged 1
+= not-says 参考了刚才那张图片
+
+## D20 发过图以后「还有明天下午两点的讨论课」→ 新的事：卡 12-11 14:00「讨论课」，不带上一张图的字（40 号稿 R33；C16，Fable 12-17 裁定）
+picture p4
+frame ask
+reply 这是一条小组展示的通知。
+> 这张图说了什么
+= staged 0
+frame add date=明天 time=下午两点 title=讨论课
+> 还有明天下午两点的讨论课
+= card 讨论课 | 2026-12-11 | 14:00 | 15:00
+= staged 1
+= not-says 参考了刚才那张图片
+
+## D21 发过图以后「那明天下午两点的是什么」→ 问句，照旧问上一张图，不放卡（40 号稿 R33；C16，Fable 12-17 裁定）
+picture p4
+frame ask
+reply 这是一条小组展示的通知。
+> 这张图说了什么
+= staged 0
+frame ask
+reply 图里没有写明天下午两点的安排。
+> 那明天下午两点的是什么
+= says 参考了刚才那张图片
+= staged 0
+
+## D22 发过图以后「周五两点那个」→ 指着图里的一条，不当新的事，不放卡（40 号稿 R33；C16，Fable 12-17 裁定）
+picture p4
+frame ask
+reply 这是一条小组展示的通知。
+> 这张图说了什么
+= staged 0
+frame ask
+reply 你说的是图里哪一条？
+> 周五两点那个
+= staged 0
+= no-card 2026-12-11
+
+## X04 日历里明天 14:00–16:00 已有一条，再加明天 15:00–16:00 → 出卡，回答最后另起一行说时间重叠（22a X3；31 号稿 R12、§11 第 2 条；C19）
+entry 2026-12-11 | 14:00 | 16:00 | ABC123 讲座
+frame add date=明天 time=下午三点到四点 title=小组会
+> 明天下午三点到四点小组会
+= card 小组会 | 2026-12-11 | 15:00 | 16:00
+= says 时间重叠
+= says 和「ABC123 讲座」（14:00–16:00）时间重叠。
+
+## X05 日历里明天 09:00–10:00，加明天 10:00–11:00 → 出卡，首尾相接不算，没有时间重叠的字（22a X3；31 号稿 R3；C19）
+entry 2026-12-11 | 09:00 | 10:00 | ABC123 讲座
+frame add date=明天 time=上午十点到十一点 title=小组会
+> 明天上午十点到十一点小组会
+= card 小组会 | 2026-12-11 | 10:00 | 11:00
+= not-says 时间重叠

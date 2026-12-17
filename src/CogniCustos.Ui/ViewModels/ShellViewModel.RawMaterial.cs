@@ -62,7 +62,7 @@ public sealed partial class ShellViewModel
         _dialogCard = null;
         _dialogOrigin = DialogOrigin.None;
         var line = string.Format(Localizer.Get("Raw.Line"), info.Kind, info.Source,
-            info.FetchedAt.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture), info.Characters);
+            WhenText.Stamp(info.FetchedAt, DateTime.Today), info.Characters);   // design 25, R11 (C11)
         var body = line + "\n\n" + info.Text + (info.Truncated ? "\n\n" + Localizer.Get("Raw.Truncated") : string.Empty)
                    + "\n\n" + Localizer.Get("Raw.Explain");
         Dialog.Open(DialogKind.RawMaterial, Localizer.Get("Raw.Title"), body, BuildDialogButtons(DialogKind.RawMaterial));

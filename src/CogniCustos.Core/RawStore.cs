@@ -123,7 +123,9 @@ public sealed class SqliteRawStore : IRawStore
         lock (_queueLock)
         {
             _pending.Enqueue((id, text));
-            _worker ??= Task.Run(DrainSummaries);
+            // 12-17: the queue belongs to no turn. Started by the turn that saved the first text, it kept that turn's context while
+            // it summarised what later turns saved
+            _worker ??= NoTurn.Run(DrainSummaries);
         }
     }
 

@@ -39,4 +39,21 @@ public sealed partial class RuntimeShellDataSource
             return ex.Message;
         }
     }
+
+    public IReadOnlyDictionary<string, bool> PartsOpen() => SettingsStore.Load(_rt.SettingsPath).PartsOpen ?? [];
+
+    public string? SetPartOpen(string part, bool open)
+    {
+        try
+        {
+            SettingsStore.Update(_rt.SettingsPath, s => s.PartsOpen is { } kept && kept.TryGetValue(part, out var was) && was == open
+                ? null
+                : s with { PartsOpen = new Dictionary<string, bool>(s.PartsOpen ?? []) { [part] = open } });
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
 }

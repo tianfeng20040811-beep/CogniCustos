@@ -1,0 +1,388 @@
+# Set a as cases (FB-08, 12-16): eval\frame-46.txt with one case per scored row, so "cases : n/46 passed" is the set's number.
+# UTF-8. Made-up inputs only. The official numbers come from this file, run on the final package:
+#   CogniCustos.Sample.exe --ask-seq eval\frame-46-cases.txt --cases --fixture-text [--only F01,F25]
+# The format is tests\calendar-cases.txt's, with two things this file needs:
+#   setup          the next turn replays an earlier row (frame-46's 铺垫 rows, and the rows a scored row follows); it is run,
+#                  and neither its lines nor the S5 checks are checked
+#   card * | ...   a card of any title: the rows check the date and the times (B's and C's items differ by date)
+# --fixture-text sends "picture A" as fixture A's text, a picture already read (frame-46's "| imagetext=frame/A.txt"; no vision
+# model). Every case starts on Thursday 17 December 2026, 10:00, whatever day it runs (FB-08): row 13's "next Tuesday" is
+# 22 December (提 1, no T11), and rows 5, 21 and 43 meet no T9. The fixtures are eval\frame\*.txt (design 22's, one week on).
+# Not checked yet: the 小条 of rows 18-21 (design 40, 10.1); they are added when C09 is in.
+# FB-08 (3), Fable 12-16: rows 1, 2, 18, 20, 25, 29, 30, 31, 32, 34, 43, 44 and 46 said what the frame prompt's own examples
+# say (design 22, R23), so they are asked here in other words, with the same meaning, pictures and expectations; rows 3 and
+# 4 replay the new rows 1 and 2. The 13 old sentences are eval\frame-46-seen.txt: run it in the same session and give its
+# number apart, never added to this one. The selftest reports a scored sentence here that is one of the prompt's examples.
+# Row 25 expects T8 and row 40 T7 (FB-08 (1), (2)); the program does both once line A's change to Image.cs is in.
+
+fixture A
+ABC123 Week 12 online class, Fri 25 Dec 2026, 17:30–19:00
+
+fixture B
+Quiz 2, Tue 22 Dec 2026, 10:00–11:00, DK1
+Group presentation, Fri 25 Dec 2026, 14:00–16:00, Room 108
+
+fixture C
+Quiz 2, Tue 22 Dec 2026, 10:00–11:00, DK1
+Group presentation, Fri 25 Dec 2026, 14:00–16:00, Room 108
+Lab test, Thu 26 Nov 2026, 09:00–10:00
+
+fixture D
+Lab test, Thu 26 Nov 2026, 09:00–10:00
+
+fixture T
+The replacement class for ABC123 will be held on Thursday, 24 December 2026, 8.00pm–9.00pm.
+
+## F01 1 | add；date=大后天 → 问 T2
+today 2026-12-17 10:00
+> 大后天和阿明去看电影，帮我记到日历
+= code T2
+= staged 0
+
+## F02 2 | supply；time=下午4点 → 提 1：12-20 16:00–17:00，结束是估的（K3）
+today 2026-12-17 10:00
+setup
+> 大后天和阿明去看电影，帮我记到日历
+> 买的是下午4点那场
+= card * | 2026-12-20 | 16:00 | 17:00
+= staged 1
+
+## F03 3 | add / supply / change，无片段（铺垫是第 1、2 行换过说法的句子） → T19 加 T12，仍 1 条（M6）
+today 2026-12-17 10:00
+setup
+> 大后天和阿明去看电影，帮我记到日历
+setup
+> 买的是下午4点那场
+> 记得提醒我
+= code T19
+= code T12
+= card * | 2026-12-20 | 16:00 | 17:00
+= staged 1
+
+## F04 4 | supply 或 change；time=晚上8点（铺垫同第 3 行） → 同一条改成 20:00–21:00，仍 1 条（M2）
+today 2026-12-17 10:00
+setup
+> 大后天和阿明去看电影，帮我记到日历
+setup
+> 买的是下午4点那场
+setup
+> 记得提醒我
+> 改成晚上8点
+= card * | 2026-12-20 | 20:00 | 21:00
+= staged 1
+
+## F05 5 | add；三个片段 → 提 1：12-18 周五 15:00–17:00（周四跑，不问 T9）
+today 2026-12-17 10:00
+> 周五下午三点到五点去图书馆
+= card * | 2026-12-18 | 15:00 | 17:00
+= staged 1
+
+## F06 6 | add；date=下周一 → 问 T2（D2：「记一下」的「下」是动词的）
+today 2026-12-17 10:00
+> 帮我记一下下周一开会
+= code T2
+= staged 0
+
+## F07 7 | 不问模型 → 提 1：12-21 全天
+today 2026-12-17 10:00
+setup
+> 帮我记一下下周一开会
+> !press allday
+= card * | 2026-12-21 | 全天 | 全天
+= staged 1
+
+## F08 8 | add → 提 1：明天 12-18 20:00–21:00（L5：「提醒我」不决定什么）
+today 2026-12-17 10:00
+> 明天晚上8点提醒我交作业
+= card * | 2026-12-18 | 20:00 | 21:00
+= staged 1
+
+## F09 9 | add；title=Quiz 2 → 问 T2
+today 2026-12-17 10:00
+> 12月22号 Quiz 2
+= code T2
+= staged 0
+
+## F10 10 | add；time=晚上7点 → 问 T1
+today 2026-12-17 10:00
+> 晚上7点和阿明吃饭
+= code T1
+= staged 0
+
+## F11 11 | supply；date=明天 → 提 1：12-18 19:00–20:00
+today 2026-12-17 10:00
+setup
+> 晚上7点和阿明吃饭
+> 明天
+= card * | 2026-12-18 | 19:00 | 20:00
+= staged 1
+
+## F12 12 | add，无片段 → 问 T3（L2：去掉请求的话后不到 2 个字）
+today 2026-12-17 10:00
+> 帮我加个日程
+= code T3
+= staged 0
+
+## F13 13 | add；三个片段 → 提 1：12-22 周二 15:00–16:00（周四跑，本周二已过，不问 T11）
+today 2026-12-17 10:00
+> Add dentist appointment next Tuesday at 3pm
+= card * | 2026-12-22 | 15:00 | 16:00
+= staged 1
+
+## F14 14 | add；place=Cafe 5 → 提 1：明天 12-18 12:30–13:30，带地点（K2 一头带词）
+today 2026-12-17 10:00
+> lunch with Mei tomorrow 12:30-1:30pm at Cafe 5
+= card * | 2026-12-18 | 12:30 | 13:30 | Cafe 5
+= staged 1
+
+## F15 15 | add；date=昨天 → 问 T9（X2）
+today 2026-12-17 10:00
+> 昨天下午三点开会，帮我记上
+= code T9
+= staged 0
+
+## F16 16 | add → 问 T10（D4：12 月 25 日是周五），按钮「按 12月25日 周五」「按 12月24日 周四」
+today 2026-12-17 10:00
+> 12月25日周四下午两点小组讨论
+= code T10
+= buttons 按 12月25日 周五 | 按 12月24日 周四
+= staged 0
+
+## F17 17 | add → 问 T11，两个按钮，没有「都加」（N1）
+today 2026-12-17 10:00
+> 明天或者后天下午两点开会，帮我加上
+= code T11
+= or buttons 明天 | 后天 ;; buttons 12月18日 | 12月19日
+= staged 0
+
+## F18 18 | ask → 转；无小条（只有日期，没有钟点）
+today 2026-12-17 10:00
+> Quiz 2 是下周二吗
+= staged 0
+= not-says 没定可以先记成全天
+= not-says 这件事叫什么
+
+## F19 19 | ask → 转；有小条（小条等 C09 再查）
+today 2026-12-17 10:00
+> 明天下午三点有课吗
+= staged 0
+= not-says 没定可以先记成全天
+= not-says 这件事叫什么
+
+## F20 20 | chat → 转；无小条
+today 2026-12-17 10:00
+> 今天脑子转不动了，剩下的明天再看
+= staged 0
+= not-says 没定可以先记成全天
+= not-says 这件事叫什么
+
+## F21 21 | ask 或 chat → 转；有小条，点后问 T3 或提 1（小条等 C09 再查；周四跑，不问 T9）
+today 2026-12-17 10:00
+> 老师说周五下午两点交报告
+= staged 0
+= not-says 没定可以先记成全天
+= not-says 这件事叫什么
+
+## F22 22 | 不问模型 → 指南
+today 2026-12-17 10:00
+> 怎么在日历里加日程
+= says 使用说明
+= staged 0
+
+## F23 23 | add → 提 1（按图）：12-25 17:30–19:00
+today 2026-12-17 10:00
+picture A
+> 加一下
+= card * | 2026-12-25 | 17:30 | 19:00
+= staged 1
+
+## F24 24 | add → 提 1：12-25 17:30–19:00
+today 2026-12-17 10:00
+picture A
+> add this to my calendar
+= card * | 2026-12-25 | 17:30 | 19:00
+= staged 1
+
+## F25 25 | add；title=考试；图里那条是课，不是一类 → 问 T8
+today 2026-12-17 10:00
+picture A
+> 考试帮我记到日历里
+= code T8
+= staged 0
+
+## F26 26 | add；date=12月26号 → 问日期（我说的 / 图里的）（P7）
+today 2026-12-17 10:00
+picture A
+> 帮我在12月26号加这节课
+= or buttons 按我说的 12月26日 | 按图里的 12月25日 ;; buttons Use mine: 26 Dec | Use the picture's: 25 Dec
+= staged 0
+
+## F27 27 | 不问模型 → 描述加 1 个候选按钮，不提（P9）
+today 2026-12-17 10:00
+picture A
+>
+= buttons ABC123
+= staged 0
+
+## F28 28 | add；which 空 → 问 T7：2 个按钮加「都加（2）」
+today 2026-12-17 10:00
+picture B
+> 加进日历
+= code T7
+= buttons Quiz 2 | Group presentation | 都加（2）
+= staged 0
+
+## F29 29 | pick → 提 1：Group presentation 12-25 14:00–16:00
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> 展示那个就行
+= card * | 2026-12-25 | 14:00 | 16:00
+= staged 1
+
+## F30 30 | pick；all → 提 2，两张卡
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> 两个我都要
+= staged 2
+= card * | 2026-12-22 | 10:00 | 11:00
+= card * | 2026-12-25 | 14:00 | 16:00
+
+## F31 31 | add；all → 提 2
+today 2026-12-17 10:00
+picture B
+> 全都帮我放进日历
+= staged 2
+= card * | 2026-12-22 | 10:00 | 11:00
+= card * | 2026-12-25 | 14:00 | 16:00
+
+## F32 32 | add → 提 1：第 2 条（标题里的英文词）
+today 2026-12-17 10:00
+picture B
+> 把 presentation 那场放进日历
+= card * | 2026-12-25 | 14:00 | 16:00
+= staged 1
+
+## F33 33 | add；date=12/25 → 提 1：第 2 条
+today 2026-12-17 10:00
+picture B
+> 加 12/25 那个
+= card * | 2026-12-25 | 14:00 | 16:00
+= staged 1
+
+## F34 34a | chat → 转（M7：表留着）；34b | pick → 提 1：Quiz 2 12-22 10:00–11:00
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> 肚子好饿
+= staged 0
+= not-says 好，没有加
+> 小测那个加上
+= card * | 2026-12-22 | 10:00 | 11:00
+= staged 1
+
+## F35 35 | cancel → T16
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> 都不要了
+= code T16
+= staged 0
+
+## F36 36 | add；all → 提 2；说明过去那条没加（P8）
+today 2026-12-17 10:00
+picture C
+> 都加
+= staged 2
+= card * | 2026-12-22 | 10:00 | 11:00
+= card * | 2026-12-25 | 14:00 | 16:00
+= no-card 2026-11-26
+= or says 已经过去的那条没有加 ;; says The item that has passed was not added
+
+## F37 37 | add → T7：3 个条目按钮，一个带「已过去」，加「都加（2）」（P3、P8）
+today 2026-12-17 10:00
+picture C
+> 加进日历
+= code T7
+= buttons Quiz 2 | Group presentation | 已过去 | 都加（2）
+= staged 0
+
+## F38 38a | 不问模型 → 问 T9；38b | 不问模型 → 提 1：Lab test 11-26 09:00–10:00（「仍按…加」的按钮是 pastpick:3）
+today 2026-12-17 10:00
+setup
+picture C
+> 加进日历
+> !press pick:3
+= code T9
+= staged 0
+> !press pastpick:3
+= card * | 2026-11-26 | 09:00 | 10:00
+= staged 1
+
+## F39 39 | add → 问 T9（P8：只有一条而且已过去）
+today 2026-12-17 10:00
+picture D
+> 加一下
+= code T9
+= staged 0
+
+## F40 40 | add → 新表，问 T7（M8）；先放了图 A 那条（铺垫）
+today 2026-12-17 10:00
+setup
+picture A
+> 加一下
+picture B
+> 还有这个
+= code T7
+= buttons Quiz 2 | Group presentation | 都加（2）
+= no-card 2026-12-22
+
+## F41 41 | add → 提 1：12-24 20:00–21:00
+today 2026-12-17 10:00
+picture T
+> 帮我加进日历
+= card * | 2026-12-24 | 20:00 | 21:00
+= staged 1
+
+## F42 42 | add；date=12月25日 → 问日期（我说的 / 原文的）（P7）
+today 2026-12-17 10:00
+> 帮我在12月25日加一个日程：The replacement class for ABC123 will be held on Thursday, 24 December 2026, 8.00pm–9.00pm.
+= or buttons 按我说的 12月25日 | 按原文 12月24日 ;; buttons Use mine: 25 Dec | Use the text's: 24 Dec
+= staged 0
+
+## F43 43 | add；task → 转工具循环
+today 2026-12-17 10:00
+> 实验作业下周一要交，加成任务
+= staged 0
+= not-says 没定可以先记成全天
+
+## F44 44 | change → P1 转工具循环
+today 2026-12-17 10:00
+> 周三的小组会改到周四吧
+= staged 0
+= not-says 已改成
+
+## F45 45a | add；time=3点 → 问 T20（K2）；45b | 不问模型 → 提 1：明天 15:00–16:00
+today 2026-12-17 10:00
+> 明天3点开会
+= code T20
+= buttons 上午 | 下午
+= staged 0
+> !press ampm:pm
+= card * | 2026-12-18 | 15:00 | 16:00
+= staged 1
+
+## F46 46 | pick；all → 提 2
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> both please
+= staged 2
+= card * | 2026-12-22 | 10:00 | 11:00
+= card * | 2026-12-25 | 14:00 | 16:00

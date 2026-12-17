@@ -12,6 +12,7 @@ namespace CogniCustos.Sample;
 /// Design 22a, section 5: --ask-seq tests/calendar-cases.txt --cases [--only R01,S02]. The real model and the real vision model, one
 /// model load for the whole run, a new data folder for each case; "frame" and "reply" lines are ignored. "vision off" points the
 /// vision model at a closed port, "none" at a model that is not installed, "empty" at qwen3-vl:2b (it read 0 characters of p5 on 12-10).
+/// FB-08 (12-16): --fixture-text sends each picture as its fixture's text, with no vision model (how eval\frame-46-cases.txt runs).
 /// </summary>
 public static partial class AskSeq
 {
@@ -19,16 +20,60 @@ public static partial class AskSeq
     {
         var (fixtures, cases) = CalendarCases.Parse(file);
         var only = Array.IndexOf(args, "--only") is var o and >= 0 && o + 1 < args.Length ? args[o + 1].Split(',') : null;
+        // FB-08 (12-16): a picture is its fixture's text, as in the self-test, and no vision model reads anything
+        var fixtureText = args.Contains("--fixture-text");
+        var pictures = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, "calendar-pics");
+        bool OnePng(string p) => Directory.Exists(pictures) && Directory.GetFiles(pictures, p + "_*.png").Length == 1;
+        // a picture is a fixture under --fixture-text, unless the turn has a "vision" line (off, none, empty): that turn meets the
+        // vision model it names, as in the run without the switch, so its picture file is read
+        // V14 (12-17): "frame fail" and "frame timeout" script a model that breaks or is too slow. A real model cannot be made to,
+        // so those cases are named and left out of a real-model run; the self-test runs them.
+        var scripted = cases.Where(c => (only is null || only.Contains(c.Id)) && c.Turns.Any(t => t.Frame?.Trim() is "fail" or "timeout"))
+            .Select(c => c.Id).ToList();
+        var unread = cases.Where(c => (only is null || only.Contains(c.Id)) && !scripted.Contains(c.Id)).SelectMany(c => c.Turns).Where(t => t.Picture is not null)
+            .Select(t => fixtureText && t.Vision is null
+                ? fixtures.ContainsKey(t.Picture!) ? null : $"{t.Picture} (no fixture of that name in the file)"
+                : OnePng(t.Picture!) ? null : $"{t.Picture} (no single calendar-pics\\{t.Picture}_*.png{(fixtureText ? "; its turn has a vision line" : "; --fixture-text sends the file's fixtures instead")})")
+            .OfType<string>().Distinct().ToList();
+        if (unread.Count > 0)
+        {
+            // said before any model loads, rather than an exception half-way through the run
+            Console.WriteLine("failed   : picture " + string.Join(", ", unread));
+            return 2;
+        }
+
         var home = AppRuntime.Home();
         var (runtime, vision) = AppRuntime.Build(home);
         var models = runtime.Models.All.Where(m => m.Role == ModelRole.Reasoning && OnDevice.Is(m)).ToList();
-        Console.WriteLine($"model    : {string.Join(", ", models.Select(m => m.Id))}; vision {vision.ActiveModel}");
+        // design 34, 5.5 and FB-21: the same first lines as the other evaluation commands
+        Console.WriteLine($"build : {Measure.BuildId()}");
+        Console.WriteLine($"model : {string.Join(", ", models.Select(m => m.Id))}; {(fixtureText ? "pictures from the fixtures, no vision model" : "vision " + vision.ActiveModel)}");
+        Console.WriteLine($"time  : {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+        Console.WriteLine(Measure.OllamaLine(runtime.LocalModels.OllamaBaseUrl));
+        if (scripted.Count > 0) Console.WriteLine($"skip  : {string.Join(", ", scripted)} (a scripted model that fails or is too slow; the self-test runs them)");
         var ollama = runtime.LocalModels.OllamaBaseUrl;
+        // like --eval-screen (design 34, 5.2): one fixed sentence to each model, not timed and not scored, so the first case
+        // does not meet a model that is still loading (12-16: F17 run first on a cold Ollama 7B timed out in the intent frame
+        // at 20 s and fell back; warm it passed in 1.7 s)
+        foreach (var m in models)
+        {
+            var warmClock = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                using var warmCts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+                m.CompleteAsync("Answer in one word.", SensitiveContentChecker.WarmUpText, warmCts.Token).GetAwaiter().GetResult();
+                Console.WriteLine($"warm  : {m.Id} answered in {warmClock.ElapsedMilliseconds} ms");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"warm  : {m.Id} gave no answer in {warmClock.ElapsedMilliseconds} ms ({ex.GetType().Name})");
+            }
+        }
+
         using var stand = new StandInOllama();
-        var pictures = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, "calendar-pics");
         var passed = 0;
         var run = 0;
-        foreach (var c in cases.Where(c => only is null || only.Contains(c.Id)))
+        foreach (var c in cases.Where(c => (only is null || only.Contains(c.Id)) && !scripted.Contains(c.Id)))
         {
             run++;
             var own = Path.Combine(home, "cases-run", c.Id);
@@ -61,6 +106,14 @@ public static partial class AskSeq
                 },
                 async turn =>
                 {
+                    if (fixtureText && turn.Vision is null)
+                    {
+                        // FB-08: the fixture's text as a picture already read, the way --ask-seq sends "| imagetext=" (no vision model)
+                        var text = fixtures[turn.Picture!];
+                        Console.WriteLine($"  picture: fixture {turn.Picture}, {text.Length} chars");
+                        return new ImageReading(ImageReadOutcome.Read, text, false, "fixture", 0);
+                    }
+
                     var png = Directory.GetFiles(pictures, turn.Picture + "_*.png").Single();
                     var reading = await rt.ReadImageAsync(await File.ReadAllBytesAsync(png)).ConfigureAwait(false);
                     Console.WriteLine($"  vision : {reading.Outcome} {reading.Text.Length} chars {reading.ElapsedMs} ms ({reading.Model})");

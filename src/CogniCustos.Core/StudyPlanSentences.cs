@@ -49,6 +49,17 @@ public static class PlanSentences
         L($"之前那份草稿是 {Day(drafted)} 排的，已按今天补排：{Range(from)}，{blocks} 个时间段，共 {Hours(minutes)} 小时，还在“待确认”里。",
           $"The earlier draft was made on {Day(drafted)}; it has been brought up to date from today: {Range(from)}, {Blocks(blocks)}, {Hours(minutes)} h in all, still waiting under To confirm.");
 
+    /// <summary>
+    /// Design 31, step 12 (same keys Plan.Material.Reply and .One): after a drafted, reopened or topped-up sentence, when the
+    /// plan page has material suggestions; empty at 0.
+    /// </summary>
+    public static string Materials(int count) =>
+        count <= 0
+            ? string.Empty
+            : L($"按课程代码找到 {count} 条资料建议，在计划页上。",
+                count == 1 ? "1 material suggestion, matched by course code, is on the plan page."
+                    : $"{count} material suggestions, matched by course code, are on the plan page.");
+
     /// <summary>Why a replan, a move or a top-up placed nothing (R9).</summary>
     public enum KeptReason { NoTasks, Covered, NoTime }
 

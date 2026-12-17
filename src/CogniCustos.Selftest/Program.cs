@@ -2627,7 +2627,7 @@ internal static partial class Program
             // stop is this artifact being offered as unconfirmed
             return accepted.Ok
                    && stored is not null && stored.Status == "accepted"
-                   && hits.Any(h => h.Source == "raw:" + artifact.Id)
+                   && hits.Any(h => h.Source == artifact.Title && h.DocumentId is { } d && rt.KnowledgeStore?.Document(d)?.Name == "raw:" + artifact.Id)
                    && !reply.Contains("#" + artifact.Id);
         });
 
@@ -3388,7 +3388,7 @@ internal static partial class Program
 
         await Check("prompts: every catalogue entry renders with its declared variables", () =>
         {
-            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["today"] = "TODAY", ["system"] = "S", ["user"] = "U" };
+            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["today"] = "TODAY", ["system"] = "S", ["user"] = "U", ["request"] = "REQUEST", ["text"] = "TEXT", ["sentence"] = "SENTENCE", ["topics"] = "TOPICS" };
             foreach (var spec in PromptCatalog.All)
             {
                 foreach (var segment in spec.Segments)
@@ -3402,6 +3402,27 @@ internal static partial class Program
             }
 
             return Task.FromResult(true);
+        });
+
+        // coordinator 12-17 06:4x: the templates break their lines with CRLF however the source was checked out, so a build from an
+        // LF checkout sends the models the same bytes as the packages (design 56, case F19). A segment written with \n escapes is the
+        // same in every checkout and is sent as written; it may not carry a \r (a raw literal marked so would follow the checkout
+        // again). The line above PASS is a digest of every shipped segment, to compare two builds.
+        await Check("prompts: [CRLF] every shipped segment breaks its lines with CRLF, however the source was checked out", () =>
+        {
+            var all = PromptCatalog.All.SelectMany(spec => spec.Segments.Select(s => (spec.Key, Segment: s))).ToList();
+            var asWritten = all.Where(s => s.Segment.BreaksAsWritten).ToList();
+            var wrong = all.Where(s => s.Segment.BreaksAsWritten
+                    ? s.Segment.Text.Contains('\r')
+                    : System.Text.RegularExpressions.Regex.IsMatch(s.Segment.Text, "(?<!\r)\n|\r(?!\n)"))
+                .Select(s => s.Key + "/" + s.Segment.Id).ToList();
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                string.Join("\u0001", all.Select(s => s.Key + "\u0002" + s.Segment.Id + "\u0002" + s.Segment.Text)))))[..16];
+            Console.WriteLine($"      prompt segments {all.Count}, {all.Count(s => s.Segment.Text.Contains('\n'))} with line breaks, sha256 {digest}; "
+                              + $"as written {asWritten.Count}: {string.Join(", ", asWritten.Select(s => s.Key + "/" + s.Segment.Id))}"
+                              + (wrong.Count > 0 ? "; wrong line breaks in " + string.Join(", ", wrong.Take(5)) : string.Empty));
+            return Task.FromResult(wrong.Count == 0 && all.Any(s => s.Segment.Text.Contains("\r\n"))
+                                   && PromptCatalog.Get(PromptKeys.ProviderChatTemplate).Segments[0].Text == CogniCustos.Contracts.ChatTemplates.QwenInstruct);
         });
 
         await Check("prompts: a missing variable fails loudly instead of shipping {{name}}", () =>
@@ -4976,6 +4997,9 @@ internal static partial class Program
         await SpeechChecks(); // design 29
         await NodePointChecks(); // design 33, N1
         await EvidencePickChecks(); // 12-11 ruling on design 27
+        await PageNameChecks(); // FB-33 (2), 12-16 ruling on design 27 R10: PageNameChecks.cs
+        await ClashChecks(); // C19, design 31 part A (R1-R7, R12): ClashChecks.cs
+        await ChatCardChecks(); // C12, design 22 4.1 and design 40 section 3: ChatCardChecks.cs
         await NamedModelChecks(); // 12-11 ruling: --model is the model used, or the run stops
         await OcrModelChecks(); // the picture-text reader is downloaded in Settings, not bundled
         await SecretSealChecks(); // 12-11 pre-push review, data safety
@@ -5967,9 +5991,12 @@ internal static partial class Program
         await ModelChecksAsync();
         await VisionPullChecksAsync();
         await RouteChecksAsync();
+        await GuidePickChecksAsync();
+        await WorkNowChecksAsync(); // design 57
         await ScreenChecksAsync();
         await WarmUpChecksAsync();
         await MailP2ChecksAsync();
+        await MailQuestionChecksAsync();
         await ReaderActionChecksAsync();
         await AvatarChecksAsync();
         await WaitingChecksAsync();
@@ -6007,6 +6034,8 @@ internal static partial class Program
         await FrameFlowChecksAsync();
         await CalendarCaseChecksAsync();
         await ReaderOrderChecksAsync();
+        await PagePictureChecksAsync(); // 12-16 ruling: picture pages in close reading without Ollama
+        await StudyMaterialChecksAsync(); // design 31, part B (C20): material suggestions for the study plan
         await LineFRulingChecksAsync();
         await A5ChecksAsync();
 

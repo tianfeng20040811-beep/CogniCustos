@@ -17,6 +17,24 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+
+    /// <summary>
+    /// Plan B5 / proposal T9: what is due is asked every half minute and shown until dismissed. The dispatcher holds a
+    /// running timer, so the timer holds the view model weakly; otherwise every view model ever made stays in memory,
+    /// and the interface tests make hundreds (design 50, C15).
+    /// </summary>
+    private static void TickReminders(ShellViewModel owner)
+    {
+        var weak = new WeakReference<ShellViewModel>(owner);
+        var timer = owner._reminderTimer;
+        timer.Tick += (_, _) =>
+        {
+            if (!weak.TryGetTarget(out var shell)) { timer.Stop(); return; }
+            shell.CheckReminders(shell._clock());
+            shell.TickPortal(shell._clock());   // design 03, 3.8: the data source decides whether the check is due
+        };
+    }
+
     private DateTime _seenDay;
 
     /// <summary>The one clock (design 12, R15): the calendar, the strip, the tasks page and the reminders read it.</summary>
@@ -199,6 +217,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             Navigate(NavPage.Tasks);
             Tasks.Reveal(id);
         };
+        Calendar.MaterialRequested += (id, page) => _ = OpenKnowledgeAsync(id, page); // design 31, R24
 
         // Re-layout v2 (plan A8): the calendar is a page, not a floating window.
         Calendar.SetEmbedded(true);
@@ -241,6 +260,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             if (!Sandbox.IsEditingGuidance) Sandbox.EditGuidanceCommand.Execute(null);
         };
         StudyPlan.TasksRequested += () => Navigate(NavPage.Tasks);
+        StudyPlan.MaterialRequested += (id, page) => _ = OpenKnowledgeAsync(id, page); // design 31, R24
         StudyPlan.CalendarRequested += next =>
         {
             Navigate(NavPage.Calendar);
@@ -272,12 +292,12 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             new NavItem(NavPage.Calendar, "\uE787", "Nav.Calendar", "Ctrl+2", NavigateTo(NavPage.Calendar)),
             new NavItem(NavPage.Tasks, "\uE73A", "Nav.Tasks", "Ctrl+3", NavigateTo(NavPage.Tasks)),
             new NavItem(NavPage.Study, "\uE736", "Nav.Study", "Ctrl+4", NavigateTo(NavPage.Study)),
-            new NavItem(NavPage.Knowledge, "\uE8F1", "Nav.Knowledge", "", NavigateTo(NavPage.Knowledge)),
+            new NavItem(NavPage.Knowledge, "\uE8F1", "Nav.Knowledge", "Ctrl+5", NavigateTo(NavPage.Knowledge)),
         ];
         NavAi =
         [
-            new NavItem(NavPage.Inbox, "\uE9D5", "Nav.Inbox", "Ctrl+5", NavigateTo(NavPage.Inbox)),
-            new NavItem(NavPage.Sandbox, "\uE8A5", "Nav.Sandbox", "Ctrl+6", NavigateTo(NavPage.Sandbox)),
+            new NavItem(NavPage.Inbox, "\uE9D5", "Nav.Inbox", "Ctrl+6", NavigateTo(NavPage.Inbox)),
+            new NavItem(NavPage.Sandbox, "\uE8A5", "Nav.Sandbox", "Ctrl+7", NavigateTo(NavPage.Sandbox)),
         ];
         Cards[1].Items.CollectionChanged += (_, _) => UpdateInboxBadge();
         UpdateNavState();
@@ -340,6 +360,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             _dialogItem = item;
             _dialogCard = Cards[1];
             _dialogOrigin = DialogOrigin.Pending;
+            _reviseFromChat = false; // [C12] the row's own 修改 goes back to the decision dialog
             ReviseIncoming();
         });
         AskSuggestionCommand = new RelayCommand(parameter =>
@@ -400,12 +421,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             Toast = string.Empty;
         });
 
-        // plan B5 / proposal T9: what is due is asked every half minute and shown until dismissed
-        _reminderTimer.Tick += (_, _) =>
-        {
-            CheckReminders(_clock());
-            TickPortal(_clock());   // design 03, 3.8: the data source decides whether the check is due
-        };
+        TickReminders(this);
         WirePortalBin();
         // design 06, F7: "问助手" under a search that found nothing asks the words as a question
         Study.Knowledge.AskAssistant = words => { InputText = words; SubmitInputCommand.Execute(null); };
@@ -559,6 +575,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
     private void UpdateInboxBadge()
     {
+        QueueChatCardsRefresh(); // [C12] design 40, 3-3: To confirm read again, the cards in the conversation ask again
         if (NavAi is null) return;
         RefreshPendingPreview();
         foreach (var item in NavAi.Where(i => i.Page == NavPage.Inbox)) item.Badge = PendingCount;
@@ -603,6 +620,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         set
         {
             if (!Set(ref _assistantOpen, value)) return;
+            if (value) RefreshChatCards(); // [C12] design 22, 4.1: the cards are checked when the panel shows
             OnPropertyChanged(nameof(AssistantClosed));
             OnPropertyChanged(nameof(PageMargin));
             OnPropertyChanged(nameof(ReminderLayerMargin));
@@ -702,6 +720,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         var byDay = week.Where(i => !i.Waiting)
             .GroupBy(i => i.Day.Date)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<CalendarItemView>)g.ToList());
+        var everything = week.ToLookup(i => i.Day.Date); // design 58: what waits counts in what a day says about itself
         var weekdays = Calendar.WeekdayHeaders;
 
         Strip.Clear();
@@ -714,7 +733,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 {
                     Navigate(NavPage.Calendar);
                     Calendar.OpenForAdd(date);
-                }), today));
+                }), today, everything[date].ToList()));
         }
 
         OnPropertyChanged(nameof(TodaySummary));
@@ -906,7 +925,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     public const int DictateSeconds = 60;
 
     /// <summary>The button turns accent-coloured while it is capturing.</summary>
-    public string MicBackground => IsListening ? "#FFD9534F" : "#FFCFCFD8";
+    public string MicBackground => IsListening ? "#FFD9534F" : "Transparent";
 
     public string VoiceHint
     {
@@ -1306,6 +1325,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         var cloud = _source.CloudSettings();
         Settings.Model.SetCloudValues(cloud.Model, cloud.Url, cloud.Configured);
         Settings.Model.ApiKey.Note = _source.CloudKeyNote();   // design 39, Z2
+        Settings.EmailRetrieval.SecretNote = _source.EmailSecretNote();   // 12-14 review: no "stored encrypted" when it cannot be
         Settings.Model.SetCloudStatus(cloud.Configured
             ? Localizer.Get("Settings.Model.CloudSaved") + " " + cloud.Model
             : Localizer.Get("Settings.Model.CloudNotConfigured"));
@@ -1390,13 +1410,26 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         _ = AskAndShowAsync(text, pending);
     }
 
+    /// <summary>[C09] Design 22, R20: the chip pressed shows as the student's line; the program's answer replaces the pending one.</summary>
+    private void PressChip(ReplyChip chip)
+    {
+        AssistantOpen = true;
+        Chat.Add(new ChatMessage(ChatRole.User, chip.Label));
+        var pending = new ChatMessage(ChatRole.Assistant, Localizer.Get("Assistant.Thinking"), isPending: true);
+        Chat.Add(pending);
+        OnPropertyChanged(nameof(ChatIsEmpty));
+        _ = AskAndShowAsync(chip.Label, pending, () => _source.PressChipAsync(chip.ActionId, chip.Label));
+    }
+
     /// <summary>Free text goes to the backing service; the answer replaces the pending line.</summary>
-    private async Task AskAndShowAsync(string text, ChatMessage pending)
+    private async Task AskAndShowAsync(string text, ChatMessage pending, Func<Task<AssistantReply?>>? fetch = null)
     {
         try
         {
             var waiting = StudyPlanWaiting ? Cards[1].Items.FirstOrDefault(i => i.Plan is not null)?.Ref : null;
-            var reply = await _source.AskReplyAsync(text, ProgressFor(pending)).ConfigureAwait(true);
+            var reply = fetch is not null
+                ? await fetch().ConfigureAwait(true)
+                : await _source.AskReplyAsync(text, ProgressFor(pending)).ConfigureAwait(true);
             if (reply?.Plan is { } plan)
             {
                 // a study plan: the program says what it did (no model wrote this); a draft that was
@@ -1424,11 +1457,15 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 pending.SetSources(reply?.Sources ?? [], OpenSourceAsync);
                 pending.SetUnconfirmed(reply?.Unconfirmed ?? [], OpenRawMaterial);
                 pending.SetGuide(reply?.Route?.Guide, OpenGuideTopic);
-                pending.SetChoices(reply?.Choices, Ask); // #19: "which date?" answered with a press
+                pending.SetChoices(ChoicesBesideCards(reply), Ask); // #19: "which date?" answered with a press; [C12] 40, 3-2
+                pending.SetChip(reply?.Chip, PressChip); // [C09] design 22, R20
+                OpenFromAnswer(reply?.Open); // C13: "去日历页看这一天" opens the calendar on that day
                 pending.SetTranslate(reply?.TranslateTo, TranslatorFor(reply)); // design 23, R19
+                pending.ClashLine = reply?.ClashLine; // design 31, R12: under the answer, not in it
                 pending.Stamp = RouteText.Line(reply?.Route, reply?.Stamp);
                 pending.StampTip = RouteText.Tip(reply?.Route);
                 ShowAnswer(pending, line, note);
+                ShowCards(pending, reply); // [C12] design 22, 4.1: one card for each proposal the turn put under To confirm (read again just above)
                 _ = RefreshRolesAsync(false);
             }
 
@@ -1514,14 +1551,19 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
 
     private void AddEmailAccount(string address, string host, int port, string secret, int days, bool unread)
     {
-        if (_source.AddEmailAccount(address, host, port, secret, days, unread) is { } failure)
+        var (failure, note) = _source.AddEmailAccountWithNote(address, host, port, secret, days, unread);
+        if (failure is not null)
         {
             Settings.EmailRetrieval.ShowStatus(failure);
             return;
         }
 
         Settings.EmailRetrieval.ClearForm();
-        Settings.EmailRetrieval.ShowStatus(string.Format(Localizer.Get("Settings.Email.Added"), address));
+        // 12-14 review: what happened to the password (not saved, file busy, old file moved aside) is shown with "Added"
+        Settings.EmailRetrieval.ShowStatus(note is null
+            ? string.Format(Localizer.Get("Settings.Email.Added"), address)
+            : string.Format(Localizer.Get("Settings.Email.Added.WithNote"), address, note));
+        Settings.EmailRetrieval.SecretNote = _source.EmailSecretNote();
         RefreshEmailAccounts();
     }
 
@@ -1927,6 +1969,16 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     /// send), a mail's kept text, the dialog, the help panel (it opens over the reader), the calendar, the reader,
     /// the advanced panel, then the page's own layers and the shell overlays.
     /// </summary>
+    private bool _askWarmed;
+
+    /// <summary>Design 40, 10.2-4: the cursor entered an ask box; the first time in this run the source warms the local model up.</summary>
+    public void AskBoxFocused()
+    {
+        if (_askWarmed) return;
+        _askWarmed = true;
+        _source.WarmUpAsk();
+    }
+
     public void CloseTopmost()
     {
         if (IsLanguageMenuOpen) IsLanguageMenuOpen = false;
@@ -2002,6 +2054,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     {
         if (Calendar is null || Today is null) return;
         Calendar.Reload();
+        Dialog.Form?.CheckClashes(again: true); // design 31, R11: an open edit form asks again after the calendar is read
         RefreshOverview();
         CheckReminders(_clock());
     }
@@ -2229,6 +2282,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         _dialogItem = item;
         _dialogCard = card;
         _dialogOrigin = DialogOrigin.Pending;
+        _reviseFromChat = false; // [C12]
         OpenDialog(DialogKind.IncomingDecision, Localizer.Get("Dialog.Incoming.Title"), item.Summary);
     }
 
@@ -2495,7 +2549,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
     /// acts on the card it was given (<paramref name="confirmed"/>, <paramref name="card"/>), never on
     /// the shared dialog fields, and closes the dialog only if it still shows this card.
     /// </summary>
-    private async Task ConfirmIncomingAsync(CardItem confirmed, CardViewModel? card)
+    private async Task<string?> ConfirmIncomingAsync(CardItem confirmed, CardViewModel? card)
     {
         try
         {
@@ -2506,7 +2560,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             {
                 SetToast(reason);
                 CloseIfShowing(confirmed);
-                return;
+                return reason; // [C12] design 22, 4.1: a card in the conversation shows it and keeps its buttons
             }
 
             // a portal card: what was written shows when the boards are read again (F1), never as a line made
@@ -2516,13 +2570,14 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
                 RemoveDecided(confirmed, card);
                 CloseIfShowing(confirmed);
                 ReloadBoards();
-                return;
+                return null;
             }
 
             // what was written shows when the data is read again (design 12, F9): no row made up by hand
             RemoveDecided(confirmed, card);
             CloseIfShowing(confirmed);
             ReloadBoards();
+            return null;
         }
         finally
         {
@@ -2542,12 +2597,23 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
             return;
         }
 
+        // design 31, R10 and R11: the form says what its date and times overlap; the item itself is left out (R5: waiting:{id})
+        var except = item.Ref is { Length: > 0 } reference ? $"waiting:{reference}" : null;
         Dialog.Open(DialogKind.PendingEdit, Localizer.Get("Revise.Title"), string.Empty,
-            BuildDialogButtons(DialogKind.PendingEdit), form: new PendingEditViewModel(draft));
+            BuildDialogButtons(DialogKind.PendingEdit),
+            form: new PendingEditViewModel(draft, (day, start, end) => _source.Clashes(day, start, end, except),
+                (day, start, end) => day < _clock().Date ? null
+                    : DayLoad.Of(_source.CalendarItems(day, day).Where(i => i.Ref != except), start, end)));
     }
 
     private void BackToDecision()
     {
+        if (_reviseFromChat)
+        {
+            FinishDialog(); // [C12] design 22, 4.1: from a card in the conversation there is no decision dialog to go back to
+            return;
+        }
+
         if (_dialogItem is { } item && _dialogCard is { } card) BeginIncoming(item, card);
         else FinishDialog();
     }
@@ -2566,6 +2632,15 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         // read the proposal again: its rows are rendered from what would now be written
         var reference = item.Ref;
         Cards[1].Refresh();
+        if (_reviseFromChat)
+        {
+            // [C12] design 22, 4.1: from a card in the conversation the decision dialog is skipped; the card is drawn again
+            FinishDialog();
+            RefreshChatCards();
+            SetToast(Localizer.Get("Revise.Saved"));
+            return;
+        }
+
         var again = Cards[1].Items.FirstOrDefault(i => !string.IsNullOrEmpty(reference) && i.Ref == reference) ?? item;
         BeginIncoming(again, Cards[1]);
         SetToast(Localizer.Get("Revise.Saved"));
@@ -2688,6 +2763,7 @@ public sealed partial class ShellViewModel : ObservableObject, ILocalizedViewMod
         _dialogItem = null;
         _dialogCard = null;
         _dialogOrigin = DialogOrigin.None;
+        _reviseFromChat = false; // [C12]
         Dialog.Close();
     }
 }

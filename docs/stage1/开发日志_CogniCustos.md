@@ -4224,7 +4224,7 @@ CogniCustos 是一个本地优先的个人 AI 学习助手，Windows 桌面程�
 ### 12-14 线 C：推送前复查的四处（协调会话裁定，Opus 做，Fable 复查）
 
 - 重要：问题是不是英文，改成和 `Of()` 看同一行（第一行有字的那行，前 200 字）。之前看整条消息，马来语问题下面贴一段英文会被当成英文问题，正确的马来语回答判错。
-- 别的语言的小词：问题和资料里出现过的词不算，大写开头、不在句首的词（人名）不算，词表去掉 et。"Tan Wei Ming, Yang Li, Lim Dan Ni and Ke Xin." 和 "Smith et al. 2020; Jones et al. 2021." 算英文，德语照旧判出来。
+- 别的语言的小词：问题和资料里出现过的词不算，大写开头、不在句首的词（人名）不算，词表去掉 et。"Goh Kai Ren, Yang Qiu, Ooi Dan Mei and Ke Lan." 和 "Smith et al. 2020; Jones et al. 2021." 算英文，德语照旧判出来。
 - `EvidencePick` 的 S 标签：' 和 ’ 后面的 s 不算标签，"There's 1 … S4" 读 4，"The page's 2nd line, [S5]" 读 5，小写 s4 照常。
 - `NamedModel.BorrowWhenNone`：只从本机（localhost、127.0.0.1、::1）借模型；设置里的地址不是本机，就不借，`--reader-check`、`--reader-evidence`、`--reader-node` 打一句要用 --model，返回 2（`NamedModel.NotLocal`）。
 - 自检加 2 条、原来那条加 5 项；撤掉每一处修复（问题看哪一行、人名不算、et、撇号、只借本机），对应的检查都报错。
@@ -4245,6 +4245,2466 @@ CogniCustos 是一个本地优先的个人 AI 学习助手，Windows 桌面程�
 - `build_publish.py`：照 R5 跑了，输出到临时文件夹。四个实测记录文件夹（11-27 到 11-30）和仓库里的逐个文件一样，不用拷。它的开发日志取自 `最新\` 下 12-10 的旧副本（3228 行，仓库里 4370 行），拷进来会丢掉 12-10 以后的记录，所以没拷。仓库里的这份第二轮起是直接写的，第一次推送以后就没再经过这个脚本。
 - 没验证的：别的电脑和断网的沙盒（要用户开）；真实窗口里点一遍（这次没开窗口）；第一次运行的计时（三条线并行，时间不算数）；3B 出德语是不是 Ollama 升级引起的（要装回旧版才能验，没做）；时钟往后拨时的界面测试（为了让全套界面测试单独跑，没跑完）。
 - 第 7–9 步（K、新克隆、隐私扫描）在这个提交之后做，结果在 `实测记录_2026-12-10` 和交接报告里。
+
+### 2026-12-14｜线 A｜使用说明 reminders 补「不会推到手机」（待定「12-14 提醒那篇补手机那半句」）
+
+- 为什么：第十批链路里有一句 "How do I set a reminder? Will it remind me on my phone?"，reminders 那篇没写手机，模型没有东西可照着答。
+- 照代码写：提醒是程序里的卡片（`ReminderRules`、`ReminderViewModels`），仓库里没有 Windows 通知、推送或同步的代码，所以写「只在这台电脑上、程序开着时，不会推到手机」。
+- 中文：最后一段改成「提醒只在这台电脑上、程序开着的时候出现，是程序里的卡片，不会推送到手机。」
+- 英文：最后一段改成 "Only on this computer while the app is open, never on your phone."。正文自检上限 700 字，原来已经 692，所以挤了两处：第 5 条去掉折叠按钮的 "at the top right"（第 3 条已经说卡片在右上角）；第 2 条 "overdue for the rest of that day" 改成 "overdue until that day ends"（意思一样，代码里逾期留到当天结束的午夜）。最后一句改成 "change the entry's time or the task's deadline instead"。现在 699 字。
+- 检查：编译 0 错误；使用说明相关自检 16/16，全量自检 681/681；--check 退出 0；界面测试的使用说明、帮助面板、语言文件 10 项全过（单独跑）。
+- 没做：没跑真模型再问一次手机那句；1.5B 编按钮的问题另交 Fable。
+
+### 2026-12-14｜线 B｜推送后修 1：secrets.json 读不出来时不再当成空的
+
+- 来由：12-14 推送前复查（第二次）列的「推送后、12-18 打包前修」第一项。旧代码读 secrets.json 出任何错都返回空表，下次保存一个密码就把别的密码都冲掉（早就有）。协调会话（Opus）定，重置后 Fable 复查。
+- 做法照 SettingsStore：
+  - 文件被占用就重试，用的是 `SettingsStore.ReadWhenFree`，同样的次数和间隔。重试完还占着，算不上坏，不留副本。
+  - 内容不是能读的 JSON：在旁边留一份 `secrets.broken-<时间>.json`，一次运行只留一份。用的是 `SettingsStore.TryKeepBroken`，这两个从 private 改成 internal。
+  - 读不出来时 `LoadSecrets` 返回 null，所有调用的地方都不写文件：保存、封存旧明文、读、删、列地址。
+- `SaveSecret` 现在返回 `SecretSave`（Sealed / NotSealed / FileUnreadable）。读不出来时，这次的密码只放在内存里，用到关闭程序为止。
+  - `Add` 告诉学生：「保存应用密码的文件读不出来（已留一份副本），这次的密码没有存下，只用到关闭程序为止」（中英两套）。
+- 测试 `secrets 12-14 review`（SecretSealChecks.cs）：
+  - 先存好一个密码，再把文件截成半截：添加另一个账户时，文件原样不动，留了 1 份副本，提示里说了，这次的密码本次能用。
+  - 用另一个句柄独占文件：保存等过重试后返回 FileUnreadable，文件原样，不多留副本，原来的密码还能打开。
+  - 撤掉修复再跑：失败（独占时旧代码写文件直接抛异常）。
+  - 没写进去的密码在一个静态表里，留到进程结束，所以这条测试用自己的地址；第一次和 Z2 (g) 用了同一个地址，互相影响过。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0。没改界面文字。
+
+### 2026-12-14｜线 B｜推送后修 2：邮件页封存不了时不再说「已加密保存」
+
+- 来由：12-14 推送前复查（第二次）「推送后、12-18 打包前修」第二项。应用密码框下面那行字原来是写死的「应用密码用这台电脑的 Windows 账户加密保存」，`SecretBox.Seal` 返回 null（没有保护器或封存失败）时也这么说。
+- 做法照云端密钥的 `CloudKeyNote`：
+  - 数据源新加 `EmailSecretNote()`，先试封一次，封不了就给新键 `Settings.Email.Secret.NotKept`：「这个版本不能加密保存应用密码，这次填的只用到关闭程序为止。」（中英一一对应，键 2180 对 2180）。
+  - 设置页加载时，和云端那行一起设好；接口给了默认实现，演示数据源不受影响。
+  - 添加账户时 `SaveSecret` 返回 NotSealed，提示里也说同样的话（修 1 加的 `SecretSave`）。
+- 测试：`--check` 加 `secret` 一步（SelfCheck.SecretNote.cs）：
+  - 有保护器时是「加密保存」；去掉保护器时是 NotKept；
+  - 添加一个编的账户后，提示里说了，这次能用，文件里没有它。
+  - 撤掉修复（写死那句）再跑：`--check` 退出码 1，「without False」。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0，相关界面测试 36 条全过（settings、email、mail、cut_off、knowledge_row、t6）。
+
+### 2026-12-14｜线 B｜推送后修 3：--voice-file 出错退出前也先打印开头三行
+
+- 来由：12-14 推送前复查（第二次）「推送后、12-18 打包前修」第三项。用法不对、文件不在、格式不是 16 kHz 16 位单声道时，原来直接打一行就退出，没有 build、model、time 三行。
+- 做法：
+  - `RunFilePathless` 里加了一个 `Stop`：先打开头三行（model 写「(not loaded) <--speech-model 的文件名，或 speech model>」，这时语音模型还没加载），再打那一行，退出码还是 2。
+  - 读 wav 的 IO 错误和格式错误（不是 wav、被占用）原来会带路径抛出去，现在接住，只说「cannot read <文件名>: <异常类型>」。
+- 测试：`--check` 的 header 那步多跑三种出错情况：文件不在、44.1 kHz 立体声、不是 wav 的文本文件。都要求开头三行齐全，而且不出现路径和用户名。
+  - 撤掉修复再跑：`--check` 退出码 1，不是 wav 那种直接抛 FormatException。
+  - 直接跑命令看过：文件不在、不是 wav 两种都先打三行，退出码 2。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0。没改界面文字。
+
+### 2026-12-14｜线 B｜推送后修 4：--reader-evidence 读文件的 IO 异常不再带路径打到 stderr
+
+- 来由：12-14 推送前复查（第二次）「推送后、12-18 打包前修」第四项。文件被别的程序占着或者没有权限时，IO 异常没人接，.NET 把异常连同完整路径打到 stderr。
+- 做法：
+  - `ReaderEvidenceCheck.Run` 接住 IOException 和 UnauthorizedAccessException。
+  - 开头三行还没打的话先补上（model 写「none (stopped before a model was chosen)」）；`EvalOutput` 新加了 `HeaderDone`。
+  - 再打一行「cannot read a file: <异常类型>」，不带异常的原文，因为原文里有路径。退出码 2。
+- 测试：`--check` 的 header 那步加一种情况：`--points` 的文件被独占着打开。要求开头三行齐全、说了读不了、没有路径。
+  - 撤掉修复再跑：`--check` 退出码 1，IOException 抛了出来。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0。没改界面文字。
+
+### 2026-12-14｜线 B｜复查后修 1：secrets.json「占用」和「坏了」分开处理
+
+- 来由：待定「12-14 推送后小修的复查」重要 2、小 3。38c1cd6 把「占用」和「坏了」当成一回事，问题有两个：
+  - 文件坏了以后原文件一直留在原地，以后每次保存都被拒；而且每次启动都多拷一份副本，因为 KeptBroken 只在一个进程里记。
+  - 文件被占用时，提示也说「已留一份副本」，其实没留。
+  - 协调会话已改判，这条照改判做。
+- 做法：
+  - `SecretSave` 拆开：FileBusy、FileBrokenReplaced、FileBrokenNotSaved，原来的 Sealed、NotSealed 不变。
+  - 占用（重试完还被占着）：照旧不写，这次的密码只用到关闭程序为止。提示里不提副本，告诉学生稍后再加一次就能存上。
+  - 坏了（读出来了但解析不了）：保存时把原文件改名挪开，名字是 `secrets.broken-<时间>.json`，重名就加 `-2`、`-3`，不覆盖已有的文件。然后当成没有文件，这次的新密码照常保存。提示里说已留副本，别的邮箱要重新输入密码。
+  - 改名失败（FileBrokenNotSaved）：退回不写。
+  - 只读不存的地方（启动时封存旧明文、读、删、列地址）不拷也不挪，所以反复启动不会多出副本。
+  - 文件坏了时，`SecretUnreadable` 对每个邮箱都返回 true，这样每个邮箱那行显示「请重新填写」，启动提示也会提到。
+  - `Add` 的返回值不变（说明接在后面）。新加 `AddAccount`，把说明单独返回，给界面用（复查后修 2）。还新加了 `NoteFor`。
+  - `SettingsStore.TryKeepBroken` 改回 private，`ReadWhenFree` 还是 internal。
+- 测试：12-14 那条改写了：
+  - 文件截成半截以后，重新建一次运行环境，不拷副本，这个邮箱读不出密码。
+  - 加一个邮箱：新密码存进了新文件，副本正好 1 份，提示里说了。再建一次运行环境，还是 1 份。
+  - 同一秒里再坏一次：多出第 2 份，名字不一样。
+  - 文件被独占时加邮箱：文件不动，不多副本，提示里没有「副本」两个字，说了被占用。解除占用后再存，能存上，前面存的也还在。
+  - 换回上一版 EmailAccounts.cs 再跑：失败，坏文件一直留着，新密码存不上。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0。界面文字没改（说明在 Core 里，中英两套）。
+- 已知局限（协调会话定，先不修）：删邮箱时文件正好被占用，这个邮箱的密码会留在文件里。不用「启动时删掉没有对应邮箱的密码」来修：settings.json 坏了会退回默认值，那时一个邮箱都没有，所有密码都会被删掉。
+
+### 2026-12-14｜线 B｜复查后修 2：加邮箱时的说明显示到设置页上
+
+- 来由：待定「12-14 推送后小修的复查」重要 1。
+  - `RuntimeShellDataSource.AddEmailAccount` 成功时返回 null，Core 给的说明全丢了，页面只显示「已添加」。丢掉的包括：没加密存下、文件被占用、旧文件已挪开。
+  - `EmailSecretNote` 只试了能不能封存，没看已存的密码读不读得出来。
+  - 自检只测了 Core，没测界面这条路。
+- 做法：
+  - `IShellDataSource` 新加 `AddEmailAccountWithNote`，返回「失败原因，说明」两项。它有默认实现：调原来的 `AddEmailAccount`，说明给 null，所以演示数据源和测试替身都不用改。
+  - `RuntimeShellDataSource` 实现了它，用的是复查后修 1 加的 `AddAccount`。
+  - `ShellViewModel` 加邮箱时用这个方法。有说明时显示新键 `Settings.Email.Added.WithNote`：「已添加 {0}。{1}」/「Added {0}. {1}」，键 2181 对 2181。加完后重新取一次密码框下面那行。
+  - `EmailSecretNote`：只要有一个邮箱 `SecretUnreadable`（别的电脑加密的，或者文件坏了），就先显示「这台电脑读不出保存的应用密码，请重新填写」。都读得出来时，才按能不能封存选「已加密保存」或 NotKept。
+- 测试：
+  - `--check` 的 `secret` 那步改走数据源接口，和页面调用的一样：
+    - 封存不了时，加邮箱带说明。
+    - 先存好一个邮箱，再把文件弄坏：那行变成「读不出」；再加邮箱，说明里说了留副本，副本 1 份。
+    - 再加一个邮箱：没有说明；那行不再是「读不出」。
+  - 新界面测试 `email_account_add_shows_what_happened_to_the_password`（RecordingSource 给一句编的说明）：有说明时状态里有地址和说明，没说明时只有「已添加」。
+  - 换回上一版 RuntimeShellDataSource.cs：`--check` 退出码 1。换回上一版 ShellViewModel.cs：这条界面测试失败，只显示「added me@usm.my」。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0，相关界面测试 37 条全过（settings、email、mail、cut_off、knowledge_row、t6）。
+
+### 2026-12-14｜线 B｜复查后修 3：--voice-file --after-llm 的模型文件不在或加载失败时不再崩
+
+- 来由：待定「12-14 推送后小修的复查」小 5。`--after-llm` 那段在开头三行之前，也没有 try。模型文件不在时，程序直接抛出未处理的异常，stderr 里有完整路径，也没有开头三行。
+- 做法：
+  - 先看文件在不在。不在就走 `Stop`：先打开头三行，再打「llm model not found: <文件名>」。
+  - 加载和第一次回答放进 try。出错也走 `Stop`，打「llm model could not be loaded: <文件名>: <异常类型>」。
+  - 两种退出码都是 2。
+- 测试：
+  - `--check` 的 header 那步加一例：`--after-llm` 指向一个不存在的 gguf，要求开头三行齐全、说了没找到、没有路径。
+  - 换回上一版 VoiceCheck.cs：`--check` 退出码 1，FileNotFoundException 抛了出来。
+  - 手动跑了一次加载失败（编的文本文件当 gguf，拿了模型锁）：退出码 2，开头三行加一行 LoadWeightsFailedException。
+- 发现（没修，记在待定）：加载失败时，llama.cpp 自己往 stderr 打了 6 行，其中一行带完整路径（llama_model_load: … failed to load model from <路径>）。
+  - 这是原生代码直接写 stderr，不经过 .NET 的 Console，Pathless 管不到。
+  - 要管就得给 LLamaSharp 设原生日志回调，超出这一项。
+  - 正常加载时原生日志里有没有路径，这次没查（要跑真模型）。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0。没改界面文字。
+
+### 2026-12-14｜线 B｜复查后修 4：--reader-evidence 的用法行和 NotLocal 退出前也打开头三行
+
+- 来由：待定「12-14 推送后小修的复查」小 7（原来就有）。用法行（返回 1）和两处 NotLocal（返回 2）直接打一行就退出，没有 build、model、time 三行，和 34 号稿 §5.5 不符。
+- 做法：`ReaderEvidenceCheck` 加了一个 `Stop(model, line, code)`，和 voice-file 的 `Stop` 一样：开头三行还没打就先补上，再打那一行，退出码照旧。
+  - 用法行：model 写「none (not started)」。
+  - NotLocal：model 写「none (no local model)」。
+  - 用法行一处，NotLocal 两处（RunPathless 和看提示词的那条路），都走 `Stop`。
+- 测试：
+  - `--check` 的 header 那步加一例：只给 `--reader-evidence` 不带参数，要求开头三行齐全，有用法行，没有路径。
+  - 换回上一版：`--check` 退出码 1，「(usage) does not start with build, model, time」。
+  - 直接跑命令看过：三行加用法行，退出码 1。
+  - NotLocal 这两处没有单独的例子：要造一个不在本机的 Ollama 地址的环境，这次没做。代码和用法行走的是同一个 `Stop`。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0。没改界面文字。
+- 已知局限（协调会话定，先不修）：删邮箱时文件正好被占用，这个邮箱的密码会留在文件里。见复查后修 1。
+
+### 2026-12-14｜线 B｜邮箱页空列表那句改成照实说
+
+- 来由：待定「12-14 邮箱页空列表那句改成照实说」。线 A 核实过，程序里没有用邮箱账号登录收信的代码。可账号列表空着时，那句话说「每天读取时会读最近若干天的新邮件」，和代码不符。
+- 做法：只改了 `Settings.Email.EmptyNote` 的值，键不变，中英文用的是协调会话给的原话：
+  - 中文：「还没有账号。这里可以保存邮箱账号和应用密码，并测试服务器能不能连上；程序现在读的是 Thunderbird 和邮件文件夹里的邮件，还不会用这里的账号收信。」
+  - 英文同义。
+  - 「回溯天数」「只抓未读」两个控件没动，交 Fable。
+- 版式：这行是 `TextWrapping="Wrap"`，长了会折行。
+  - 不过整个手填账号块现在是隐藏的（`ShowManualAccounts => false`，R35），所以这行字在应用里看不到，版式也乱不了。
+  - 同理，复查后修 2 的「加邮箱后的说明」在页面上现在也到不了，只在数据源和界面测试里测过。
+- 检查：编译 0 错误，键 2181 对 2181，全量自检 682/682，`--check` 退出码 0，相关界面测试 40 条全过。筛选是 settings、email、mail、lang、key、cut_off、t6、retrieval，里面有 mail_settings_say_only_true_things。
+
+### 2026-12-14｜线 B｜启动提示不再提邮箱应用密码（R35）
+
+- 来由：线 A 发现，协调会话裁定。启动提示（AppRuntime.cs）会说「这台电脑读不出保存的邮箱应用密码，请重新填写」，可是填密码的区块按 R35 藏着，学生没有地方填。会触发这句的有两种情况：
+  - 旧版本留在 settings.json 里的账号；
+  - 2bcb9ea 以后，secrets.json 坏了，每个账号都会触发。
+- 做法：
+  - 启动提示去掉邮箱那半句，只留云端密钥：「这台电脑读不出保存的云端模型密钥，请在设置里重新填写。」（中英两套）。
+  - 注释写明：R35 藏了这一块，程序不用这些账号收信，读不出密码不影响任何功能，学生也没地方重填，所以不提示；区块重新打开时再恢复。
+- 测试：`--check` 加 `start` 一步（SelfCheck.SecretNote.cs），通过 `AppRuntime.Build` 建两个编的数据文件夹。
+  - 第一个：一个旧账号，secrets.json 是坏的。这个账号确实读不出密码，但启动提示里不提邮箱。
+  - 第二个：settings.json 里放一个坏了的加密密钥。启动提示照旧说云端模型密钥读不出。
+  - 测完把 StartupNotices 还原。
+  - 换回上一版 AppRuntime.cs：`--check` 退出码 1，「notice mentions mail True」。
+- 检查：编译 0 错误，全量自检 682/682，`--check` 退出码 0，相关界面测试 33 条全过（notice、startup、start_、settings、email、mail）。
+
+### 2026-12-14｜线 B｜邮箱页空列表那句英文避开禁用词
+
+- 来由：合并点 1.11 卡在界面测试 wording_ban_list 上：「T5|en:Settings.Email.EmptyNote:a mail」。"a mail" 在 T5 禁用词表里（Program.LanguageFiles.cs）。2cc11f6 跑的 40 条相关测试里没有这一组，所以当时没测出来。
+- 做法：英文改成 "You can save an email account and its app password here…"，后半句不变；中文不动。
+- 检查：
+  - 编译 0 错误。
+  - 语言文件那组 4 条全过：language_placeholders_match、english_file_has_no_chinese、chinese_file_is_translated、wording_ban_list。加上邮箱页的，一共 13 条全过。
+  - 键 2181 对 2181。
+- 以后改语言文件的值，都要带上这一组。
+
+### 2026-12-14｜线 A｜K1：使用说明答的问题后面不再接 T43（22a §9.2 S6-3）
+
+- 来由：推送前链路回归第 6 条，1.5B 答 "How do I set a reminder? Will it remind me on my phone?" 时分路对（使用说明，reminders），回答后面却接了日历的 T43 "Nothing in your calendar or To confirm changed this time…"。
+- 原因：每轮结束的 `Settle` 只看这句话像不像要改日历（`AsksCalendar`："remind me" 算），没看这一轮走的是哪条路。S6-3 只管日历请求（意图是加、改、取消，或者走了规划那条路）；走使用说明的问题不是日历请求。
+- 改法：`CogniCustosRuntime.Ledger.cs` 的 `Settle` 里，这一轮的分路是 how-to 时直接放过（不加 T43，也不删模型的话）。`AsksCalendar` 本身没改，S6-3 的触发规则没动。
+- 测试：自检加一条「calendar S6-3 (K1, 12-14)」，用编好的模型回答：英文那句和中文「怎么设置提醒？提醒我的时间可以改吗？」都走使用说明，都没有 T43；同一个运行里「把周五的复习改到周六」照样有 T43，模型的「已经改到」照样删掉。去掉这次的改动，这条不过；加上就过。
+- 检查：编译 12 个项目 0 错误；全量自检 683/683；--check 0；界面测试里助手、使用说明、帮助面板 9 条全过（单独跑）。没改语言文件。
+- 没做：没用真 1.5B 重问那句英文（额度快到停止线）；1.5B 编按钮的问题照旧交 Fable。
+
+### 2026-12-16｜线 A｜C01：Core 的 `AnswerDates`，程序句子里的日期都照 R10、R11 写
+
+- 来由：25 号稿 S4（Core 那一半）、T3；外包任务 C01（12-16 改由线 A 做）。程序在对话里写日期有三种写法：`FrameMessages.Day` 自己拼；`ImageMessages.Day` 写 `12/18`、`2027/11/16`；提议句和列表写 `12/11（周五）`。R10 不许写 12/18：学生照着打回来，斜杠会被读成日/月。
+- 改法（代码在 `89ef1c6`）：
+  - 新文件 `src/CogniCustos.Core/AnswerDates.cs`：
+    - `Day`：「12月18日 周五」/ `Fri 18 Dec`；
+    - `Date`：同上，不带星期；
+    - `Clock`；
+    - `Range`：`19:00–20:00`，U+2013，不加空格；
+    - `When`：「12月18日 周五 19:00–20:00」/ `Fri 18 Dec, 19:00–20:00`，全天写「全天」/ all day；
+    - `Stamp`（R11）：「12月18日 14:05」/ `18 Dec, 14:05`。
+  - 不是今年、又不在今后 180 天内的日子带年份（R11）。中文星期用 `RelativeDates.ZhWeekdays`（改成 internal），英文用不变文化。语言取 `PromptLanguage.AnswerCode`；写按钮和卡片的地方传界面语言。
+  - 改成调它的地方：
+    - `FrameMessages.Day`、`When`；
+    - `ImageMessages.Day`（只剩转调）、`PastWritten`（改成收日期）、`WhichOne` 的列表和例子；
+    - `Image.cs` 的提示句和过期句；
+    - `Items.cs` 的 `ChoiceQuestion`、`ChoiceLabels`、原文日期已过的那句、`Sentence`、`Line`。
+  - `ChoiceLabel`（按钮过期时认按钮的正则）认新写法，旧的 `12/18` 也照认，因为以前的对话里还有旧按钮。
+  - 界面 `WhenText` 加 `StampDay`、`Stamp`（R11）。界面上改用它们的是 C11。
+- 测试：
+  - 自检新加「dates S4 (C01, …)」，线程文化设成 ms-MY，查这几样：
+    - `AnswerDates` 中英各种写法；
+    - 跨年：在 2026-12-10 说 2027-01-05 不带年，2027-08-01 带年；
+    - `FrameMessages.When`、`Day`；
+    - `ImageMessages.DateOnly` 里没有斜杠；
+    - 每种写法（带年、不带年、带星期、不带星期，中英）用 `ImageEvents.DatesIn` 读回来都是同一天；
+    - 两种语言的按钮字都算按钮。
+  - 去掉改动时这条不过：`FrameMessages.Day`、`When` 改回旧写法，英文少了逗号、远的日子没年份；`ImageMessages.Day` 改回 `MM/dd`，出现「2027/01/05」。
+  - 界面测试新加 T3 `dates_follow_the_one_format`，放在 `Program.LanguageFiles.cs`：
+    - ms-MY 下两种界面语言的 `WhenText.Date`、`Standalone`、`Stamp`、`StampDay`；
+    - 扫 `ViewModels` 和 Core 源码里以 MM/dd、M/d、MM-dd 开头的格式串。扫出的 10 处写进 `LanguagePending.txt`（格式是 `T3|文件:格式`），C11 做完清空。
+  - 改了的旧断言（原来都认旧写法的句子）：
+    - `ImageChecks`「a date of another year shows its year」：`11/26` 改成「11月26日 周四」，`2027/11/16` 改成「2027年11月16日 周二」，`2027/1/2` 改成「1月2日 周六」，`PastWritten` 的整句跟着改；
+    - `ImageChecks`「'arranged into the calendar'…」里 `PastWritten` 那句；
+    - `ImageChecks`「pasted text with '帮我在 <date> 加这节课'」的 `fixedText`；
+    - `ItemLogicChecks`「pasted text whose date differs」里的 `11/26` 改成 `11月26日`；
+    - 按钮字那一组加了四个新写法，旧的五个照留。
+  - `tests/calendar-cases.txt` 的 `says` 行里没有旧写法，不用改。
+- 检查：编译 12 个项目 0 错误；全量自检 684/684；--check 0；界面测试的语言组、日期、提醒、使用说明 26 条全过（单独跑）。没改语言文件的值。
+- 没做：
+  - 日期的前后对照截图（25 号稿 §7），照任务说明放到 C11 截。
+  - 三档真模型没跑：这次改的都是程序自己写的句子，不经过模型。
+
+### 2026-12-16｜线 A｜C02：打字的日期规则（22a D2–D5，T30）
+
+- 来由：22a §3.1 D2–D5；外包任务 C02（12-16 改由线 A 做）。打字里的日期有四个毛病：
+  - next Friday 一律算成下周五，本周五还没到也不问；
+  - 没写年、过了 7 天的日期被悄悄算成明年（「12月1号」在 12-10 说成了 2027-12-01，什么都不问）；
+  - 「12月18日周四」（18 日是周五）直接按 18 日出卡，星期对不上也不问；
+  - 「18号」读不出来；「帮我加上周六的聚餐」的「上」被当成上周，读成 12-05。
+- 改法（都在打字那条路，图片和通知不动）：
+  - `IntentFrame.Read`：
+    - 整句里只有 `next Friday`、而本周五还在今天之后：不取日期，给两个读法（按钮字用 `AnswerDates.Day`），流程问 T11；
+    - 写出来的日期旁边紧挨着星期、对不上：不取日期，给 `DateClash`（写的日期、按星期最近的那天），流程问 T10；
+    - 整句没有别的日期时，「18号」「18日」读成本月 18 日（`DayOnly`；后面跟楼、线、门、房、室、座、馆、院、内、后、前的不算）。
+  - `IntentFrame.PassedNext`：没写年的写出来的日期，今年那天已过，给出下一年那天；只说日的，给出下个月那天。
+  - 流程 `NextStepAsync`：
+    - T10 的按钮改成「按 12月18日 周五」「按 12月17日 周四」，第二个是离写的日期最近、星期对得上的那天（原来是从今天往后数的那个周四）；
+    - 有日期、没答过 T30、`PassedNext` 有值：问 T30「「12月1号」今年已经过去了。是说 2027年12月1日 吗？」，按钮「是，2027年12月1日」「不加」；
+    - 按「是」用下一年那天，按「不加」走原来的 T16。
+  - `FrameMessages`：加 T30、`YesDate`、`UseDay`、`WeekdayOf`。T30 和按钮的日期总带年份（`AnswerDates.Date` 加了 `withYear`），因为问的就是年份。
+  - `RelativeDates`：「加上」「记上」「排上」后面的「上」不算上周；「加上上周六」仍是上周六。
+- 测试：
+  - `tests/calendar-cases.txt` 加 22a §6 的 T01–T07、T18，另加 5 条补充：T04a、T04b、T05a、T06a（任务说明里的三条补充，加上 T30 按「不加」那条）。
+  - `CalendarCases.Codes` 加 T1、T10、T11、T30。
+  - 去掉改动时（三处判断关掉，`RelativeDates` 换回旧的正则），T03、T04、T04b、T05、T05a、T06、T06a、T07 不过；T01、T02、T04a、T18 原来就过。
+  - 测试框架的 S5 改了两处：按下的按钮字算学生说过的话（T11、T30 的日期出自按钮）；「18号」这种只说日的也读。
+  - 旧断言一条没改，`Program.cs` 第 1645 行那组照旧过。
+- 检查：编译 12 个项目 0 错误；全量自检 696/696（日历用例 52 条）；--check 0；助手、日历、日期界面测试 24/24。没改语言文件。
+- 没做：
+  - 三档真模型（`--ask-seq tests/calendar-cases.txt --cases --only T01,…`）留到合并点 1 之前和 C03、C23 一起跑。
+  - 图片和通知那条路「过了 7 天算明年」没动（`ImageInput.cs` 的 `rolled`、`RelativeDates.MonthDay`），照任务说明的「停下来问」写进待定。
+
+### 2026-12-16｜线 A｜C03：打字的钟点规则（22a K1–K6，T25、T26）
+
+- 来由：22a §3.2 K1–K6；外包任务 C03（12-16 改由线 A 做）。打字的钟点有这些问题：
+  - 7–11 点没带上下午（「明天 8:00 上课」）直接当上午；
+  - 模型没抄钟点时，「明天3点开会」只问「几点？」；
+  - 只说结束（「开会到五点」）读不出来，也不问开始；
+  - 跨午夜（「晚上10点到凌晨2点」）和结束比开始早（「下午3点到2点」）都读不出来；
+  - 今天、开始已过的不问。
+- 改法（都在打字那条路，图片和通知的读法不动）：
+  - `SpokenTimes.Backwards`：结束不晚于开始的时段，用它自己的三个正则（中文、英文 am/pm、24 小时），原来的读法一个字没改。结束带凌晨、am、第二天、次日、the next day 的，算「第二天」。
+  - `IntentFrame.Read`：
+    - K2：打字的 7–11 点没有上下午、am、pm，也没有 13 点以后的结束，算不清楚，问 T20；模型没抄钟点时，从整句读「3点」「at 3」。「一点」不算，免得「快一点」被当成钟点。
+    - K4：「到 / 至 + 钟点」「until / till + 钟点」，前面没有钟点、也不是「改到」「调到」这类，算只有结束，问 T25。
+    - K5：有「第二天」的，开始照读，结束记 23:59，原话的结束留着写说明；没有的，开始留着，问 T26。
+  - 流程 `NextStepAsync`：
+    - T25「「开会」几点开始？」；补上开始以后，结束照原话读，没带上下午的跟着开始走（K2 一头带词的规则：「下午三点」配「五点」是 17:00）。读出来还不晚于开始，就按 1 小时估。
+    - T26「「下午3点到2点」的结束比开始早。只记开始吗？」，按钮「只记开始」「不加」。
+    - K6：今天、开始时刻已过，问 T9，句子写到钟点（`T9At`：「12月10日 周四 15:00 已经过去了。还要加吗？」），按钮和 T9 一样。
+    - K5 的说明「原话到第二天 02:00；日历一天一条，先记到 23:59。」写在放进待确认的回答里，也写在提议的摘要里（待确认卡上「来自对话…原文：…」那段）。载荷的 from 和 `ImageOrigin` 都没动，见偏离。
+- 测试：
+  - 用例文件加 T08–T12、X03，另加 T08a（模型没抄钟点）、T10a（until 5pm）、T11a（10pm-2am）、K1a（三点半、七点一刻）；`Codes` 加 T20、T25、T26。
+  - 去掉改动时（K2、K4、K5、K6 的判断关掉）T08a、T09、T10、T10a、T11、T11a、T12、X03 不过；T08、K1a 原来就过。
+  - 测试框架 S5 也认打字才读的钟点（`IntentFrame.TypedClocks`：「3点」、「到五点」、跨午夜两头）。
+  - 旧断言一条没改。
+- 检查：编译 12 个项目 0 错误；全量自检 706/706（日历用例 62 条）；--check 0；助手、日历、日期界面测试 24/24。没改语言文件。
+- 没做：
+  - C18（图里 `3:00` 没带词问 T20）没写进这次：图片那条路现在直接出 03:00 的卡，带「上下午不清」的说明；C03 说图片那条路照旧，改它是 C06「不过的照 P 规则修」的事，移到 C06。
+  - 三档真模型留到合并点 1 之前和 C02、C23 一起跑。
+
+### 2026-12-16｜线 A｜C23：日期读法认马来文月份名
+
+- 来由：21 号稿 X1 最后两条（P2）；外包任务 C23（12-16 改由线 A 做）。马来文星期名已经认了（`AnyWeekday`），月份名还没认：「18 Disember 2026」读不出日期。
+- 改法：
+  - `ImageInput.cs` 的三组月份写法（首字母大写、全大写、全小写）加上 Januari、Februari、Mac、Mei、Julai、Ogos、Oktober、Disember，排在英文前面，免得「Julai」被「Jul」截断。Jun 本来就认。
+  - 全小写那组不放「mac」，和英文不放「may」一样：小写的「mac」多半是普通词。
+  - `MonthOf` 单独对上 Mac、Mei、Ogos、Oktober、Disember，这五个的前三个字母和英文不同；其余照旧按前三个字母。
+  - 匹配条件没放宽：照旧只在挨着日子数字时才算日期。邮件那条路（`InfoPoller`）和打字的 `RelativeDates.MonthDay` 没动。
+- 测试：
+  - 自检新加「x1 dates (C23)」，放在 X1 那组后面：
+    - 八个新月份名各一条，加「Khamis, 10 Disember」和全大写「18 DISEMBER 2026」；
+    - 两条不读出日期的：「Bring your Mac to class」「Mei and Mac are names」；
+    - 一条通知整行读成 12-17 14:00–15:00。
+  - 去掉 `MonthOf` 的改动时，这条不过（Disember、Mac、Mei、Ogos、Oktober 都读不出）。
+  - 旧断言一条没改。
+- 检查：编译 12 个项目 0 错误；全量自检 706 过 1 不过，日历用例 R01–R28、S01–S12 都没变；--check 0。不过的那条是「screen: a time-out…」，查一个慢模型 300 ms 超时，全量跑时别的线在跑模型，它判成了 Failed；单独跑两次都过，和月份名无关。没改界面和语言文件，界面测试没跑。
+- 没做：打字的 `RelativeDates` 本身不认「18 Disember」，照任务说明不加。打字那条路经过 `ImageEvents.DatesIn`，也会读到这些月份名。
+
+### 2026-12-16｜线 A｜C05：多轮、出卡前检查、模型认错（22a M、X、L）
+
+- 来由：22a §3.5–3.7；外包任务 C05（12-16 改由线 A 做；B 线的 C12、C19 和 C 线的 C13、C17 等它，所以排在 C04 前面）。M、X、L 组的用例一条都没有。先把用例补上，再改跑出来的毛病：
+  - M3：「改成三点」问了上午下午，没有沿用原卡；
+  - M5：回 T21 时没有按钮；
+  - X1：同一句说两遍，第二遍回「已改成…」；
+  - L2：模型编的标题被清空以后，直接问 T3，不先用程序剩下的字。
+- 改法：
+  - 用例跑法（`CalendarCases.cs`）：
+    - `Codes` 加 T3、T12、T14、T15、T16、T19、T21，片段取 `FrameMessages` 现有的字；
+    - 新期望 `= same`（上一张卡的 Id 还在，22a §5）、`= turn`（转给原来的路线、待确认条数不变，22a §5）、`= calendar N`（日历条数）。
+  - M5：`TypedFlowAsync` 取消那一步，卡还在等确认时回 T21，带一个按钮，就是卡片自己的「忽略这一条」/ "Ignore this one"（几张时是「全部忽略」），按了才撤。
+  - M3：卡在等确认时，「改成三点」这种没带上下午的钟点，照原卡的上下午读；时长跟原卡（14:00–16:00 改成 15:00–17:00），原来的结束是估的就仍按 1 小时。全天的卡照旧问 T20。卡已经确认的，照旧走到 T15。
+  - X1：改卡时，日期和起止都和原卡一样，就回「待确认里已经有这一条，没有再提。」，不回「已改成」。
+  - L2：新开一件事、模型没给标题（或给的标题不在原话里），先用程序剩下的字。剩下的只是请求的话（「帮我加个日程」剩「日程」）时，照旧问 T3。
+- 测试：
+  - 用例文件加 22a §6 的 M01–M10、X01、X02、L01–L06、T19、T20（三句拆成 T20、T20a、T20b）。X03 在 C03 已经写了，X04、X05 留给 C19。
+  - 改代码之前先跑了一次：M02、M05、M07、X01、L06 不过（M07 是没有按钮可按）。改完全过。M09 不过是我写错了期望（卡的标题带课号），改了用例的期望。
+  - 旧断言一条没改；S07、S06、(a′)、C1、S6 的用例照旧过。
+- 检查：编译 12 个项目 0 错误；全量自检 729/729（日历用例 84 条）；--check 0；助手、日历界面测试 22/22。没改语言文件。
+- 没做：
+  - 三档真模型留到合并点 1 之前和 C02、C03、C23 一起跑。
+  - M3 只管「没带上下午」的钟点。带了上下午的（「改成下午三点」）还是开始加 1 小时，没有跟原卡的时长，写进待定。
+
+### 2026-12-16｜线 A｜C04：一句话里几件事、几个日期（22a N1–N4）
+
+- 来由：22a §3.3 N1–N4；外包任务 C04（12-16 改由线 A 做）。原来只要读出几个日期或钟点，一律问 T11（模型的片段指了其中一个就直接用那个），也不按分句拆。所以：
+  - 「周五下午两点交流会，周六上午十点小组会」只出一张卡；
+  - 「周一和周三下午两点开会」直接记成周一；
+  - 「明天或者后天……」直接记成明天；
+  - 「15号到17号」一个日期也没读出来；
+  - 一句话四件事，照样出一张卡。
+- 改法：
+  - N2 拆句：新的一件事（不是补充）进 `TypedFlowAsync` 后，先按分句看（逗号、分号、句号、顿号、换行、还有、然后、另外、and、then、also；「和」不算）。有两句以上各自有标题、又有日期或钟点，就拆开：
+    - 开一张表，几件事在 `OpenFrame.Queue` 里排队，一件一件办（`QueueAsync`、`BeginThing`）；
+    - 齐的直接出卡；碰到第一件不齐的就问它，后面的等它办完再接着走（I2）；
+    - 没说日期的那件，沿用前一件的日期；
+    - 出了两张以上回 T5；
+    - 超过 3 件回 T31，一件都不提。
+  - 排队的那件还没出卡时，补充的话不当成改前面那张卡（`Queued`，R14 和 (a′) 都看它）。
+  - N1、N3：新的一件事照整句重读（`IntentFrame.Read(..., fresh: true)`）。读出几个日期或几个钟点，全部给按钮，模型的片段不再替学生选。
+    - 句子里有「或」「或者」「还是」「要么」「or」，或者是 D2 的 next Friday（`FrameReading.Choice`）：只给选项按钮。
+    - 其他情况另加「都加（N）」，动作号是 `all`。按了以后，每个日期（或钟点）各出一张卡（`ManyDates`、`ManyTimes`），回 T5。
+  - N4：「15号到17号」只取两头的日期（`IntentFrame.DayRange`），照 N3 办，按钮是「15号」「17号」「都加（2）」。
+  - T31 的字：中文照 22a 第 140 行。英文去掉了 "Please"，界面英文不用这个词，写的是 "That is a lot at once. Give one to three items at a time. Nothing was added."
+- 测试：
+  - 用例文件加 22a §6 的 T13、T14、T15、T16、T17，补 T17a（日期范围）、T31（四件事）、T14a（英文拆句）、T13a（英文 or）。T17 带「都加（2）」那一步，按了以后待确认 2 条，S5 每条都查读回的日期。
+  - 改代码之前跑过一次：T13、T14、T15、T16、T17、T17a、T31 都不过，T14 和 T15 只出一张卡。改完全过。
+  - 旧断言和旧用例一条没改。R01–R28、S01–S12、C02、C03、C05 的用例全过。
+- 检查：编译 12 个项目 0 错误；全量自检 738/738（日历用例 93 条）；--check 0；助手、日历界面测试 22/22。没改语言文件。
+- 没做：
+  - 三档真模型留到合并点 1 之前一起跑。
+  - 「12月15日到17日」这类带月份的范围没专门处理，走原来的读法，没核实。
+  - 排队时学生对等着的那件按「不加」或取消，后面排着的几件也一起丢了。按「都加」以后，过去日期 T9 只查第一个日期。这两件 22a 都没写，记进待定给 Fable。
+
+### 2026-12-16｜线 A｜C08：回答里把相对日期算错时补一行（22 号稿 R28）
+
+- 来由：22 号稿 R28、§6 步骤 19；外包任务 C08（12-16 改由线 A 做）。`FrameMessages.T24` 早就定义了，但没有地方调用。12-07 实测时，模型把「大后天」说成 12 月 27 日，学生看不出来。
+- 改法：
+  - 新文件 `CogniCustosRuntime.DateCheck.cs`。`RelativeDateLine` 先看学生这句：程序正好读出一个日期说法、又不带数字（「大后天」「下周一」「tomorrow」），就记下片段和算出的日期 D。读不出、读出两个以上、或者是写出来的日期，都不查。
+  - 模型的回答按句号、问号、感叹号、换行（英文句点后面跟空格或结尾）分句。某一句含这个片段，`ImageEvents.DatesIn` 在这一句上又读出不等于 D 的日期，就在整个回答末尾加一行 T24（日期是 C01 的 `AnswerDates` 写法），一次最多一行。模型的话不删也不改。
+  - 接在 `ChatReplyAsync` 里：每条路线都要过 `Settle`（S6 记账），T24 加在它前面，所以和 T43 同时出现时，T24 在前、T43 在后。程序自己写的话（`ByProgram`）不查。
+- 测试：用例文件加 W01–W07（编号不用 R28x，免得和原来的 R28 前缀撞）（假模型的回答用 `frame chat` 加 `reply`）：
+  - W01：「大后天是 12 月 27 日」，加 T24，写 12月13日 周日。
+  - W02：「大后天（12 月 13 日）有空」，不加。
+  - W03：说错日期的那一句里没有「大后天」，不加。
+  - W04：学生一句话里有两个日期说法，不查。
+  - W05：「12-27」写法：`DatesIn` 读不出不带年份的「12-27」，所以查不到，也不加（R28 第 5 点说读不出不算错）。
+  - W06：「27/12」写法：读得出，加 T24。
+  - W07：英文 tomorrow。
+  - 回退检查：注释掉 `ChatReplyAsync` 里那一行调用，W01、W06、W07 不过；恢复以后全过。
+- 检查：编译 12 个项目 0 错误；全量自检 745/745（日历用例 100 条）；--check 0；助手、日历界面测试 22/22。没改语言文件。
+- 没做：
+  - 回答里的其他日期（资料里来的、模型自己推的）照 R28 不查。
+  - 三档真模型留到合并点 1 之前一起跑。真模型说错日期是碰运气的事，所以这项的验收用的是假模型的回答。
+
+### 2026-12-17｜线 A｜C06：图片和通知的 18 条用例（22a C01–C18）
+
+- 来由：22a §6 C01–C18（P1–P10、D3、D4、K2）；外包任务 C06（12-16 改由线 A 做）。C18 是 C03 时挪过来的。这 18 条在用例文件里都没有，写出来一跑，四条不过：
+  - C06「下午那个」：不认钟点，又列一遍；
+  - C09「Fri 17 Dec 2026」：17 日是周四，没问就放了 12-17；
+  - C11 只有日期：回「没认出几点，没有提议」，没有候选，也不问 T2；
+  - C18「3:00」：直接放了 03:00，没问 T20。
+- 改法：
+  - P3（`Resolve`，新加 `NamedByClock`）：日期、标题都没定下来时，再按钟点认。认的是：
+    - 半天的字：上午、早上、中午、下午、晚上、傍晚、morning、afternoon、evening；
+    - 钟点：「两点」「2pm」。没说上下午的，按 12 小时制对。
+    对出唯一一条就放那一条。
+  - P5（新加 `IntentFrame.PictureClash`）：条目的日期和写在日期里或旁边的星期对不上。选中这一条时问 T10，句子是「图里写的 … 是周四，不是Fri。按哪个？」，按钮是「按 12月17日 周四」「按 12月18日 周五」。
+  - P6（`ImageEventScan.Undated`）：图里没有带钟点的条目时，只有日期、还没过去的条目当候选。选中后问 T2（几点 / 记成全天）。
+  - K2：图片或通知里的 1:00–6:59，那一行又没有上午、下午、am、pm 这类字的，选中时问 T20。
+  - 上面三种都是只有一条被选中时，由 `TakeItemAsync` 把条目交给表，照打字那几步问（T10、T2、T20）。答完以后放的还是图里那一条（`OpenFrame.Item`），地点、链接、标题都不丢，只换日期和钟点；来源记成 image 或 text，不记成 typed。
+  - 用例跑法：
+    - `> ` 后面的 `\n` 当换行，这样能写多行的贴通知；
+    - T10 的识别片段从「你写的」放宽成「写的 」，图里的 T10 是「图里写的」，C02 的 T07 照样过。
+  - 夹具 p8–p15 都是编的（课号 ABC123、ABC221、XYZ110），`make-pics.ps1` 加了 8 张图。重画时 p1–p7 也跟着重画了，p2 的字节变了，已经按 HEAD 换回原样。
+- 测试：
+  - 用例文件加 C01–C18，补 C04a（模型 which 和日期冲突）。
+  - 回退检查：换回改之前的四个 Core 文件，C06、C09、C11、C18 不过；换回新的全过。
+  - 旧的 R01–R28、S01–S12、T、M、X、L、K、W 组全过，旧断言没改。改了的只有上面说的 T10 识别片段。
+  - 自检 `ItemLogicChecks.cs` 的夹具 `future` 原来写死「Thursday, 17 December 明年」，现在按日期算星期。这条检查要的是「话和图一致就直接放」，断言没改。
+- 检查：编译 12 个项目 0 错误；全量自检先是 763/764。不过的那条是 items (#19)：它的夹具把明年 12 月 17 日写死成 Thursday，2027 年这天是周五，C06 以后图里星期对不上会先问。夹具改成按日期算星期以后，items 组 4/4；--check 退出码 0；助手、日历界面测试 22/22。没改语言文件。
+- 没做（都记进了待定）：
+  - C04a 照任务单「P3、P8 以 §9 为准」：程序按日期对出唯一一条就放卡，不照 P3 原文问 T7。
+  - 图里的标题只剩课号：p8、p10、p11、p12 的「group discussion」「field trip」「Assignment 2」「consultation」都丢了。标题不在 C06 的规则里，用例照现在的标题写。
+  - 贴通知时把「帮我加进日历」写在通知后面（最后一行），不算贴通知。现在只认请求在前、通知在后。
+  - 「都加」时，几条里有星期对不上、只有日期、钟点不清楚的，照读到的放，不一条条问。
+  - 数字日期配错星期（设计 21 的 X1），还是原来那句、不带按钮。只有写月份名的日期走 T10 加按钮。
+  - 真图片要内置识字的两个模型文件。本机 `D:\cc-work\models\ocr` 有，合并点 1 之前和三档真模型一起跑。
+
+### 2026-12-17｜线 A｜C11：列表时间不带星期、年份规则、其余写日期的代码归口（25 号稿 R11、R12、S4 界面一半、S9 日期部分）
+
+- 来由：25 号稿 R11、R12、§5 的三个键、S4 的界面一半、S9 的日期代码；外包任务 C11（12-16 改由线 A 做，Fable 清单记作 FB-02）；FB-02 的裁定是 40 号稿 §7（带不带星期只问一句「这一天，是学生要去、要交、要做的那天吗」，另有一张两栏表）。C01 留下 `LanguagePending.txt` 里 10 行 T3（`MM/dd`、`MM-dd HH:mm`、`M/d` 这类写法），这里清空。
+- 改法：
+  - 语言文件加 `When.Stamp`（`M月d日 HH:mm` / `d MMM, HH:mm`）、`When.StampDay`（`M月d日` / `d MMM`）、`When.StampYear`（`yyyy年M月d日` / `d MMM yyyy`），放在原有的 `<!-- 第二轮 25 -->` 下面，两份顺序一样。`WhenText.Stamp`、`StampDay` 改成读这三个键；没有语言文件（命令行检查）时用同样的写法。年份照 R11：不是今年、又不在今后 180 天内的才写。
+  - R11（什么时候发生的，不带星期）：门户的读取时间（`PortalText.When`，邮件的 `MailText.When` 跟着它）、邮件详情和列表的发信时间、知识库的加入日期、学习页的打开日期、读到的原文（`RawMaterial`）、门户回收站的读取时间和放进去的日子、隐私页两张记录表、沙盒的保存时间、搜索里 AI 笔记的记录时间。Core 里放进待确认时摘要上的时间、改了时间时的记录、Sample 里「你改过」的记录，走 `AnswerDates.Stamp`。
+  - R10（安排在什么时候，带星期）：门户「读到的日期」两头、回收站里截止和新时间、`StudyPlanText.When`（照 `WhenText.Standalone`：明天 19:00 / 12月18日 周五 19:00）、日历窗口选中那天的标题（原来是 `2026-12-17 周四`）、首页日历卡（标题和行，Demo 和 Sample 都改，现在界面上不显示，测试用它）、Demo 邮件里的「加进日历」、`ChangeRenderer` 四处退路（25 号稿 4.5）、AI 笔记 output 里的学习计划块、旧桌面壳的提醒。新加 `WhenText.Block`（一段时间：`12月18日 周五 19:00–20:00`）和 `DateAndTime`。
+  - 学习计划格子：每月 1 号那一格原来写 `1/1`，改成 `1月1日` / `1 Jan`（`WhenText.MonthDay`，星期在旁边已经有）。一周范围 `12/5–12/11` 是 R12 的例外，没动。
+  - 改过的每一处都照 40 号稿 §7 那张两栏表对过：邮件收到、门户读取、资料加入、操作记录、放进待确认的时间、「改成…（12月18日 14:05）」括号里的时间不带星期；日程、截止、学习计划哪天、门户作业截止、提醒卡的上课时间带星期。§7.4：提议标题里存的 `2026-12-18 14:00-15:00` 没动，待确认页、日历页显示的是载荷（`ScheduleFacts`、`FormatWhen`），没有一页直接显示存的标题。
+  - Sample 日历卡原来用 12 小时制（`7pm – 8pm`），改成 24 小时制和不带空格的 `–`。
+  - `LanguagePending.txt` 的 10 行 T3 删掉，只剩表头。
+  - 隐私页两张记录表的时间列原来固定 92 宽，旧的 `12-17 14:02` 放得下；新的 `12月17日 14:02` 正好顶到右边的标签，去年的记录写 `2025年12月18日 14:05` 会压到标签上（记录留 90 天，每年 1 月都会有）。改成按最长的时间定宽（最少 92），时间和标签之间空 12。40 号稿 §7.5 说因为去掉星期变窄的列不另调宽度；这一列是变宽了、放不下，不在那一条里。改之前 `no_text_is_cut_off_in_either_language` 两种尺寸都报了这 16 处（「12月16日 14:05 needs 94, gets 92」）。
+- 测试：
+  - T3 `dates_follow_the_one_format`：加 `Stamp` 的三种年份（今天设 2026-12-10：2027-01-05 不加年份，2027-07-01、2025-12-18 加年份）、`MonthDay`、`Block`；两种语言都查三个键在。源码扫描另查插值里的写法（`{x:MM/dd}`），C01 时只查 `"MM/dd` 这种，所以 Core 里放进待确认的摘要时间（25 号稿 4.3 表点过名）那时没看到。Core 的 `*Tools.cs` 是给模型读的（R12），扫描放行。
+  - 回退检查：知识库那一处换回 `"MM/dd"`、搜索那一处换回 `{at:MM/dd}`，T3 不过，两处都点了名；删掉中文的 `When.Stamp`，T3 也不过。换回新的全过。
+  - 新加界面测试 `privacy_record_times_fit_with_their_year_and_keep_clear_of_the_chip`：门户读取记录里放一条去年的、一条今天的，两种语言下时间都放得下、离标签至少 8、去年那条带年份。换回 92 宽的写法，这条不过。
+  - 跟着改的旧断言：邮件详情原来查发信时间是 16 个字（`yyyy-MM-dd HH:mm`），回收站页那一行原来按 `MM/dd HH:mm` 拼，两条学习计划测试按 `MM/dd` 拼日历卡的行；现在都按新写法。
+- 检查：编译 12 个项目 0 错误；全量自检 764/764；--check exit 0；界面测试（语言文件那一组、不截断、门户、回收站、邮件、搜索、日历、知识库、隐私、沙盒、学习、计划）第一次 153 过、2 不过（`no_text_is_cut_off_in_either_language` 1280×720 和 884×510，都是隐私页这 16 处）；时间列改了以后，隐私、门户读取记录、语言文件那一组、两种尺寸的不截断、t6 再跑 18/18。别的线在跑界面测试，全套界面测试留到合并点 1。
+- 前后对照图：放在 `D:\cc-work\a4\C11\before-zh`、`before-en`、`after-zh`、`after-en`，文件名两边一样。看得出变化的：knowledge-zh/en（加入日期）、inbox-mail-zh/en（发信时间）、sandbox-zh（保存时间不带星期，学习计划块带星期）、search-zh（日历行带星期，笔记行不带）、mail-original-zh、privacy-portal-log-zh 和 settings-privacy-zh/en（隐私记录；时间列改宽以后和「成功」隔开了）。
+- 没做（记进了待定）：
+  - Core 的 `*Tools.cs`（`schedule.week` 的「本周 12-14 ~ 12-20」、`audit.recent`、原文列表）照 R12 当给模型的字，没改。
+  - `InfoPoller` 里「时间：yyyy-MM-dd HH:mm」和沙盒想法记录的日期是存下来的原文和日志，没改。
+  - `Plan.When` 这个键现在没人用了。删键是 S10，这一版不做，留着。
+
+### 2026-12-16｜线 B｜G01：资料精读的概要和界面语言不一样时写一句，旁边给「重新生成」
+
+- 来由：外包任务改内部做 G01（原 K5，27 号稿 §10 第 7 条）。概要是按生成时的界面语言写的（`DocLecture.OutlineLanguageLine`）。之后换了界面语言，概要还是原来的语言，界面上什么也不说。
+- 改法：
+  - `ReaderViewModel` 记下这份概要按哪种界面语言生成（`_summaryLanguage`，只在内存里）。`ReadOutlineAsync` 在发出生成请求前取 `Localizer.Current`，`OpenPreview` 也一样。概要是空的、或只是原文摘录时记成 null。打开和关闭文件时清掉。「重新生成」没成功（取消、出错）时，旧概要和它的语言一起留下。
+  - `SummaryLanguageDiffers`：有概要、不是摘录、不在生成中，而且生成时的语言和现在的界面语言不同（只比 zh、en 这一段）。`SummaryLanguageText` 填语言名，语言名从现在界面的语言文件取。
+  - 换界面语言时，`ShellViewModel.RefreshText` 本来就调 `Reader.RefreshText()`，它最后 `OnAllPropertiesChanged`，这两个属性跟着刷新。另外 `IsReading`、`Summary`、`ApplyOutline` 变了也通知这两个属性。
+  - `ReaderPage.axaml` 概要下面加 `ReaderSummaryLanguage` 一块：这句话（会换行）和 `ReaderSummaryLanguageRegenerate` 按钮。按钮用现有的 `Reader.Regenerate` 和 `RegenerateOutlineCommand`，不另写生成。不自动重新生成。
+  - 两个语言文件末尾加三个键，注释 `<!-- 第二轮 27 -->`：`Reader.SummaryLanguage`「概要是用{0}写的。」/ "The summary was written in {0}."；`Reader.SummaryLanguage.Zh`「中文」/ "Chinese"；`Reader.SummaryLanguage.En`「英文」/ "English"。没用 `Lang.Chinese`、`Lang.English`：那是语言菜单里的自称，填进句子会中英混排。25 号稿 §4.1 词表里没有语言名，照任务第 3 步写。
+  - 不存盘，数据库不动，版本还是 20。
+- 测试：新文件 `tools/CogniCustos.Ui.Tests/Program.ReaderSummaryLanguage.cs`，用假资料服务数生成了几次，共三条：
+  - `reader_summary_language_line_shows_when_the_interface_language_changes`：① 同一种语言不显示。② 中文界面生成，换成英文后显示 "The summary was written in Chinese."，概要没变，生成次数没变；换回中文就不显示；中文界面、英文概要时显示「概要是用英文写的。」。③ 按「重新生成」，次数加一，这一块不显示。
+  - `reader_summary_language_line_never_shows_for_an_excerpt`：④ 只有原文摘录时不显示。
+  - `reader_summary_language_line_follows_the_switch_in_the_window`：在真窗口里用壳的换语言命令，这一块和按钮都显示，字对，按钮上是 "Regenerate"；点按钮后这一块消失。
+  - 把 `SummaryLanguageDiffers` 改成永远是 false 再编译：第一条和第三条不过（"after switching to English the line is hidden"、"after switching to English the line or its button is not shown"），摘录那条照过。改回来三条全过。
+- 检查：
+  - 编译 0 错误；全量自检 683/683；`--check` 退出码 0。
+  - 语言文件那组 9 条，加上两档字不被截断，共 11 条全过。键 2184 对 2184（多 3 个）。
+  - 界面测试全套：一个进程跑，552 条过、0 条不过。之后停在 `no_interface_text_left_in_the_other_language_1280x720`，那时进程内存 15.6 GB，30 分钟没有新的一行，按自己的 PID 关掉。没跑到的 7 条（这条、`search_box_keeps_room_for_the_clear_button_once_text_is_typed`、`t6_judgement_reports_…`、知识库行 4 条）单独跑，全过。第三条测试是全套跑完以后加的，单独和另外两条一起跑，全过。合起来 560 条全过，比 12-11 全套的 556 条多了 12-14 的一条邮箱测试和这三条。
+  - 重跑全套时进程每分钟涨 1.5 到 2 GB，涨到 13 GB 时机器只剩 3.5 GB 空内存，怕挤到别的线，按 PID 关了。全套跑不完的事记进待定。
+- 没做：概要的语言按生成时的界面语言算，不看概要的字本身。小模型偶尔不照要求的语言写，这时这句可能说错。照任务第 1 步，没有加看字的判断。
+
+### 2026-12-16｜线 B｜资料精读的图片型 PDF 不再要 Ollama（12-16 Fable 裁定）
+
+- 来由：待定第 437、438、447 行的裁定。资料精读打开没有文字层的 PDF 时，「读不读图片页」只看 Ollama（`ProbeVision()`），Ollama 没在运行就一页都不读，框选也不读。随包的识字模型（PP-OCRv3）其实读得了。
+- 原因（读代码看到三件事）：
+  - (a) 判断只看 Ollama，共五处：打开时（`var ready =`）、概要前两处（`!= Ready`、`== Ready`）、框选读图（`BoxFromPictureAsync`）。裁定写了四处，还有第五处：提问时框选的那道门 `_vision is { IsAvailable: true }`（`RuntimeReaderService.cs` 第 248 行），Ollama 关着时它也拦着，框选的字根本不读。
+  - (b) 读页用的是给日程图写的 `ReadImageAsync`。它在读出的字里找不到日期时会再问一遍 Ollama，所以 PDF 里每一页没日期的都白问一次。
+  - (c) `ReadImageAsync` 把 `_lastPicture` 换成 PDF 的页。之后在对话里点「换一种方式重读」，读的就不是学生发的那张图了。
+- 改法：
+  - 新文件 `src/CogniCustos.Core/CogniCustosRuntime.PagePicture.cs`，两个方法：
+    - `ProbePagePictures()`：自带识字能用，或者 Ollama 识图能用，就是 Ready。先问自带识字，因为问 Ollama 最多要等 2 秒。
+    - `ReadPagePictureAsync(png, ct)`：先用自带识字读，去掉空白后有 20 个字就用它。不到 20 个字时，Ollama 识图能用才再问；两边都读出字，用字多的那个。不碰 `_lastPicture`，照旧用 `_oneImage` 排队。
+  - `RuntimeReaderService.cs`：五处判断都改用 `ProbePagePictures()`，概要前那两处合成一次（`canRead`）。四处读页改用 `ReadPagePictureAsync`。框选读不出字时，只有 Ollama 能用才把图本身交给模型看，和原来一样。`Keep` 存的模型名改成真正读出这一页的那个（以前不管谁读的，都存 Ollama 识图模型的名字）。
+  - `RuntimeShellDataSource.Knowledge.cs` 导入那一处改用 `ReadPagePictureAsync`。导入以前也是先用自带识字，所以没有 Ollama 也能导入；这次改的是 (b) 和 (c)。
+  - `docs/release/README-run.md`：中文那句加「扫描版 PDF 在资料精读和知识库里也这样读」。英文那句原来说读图里的字要 Ollama，和中文不一致，照中文重写。
+  - 没改界面和语言文件。界面靠 `CanReadPictures` 决定框选图片时说什么，它现在跟着 `ProbePagePictures()` 走。
+- 测试：
+  - 自检两条（`PagePictureChecks.cs`）：
+    - 自带识字读满 20 个字的页不问 Ollama；读完页以后点对话里的「换一种方式重读」，Ollama 读到的还是学生发的那张图。
+    - 不到 20 个字时问 Ollama、用字多的；Ollama 读得更少时留自带识字的字；Ollama 没在运行时用自带识字的字，Ollama 一次也没被叫去读；自带识字没读出字、Ollama 也没运行时，结果是「没读出」不是「没有读图的」（下一页照读）；两样都没有时是「没有读图的」；`ProbePagePictures` 三种情况对。
+  - `--check` 加一步 `pages`：Ollama 关着、只有自带识字，扫描版 PDF 能读（`CanReadPictures`）、3 页都读、有标记、框选读出字、重新认一页、Ollama 被叫 0 次、存下的模型名是 PP-OCRv3、导入知识库也读了 1–3 页。
+  - 反证：
+    - 把 `ReadPagePictureAsync` 改回走 `ReadImageAsync`，两条自检都不过：页被送去 Ollama，重读读到的是 PDF 的页。
+    - 把 `RuntimeReaderService.cs` 和导入那个文件换回改前的样子：`pages` 一步不过（能读 False、读了 0 页、框选 False），`--check` 退出码 1。导入那一项改前也过，原因见上。
+    - 都已改回。
+  - 真跑（`--reader-check`，和程序一样用 `AppRuntime.Build`）：新数据夹，设置里 Ollama 地址是一个关着的端口，内置 1.5B，自带识字。打开一份编的 3 页扫描版讲义（ABC123 第 3 讲，图片、没有文字层）：3 页从图片读出；有概要；页名是 "ABC123 Software Engineering"、"Use case descriptions"、「第3讲小结」；框选第 1 页上半部分，读出 333 个字并作答；存下的模型名三页都是 PP-OCRv3。改前的程序（反证时编出来的那一版，我忘了重编就先跑了一次）在同一个数据夹里，概要只有「这份文件没有可读的文字层」，框选读出 0 个字。
+- 检查：编译 0 错误；全量自检 685/685（多了这两条）；`--check` 退出码 0（新的 `pages` 和原来的 `pictures`、`ocr` 都过）。界面测试没跑：界面测试项目只引用界面项目，这次没改界面代码和语言文件。
+- 没做：真窗口没点。要控制程序窗口的授权卡片没人点，超时了，等用户在时或在最终包上补点（关掉 Ollama、打开扫描版讲义、看概要、框选提问）。08 已知局限那一行等提交以后改。
+
+### 2026-12-17｜线 B｜C10：路线依据 `frame-*` 在界面上的文字（22 号稿 §5）
+
+- 来由：外包任务改内部做 C10。界面用 `Localizer.Get("Assistant.Route.Basis." + basis)` 取依据的字，语言文件里只有 8 个依据键。Core 的意图表会给出 11 个 `frame-*` 依据（`RequestClassifier.FromFrame` 3 个，`FrameFlow` 4 个，加上 `"frame-" +` 动作拼出的 4 个），图片那条路给 `picture`、`picture-only`。这些都没有键，回答的悬停提示和 AI 笔记页的依据行会出现 `!Assistant.Route.Basis.frame-ask!`。
+- 改法：
+  - 两份语言文件末尾加 14 个键，注释 `<!-- 第二轮 22 -->`：
+    - 依据 13 个：`frame-ask`「是提问」、`frame-chat`「是聊天，没要求改动」、`frame-change`「要加、改或取消日程或任务」、`frame-add`「要加一条日程」、`frame-supply`「补上或改动正在加的那一条」、`frame-pick`「从列出的几条里选了一条」、`frame-cancel`「要取消正在加的那一条」、`frame-light`「本机模型读意图太慢，这句没读」、`frame-failed`「本机模型没读出意图」、`frame-c1`「要改某一条日程，程序先在日历和待确认里找了」、`frame-c1-one`「要改日历里的一条日程，只找到这一条」、`picture`「带了图片」、`picture-only`「只发了图片」。英文对应写，用 calendar entry、To confirm、local model、picture。
+    - 模板 1 个：`Assistant.Route.Tip.Frame`「分类：本机模型 {0} 读出的意图（{1}）」/ "Sorted by the local model {0} from the intent it read ({1})"。
+  - 意思是读代码定的：`frame-light` 是前三次读意图的中间值超过 8 秒以后不再读（`FrameLight`）；`frame-c1` 是要改的东西在日历和待确认里找了，只找到一张卡片就改卡片，没找到或找到几条就问（`ChangeMissingAsync`）；`frame-c1-one` 是日历里正好找到一条，交给改日程的那条路，这一轮不出新卡片（`TurnWords.RefuseAdds`）。
+  - `RouteText.Basis`（`AnswerRoute.cs`）：本机模型读出意图的 `frame-*`，而且路线上带着模型名，用新模板。`frame-light` 和 `frame-failed` 不是模型读出的，照旧用「分类：按规则（…）」。原来所有依据一律套「按规则」，模型读出的也说成按规则。
+  - 不动 Core，数据库不动，版本还是 20。
+- 测试：`Program.Routes.cs` 加 `every_route_basis_has_words_and_says_who_sorted_it`。
+  - 依据值不写死，从 Core 源码里扫：`new RouteDecision`、`Made` 的第二个参数（三目运算的两个值都算），`new RouteTrace` 的依据，`undecided with { Basis = … }`，所有 `"frame-…"` 字面值（后面跟 `+` 的不算），再加上 `IntentFrame.Acts` 里每个动作拼成的 `frame-` 值。
+  - 先核对已知的 23 个都扫到了，免得正则失效时测试空过。
+  - 再在中英文下逐个检查：依据取得到字，整句里没有 `!`。模型读出的 `frame-*` 要写出模型名，而且不以「按规则」开头。`frame-light`、`frame-failed` 要以「按规则」开头。
+  - 反证两次：删掉英文的 `frame-c1-one` 键，测试不过（"en: no words for frame-c1-one"）；把模型那一支关掉，测试不过（"zh: frame-add must name the model that read it"）。两次都按备份逐字节复原。
+- 检查：
+  - 编译 0 错误；`--check` 退出码 0。
+  - 语言文件那组 9 条，加上两档字不被截断、日期格式、路线的另外两条，共 15 条全过。
+  - 合并 tf/stage1 后（`f25a2ad`）：全量自检 740/740，`--check` 退出码 0。
+  - 界面测试全套分三段跑，结果记在进度里。
+
+### 2026-12-17｜线 B｜C22：仓库的 22a 补 §9.2，T21 的按钮字改成「忽略这一条」
+
+- 来由：外包任务改内部做 C22（原 K9）。仓库的 `docs/calendar-rules-22a.md` 有 §9 和 §9.1，没有 §9.2（搜不到 T43）；第 97、124 行还写 T21 的按钮「不要这一条」，代码早已是「忽略这一条」/ "Ignore this one"。
+- 改法：
+  - 先在整个仓库搜「不要这一条」：只有这份文档的两行，`src`、`samples`、`tools`、`tests` 里没有认这句的测试或正则。
+  - 第 97、124 行只把「不要这一条」换成「忽略这一条」，同一行别的字不动。
+  - 把 22a 设计稿第 404–407 行（`### 9.2 补（12-10 18:40）`、空行、两条）原样接在文件末尾，前面留一个空行。§9.2 里「全文在 `待定_第二轮.md` 第一节」照原样抄，不补全文。
+- 检查：
+  - `git grep -n "T43" -- docs/calendar-rules-22a.md` 查到第 407 行；`git grep -n "不要这一条" -- docs/calendar-rules-22a.md` 查不到。
+  - `git diff -U0` 只有三处：第 97 行、第 124 行、末尾加 5 行（空行和 4 行）。
+  - 末尾 4 行和设计稿第 404–407 行逐字比对（`diff`，去掉行尾回车后比），一样。
+  - 编译 0 错误；全量自检 740/740；`--check` 退出码 0。文档改动，跑一次确认。
+
+### 2026-12-17｜线 B｜FB-31 (1)：7 天条每天的宽度下限从 112 降到 100
+
+- 来由：Fable 12-16 裁定 FB-31 (1)（待定第 419 行）。1280×720 开着助手时页面给 7 天条 738 宽，原来每天至少 112（7×116=812），放不下，要横向滚。降到 100 后 7×(100+4)=728，放得下。PageMargin 和内边距不动。
+- 改法：`ShellView.Canvas.cs` 的 `StripMinWidth` 改成 `7 * (100 + 4)`；`ShellView.axaml` 和 `FitWeekStrip` 的注释跟着改。
+- 测试：`Program.Canvas.cs`
+  - `wide_page_at_1280x720_keeps_the_panel_column_and_a_whole_week` 开助手那一步原来是「可以滚」，照裁定改成「不能滚」（`mayScroll: false`）。
+  - `AssertWeekFits` 的下限 112 改 100，放得下的界限 812 改 728。
+  - 反证：代码改回 112、测试不动，这条不过（"the week scrolls sideways: 812 > 738"）；按备份逐字节复原。
+- 检查：编译 0 错误；`--check` 退出码 0；`Program.Canvas.cs` 里 27 条，加上两档字不被截断，29 条全过（两种语言的截断测试是裁定要的条件，过了，不用退回 112 加横向滚动）。
+
+### 2026-12-17｜线 B｜FB-31 (2)：检查这台电脑第 13 行，只在真的要复制模型时才说「第一次用内置模型前要复制一份模型」
+
+- 来由：Fable 12-16 裁定 FB-31 (2)（待定第 419 行；问题在待定第 49 行）。原来路径里有中文、`ProbeMirror()` 找得到地方，就写「有」加「第一次用内置模型前要复制一份模型」。可是这台电脑有 8.3 短路径时模型直接读，不复制（`ebc5969` 包在中文文件夹里实测过），那句话不对。
+- 改法（`samples/CogniCustos.Sample/EnvCheck.cs`）：
+  - `PathRow` 改成接收程序文件夹、内置模型的路径（`runtime.LocalModels.FindBuiltIn()`，和第 5 行同一个）、`MirrorPlan`、`ProbeMirror`，方便测。
+  - 程序文件夹没有中文：照旧「没有」。
+  - 有中文、模型文件在、`MirrorPlan(模型路径)` 是 null（有英文短路径、数据文件夹是英文路径、或者已经复制过）：通过，值写「有，能直接读」/ "yes, read directly"，不加那句。
+  - `MirrorPlan` 不是 null，或找不到模型文件：照旧，`ProbeMirror()` 找得到地方就通过并加那句，找不到就没通过、请把文件夹移到英文路径。
+- 测试：`EnvCheck.PathRowTest`，`--check` 里新的一步 `envcheck : path row`，用假的 `MirrorPlan`、`ProbeMirror` 试五种：能直接读、要复制、要复制但没地方、没有模型文件、英文路径。
+  - 反证：把「能直接读」那一支关掉再编，这一步不过，`--check` 退出码 1；按备份逐字节复原。
+  - 真的 `MirrorPlan` 在中文文件夹上的行为，自检原来就有一条（`ReviewFixChecks`）：有英文短路径时返回 null，没有时给出复制计划。这次自检的临时中文文件夹在 C 盘，没有英文短路径，走的是后一种。
+- 检查：编译 0 错误；`--check` 退出码 0。
+- 没做：没在中文文件夹里真跑 `--env-check`。它的 Thunderbird 那一行会读 Thunderbird 的配置文件夹，规矩不让碰。放进最终包的走查：把包解压到中文文件夹，设置 › 通用 › 检查这台电脑，看第 13 行。
+
+### 2026-12-17｜线 B｜FB-17 (iii)：没找到依据的那句改成「没有自动找到对应的句子，请对照原文看。」
+
+- 来由：Fable 12-16 裁定 FB-17 (iii)（待定第 426 行；英文去掉 Please，待定第 526 行）。原来那句「原文里没找到对应的句子」/ "No matching sentence found in the source" 把没找到说成原文没有；1.5B 上常常是程序没找着。
+- 改法：
+  - `Reader.Evidence.NotFound` 两份语言文件的值：「没有自动找到对应的句子，请对照原文看。」/ "No matching sentence was found automatically. Check it against the page."。键不变，三档模型都用这一句。
+  - 使用说明 `docs/user-guide/zh/reader-evidence.md`、`en/reader-evidence.md` 第 3 条引了原来那句，跟着改。不改的话 `guide_names_buttons_as_the_interface_does` 不过（使用说明里引的名字要和界面一字不差）。
+- 测试：`evidence_runs_after_a_result_can_be_skipped_and_compared_again` 加一条：没找到的那一点，中文要有「没有自动找到」和「对照原文」，英文要有 "found automatically" 和 "against the page"。
+  - 反证：两份语言文件换回原来那句、测试不动，这条不过（"zh: a point with none reads '原文里没找到对应的句子'"）；按备份逐字节复原。
+- 检查：编译 0 错误；语言文件那组 9 条、两档截断、使用说明那条、依据 3 条、导图和节点卡片 16 条，共 31 条全过（含 wording_ban_list）。
+
+### 12-16 线 C：[C07] R25 的自检（外包任务改内部做）
+
+- 查过：自检里没有专门测 22 号稿 R25 的（"R25" 的几处是别的稿子的编号），代码 `TurnWords.Hold` 已经有，不用补。
+- `FrameFlowChecks.cs` 加两条：假模型在 `schedule.add` 里把日期写成 12-23，学生说的是「12 月 22 日」，提议里是 12-22，回答带 T23；一句话里有 12 月 22 日和 12 月 23 日两个日期时不查，模型写的 12-24 留着，没有 T23。
+- 把 `TurnWords.Hold` 里 `date = shown;` 注掉，第一条报错，第二条照过。
+- 检查：编译 0 错误，自检 685/685，`--check` exit 0。没动界面和文字表，没跑界面测试和语言组。
+
+### 12-16 线 C：[C14] 发送前检查改用约束输出（步骤 12）
+
+- 原来：`SensitiveContentChecker.ScreenAsync` 用 `CompleteAsync` 问本机模型，回答交给 `ParseVerdict`。
+- 做了：本机模型能约束输出（`IConstrainedModelProvider`，内置模型和 Ollama 都是）时，改用 `CompleteConstrainedAsync`，只能回 `{"verdict": "…"}`，值只能是 `NO` 或 `YES:` 加六个现有类别之一（password、id_number、contact、bank、health、other；类别本来就是代码里的固定数组，不用停下来问）。内置模型照 GBNF，Ollama 照 JSON schema。取出的值再交给 `ParseVerdict`，`ParseVerdict` 没改。约束路径下回答不是这个形状就算检查失败（和原来读不懂一样，发送前要问学生）。不能约束输出的模型走旧路。
+- 自检（`ScreenChecks.cs`，2 条）：能约束的模型只被约束地问了一次、没走普通问法，`YES:bank` 读成 bank；它回「是：成绩」算失败、不算标记；不能约束的模型照旧，「是：成绩」由 `ParseVerdict` 读成 other；七个值都能读、表外的值不认。
+- 退回检查：让约束那一支永远不走，第一条报错，第二条照过；已恢复。
+- 真模型（`--screen-table`，内置 1.5B，20 句编的话，临时数据目录，拿了模型锁）：
+  - 约束（JSON 形状）：12 句敏感的全标出，0 漏；8 句正常的标错 2 句（第 13 句「怎么修改学校门户的密码？」password，第 17 句「银行家算法是怎么避免死锁的？」bank）。20 个回答都读得出，没有一个失败。
+  - 同一张表在改动前的代码上（临时工作树，提交 15cbfb1）：12 句全标出，0 漏，标错 1 句（第 13 句）。其余 19 句的结果和类别跟约束版一样，只差第 17 句。
+  - 也试过让内置模型只输出光秃秃的一行（`NO`/`YES:类别`，不包 JSON）：同样标错 2 句（第 13、20 句），还改了第 9、10、12 句的类别。所以用回 JSON 形状。
+  - 三次都和别的线同时跑，时间不算数，不写进报告。
+- 检查：编译 0 错误，自检 695/695（和 C15 一起跑），`--check` exit 0；没动界面和文字表。输出 D:\cc-work\home-c\c14\。
+- 代价记进 `待定_第二轮.md`：约束以后这张表多标错 1 句（只会让学生发送前多被问一次，不会漏）。
+
+### 12-16 线 C：[C09] 兜底小条（R20）和轻模式（R26）
+
+- 原来：轻模式的代码有（`NoteFrameTime`、`FrameLight`），没有自检；小条没做，`ChatReply` 里没有 `Chip`。
+- 做了：
+  - `ChatReply.Chip`（`ChatAction`，动作号 `chip:N`）。逻辑在新文件 `CogniCustosRuntime.Chip.cs`：意图表把这一轮交回原路（ask、chat、失败、轻模式），这一轮什么都没放进待确认，整句里程序正好读出一个将来的日期和一个上下午清楚的钟点，就出小条；字是「日期 开始时间」。两个日期、两个钟点、上下午不清楚、没有钟点、已经过去的时间都不出。不看关键词。
+  - 点小条走 `ChatChoiceAsync`（R19 那条按钮的路，不问模型）：用这句话的日期和钟点、意图表核对过的 `title_text` 走 R10；没有标题时问 T3。小条只活到下一句打字，之后再点回 `Expired` 那句。
+  - 轻模式的 `Basis` 原来只在规则没分出类时才是 `frame-light`；规则分出类时（比如「…有课吗」分成 question）记的是规则的依据。现在一律记 `frame-light`，路线照规则的走。
+  - 界面：`AssistantReply.Chip`（`ReplyChip`）、`IShellDataSource.PressChipAsync`（默认返回 null）、`RuntimeShellDataSource` 接到 `ChatChoiceAsync`；回答下面一个 `mini ghost` 小按钮 `AnswerChip`。按了以后小条消失，按钮上的字作为学生的一行出现，程序的回答替换等待气泡。演示数据源只在它那句「明天下午三点…吗」下面出小条，按了问 T3，不放任何东西。
+- 和设计稿不一样的地方：22 号稿没画小条的样子，照 24 号稿 §3.3 次要操作用 `mini ghost`。
+- 自检（`FrameFlowChecks.cs`，4 条）：7.1「考试是12月20日吗」0 条、没有小条；7.1「明天下午三点有课吗」0 条、有小条（12月11日 周五 15:00）；步骤 16 注入三次 9 秒后同一句不调意图表、有小条、`Basis` 是 `frame-light`；点小条后待确认 1 条，日期 2026-12-11、开始 15:00，再打一句后点第二个小条回 `Expired`、不多放。
+- 界面测试（`Program.Chip.cs`，2 条）：小条在回答下面、字对、是 `mini ghost`；按一次到数据源一次、小条消失、程序的回答显示出来。
+- 退回检查：把 `WithChip` 那行去掉，「有小条」的三条报错，「没有小条」那条照过；已恢复。
+- 检查：编译 0 错误（Core、Selftest、Sample、Ui、Ui.Tests）；自检 689/689；`--check` exit 0。界面测试全套跑到第 548 条都过、0 条失败，提交时还在跑（两种语言的裁切检查很慢）；这一遍编译早于 `Program.Chip.cs`，小条那 2 条界面测试不在里面。输出 `D:\cc-work\home-c\c09\`。
+- 这一节是读 40 号稿以前做的；和 40 号稿 10.1 第 2 条不一样的地方在下一个 [C09] 提交里改。
+
+### 12-16 线 C：[C15] 门户词只在 act = ask 时先查门户状态（步骤 13）
+
+- 原来：问答那段只要 `!changing && IsPortalQuestion` 就先调 `portal.status`，不看意图表。
+- 做了：`RouteDecision` 加 `FrameAct`，只在 `RequestClassifier.FromFrame` 里填意图表的 act。先查门户的条件加上 `FrameAct is null or "ask"`：走过意图表的轮只有 ask 先查；没走意图表的轮（没有本机模型、意图表失败、轻模式）照旧。
+- 自检（`FrameFlowChecks.cs`，4 条）：「门户上明天有作业要交吗」读成 ask，先查了；「把门户上的作业加进日历」读成 add，没先查；「门户上的那个测验下周三截止」读成 add，没先查；只有云端模型（不走意图表）时门户问题照旧先查。
+- 和任务写的不一样：
+  - 任务里的 ask 例句「门户上明天有课吗」不算门户问题（`IsPortalQuestion` 的到期词里没有「课」），改前改后都不会先查；没加词，用「门户上明天有作业要交吗」代替。
+  - 任务里的 add 例句「把门户上的作业加进日历」以「把」开头，原来就被 `IsChangeRequest` 拦下，改前也不先查，退回检查失败不了。另加「门户上的那个测验下周三截止」（不是命令句），这条才是改动真正影响的。
+- 退回检查：去掉 `FrameAct` 条件，「门户上的那个测验下周三截止」那条报错，其余三条照过；已恢复。
+- 检查：编译 0 错误，自检 695/695，`--check` exit 0；没动界面。输出 D:\cc-work\home-c\c14\（和 C14 同一次）。
+- 这一节是读 40 号稿以前做的：这里 chat 也不先查门户；40 号稿第 10 节改成只有 add、change、cancel、supply、pick 不先查，ask 和 chat 照旧先查，在下一个 [C15] 提交里改。
+
+### 12-16 线 C：[C14] 撤回（40 号稿第 10 节，Fable 12-16 22:5x 裁定）
+
+- 做了什么：c85d4f3 的代码改动撤回。`SensitiveContentChecker.cs`、`ScreenChecks.cs` 回到 c85d4f3 以前的样子：发送前检查照旧用普通调用问本机模型，回答交给 `ParseVerdict`。
+- 为什么：40 号稿第 10 节把 C14 改成「不进」。量出来（内置 1.5B，20 句）漏的还是 0，旧路也没有一句「没做成」，标错从 1 句变成 2 句，没有变好；第 11 节第 4 条：换做法、学生看不出分别的，量出来没有变好就不合。提示词和类别说明都不改。
+- 更正上面「[C14] 发送前检查改用约束输出」一节：「还改了第 9、10、12 句的类别」应为第 9、10 句（第 9 句 other → contact，第 10 句 id_number → contact）；第 12 句三次都是 contact。代码注释里写的「三个类别」也是两个，那段注释已随代码撤回。
+- 已知局限写在下面「偏离和没做」一节。
+- 最终包跑 60 句那张表时，旧路要是有「没做成」的，归 38 号稿 1-8 再做（40 号稿第 10 节）。
+
+### 12-16 线 C：[C15] 照 40 号稿第 10 节改一处：chat 也先查门户
+
+- 改了什么：上面 [C15] 一节只在 `act = ask`（和没走意图表）时先查门户。40 号稿第 10 节改成「`act` 是 add、change、cancel、supply、pick 时不先查；ask 和 chat 照旧先查」。条件从 `FrameAct is null or "ask"` 改成 `FrameAct is not ("add" or "change" or "cancel" or "supply" or "pick")`。没走意图表、轻模式、意图表失败时照旧先查。
+- 为什么：小模型常把问句认成 chat，只认 ask 会让「门户上最近有什么作业」这类问题又回到瞎猜。
+- 「课」「上课」不加进门户的词（Fable 12-16 裁定 3）：门户这边只存作业和测验，课在日历里。自检用「门户上明天有作业要交吗」代替「门户上明天有课吗」，Fable 认可。
+- 自检加 1 条：「门户上明天有什么作业」意图表读成 chat，照样先查门户（basis frame-chat）。C15 一共 5 条都过。
+- 退回检查：条件改回 `is null or "ask"`，新加的这条报错，其余 4 条照过；已恢复。
+- 改的文件：`src/CogniCustos.Core/CogniCustosRuntime.cs`、`src/CogniCustos.Selftest/FrameFlowChecks.cs`。
+
+### 12-16 线 C：[C09] 照 40 号稿 10.1 第 2 条改：小条出现的条件、字，还有面板那条路
+
+- 条件：只在这一轮走完 frame-ask、frame-chat、frame-failed、frame-light，模型没要过添加类工具（task.add、plan.add、schedule.add，跑没跑都算），这一轮也没放进任何待确认时出。门户的回答（先查了门户，或模型跑了 portal.* 工具）、学习计划、使用说明下面不出。资料精读走阅读器自己的服务（`AskAsync`、`RunActionAsync`），不经过对话，本来就没有小条。
+- 上一版把 planner 整个排除了。40 号稿没排除它：轻模式里规则送去 planner、模型什么都没加，正是 R20 要兜底的情况，现在出小条。
+- 字：「加进日历：12月18日 周五 19:00」/ "Add to calendar: Fri 18 Dec, 19:00"，用 C01 的 `AnswerDates.When`。小条是动作按钮，照 40 号稿 Q5 跟界面语言（`PromptLanguage.L`），日期也用界面语言写。
+- 面板那条路（上一版漏了）：面板调的是带进度的 `AskReplyAsync(text, progress)`（`RuntimeShellDataSource.Models.cs`），那里没把小条带过去，实际程序里小条根本出不来。自检只查运行时，界面测试用的是记录用的数据源，都没发现。现在两处返回都带上；回答是空的、但有小条时也不丢（面板写它自己那句）。
+- 演示数据：演示的 `AskAsync` 不给回答，上一版的演示小条也出不来。现在有小条时给一个空回答，面板写自己那句，下面是小条；字照上面的写法，不再是「12/11」这种斜杠写法。
+- 和 40 号稿不一样的：这一轮放进了任何待确认（改、完成也算）也不出小条。卡已经在了，再给一个「加进日历」会让人以为要再加一条。
+- 自检（[C09] 一共 9 条，新加 5 条）：
+  - 字：中文界面、英文界面各问一句；
+  - 模型要了 schedule.add（是问句，被拦下）不出；
+  - 门户的回答不出；
+  - 轻模式里规则送去 planner、模型什么都没加，出小条；
+  - 「小组会挪到明天下午三点」意图表失败，走规则的 change-request，不出。这条改前改后都过，是护栏，不算这次改动的用例。
+- `--check` 桥加一行 chip：经面板调的那个重载问「明天下午三点有课吗」，小条是「加进日历：…15:00」，按一下放进一张 15:00 的卡（新数据目录本来带一张「示例」卡，只数标题是「课」的那张）。
+- 界面测试：小条那条换成新字；新加 `demo_chip_says_add_to_calendar_in_the_interface_language`，英文界面、中文界面各问一次演示，字和日期跟着界面语言。
+- 退回检查：
+  - 条件和字改回上一版：新加的 4 条报错（字、拦下的 schedule.add、门户、轻模式 planner），其余照过；已恢复。
+  - 去掉 `Models.cs` 里的 `Chip = ChipOf(reply)`：`--check` 的 chip 行报错，`--check` exit 1；已恢复。
+- 上面 [C09] 一节说「界面测试全套还在跑」：那一遍跑到第 549 条都过、0 条失败，跑到 884×510 的裁切检查时停了。另一条线的界面测试同时在跑，两个进程各用 11 GB 左右，内存只剩 0.9 GB，按自己记下的进程号停的。全套界面测试留到最后的版本上跑。
+- 检查：编译 0 错误（Core、Selftest、Sample、Ui、Ui.Tests）；自检 722/722；`--check` exit 0（多了 chip 一行）；界面测试小条 3 条都过。输出 `D:\cc-work\home-c\c09fix\`。
+- 改的文件：`src/CogniCustos.Core/CogniCustosRuntime.cs`、`CogniCustosRuntime.Chip.cs`；`samples/CogniCustos.Sample/RuntimeShellDataSource.cs`、`RuntimeShellDataSource.Models.cs`、`SelfCheck.Routes.cs`；`src/CogniCustos.Ui/ViewModels/DemoShellDataSource.Plan.cs`；`src/CogniCustos.Selftest/FrameFlowChecks.cs`；`tools/CogniCustos.Ui.Tests/Program.Chip.cs`。
+
+### 12-16 线 C：[10.2] 意图表的前缀（40 号稿 10.2 四条，冻结前做，先合）
+
+- 原来：内置模型只留一份算好的前缀（`_framePrefix`），任何约束调用都走它；别的约束调用一来就把意图表的前缀扔掉，下一句话从头再算。重算到一半被取消时，`_framePrefixText` 还是旧的字，下一句会把算了一半的前缀当成算好的。20 秒一到，算了一半的也扔掉。
+- 做了（四条照 10.2）：
+  1. `ConstrainedOutput` 加 `KeepPrefix`（默认 false），只有 `IntentFrame.Output` 是 true。是 false 的走普通推理加语法（原来 `CacheConstrainedPrefix = false` 那条路），不碰意图表的前缀，上下文用正常的 4096。
+  2. 重算前缀以前先把 `_framePrefixText` 清空，算完才写上；算到一半停下的，永远不会被当成算好的。
+  3. 前缀在后台算（`Task.Run`，只跟着程序关闭的取消走）；这一句到时限照旧当超时返回，前缀接着算完，下一句直接用。关程序时先停掉、等它放开模型（最多 10 秒），再释放。
+  4. 光标第一次进任一个提问框（`GotFocus`）→ `ShellViewModel.AskBoxFocused` → 数据源接口新方法 `WarmUpAsk`（默认什么都不做）→ Core `WarmUpFrameAsync` → `IConstrainedModelProvider.WarmUpAsync`（默认什么都不做，内置模型实现）。只在 `WarmUpAllowed`（只有窗口设）、意图表开着、本机模型是内置的那个时做，一次运行只做一次；不经过 `FrameAsync`，不记进轻模式的用时。自检和命令行不做。
+- 自检（3 条）：只有意图表的输出留前缀；没有窗口不预热，有窗口问两次只预热一次、用的是意图表自己的前缀、没有发意图表调用；不是内置模型、意图表关着都不预热。
+- 界面测试 1 条：`ask_box_focus_asks_the_source_to_warm_up_once`，两个提问框，点进去、点出来再点进去，只请数据源预热一次。
+- 真模型（内置 1.5B，`--ask-seq --frame-only`，加了 `!other`、`!limit`、`!wait`、`!warm` 几种测试行，每次拿模型锁；改前用临时工作树在 3720921 上编同样的测试行）：
+
+| 检查（10.2） | 改前 | 改后 |
+|---|---|---|
+| 一句日程、一次别的约束调用、再一句日程：第三次 | prefix built | cached |
+| 时限 1 秒问第一句（超时），等 25 秒再问第二句 | 第二句 prefix built | 第二句 cached，读成 add/event「看电影」 |
+| 预热、等 15 秒、再发第一句 | 没有预热，第一句 prefix built | 第一句 cached，用时和后面两句差不多 |
+
+  - 几次的意图读法改前改后一样。用时是和别的线同时跑时量的，只能在同一次里前后比，不写进报告。
+  - 改后：时限 1 秒的那一句 1 秒左右就返回（改前要等正在算的那一批算完，2.9 秒）。
+- 说明：`LastFramePath` 每次约束调用开始时清空，没拿到回答的调用不再显示上一次的结果；`--frame-only` 打印 `path`。
+- `--check` 加了一行 warm-up：没有窗口不预热；有窗口、面板请两次，内置模型只预热一次，用的是意图表的前缀。
+- 检查：编译 0 错误（Selftest、Sample、Ui、Ui.Tests）；自检 725/725（多了 [10.2] 3 条）；`--check` exit 0；界面测试：新加的一条和小条的 2 条都过；全套中英两遍在这个版本上跑，结果记进度。输出 `D:\cc-work\home-c\p102\`。
+- 改的文件：`src/CogniCustos.Contracts/Contracts.cs`、`src/CogniCustos.Adapters/LlamaModelProvider.cs`、`src/CogniCustos.Core/IntentFrame.cs`、`CogniCustosRuntime.Frame.cs`、`src/CogniCustos.Ui/ViewModels/IShellDataSource.cs`、`ShellViewModel.cs`、`src/CogniCustos.Ui/Views/ShellView.axaml.cs`、`samples/CogniCustos.Sample/RuntimeShellDataSource.cs`、`AskSeq.cs`、`SelfCheck.Routes.cs`、`src/CogniCustos.Selftest/WarmUpChecks.cs`、`tools/CogniCustos.Ui.Tests/Program.Chip.cs`。
+
+### 12-17 线 C：[C16] 追问上一张图：图片词和「还有…也加上」（40 号稿 R32、R33，只做程序层）
+
+- 原来：发过图以后，句子里只要有一个「图」字（「图书馆」「地图」「试图」「导图」），或者句子像接着问（「还有」「那」开头、「呢」结尾），就当在问上一张图，把图里的字带上，不走意图表。「还有周三下午三点的小组会也加上」因此去翻上一张图，不开新的卡。
+- 做了（照 40 号稿，不加 `about_picture`，不改提示）：
+  - R32：图片词换成 `图片|截图|照片|(?<![地插意构蓝拼导试企])图(?:里|中|上(?!传))|(?:这|那|上|刚才?发?的?)(?:一)?张图`，英文不变；意图表开不开都用这一条（全程序只有这一处认图片词）。
+  - R33：`AsksAboutLastPicture` 加一个否定条件：没有图片词、像接着问的句子，程序在整句里读得出日期或钟点（`ImageEvents.DatesIn`、`IntentFrame.AllTimes`），又 `IsChangeRequest`，就不当追问，照平常的路走意图表。
+- 用例：`tests/calendar-cases.txt` 加 D17、D18（40 号稿第 12 节）。
+- 自检（`ImageChecks.cs`，2 条）：
+  - R32：发过图以后，「图书馆几点关门」「地图上那个地方在哪」「导图里少了一条」「我试图上传作业」「把图上传到知识库」「这道题的意图是什么」不算问图；「刚才那张截图里第二条是什么」「图里的测验在哪里考？」「这张图说了什么」「图上写的地点是哪里」「上一张图里的时间对吗」「What does the picture say?」算。「图书馆几点关门」真发一次：发给模型的话里没有图片的参考段（「图片里识别出的文字」），回答下面也没有「参考了刚才那张图片」。
+  - R33：「还有周三下午三点的小组会也加上」和 "And add the group meeting on Wednesday at 3pm" 不当追问；「那周三下午三点呢」（问，不是要加）、「还有图里周三下午三点那个也加上」（有图片词）、「还有呢」仍是追问。
+- 改前改后：把 `CogniCustosRuntime.Image.cs` 换回改前，新加的 2 条自检和 D17、D18 都不过。改前 D17 回答下面有「参考了刚才那张图片的文字」；改前 D18 回「你说的是 12月16日 周三，图里写的是 12月18日 周五。按哪个加？」，不出卡。
+- 真模型（内置 1.5B，`--ask-seq`，图用 `imagetext` 给 p3、p4 的字，钟是真的 12-17 周四；改前用临时工作树在 36b23aa 上编）：
+  - D17：改前回答带「参考了刚才那张图片的文字」；改后不带。
+  - D18：改前回「你说的是 12月23日 周三，图里写的是 12月18日 周五。按哪个加？」；改后放进待确认「小组会 12月23日 周三 15:00–16:00」。
+- 已知局限：
+  - R33 只管有要加要改的字的句子（`IsChangeRequest`）。「然后周五下午两点开会」「还有明天下午两点的讨论课」这种没有「加」的，仍当追问（自检里打印出来，不算对错）。
+  - 发图那一轮在对话记录里留前 120 个字（原来就有的 `RecordedSnippet`，和别的轮一样）。D17 查的是追问那条路：参考段和那句话。
+- 检查：编译 0 错误；自检 768/768（日历用例多了 D17、D18，[C16] 2 条）；`--check` exit 0。只改了 Core，界面测试全套留到最后的版本上中英两遍一起跑。输出 `D:\cc-work\home-c\c16\`（revert.txt、out-before-*.txt、out-after-*.txt、selftest.txt、check.txt）。
+- 改的文件：`src/CogniCustos.Core/CogniCustosRuntime.Image.cs`、`src/CogniCustos.Selftest/ImageChecks.cs`、`tests/calendar-cases.txt`。
+
+### 12-17 线 C：[41-1] 问邮件第 1 步：认出「问自己收到的邮件」，只回去哪看、什么时候读的（41 号稿 R1–R4、R7、R10）
+
+- 原来：「最近的邮件说了什么」走平常的聊天，模型手上没有邮件，可能编。
+- 做了（41 号稿第 4 节第 1 步，可以单独合）：
+  - `MailQuestion.cs`（纯函数）：R2 入口（邮件词，或提到账本里的发件人）；R3 程序直接认定；R4 的三选一输出（`read`/`write`/`other`，GBNF 和 JSON schema 各一份，4 个 token，不留前缀）。结果三种（`MailJudgement`）：不是问邮件、程序认定、问本机模型。
+  - 发件人按词比（R5 的比法先用在入口上）：中文两个字以上的一段；英文一个完整的词，不是称呼和机构常用词（Dr、the、admin、noreply、help、desk、library 等），名字大写时句子里也要大写；地址只认写全的（「lim x->0」不算 lim.wh@…）。
+  - `Prompts.cs` 加 `PromptKeys.MailAsk`（锁定），六个例子照稿子；`Prompt.MailAsk.*` 三个键进中英语言文件。
+  - `CogniCustosRuntime.MailAsk.cs`：R1 放在学习计划之后、材料提示和查资料之前；R4 只问本机模型，只给这一句，时限 20 秒；没有本机模型、`ClassifyByModel` 关着、超时、出错都当 other。
+  - 回答：「邮件的内容在「这次读到的邮件」里看。」加 T48（上次成功读取的时间）。没读过 → T49；上次读取失败 → T50 带原因，之前成功过的那次照样写 T48。名字取 `Mail.Report.Title`（窗口里经 `InterfaceNames.Lookup` 用界面的字）。
+  - R10：`ByProgram`，模型记 `program:mail`；请求记录只写「（邮件：列了 0 封）」和 `mail.ledger`；这一轮不进模型的对话记录；日志只写 R3 还是 R4、结果、毫秒和模型名。
+  - `MailLog.LastGoodAt()`（只读，不动表）。回答下面那行：「邮件 · 程序写的，没有用模型」，分类依据「问的是收到的邮件」（R3）或模型名（R4）；第 1 步不列邮件，这一行不写「列了 0 封」。
+  - `--ask-seq` 加 `!ledger`（往测试数据文件夹的账本写六封假邮件，算一次成功的读取）和 `mail` 一行（R3 还是 R4、结果、毫秒、模型）。
+- 稿子没写到、12-17 自己定的（两次问了总控，5 分钟内没回，照建议做，记进待定等 Fable 看）：
+  1. R1：程序自己的规则判成要加要改（`IsChangeRequest`）的句子，不管意图表读成什么都不走问邮件。实跑：内置 1.5B 的意图表把「明天提醒我查邮件」读成 ask，改前被 R3 当成问邮件。
+  2. R3：问怎么、为什么、办法、区别、密码、登录、设置（how、why、password、log in、set up、settings、difference）的句子不直接认，交 R4（「我的邮箱密码忘了怎么办」「有没有办法把邮件导出」）。
+  3. R2–R4：只提到发件人、没有邮件词的句子，要有「发来、发给我、给我发、寄来、那封信、的信、sent me、send me」才算问邮件；没有就不算，也不问模型（「图书馆几点关门」「USM 的期末考试什么时候」「Ahmad 今天来上课吗」）。有这些词、又有写、回、怎么这类词的（「Did Dr Lim send me anything?」）交 R4。
+  4. R3 的「发」：先去掉「发来、发给我、给我发」再看写的词（稿子说「老师发给我的邮件写了什么」走 R4，是因为「写」）。
+- 自检（`MailQuestionChecks.cs`，7 条；假账本六封：有摘要、没摘要、英文、广告、两周前、出过卡；假本机模型按句子回三选一，假云端模型记下收到的全部内容）：
+  - 验收 1、2：7 句认、5 句不认；外加「明天提醒我查邮件」（意图表给 ask）、「Ahmad 今天来上课吗」不认；问到模型的正好是该问的 4 句。
+  - 验收 4、5：这条路上云端模型一次没被调用；两个模型收到的内容和请求记录里，找不到账本里的标题、发件人、摘要、地址。
+  - 验收 6：没读过 → T49；只失败过 → T50；成功读到 0 封 → T48；成功以后又失败 → T50 加 T48。
+  - 没有本机模型：7 句里规则认 6 句，「老师发给我的邮件写了什么」不认（R4 没有模型，当 other）；验收 2 和两句要加要改的都不认。
+  - 界面名字：没有窗口时用的那份字和两份语言文件里的 `Mail.Report.Title` 一样。
+  - 三种判法各一组句子；发件人的词：Lim、教务处算，help、Dr、小写 lim、公式里的 lim 不算，地址写全才算。
+- 界面测试：新加 `mail_answer_line_says_mail_and_how_many_in_both_languages`（中英两遍：类别、「程序写的」、「列了 3 封邮件」、分类依据，没有缺键）。
+- 改前改后：去掉 R1 那一行挂接，[41] 7 条里 4 条不过（3 条纯函数的照过）；去掉「要加要改的不走」那一行，2 条不过（「明天提醒我查邮件」被认成问邮件）。见 `revert-final.txt`。
+- 真模型（验收 7；`--ask-seq`，测试数据文件夹，`!ledger`，每句单独一段对话；内置 1.5B、Ollama qwen2.5:3b、7b；跑的时候另外的线也在跑，毫秒只作参考，不进报告）：
+  - 第 1 条 7 句：三档都认。6 句走 R3；「老师发给我的邮件写了什么」走 R4，回 read（1.5B 864 ms，3B 149 ms，7B 236 ms）。
+  - 第 2 条 5 句：三档都不认。「帮我写一封邮件给老师请假」（意图表读成 change）、「把明天三点的会加进日历，再发邮件告诉组员」（add）、「邮箱怎么设置」（使用说明）在 R1 就不走；「电子邮件用的是什么协议」「What is email spoofing?」走 R4，回 other（1.5B 875/769 ms，3B 110/94 ms，7B 276/249 ms）。
+  - 加测 16 句（机构名、人名、邮箱本身的问题、提醒、英文问法；`table-g.txt` 是加「send me」以前跑的，「Did Dr Lim send me anything?」以 `out-h-*.txt` 为准，三档都走 R4 回 read）：只有「能不能告诉我最近的邮件说了什么」三档都归了使用说明（见已知局限）；别的都照上面四条走。
+- 已知局限：
+  - 分类规则把「能不能告诉我最近的邮件说了什么」归成使用说明，R1 照稿子不走问邮件，学生看到的是使用说明的回答。
+  - R4 超时或出错时照稿子当 other，走平常的聊天，模型可能编：12-17 改到一半时 3B 那一轮 Ollama 报 HTTP 500（显卡出错），R4 等满 20 秒，聊天退到内置模型，答了「No, there is nothing from Dr Lim.」。
+  - 只提到人名、没有邮件词和「发来」这类词的句子（「Dr Lim 说了什么」）不算问邮件。
+  - 第 1 步不列邮件，只指去「这次读到的邮件」；账本是空的也这么说。
+- 检查：编译 0 错误；自检 775/775（[41] 7 条；最后改了一处小的——第 1 步回答下面那行不写「列了 0 封」——之后又跑了 [41] 7/7 和 `--check`）；`--check` exit 0；界面测试 11 个（新加 1 个；语言文件组含 wording_ban_list；答案行；提示词面板）全过；`SqliteSchema.Version` 还是 20，没加设置项。输出 `D:\cc-work\home-c\m41\`。
+- 改的文件：`src/CogniCustos.Core/MailQuestion.cs`、`InterfaceNames.cs`、`CogniCustosRuntime.MailAsk.cs`（新）、`CogniCustosRuntime.cs`、`MailLog.cs`、`Prompts.cs`；`src/CogniCustos.Ui/Resources/Lang.zh.axaml`、`Lang.en.axaml`、`ViewModels/AnswerRoute.cs`；`samples/CogniCustos.Sample/RuntimeShellDataSource.cs`、`AskSeq.cs`；`src/CogniCustos.Selftest/MailQuestionChecks.cs`（新）、`Program.cs`；`tools/CogniCustos.Ui.Tests/Program.Routes.cs`。
+
+### 2026-12-16｜协调｜FB-21、FB-08：评测的头加 Ollama 版本；frame-46 改成用例跑
+
+- 来由：待定_第二轮 FB-21、FB-08（12-16 Fable），FB-08 跑出来的三件（第 477 行起，Fable 裁定）。
+  - FB-21：不锁 Ollama 版本，每次跑的头上记一行版本。18–21 日同一档碰到两个版本，就整档重跑。
+  - FB-08：第 a 组（frame-46）的正式数改用 `--cases` 跑，加开关 `--fixture-text`，照原内容转成 `eval\frame-46-cases.txt`，日期定在 2026-12-17 周四 10:00。
+  - FB-08 ③：13 行的话和意图表提示里的例子一样或很近，换成 Fable 给的说法（`设计稿_2026-12-16\FB-08_换过说法的13句.txt`），原句另存，单独记数。
+- 改法（代码在 `5d2fe32`、`b9e17de`）：
+  - FB-21：`Measure.OllamaLine` 在 build、model、time 三行后面写一行 `ollama: <版本>`（`GET /api/version`）。
+    - 只问本机的 Ollama，不打地址。不在本机写 `not on this computer, not asked`，问不到写 `not answering`。
+    - `--ask-seq`（两种跑法）、`--eval-screen`、`--mail-read --digest` 都有这一行；用 `EvalOutput.WriteHeader` 的 `--reader-evidence`、`--voice-file` 也有。
+  - FB-08，`--cases`：
+    - 加 `--fixture-text`：图就是文件里同名 fixture 的字，当已经读好的图送进去（和 `| imagetext=` 一样），不用识图模型。带 `vision off|none|empty` 的那一轮照旧读图片文件。跑之前先查每张图：缺 fixture 或缺图片文件就说出来，退出码 2，不加载模型。
+    - 头改成和别的评测命令一样：build、model、time、ollama。原来只有一行 `model    :`。
+    - 开跑前给每个模型一句固定的话，不计时、不计分，和 `--eval-screen` 一样（34 号稿 5.2）。头里写 `warm  : <模型> answered in N ms`。原因：Ollama 刚卸下模型时，第一条的意图表在 20 秒时限上超时、走了退路（F17 单独跑，冷的 20020 ms；热的 1.7 秒过）。
+  - FB-08，用例格式：
+    - 加两样：
+      - `setup`：下一轮是铺垫，照跑，不查它的期望，也不查 S5；
+      - `card *`：标题不管，只查日期和钟点。
+    - 读用例时，不认识的行、上面没有可查轮次的 `=` 行直接报错；原来是悄悄跳过。
+    - 句子编号加 T3、T8、T12、T16、T19、T20。T8 是 22 号稿 R11 的「只认出一条…」，程序里还没有这句。
+    - S5 两处，原来都会冤枉失败：
+      - 这一轮放进待确认的是任务（或别的提议）时，「已放进待确认」不算假话（第 43 行）；
+      - 按「下午」回答「「3点」是上午还是下午？」，算学生说了「下午3点」（第 45 行）。
+  - FB-08，三个用例文件：
+    - `eval\frame-46-cases.txt`：
+      - 46 个用例 F01–F46，一行一个，`cases : n/46 passed` 就是这一组的正式数。
+      - 前面的行用 `setup` 重放；按钮和句子编号照现在的程序核过。
+      - 第 1、2、18、20、25、29、30、31、32、34、43、44、46 行用 Fable 换过的说法。第 3、4 行的铺垫跟着换成新的第 1、2 行，第 3 行的卡跟着变成 16:00–17:00。
+      - 文件头写明：第 18–21 行的小条等 C09；第 25 行要 T8、第 40 行要 T7，等线 A 改 `Image.cs`。
+    - `eval\frame-46-seen.txt`：换下来的 13 条原句，同一次跑、单独记数，不加进正式数。
+    - `eval\frame-46.txt`（给人看的表）：
+      - 前两行写「正式的数用 -cases 那份」，并列出 13 行换了说法、原句在哪里；
+      - 第 38b 行的按钮从 `past:yes` 改成 `pastpick:3`。图里那条已过去的「仍按…加」按钮是 `pastpick:3`，`past:yes` 是打字那条路的，原来按不到。
+- 测试：
+  - 自检加三条：
+    - `eval/frame-46-cases.txt` 是 F01–F46，都从 12-17 10:00 开始，图都有 fixture；
+    - `setup` 轮不查；`setup` 下面的 `=` 行、不认识的行、没有轮次的 `=` 行都报错；
+    - 正式那份里算分的句子，没有一句和意图表提示的 12 个例子一字不差；seen 那份 13 条还读得出。
+  - 本机借的 qwen2.5:7b（Ollama 0.40.22）：
+    - 换说法以前 46 条全跑，40/46。
+      - F17、F45 是我写错的：F17 的按钮写的是「明天 | 后天」，我写成了日期；F45 是 S5 不认「3点」加「下午」。改了以后两条都过。
+      - F21：7B 把「老师说周五下午两点交报告」读成 add/task，放了卡，是模型的错。
+      - F25、F35、F40 交 Fable 和线 A。
+    - 换说法以后，改动的 15 条（13 条加第 3、4 行）14/15，seen 那份 12/13。冷模型时 warm 一行是 6849 ms，第一条照常过。
+    - 两份都只有 F25 没过：它要 T8，等线 A 改 `Image.cs`。
+- 检查：
+  - Sample 和 Selftest 编译 0 错误；全量自检 699/699；
+  - Sample `--check` 退出码 0，头那一条照过；
+  - 没改 Core，没改语言文件。
+- 没做：
+  - 正式的数要在最终包上跑（FB-08）。
+  - 第 18–21 行的小条：C09 合进来后加。
+- 偏离：Fable 只说换 13 条。我把第 3、4 行的铺垫也换成了新句子，否则正式那次跑里还会出现提示里的原句，第 3 行的卡也跟着改了。
+
+### 2026-12-16｜协调｜FB-23、FB-19：照使用说明回答，小模型给原文、核按钮名、界面语言不同时说一句（42 号稿 A、B、C）
+
+- 来由：42 号稿（Fable 12-16）。52 号稿第 6 节 FB-19、FB-23：A、C 段冻结前由协调做，B 段有空做。
+- 改法（`ba52a90`）：
+  - A（R1–R4）：
+    - `OnDevice.IsSmall`：本机的模型，`builtin:` 开头，或者 Ollama 名字里读得出小于 3B。大小用 `EvidencePick.SizeOf` 读（42 号稿写的 `NamedModel.SizeOf` 没有这个方法，读法一样）。一串模型看第一个；读不出大小的不算小。
+    - 走使用说明、找到了篇、模型小：不问模型。回答是「使用说明《篇名》里写着：」/ `From the guide topic "…":` 加那一篇正文（提问语言那一份）。
+    - 第二篇的分数不低于第一篇的九成、标题有命中时，末尾加「相近的还有《…》。」/ `See also "…".`。小条只留这两篇。
+    - 由程序答，`guide-page`，不写「模型没有答上来」。
+  - B（R5–R8）：新文件 `GuideNames.cs`，三个纯函数 `Find`、`Unsourced`、`Mismatch`。
+    - 模型答完以后核名字：给模型看的说明文字里找不到、学生的问题里也找不到的，整段换成「模型写的步骤和说明对不上，下面是使用说明《…》的原文：」。
+    - 换了的是 `guide-names`，由程序答。编出来的名字记进运行日志（`Log`），不进对话记录。
+    - 回答里一个名字都没有的，照出。
+  - C（R9–R10）：`HowToReplyAsync` 外面包一层，在四种出口统一加：`guide`、`guide-verbatim`、`guide-page`、`guide-names`。
+    - 提问语言（`AnswerLanguage.Of`）和界面语言（`PromptLanguage.Code`）不同时，末尾另起一行写 T51。
+    - `guide-none` 和查程序自己说明的那一半不加。
+  - X1（42 号稿 5.4，"How do I add a deadline?"）：
+    - 原来 `AppNoun` 里没有截止日期这类词，这句交给意图表定：3B 当成要加东西；内置模型冷启动，光排序就用了 8.5 秒。
+    - `RequestClassifier` 加 `DeadlineNoun`（截止、期限、deadline、due date、ddl），只在开头问怎么做、没有日期钟点、后面没有请助手动手的句子里算数。
+    - 先试过直接加进 `AppNoun`：自检查出「有没有截止日期？」也进了说明。那句问的是学生自己的截止日期，所以改成现在这样。
+- 测试：
+  - 自检加 6 条：
+    - 大小的规则；
+    - 原文页和「相近的还有」；
+    - T51 两个方向都有，`guide-none` 不加；
+    - 名字的规则；
+    - 编出来的按钮被换掉，说明里有的留着；
+    - 截止日期的句子，进说明的和不进的。
+  - x5 那条改用 7B 的名字：内置模型在说明这条路上不再被问，原来那条要求问过一次模型。
+- 验收（42 号稿第 5 节）：线 A 在 `howto_三档.md` 用的 12 句、同一个评分脚本，本机 Ollama 0.40.22，界面中文。
+
+  | 档 | ① 分类 | ② 第一篇 | ③ 语言 | ④ 界面名字 | 每句耗时 |
+  |---|---|---|---|---|---|
+  | 没有模型 | 12 | 12 | 12 | 12 | 0.02–0.2 秒 |
+  | 内置 1.5B | 12 | 12 | 12 | 12（上次 11） | 0.02–0.16 秒 |
+  | qwen2.5:3b | 12 | 12 | 12（上次 11） | 12（上次 11） | 0.5–4.8 秒 |
+  | qwen2.5:7b | 12 | 12 | 12（上次 11） | 12 | 0.9–3.5 秒 |
+
+  - 3B、7B 这次的 12 句一句都没被换成原文。第 10 句这次语言也对了，是这一次碰巧答对；根子在 `AnswerLanguage.Named`，在 FB-19 ③ 另改。
+  - 提醒那一句（5.2）"How do I set a reminder? Will it remind me on my phone?"：
+    - 内置 0.16 秒，回答是原文，有 "never on your phone"，没有 "Add"；
+    - 3B 编了 "Reminders" 一节和 "Add"、"New Reminder" 两个按钮，被换成了原文；
+    - 7B 照说明答，留着。
+  - X1（5.4）：四档都按规则直接进说明（`howto-guide`）。内置 0.02 秒，3B 0.6 秒，7B 1.1 秒。
+- 检查：Sample、Selftest 编译 0 错误；全量自检 704/704。没动语言文件。
+- 没做：08 已知局限第 25 行，等线 A 合了以后改（42 号稿第 4 步第 5 条）。
+
+### 2026-12-17｜协调｜邮件钟点、FB-09、FB-19 ③、README 五行、SQLite 3.53.3，和 fork、wip 两件收尾
+
+- 来由：
+  - 待定_第二轮「协调会话 12-16 加的几件」第 1、6 条；
+  - FB-09、FB-19 的裁定（12-16 Fable）；
+  - 51 号稿第 3 节。
+  - 52 号稿把这几件都分给协调。
+- 邮件里的钟点（`a373d37`）：
+  - 1 到 6 点没写上午下午、am/pm 的（「3点开会」「Talk 2:00 - 4:00」）不记钟点，只出任务。任务备注末尾加「信里写的是「3点」，没说上午还是下午」，网页上的写「原文」。7 到 12 点照写的读，不变。
+  - 24点、24:00、晚上／夜里／半夜／深夜／午夜 12 点，读成那天的 23:59，当截止处理。「凌晨12点」「晚上12点半」当没写。
+  - `14:00 pm` 读成 14:00；`14:00 am` 照旧当没写。
+  - 自检：
+    - 「3点前交」改成没有钟点，另加 20 句；
+    - 一封编的邮件走 `FixedSource`：考试那条的备注写着原话，作业那条没有 03:00，也没有 12:00。
+- FB-09（`1980fb0`）：
+  - `HowOpening` 不再把「怎么还、怎么没、怎么不、怎么又、怎么会、怎么办、怎么样、怎么回事」开头当成问怎么做。
+  - 「怎么还没加进日历？」这类句子照 36 号稿以前的走法交给 planner。
+  - 自检：七句不算问怎么做，四句算。
+- FB-19 ③（`1980fb0`）：
+  - `AnswerLanguage.Named` 只认要求回答用某种语言。下面两种都不算点名：
+    - 语言后面跟着问、提问、输入、搜、查；
+    - ask、type、search、speak 后面 20 个字符以内的 in {语言}。
+  - 所以 Q10 和「用中文问英文资料行吗」照常加语言那一行。
+  - `ReaderPromptRules.NamesLanguage` 没动。
+  - 自检：六句不算点名，七句算。
+- README 五行（P02，`b5f4ed8`）：第 91、113、124、125、128 行照待定第 6 条的定稿改；第 115、117、119–121 行没动。
+- SQLite（51 号稿第 3 节，`209ac03`）：
+  - `Directory.Packages.props` 第 25 行 `Microsoft.Data.Sqlite` 8.0.10 → 8.0.34，别的没动。
+  - NuGet 解析到 SQLitePCLRaw 2.1.13。程序带的 SQLite 从 3.41.2 变成 3.53.3（读 `e_sqlite3.dll` 的版本号），FTS5 照旧编在里面。
+  - CVE-2025-6965 在 3.50.2 修好，这次升级一起修了。
+  - 旧文件夹：
+    - 先用旧版（8.0.10）的 `--demo-data` 造一个文件夹，复制一份，用新版打开。「Test 1」「泛化」都搜得到。
+    - 打开前后：任务 3、日程 3、资料 2 份共 6 段；库号 20；`integrity_check` 都是 ok。
+  - 新版从头造一份，结果和旧版一样。
+  - 51 号稿第 4 步（08 加一行「.NET 8 不再更新」）没加：08 第 8 行已经写了同一件事，还写得更细。第 5 步（CVE 那句）不用写了。
+- 两件收尾。用户 12-16 23:5x 授权：分支的删除，只要记录在案、数据不丢、对项目没影响，协调自己定。
+  - 50 号稿 C11：
+    - 本机 8 个 `wip/*` 引用删了。它们是 12-10 的快照，没有别的分支含它们。
+    - 删之前整套备份成 bundle，校验过。
+    - fork 上本来就没有 `wip/*`。
+  - 0-2：fork 上的 `tf/stage1` 删了。
+    - 旧提交 `4261f01`、`62b990c` 的代码早已随 `26ef5ab`、`a5f87b5` 进了天昊的 main，但各带一处个人信息，只在这条分支上。
+    - 本机 `tf/stage1` 不受影响，另留 `refs/backup/fork-tf-stage1-20261217` 和一份 bundle。
+    - 以后只推单提交的 PR 分支。
+    - 删了分支，GitHub 上按提交号可能还打得开 [UNVERIFIED]。要彻底清掉，照 37 号稿 3.8 第 1 条做。
+- 检查：
+  - 全量自检 707/707（FB-09、FB-19 一起）；
+  - 换 SQLite 以后 707/707；
+  - 没动语言文件。
+- 报告材料（仓库外）：
+  - 08：第 40 行删了括号；第 42 行改成「没写上午下午的 1 到 6 点不记钟点」。
+  - 05：第 8、12、16 行的 Why，第 12、16 行的 Now，第 15 行的版本号。
+  - 10：第 4、5 行，照定稿改。
+
+### 2026-12-17｜线 A｜合并点 2.1（第一次）：tf/stage1 合进 tf/stage1-ui、tf/stage1-kit、tf/stage1-coord
+
+- 来由：协调 12-16 的安排：线 B 交了 G01、线 C 交了手上那批以后，在线 A 两件任务的间隙合进 `tf/stage1`；协调那边到 0348204 的一起合。
+- 合了什么：
+  - `1e1fb0e` 合 `tf/stage1-ui`（e9aee66：G01、745ae3a、C10、C22、FB-31、FB-17）。冲突只有开发日志（两边都是追加），两边都留。语言文件自动合上，查过：中英各 2201 个键，没有重复，两边的键一样。
+  - `1ae032b` 合 `tf/stage1-kit`（3a88fbc：C07、C09、C14 撤回、C15、10.2、C16、41-1）。冲突：开发日志两处；`tests/calendar-cases.txt` 一处（线 A 的 C01–C18、C04a 和线 C 的 D17、D18 都是新加的用例），两边都留。
+  - `f8a5122` 合 `tf/stage1-coord`（0348204：FB-21、FB-08、FB-23、FB-mail、FB-09、FB-19、P02、S51）。冲突：开发日志两处（追加，两边都留）；`CalendarCases.cs` 的代码片段表两处。协调那边给 T3、T12、T16、T19、T20 写了更长的片段，线 A 这边有 T5、T14、T15、T21、T25、T26。合法：每个代码只留一行；T12、T16、T19、T20 用协调那边更长的片段，来由两边都写上；T3 两边的片段一样，留一行。合完查过表里 29 个代码，没有重复。
+  - 合完 `dotnet restore`（SQLite 8.0.34、System.Text.Json 10.0.16 两个升级），12 个项目编译 0 错误；数据库版本还是 20。
+- 检查：
+  - 第一次全量自检跑到一半停了：自检运行时从磁盘读 `tests/calendar-cases.txt`，我在它跑的时候往里加了 C05 的新写法（`edit`），合并那一版的读法不认，抛了异常。停之前 641 条全过；`--check` 退出码 0。这是我改文件的时机不对，和合并无关。
+  - 之后全套检查和 C05 一起跑（下一节），合并和 C05 一起交给 B、C 合回去。
+  - 和 C05 一起的结果：12 个项目编译 0 错误；全量自检 816/816；`--check` 退出码 0。界面测试全套分 12 段（按测试名开头的字母分，每段等没有别的界面测试在跑、空闲内存够了再开），结果跑完另记一条。
+
+### 2026-12-17｜线 A｜C05 补：改过的卡以卡为准、估的结束不丢、改钟点保留时长、两张以上在等时撤掉有两个按钮（40 号稿 R26–R29；12-16 Fable 裁定 C05 第 2 件）
+
+- 来由：40 号稿 R26、R27、R28、R29 和用例 D12、D13、D14；12-16 Fable 对 C05 两件的裁定第 2 件：「改成下午三点」时长也跟原卡；两种说法走同一个保留时长的函数；这一句说了结束或时长就照它；原来估的照旧 1 小时，仍标估的；全天 1 小时，标估的；过了半夜照 K5。线 B 的 C19、线 C 的 C13、C17 等这一件。
+- 改法（`CogniCustosRuntime.FrameFlow.cs`）：
+  - R26：一张卡在等、这句话改它时，先用 `FromCard` 把表里的日期和钟点换成提议载荷现在的样子（待确认页的「修改」可能改过）。日期变了，表里记的日期原话清掉；钟点变了，钟点原话、估的标记、跨天和倒着的标记清掉（手改的钟点不是估的）。M3 的上下午和时长跟着用卡上的。
+  - R28 和裁定第 2 件：新的 `KeptEnd` 是唯一的「保留时长」函数，三条路都走它：M3（「改成三点」）、带上下午的一张卡（「改成下午三点」）、点名改几张里的一张（`ReviseCard`）。先后：这一句说了时长 → 照说的；原卡的结束是估的、或原卡没有结束 → 1 小时，仍标估的；不然保留原卡的时长。这一句说了结束（「三点到四点」）不进这个函数，照说的。M3 原来不看这一句有没有说结束，「改成三点到四点」也会改成原卡的时长；现在说了结束就照它。全天的卡照旧：M3 问上下午（T20），说了上下午的给 1 小时，标估的。
+  - 时长的读法 `SaidLength`：「一个小时」「一小时」「两个小时」「一个半小时」「半小时」「半个小时」「1.5小时」「90分钟」「一个钟头」；英文 an hour、2 hours、half an hour、an hour and a half、45 minutes。提醒提前量（「提前一小时提醒我」、remind me an hour before）先去掉，不算时长；超过 12 小时的不算。
+  - 过了半夜：照 K5 记到 23:59（`SameLength` 原来就这样）。没加提示句，见偏离。
+  - R27：`ReviseCard` 只改日期时，钟点和 `from.endAssumed` 都从载荷取，不再写成 false。
+  - R29：取消时一张卡在等，照旧一个「忽略这一条」。两张以上在等，两个按钮：「忽略「{最后放的那张的标题}」」/ "Ignore \"{title}\""（新动作 `droplast`，只撤最后放的那张；表留着，剩下的卡还能接着改）和「全部忽略（N）」/ "Ignore all (N)"。按钮的字跟界面语言（40 号稿 Q5）。T21 的字照 R29 分一张、两张以上两句。在等的张数改用 `PendingStaged`（去重），和按钮上的数一致；按钮处理里的提议也去了重。
+- 用例和运行器（`CalendarCases.cs`、`tests/calendar-cases.txt`）：
+  - 运行器加一行 `edit date=… [start=… end=…]`：这一轮之前，照待确认页「修改」的存法改最后一张在等的卡（载荷的日期和钟点、`from.edited`，提议标题用卡的名字），走 `Gate.Revise`。加一条期望 `end-assumed <标题> yes|no`：那张卡有没有标「结束时间是估的」。T21 的片段改成「要撤掉」/ "To drop"，两句英文都认。
+  - 新用例：M02a（「改成下午三点」→ 15:00–17:00，不标估的）、M02b（「改成下午三点到四点」→ 15:00–16:00）、M02c（「改成下午三点，一个小时」→ 15:00–16:00，不标估的）、M02d（两张在等，「交流会改成下午三点」→ 15:00–17:00，小组会不变）、D12（R26）、D13（R27，一张卡）、D13a（R27，点名改两张里的一张）、D14（R29：两个按钮，一张没撤；按「忽略「小组会」」只撤那一张）。
+  - 跟着改的旧用例：S09 第 4、5 轮，ABC123 Lab 原来 14:00–16:00（不是估的），「改成下午四点」原来期望 16:00–17:00，照裁定和 R25（后来的裁定赢）改成 16:00–18:00。
+  - 自检加一条 `[C05] 12-16 ruling: a length said with the new start is read; …`：21 句中英，时长读对；提醒提前量、只有钟点、「几个小时」「24小时」不算时长。
+- 先失败：`FrameFlow.cs` 换回改之前的（合并点之后那一版），自检去掉新加的那一条再编译，跑新用例和 S09：M02a、M02c、M02d、D12、D13a、D14、S09 不过（M02c 钟点对了，但标成估的；D14 只有一个「全部忽略」，没有 `droplast`）；M02、M02b、D13 原来就过，留着防退回。换回新的，日历用例那一组 133/133。
+- 检查：12 个项目编译 0 错误；全量自检 816/816（合并点和 C05 一起）；`--check` 退出码 0；日历用例那一组 133/133。界面测试工程不引用 Core，C05 改不到它；全套和合并点一起跑。
+- 真模型：这次改的是程序自己定的规则（钟点、按钮），模型只出意图表，没跑；三档实跑放到 C02–C06 补完以后一起跑。
+
+### 2026-12-17｜线 A｜C01 补：日期二选一的问句和两个按钮跟提问的语言（40 号稿 Q5）
+
+- 来由：40 号稿 Q5：回答问话的按钮（上午、下午、记成全天、仍按…加、不加、候选、按我说的、按图里的）跟问话同一种语言（`PromptLanguage.A`）；动作按钮（确认写进日历、忽略这一条、修改）跟界面语言（`L`）。Q5 点了 `ChoiceQuestion`、`ChoiceLabels`（`Items.cs`）现在用 `L`。
+- 改法：`ChoiceLabels` 的「按我说的 / 按原文 / 按图里的」和 `ChoiceQuestion` 的问句改用 `PromptLanguage.A`，日期按 `AnswerCode` 写。没在问的时候（只发图、没有字）`AnswerCode` 就是界面语言，和原来一样。按下按钮以后是拿问的时候存下的两个字串比对（`_dateChoice` 的 `SaidLabel`、`SourceLabel`），过期的按钮用的正则中英两种都认，所以按钮换语言不影响认。
+- 查过别的地方：`FrameFlow.cs`、`Image.cs`、`Items.cs` 里还用 `L` 的只剩动作按钮（确认、忽略、`DropLast`、`DropAll`）、提议的来源和摘要、改动记录，都该跟界面语言，没动。
+- 测试：自检加一条 `[C01] design 40 Q5: …`：中文界面英文提问、英文界面中文提问、两种同语言，图片和原文两种，问句和两个按钮都是提问的语言，按钮都还认得出是日期按钮。
+- 先失败：`Items.cs` 换回改之前的再编译，新的那条不过（中文界面英文提问时问句和两个按钮都是中文，反过来也一样）；换回新的过。
+- 检查：12 个项目编译 0 错误；自检里图片、日历用例、日期、问句语言几组共 164 条全过（含新的一条）。全量自检、界面测试和下一件一起跑（界面测试工程不引用 Core）。
+
+### 2026-12-17｜线 A｜C02 补：过去几天走 T9、半年内的明年不问、只说「30号」跳到有这一天的月、T30 的按钮只写「是」（40 号稿 R2–R4，R6、R7 核对）
+
+- 来由：40 号稿 R2、R3、R4（C02），用例 D01、D02。R6、R7 是 C02 原来做的，这次用 D02 和三条新用例核对。
+- 改法：
+  - R2（`IntentFrame.PassedNext`）：没写年的日期，今年那天过去 1 到 7 天，不问 T30，回到 T9（「仍按…加」「不加」）；过去超过 7 天，下一年那天在今后 180 天以内的直接用（解析器已经算到明年），不问；更远的照旧问 T30。7 天和 180 天不另立：解析器原来写死的 `-7`（`RelativeDates.MonthDay`、`ImageInput` 各一处）改成 `RelativeDates.YearRollDays`，25 号稿 R11 的 180 改成 `AnswerDates.NoYearDays`，`PassedNext` 用这两个，行为不变。
+  - R3：只说「30号」、本月那天已过，问下一个有这一天的月（1 月 31 日说「30号」→ 3 月 30 日；原来下个月没有这一天就不问，直接 T9 说「1月30日已经过去了」）。
+  - R4：T30 的按钮从「是，2027年12月1日」改成「是」/ "Yes"（问句里已经写了日期），「不加」不变。按了「是」照旧接着问下一项。
+  - 用例运行器：按「是」时，把 T30 那句问话算进学生认可的话（S5 查放进去的日期要在学生的话里，原来按钮上带着日期）。和 FB-08 的上下午那条一样的做法。
+- 用例：D01（12-08 → T9，不问 T30）、D01a（1月5号 → 2027-01-05 的卡）、D01b（7月1号 → T30，按「是」→ 2027-07-01）、D01c（1 月 31 日说「30号」→ T30 问 3 月 30 日，按「是」→ 卡）、D02（Thu 18 Dec → T10，按钮 Fri 18 Dec、Thu 17 Dec），R6 再加三条：D02a（`2026-12-18 周四`）、D02b（`18 December, Thursday`）、D02c（Fri 18 Dec 对得上 → 直接出卡）、D02d（「12月18日 下周四」隔着字不比）。旧用例 T05 的按钮期望照 R4 改成「是 | 不加」。
+- 先失败：改之前跑，D01、D01a、D01c 不过（D01、D01a 问成了 T30；D01c 说成「1月30日 周六已经过去了」）；D01b 原来就过（按钮的查法是「含有」，「是，2027年7月1日」含「是」），R4 由新加的自检那条管。D02、D02a–d 原来就过：R6、R7 的中文、英文写法 C02 已经做了。
+- 自检加一条 `[C02] design 40 R2-R4: …`：7 天和 8 天、第 180 天和第 181 天、1 月 31 日说 30号、29号、31号，12-20 说 18号，T30 两个按钮的字（中英）。
+- 检查：12 个项目编译 0 错误（界面测试工程不引用 Core，没重编）；全量自检 827/827（比 C05 那次多 11 条：C01 补 1、这一件的自检 1、用例 9）；`--check` 退出码 0。eval\frame-46-cases.txt 里问 T9 的三行是「昨天」和图片，不走 T30，不受影响。
+- 没做：R6 的马来文星期（Khamis 这些）要和马来文月份一起认，归 C23（下一件）。
+
+### 2026-12-17｜线 A｜C23 补：马来文月份缩写 Okt、Dis，星期认马来文，斜杠日期的星期也认英文缩写（40 号稿 R6、R8）
+
+- 来由：40 号稿 R8（打字认马来文月份，`18 Disember`、`18 Dis`；esok、Jumaat depan 这一版不当日期，走 T1）和 R6（日期和星期写在一起对不上，管所有写法，星期认中文、英文全称和缩写、马来文；`MismatchOf` 不认英文缩写）。用例 D03。
+- 改法：
+  - 月份表（`ImageInput`，图片、贴的原文、打字共用）：加马来文缩写 `Okt`、`Dis`（大写 `OKT`、`DIS`，小写只加 `okt`），各排在全称后面；`MonthOf` 认 `okt` → 10、`dis` → 12。全称 C23 原来就有。
+  - 星期：`RelativeDates` 原来就有一张认中文、英文全称和缩写、马来文的星期表（斜杠日期的 X1 在用），加一个公开的 `WeekdayNamed`（整个词是星期才给）。`IntentFrame` 自己那张只认中英的表（`WeekdayToken`、`DayOf`）删掉，打字的 `WeekdayBeside` 和图片的 `PictureClash` 都改用 `WeekdayNamed`，「18 Disember (Khamis)」这类就能比出来。
+  - `MismatchOf`（斜杠、点写的日期星期对不上时的退路）：原来只认「周四」和英文全称，读日期前只去掉「周」「星期」，所以「18/12 Thu」读不出日期也认不出星期，问成 T1。改成用 `WeekdayNamed` 找星期词，去掉这个词再读日期，另一个日期取离写出那天最近的同星期那天（R7，和打字的另一条路一样）。
+  - esok、lusa、Jumaat depan 照 R8 不当日期：星期表只在「紧挨着写出的日期」时用，单独的马来文星期不会变成日期。
+- 用例：D03（`18 Disember` → 卡）、D03a（`18 Dis` → 卡）、D03b（`18 Disember (Khamis)` → T10，按钮 Fri 18 Dec、Thu 17 Dec）、D03c（`(Jumaat)` 对得上 → 卡）、D03d（`Jumaat depan` → T1）、D03e（`esok` → T1）、D03f（`18/12 (Khamis)` → T10）；R6 的斜杠写法再加两条：D02e（`18/12 周四` → T10）、D02f（`18/12 Thu` → T10）。
+- 先失败：改之前 D03a（读不出日期，没出卡）、D03b（直接出了 12-18 的卡）、D02f（问成 T1）不过；D03、D03c–f、D02e 原来就过（全称和斜杠的中文、马来文星期原来的路能比）。
+- 自检加一条 `[C23] design 40 R6, R8: …`：18 个词的星期（中英马，含 Thursdays、Mac、depan、esok 这些不是星期的），8 个月份写法（含小写 `dis` 不算、`Display` 不算）。
+- 检查：12 个项目编译 0 错误；全量自检 837/837（比 C02 那次多 10 条：用例 9、自检 1）；`--check` 退出码 0。界面测试不受影响（界面测试工程不引用 Core）。
+
+### 2026-12-17｜线 A｜C03 补：晚上到半夜的时段、只说结束再补开始、第二天的结束记进载荷（40 号稿 R9–R14）
+
+- 来由：40 号稿第 4 节 R9–R14（C03）。C03（12-16）做了 22a K1–K6，这次补 40 号稿新加的几条：
+  - R10：「晚上9点到12点」被问「是上午还是下午」，「晚上10点到2点」被问 T26，「9pm to 12」读成 21:00–22:00。
+  - R11：第二天的结束只写在回答和提议摘要里，载荷里没有。
+  - R12：问完「几点开始？」（T25），学生答的开始和先说的结束没有一起定。「到下午五点」再答「三点」还问 T20；「到两点」再答「下午三点」直接出 15:00–16:00 的卡，没问 T26。
+- 改法：
+  - R10（`SpokenTimes.Backwards`）：开始在 18:00 以后、结束是没带词的 1 到 5 点或 12 点，算第二天凌晨，照 K5 第一种出卡，记到 23:59。中文、英文（新加 `CrossEnBare`，认「9pm to 12」「10pm-2」，后面跟 am、pm 或 hours 这类时长词的不算）、24 小时写法（「21:00-2:00」，见偏离）都认。结束是 6 到 11 点的（「晚上9点到6点」），或开始在 18:00 以前的（「下午5点到2点」），照旧问 T26。
+  - R11：
+    - 载荷：`ImageEventCandidate` 加 `EndNextDay`。只在有第二天的结束时，载荷的 from 才写 `endNextDay`（值是原话的结束，如 `"02:00"`），别的载荷还是原来的字符串。
+    - 卡片：`CardOrigin` 加可空的 `EndNextDay`，`ImageCautions` 加一句（新键 `Inbox.Caution.NextDay`，中英两份语言文件各一行，文字照 T44）。
+    - 打字的卡没有图片来源（`ImageOrigin` 只认图片和粘贴的原文），所以这句照旧写在提议摘要里。图片和粘贴的卡改成显示说明行，摘要里不再写，免得一张卡上说两遍。
+    - 改卡：`Revise` 收这张卡现在的第二天结束。只改日期的保留；改了钟点的，换成新钟点自己的，没有就删掉。待确认页的「修改」把结束改得不是 23:59 时，也删掉（测试框架的 `edit` 跟着做）。
+    - T44 的英文换成 40 号稿的原句：「You said until 02:00 the next day; one entry covers one day, so it ends at 23:59.」。
+  - R12：
+    - 答的开始没带上下午、先说的结束带了：开始跟着结束（`IntentFrame.StartBefore`：「到下午五点」再答「三点」是 15:00）。跟着读出来不在结束之前（「到下午一点」再答「十点」），不猜，T20 只问开始。
+    - 两头都没带：T20 只问一次，问句写成「「三点到五点」是上午还是下午？」，一个按钮定两头。
+    - 开始定了以后，结束照 K2 跟着开始（`EndAfter`）。照 22a K2「上午11点到1点是 11:00–13:00」，上午开始、跟着读不在开始之后的结束算下午。读出来还是不晚于开始的，问 T26（「「下午三点到两点」的结束比开始早。只记开始吗？」），不再按 1 小时估。
+  - R13：按「只记开始」，结束按 1 小时，标估的。原来就是这样，这次 D05b、D05d 用 `end-assumed` 查。
+  - R9、R14：C03 已经做了（打字的 7–11 点问 T20；今天已过的问句写到钟点，全天的今天不算过去），这次加用例守着。
+- 用例：
+  - D04、D04a–i：R10、R11。其中 D04d、D04e 是反面，照旧问 T26；D04g 是不记第二天的反面；D04h、D04i 改卡。
+  - D05、D05a–j：R12–R14、R9。
+  - 测试框架加一种期望 `next-day <标题> <HH:mm|none>`，查载荷的 from.endNextDay。
+- 先失败：把 Core 的四个文件换回改之前的样子，D04、D04a、D04b、D04c、D04f、D04h、D04i、D05a、D05b、D05h、D05j 不过；其余 10 条原来就过，留着守。换回来以后全过。
+- 自检加一条 `[C03] design 40 R10, R12: …`，查这几样：
+  - 22 种时段写法，含 hours、12:00、13:00 开始这些反面；
+  - 8 种结束跟开始；
+  - 8 种开始跟结束；
+  - 载荷只在有时写 endNextDay；
+  - T44 中英原句。
+- 界面测试加 `picture_card_says_the_end_said_on_the_next_day`，中英两种语言都查：有第二天结束的卡多这一行；没有的、改过的卡不显示。
+- 检查：
+  - 13 个项目编译 0 错误（这次动了界面和界面测试，界面测试工程也编了）；
+  - 全量自检 859/859（比 C23 那次多 22 条：用例 21、自检 1）；`--check` 退出码 0；
+  - 界面测试全套 569/569（12 段单独跑，多的一条是新加的）；
+  - 改了语言文件，语言文件那组（`language_` 开头 7 条和 `wording_ban_list`）单独跑过，全过。
+- 没做：40 号稿没说保留时长的改法（C05，「改成晚上9点」）遇到原卡跨到第二天时怎么算。现在照旧拿 23:59 当原来的结束，算出来比原来短，回答里也没有第二天的那句。这和待定第 607 行是一件事，另记待定。
+
+### 2026-12-17｜线 A｜C05 补：保留时长的改法跨过半夜（待定第 607 行）
+
+- 来由：12-16 Fable 对 C05 的裁定说，保留时长的改法「过了半夜的照 K5」。待定第 607 行问了回答里要不要一句提示，没有回音，照 12-10 的规矩（5 分钟没回就照建议）做。C03 补加了 from.endNextDay 以后，又看出一个错：「周六晚上10点到2点」那张卡，说「改成晚上9点」，时长拿 22:00–23:59 算，成了 21:00–22:59，原来的 4 个小时丢了将近一半。
+- 改法（`CogniCustosRuntime.FrameFlow.cs`）：
+  - `KeptEnd` 多收原卡的 from.endNextDay：原卡记到 23:59、又有第二天的结束，时长从开始算到第二天那个钟点。
+  - 新的结束过了 24:00：卡记到 23:59（K5），同时得出第二天的结束。说了时长的（「两个小时」）和保留原长的一样。
+  - 回答在「已改成…」后面另起一行说「算下来到第二天 00:30；日历一天一条，先记到 23:59。」。英文是 "That runs until 00:30 the next day; one entry covers one day, so it ends at 23:59."。提议的修改记录里也写这句，用界面语言。
+  - 这句没用 607 行建议的「照原来的长度」，因为说了时长的也走这里，「算下来」两种都说得通。
+  - 算出来的结束不写进 from.endNextDay，那个字段照 R11 只记原话。
+  - `FromCard` 每次都从卡上取 from.endNextDay，表里的第二天结束跟卡一致。
+  - 原来的 `SameLength`、`Plus` 合成 `Ending`，结果不变，只多带第二天的结束。
+- 用例 M02e–M02j，放在 M03 前面：
+  - M02e：22:00–23:30 改成十一点，回答说到第二天 00:30；
+  - M02f：跨午夜的卡改开始，保留 4 个小时；
+  - M02g：说了时长；
+  - M02h：英文；
+  - M02i：正好到 24:00；
+  - M02j：不过半夜，回答里没有「第二天」，是反面。
+- 先失败：换回上一版 `FrameFlow.cs`，M02e–M02i 不过（M02f 出 21:00–22:59），M02j 原来就过。
+- 检查：12 个项目编译 0 错误（只动了 Core 和用例，界面测试工程不引用 Core，没重编）；全量自检 865/865（多的 6 条是这次的用例）；`--check` 退出码 0。
+
+### 2026-12-17｜线 A｜C04 补：排队里的一件说「不加」只丢这一件；带月份的日子范围（12-16 Fable 裁定 C04 第 1、4 件）
+
+- 来由：12-16 Fable 对 C04 的四件裁定（待定第 540 行起），第 1 件和第 4 件要先做：一件会说错话，一件会悄悄丢东西。第 3 件（T31 英文不写 Please）原来就是这样。第 2 件（「都加」里有过去的日子）接着做。
+- 第 1 件（`CogniCustosRuntime.FrameFlow.cs`）：
+  - 一句话里几件事排着问。正在问的那件（`Queued`）按「不加」，或者意图表读出 cancel：只丢这一件，回 T55「「{标题}」没有加。」，接着走 `QueueAsync` 问下一件。没有下一件了，照平时收尾，待确认里有的给确认按钮。
+  - 话里连后面的也不要（「剩下的都不要了」「都不要了」"skip the rest"）：剩下的全丢，回 T56「剩下的没有加。待确认里还有 {n} 条。」，带「忽略」按钮。一条是「忽略这一条」，两条以上照 40 R29 给两个按钮。
+  - 一件都没放进待确认、也没有下一件了，回 T16。
+  - 「都、全、剩下、后面、all、rest、everything」要和「不要、不加、算了、取消、skip、drop」这类词在同一小句里才算。「这个不加，后面的都加」只丢这一件。
+  - `FrameMessages` 加 T55、T56，用例程序的句子编号表也加了。
+- 第 4 件：
+  - `ImageEvents.MonthDayRange`（`ImageInput.cs`）认带月份的范围：「12月15日到17日」「12月15号到17号」「12/15-17」「15/12-17」「Dec 15 to 17」「15–17 Dec」「12月30日到1月2日」（跨年照 D3）。
+    - 后一半没写月份的跟前一半；后一半不比前一半大的不算范围。
+    - 斜线的只认只有一种读法的日子（日或月大于 12），「5/6-8」不算。
+  - `IntentFrame.Read` 先判断它，再判断「只有一个日子」，只对新的一件事（和 N4 一样）：T11，两头的日子做按钮，加「都加（2）」。
+  - Fable 补充的三种不是日子范围：
+    - 「12/15 15-17」：日子后面隔着空格的两个数是钟点。新加 `IntentFrame.HoursBesideDate`，只给打字用，读成 15:00–17:00。1 到 11 点没说上午下午的照 K2 问 T20；`WithPeriod` 补了这种写法，按「上午」「下午」都读得出。
+    - 「12/15-17:00」：后一个数跟着冒号、点、时、am、pm 的是钟点。原来就读对（12-15 17:00），用例守着。
+    - 「9-11 Dec 15」：原来读成 12 月 11 日，错了。`MonthDate` 里「日在月前」那种，前面是「数-」、月份后面又跟着一个日子（不是钟点，也不是年份）时不取，取后面的「Dec 15」。
+  - 图片和邮件也用 `MonthDate`。「11 Dec 10-12」「9-11 Dec 2026」「9-11 Dec 3pm」「Seminar 9-11 Dec」照旧读成 11 日，自检守着。
+  - 用例的 S5 检查（卡上的日子要在学生的话里）认范围的两头。
+- 用例：Q01–Q08（第 1 件），Y01–Y09 和 Y08a（第 4 件），放在 T31 前面。自检加 [C04b]：范围、不是范围的、日子旁边的钟点、图片那边不变的读法、T55 和 T56 的中英文。
+- 先失败：换回上一版的四个文件（自检去掉 [C04b]），18 条里 14 条不过。Q04、Y05、Y07、Y09 原来就过，是守着的反面。
+- 检查：12 个项目编译 0 错误；全量自检 884/884（多的 19 条是这次的用例和 [C04b]）；`--check` 退出码 0。没改语言文件和界面。提交 `65b0475`。
+
+### 2026-12-17｜线 A｜FB-11：在问几点时说「那三点吧」的用例
+
+- 来由：12-16 Fable 认可 FB-11 的做法（`ListPoint` 只在问怎么做的句子里用，不改），要给打字那条路加一条用例守着：「那三点吧」（在等几点时）→ T20。
+- 用例 T08b：先「明天开会」，程序问几点；再说「那三点吧」，问上午还是下午；按「下午」→ 15:00–16:00。现在的代码就过，是守着的一条。
+- 提交 `de68047`，只动用例文件。
+
+### 12-17 线 C：[41-2] 问邮件第 2–5 步：列出邮件、接着问、要加日历时说卡在哪（41 号稿 R5–R10）
+
+- 原来（41-1）：认出「问自己收到的邮件」以后，只回「邮件的内容在「这次读到的邮件」里看。」加 T48，不列。
+- 做了（41 号稿第 4 节第 2–5 步）：
+  - `MailLog.Recent(since, until, limit)`（不含 promo、没有日期的不算，从新到旧）和 `PromoCount(since, until)`，只读，照 `ListedSince` 的写法按 `sent_at` 的日期比，不动表结构。
+  - R5（`MailQuestion.RangeOf`、`CategoryOf`、`Newest`、`From`）：句子里的今天、昨天、这周、上周或某一天（今天以后的日期是邮件讲的事，不算收到的日子）；没有就最近 7 天，7 天内一封都没有、句子也没说日子时取最新的 3 封，前面写「最近 7 天没有读到邮件，这是更早的：」。提到发件人只列他的（名字和地址按 41-1 的比法）。作业、考试、改时间按 `imp_topic` 筛，这段时间没有这一类就不筛，先说「没有认出讲{类别}的邮件，这是全部。」。广告不列，只报数；同一标题同一发件人只列最新一封；最多 5 封。
+  - R6（`MailQuestion.Entry`）：`n. 收到时间（AnswerDates.Stamp）· 发件人 · 标题`；有 `Summary` 写「AI 摘要：」，没有写「开头：」加 `Preview` 前 80 个字；「程序抽出的：」一行按 28 号稿 R21 的顺序写日期时间（`AnswerDates.When`）、地点，最后是卡的状态（还在待确认里、已写进日历、已忽略，按提议现在的样子）；一样都没有就不写。标题、发件人、摘要原样，不翻译，换行压成一行。
+  - R7：T45（有发件人时写「读到 {发件人} 的 N 封」）、T46、T47（N 或 M 是 0 去掉那半句）、T48 永远最后；T49、T50 照 41-1。报告的名字照 41-1 从 `Mail.Report.Title` 取，跟界面语言（问的是英文、界面是中文时，引号里是「这次读到的邮件」，学生在屏幕上找得到）。
+  - R8（`MailFollowUp`，在意图表之前）：列出的几封按 key 留在内存里，6 轮没用到或 10 分钟过期，新对话清掉（和意图表同样的数法）。序数（第二封、第 2 封、最后一封、the second one）、发件人、标题里的词（英文三个字母以上的词，不算 the、your、reminder 这类；中文三个字连着一样，句子里说了封、邮件、信时两个字）对上一封 → 写这一封的详细：R6 的内容，加链接的主机名、附件名、开头全文；对上几封 → 再列一次这几封；认不出 → 照平常的路走。
+  - R9：「把第二封加进日历」不放卡、不走意图表：有待确认的卡 →「这一条已经在待确认里。」；已写进日历 → T15；没出过卡 →「这封邮件里没有读出可以直接放进日历的时间。请告诉我哪天、几点、什么事。」。
+  - R10：回答下面那行写「列了 N 封邮件」（N 是列出的封数；R9 那几句不写数）；请求记录只写「（邮件：列了 N 封）」和 `mail.ledger`；日志不写内容。
+  - `--ask-seq` 的 `!ledger`：第一封带上程序抽出的周五 10:00、DK B 和一个链接主机，第三封带一个附件，Ahmad 那封真的出一张在待确认里的卡（和自检的六封一样）。
+- 稿子没写到、12-17 自己定的（01:39 问了总控，5 分钟没回，照建议做，记进待定第 605 行）：
+  1. R1：「路线不是使用说明」只管问「怎么」的那种（`howto-app`、`howto-guide`）。意图表回 ask、只因为字和使用说明对得上分数（`frame-ask`）而归使用说明的，R3 直接认出的照样列邮件；这种情况不问 R4，「邮箱怎么设置」照旧给使用说明，也不多一次模型调用。实跑：内置 1.5B、对话里开着意图表时，「最近的邮件说了什么」被读成 ask，又和《重要发件人》对上 0.67 分（门槛 0.5），改前归了使用说明。
+  2. R8：列邮件以后意图表又问了一句（「哪天？」「哪一个？」），光说「第二个」交给意图表，说了「第二封」「那封信」的才算邮件；列邮件之前表就在等的那一句不算。「第二个」「第二条」后面紧跟别的名词（「第二个星期的作业」）不算序数。
+  3. R8：句子自己说了日子（「上周 Dr Lim 发来的信讲什么」）算新问题，按 R5 重新列，不当接着问。
+  4. R8：靠发件人或标题的词对上的，句子里还得说到这封信或它的内容（封、邮件、信、那个、呢、说了什么、详细、内容；email、say、details），所以列出 Ahmad 那封以后「Ahmad 今天来上课吗」照平常的路走。
+  5. R6：邮件里只读出日期、没有钟点的，「程序抽出的」写「12月18日 周五」，不用 `When` 写成「全天」。链接和附件放在 R8 的详细里（R8 把它们写成要加的东西），列表里那一行只写日期时间、地点和卡的状态，和稿子的例子一样。
+- 自检（`MailQuestionChecks.cs`，[41] 从 7 条变成 12 条；六封假邮件照稿子第 5 步，Ahmad 那封真的出一张在待确认里的卡，第一封带程序抽出的日期、地点和一个链接主机，第三封带一个附件）：
+  - R5–R7、R10：最近 7 天四封，从新到旧，中文整段逐字对；英文的头、日期、「Extracted by the program」、卡的状态、广告那半句、T48；回答下面那行是「列了 4 封邮件」；云端模型一次没被调用；模型收到的内容和请求记录（「（邮件：列了 4 封）」）里找不到账本的字。
+  - R5、R7：点名 Dr Lim 只列他 7 天内的一封、不报广告；「这周……要交的」这周没有作业类，先说「没有认出讲作业的邮件，这是全部。」再列三封；「今天」一封都没有 → T46，不拿更早的；7 天内没有 → 「这是更早的」加两周前那封。
+  - R5、R7：同一标题同一发件人只列最新一封；七封里六封不同，列 5 封，T47 说还有 1 封。
+  - R8、R9：「第二封详细说说」→ 第二封全文（链接主机、开头全文、T48）；「Lab 5 那封呢」（标题的词）→ 第四封带附件；「教务处那封说了什么」（发件人）→ 第三封；「把第一封加进日历」→「这一条已经在待确认里。」；「把第二封加进日历」→ 没出过卡那句；这两句一次模型都没问；「今天好累」「Ahmad 今天来上课吗」照平常的路；6 轮以后、新对话以后「第二封」不再是邮件；「第二个星期的作业多吗」不是序数；「上周 Dr Lim 发来的信讲什么」重新列（T46）。
+  - R8（12-17 的读法）：列邮件以后意图表问了「哪一天？」，「第二个」交给表，「第二封详细说说」还是邮件。
+  - R1、R8（12-17 的读法）：对话里开着表、意图表回 ask、句子和《重要发件人》对上 0.67 分时，「最近的邮件说了什么」照样列；「邮箱怎么设置」给使用说明，R4 没被问；表在列邮件以前就在等的那一句，不挡「第二个」。
+  - T49、T50、T48 四种状态照 41-1，回答换成 R5–R7 的全文（空账本 → T46 加 T48；失败在成功之后 → T50 加四封加 T48）。
+- 改前改后：把这份自检放到第 2 步以前的代码（`05da702`）上跑，12 条里 7 条不过（全是第 2 步的），第 1 步的 5 条照过。见 `revert-s2.txt`。
+- 真模型（`--ask-seq`，测试数据文件夹，`!ledger`；`seq-s2.txt`：验收 1、2 每句单独一段对话，验收 3 中英各一段，加测一段，开着表的一段；内置 1.5B、Ollama qwen2.5:3b、7b，都拿了 model.lock；1.5B 那一档跑的时候本线的自检也在跑，别的线也在跑，毫秒只作参考，不进报告）：
+  - 第 1 条 7 句：三档都列了。6 句 R3；「老师发给我的邮件写了什么」R4 回 read（1.5B 791 ms，3B 144 ms，7B 252 ms）。
+  - 第 2 条 5 句：三档都不列。「电子邮件用的是什么协议」「What is email spoofing?」R4 回 other（1.5B 881/2022 ms，3B 96/95 ms，7B 169/158 ms）；「帮我写一封邮件给老师请假」意图表读成 add/task，「把明天三点的会加进日历……」读成 add，「邮箱怎么设置」归使用说明。
+  - 第 3 条（中英各一段）：三档都对。「第二封详细说说」「tell me more about the first one」→ 那一封的全文；「把第二封加进日历」→「这一条已经在待确认里。」；「add the first one to my calendar」「把第一封加进日历」→ 没出过卡那句；「今天好累」「I am so tired today」走平常的路（1.5B 的意图表把后一句读成 change，回的是一句安慰，没有出卡）。
+  - 加测：「Lab 5 那封呢」「教务处那封说了什么」→ 那一封；「第二个星期的作业多吗」→ 平常的路；「上周 Dr Lim 发来的信讲什么」→ T46。开着表的一段：「帮我把小组会加进日历」→「「小组会」是哪一天？」；「最近的邮件说了什么」→ 列了；「第二个」→ 第二封；「邮箱怎么设置」→ 使用说明。三档一样。
+  - 说明：序列开头的 `!warm`、`!wait 15` 只在 `--frame-only` 下是命令，这次被当成第 1 段对话的两句话发了出去；「Which day is "wait 15"?」这一问留着没关，带进了后面的对话（新对话不结束意图表，见已知局限），所以后面大多数句子都先走了意图表，正好是读法 1 的情况。
+  - 改前（12-17 01:33，内置 1.5B，那次没拿锁，见待定第 604 行）：开着表时「最近的邮件说了什么」两次都归了使用说明；「tell me more about the first one」走了聊天，模型编了一段「The first task is to write the final draft」。
+- 已知局限：
+  - 「能不能告诉我最近的邮件说了什么」还是被分类规则（howto-guide）归成使用说明，读法 1 不管这一种。
+  - 列出以后要改某一封里的事（「把第二封的时间改到周五」）不在这一版里；R9 只说卡在哪。
+  - 新对话不结束开着的意图表（`ResetConversation` 没清 `_frame`，22 号稿 R9 写的是要结束）：上一段对话的问题会带进新对话。不归线 C 改，已告诉总协调。
+- 检查：编译 0 错误；自检 799/799（[41] 12 条）；`--check` exit 0；界面测试 12 个（语言文件组含 wording_ban_list；答案行；提示词面板）全过；`SqliteSchema.Version` 还是 20，没加设置项。输出 `D:\cc-work\home-c\m41s2\`（selftest.txt、check.txt、ui.txt、st41.txt、revert-s2.txt）、`D:\cc-work\home-c\m41\`（seq-s2.txt、out-s2-*.txt）。
+- 改的文件：`src/CogniCustos.Core/MailLog.cs`、`MailQuestion.cs`、`CogniCustosRuntime.MailAsk.cs`、`CogniCustosRuntime.cs`（意图表之前接 R8；新对话清掉列过的邮件）；`samples/CogniCustos.Sample/AskSeq.cs`；`src/CogniCustos.Selftest/MailQuestionChecks.cs`；本日志。
+
+### 41-3 问邮件第 6 步：使用说明里加一行例句（12-17，线 C）
+
+- 依据：41 号稿第 6 步。分支 tf/stage1-kit，单独一个提交。
+- 改的：`docs/user-guide/zh/mail.md`、`en/mail.md` 在四步后面各加一行：读过以后可以在「助手」里问“最近的邮件说了什么”，程序按上次读到的列出来，不会现在去查邮箱。中文照使用说明别的几篇的写法，例句用“”，界面上的名字用「」；英文的界面名字用粗体。英文正文 697 字（上限 700）。
+- 检查：自检 799/799；`--check` exit 0；界面测试 9 个全过（guide_names_buttons_as_the_interface_does、help_panel 三个、mail_answer_line、语言文件组含 wording_ban_list）。使用说明的字会改分数，所以拿锁在内置 1.5B 上重跑了第 2 步的序列（`out-s6-builtin.txt`）：每一句的路线和邮件那一行都和第 2 步一样，只差毫秒。
+- 没测的：「能不能告诉我最近的邮件说了什么」（41-1 起的已知局限）不在序列里，这一行对它有没有用没有量。
+- 输出：`D:\cc-work\home-c\m41s6\`（selftest.txt、check.txt、ui.txt）、`D:\cc-work\home-c\m41\out-s6-builtin.txt`。
+
+### 2026-12-17｜线 A｜V10、V14：带图说「这两个都帮我记上」只加后面那条；模型慢了「加一下」不落空，也说明是慢了（12-17 Fable 裁定，待定第 641 行）
+
+- 来由：协调 12-17 跑包检查看出两件（待定第 592 行）。Fable 在第 641 行起裁定：V10 照 22a 第 79 行和 P8 是 bug，直接修；V14 分 a、b、c 三处改。
+- V10（`CogniCustosRuntime.Image.cs`）：
+  - 原因：图里两条，12/18 的还没到，12/15 的已经过去。「这两个」说的是 2，程序只拿它和还没到的条数（1）比，对不上，就反问「要加哪条」。3B、7B 的意图表读出了 all，走的是另一条路，所以只有内置 1.5B 出错。
+  - 改法：新加 `SaysAll`。话里说的数和图里认出的条数（过去的也算）对得上，或者和还没到的条数对得上，都算「全部」。放进待确认的仍然只有还没到的（P8），过去的不加。第一轮和列出来以后再说（`ProgramPick`）都用它。
+- V14：
+  - a（`CogniCustosRuntime.Image.cs`）：带图时意图表没读出来（慢了或出错），学生的话说了要做事（`NamesAction`）又不是问句，就照没有意图表的老办法当要加。
+  - b（`CogniCustosRuntime.FrameFlow.cs`、`CogniCustosRuntime.Image.cs`）：意图表是因为超时没读成的，打字那条路回 T60，别的原因照旧 T14。图片那条路走完 a 仍然什么都没放进待确认、也没有别的话可说的，也回 T60。
+  - c（`ImageInput.cs`）：`NothingStaged` 改成「这次什么都没有放进待确认，也没有写进日历。」/ "Nothing was put under To confirm or into the calendar this time."。
+- 用例（`tests/calendar-cases.txt`）：
+  - V10：C13a「这两个都帮我记上」，C13b "add both of them"，C13c 先列出来再说「这三个都加」，C13d「这四个都加」（多于图里的条数，照旧问 T7）。都定在 12-16。
+  - V14：V14a 打字超时，V14b 英文打字超时，V14c 带图「加一下」超时，V14d 带图「这是什么」超时（照常答图里是什么），V14e 超时而模型说「已经帮你加进日历了」，V14f 意图表照常读出而模型说「已经帮你加进日历了」。
+  - 新图三张：pv10、pv10b、pv14。和别的图一样由 `tests/calendar-pics/make-pics.ps1` 画（重画原有的图，字节不变），真模型跑整个用例文件时不会因为缺图停下。
+- 用例程序：
+  - 自检的假模型认 `frame timeout`：一直等到意图表的时限放弃。只有带这一行的用例把时限从 20 秒改成 2 秒，别的用例照旧，慢电脑上不会把马上回来的假回答算成超时。
+  - 真模型跑用例（`--ask-seq … --cases`）时，`frame fail`、`frame timeout` 的用例（L05、V14a、V14b、V14c、V14e）列在 skip 行里，不跑：真模型没法叫它出错或变慢，自检会跑。没有模型时试过这一行。
+  - S5 的「说放进待确认了」检查把新的 `NothingStaged`（「没有放进待确认」「Nothing was put under」）算作没放。
+- 先失败：换回上一版的三个产品文件（用例和用例程序用新的），12 条里 8 条不过（C13a、C13b、C13c、V14a、V14b、V14c、V14e、V14f）。V14d、C13d 原来就过，是守着的反面；C13、C14 是原有的。
+- 检查：日历用例 206/206；12 个项目编译 0 错误。全套检查在合了 coord 和 kit 以后的 `f843ed1` 上跑，见下一段。提交 `e5c4999`。
+- 真模型（12-17 05:05，拿模型锁跑，`--ask "这两个都帮我记上" --image pic3_two_items.png`，图里一条 12/15、一条 12/18，今天 12-17）：
+  - 改前（75f90a2 的包，内置 1.5B）：「认出 2 条安排，要加哪条？」，15.2 秒，什么都没放。和 12-17 包检查看到的一样。
+  - 改后（e5c4999 的包）：内置 1.5B 14.0 秒、Ollama 3B 2.9 秒、7B 12.1 秒，三档都答「已放进待确认：12月18日 周五 14:00–16:00 ABC123 Group presentation。确认后才会写进日历。已经过去的那条没有加。」，待确认里只有 12/18 那张。
+  - V14 的超时没有跑真模型：要模型真的慢到 20 秒才看得到，用例程序用写好的「等着不回」来试（V14a–f），真模型跑用例时跳过它们。
+
+### 2026-12-17｜线 A｜合并：tf/stage1-coord 到 cc2c1b1，tf/stage1-kit 到 ab68aae
+
+- coord 分三次合：
+  - 到 39bf4aa（`631aa7f`：C15 提醒计时、53-4 界面、54 折叠确认框）。全套检查：自检 885/885，`--check` 退出码 0，界面一个进程 576/576（1153 秒，最高 1333 MB）。
+  - 到 d5eb31d（`c9535c6`：手机照片按 EXIF 方向转正，读前 128 KB）。
+  - 到 cc2c1b1（`0401e53`：Ctrl+1 到 Ctrl+7 照左边图标从上到下排）。
+  - 三次都没有冲突。
+- kit 到 ab68aae（`f843ed1`：C17 和它的补、41-1 到 41-3、C13、C16 补）。三处冲突，都是两边在同一处各加了东西，两边都留：
+  - `CalendarCases.cs` 的 `Waiting`：线 C 加了 `Kind`（任务卡按位置传 "task"），我加了 `EndNextDay`（C03 R11）。合起来是 `Kind, EndAssumed, EndNextDay`，日程卡那行改成按名字传。
+  - `FrameFlowChecks.cs`：我的 [C03]、[C04b] 和线 C 的 [C17]、[C13] 加在同一处，都留，中间补上收尾的 `});`。
+  - 开发日志：两边的新段落和偏离行都留，线 A 的在前。
+  - 合完查过：用例编号、图名不重复；句子编号没有撞（线 C 问邮件的是 T50）；12 个项目编译 0 错误。
+- 合完的全套检查（`f843ed1`）：自检 929/929；`--check` 退出码 0；界面一个进程 578/579（699 秒，最高 1467 MB）。不过的一条是 `every_route_basis_has_words_and_says_who_sorted_it`：kit 的 C13 加了分类依据 frame-c13，界面上没有它的字。`b665f84` 补了中英各一句，语言文件组、禁用词表和这一条 9/9 过。
+
+### 2026-12-17｜线 A｜22a L2：从学生的话里取名字，先去掉「你能、可以」，再取「把」和动词中间那一段（12-17 Fable 的补丁）
+
+- 来由：Fable 在 3B 上跑 56 时看到（待定第 669 行）：模型没给名字，或者给的不在句子里时，「麻烦把下周一的实验课放进日历」取成「把 的实验课」，「你能帮我把明天下午的小组会记下来吗」整句留着。
+- 照 Fable 的补丁 `设计稿_2026-12-16\补丁\22a_L2_title.patch` 原样套（只动 `CogniCustosRuntime.FrameFlow.cs` 的 `TitleCore` 和自检里 11 句）：
+  - 先去掉「你能、可以、能不能」，后面跟着帮、把、记、加才去，「会议」不动。
+  - 「把 … 动词」取中间那一段。
+  - 取完还剩「把 」「帮我」「记下来」这类词的当没有名字，问 T3。
+- 用例：L06a（模型给的标题不在原话里，取「小组会」），L06b（没给标题，问几点时叫它「实验课」），L06c（只剩「会」一个字，问 T3）。
+- 先失败：换回上一版的 `FrameFlow.cs`，自检那条和 L06a–c 不过（取出来是「把 的实验课」「你能帮我把 的会记下来吗」这类），L06 原来就过。
+- 检查：frame flow 的自检 6 条、L06 组 4 条全过；全量自检和 C04 第 2 件一起跑，见下一段。提交 `546bcdc`。
+
+### 2026-12-17｜线 A｜C04 补第 2 件：「都加」里有过去的日子，只问一次，都列出来（12-16 Fable 裁定）
+
+- 来由：Fable 12-16 对 C04 的第 2 件（待定第 540 行起）：「都加（N）」里有过去的日子，只问一次，把过去的都列出来，不一个一个问，也不悄悄跳过。
+- 原来：
+  - 10 号说「8号到12号下午两点开会」，按「都加」，只问 8 号，而且单说的「8号」先问 T30「是说 2027年1月8日 吗？」；按「不加」连 12 号也丢了。
+  - 后说的那天过去了的（「12月12日和12月8日」），8 号不问就放进待确认。
+  - 打字回 T11「都加」，当成一件叫「都加」的新事；一句里说的「都加」不认。
+- 改法（`CogniCustosRuntime.FrameFlow.cs`）：
+  - 有过去的也有后面的：T9 只列过去的那些（「12月8日 周二已经过去了。还要加吗？」，几天用「、」连），按钮「过去的也加」/「只加后面的」。这时不问 T30，后面的日子已经定了是哪个月。
+  - 全都过去了：照旧先看 T30（单说的号、或者过去超过 7 天的，问是不是下个月或明年）。T30 不问的，T9 把几天都列出来，按钮「仍按…加」（几天都写上）/「不加」。
+  - T30 按「是」：几天都照第一天那样往后挪。原来只挪第一天，卡仍落在过去的日子上。
+  - 单独成一小句的「都加」（「8号到12号开会，都加」），和问 T11 时打字的「都加」「两个都要」"both"，都和按「都加（N）」一样。按钮、打字、一句里说，三处都走 `TakeAllOffered`。
+  - 英文：一天 "Tue 8 Dec has passed. Add it anyway?"，几天 "Mon 7 Dec and Wed 9 Dec have passed. Add them anyway?"；按钮 "Add it too" / "Add them too"、"Only the later ones"。
+- 用例 Y10–Y10g，放在 Y09 后面：只加后面的，过去的也加，全都过去（12月7日到9日），一句里说「都加」，打字「都加」，英文，后说的那天过去了，只说了号而全都过去（T30 按「是」→ 1 月 7 日和 9 日两张）。自检加 [C04c]：T9 的列表和按钮的中英文。
+- 用例程序：S5 的「卡上的日子要在学生的话里」也认日子范围两头经 T30「是」挪过的日子；T9 的识别词英文改成 "passed. Add"（has、have 都认）。
+- 先失败：换回上一版的 `FrameFlow.cs`，8 条用例全不过。
+- 检查：日历用例 236/236，[C04c] 过；全量自检 941/941（L2 和 C04 第 2 件一起），`--check` 退出码 0。界面这次没跑：两件都没动界面和语言文件，等下一次全套检查一起跑。提交 `7b5d9bc`。
+
+### 2026-12-17｜线 B｜C20：学习计划按课程代码配资料（31 号稿 B 部分）
+
+- 来由：外包任务改内部做 C20；31 号稿 B 部分（R14–R25，第 6 节第 7–10、12 步）；40 号稿 §9（C19、C20 进课程版，C20 先做；没有资料时 `StudyPlanner.Draft` 的结果不变，载荷不加字段，数据库还是 20 版，不用模型）。
+- 原因：UC09 排出来的时段只写任务名，学生还要自己去找该看什么。时间仍由程序排；排好以后，程序按任务标题里的课程代码从知识库配资料，学生在资料精读里问得多的页排在前面。
+- 改法：
+  - Core：
+    - `CourseCodes.All`：一段字里所有的课程代码，去掉空格、大写、去重（R14）。
+    - `SqliteStudyLog.AskedPages()`：`study_questions` 按 `(path, page)` 数条数（R19）。不加表，不加列。
+    - 新文件 `KnowledgeFiles.cs`：`Find` 找资料背后的文件（存的路径在就用它，不在就到门户课件的文件夹里再找）。它原来是数据源里的 `FileOf`，逐字挪过来，数据源改调它。第 12 步要 Core 拿得到条数，稿子要求先挪。
+    - 新文件 `StudyMaterials.cs`：
+      - `Candidates`（R17）：`Kind` 是 `material`，文件找得到，精读打得开。
+      - `CodesOf`（R16）：资料名加上文件所在那一层文件夹的名字。
+      - `Match`（R18）：代码一样；或者一边末尾多一个字母，另一边以数字结尾。
+      - `For`（R15、R19–R21）：问过的在前，次数多的先；然后是新导入的、名字、编号。一份资料只出一次，每个任务最多 2 份。问过的页取次数最多的，一样多取页码小的；不在 1 到 `Pages` 的不算。
+    - 新文件 `CogniCustosRuntime.StudyMaterials.cs`：数一份计划的建议条数；出错当 0，记一行 `[materials] not counted`。
+    - `PlanSentences.Materials`：接在 Drafted、Reopened、ToppedUp 三句后面，条数是 0 不加（第 12 步）。`StudyPlanner` 没动。
+  - 数据源 `RuntimeShellDataSource.Plan.cs`：
+    - 两个做快照的地方都过 `WithMaterials`，给每个任务填 `Materials`（R22）。
+    - 新成员 `StudyMaterialsFor(day)`：那一天计划时段写法的日程（`StudyPlanner.IsStudyTitle`）各配哪些资料，键是 `entry:{id}`（R23）。
+    - `--ask` 在时段后面打印 `material : {任务} -> {资料} p.{页} (asked {次数})`。
+  - 界面：
+    - `PlanMaterial` 记录、`PlanTask.Materials`；`IShellDataSource.StudyMaterialsFor` 有默认实现（返回空）。
+    - 计划页图例那一行最右边加按钮 `PlanMaterialsChip`「资料建议 N」/ "Materials N"，0 条时不显示。
+    - 点开是右边的浮层 `PlanMaterialsPanel`（单独的控件文件，31 号稿 §11）：第一行说资料从哪来，下面按任务列链接。名字超过 40 个字截断，悬停看全名。点链接关掉浮层，`ShellViewModel` 在精读里打开那份资料，跳到那一页。它和颜色、日历样式两个浮层不同时开。
+    - 时段的悬停提示在截止那一行后面，每份资料一行。
+    - 日历当天列表里，计划时段那一行下面最多 2 个链接；普通日程行没有。
+    - 演示数据：任务 p1 配知识库的 1 号（第 3 页问过 2 次）和 2 号；确认后，日历那一天也有。
+  - 两份语言文件末尾加 7 个键，注释 `<!-- 第二轮 31 -->`：`Plan.Material.Asked`（和 `.One`）、`Plan.Material.Plain`、`Plan.Material.Chip`、`Plan.Material.Source`、`Plan.Material.Reply`（和 `.One`）。
+  - 数据库版本还是 20；提议的载荷、`CogniCustos.Contracts`、设置项都没改。
+- 测试：
+  - 自检新文件 `StudyMaterialChecks.cs`，6 条：R14；R15–R18；R19；R20；R17–R18 不配的几种；R22、R25、第 12 步。最后一条用两个运行时，一个有资料一个没有：时段一样，载荷逐字一样，只有回答多一句；草稿重开时也说；资料删掉以后不说。
+  - `--check` 新一步 `materials`（`SelfCheck.Materials.cs`），过数据源：
+    - R17 的筛选：文件不在的、总结、网页都不算。
+    - 快照：在精读里问过两次第 3 页，就写第 3 页、问过 2 次。
+    - 载荷和没有资料时一样。
+    - 确认后 `StudyMaterialsFor` 只给计划时段那一行。
+    - 资料删掉以后，两处都没有。
+  - 界面测试新文件 `Program.PlanMaterials.cs`，5 条：
+    - 中英文下按钮写「资料建议 2」/ "Materials 2"；浮层第一行是来源，有 2 个链接；点一个收到 `("1", 3)`，浮层关掉。
+    - 0 条时没有按钮；长名字截断，悬停是全名。
+    - 时段的提示有建议那一行。
+    - 日历计划时段行有链接，普通行没有。
+    - 英文 1 次写 "1 time"。
+  - 反证分两轮做，每轮按备份逐字节复原，sha256 对过：
+    - 第一轮：
+      - `Match` 去掉多一个字母那一条，R15–R18 不过。
+      - 条数那句关掉，第 12 步不过。
+      - `StudyMaterialsFor` 直接返回空，`--check` 是 `calendar day False`，退出码 1。
+      - 不调 `BuildMaterials`，按钮那条、长名字那条不过。
+      - 提示里不加建议行，时段提示那条不过。
+      - 日历不取建议，日历那条不过。
+    - 第一轮里第 12 步那条是抛异常不过的（`Replace` 收到空字符串）。给它加了 `line.Length > 0`，第二轮再关一次，变成 `said False` 不过。
+    - 第二轮：`TopPage` 直接返回 null，R19、R20 不过；`WithMaterials` 原样返回快照，`--check` 是 `picture False`。
+- 检查：
+  - 编译 0 错误（只有原来的 44 个 MSB3277）。
+  - 全量自检 746/746（原来 740，加 6 条）。
+  - `--check` 退出码 0（新数据文件夹，`"UseThunderbird": false`）。
+  - 界面测试：计划页 `plan_` 44 条；日历、语言文件那组 9 条、两档截断等共 39 条；全套分 12 段跑，结果记在进度里。
+  - 实跑（内置 1.5B）：31 号稿第 7 节第 4 步对；演示路径和 12-10 那次对照，没有变坏。记录在 `最新\实测记录_2026-12-10\C20_资料建议_实跑_1217.txt` 和 `演示路径_builtin_1217_C20.txt`。
+- 没做：
+  - 第 7 节第 5、6 步要真窗口，没走。记进进度的"合并点要走的真窗口步骤"，在最终包上走。
+  - 第 4 步的任务没在命令行里加：打字加的任务进待确认，命令行确认不了，用了演示数据自带的 ABC123 任务。
+  - 门户课件的文件名、文件夹名带不带课程代码，没核实（31 号稿 §10、§11 第 9 条）。记进待定，真实门户验收时看。
+  - 31 号稿第 9 节给天昊的信和偏离清单这次不改：任务说第 11 步在 C20 只写开发日志。
+
+### 2026-12-17｜线 B｜FB-33 (2)：AI 起页名改用约束输出，键就是这一批的页号
+
+- 来由：外包任务改内部做；待定 420 行 FB-33（12-16 Fable）第 (2) 条：起页名改用约束输出，这一批有哪几页，对象的键就是哪几页（`{"p21":"…","p22":"…"}`），全部必填，值 2 到 40 个字；模型只填名字，页号由程序定；R10 的别的检查照旧；3B、内置 1.5B 各重跑那份 45 页的。第 (1) 条（导图的短节点）不归这里，见 43 号稿。
+- 原因：12-10 的实跑（27_evidence.md「让 AI 起名」）1.5B 11/40、3B 12/40：一批只回 1 页，或者把第 11–20 页从 1 重编，程序按页号丢掉。这次改前重跑也一样：内置 1.5B 11/40、3B 12/40。
+- 改法：
+  - `DocLecture.PageNameOutput(pages)`：这一批每页一个键 `p{页号}`，按页序，全部必填；值 2 到 40 个字（`NameMinChars`、`NameMaxChars`），不含引号和换行。同时给 GBNF（内置模型用）和 JSON schema（Ollama 用，`required` 是全部的键，`additionalProperties` 是 false）。`MaxTokens` 是 16 + 48×页数，10 页是 496，和不约束时的 512 差不多，提示词不会因此更容易超出窗口。
+  - `NamePagesAsync`：先答的那个模型在本机、能约束（`IConstrainedModelProvider`；链里第一个是本机模型也算），就直接按这个形状问，和意图表一样（22 号稿 R2）。云端在前的链照旧走 `ModelCalls.CompleteAsync`（R10 的发送前检查）。约束调用出错（取消除外）就照旧问一次，走链（链的暂停、链里别的本机模型）。
+  - `KeyedNames`：按键读，只读这一批的页，按页序；值不是字、是空的、照抄示例的不要。答到一半被截断（到了 token 上限）的，留下已经写完的 `"p21": "…"`。答案里没有这一批的键，就照旧读（先 `sections`，再 `PageLines`），云端和老样子的回答都还认得。读出来以后照旧过 R11：截断（中文 12 个字、英文 6 个词）、丢照抄示例的、丢不在这一批的。
+  - R11「一批里语言不对的过半就重来一次」：内置模型的约束答案不重来（见「偏离」），Ollama 的约束答案和不约束的照旧重来一次。
+  - 提示词 `format-names` 段换成这个对象的样子：例子 `{"p3":"这一页讲什么的短标题"}`，键是 p 加页号，列出的每一页都有一个键，不多不少。「只给下面列出的页」改成「上面」，页列在这一段的前面。页的标注还是 `[第 21 页]`。段的显示名（`Prompt.LectureOutline.FormatNames`）没变，语言文件没动。
+  - `LlamaModelProvider.CompleteConstrainedAsync`：留着的前缀和 2048 的小窗口只给意图表（`IntentFrame.Output`）。别的形状（起页名）在主窗口（4096）里调用一次：10 页中文放不进 2048，而且会把意图表留着的前缀挤掉，下一句话的意图表又要重算前缀。
+- 测试（selftest 新文件 `PageNameChecks.cs`，7 条，名字都以 `page names (FB-33)` 开头）：
+  1. 形状：键是这一批的页、按页序、全部必填，值 2 到 40 个字，`additionalProperties` 是 false；GBNF 里键的先后和页序一样，字符规则和意图表的一样。
+  2. 能约束的本机模型只按形状问，不走普通调用；按键读；照抄示例的丢掉；太长的截断（R11）。提示词里有 `"p21"`，没有 `"sections"`。
+  3. 不能约束的模型按键读，不在这一批的键（p99）不要；老样子的 `sections` 回答照样读。
+  4. 被截断的答案留下写完的键值对（带转义引号的也对）；没有这一批的键就是 null，照旧读。
+  5. 内置模型：不是意图表的形状不走意图表的前缀路（没有模型文件，只看它留下的记号）。
+  6. 语言不对过半：内置模型的约束答案只问一次；Ollama 的约束答案和不约束的都再问一次，用第二次的。
+  7. 约束调用出错就照旧问一次；云端在前的链不约束本机模型，走链。
+  - 反证（去掉改动，测试要失败；每轮恢复后 sha256 和原来一样，没有留下标记）：
+    - A（不约束，照旧问）加 D（内置模型所有形状都走意图表的路）：2、5、6、7 失败，1、3、4 通过。
+    - B（不按键读）：2、3、4、6、7 失败。
+    - C（内置模型的约束答案也重来）：只有 6 失败。
+    - 第一遍 B、C 两轮还多失败了第 5 条：恢复文件用的是 copy2，修改时间是旧的，编译跳过了 Adapters，DLL 里还是 D。改成恢复后更新修改时间、强制重编，B、C 重跑一遍，结果是上面这样。最后恢复、重编，7 条全过。
+  - 实跑（45 页英文样本，起前 40 页，每次 10 页，拿着 model.lock；记录在 最新\实测记录_2026-12-10\FB-33_起页名约束输出_实跑_1217.txt）：
+    - 改前（1e343aa 原样编出来的程序，中文界面，干净的一次）：内置 1.5B 11/40，48.3 秒；3B 12/40，5.6 秒。
+    - 改后定稿，中文界面：内置 1.5B 40/40，73.0 秒；3B 40/40，13.1 秒。英文界面：内置 1.5B 40/40，66.1 秒；3B 40/40，5.6 秒。
+    - 逐页对照样本，每一个名字都是那一页的话题，有周次的周次也对。内置 1.5B 的名字是英文页头，中文界面下也是；3B 中文界面 30/40 是中文。裁定的门槛（不到 30/40 照实记）两档都过了。
+- 检查：
+  - 编译 0 个错误（只有原来的 MSB3277）。
+  - 全量自检 753/753（原来 746，加 7 条）。
+  - `--check` 中文、英文都退出码 0（新数据文件夹，`"UseThunderbird": false`）；`marks` 那一行 AI names cleaned 是 True（它的假模型回老样子的 `sections`，走的是照旧读的那条路）。
+  - 界面测试：UI 测试项目只引用 Ui，这次没改界面和语言文件，没有要跑的。
+- 没做：见「偏离和没做」的 FB-33 几行。
+
+### 2026-12-17｜线 B｜C19：撞期提示（31 号稿 A 部分第 1、2、4 步）
+
+- 来由：外包任务改内部做（外包任务改内部做_1216.md）；01_任务清单 C19；40 号稿 §9：C19 先做 31 号稿第 1、2、4 步，第 5 步（对话里的卡）只在 C12 合并了才做，没合并时照 31 号稿 §11 第 2 条，那一句写在回答正文下面。tf/stage1 有了 C05，先合进来（d4641f7，见「偏离和没做」FB-33 合并那一行）。
+- 改法：
+  - 第 1 步，`ScheduleClash.cs`（Core，纯函数，不接流程）：`Find(day, start, end, items, waiting, exceptRef)` 照 R1–R7。只算日历里有钟点的日程（`entry` 且 `timed`）和待确认里有开始钟点的日程；全天、钟点读不出、截止、任务都不算。钟点换成当天第几分钟再比，共有至少一分钟才算，首尾相接不算；没有可用结束（空，或不晚于开始）的按 1 分钟。`exceptRef` 相同的不算。标题用 `PlannerTools.SplitPlace` 去掉地点。先日历的、再待确认的，各按开始、标题、`Ref` 排。`ForWaiting`、`Days` 给 R8、R9 用：待确认的最早一天到最晚一天，任务读一次、日程读一次。句子 `Line`、`More`、`Lines`（最多 2 条，多的写「另有 N 条」）、`ReplyLine`（R12：一轮提了一条用卡上的字，几条用 `Clash.Reply.Several`，没有重叠是 null）用回答的语言（`PromptLanguage.A`），字和语言文件的 `Clash.*` 逐字相同。
+  - 第 2 步，桥：界面的 `ClashInfo`、`ClashText.Lines`（新文件 `ClashText.cs`）、`CardItem.Clashes`（默认空）、`IShellDataSource.Clashes(day, start, end, exceptRef)`（默认空列表）。`RuntimeShellDataSource`（新文件 `RuntimeShellDataSource.Clash.cs`）：`PendingCard()` 在最后给每条提议的第一行填 `Clashes`，通用卡、邮件卡、门户新增日程卡三个分支都过；学习计划草稿不问也不算（R1）；三处以上写入的提议 `CalendarWaiting` 本来就不读。每次调用现算（R9），读出错当作没有。`Clashes` 给表单用，同样去掉学习计划草稿。`InboxEntry.Cautions` 改成「依据的几行，再接重叠的几行」，`HasCautions` 改成这一列不空。卡上用的是现有的琥珀色 13 px 那一列 `CardCautions`，axaml 没动。
+  - 演示数据（新文件 `DemoShellDataSource.Clash.cs`）：`Clashes` 用演示日历和两条演示待确认按 R2–R6 算。演示卡 demo-2 照 §5 写死一条重叠（「小组讨论」10:00–11:00）；学生改过它的时间以后，照演示日历现算。图片那张演示卡没有重叠，提示仍是 2 行。
+  - 第 4 步，回答（R12，照 §11 第 2 条）：`ChatReply.ClashLine`、`AssistantReply.ClashLine`，不拼进正文。`ChatReplyAsync` 在一轮结束、S6 读两次待确认的地方算一次：这一轮新出的、或者内容变了的提议，学习计划草稿除外，句子用回答的语言。图片那一轮（`ChatReplyWithImageAsync`）和按钮（`ChatChoiceAsync`）不经过 `ChatReplyAsync`，各自在前后读一次待确认，同样算。这一轮记进给模型看的对话记录时，回答后面接上这一行，学生下一句「那改到四点」时模型知道刚才说过重叠；程序直接提卡的图片轮本来不记进对话记录，也就不接。重叠的信息不进这一轮的提示词和工具结果，模型调用次数和没有重叠时一样。
+  - 显示：`--ask`、`--ask-seq` 在 `answer` 后面另起一行 `clash    : …`；`--ask-seq --cases` 的记录在 `answer :` 下一行写 `clash  : …`。助手面板在正文下面加一行 `AnswerClash`（琥珀色 13 px，没有时不占地方，C12 还没合，回答下面没有卡，所以总是显示）。用例跑法 `CalendarCases.cs` 的 `shown` 接上 `ClashLine`，没有把句子拼进正文或 `Notes`。
+  - 语言文件末尾加 5 个键（注释 `第二轮 31 A（C19）：撞期提示`）：`Clash.Line`、`Clash.Line.Waiting`、`Clash.More`、`Clash.Untitled`、`Clash.Reply.Several`，字照 31 号稿 §4。`Clash.Mark` 只给第 6 步（当天列表的标记）用，第 6 步没做，没加。
+  - 用例：`tests/calendar-cases.txt` 加 X04、X05。X04 日历里明天 14:00–16:00 已有一条，再加明天 15:00–16:00：出卡，`= says 时间重叠`，另有一行查整句。X05 日历里明天 09:00–10:00，加明天 10:00–11:00：出卡，首尾相接，`= not-says 时间重叠`。
+- 测试：
+  - 自检（新文件 `ClashChecks.cs`，14 条，名字都以 `schedule clash (31` 开头）：
+    1. 第 1 步的 9 条，31 号稿 §7 A 部分的每一条：首尾相接是空、差一分钟是 1 条；全天、截止（带不带钟点）、钟点读不出的都不算；只有开始 10:30 的查 10:00–11:00 有、查 10:31–11:00 没有，只有开始 23:59 的；同名日程和任务配成一对只出日程；`exceptRef` 是自己是空；两条待确认互相看见、任务不出现、结束不晚于开始按 1 分钟；三条都重叠的顺序（R6）和「另有 1 条」；标题去掉地点、没有标题、中英文的字（§4）；`ForWaiting`、`Days`；`ReplyLine` 一条、几条、没有。
+    2. 一轮图片提了一张和日历重叠的卡：`ClashLine` 是「和「XYZ110 讲座」（15:00–17:00）时间重叠。」，不在正文里；模型调用次数和没有重叠时一样（都是 1 次）。
+    3. 规划工具提了一张重叠的卡：对话记录里回答后面接着这一行，下一轮的提示词里有它；没有重叠时两处都没有。
+    4. 按钮：「明天3点开会」先问上午下午（没有这一行），按「下午」提卡，那一轮有这一行，不在正文里。
+    5. 程序的句子和两份语言文件的 `Clash.*` 逐字相同（中、英各 5 个键）。
+    6. 用例 X04 走 `--ask-seq --cases` 的那段代码：记录里 `answer :` 的下一行是 `clash  : 和「ABC123 讲座」（14:00–16:00）时间重叠。`，`answer :` 那行里没有。
+  - 用例：X04、X05 在自检的 `CalendarCaseChecks` 里过；改前（去掉回答那一行、或 `shown` 不接它）X04 不过。
+  - `--check` 新加一项 `clash`（`SelfCheck.Clash.cs`，过 `RuntimeShellDataSource`）：14:00–16:00 的提议，卡的 `Clashes` 是 1 条「ABC123 Lecture」14:00–15:30（日程标题带「（地点：DK A）」）；表单的查法找到日程和这张待确认，改日程自己时找不到日程；删掉日程以后卡上没有了；1 个时段的学习计划草稿（读书的任务 1×60 分钟），卡片压在它的时段上不算它，它自己那一行也没有，表单只找到压在上面的那张卡；数据库还是 20 版。
+  - 界面测试（新文件 `Program.Clash.cs`，4 条）：演示卡 demo-2 的提示行是那一句、窗口里画出来一次，图片那张卡仍是 2 行，别的演示卡没有（中英文各一遍）；3 条重叠画 2 行加「另有 1 条」、没有标题写「（没有标题）」，图片卡先依据后重叠，只有重叠的卡也显示；演示卡改到明天 10:30–11:30 出「SAD 讲座」10:00–12:00，改到 12:00–13:00 就没有；只有开始的按 1 分钟（11:30 出讲座，12:00 只出改过的那张待确认，不出 12:00 结束的讲座）；改日程自己不算；回答带这一行时正文下面 `AnswerClash` 一行、正文里没有，下一条没有这一行的回答不加。
+  - 反证（去掉改动，测试要失败；每轮恢复后 sha256 和原来一样，没有留下标记，修改时间更新后重编）：
+    - 回答不接这一行：X04 和规划工具那条失败。对话记录不接：只有规划工具那条失败。图片入口不算：图片那条失败。按钮入口不算：按钮那条失败。`shown` 不接：X04 失败。语言文件 `Clash.More` 改一个字：逐字相同那条失败。
+    - 卡不填（去掉 `FillClashes`）：`--check` 的 clash 一项 card False。表单不去掉学习计划草稿：plan draft False（表单找到 2 条）。卡用全部待确认（含草稿）：plan draft False（压在上面的卡 1 条、草稿那一行 1 条）。
+    - `Cautions` 不接重叠：界面 1、2 失败。`HasCautions` 改回只看图片：界面 1、2 失败。演示卡不写死那一条：界面 1 失败。演示卡改过以后不现算：界面 3 失败。回答那一行不交给气泡：界面 4 失败。
+    - `--cases` 的记录不写这一行：第 6 条失败（另做的一轮，恢复后 sha256 一样）。
+    - 最后恢复、重编：自检 19/19（clash 14 条加 X01–X05），界面 4/4。
+- 检查：
+  - 整个解决方案编译 0 个错误。
+  - 全量自检 856/856（这一改加了 14 条 `schedule clash (31` 和用例 X04、X05；FB-17 (v) 的两条自检不在，见下一节）。
+  - `--check` 中文、英文都退出码 0（新数据文件夹，`"UseThunderbird": false`）；`clash` 那一行 card、forms、entry gone、plan draft 都是 True，数据库 20 版。
+  - 界面测试：相关的 45 条（`clash_`、`picture_card`、`inbox_`、`pending_`、`incoming_`、`answer_`、`an_answer_`、语言文件那一组、`wording_ban_list`、`no_text_is_cut_off_in_either_language` 两种尺寸）都过，跑了两遍。
+  - 实跑（内置 1.5B，`"LocalModelSource": "builtin"`，拿着 model.lock；用例 R1：`today 2026-12-10 09:00`，日历里 12 月 16 日 14:00–15:30 有「ABC123 Lecture」；`--ask-seq <用例文件> --cases --only R1`）：
+    - 第 1 轮「12月16日下午2点到4点小组讨论，加进日历」：出卡 14:00–16:00，`clash  : 和「ABC123 Lecture」（14:00–15:30）时间重叠。`
+    - 第 2 轮「12月16日下午3点到4点还有一个小组会，也加进日历」：出卡 15:00–16:00，`clash  : 和「ABC123 Lecture」（14:00–15:30）时间重叠。和待确认里的「小组讨论」（14:00–16:00）时间重叠。`
+    - 两轮的 `= says 时间重叠` 都过，1/1（意图表 8.6 秒、4.5 秒）。改记录那一行之前的编译也跑过一次，1/1。
+    - 3B、7B 没跑：任务只要内置 1.5B；重叠那一行是程序算、程序写的，不经过模型。
+  - 第 3 步（两个表单）没跑：要真窗口，表单的提示这次也没做。
+- 没做：见「偏离和没做」的 C19 几行。
+
+### 2026-12-17｜线 B｜FB-17 (v)：交替量了 9 轮，两条线都没过，不合
+
+- 来由：外包任务改内部做；待定 426 行 FB-17（12-16 Fable）第 (v) 问选⑤：本机小于 3B 的模型不加 R70 标重点那一行；去掉前后各跑 6 次记数，没有变好也保留去掉。线 B 先跑的 6 轮和裁定的前提对不上（改后找到的依据少了；内置 1.5B 也不是从来不标），02:24 问了协调。协调 02:27 裁定（待定 625 行）：再跑 6 轮 ABBA，拿着 model.lock，只算交替的 9 轮（每边 36 次），前 3 轮只记不算；两条都满足才照裁定提交：没找到依据的次数，改后不比改前多出 2 次以上；找到的点，改后至少是改前的九成。有一条不满足就不提交行为改动，补丁和数字留着，数字交 Fable 再认（38 号稿 1-8）。Fable 03:16 第 18 条认可这个裁定。
+- 试的改法（没合）：`DocLecture.SmallLocal(provider)`：本机、小于 3B 的模型（内置模型，或名字里写着小于 3B 的 Ollama 模型），和第二遍找依据 `EvidencePick.AppliesTo` 用同一条线；云端模型、云端在前的链不算。`BuildActionPrompt` 加参数 `markKeyWords`，`RunActionAsync` 传 `!SmallLocal(provider)`，R70 那一行只在 `markKeyWords` 时加。自检 2 条（哪些算本机小于 3B；中英两种界面、讲明白和深度解析，小模型的提示词里没有 R70 那一行，3B、7B、云端的有），反证做过（照旧都加：第 2 条失败；谁都不算小：两条都失败）。
+- 实跑：编的讲义 ABC123_L3.pdf 第 2 页；内置 1.5B 和 Ollama qwen2.5:1.5b；讲明白、深度解析；改前、改后各一份编好的 Sample；每次 `--reader-evidence <pdf> 2 <动作> --model <模型>`，都拿着 model.lock。第 7–12 轮在 03:24–03:31 跑。
+  - 算数的 9 轮（第 4–12 轮，交替；第 7–12 轮 ABBA，单数轮改前先跑）：没找到依据的，改前 9/36，改后 13/36，多 4 次（线是 2 次）。找到的点，改前 36/155，改后 29/151，改后是改前的 81%（线是 90%）。两条都没过。
+  - 分开看：内置 1.5B 改前 18/71（没找到 5/18），改后 14/74（7/18）；qwen2.5:1.5b 改前 18/84（4/18），改后 15/77（6/18）。
+  - 只记不算的前 3 轮（先跑完改前再跑改后）：没找到 0/12 对 7/12，找到的点 16/48 对 6/51。
+  - 内置 1.5B 的讲明白，改前 12 次里有 3 次（第 1、2、11 轮）在回答后面把内容再写一遍、每句用 == 包起来，第 11 轮还答成了英文；改后 0 次。去掉这一行省掉了这种重复，可找到的依据也少了。
+- 结果：不提交行为改动，tf/stage1-ui 上没有这一改，工作区里的改动已撤掉（`DocLecture.cs` 和 HEAD 逐字节一样）。补丁（`DocLecture.cs`、`MarkLineChecks.cs`，自检登记的那一行写在补丁开头）存在 `设计稿_2026-12-16\补丁\FB-17v_线B_没合.patch`，对 d4641f7 能直接套。每次的输出和逐次的表在 `D:\cc-work\b-out\fb17v\`（`tally_rounds.txt`）。数字记进待定，交 Fable 再认（38 号稿 1-8，课后和 43 号稿一起看）。
+- 没做：见「偏离和没做」的 FB-17 (v) 一行。
+
+### 2026-12-17｜线 B｜包检查把今天定死：`--ask --today`
+
+- 来由：Fable 12-17 03:16 的裁定（待定 632 行起，第 4 条「包检查两件」里线 B 那一件）：`--ask` 加 `--today 2026-12-14`，接到已有的 `FrameClock`，只给命令行用。包检查拿固定的「今天」跑，哪天跑读出来的日期都一样。
+- 改法：
+  - 新文件 `AskToday.cs`：`Take(args)` 从 `--ask` 的参数里取出 `--today yyyy-MM-dd`，后面跟着 `HH:mm` 就一起取（没写钟点按 09:00，和用例跑法 `today` 行的默认一样）；日期读不出时给一句用法，`--ask` 退出码 1。`Use(runtime, now, say)` 把 `runtime.FrameClock` 定在那一刻，命令行打印 `today    : 2026-12-14 09:00 (--today)`；没给 `--today` 什么都不动。
+  - `ChatAsk.cs` 只加两处：先 `AskToday.Take`，建好运行时以后 `AskToday.Use`；用法那一行加上 `[--today yyyy-MM-dd [HH:mm]]`。窗口不经过这里，界面的时钟不变。
+  - 只管意图表那一路（`FrameClock`）：「明天」「后天」、过去没过去、意图表的过期都按这一刻算。别处直接读 `DateTime.Now` 的（规划工具、提醒、学习计划）照旧，裁定只说接 `FrameClock`。
+- 测试：`--check` 新加一项 `asktoday`（新文件 `SelfCheck.Today.cs`）：`--today 2026-12-14` 取出来是 09:00、话里不留这两个参数；带 `15:30` 的取到 15:30，`--then` 照旧留着；`14/12` 读不出；没给 `--today` 时 `Use` 不动时钟；过 `RuntimeShellDataSource` 问「明天下午3点开会」（编的意图表），从 2026-12-14 算，卡在 2026-12-15 15:00。
+  - 反证（每轮恢复后 sha256 一样，更新修改时间后重编）：`Use` 不改时钟：卡不在 12-15，失败；`Take` 不取出参数：parsed False；没给 `--today` 也改时钟：clock False。
+- 检查：
+  - 整个解决方案编译 0 个错误。
+  - `--check`（新数据文件夹，`"UseThunderbird": false`）：中文两次、英文一次都退出码 0，`asktoday` 一行 ok True；换到用户目录下另一个工作目录再跑一次，也是 0。反证脚本最后恢复后的那一次退出码是 1（那一次 `asktoday` 是 ok True，输出没有留下，原因没查到），之后这 5 次都是 0。
+  - 自检、界面测试没有重跑：这一改只动 Sample 的四个文件，自检项目只链接 `CalendarCases.cs` 等三个文件，界面测试不引用 Sample；C19 提交时的全量自检 856/856 不变。
+  - 实跑（内置 1.5B，拿着 model.lock，04:15:24–04:15:45；同一个新数据文件夹）：
+    - `--ask "明天下午3点开会" --today 2026-12-14`：打印 `today    : 2026-12-14 09:00 (--today)`，意图表认作 add，回答「已放进待确认：12月15日 周二 15:00–16:00 开会。结束时间是估的。确认后才会写进日历。」，9.3 秒。
+    - `--ask "后天上午十点小组讨论，加进日历" --today 2026-12-14 15:30`：`today    : 2026-12-14 15:30 (--today)`，回答「已放进待确认：12月16日 周三 10:00–11:00 小组讨论。…」，9.4 秒。
+    - `--today 14/12`：打印用法那一句，退出码 1，没有加载模型。
+    - 3B、7B 没跑：这一改只定「今天」，不经过模型；两档的读法和内置一样走 `FrameClock`。
+
+### 2026-12-17｜线 B｜C12 顺带：图片读出的文字那一行，英文界面里被截断，改成放不下就换行
+
+- 来由：C12 验收要中英文两种界面「字不被截断」（01_任务清单 C12）。截断检查 `no_text_is_cut_off_in_either_language` 原来没有发图片的状态。新加状态 `chat-picture`（发一张图片、不写字，演示数据的回答）以后，英文界面学生那条消息里的「Text read from the picture (78 characters)」要 237 px，只给了 206 px，1280x720 和 884x510 两种尺寸都截断。这不是 C12 改出来的，是以前没查到。
+- 改法：25 号稿 S7 的顺序是先改短字，再由线 A 定宽度，大一点的布局改动归线 B。这一行右边是「展开」按钮，字数随图片变，改短字盖不住字数长的时候。照 S7 线 B 那一档，`ShellView.axaml` 里这一行加 `TextWrapping="Wrap"`：放不下就折到第二行，按钮不动。中文「识别出的文字（78 字）」一行放得下，样子不变。
+- 测试：截断检查的页面表加一行 `chat-picture`（中英文用同一个状态，先设语言再进状态，`ShellScenarios.cs` 加这个状态）。改前这一状态在英文两种尺寸都报这一行（上面的 237/206），改后两种尺寸都过。
+
+### 2026-12-17｜线 B｜C12：对话里的确认卡（22 号稿 §4.1、§7.2，40 号稿 §3）
+
+- 来由：外包任务改内部做（外包任务改内部做_1216.md）；01_任务清单 C12：「确认」「修改」「忽略」三个按钮都做全。一条提议一张卡，一轮最多 5 张。卡写成单独的控件文件，演示数据源给一条示例回答带一张卡。40 号稿 §3 定了卡和对话自己的按钮怎么并存、卡的状态从哪里来，和 22 号稿不一样的地方照 40。
+- 改法：
+  - Core（新文件 `CogniCustosRuntime.Cards.cs`）：`WithCards(reply, before, after)` 在一轮结束时算一次。用的是和撞期那一行同一组读法：这一轮前后各读一次待确认（22a S6-1）。这一轮新出现在待确认里、而且只写一条日程（一处 `schedule.add`）的提议，按放进去的先后写进 `ChatReply.Cards`。它接在两处：`ChatReplyAsync` 的 `Settle` 之后，和 `WithClashesAsync`（图片那一轮、按钮）。所以打字、图片、按钮都算。打字改卡（T6、T39）用的还是原来的 Id，不是新出现的，不出新卡（40 §3-4）。学习计划草稿不出卡。`ConfirmActions`、`ChatReply.Actions`、`Pressed` 不动（40 §3-1）。
+  - 桥：`AssistantReply.Cards`；`AssistantReply.ChoiceIds`，是每个按钮的动作 Id，和 `Choices` 一一对应；`IShellDataSource.ChatCardStateOf(id)`，默认是还在待确认就 Waiting、不在就 Gone；`CardItem.Said`。
+  - `RuntimeShellDataSource`（新文件 `RuntimeShellDataSource.ChatCards.cs`）：
+    - 造 `AssistantReply` 的六处都带上 `Cards`、`ChoiceIds`。
+    - `ChatCardStateOf` 按 Id 问审批：待批是 Waiting，批了是 Written，拒了是 Ignored，找不到是 Gone。
+    - 对话里打的那种（payload 的 `from.kind` 是 `typed`）给 `Said`：学生说日期、钟点的原话，和结束是不是按规则估的。程序在日期和钟点之间加了空格，原句里没有就去掉。在修改表单里改过日期或钟点（`from.edited`）就不给。
+  - 界面，新控件 `ChatConfirmCard.axaml`。`ShellView.axaml` 的气泡模板只加引用它的一行，放在撞期那一行下面。每张卡从上到下：
+    - 标题，14 px 加粗。
+    - 日期和钟点，用待确认那一行的 `EventTime`（`WhenText` 写的，全天写「全天」）。
+    - 地点，有才显示。
+    - 依据和提示，琥珀色 13 px，和待确认的提示行一样。图片和粘贴原文的卡用待确认那张卡的依据行（`ImageCautions`，31 号稿第 121 行）。对话里打的卡写「依据：你说的「…」」，没说结束时间时再加「结束时间没说，先按 1 小时」。日子已经过去的，加「这一天已经过去」。
+    - 按钮「确认」「修改」「忽略」，用 `Dialog.Confirm`、`Dialog.Revise`、`Dialog.Ignore` 的字。
+  - 卡怎么画（`ChatCardViewModel`、新文件 `ShellViewModel.ChatCards.cs`）：
+    - 卡只记 Id 和上次画的内容，不记决定（40 §3-3）。
+    - `ShowAnswer` 刚读过一次待确认，回答显示完再按 `Cards` 建卡。一条回答最多 5 张，多的那几条写 T17「其余 N 条在待确认页。」（英文单数、复数各一个键）。
+    - 每次回答、面板打开、待确认重读（`Cards[1]` 的行变了，排到下一拍一起画），都按 Id 问 `ChatCardStateOf`：
+      - 还在等：照待确认那一行重画，三个按钮；有表单时才出「修改」。
+      - 写进去了：「已写进日历」和「去日历」。
+      - 忽略了：「已忽略」。
+      - 找不到：「已在待确认页处理」。
+    - 上面几轮同一个 Id 的旧卡一起变。
+  - 三个按钮和「去日历」：
+    - 确认：在待确认里按 `Ref` 找到这一行，走 `ConfirmIncomingAsync`。和待确认页是同一条写入路，写完读回，不弹决定弹窗。写的时候按钮变灰，显示「正在处理…」。被拒绝时卡上写原因，按钮留着（`ConfirmIncomingAsync` 改成把拒绝的句子交回来）。
+    - 修改：打开待确认页同一个 `PendingEditViewModel` 表单。从卡上进来的，保存或「返回」都回到对话，不进决定弹窗；卡照新内容重画，提示「已改好。…」。待确认页自己的「修改」照旧回决定弹窗。
+    - 忽略：走 `IncomingIgnored`，不先问，和对话里的「忽略这一条」一样。
+    - 去日历：日历页，翻到那一天。
+  - 40 §3-2：这条回答只有一张卡时，Id 以 `:ok`、`:drop` 结尾的按钮不画，卡上有。两张以上照画，在最后一张卡下面。别的按钮照画。
+  - 演示数据（22 号稿：演示数据源给一条示例回答带一张卡）：
+    - 发图片、不写字的那条示例回答带上图片那张卡。
+    - 这张演示卡原来确认后不写进演示日历、也不离开待确认，重读又回来。现在和 demo-1、demo-2 一样：确认就写进演示日历，忽略就离开待确认。
+    - 修改用它自己的表单（日期、14:00–15:00、DK A）。改了日期或钟点就显示「改过」，卡的日期行跟着表单走。
+    - 决定过以后再发一张图片，新的那条用新 Id（demo-image-2…），上面那张卡不变。
+  - 命令行：`--ask` 在回答后面打一行 `cards    : N (Id…)`。
+  - 语言文件末尾加 9 个键，注释是 `第二轮 22 §4.1（C12）：对话里的确认卡`：`Chat.Card.Said`、`.EndAssumed`、`.Past`、`.Written`、`.GoCalendar`、`.Ignored`、`.Gone`、`.More`、`.More.One`。字照 22 号稿 §4.1 和 25 号稿；`.More.One` 是英文的单数，中文两个键一样。
+- 测试：
+  - 自检（新文件 `ChatCardChecks.cs`，4 条，名字以 `chat cards (22 4.1` 开头）：
+    1. 打字提一条，回答带这一张卡，按钮里有 `:ok`、`:drop`。「改成下午四点」改了卡：没有卡，Id 不变。再说一件新的事：出它自己的卡。
+    2. 「明天3点开会」先问上午下午，那一轮没有卡；按「下午」的那一轮有。
+    3. 图片那一轮的卡就是图片提的那条。
+    4. 规划工具一轮提两条：两张卡，按放进去的先后。下一句问话没有卡。
+  - `--check` 新加一项 `chatcard`（新文件 `SelfCheck.ChatCards.cs`，过 `RuntimeShellDataSource`，用编的意图表）：
+    - 「明天下午3点开会」：回答带 1 张卡，按钮的 Id 和字一一对应（`f1:ok`、`f1:drop`）。字换 Id 的那一步单独查一次。
+    - 依据是「明天下午3点」，结束是估的。
+    - 「后天上午十点小组讨论」在表单里改到 11:00 以后：没有依据行，时间行跟着改。
+    - 图片那种：没有打字的依据，有它自己的依据行。
+    - 按 Id 问：等着；确认以后是写进去了，日历里也有；忽略以后是忽略了；找不到的是找不到。
+  - 界面测试（新文件 `Program.ChatCard.cs`，10 条，名字以 `chat_card_` 开头）：
+    1. 卡的几行和三个按钮（字是 `Dialog.*`），对话自己的「确认写进日历」「忽略这一条」不画、别的按钮照画，中英文各一遍。
+    2. 没有地点、没有依据时不留空行；全天写「全天」。
+    3. 确认：写一次，没有任何弹窗，待确认少一条，卡上换成「已写进日历」和「去日历」；「去日历」翻到那一天。
+    4. 忽略：不问，不写，卡上「已忽略」。
+    5. 两条回答里同一个 Id 的卡，在待确认页确认以后一起变「已写进日历」；不见了的那条变「已在待确认页处理」。
+    6. 修改：打开表单；「返回」回到对话；保存以后回到对话，提示「已改好」。待确认页自己的修改照旧回决定弹窗。
+    7. 写入被拒：卡上写原因，按钮留着。
+    8. 6 条只画 5 张，T17 写「其余 1 条」；两张以上时对话自己的「全部确认」「全部忽略」照画，在最后一张卡下面。中英文各一遍。
+    9. 演示：发图片不写字，回答带图片那张卡，依据行和待确认一样；改成全天，日期行写「全天」、依据换成「改过」；确认后演示日历多一条、待确认少一条，重读也不回来；再发一张，新 Id 的卡在等，上面那张不变。
+    10. 截断检查用的 `chat-picture` 状态确实画出这张卡（中英文），截断检查不是空查。
+  - 截断检查：卡上的几行和 T17 都换行；三个按钮的字在截断检查里，`chat-picture` 这一状态中英文、两种尺寸都过。
+  - 反证（去掉改动，测试要失败；每轮恢复后 sha256 和原来一样，修改时间更新后重编）：
+    - Core 两处都不接 `WithCards`：4 条自检都失败。
+    - 不给打字的依据：`chatcard` 的依据和改过两项 False。
+    - 状态只看在不在待确认：written、ignored False。
+    - 一张卡时照画对话自己的两个按钮：界面 1 失败。
+    - 待确认重读不重画卡：界面 5 失败。
+    - 从卡上保存表单进决定弹窗：界面 6 失败。
+    - 演示卡确认后照旧留在待确认：界面 9 失败。
+    - 不限 5 张：界面 8 失败。
+- 检查：
+  - 整个解决方案编译 0 个错误。这一改新出的警告只有一条（演示数据 `Ref` 可能为空），已改掉。
+  - 全量自检 860/860（多了这 4 条）。
+  - `--check` 中文、英文都退出码 0（新数据文件夹，`"UseThunderbird": false`）：`chatcard`、`clash` 都是 ok True，数据库 20 版，没有加设置项。
+  - 界面测试：相关的 182 条都过：`chat_card_` 10 条，截断检查两种尺寸，语言文件那一组和 `wording_ban_list`，加上用到助手面板和待确认的那几组（对话、回答、图片、待确认、撞期、学习计划、精读、门户、邮件等）。
+  - 实跑：写这一节时模型锁在别的线手里，实跑排在后面，结果记在下面的「C12 实跑」一节。卡是程序按这一轮前后待确认的差出的，不经过模型，所以只跑内置 1.5B；3B、7B 没跑。
+
+### 2026-12-17｜线 B｜C12 实跑：内置 1.5B 和 Ollama qwen2.5:7b
+
+- 接上面 C12 一节的「实跑」：提交 `97830fe` 时模型锁在别的线手里，这两次是提交以后跑的，程序和 `97830fe` 一样。每次都拿着 model.lock。`--ask` 带 `--today 2026-12-18`。新数据文件夹，`"UseThunderbird": false`、`"CloudEnabled": false`。
+- 内置 1.5B（05:36，数据文件夹的 `models\builtin` 里放了内置模型）：
+  - 「明天下午3点开会」：回答「已放进待确认：12月19日 周六 15:00–16:00 开会。结束时间是估的。确认后才会写进日历。」，打印 `cards    : 1 (…)`，9.1 秒。
+  - 「后天上午十点小组讨论，加进日历」：12月20日 周日 10:00–11:00，`cards    : 1`，8.3 秒。接着「改成下午四点」：「已改成 12月20日 周日 16:00–17:00，还在待确认里。」，没有 `cards` 那一行，3.9 秒。打字改卡不出新卡（40 号稿 §3-4），待确认里还是这一条。
+- Ollama qwen2.5:7b（05:24）：第一次跑时数据文件夹里没放内置模型，程序借了本机 Ollama 的 qwen2.5:7b（打印 `borrowed local model`）。结果和内置 1.5B 一样：两句新的各 1 张卡，改的那一句没有卡（2.1 秒、1.3 秒、1.3 秒）。
+- 3B 没跑：卡是程序按这一轮前后待确认的差出的，1.5B 和 7B 的结果一样。
+
+### 2026-12-17｜线 B｜C19 第 5 步：对话里的卡也说撞期（31 号稿 R10，§11 第 2 条）
+
+- 来由：40 号稿 §9、01_任务清单 C19：第 5 步只在 C12 合并了才做。C12 已经在 `97830fe` 提交，这一步跟着它，单独提交。C12 不合，这一步也不合。
+- 改法：
+  - 卡的提示行（`ChatCardText.Lines`）最后接这条提议在待确认那一行的重叠句子（`ClashText.Lines(row.Clashes)`）。和待确认卡的 `InboxEntry.Cautions` 一样，依据的几行在前，重叠的几行在后（31 号稿第 121 行），琥珀色 13 px，最多 2 条再加「另有 N 条」。重叠在待确认每读一次时现算（R9），卡跟着待确认重画（C12）。所以面板打开、待确认重读、从卡上改了保存以后，卡上的都是新的（R10）。
+  - 回答下面那一行（§11 第 2 条）：有这一行，而且这条回答下面画出来的卡没有一张说了重叠，才画（`ChatMessage.ShowsClashLine`）。卡画出来时它那一行有重叠，就记下 `ClashOnCards`，回答下面不再画。以后卡上的重叠没了，回答那一行也不再出来：那一行是回答当时写的，卡上的是现算的。`ShellView.axaml` 里 `AnswerClash` 改绑 `ShowsClashLine`。`ClashLine`、`HasClashLine` 照旧，命令行和给模型看的对话记录用的是 Core 那边，不受影响。
+  - 一条回答超过 5 条提议时，第 6 条起不画卡（T17）。这几条里有重叠的，对话里没有卡说它，回答下面那一行照画（`ClashBeyondCards`，画卡时看一次）。
+- 测试：界面测试新加 1 条（`Program.Clash.cs`，`clash_on_a_chat_card_…`，中英文各一遍）：
+  1. 一张卡带一条重叠：卡的提示行是「依据：你说的「…」」，再接「和「ABC123 Lecture」（14:00–15:30）时间重叠。」。这一句在回答下面和卡上一共只出现一次，回答下面不画。
+  2. 重叠没了（日程挪走了），待确认重读：卡上那一句没了，回答下面也没有出来。
+  3. 一条回答 6 条提议，第 1、6 条有重叠：画 5 张卡，第 1 张说它的；第 6 条没有卡，回答下面画「其中 2 条…」那一行；第 1 张卡那一句只出现一次。
+  - 反证（每轮恢复后 sha256 一样，更新修改时间后重编）：
+    - 回答那一行绑回 `HasClashLine`：说了 2 次，失败。
+    - 卡上不接重叠：卡的提示行只有依据，失败。
+    - 卡说了重叠也不记下：说了 2 次，失败。
+    - 不看第 6 条起：回答下面没有那一行，失败。
+    - 恢复后这一条过。
+- 检查：
+  - 整个解决方案编译 0 个错误。
+  - `--check` 中文、英文都退出码 0（新数据文件夹，`"UseThunderbird": false`），`chatcard`、`clash` 都是 ok True。
+  - 界面测试相关的 43 条都过：`clash_` 5 条、`chat_card_` 10 条、截断检查两种尺寸，加上 `answer_`、`an_answer_`、`picture_card`、`inbox_`、`pending_`、`incoming_`。
+  - 自检没重跑：自检项目不引用界面项目，编不到这一步的改动；`97830fe` 的 860/860 不变。
+  - 实跑没跑：这一步只改窗口里怎么画，重叠是程序算的，不经过模型。命令行 `--ask` 不画卡。
+- 没做：见「偏离和没做」C19 第 5 步那两行。
+
+### 2026-12-17｜线 B｜C24：使用说明里讲日历的几篇跟上 C01–C11（主提交）
+
+- 来由：外包任务改内部做；01_任务清单 C24：讲日历的几篇跟上 C01–C12 的新行为。照「要做的事」第 2 步，只改和新行为不符的步骤，中英一起改。C12（确认卡）和 C19（撞期）各有一个单独的提交跟着它们，这一个只管 C01–C11。C01–C11 在 `tf/stage1` 上的提交都查了（C03、C04、C05 后来的几个还没合进 `tf/stage1-ui`）。说明页这几篇在 `tf/stage1` 上没人改过（那边只改了 `language-keys`、`mail` 两篇），合并时不会撞。
+- 逐篇对照（C24 验收补充的那张表；照「要做的事」第 2 步，只改和新行为不符的步骤）：
+  - `add-schedule`（日历页的表单）：C01–C12 都不碰这个表单，C19 第 3 步的表单提示没做 → 没改。
+  - `chat-schedule`：
+    - 第 2 步「缺了日期或钟点，助手会问你，按按钮选或者直接回答」：C02 的 T9、T30，C03 的 T20、T25、T26 也是助手问、按按钮或回答，相符 → 没改。
+    - 第 3 步「点确认写进日历的按钮」：C12 以后一张卡时这两个按钮不画，卡上是「确认」「忽略」 → 改，在跟着 C12 的那个提交里。
+    - 第 4 步「到「待确认」页点「修改」」：照旧能用。C05 的打字改卡、C12 卡上的「修改」是多出来的路，不是不符 → 没改。
+    - 第 5 步「从按钮里选要加哪一件，或者全部确认」：C04 以后几件事各放一条进待确认（22a N2），同一件事说了几天才问按哪个、可以都加（N3、N4），超过三件回 T31、一件都不加 → 改，主提交。
+  - `picture-schedule`：第 2 步「说要加哪一条」和 C06 的 T7 相符 → 没改；第 4 步同 `chat-schedule` 第 3 步 → 改，跟着 C12 的提交。
+  - `confirm`：第 1 步「对话里回答下面的卡片」，C12 以后仍对；第 3–5 步的「确认」「修改」「忽略」和卡上的按钮同名 → 没改。没有一篇讲撞期，第 3 步加一句，单独提交，跟着 C19（见「偏离和没做」）。
+  - `tasks`：对话里加任务那一句「放一条提议进「待确认」，确认后才加进任务」，C01–C12 以后仍对（C12 不给任务出卡）→ 没改。
+  - `reminders`：C01–C12 不碰提醒 → 没改。
+  - 另查了 `ask-assistant` 第 3 步「回答下面出现卡片，可以当场确认」：C12 前后都对 → 没改。
+  - C08 的 T24、C09 的小条、C10 的分类依据、C11 的日期写法：没有一篇写到，没有不符的步骤 → 没改（小条没加进说明，见「偏离和没做」）。
+- 改法：`chat-schedule` 第 5 步，中英两篇。
+  - 中文：「一句话里说了几件事，每件各放一条进「待确认」，可以全部确认；同一件事说了几天，按按钮选一天，或者都加。一次最多三件。」
+  - 英文：「Each thing in one sentence goes under **To confirm**; you can confirm them all. For one thing on several days, pick a day or add all. At most three at a time.」
+  - 「都加」是程序拼的按钮字（`FrameFlow.AddAll`），不在语言文件里，照 36 号稿 G3 不加「」，英文不加粗。英文篇正文 685 个字符（上限 700）。
+- 核对（`tf/stage1` 的 `a83f9a5` 另编一份，内置 1.5B，拿着 model.lock，新数据文件夹，`"UseThunderbird": false`）：`tf/stage1` 还没有 `--ask --today`，用的是当天的日期（12-17，周四）。第一遍把 `--today` 接在句子后面，程序当成了句子的一部分，那一遍作废，只留没受影响的两条。06:02–06:03 重跑：
+  - 一句两件事（「周五下午两点交流会，周六上午十点小组会」「seminar Friday at 2 pm, group meeting Saturday at 10 am」）：两条都进了待确认。
+  - 「周一和周三下午两点开会」：问「你说了几个时间，按哪个加？」；再说「都加」，两天都进了待确认。英文的日期范围「Training Dec 21 to 23 at 2pm」：问 "Which one?"；再说 "add all"，两头的 21 日、23 日都进了待确认（22a N4）。
+  - 四件事（中英各一句）：回 T31，什么都没加。
+  - 过去的日子「12月15日下午三点开会」「meeting on 15 Dec at 3 pm」：问 T9。第一遍里「明天8点开会」「meeting tomorrow at 8」问上午还是下午（T20）。
+  - 3B、7B 没跑：说明的字不经过模型，查的是程序的行为。
+  - 顺带看到三处和用例不一样，都在线 A 那边，记进了待定，说明里没有绕开写：① 英文「meeting Monday and Wednesday at 2 pm」只问周一几点（T2），「and」先把句子拆成了两件（22a N2），N3 没轮到；中文「周一和周三」没有这个问题。② 「周一和周三下午两点开会」说「都加」，两条的标题是「和 开会」（用例 T17 是「开会」）。③ 一句两件事、「都加」两条，回答只说第一条（用例 T14、T14a 是 T5「放进待确认 2 条」）。
+- 检查：自检 `CC_SELFTEST_ONLY='guide'`、界面测试 `guide_`、`--check` 的 guide 一项。自检 6/6；`guide_` 3/3；`--check` 中文、英文都退出码 0，guide 一行 ok True。`chat-schedule` 中文正文 240 个字符，英文 685 个，都是 5 步。
+
+### 2026-12-17｜线 B｜C24：讲确认卡的两步（跟着 C12）
+
+- 来由：C24「停下来问的情况」第 1 条、40 号稿 §3-6：讲确认卡的改动单独一个提交，跟着 C12。C12 不合，这个提交也不合。
+- 改法：
+  - 《在对话里加日程》第 3 步，原来是「回答下面出现卡片：点确认写进日历的按钮写入，点忽略这一条的按钮就不要。」，改成「回答下面出现一张卡：点「确认」写进日历，点「忽略」就不要。」。英文：「A card appears under the answer: click **Confirm** to write it, or **Ignore** to drop it.」。C12 以后，一张卡时对话自己的「确认写进日历」「忽略这一条」不画，卡上是「确认」「修改」「忽略」（`Dialog.Confirm`、`Dialog.Revise`、`Dialog.Ignore` 的字）。
+  - 《把图片或通知里的安排加进日历》第 4 步，原来是「点确认写进日历的按钮才写入；不对就点忽略这一条的按钮。」，改成「点卡上的「确认」才写入；不对就点「修改」改好，或者点「忽略」。」。英文：「Only **Confirm** on the card writes it; if it is wrong, click **Edit** to correct it, or **Ignore**.」。图片和通知的卡都有表单（见 C12 那一节），所以写了「修改」。
+  - 《在对话里加日程》第 4 步（到「待确认」页改）和《确认、修改或忽略助手的提议》都还对，没改。
+- 检查：自检 `guide` 6/6；`guide_` 3/3；`--check` 中文、英文都退出码 0，guide 一行 ok True。英文《在对话里加日程》正文 671 个字符，《把图片或通知里的安排加进日历》624 个；中英都是 5 步。
+- 改过的两步没在真窗口里照做，同主提交那一行。
+
+### 2026-12-17｜线 B｜C24：讲撞期的一句（跟着 C19）
+
+- 来由：C24「停下来问的情况」最后一条：C19 做完以后复查讲撞期的说明，单独提交，跟着 C19。C19 不合，这个提交也不合。
+- 复查：30 篇中英说明里没有一篇讲撞期（搜「重叠」「撞期」「冲突」和 overlap、clash、conflict，都没有）。待确认卡、对话里的卡（C12 合了才有）、回答下面那一行都会说时间重叠，学生会想知道要不要紧。
+- 改法：《确认、修改或忽略助手的提议》第 3 步后面加一句：「卡上说和别的安排时间重叠的，只是提醒，照样可以确认。」英文：「A card that says it overlaps something is only a reminder; you can still confirm it.」。31 号稿的规矩是只提示、不挡确认。
+- 检查：自检 `guide` 6/6；`guide_` 3/3；`--check` 中文、英文都退出码 0，guide 一行 ok True。英文正文 642 个字符，中英都是 5 步。
+- 这一句是加的，不是改不符的步骤，见「偏离和没做」。
+
+### 2026-12-17｜线 B｜C24：对照表补三项（C01、C06 后来的提交、C07）
+
+- 补上面「C24：使用说明里讲日历的几篇跟上 C01–C11（主提交）」一节：那张表没写 C01、C07。括号里「C03、C04、C05 后来的几个还没合进 `tf/stage1-ui`」也漏了 C06：`tf/stage1` 上还有 C06 的 5 个提交没合进来（`d45ad3c`、`dcdd7a9`、`a83f9a5`、`6d67d72`、`ca96bf7`）。
+- C01（`AnswerDates`，程序句子里的日期）：30 篇中英说明里一个日期也没写（搜了「月」「日」、星期、英文月份、几/几），没有可对照的步骤 → 没改。
+- C06 后来的提交：
+  - 一个日期加一个标题词对上两条时问 T7；图片的标题行说的是哪件事；通知后面打的那句是学生自己的话，回答的语言也跟着它；数字日期和星期对不上时问 T10，给两个按钮；「都加」时只有日期的算全天（T57），1:00–6:59 没写上午下午的算下午（T58）。
+  - 对照《把图片或通知里的安排加进日历》：第 2 步「在同一条消息里说要加哪一条」、第 3 步「看卡片上的日期、钟点」仍然对 → 没改。
+  - 「都加」时这两条默认的规矩（T57、T58）没写进说明，同主提交里没写小条的道理：原来的步骤没有错。
+- C07（R25 的自检）：只加了自检，学生看不到 → 没有可对照的。
+- 只改了开发日志。
+
+### 2026-12-17｜线 B｜C19 第 3 步：两个表单下面的撞期提示（31 号稿 R11）
+
+- 来由：C19 照 31 号稿 §6 做第 1–6、6b 步。第 3 步第一次提交时没做，待定第 739 行记了「下一步做」。31 号稿 §8 砍的顺序里，第 3 步排在第 5 步前面，日历表单那一半不砍；第 5 步已经在 `87692c9` 做了。
+- 日历表单（`CalendarViewModel`，加 `FormClashLines`、`HasFormClash`）：
+  - 两个钟点都读得出、结束晚于开始，才问数据源的 `Clashes`。钟点的读法和保存一样，`9:00`、`09:00` 都行。改一条已有的日程时传 `entry:{id}`，不算它自己（R5）。
+  - 钟点或标题一变就重算，值没变不重问。当天重读时都重问：换日子、保存以后、别处写了以后的 `Reload`、切语言。
+  - 数据源出错当作没有重叠；不挡保存。
+  - 加日程的表单一直显示，默认填着 09:00–10:00，所以只在标题框里有字、或正在改一条日程时才算（见「偏离和没做」）。
+- 修改表单（`PendingEditViewModel`，加 `ClashLines`、`HasClash`，只在 `ShowEvent` 时有）：
+  - 构造函数末尾加一个可选的函数参数。`ShellViewModel.ReviseIncoming` 传数据源的 `Clashes`，`exceptRef` 是 `waiting:{提议号}`。待确认页的「修改」和对话卡上的「修改」都走这里，R10 后半句（从卡打开的表单）也就有了。
+  - 日期或钟点一变就重算。读钟点和保存一样，认全角冒号（`14：00`）。
+  - 表单开着时，任何写入以后的 `RefreshTimeViews` 让它重问一次。切语言时表单只把已有的重叠换成新语言的句子，不再问；外壳切完语言会重读日历，那一步再问一次。
+- 界面：
+  - `CalendarPage.axaml`：两个钟点那一行下面加 `FormClash`。
+  - `ShellView.axaml`：修改表单的模板里，`ReviseError` 上面加 `ReviseClash`，在表格外面，行号不变。
+  - 都是几行琥珀色 13 px 的字，和卡上的依据行一样；没有重叠时不占位置。句子用卡片同样的 `ClashText.Lines`，不加语言键。
+  - `ShellScenarios` 加 `calendar-clash`、`revise-clash` 两个状态，放进文字截断检查的列表（中英文、两种窗口大小）。
+- 测试（`tools/CogniCustos.Ui.Tests/Program.FormClash.cs`，4 条）：
+  - `clash_calendar_form_says_what_its_times_overlap_once_in_use_and_still_saves`（演示数据，中英文）：
+    - 没动过的表单不出；填了标题，出早上那一句。
+    - 改开、只填开始、结束早于开始都不出；和中午那条重叠就出。
+    - 有提示照样保存。改刚存的那条，只出中午那句（不算它自己）。
+    - 别处加了一条再刷新，出两句。
+  - `clash_edit_form_follows_its_date_and_times_leaves_its_own_item_out_and_says_it_again_after_a_read_or_a_language_switch`（演示的待确认第 2 条，中英文）：
+    - 打开时不出（不算它自己）；改日期、改钟点，提示跟着变。
+    - 结束早于开始不出；全角冒号读得出。
+    - 别处写了一条后出两句；切语言后是同样的重叠，换成另一种语言。
+    - 保存照常。
+  - `clash_form_states_of_the_cut_off_check_show_the_longest_sentence_in_both_languages`：文字截断检查用的两个状态里，提示真的在，而且是最长的那一句。
+  - `clash_forms_ask_once_per_set_of_values_leave_out_what_is_being_changed_and_read_a_failing_source_as_none`（记录用的数据源）：
+    - 同一组值只问一次，重读当天再问；数据源出错不出提示。
+    - 改日程传 `entry:41`；待确认页和对话卡上的「修改」传 `waiting:{号}`，出提示。
+    - 表单单独切语言：换成另一种语言的句子，不再问一次。
+- 反证：16 处各改回去一处，重新编译，跑这 4 条，16 处都有测试失败；全部恢复后 4 条都过。
+  - 第一轮 15 处里，「修改表单切语言后自己重算」那处拿掉了，没有测试失败：外壳切语言最后会重读日历，那一步已经让表单重问。
+  - 改成：表单切语言只把已有的重叠换成新语言的句子，不再问数据源；加一条单独测表单的检查。
+  - 改后补两处反证：拿掉换句子，测试失败；换成又问一次，也失败。
+- 检查：
+  - 整个解决方案编译 0 个错误；全部自检 860/860。
+  - `--check` 中英文都 exit 0，clash 段 ok，数据库还是 20。
+  - 相关界面测试组 60/60：clash_、calendar_、pending_、chat_card_、incoming_、inbox_、dialog_、links_、文字截断（两种窗口大小）、语言残留。
+- 没跑模型：这一步只动界面的两个表单，不问模型。
+- 「偏离和没做」里 C19 那一行的第 3 步，和 C19 第 5 步那一行（从对话卡打开的修改表单没有提示），在这一节做了。第 6 步（当天列表的标记，R13）、第 6b 步（门户改期卡，R8b）接着做，各自单独提交。
+
+### 2026-12-17｜线 B｜C19 第 6 步：当天列表的撞期标记（31 号稿 R13）
+
+- 来由：31 号稿 §6 第 6 步（P2，§8 砍的顺序在第 3 步之后）。「偏离和没做」里 C19 那一行的第 6 步，在这一节做了。
+- Core：`ScheduleClash.ForDays(items, waiting)`。
+  - 读到的几天里，每条有钟点的日程、每条有开始时间的待确认日程，在它自己那天和谁重叠，不算它自己；规则和卡片一样（R1–R6）。
+  - 按 ref 给出（`entry:12`、`waiting:{提议号}`），只列有重叠的。截止、全天、钟点读不出的、待确认的任务都没有（R2）。
+- 桥：
+  - `CalendarItemView` 加 `Clashes`（init，默认空），只有当天列表用。
+  - `RuntimeShellDataSource.CalendarItems` 读的时候一起算好填上，按月读也一样。学习计划的草稿既不出标记，也不算别人的（R1）。算标记时出错就不出标记，日历照常显示。
+  - 演示数据源用它自己的 `Clashes` 给有钟点的日程填上。
+- 界面（`CalendarPage.axaml`）：
+  - 日程行、待确认行的时间后面一个琥珀色小标签 `DayRowClash`，字是 `Clash.Mark`（时间重叠／Overlaps），悬停是卡片上那几句。样式用现有的 `kindChip warn`（门户改期卡上那种琥珀色）。
+  - 日程行的时间原来是竖排里单独一个文字块，现在和标签一起放进一行横排；时间的位置和字号不变（见「偏离和没做」）。
+  - 截止的行没有标签；就算数据源给了，截止行、待确认的任务行也不出。月历格子和 7 天条不加。
+- 语言文件末尾加 `Clash.Mark`，注释 `第二轮 31 A（C19 第 6 步）：当天列表的撞期标记`，字照 31 号稿 §4。
+- `ShellScenarios` 加 `calendar-day-clash`（演示的第 5 天存一条和下午课重叠的日程），放进文字截断检查的列表。
+- 测试：
+  - 自检 `schedule clash (31 R13)`：两天的数据，四条有标记；截止、全天、待确认的任务、第二天那条都没有。
+  - `--check` 的 clash 段：讲座和待确认的卡互相标；15:00 的截止和不重叠的一条没有；按一个月读，那天的标记一样；学习计划草稿那一行和压在它上面的卡都没有标记。
+  - 界面测试 `Program.DayClash.cs` 3 条：
+    - 演示数据加一条重叠的日程和一个 13:45 的截止：两条日程各有标记，悬停说的是对方；截止没有（中英文）。
+    - 记录用的数据源：给了标记的待确认行和日程有；给了标记的截止行、待确认的任务行没有；切语言，标签和悬停跟着换。
+    - 文字截断检查新加的 `calendar-day-clash` 状态里，两个标记真的在。
+- 反证：13 处各改回去一处，重新编译，跑对应的检查，13 处都失败；全部恢复后都过。
+  - 自检 2 处：算重叠时不排除它自己；待确认的日程不给标记。
+  - `--check` 3 处：学习计划的草稿也算进去；日程不填标记；待确认行不填标记。
+  - 界面测试 8 处：演示数据不填；日程行拿不到标记；截止行也出；待确认行的字不跟语言；日程行、待确认行的标签不显示（各一处）；悬停没有字；截断检查的状态没存那一条。
+  - 「算标记时出错就不出标记」那处没有反证：造不出这个错。
+- 检查：
+  - 整个解决方案编译 0 个错误；全部自检 861/861（多了 R13 那一条）。
+  - `--check` 中英文都 exit 0，clash 段 ok（当天列表 True），数据库还是 20。
+  - 相关界面测试组 138/138：clash_、calendar_、strip_、pending_、chat_card_、incoming_、inbox_、dialog_、links_、today_、reminder_、study_plan_、plan_、语言文件那一组、文字截断（两种窗口大小）、语言残留。
+- 没跑模型：标记由程序算，不问模型。
+
+### 2026-12-17｜线 B｜C19 第 6b 步：门户改期卡说新时间和谁重叠（31 号稿 R8b）
+
+- 来由：31 号稿 §6 第 6b 步、§11 第 3 条裁定。「偏离和没做」里 C19 那一行的第 6b 步，在这一节做了。
+- 桥（`RuntimeShellDataSource`）：
+  - 待确认里门户的卡，日历写入只有一处、目标是 `schedule.update` 时，从载荷读 `id`、`date`、`start`、`end`。
+  - `start` 是 HH:mm 才算：和日历、待确认的日程比，不算这条日程自己（`entry:{id}`），句子填在这张卡的第一行，和别的卡一样。
+  - `start` 空、读不出、写成 `9:00`（第 8 条裁定），或者载荷读不出：不出提示，卡照常显示。
+  - 不改 `CalendarWaiting`：这种卡还是不在日历上列成待确认的一行，也不算别的卡的重叠。
+- 界面没改：门户的卡和别的卡用同一个模板，第一行的 `Clashes` 本来就显示在时间下面。
+- 测试：
+  - `--check` 的 clash 段加门户改期，每张卡读完就忽略：
+    - 把一条辅导课改到和实验课重叠，卡上一句；改到和一张待确认的卡重叠，卡上说那张（标着待确认）。
+    - 改到空的时间、改到和它自己原来的时间重叠：没有。
+    - 开始时间空（结束在实验课里）、写成 `9:00`、同一张卡还加了一条日程：都没有。
+  - 界面测试 `Program.MoveClash.cs` 1 条：门户改期卡给了重叠，时间下面出那几句；新加的卡没有（中英文）。这一条只管显示，第 6b 步之前也过；行为靠 `--check` 那一段。
+- 反证：6 处各改回去一处，重新编译，跑 `--check`，6 处都 exit 1；全部恢复后 exit 0。
+  - 卡不填那一句；算的时候不排除它自己；钟点按 `H:mm` 宽松读；空的开始当成 0 点；有两处日历写入也算；不算待确认的。
+  - 「空的开始当成 0 点」第一次的改法编译不过，换了一种写法再跑，才失败。
+- 检查：
+  - 整个解决方案编译 0 个错误；全部自检 861/861（这一步只动桥和 `--check`，自检不变）。
+  - `--check` 中英文都 exit 0，clash 段 ok（门户改期 True），数据库还是 20。
+  - 相关界面测试组 83/83：clash_、portal_、inbox_、pending_、incoming_、chat_card_、today_、文字截断（两种窗口大小）、语言残留。
+- 没跑模型：提示由程序算，不问模型。
+- 没改语言文件：句子用卡片现成的。
+
+### 2026-12-17｜线 B｜58 号稿：日历提示（撞期标出来，一天太满说一句）
+
+- 来由：用户 12-16 亲口要的（同一时间两件事用颜色、加粗标出来，悬停出提示；一天太满给一句；只提示不拦），协调 06:44 转给 Fable。Fable 07:35 出 58 号稿和补丁 `58_calendar_marks.patch`，归线 B。补丁的底子是 C19 第 6 步（`2cd227d`），25 个文件的底子和它一字不差。
+- 怎么合的：在 C19 第 6b 步（`048ffc3`）上 `git apply --3way`，23 个文件直接套上，两处冲突都在 6b 加的几行旁边，两边都留：
+  - `SelfCheck.Clash.cs`：门户改期那一段和「卡上那一天」那一段都留；`ok` 和 clash 那一行两样都算。
+  - 界面测试 `Program.cs`：`MoveClashTests` 和 `DayMarkTests` 都留。
+- 看过的改动，都照 58 号稿：
+  - 新文件 `DayLoad.cs`：`DayLoad` 算一天几件、几小时（重叠的时间只算一遍；满 6 件或 8 小时，两个常量）；`DayMarks` 定一天说什么。月历、当天、7 天条都用它。
+  - 月历：撞期的小条橙底、左边深橙竖线、加粗；一格角上最多一个词（「重叠」或「较满」）；窄月历把件数放到日期下面（原来被切掉半个字）。
+  - 当天：日期下面一行「有 2 件时间重叠。」和太满的那句；重叠的行左边橙线、加粗。`DayRowClash` 换成稿里的颜色（`tagChip clash`，不再借「云端」的 `CloudBadge`），时间那一行改成能换行的横排。
+  - 今天页的 7 天条、学习计划页的一周（只换边和竖线，底色不动）、两张表单和两种卡（太满那句排在最后）。
+  - 今天以前的日子都不标。颜色 `ClashBg`、`ClashInk`、`ClashEdge` 放在 `Tokens.axaml`；语言文件末尾 10 个键（注释 `第二轮 58`）。
+  - 不动数据库、`CogniCustos.Core`、提示词，模型不参与。
+- 测试（补丁带的）：界面测试 9 条 `marks_`；`--check` 的 clash 段多查卡上那一天：三件三小时不满，再加一件到 23:00 成九小时，较满。
+- 补的两句检查：反证时有两处改回去没有测试失败，补在补丁的用例里：
+  - `marks_a_day_is_full_…`：R5，第六行是待确认的，这一天不算较满；第六行是确认过的，算。
+  - `marks_hovering_…`：当天列表里重叠的那一行，悬停先写时间和全名，再写和谁重叠；不重叠的那一行只写名字。
+- 反证：15 处各改回去一处，重新编译，跑 `marks_` 或 `--check`：
+  - 13 处当时就有测试失败：满几件、重叠的时间算两遍、过去的日子、角上的「重叠」、两个词的先后、日期下面那一行、窄月历的词、表单和卡上两句的先后、7 天条、学习计划页、待确认的小条变成橙底、卡上那一天。
+  - 2 处没有：R5 和当天日程行的悬停。补了上面两句检查以后，这两处都失败了。全部恢复后都过。
+- 检查：
+  - 整个解决方案编译 0 个错误，新加的代码没有警告；全部自检 861/861。
+  - `--check` 中英文都 exit 0，clash 段 ok（卡上那一天 True），数据库还是 20。
+  - 相关界面测试组 148/148：marks_、clash_、calendar_、strip_、today_、home_、study_plan_、plan_、pending_、chat_card_、inbox_、incoming_、dialog_、links_、reminder_、语言文件那一组、文字截断（两种窗口大小）、语言残留。
+  - 在后台画了补丁带的 7 个截图状态，没开窗口，和稿里的图一样：月历的橙底、加粗、竖线，角上的「重叠」「较满」，当天日期下面那一行，窄月历件数下面的「重叠」，7 天条，学习计划页的橙边。
+- 没跑模型：提示由程序算，模型不参与。
+- 说明书那一句（第 8 节第 3 步）单独提交，在下一个提交。真窗口（第 8 节第 5 步、第 9 节）合回 `tf/stage1` 以后照屏幕锁走。
+
+### 2026-12-17｜线 B｜58 号稿第 6 节：说明书讲日历上的标记（C24 撞期复查跟着改）
+
+- 《添加、修改、删除日程》中英文第 4 步后面各加一段，字照 58 号稿第 6 节：橙底加粗的是同一时间还有别的安排，停上去看是哪一件；日期旁边的「较满」是这一天排得多；都只是提醒，照样能加。
+- 英文把界面上的词写成 **Full**（稿里是带引号的 "Full"），和别的篇一样用粗体，字和语言文件 `Day.Mark.Full` 一样；中文「较满」也一样。
+- 步数不变，中英文都是 4 步；正文长度中文 215、英文 615（不超过 700）。
+- C24 撞期复查：我原来想在第 2 步加一句讲表单下面的提示和当天的「时间重叠」，改用稿里这一段，不重复。表单下面那一句本身就写明和谁重叠，不另讲。
+- 检查：自检 guide 组 6/6；`--check` 的 guide 那一行 ok（中英文各 30 篇）；界面测试 guide_、help_panel_ 都过。
+
+### 2026-12-17｜线 A｜C06 五问（Fable 12-17 裁定）：学生的话对不上才问 T7、标题行、请求写在通知后面、「都加」的三种情况、数字日期带按钮
+
+- 来由：线 A 写 22a C01–C18 用例时碰到五处，记在待定第 558 行。Fable 12-17 逐条裁定（待定第 566 行），22a 已经同步改了（P3、P5、P6、P11、G5 第 3 条、第 9.3 节、T57–T59）。
+- 第 1 问（P3）：照现在的做法，程序从学生的话里定出唯一一条，就放那一条，不看模型的 `which`。
+  - 新加：学生自己的话对不上才问 T7。比如「加 12/18 那个 Quiz 2」，日期指 12/18 那条，标题词指 12/15 的 Quiz 2。这时也不照模型猜的那条问 T35。
+  - 改法：`CogniCustosRuntime.Image.cs` 加 `DateTitleClash`，`Resolve` 和 `PictureItemsAsync` 都先看它。
+  - 用例：C04b 问 T7，给三个按钮；C04c「加 12/18 下午2点那个 presentation」放 12/18 那条，钟点里的 2 不算「Quiz 2」的 2。
+  - 提交 `d45ad3c`。
+- 第 2 问（G5 第 3 条）：`ImageInput.cs` 的 `TitleOf` 照第 2 条取不到标题时，改取带课号的那一行。
+  - 找行的次序：本行；本行没有就上一行、下一行；再没有，就取全文第一行不带日期的短行。
+  - 取法：去掉课号、日期、钟点、地点和标签，剩下 2 到 40 个字就是标题，课号放在前面。
+  - 用例 C10、C11、C17、C18 改成完整的标题：`XYZ110 field trip`、`ABC221 Assignment 2`、`ABC123 consultation`、`ABC123 group discussion`。
+  - 和第 1 问同一个提交。
+- 第 3 问（P11）：`CogniCustosRuntime.Items.cs` 的 `SplitAttached` 照旧先认第一行；第一行不是请求时，看末尾（`RequestAtEnd`）。
+  - 最后一行整行是请求，就切在这一行前面。
+  - 最后一行的尾巴是请求，就切出这截尾巴。不在英文词中间切，也不从标点切。
+  - 最后一行是对着收信人说的（your、各位、同学、大家、请于），算通知里的话，不切。
+  - 第一行问别的（问句、总结、翻译、解释），末尾又要加：两句合起来交意图表。
+  - 用例 C16a–C16e。
+  - 提交 `dcdd7a9`。
+- 第 4 问（P5、P6、K2，第 9.3 节）：`StageCandidatesAsync`，「都加」时三种情况分开办，不一条条问。
+  - 只有日期的：放成全天卡，说 T57。
+  - 1:00–6:59 没写上下午的：按下午放，起止都加 12 小时，说 T58，最多列三条。
+  - 日期和星期对不上的：不放，说 T59。它的按钮接在「全部确认」「全部忽略」后面，按了走只选一条的路，问 T10。全都对不上的，只回 T59 和按钮。
+  - 卡上的说明：按下午放的卡，说明原来写「先照字面记成 15:00」，这时不对了。加了两个键 `Inbox.Caution.AmPmAfternoon` 和 `.Text`，写「按下午记成 15:00」。
+  - 标题：只有日期的几条原来不经过 `Refine`，标题带着「due: Mon」，现在和带钟点的一样整理。
+  - 用例 C19、C19a、C19b，三张新图 pv57–pv59；界面测试加 `picture_card_says_a_clock_taken_as_afternoon`。
+  - 提交 `a83f9a5`。
+- 第 5 问（D4、P5）：图里和贴来的通知里，数字日期两种顺序都对不上星期的（「Fri 17/12/2026」）。
+  - 原来：那一行整行不读，只回一句不带按钮的话。
+  - 现在：照写的读，先日/月，和没写星期时一样，成一条候选。选它时问 T10 加两个按钮，和写月份名的一样。
+  - 去掉的：旧句子 `ImageMessages.WeekdayMismatch` 和 `ImageEventScan.Mismatched`。
+  - 照旧的：两种顺序有一种对得上星期的，直接用那一种。
+  - `IntentFrame.PictureClash`：数字日期也认同一行别处写的星期，X1 本来就这样认。
+  - 直接放卡的两条路也先看日期和星期：一条是接着上一张图说「把图里那条加进日历」，一条是贴通知要加（`PastedItemAsync`）。对不上的先问 T10。写月份名的原来在这两条路上照写的日期直接放了，一起改了。
+  - 贴来的通知问 T10 时写「原文写的」/ "The text's"。
+  - 用例 C19c–C19h，三张新图 pv60–pv62；自检 x1 那条改成：那一行成了候选，它的两个日子是 18 日和 21 日（周一）。
+  - 提交 `6d67d72`。
+- 第 3 问的后续：请求写在通知后面时，回答的语言原来照 R15 看第一行。英文通知后面接中文「帮我加进日历」，答成英文。
+  - 改法：`AnswerLanguage` 的 `QuestionLine` 先看 `SplitAttached`：学生的话在末尾时，那句就是看语言的那一行。
+  - 照旧的：第一行是学生自己的话（请求在前，或者第一行问别的），没有末尾请求的，都照旧看第一行。
+  - 自检 [C06-3b] 八句，用例 C16f。
+  - 提交 `ca96bf7`。
+- 第 3 问的修补（线 C 12-17 查到）：`dcdd7a9` 以后，一行的 Webex 课程通知贴进助手不出卡了。
+  - 原因：这句在「Join:」处被 `SplitAttached` 切开，前半句是通知自己，却被当成「学生的话没要加」，模型读出的 add 改成了 chat。P11 写的是一行的照旧走打字那条路。
+  - 改法：只有学生自己的话在问别的（问句、总结、翻译、解释）时，才把模型的 add 改成 chat。通知自己的话（一行的，或两行没写请求的）照旧用模型读出的。问通知本身的（总结、翻译、解释）照旧走闲聊、不查知识库。
+  - 用例 C16g（两行没写请求，模型读成要加，放卡）、C16h（第一行问「这个要带什么？」，不加）。
+  - 先失败：换回 `dcdd7a9` 那版，自检「frame flow, real-window 12-10: a class notice pasted…」和 C16g 不过，C16h 两边都过。
+  - 提交 `3d3f322`。做第 3 问时我只跑了和图片、日历用例有关的那些自检，没跑全量，所以当时没看到。
+- 先失败（每问都换回上一版的程序文件跑新用例）：
+  - 第 1、2 问：C04b、C10、C11、C17、C18 不过；C04c 原来就过。
+  - 第 3 问：[C06-3]、C16a–C16d 不过；C16 原来就过。
+  - 第 4 问：C19、C19a、C19b 不过；界面测试那条原来说「taken literally as 15:00」。
+  - 第 5 问：x1 那条和 C19c、C19e、C19f、C19g、C19h 不过；C19d 原来就过。
+    - C19g：原来答 "No date could be read"。
+    - C19h：写月份名的，原来照写的 12 月 17 日直接放进待确认。
+  - 语言那处：[C06-3b] 和 C16f 不过，原来答成英文。
+- 检查：
+  - 每问做完跑的自检子集：第 4 问 C 组用例 33/33；第 5 问 "calendar case|x1|image|[C06|[C16|[C01]|[C04|dates|picture|pasted|paste" 296/296；语言那处 "[C06-3|calendar case C16|C19g|C19h" 11/11；修补 "frame flow, real-window|[C06-3|calendar case C16" 跑了两回：第一回 C16g 不过，是我用例写错了，模型那一行没写日期、钟点和标题；补上以后 C16g、C16h 2/2，其余 10 条第一回就过。
+  - 界面测试子集 `language_`、`wording_ban_list`、`every_route_basis`、`picture_card_says` 11/11（第 4 问加了语言文件的键）。
+  - 全量自检：`3d3f322` 995/995（含五问、语言后续、修补和下面那次合并）；`707058c` 999/999。
+  - `--check`：`707058c` exit 0，45 段都是 ok True。
+  - 全部界面测试：600/600（826 秒，`7ac78bc` 时编的，界面代码和 `707058c` 一样）。
+
+### 2026-12-17｜线 A｜合 tf/stage1-ui 到 87692c9（C20、FB-33、C19、PKG、C12）
+
+- 来由：线 B 12-17 说这几个提交可以进下一个合并点：C20 `1e343aa`；C12 `ec4df42`、`97830fe`、`f00fa46`；C19 第 5 步 `87692c9`（跟着 C12 一起合）。
+- 分支上夹在中间的几个一起进来：FB-33 `28c8206`、C19 A 部分 `10d6a4a`、FB-17 日志 `c746145`、PKG `9d58f6a`。
+- 合并提交 `e374b3f`。六处冲突，都是两边在同一处各加了东西，两边都留：
+  - `CogniCustosRuntime.cs`：kit 的 `Open`（C13）留着；`Cards` 的说明用线 B 的（[C12]）。`Cards` 这一项是我原来 A3 的半成品加的，一直没人用，线 B 的 `WithCards` 现在用上了。
+  - `RuntimeShellDataSource.cs`：`AssistantReply` 带上线 B 的 `ClashLine`、`Cards`、`ChoiceIds` 和 kit 的 `Open`。
+  - `SelfCheck.cs`：kit 的 `typedTaskOk`、`deleteOk` 和线 B 的 `materialsOk`、`clashOk`、`askTodayOk`、`chatCardsOk` 都算进 `ok`。
+  - `MailViewModels.cs`：留 C17 那句注释。
+  - `calendar-cases.txt`：kit 的 D19–D22（C16）和线 B 的 X04、X05 都留。
+  - 开发日志：两边的新段落和偏离行都留，线 A 的在前。
+- 合完查过：
+  - 用例编号、夹具名、图名都不重复。
+  - 句子编号没撞：线 B 没加新的 T 号。
+  - 语言文件没有重复的键。
+  - 12 个项目编译 0 错误。
+- 合完以后的全量自检：`3d3f322` 995/995，含这次合并。
+
+### 2026-12-17｜线 A｜G15：程序启动时只借这台电脑上的 Ollama 模型（照线 D 在 tf/post-s1 的 5d74b0f）
+
+- 来由：线 D 做 1-7 C 时查到，协调 12-17 06:3x 叫线 A 修完 `dcdd7a9` 的回退以后补进 `tf/stage1`。
+- 原来：没有本地模型能回答时，程序启动去问设置里那个 Ollama 地址，借它的模型，不看地址是不是这台电脑。命令行那条路 12-14 就定了只借本机的（`NamedModel.BorrowWhenNone`），程序这条路没跟上。地址指向别的电脑时，每次启动都去问；借来的模型回答前不做发送前的检查，也不进发送记录（04 号稿，G15 只包设置里选的那个）。
+- 改法：`AppRuntime.BorrowLocalModel` 在看过「已经有本地模型」以后加一句 `if (!runtime.LocalModels.OllamaIsLocal) return;`，和 5d74b0f 一样。地址不是这台电脑的，不问也不借。
+- 检查：`--check` 的 models 段加一步。设置写 127.0.0.1 的新文件夹，问一次，借到 qwen2.5:7b；写 192.0.2.20 的，一次都不问，什么都不借。
+- 先失败：去掉那一句，写 192.0.2.20 的也问了 1 次、借到了模型，models 段 ok False，`--check` exit 1。
+- 结果：`--check` exit 0，45 段都是 ok True。全量自检见上一段（自检程序不编 `AppRuntime.cs` 和 `SelfCheck.Models.cs`，`3d3f322` 的 995/995 对它一样成立；`707058c` 又跑了一次）。
+- 提交 `28971a0`；`7ac78bc` 把守卫上面三行注释改成和 5d74b0f 一字不差（协调要以后合进 tf/post 时这一处不冲突），`git merge-tree` 试合 tf/post-s1，`AppRuntime.cs` 自动合并。
+
+### 2026-12-17｜线 A｜C04 补（线 B 实跑 1.5B 看到）：「and」后面剩下的介词不算一件事；标题里不留「和」；英文 T11 分开说哪一天、几点
+
+- 来由：线 B 核对 C24 时用 `tf/stage1` a83f9a5 和内置 1.5B 跑 `--ask`，三处和用例不一样（待定第 790 行）。
+- ① 英文 "meeting Monday and Wednesday at 2 pm" 只问了 "meeting" 周一几点（T2），周三和 2 pm 都丢了。
+  - 原因：22a N2 按 "and" 分句，后半句 "Wednesday at 2 pm" 去掉日期、钟点后剩下 "at"，两个字母也算标题，于是当成第二件事，走了 N2 一件一件做的路，N3 的 T11 没轮到。
+  - 改法：`TitleCore` 去掉落在两头的连接词和单独剩下的介词（`EdgeJoin`：和、与、跟、及、或、还是、and、or、&，单独的 at、on、in、from、to、by）。夹在名字中间的照旧留着（「和导师见面」、"Q and A session"）。"Wednesday at 2 pm" 没有标题，不算一件事，整句照 N3 问 T11。
+- ② 「周一和周三下午两点开会」再说「都加」，两张卡的标题是「和 开会」。模型没给标题时，程序从句子里取：去掉两个日子和钟点，剩下「和 开会」。同一个 `EdgeJoin` 去掉开头的「和」。
+- 新用例 T17d 又查到一处：「seminar on Friday and on Saturday at 10 am」，模型没给标题时，两张卡都叫「seminar on and」。同一个 `EdgeJoin` 去掉末尾的 and，再去掉剩下的 on。
+- 顺手改：英文 T11 原来是 "You gave several times. Which one?"，按钮是两天时读成「给了几个钟点」。改成按钮是日子说 "You gave more than one day. Which one?"，是钟点说 "You gave more than one time. Which one?"。中文「你说了几个时间，按哪个加？」两种都说得通，没改。用例里 T11 的英文片段、T04a 和 Y08 的 `not-says` 跟着改成 "You gave more than one"。
+- ③ 不用改：两条都进了待确认，回答也说了两条。`--ask` 只在回答的第一行前面印 `answer :`，第二、三行（第二件和 T5「放进待确认 2 条」）没有前缀，容易看漏。s1、s6、s2 第 2 轮、s12 第 2 轮都是三行。
+- 用例：T17b（模型没给标题，卡的标题是「开会」）、T17c（英文 and：T11，问的是哪一天；按 Add all 两张卡）、T17d（"seminar on Friday and on Saturday at 10 am"，模型没给标题：T11，两张卡标题 seminar）、T17e（"Training tomorrow at 2pm or 4pm"：T11，问的是几点）。
+- 先失败：换回改之前的 `FrameFlow.cs`、`TaskFlow.cs` 跑新用例。T17b（标题「和 开会」）、T17c（只问周一几点）、T17d（标题「seminar on and」）不过。T17e、T04、Y03、Y04、Y10e、T13a 也不过，但只是英文 T11 换了说法。
+- 检查：相关用例 15/15；"calendar case|frame flow|[C0|[C1|[C2|title" 302/302；全量自检 `707058c` 999/999；`--check` `707058c` 45 段都是 ok True。
+- 提交 `f54fd8b`。
+
+### 2026-12-17｜线 A｜合 tf/stage1-ui 到 851bc3e（C24 使用说明核对）
+
+- 来由：线 B 12-17 说 C24 的三个提交可以进合并点：`df5fd5b`（不依赖 C12）、`da9e879`（跟着 C12）、`710f64f`（跟着 C19）。C12 和 C19 第 5 步在 `e374b3f` 已经合进来了。分支上后面还有一个只改开发日志的 `851bc3e`，一起合。
+- 合并提交 `707058c`，没有冲突。只改了六篇使用说明（中英各三篇：在对话里加日程、从图片加日程、确认）和开发日志；开发日志合完仍是纯 CRLF。
+- 和这次的 C04 补对过：说明里英文只写问 "Which one?"，T11 改了前半句也还对得上。
+
+### 2026-12-17｜线 A｜G17：没有模型时，回答末尾列出不用模型也能做的事，不再是英文占位（协调 12-17 裁定）
+
+- 来由：协调 12-17 查到、裁定、派线 A。没有模型时，对话的回答末尾是一句英文 "(tool catalog unavailable)"，中文界面也一样。12-16 四档实跑 nomodel 档的 X1 看到过。原因是 `ModelRouter` 的 `_standby = new()` 没给清单，`StandbyModelProvider` 就用了这句占位。04 号稿 G17 原意是列出不用模型也能做的事。
+- ① 去掉占位：`StandbyModelProvider` 没给清单时，只回第一句「现在没有能回答的模型。打开 设置 › 模型配置，看每个角色的状态和下一步。」，不写「不用模型也能做的事：」那一行。
+- ② 清单：新文件 `NoModelCatalog.cs`，七条，中英各一份，跟界面语言走（`PromptLanguage.L`，和第一句一样，因为写的是界面上的页名和按钮名）：日历、任务、待确认、资料（知识库导入、按关键词搜索）、资料精读（看原文，扫描版照样认字）、提醒、怎么用（直接给说明原文）。要模型的（摘要、讲解、翻译、看图）没写进去。每条记着使用说明里对应的那一页，和那一页上写着的词。`ModelRouter` 现在把它交给备用回答。
+- 在没装模型的设置上查过：新文件夹，Ollama 地址写端口 9（关着的），没有内置模型文件，调试版程序旁边也没有。屏幕那时被别的会话占着，所以用命令行走程序自己的路，真窗口里点一遍等屏幕空出来再做。
+  - `--ask 你好`、"Hello there"（中、英界面）：回答是第一句加七条，回答下面写 no model。中文界面用英文问，清单照界面用中文，和第一句一样。
+  - `--ask 怎么添加日程`、"how do I add an event"：给出《添加、修改、删除日程》的原文。
+  - `--kb-import` 一份编的课程安排 PDF：读到 2 页 2 段，收进知识库；`--search Requirements elicitation` 找到 1 条，带第 1 页。
+  - 扫描版：把 calendar-pics 里一张编的通知图存成只有图片的一页 PDF，`--kb-import` 导进同一个没有模型的文件夹：读出 1 页，从图片认字，收进 1 段。用的是随程序带的识字模型（PP-OCRv3），不用 Ollama。调试版旁边没有模型文件，`COGNICUSTOS_OCR_DIR` 指到本机放模型的文件夹；包里的在 `models\ocr`，由 `scripts/package-check.ps1` 查。跑之前拿了 model.lock（07:30:48–07:30:53）。
+  - 日历、任务、待确认、提醒本来就不调模型，`--check` 的 calendar、tasks、approve、reminder 段都过。
+  - 清单里的页名和按钮名对过语言文件：日历/Calendar、任务/Tasks、待确认/To confirm、知识库/Knowledge、学习/Study、打开资料/Open a document、导入资料/Import、标为完成/Mark as done。
+- ③ 自检 `[G17]`：中英界面各问一句，回答是备用回答，不出现 "unavailable"，有「不用模型也能做的事：」和七条；没给清单的只有第一句；七条各自的那一页中英都在，也写着那几个词。
+- 先失败：换回原来的 `ModelRouter.cs`，`[G17]` 不过：中文界面的回答里有 unavailable，七条一条都没有。
+- 检查：`[G17]`、`chat: the reply says who answered`、`guide 36` 5/5；全量自检 `2116c5d` 1000/1000；`--check` `2116c5d` exit 0，45 段都是 ok True；全部界面测试见 C06 那段（界面代码没变）。
+- 提交 `2116c5d`。
+
+### 2026-12-17｜线 A｜MCP：工具在调它的那一轮里跑，不在启动服务的那一轮里跑
+
+- 负责人：线 A（执行会话）。协调 12-17 07:3x 认可修法，并加了测试和扫描的要求。
+- 怎么发现的：核 G02 时用编好的模型试 S6-2，第二轮放的卡日期和钟点不对。第一轮「帮我安排 3 月 2 日下午三点的测验」放了一张卡；第二轮「3 月 3 日上午十点加个小组会」，模型写的是 2027-03-03 10:00，卡上却是 2027-03-02 15:00–16:00，也就是第一轮的日期和钟点。英文也一样。第一轮没调工具时，第二轮是对的。
+- 原因：工具调用都走程序里的 MCP 服务（F1，F-A），设置里 `UseMcp` 没关就开着。服务在第一次调工具时启动，它的收发循环带着启动那一刻的执行上下文。之后每次调工具，工具里读到的「这一轮」都是启动那一轮的。用 AsyncLocal 放这一轮东西的都受影响：
+  - `TurnWords`：22a S4 按学生的话核对日期和钟点、T23/T36/T37 的说明、C1 的「这一轮不新加」、S01 同一轮同名同日。
+  - `TurnClock`（今天）。
+  - `PromptLanguage` 的回答语言。
+  - `ChatTurn`（这一轮用哪个模型，云端等候时的「改用本机模型」）。
+  - `OutboundFocus`：发出前检查给本机模型看的那段学生的话。第二轮查的会是第一轮的话。
+  - 从设置页先打开服务时，循环不在任何一轮里，这些就都读不到。
+- 改法：
+  - `McpToolLayer.cs`：调用的一方用 `ExecutionContext.Capture()` 记下当时的上下文，给一个编号，编号放进请求的 `_meta`（`cc.caller`）。只在这个进程里交接，和结果的编号（`cc.ticket`）一样。服务的一方（`RegistryTool`）拿编号找到这个上下文，在里面跑工具。
+  - 调用方拿不到上下文（`Capture()` 返回 null）时，工具照样跑，读到的是「不在任何一轮」。
+  - 编号在这次调用结束时删掉，正常返回、出错、取消都删。
+  - 新加 `NoTurn.cs`：一轮里启动、之后一直活着的工作，启动时不带任何一轮（`ExecutionContext.SuppressFlow()`）。用在两处：MCP 服务的循环；`RawStore` 的后台摘要队列。摘要队列由第一次存原文的那一轮启动，之后的轮次存的原文也是它摘要，以前一直带着第一轮。摘要的提示词用界面语言，所以这一处只是防止串轮，结果不变。
+  - 设计不变，工具本身不变。关掉 MCP 时直接调，本来就对。
+- 扫过同一类：Core、Adapters、Sample 里一轮中途启动、之后一直活着的循环、计时器、线程，只有上面两处。别的都不算：
+  - 只跑一次的：`LlamaModelProvider` 的前缀构建、阅读器的认图探测和识字缓存键、几处预热。
+  - 不在任何一轮里启动的：`ReminderService` 的计时器（窗口建立时）、Sample 测试用的几个假服务。
+- 自检（`McpChecks.cs`，五条）：
+  - 只测这一层：在 2030-01-01 那一「轮」里启动；在 2031-02-02 里调，工具看到 2031-02-02；不在任何一轮里调，看到今天；调用方带不来上下文时，也看到今天；两个同时调，各看到自己的。一次正常、一次取消、一次工具出错以后，层里留下的上下文是 0。
+  - 逐个状态：真的运行时里，第一轮的调用启动服务，第二轮调工具，读到的六样都是第二轮的：话（S4 核对出 2027-03-03 10:00–11:00）、这一轮不新加的那一条、今天、回答语言、`ChatTurn`（同一个对象）、`OutboundFocus`（同一个对象）。
+  - 中文两轮、英文两轮：走规划那条路，编好的模型第二轮把日子写错成 03-04，卡是 2027-03-03 10:00–11:00，第二轮的回答里有 T23。
+  - 摘要队列：在一轮里存第一段原文，第一段还在摘要时另一轮存第二段，两段摘要读到的都是「不在任何一轮」、今天。
+- 先失败：换回原来的 `McpToolLayer.cs` 和 `RawStore.cs`（只补一个恒为 0 的 `CallersHeld`，好让自检编得过），五条都不过。第二轮读到的全是第一轮的；摘要两段都读到第一轮的 2030-01-01。另做一次破坏：不删编号，留下 6 个，第一条不过；放回后过。
+- 检查：MCP 和摘要这组 8/8；全量自检 1005/1005（869 秒）；`--check` exit 0，45 段都是 ok True；全部界面测试 600/600（1039 秒，峰值 1474 MB）。
+- 影响：真程序里走工具那条路的轮次，比如规划、先搜资料再加日程、云端问答。线 C 的多轮评测要是走了工具路，修完以后要重跑（协调已转告）。
+- 提交：`6812843`。
+
+### 2026-12-17｜线 A｜知识库两件：收录的材料删掉后原文清不到（带进线 D 的 b874504），列表把它显示成学生自己的文件
+
+- 来由：协调 12-17 08:1x 派线 A。两件都是线 D 在课后分支查到的，课程版也有。协调暂定，转 Fable 确认。要求两件各一个提交，删除时的提示要说清资料去了哪里、在哪儿清。
+- ① `git cherry-pick -x b874504`，得到 `9e2f450`，没有冲突。
+  - 收录的材料名叫 `raw:编号`，来源一栏是空的，删除时只看来源，所以原文一直是「已收录」，哪儿都不算，也清不掉。改成也看名字。
+  - 检查：`--check` exit 0，45 段都是 ok True，知识库那段多了「收录的邮件放回去了 True」。自检知识库、原文组 29/29。
+  - 先失败：只换回删除那段旧代码，`--check` exit 1，「放回去了 False」。
+- ② `1deeab3`，界面上显示成它本来的样子：
+  - 名字是邮件标题或网页标题，不是 `raw:编号`。
+  - 标签是「邮件」「网页」，新加一类「门户网页」。
+  - 预览写「来自邮件：读到它的邮箱」「来自网页：网站」「来自门户网页：网址」。
+  - 列表、回答下面的来源标签、知识库搜索结果都这样显示。
+  - 删除按钮的悬停提示和删完后的那一行说：原文仍留在这台电脑上，在哪儿删。
+    - 邮件、网页：「设置 › 隐私设置」里的「清除读到的邮件和网页原文」。
+    - 门户网页：「设置 › 学校门户」里的「清除读到的门户内容」。那个清除只算邮件和网页，所以门户网页要单独说。
+    - 设置分区和按钮的名字直接用它们自己的键，和屏幕上一致。
+  - 原来的提示「它没有原文件，删除后找不回来」对收录的材料不对：原文会回到读到的原文里，这次改了。
+  - 原文已经不在时（只有数据坏了才会这样：已收录的原文哪种清除都不碰），仍用原来那句。
+  - 新键中英各六条，放在相邻的键旁边：`Knowledge.Origin.PortalPage`、`Knowledge.Delete.TipRead`、`Knowledge.DeletedRead`、`Knowledge.Preview.From.Mail/Web/PortalPage`。演示数据里那封邮件补了来源。
+  - 检查：`--check` exit 0，45 段都过。知识库那段收录一封邮件、一个网页、一个门户网页，看列表、回答的来源和搜索。界面知识库组和语言文件组（含 wording_ban_list）27/27，新测试 `knowledge_a_mail_put_in_says_where_it_came_from_and_where_its_text_goes`。全部界面测试 601/601（679 秒，峰值 1421 MB，多的一条是新测试）。
+  - 先失败：Sample 让它找不到原文，`--check` exit 1，「显示成原来的样子」四项都是 False；界面换回旧代码，新测试不过。
+- ②b `9df2edd`（Core），改 ② 时发现：
+  - Core 还把 `raw:编号` 交出去五处：
+    - 给模型的资料段落「[1] raw:1 第 1 页: …」，模型可能照抄进回答；
+    - `kb.search` 工具的结果；
+    - 全局搜索的资料结果；
+    - 请求记录；
+    - 回答的来源和纯文字回答末尾的「出处」行（`ChatAsync`，`--ask` 和旧的桌面窗口用它）。
+  - 不能改成按标题存名：导入时同名、又都没有文件的两份会互相替换（`Resolve`），两封同主题的邮件就会丢一封。
+  - 改法：
+    - 知识库加一个显示名函数，由运行时设定：存的是 `raw:编号` 时给那段原文的标题。知识库返回的每一段都用它。
+    - 回答的来源也用标题，`raw:编号` 放进来源的 SourceRef，界面照样认得出（Sample 两种写法都认）。
+    - 搜索、匹配和存的数据都不变。
+  - 检查：
+    - 新自检：收录一封邮件再问它。提示词的资料段落、回答的来源和「出处」行、`kb.search`、全局搜索、请求记录都是标题；它仍存成 `raw:编号`。
+    - 原来那条「收录后能搜到」的自检比对的是 `raw:编号`，改成比对标题。
+    - `--check` 知识库那段加一次真的提问，来源是那封邮件，名字是标题。Sample 自己按知识库认名字，所以关掉 Core 的显示名它也过；它查的是真提问这条路到界面是通的。
+    - 知识库、原文、来源、搜索、复习组 76/76；全量自检 1006/1006（603 秒）；`--check` exit 0，45 段都过。
+  - 先失败，一个文件一处：
+    - 关掉运行时的显示名：两条都不过，各处都是 `raw:1`。
+    - 知识库不用显示名：提示词、工具、搜索、记录四项不过。
+- ②c `c40805a`：「原文」对话框第一行写的种类，真程序是存的英文词 email、web、portal（中文界面也是 email），演示数据写「邮件」。
+  - 改成和知识库标签同一套词（`Knowledge.Origin.Mail`、`Web`、`PortalPage`），没有加新键。
+  - 检查：`--check` exit 0，45 段都过，知识库那段多了「对话框里 True」。
+  - 先失败：换回旧的那一行，`--check` exit 1，「对话框里 False」。
+  - 界面代码在 `1deeab3` 以后没动过，全部界面测试 601/601 对 `c40805a` 也成立。
+- 没做：知识库搜索的匹配仍用存的名字 `raw:编号`，邮件标题里的词不算进匹配（正文里有的照样能搜到）。要算进去会改搜索排名，没动，记在待定。
+
+### 12-17 线 C：[41-1 补] 模型答不了时，说到自己邮件的照样列账本；「告诉我……」先看是不是在读邮件（Fable 12-17 第 6 条 ②③）
+
+- 依据：41 号稿 R1–R4；待定第 654 行 Fable 12-17 第 6 条 ②③；协调 03:40 暂定收窄，Fable 认可（待定第 708、709、715 行）。分支 tf/stage1-kit，提交 `cd13d03`。
+- 改的：
+  - ②：R4（问本机模型这句是不是要读邮件）超时、出错、没有本机模型，或者答出来的不是 read、write、other 里的一个，以前一律交给聊天，模型可能编出「没有 Dr Lim 的邮件」。现在先看句子是不是在说学生自己的邮件（`MailQuestion.AboutOwnMail`）：有邮件词，又有第 3 步认的记号之一（时间词或日期；收到、发来、发给我、有没有、我的、my、any 这类收到的词；台账或重要名单里的发件人），不问怎么、为什么、办法、区别、密码、登录、设置（英文 how、why、password、log in、sign in、set up、settings），也不是叫写一封、回一封。是就列台账，依据照旧是 mail-rule，窗口里那行说明还是「问的是收到的邮件」/ "asks about mail received"，没加语言键、没加设置项；记录多一行 "mail ask: the model could not answer; listed by the program (41-1 ②)"。模型自己答了 other 的照旧不列。
+  - ③：规则把句子分到使用说明（不是意图表的 ask），句子里却有 告诉我、给我看、看看、列出、念一下、tell me、show me、read me（`MailQuestion.AsksToShow`），并且第 3 步能直接认成读邮件的，列邮件：「能不能告诉我最近的邮件说了什么」列，「告诉我邮件怎么设置」照旧去说明。
+  - `MailKindAsync` 多回一个 `Failed`（没有模型、超时、出错、没答出那三个词之一）。
+- 检查（`cd13d03`，输出 `D:\cc-work\home-c\m41\`）：自检、示例、界面测试三个项目 0 错误；整套自检里本条的 866 条全过（同一轮另 2 条不过，是 C16 补充刚写进用例文件、代码还没编进去的 D19、D20）；`--check` exit 0；界面测试子集 37 个全过（含语言文件组、wording_ban_list）。新自检两条：[41-1 ②] 用协调 03:40 的中英 9 句（该列的「Dr Lim 有没有发邮件给我」「老师发给我的邮件写了什么」"Did Dr Lim email me?" "what's in my latest email"；照旧聊天的「电子邮件用的是什么协议」"What is email spoofing?"「帮我写一封邮件给老师请假」"how do I change my email password"，再加一句没有邮件词的 "Did Dr Lim send me anything?"），模型抛错、答出别的词两种各一遍，每句新对话，另查模型答 other 时照旧不列；[41-1 ③] 两句。② 的最终版单跑 [41 组 14/14。
+- 先失败：把 ②③ 关掉，[41-1 ②]、[41-1 ③] 和 [41] R1, R3 那条都不过：两句中文落到聊天（frame-ask、question），「能不能告诉我最近的邮件说了什么」去了说明（`D:\cc-work\home-c\revert-41-1.txt`、`revert-items-6-10.txt`）。
+- 偏离：① 稿上 ② 照字面是「有邮件词就列」，会把「电子邮件用的是什么协议」也列成邮件，和 41 号稿验收第 2 条打架，收窄了，Fable 认可。② [41] R1, R3 那条自检（不开模型）改了一处期待：照 ②，没有本机模型也算答不了，R4 那句「老师发给我的邮件写了什么」现在列出来；句子和别的期待没动（协调说那条不动，没算到这一点，待定第 741 行）。
+- 顺带看到、没改：刚列过邮件，下一句「how do I change my email password」会被第 8 条「按主题找」接走，打开主题里带 change 的那封。新对话以后不会。记在待定第 741 行，归设计 41 的线定。
+
+### 12-17 线 C：[C16 补] 发过图以后，带日期和钟点的陈述算新的事（Fable 12-17 第 10 条）
+
+- 依据：40 号稿 R33；待定第 565 行（C16）、第 655 行 Fable 12-17 第 10 条 ①。分支 tf/stage1-kit，提交 `ab68aae`。
+- 改的：`AsksAboutLastPicture` 里 R33 认「新的事」的那一步（`NewThingWithTime`），除了原来的「有日期或钟点，又在叫加、叫改」，再认一种：规则判成带时间的陈述（`statement-with-time`，问句本来就不在里面），日期和钟点两样都有，句子里没有指着图里某一条的词，也不以「呢」结尾。「然后周五下午两点开会」「还有明天下午两点的讨论课」"And a meeting on Friday at 2pm" 交给意图表，当新的事放卡；「那明天下午两点的是什么」（问句）、「那周五下午两点呢」「那周五两点那个」（指代）「然后下午两点」（只有钟点）照旧问上一张图。改前，「然后周五下午两点开会」得到的是「参考了刚才那张图片的文字。图里有一处带时间的安排（12月18日 周五 14:00）。要加进日历，就把这张图再发一次并写「加进日历」。」，学生自己的会没放上。
+- 用例：`tests/calendar-cases.txt` 加 D19–D22（Fable 的四句）；自检加「[C16] Fable 12-17, R33」一条：3 句新的事、6 句照旧问图。
+- 检查（`ab68aae`，输出 `D:\cc-work\home-c\c16r\`）：三个项目 0 错误；整套自检 871/871；`--check` exit 0；界面测试子集 37 个全过（含语言文件组、wording_ban_list）。
+- 先失败：上一条（41-1 补）的整套自检里，D19–D22 已经写进用例文件、代码还没编进去，D19、D20 不过，D21、D22 过；再把新的一种关掉单跑，自检那条和 D19、D20 不过，D21、D22 过（`D:\cc-work\home-c\revert-items-6-10.txt`）。
+- 偏离（稿上没写到的，照我的读法做了）：① 以「呢」结尾的不算：「那周三下午三点呢」规则里找不到问词，会被判成陈述，Fable 写「问句本来就不在里面」，照这个意思排除，原来 R33 那条自检的这一句也就照旧。② 指代词多认了几个同类的（这一个、那一个、哪一个、第一个……、this one、which one、the second one……），只会让更多句子照旧留在图上。③ 「周五两点那个」不以 那、还有、然后 开头，也不以 呢 结尾，本来就不算追问，改前改后都不走图；用例里只查它不放卡。真正查指代词的是自检里的「那周五两点那个」「还有周五下午两点那个」"And that one on Friday at 2pm"。
+
+### 12-17 线 C：[C17] 对话里加任务也走程序的流程（40 号稿第 10 节）
+
+- 依据：22 号稿 §6 步骤 17、§10 第 9 条；22a §9 S01；40 号稿 §10 的 C17 一行；外包任务清单 C17。分支 tf/stage1-kit。
+- 改的：
+  - `FrameTurnAsync`：意图表回 add/task、句子里程序读不出钟点、句子又说了是任务或交、截止这一类（`TaskSaid`）时，交给 `TypedFlowAsync`；任务在等截止时，学生的回答也交给它。别的 add/task 照旧走工具循环（读法 (a)，待定第 620 行）。
+  - `OpenFrame` 加 `IsTask`、`NoDue`，`Waiting` 加 "due"（意图表的提示里写「哪一天」）。
+  - `TaskStepAsync`（新文件 `CogniCustosRuntime.TaskFlow.cs`），一次问一件：标题（T3）；几个日期（T11，不给「都加」）；写的日期和星期对不上（T10）；没说日期问「什么时候截止？」/ "When is it due?"，按钮「不设截止」/ "No deadline"（界面「任务」页本来的字；"due date" 在禁用词表里）；没写年又已过（T30，按钮照 C02 是「是」「不加」）；已过的日子（T9）；回答里的钟点不清（T20）。然后出一条 `tasks.add`：标题「新增任务：…」，摘要「来自对话（时间）」、原文、截止；payload `{title, due, level: short, from: {kind: typed, words}}`。同一标题同一截止已在待确认里的不再出（「这一条已经在待确认里。」）；读回不是待确认就说没放成。回答是工具循环放任务时的那一句（`StagedTruth.Staged`），按钮「确认加进任务」「忽略这一条」。
+  - 任务名（`TaskTitle`）：去掉「记个任务：」「add a task:」这类只表示要记的词，去掉日期和挂在日期上的「前」「by」；名字里本来的「前」留着（「前端作业」）。
+  - 「不设截止」按钮，或者整句打「没有截止」「不用设截止」「no due date」这类：程序读，不问模型。
+  - 确认：批准以后到任务列表里读回，才说「已加进任务：交报告，截止 12月11日 周五。」；忽略说「已忽略「…」，任务没有变。」。
+  - 放进待确认的任务不在对话里改（R14、R17、M8 都不管它），下一句当新的事。
+  - 界面：`ImageOrigin` 也认 `tasks.add`，只有 `from.kind = typed` 的有来源：标签「对话」/ Chat，有截止时一行「日期按你说的「周五」。」，没有截止就一行都没有；没有结束时间、上下午的提示；别的任务卡不变。`HasCautions` 改成有行才显示（图片卡总有一行，不变）。
+  - 用例：`tests/calendar-cases.txt` 加 S13–S17；`CalendarCases.cs` 加 `task`、`tasks` 两种检查，S5 也看任务（没有截止的任务不查日期；说「已加进任务」时任务列表要真的多一条）。`AskSeq.cs` 的 staged 行也印任务。`--check` 加一项：从界面的数据源读回任务卡的标签和那一行。
+  - 补（Fable 12-17 第 9 条，提交 `f14be7d`）：叫写邮件、写信、发消息的话（「帮我写封邮件跟老师说作业要晚点交」"write an email asking to submit my report late"）就算带着「交」「截止」也不算记任务，照旧走原来的路；句子自己说了要记任务的（「记个任务：周五前给老师发邮件交报告」）照旧是任务。门口改成 `TaskTurnSaid`：说了任务或交、截止这一类，程序读不出钟点，并且不是叫写信，或者叫写信又明说要记任务。用例 S18–S20；自检加一条门口检查，10 句该算任务、8 句写信类不算。
+- 检查（107b39d，合了 tf/stage1 的 b1463ea 上）：编译 0 错误；全量自检 850/850；`--check` exit 0；界面测试子集 36/36。
+- 先失败：只撤掉 C17 的代码跑，三条 [C17] 自检都不过；日历用例 S13–S16 不过，S17 过，因为它守的是旧行为（`D:\cc-work\home-c\c17\revert.txt`）。改后都过（`st-c17.txt`、`st-casesS.txt`）。
+- 补那次的检查（f14be7d）：全量自检 864/864；`--check` exit 0（task、delete 两行 ok True）；界面测试子集 37/37（含语言文件组和 wording_ban_list）。S18–S20 改前 S18、S19 不过，S20 过（`revert-item9.txt`），改后都过。门口的自检 18 句全对：10 句该算任务，8 句写信类不算。
+- 真模型（3985e8c 上三档，新签出 CRLF 编译；输出 `D:\cc-work\home-c\real\seq-v3-*.txt`、`cases-v3-*.txt`，旧跑 f14be7d 是 `seq-m-*`、`cases-m-*`）：日历用例 S13–S20 三档都过。连着说的一串（16 句加 2 次按钮）：叫写信的 3 句三档都没进任务；要记任务的三档都放进待确认或先问截止；「remind me to submit the lab report by Friday」7B、内置放成任务，3B 问几点（「It can be all day for now」），和旧跑一样。旧跑里 3B 的「明天晚上8点提醒我交作业」答「这一条已经在待确认里」、内置的「Add a task: read chapter 3」答 "Still waiting…"，这次都对了。两处不是 C17 的，记在待定第 881 行：英文问句、中文界面时，放进待确认那句里面一行是中文（ChangeRenderer 那一行跟界面语言）；3B 对 "write an email asking to submit my report late" 用中文答，还说了工具名。
+
+### 12-17 线 C：[C13] 说「删掉…」时列出对得上的日程，带路到日历页（40 号稿第 10 节）
+
+- 依据：22 号稿 §6 步骤 11 的删除一半、§10 第 3 条；40 号稿 §10 的 C13 一行；22a M5；外包任务清单 C13。分支 tf/stage1-kit。
+- 改的：
+  - 新文件 `CogniCustosRuntime.DeleteAsked.cs`：意图表回 cancel、没有在问的表时，程序在日历里找对得上的日程。最多列 5 条，每条一行「- 标题 日期 时间」，后面一句「删除要在日历页做，我没有删任何东西。」/ "Deleting is done on the Calendar page. I have not deleted anything."。按钮一天一个，Id `cal:day:yyyy-MM-dd`；只有一天时标签就是「去日历页看这一天」/ "Open this day in the calendar"，几天时标签带日期（「去日历页看 12月11日 周五」）。超过 5 条时说「找到 6 条「小组会」，先列出 5 条」。一条都没有：说没找到，不给按钮。
+  - 找什么：先用意图表的 `title_text`（框架检查过，句子里有的才留），去掉日期、钟点和删的词；没有就由程序从句子里读（「把…删」「…不去了」「取消…」「delete …」），再没有就看活动种类词（讲座、课、quiz）。找哪几天：程序读出的那天（读出几天就是这几天）；没说哪天就是前 7 天到后 120 天（和 C1 一样）。
+  - 什么时候走这条路：没有在问的表；句子点了名，或者说了哪天又说了删（「把明天的都删了」）。只说了哪天没说删（「今天好累，明天再说吧」被读成 cancel）照旧走。这一轮的聊天里有没确认的卡时，先照 M5：句子点到某张卡，或谁都没点到，回 T21；只点到别的事才列日历。
+  - 日历里没有、待确认里有同名的卡（以前的对话、图片、邮件放的）：说「「小组会」还在待确认里，没有进日历。要撤掉，点卡片上的「忽略」。」，不给按钮。
+  - 按钮：Core 只给 Id。窗口送回按钮的字，`Pressed` 找到 Id，`ChatChoiceAsync` 回一句「在日历页看 12月11日 周五，要删的那一条在那里删。」并带上 `ChatReply.Open`；`AssistantReply.Open` 传给窗口，`ShellViewModel.OpenFromAnswer` 打开日历页的那一天，聊天栏不关。不认识的 Id 什么都不做。命令行没有页面：`--ask-seq` 只打印那句和一行 `open`。
+  - 一轮里不写任何东西；程序的回答不经过 S6（`Settle` 不管程序的回答），T43 照旧只管模型的回答。「改」的一半不做，T42 不变。
+  - 用例：`tests/calendar-cases.txt` 加 E01–E07；`CalendarCases.cs` 加 `= open D`，`= buttons` 后面不写就是没有按钮。`--check` 加一项走窗口那条路。UI 测试加 `answer_with_a_day_opens_the_calendar_on_that_day_and_keeps_the_chat`。
+- 检查（合并 tf/stage1 以后，b1463ea 上加 C13，提交 `3afa808`）：自检、示例、界面测试三个项目（连带 Core、Ui）0 错误；全量自检 860/860；`--check` exit 0，新的一行「delete : listed with 1 button, pressed opens cal:day:2026-12-18, calendar 1, ok True」；界面测试 37 个全过（新加的那一条中英两遍都跑；语言文件组含 wording_ban_list）；日历用例 E01–E07 7/7。
+- 先失败：在 C17 的工作状态（71d7d08）上只让 `CalendarCases` 不传 `Open`、不带 C13 的代码跑 E 组：E01–E06 不过，E07 过（守的是旧行为：「今天好累，明天再说吧」不列日历）。
+- 真模型（3985e8c 上三档，新签出 CRLF 编译；输出 `D:\cc-work\home-c\real\cases-v3-*.txt`）：E01–E07 7B 7/7；内置 6/7，没过的是 E04 第 3 句「把小组会删了」1.5B 读成 change（f14be7d 上的旧跑也一样）；3B 4/7，没过 E01、E04、E07。E01、E04 是 3B 把带「删」的句子读成 change，不进 C13，走工具循环（旧跑也不过）。E07 是 3B 这次把「今天好累，明天再说吧」读成 cancel、标题「再说」，程序答「日历里没有找到「再说」…」（旧跑读成 chat，没走到 C13），由下面的补改了。
+- 补（实跑找到，提交 `33ceaf3`）：句子里没有删的字、句子自己也读不出要删什么，只有模型给的标题时，日历里找到的照样列；什么都没找到就照旧走，不说「没有找到」。用例 E08（同一句，意图表写成 cancel、标题「再说」）改前不过（答「日历里没有找到「再说」。删除要在日历页做…」），改后过。
+  - 检查：编译 0 错误；全量自检 1010/1011，没过的一条是贴课程通知那条（3985e8c 上就不过，已告诉线 A）；`--check` exit 0；界面测试子集 39/39。输出 `D:\cc-work\home-c\c13f\`。
+  - 真模型 E01–E08（33ceaf3 和 3985e8c 各一份新签出 CRLF 编译，同一次锁里背靠背，3B 两轮、先后倒过来；输出 `D:\cc-work\home-c\real\e-*.txt`）：3B 改后 E07、E08 两轮都过（改前两轮都不过），E01、E04 照旧不过；7B 改前改后都是 8/8；内置改前改后都是 7/8（E04）。
+
+### 12-17 线 C：[C18] 资料第二层：模型给的搜索词约束成一行词（40 号稿第 10 节、10.3）
+
+- 依据：40 号稿第 10 节 C18 一行和 10.3 的 11 行题；待定第 670 行（中文词切块，① 单独提交）、第 684 行（② 照 Fable 的补丁单独提交、单独量），第 742 行（② 收窄）。分支 tf/stage1-kit，提交 `e9b010f`（C18）、`b785dca`（①）、`9ab0268`（②），三个单独的提交。
+- 改的：
+  - C18：内置模型和 Ollama 这类能约束输出的模型，第二层要搜索词时只许答一行：逗号隔开的 1 到 8 个词，最多 40 词元；英文词只许字母、数字、空格、连字符，中文词只许汉字（内置模型用语法，Ollama 用带 pattern 的 JSON 字符串，被上限截断的最后半个词丢掉）。仍受 `KeywordWait` 管，不用意图表留着的那份前缀。不能约束的模型照旧流式读第一行。
+  - ①：模型给的中文词（多于两个字的）拆成两个字一段再交给全文检索，中文页上没有英文字母时也找得到。
+  - ②：英文问题、库里是中文页（页上只有课程号这类字母）时，问题自己的英文词不再要求出现在页上，改成模型给的中文词要有一半以上在页上（Fable 的补丁，收窄到问题里没有汉字的；问题里有汉字的照旧）。
+- 题：`eval\kb-model-E.txt`、`-C.txt`、`-S.txt`，10.3 的 11 行，写法照 kb-12；kb-12 两个文件没动。
+- 量法：四个编译（B0 = f14be7d，改前；B1 = 加 C18；B2 = 再加 ①；B3 = 再加 ②）各存一份，三档（qwen2.5:3b、qwen2.5:7b、内置 1.5B）× 三个库，每档每库拿一次模型锁，四个编译在同一次锁里背靠背跑，先后每次倒过来。每个编译每个库一个新数据文件夹，先 `--kb-import` 再 `--ask-seq`；E、C 两库再跑 kb-12。原样输出 `D:\cc-work\home-c\c18\out-*.txt`、`kb12-*.txt`，数法 `tally.py`。
+- 结果：第二层找到、页也对的行数（E、S 两库定合不合，C 库照实记）：
+
+  | 档 | B0 改前 | B1 C18 | B2 加 ① | B3 加 ② |
+  |---|---|---|---|---|
+  | qwen2.5:3b | E+S 4，C 0 | 5，0 | 5，0 | 5，1 |
+  | qwen2.5:7b | 4，0 | 6，0 | 6，0 | 6，2 |
+  | 内置 1.5B | 2，0 | 7，0 | 7，0 | 7，0 |
+  | 合计 | 10，0 | 18，0 | 18，0 | 18，3 |
+
+  - C18（B1 比 B0）：三档合起来 18 比 10，每档都多，照 40 号稿第 10 节合。只有一行变差：3B 的 S 库第 20 行，B0 找到、B1 起没找到；同一档 S 库第 22、23 行由没找到变成找到。
+  - ①（B2 比 B1）：三档三个库每一行都一样，不比原来差，照待定第 670 行合。这 11 行里看不出 ① 的作用；自检 [C18 ①] 是它管的那一种（中文页上没有英文字母）。Fable 在待定第 684 行写，模型只给整词时要先有 ① 才配得上；B3 在 C 库找到的几行，模型给的正是整词（「数据库原理」「关系模型」「数据库」），「只有 ② 没有 ①」没有单量。
+  - ②（B3 比 B2）：C 库多找到 3 行（3B 第 16 行，7B 第 16、18 行），E、S 两库和 kb-12 没有一行变，照待定第 684 行合。
+  - kb-12：12 行的阶段和页四个编译一样。内置那档 E 库第 2 行 B0 的回答缺「6」、B1 起有，检索没变。
+  - 回答里有要的词（S 库不查，周数认「第三周」「the second week」这类写法）：3B 4、4、4、5；7B 4、6、6、7；内置 2、6、7、6。3B 的 E 库第 13 行 B1 起页对、回答却成了「第 2 周」（改前「第3周」）；两边都是第 1 页的 1 段，是不是同一段，输出里没有，没查；7B C 库第 18 行答 "Teacher甲"（要的是「讲师甲」）。
+  - model-words：每档每个编译 16 次问模型。改前 7B 有 3 次、内置有 10 次模型答了话却读不出一个词（`(none)`）；C18 以后三档都是 0 次。
+  - keywords-ms 中位数（16 次；量的时候别的线和我自己的检查在跑，只看大小）：3B 206.5、221、219.5、205.5；7B 302、289、295、301.5；内置 748、1363.5、1268.5、1305.5。约束输出在内置模型上慢一倍左右，离 `KeywordWait` 的 6 秒还远。
+- 改前那份的提示词换行（12-17 08:2x 重跑）：B0（`exe-f14be7d`）是 LF 编的，B1–B3 是新签出的 CRLF（F19，见共用笔记「线C_提示词换行_CRLF和LF_12-17」）。用新签出的 f14be7d 重编一份 CRLF 的改前（B0C，`exe-b0`），和 B1 的同一份编译（B1R，`exe-c18`）在同一次锁里重跑，先后照样倒：E+S 找到、页也对的行 3B 4 → 6、7B 4 → 6、内置 2 → 7，合计 10 → 19；C 库两边都是 0。改前 LF、CRLF 两份数一样（4、4、2），上面的结论不变。这次 3B 改后丢的是 S 库第 21 行（第 20 行两边都找到），和上一次不是同一行。7B 的 kb-12 第 2 行这次回答缺要的词，页一样，记 11/12。keywords-ms 中位数 3B 200 → 237、7B 310.5 → 290.5、内置 808.5 → 1333.5（量时同样有别的线在跑）。输出 `D:\cc-work\home-c\c18\run-b0c.log` 和同一文件夹的 out-B0C-*、out-B1R-*，数法 `tally.py B0C,B1R`。
+- 检查：每个提交各跑一遍：三个项目 0 错误；整套自检 C18 881/881、① 882/882、② 883/883；`--check` 三次都 exit 0；界面测试子集三次都 37 个全过。没动语言文件。输出 `D:\cc-work\home-c\c18b\`、`c18b1\`、`c18b2\`。
+- 先失败：C18：留着新加的两个函数、去掉「能约束的模型走约束」那一段，[C18] 第 3 条（约束出来的英文词找到第 1 页）和 KeywordWait 那条不过，另两条测的是新函数，没有 C18 编不过（`D:\cc-work\home-c\c18\revert-c18.txt`）。①：关掉切块，[C18 ①] 不过，找到 []（`D:\cc-work\home-c\revert-c18-1.txt`）。②：撤掉 ②，[C18 ②] 不过，三句都没找到（`D:\cc-work\home-c\c18\revert-c18-2.txt`）。
+
+### 12-17 线 C：[56][57] 问程序怎么用找得到说明（56 第一版和第三版），现在就帮我做的话不当成加日程（57）
+
+- 依据：56 号稿、57 号稿（Fable 12-17，`设计稿_2026-12-16\`）；补丁 `补丁\56_guide_pick.patch`（第一版，sha256 开头 7da13bfa89436a15）和 `补丁\56_57_on_e5de81a.patch`（第三版加 57，sha256 开头 7b3aac9bbf9891f8）；待定第 654 行 Fable 12-17 第 1、7 条。分支 tf/stage1-kit。
+- 第一版，提交 `e5de81a`：在 ab68aae 上 `git apply --3way`。`CogniCustosRuntime.FrameFlow.cs` 照补丁的底子打不上：补丁对着 C17 的 107b39d 做，kit 上后来有 C13 的删除带路和第 9 条的任务门口。三方合并自动合好，三处都在：R7 的 `nothingToDo`、C13 的 `DeleteAskedAsync`、C17 补的 `TaskTurnSaid`。别的 76 个文件直接打上，没有手改。
+- 第一版改的（照稿，代码是 Fable 写的）：
+  - R1：60 篇说明各加一行 `about:`。
+  - R2：`GuideRanker`，用 BM25，标题、提问行、about 算三倍。
+  - R3：问本机模型两问 `guide.pick`、`guide.kind`，输出格式锁住。7B 以上用模型挑的，3B 看字面分差。两问合计最多 6 秒，连着两次超时就不问。
+  - R4：规则认出「怎么用」时只问第一问。
+  - R5：说明的回答下面列两篇相近的。
+  - R6：没法问模型时，字面 10 分以上加一行小字。
+  - R7：没什么可加的，就不问「是哪一天」。
+  - R8：新对话清掉正在问的那一问。
+  - R9：问「能不能」的，先由程序答能不能（7B 以上），再给原文。
+  - R10：去掉抄来的标题。
+  - 另外：`--route-only`（每行一段对话，只看分到哪里）；`IsChangeRequest` 多认「加一门」「加入日历」「new event」这类。
+- 第一版的检查：编译 0 错误；全量自检 877/877（新加 6 条）；56 那几条单跑 12/12；`--check` exit 0；界面测试子集 37/37。
+- 第一版的真模型验收跑到一半停了：06:08 稿子改成第三版，第一版作废。
+  - 停之前，3B 的分流过线：A 组找对 21（线 18），B 组 27（线 25）。
+  - 46 条日历用例，3B 改前 42、改后 41，掉的是 F19「明天下午三点有课吗」。用转发代理抓了两边发给 Ollama 的请求，只有意图表 system 一段的换行不同：改前那个编译是 LF，改后是 CRLF，去掉 \r 后一字不差。
+  - 所以这一条差是两个编译的换行不同造成的，不是 56 的代码（待定第 813 行）。第三版的验收三个编译都从新签出的副本编，都是 CRLF。
+- 第三版加 57，提交 `3985e8c`：补丁在 4f983e1（kit 合了 tf/stage1 ca96bf7 之后）上 `git apply --3way`，没有冲突，23 个文件和补丁一样。
+- 57 改的（照稿，代码是 Fable 写的）：
+  - R1：动日历以前先问本机模型，学生要的是现在就给（reply）还是记下来（plan）。只在三种时候问：话里没有日期钟点；日期都已过去；话里带着一段文字。
+  - R2：问不了的时候看意图表读出了什么。
+  - R3：带着一段文字的，在意图表前面先问是改写还是回答。
+  - R4：改写只用一次调用，没有工具；星期对不上时加一句提醒。
+  - R5：悬停提示 `text-back`，补上 `guide-pick` 的字。
+  - R6：步数用完、工具格式写坏、只在念工具报错的，不给工具再问一次。
+  - R7：答 reply 的不写「这次只当作提问」。
+  - R8：去掉抄提示词的句子。
+- 56 第三版改的：照稿第 3 节，57 的 R1 已答「现在就给」的 do 不进说明，除非字面第一名和模型挑的是同一篇、又够 4 分。
+- 偏离（补丁外改了一处）：补丁把 guide-pick 的路线改写成 `new(RequestRoute.HowTo, "guide-pick", …)`。界面测试 `every_route_basis_has_words_and_says_who_sorted_it` 只认 `new RouteDecision(`，所以补丁自己的树上就失败（「missed bases: guide-pick」）。扫描改成也认这种写法，要查的东西没变，改后通过。改前改后的输出：`D:\cc-work\home-c\p57\ui-route-basis.txt`、`ui-route-basis-after.txt`。
+- 第三版加 57 的检查（输出 `D:\cc-work\home-c\p57\`）：
+  - 编译 0 错误；稿上指定的几组自检 87/88；全量自检 1009/1010；`--check` exit 0。
+  - 界面测试子集 39/39；`Program.Routes.cs` 里 11 个全过（含上面那条）。
+  - 两处没过的都是同一条：贴在助手里的一行 Webex 课程通知不出卡。这是线 A dcdd7a9（[C06] 3）带来的，tf/stage1 上也一样。
+- 真模型验收（56 第 9 节、57 第 5 节，输出 `D:\cc-work\home-c\d57\`）：
+  - 编译：S1 = ca96bf7（没有 56），V1 = 4f983e1（56 第一版），V3 = 3985e8c。
+  - 内置档把 Ollama 地址指到关着的端口，当作没有 Ollama。
+  - 56 第 9 节（V3，`--route-only`，all 三份合起来 238 句，`rs.py` 数）：
+    - 3B：问程序的话找对，A 组 19（线 18），B 组 28（线 25）。误进说明：查自己的 A 2、B 3（线 3）；无关的 A 0、B 1（线 2）；要加日程的 A 0、B 0；问课件的 60 句 0。
+    - 7B：A 组 24（线 22），B 组 27（线 25）。误进说明：查自己的 A 2、B 1；无关的 A 1、B 0；要加日程的 A 1、B 0；问课件的 0（有 1 句进了日历）。
+    - 内置 1.5B：A 组 14（线 12），B 组 11（线 9）；连小字里列着对的算上，A 22（线 20），B 27（线 24）。误进说明：查自己的 A 3、B 3；无关的 0、0；要加日程的 0、0；问课件的 0（3 句进了日历）。
+    - `extra.txt`：3B、7B 四条都对。内置那档：
+      - WebView2 那句没进说明，答在下面小字里，《读学校门户》列第一；
+      - 提前一小时提醒进《到点提醒》；
+      - 「你能帮我把明天的会记下来吗」「can you add a meeting for me」照旧加日程；
+      - 「把这段话翻译成英文」没进说明。
+    - 中位用时：3B 546 毫秒，7B 1004 毫秒，内置 2643 毫秒。量的时候别的线也在跑，只看大小。内置那档 V3 比 56 第一版多问两句「about the app」「which kind」，问程序的话一句多 4 到 5 秒。
+  - 57 第 5 节：
+    1. 过：3B、7B 的 10 句翻译都直接给了译文，没有放进待确认的，也没有「没有改动日历」。3B 的马来文译错了，稿第 6 节写了。
+    2. 过：两档的「帮我写个请假条」都不问哪一天；「讲个笑话听听」都有回答。「给我推荐几本算法书」3B 给了书单；7B 答「目前没有找到关于算法书籍的相关信息」，V1 也是 3 次都这样，57 前后一样。
+    3. 「提醒我：明天交作业」7B 3 次都进了待确认；3B 先问几点，有「记成全天」。「备忘：明天带电脑」7B 上 V1、V3 都是 3 次里 1 次进待确认。V3 没进的那两次答的是模型编的钟点（待定第 846 行起）。
+    4. 不过，差一句：7B 上「turn these notes into bullet points」「help me reply that I will be late」不进说明，「想在第 12 页做个记号，下次好找」进说明，3 次都一样。「keep this on top while I watch a lecture」3 次都进了日历，V1 是 3 次都进说明（待定第 846 行起）。
+    5. 过：日历用例 46 句，S1、V1、V3 每组轮换着跑：3B 41、41、42；7B 42、42、42；内置 41、41、41。3B、7B 没过的是 F21、F25、F35、F40，F19 只在 3B 的 S1、V1 上没过；内置没过的三个编译都是 F03、F11、F21、F25、F35。
+    6. 一半一半，和 V1 = 56 第一版比，停掉 Ollama 用内置 1.5B（待定第 863 行起）：
+       - 更好：问程序的话找对 A 2→14、B 2→11；要加日程的进日历 A 24→29、B 17→20；查自己的 B 组 4 句进日历→0；extra 多两句进了说明。
+       - 更差：让助手干活的 60 句进日历 10→17，问课件的 2→3。多出来的都带「帮我」或者说要改写。「帮我用英文写一句话跟老师请假」V1 给了英文，V3 问「是哪一天」。
+       - 原因：1.5B 不问 R1，走 R2；R2 让带「帮我」的照日历走。这是 R2「宁可多问一句是哪一天，也不丢真安排」的取舍，交 Fable 定。
+       - 翻译 10 句两边一样，5 句进日历（稿第 6 节写了）。
+       - 用时：V3 有 117 句多问 1.5B 两句（56 第三版 R6），这些句子中位 3269 毫秒；意图表那一问两边一样（中位 2861、2845 毫秒）。
+  - 窗口里点的三项（56 第 9 节：WebView2 那句的回答和下面列的两篇；点「新对话」以后再打一句；1.5B 问「提醒怎么关掉」时的小字）还没做：12-17 07:3x 起电脑一直被别的会话占着，做了再补。
+- 没做到的：照 56 号稿第 10 节、57 号稿第 6 节。
+
+### 2026-12-17｜线 B｜待定 606：今天页 7 天里的窄卡片，标题第一行不再只剩一个字
+
+- 起因（待定第 606 行，Fable 第 658 行说由 B 定）：
+  - 「接下来 7 天」的日列最窄 100（FB-31），卡里标题只有 69 宽。
+  - 演示数据「示例：ABC123 第一次测验」排成第一行「示」、第二行「例：ABC…」。12-14 的 .NET 8 包也一样。
+  - 原因是换行规则：冒号后面直接跟英文字母或数字时，两者之间不能断行；「例：ABC123」成了一整块，只能断在「示」和「例」之间。半角冒号跟在汉字后面也一样（「作业:ABC123」第一行只剩「作」）。
+- 做法：
+  - 新加 `LineBreaks.AfterPhraseMarks`。全角的 `：；，、。！？）」』】》` 后面直接跟英文字母或数字时，插一个零宽空格和一个连接符（U+200B、U+2060）。半角的 `: ; ,` 只在紧跟汉字时才插，所以 10:30 这类时间和英文都不动。
+  - 只插零宽空格不够：在 Avalonia 12.1.6 上量过，冒号后面只放零宽空格，第一行照样只剩一个字；后面再跟连接符，这一行才会在标点后面结束。细空格、六分之一空格也都试过，没用。普通空格有用，但放得下时会多出一段空白，所以不用。
+  - 7 天卡片的标题改绑 `StripEntry.ShownTitle`，只是画出来的那一份。存的标题、比较用的 `Title`、悬停的整句都不变。
+  - 放得下的时候屏幕上看不出差别：宽 400 时，加不加这两个字符，宽度一样（168.77、116.14）。放不下时排成「示例：」「ABC123 第…」。
+- 别的页面不用改：日历月历的小条、学习计划页的格子都是一行加省略号，不换行，没有这个问题。
+- 测试 `strip_a_narrow_card_keeps_a_whole_word_on_the_first_line_of_its_title`：
+  - 先查插在哪里：只插在要断的地方，「截止 10:30」「示例：复习」「Lab:5」不变。
+  - 窗口拉到最窄（884），找空着的日子放日程，读卡片标题真正排出来的第一行：中文两张卡分别是「示例：」「作业:」，英文是「Sample:」。还要求排成两行，证明卡确实窄；存的标题和悬停那句里没有这两个字符。
+- 反证 5 处，各改回去一处都失败，恢复后过：
+  - 卡片绑回 `Title`：第一行是「示」。
+  - 只插零宽空格。
+  - 不管半角标点。
+  - 半角标点不看前面是不是汉字。
+  - `ShownTitle` 直接给标题：第一行是「示」。
+- 检查：界面项目编译 0 个错误，新代码没有警告；这一条测试过。界面测试全套和合回的 tf/stage1 一起跑（见下一条进度）。没跑模型：和模型无关。
+
+### 2026-12-17｜线 A｜S6-2 补：放了卡的那一轮，模型说「改了」「取消了」也删（协调 12-17 08:55）
+
+- 来由：G02 的临时探针。放了卡的那一轮，模型多说一句「另外已经把周五的复习改到周六了」或 "I've also moved Friday's revision to Saturday."，这句会留在回答里。
+  - 22a S6-2 要求加、改、取消、提醒四类都删。
+  - 没放卡的那一轮由 `Ledger.Settle` 删；放了卡的那一轮走 `StagedTruth.Rewrite`，只删加和提醒两类。
+- 改法：
+  - 新加 `StagedTruth.StripForStaged`：先照原来删加和提醒，再删 `ChangedClaim` 认出的改和取消。
+    - 引号里的字、引用的行不算，和 `IsClaim` 一样。
+    - 老师、学校改的照旧留着。
+  - 聊天那条（`Rewrite`）和图片那条都用它。图片那条指放了卡、模型又答了话的那一处（`CogniCustosRuntime.Image.cs`）。
+  - `ChangedClaim` 的英文那半，原来动词前面只认 been、now，所以 "I've also moved"、"I've already cancelled" 认不出来。
+    - 现在动词前面可以有 also、already、just、now、been，最多三个。
+    - 没放卡的那一轮也用这条，所以那边也认得了。
+- 提交 `8b9b96e`。
+- 检查：
+  - 新自检 7 条用例：
+    - 聊天那条：中英文各一条「改了」、一条「取消了」；
+    - 老师改的和引号里的原文留着；
+    - 图片那条中英文各一条。
+    - 另外查三句英文认不认。
+  - 全量自检 1007/1007（913 秒）；`--check` exit 0，45 段都过。
+- 先失败，一个文件一处：
+  - `Rewrite` 换回只删加和提醒：聊天那 4 条不过。
+  - 图片那一处换回：图片那 2 条不过。
+    - 第一次做时，中文那条的句子以「已经把…改到周六了」开头，换回也过：另一条规则本来就删这种开头。
+    - 改成「另外已经把…」再做，抓到了。
+  - `ChangedClaim` 换回旧的英文：英文 3 条和认法那条都不过。
+- 没做：`ChangedClaim` 也会删「周五的讲座已取消」「考试已改到 20 日」这类。
+  - 这类说的是学校的安排，只是句子里没有学校、老师这些字。S6-2 原文说这类要留着。
+  - 没放卡的那一轮本来就这样，现在放了卡的那一轮也一样了。
+  - 要不要再分开，记进待定给 Fable。
+
+### 2026-12-17｜线 A｜合 tf/stage1-kit 到 7ef8e71（C18、56/57、C13 补、四节日志）
+
+- 来由：协调 12-17 08:35 给线 A：线 C 的 kit 7ef8e71 整套界面测试和中英 `--check` 一过就合，不等换行定死；合完跑全量自检、`--check` 和全套界面测试，告诉 B、C 合回。
+  - 线 C 08:59 报：编译 0 错；全量自检 1010/1011（没过的是贴课程通知那条，tf/stage1 的 `3d3f322` 修的）；`--check` 中英都 exit 0；界面 600 条全过。
+- 合并 `7211f95`（`git merge --no-ff 7ef8e71`），只有开发日志冲突。
+  - 两边都在「偏离和没做」和「三、记录模板」前面追加，两边都留：先 tf/stage1 的，再 kit 的。只增不删，纯 CRLF。
+- 合之前查了三处，看 kit 的代码会不会绕过刚改的地方：
+  - 知识库的两处 `KnowledgeHit` 都用显示名，C18 没有新加的；
+  - kit 没有新的放卡的地方；
+  - kit 也没有新的写「已放进待确认」那句的地方。
+- 检查：
+  - 编译 12 个项目，0 错；
+  - 全量自检 1025/1025（843 秒）；
+  - `--check` 中文、英文都 exit 0，各 45 段都过（restart 一行分别是 language zh、language en）；
+  - 整套界面测试 601/601（867 秒，峰值 1560 MB）。
+
+### 2026-12-17｜线 A｜待确认那句只用回答的语言（协调 12-17 08:55，线 C 在待定第 887 行报的）
+
+- 来由：线 C 在待定第 887 行报，英文提问、中文界面时，程序那句写成「Put under To confirm: 新增任务「read chapter 3」（短期）. It is added…」。
+  - 外面那句跟回答的语言；里面那一行是卡上的说法，跟界面语言（`Closing()` 里用的是 `ChangeRenderer.Describe`）。
+  - 日程卡也走这里：「Put under To confirm: 日程 3月2日 周二 15:00–16:00「ABC123 Quiz」.」。
+- 改法：
+  - 新加 `ChangeRenderer.DescribeInAnswer`：同一套说法，按这一轮回答的语言写。
+    - `ChangeRenderer` 里原来 37 处 `PromptLanguage.L` 换成一个小函数：平时还是界面语言，只在 `DescribeInAnswer` 里用回答的语言。
+    - 卡上照旧是界面语言。
+  - `Closing()` 用它。
+  - 标成完成的那一种，原来直接用卡的标题（「完成任务 #1：Read chapter 3」，界面语言），因为要说出任务名。现在按回答的语言重写这一句，任务名不动。
+- 提交 `9f0a852`。
+- 检查：
+  - 新自检 5 条：中文界面英文问、英文界面中文问，分别试日程、新任务、标成完成。回答里那句只有一种语言，卡上仍是界面语言。
+  - 语言文件组 10/10（`language_` 开头的 7 条、`wording_ban_list`、`english_file_has_no_chinese`、`chinese_file_is_translated`）；语言文件没有改。
+  - 全量自检 1026/1026（1072 秒，同时在跑 `--check` 和界面测试）；`--check` 中英文各 45 段都过。
+- 先失败，一个文件一处：
+  - `Closing()` 换回旧的那一行：5 条都不过。
+  - `ChangeRenderer` 里的小函数一律用界面语言：日程和新任务那 3 条不过。标成完成的那 2 条不经过它，照旧过。
+
+### 2026-12-17｜线 A｜FB-08 续：图片只有一条时问 T8；T8、T35 后面答「是的」就加；「还有这个」不算点名（Fable 12-16，待定 477–486）
+
+- 来由：
+  - FB-08 的 46 句表里，第 25 行和第 40 行用 qwen2.5:7b 没过。Fable 12-16 裁了，期望不改，改程序。
+  - 总表第 63 行归线 A。同一行写的「改成下午三点跟原卡时长」是 C05 那件，已经做了（待定 696）。
+- 改法（`CogniCustosRuntime.Image.cs`、`CogniCustosRuntime.FrameFlow.cs`）：
+  - ① 图片（或贴来的通知）只认出一条时，先比意图表核对过的 `title_text` 和那一条的标题。
+    - 两边都有事件词，而且没有一类相同，就问 T8，两个按钮「是，加这一条」「不加」，不放卡。
+    - 五类照 Fable 列的词：课、考、展示、交、会。一个词可以在两类里，比如「报告」。
+    - 「活动、面试、talk、session」这些词不算任何一类。
+    - 有一边看不出是哪一类，或者没有意图表（没有模型、超时），照旧放卡。
+    - T8 用 22 号稿的原句：「只认出一条：{行}。你说的是「{片段}」。加这一条吗？」。{行} 和「已放进待确认」那句里的一样，是日期、时间、标题。
+  - ② `OpenFrame.Guess` 记住 T8、T35 问的是哪一条，出 T7 时清掉。
+    - 列表在等回答时，学生打「是的」「好」「加吧」这类不点名的话，就加记住的那一条。
+    - 原来回「没听出是哪一条」。
+  - ③ `NamesNothing` 先去掉「还有、另外、顺便、以及、再、也、还、and、also、too、as well、another」再判断。
+    - 去掉以后什么都不剩的，照「嗯好」办。
+    - 图片那一轮的 `bare` 改用 `NamesNothing`，不用模型的 which 和 all，出 T7。
+    - `OnlyAsksToAdd` 没动。
+    - 这些词只是去掉，看剩下什么，不拿来认新的一件事（22a）。
+- 提交 `110f716`。
+- 检查：
+  - 新自检 1 条认词：
+    - 7 句不点名的，有「还有这个」「这个也加上」「and this one too」；
+    - 5 句点了名的，有「还有展示那个」「另外那个小测」「不都要」；
+    - 13 对「是不是一类」。
+  - 新自检 10 个对话用例，意图表照轮写好，用 `CalendarCases` 跑，每轮后照旧查 S5：
+    - B01：网课对「小组展示」出 T8，再说「是的」放卡；
+    - B02、B02a：网课对「这节课」「讲座」直接放卡；
+    - B03：Lab test 对「考试」直接放卡；
+    - B04：意图表没回来，照旧放卡；
+    - B05：T8 点「不加」回 T16；
+    - B06：T35 后说「好」放那一条；
+    - B07：T35 之后出了 T7，再说「嗯好」照旧列；
+    - B08：第 40 行那样，先放了一条，再来两条的图说「还有这个」，出 T7；
+    - B09：英文的 T8 和 "yes"。
+  - 全量自检 1037/1037（873 秒）；`--check` 中文、英文都 exit 0，各 45 段都过。
+- 先失败，`Image.cs` 一次破坏一处，共六处，每次恢复后 `cmp` 过：
+  - 去掉 T8：B01、B05、B09 不过。
+  - `bare` 换回 `OnlyAsksToAdd`：B08 不过。
+  - 不用 `Guess`：B01、B06、B09 不过。
+  - 列表不清 `Guess`：B07 不过。
+  - `NamesNothing` 不去虚词：认词那条和 B08 不过。
+  - 「不是一类」不看有没有相同的一类：认词那条和 B02、B02a、B03 不过。
+- 真模型（拿了 model.lock，10:31–10:32）：`--ask-seq eval\frame-46-cases.txt --cases --fixture-text --only F25,F40`，Ollama 的 qwen2.5 三档，每档一个新的数据文件夹。
+  - 7B、3B：第 25 行出 T8，第 40 行出 T7，都过。
+  - 1.5B：第 40 行过；第 25 行没过，直接放了卡。意图表读成了 add，T8 却没出来，可见它给的 `title_text` 是空的，或者认不出是哪一类（日志只记了 act，看不到原文）。照设计，看不出是哪一类就放卡。期望不改。
+- 顺手看到两件，各自另做一个提交，见后面两节：
+  - 读图时日期那行末尾写教室（「…, Lab 2」），上一行的标题就丢了；
+  - 列表在等回答时说取消，没照 M5 回 T16。
+
+### 2026-12-17｜线 A｜图片列表等回答时说取消，照 22a M5 回 T16
+
+- 来由：做 FB-08 续时看到的。图片的列表在等回答时（T7、T8、T35、T28），学生打「算了，不加了」"never mind"，意图表读成 cancel，程序却答「没听出是哪一条」，再列一次。
+  - 22a M5 写的是：程序还在等回答，关表，回 T16。
+  - 打字的那一路（`TypedFlowAsync`）早就这样做；图片列表的回答走 `PickFromListingAsync`，没接上。
+- 改法：
+  - `PickFromListingAsync` 里意图表是 cancel，就走新加的 `CallOff`：关掉这一问，回 T16。
+  - 同一张图已经有卡在待确认里，照 M5 后半句回 T21 和「忽略」按钮，打字不直接撤，和打字那一路一样。
+  - 没有模型时没有意图表，认不出取消，照旧。
+- 提交 `58cbd4c`。
+- 检查：
+  - 新用例 B10：T8 之后「算了，不加了」回 T16；再说「是的」也不加。
+  - 新用例 B11：英文列表之后 "never mind" 回 "OK, nothing was added."。
+  - 全量自检、`--check` 见下一节，两件一起跑的。
+- 先失败：去掉 `CallOff` 那一行，B10、B11 都不过；恢复后 `cmp` 过。
+
+### 2026-12-17｜线 A｜读图取标题：日期那行末尾的教室不当标题（22a G5）
+
+- 来由：做 FB-08 续的用例时看到的。通知写成两行：「ABC221 Lab test」，下一行「Thu 17 Dec 2026, 9:00am-10:00am, Lab 2」。卡的标题只剩「ABC221」。
+  - 日期那行去掉日期、时间以后剩下「Lab 2」。里面有 lab 这个事件词，就被当成这一条自己的标题。
+  - 后面 G5 又把教室从标题里去掉，只剩课程代码。
+  - 教室单独一行、或者是 DK1、Room 108 这类不带事件词的，原来就对。
+  - 22a G5 写的是：教室是这一条的地点，不进标题。C06 的标题规则（22a G5 第 3 条）要的是上一行的字。
+- 改法（`ImageInput.cs` 的 `TitleOf`）：
+  - 这一条自己那一行先去掉教室（和定地点用的同一个 `OwnPlace`），再看有没有标题字。
+  - 找标题的各行里，这一条自己那一行也用去掉教室以后的样子。
+  - 别的行不动。比如「ABC123 Lab 4」单独一行时，「Lab 4」是标题，不是教室。
+- 提交 `cedf275`。
+- 检查：
+  - 新自检 1 条，6 种写法：
+    - 「, Lab 2」「at Lab 2」：标题都是「ABC221 Lab test」，地点 Lab 2；
+    - 教室单独一行：标题照旧；
+    - 「, Room 108」：标题、地点照旧；
+    - 课表一行「ABC123 Lab Lab 3」：标题「ABC123 Lab」，地点 Lab 3；
+    - 「ABC101 Lecture DK1」：照旧。
+  - 全量自检 1040/1040（756 秒，和上一节 M5 一起跑的）；`--check` 中文、英文都 exit 0，各 45 段都过。
+- 先失败：
+  - 这一行换回不去教室，两种写法又只剩「ABC221」。
+  - 只改这一行、不改找标题那处，也不过（第一次改时就是这样）。
+  - 恢复后 `cmp` 过。
+
+### 12-17 线 C：[CRLF] 提示词的换行定死成 CRLF，编出来的提示词不再看签出方式
+
+- 依据：待定第 813、814 行（协调 06:24 定）；Fable 06:55 答第 813、814 行（第 823 行起）；协调 09:12 答线 C（第 925 行：第 ③ 条和第 ④ 条冲突，照 ④ 做）。
+- 起因：C# 的 raw string 跟着源文件的换行走：CRLF 签出编出 \r\n，LF 签出编出 \n。同一个提交，在 LF 签出上编出来的程序发给模型的提示词，就和包里的不一样。56 第一版验收时，3B 在 F19「明天下午三点有课吗」上的变化就是这么来的。出过的包都是 CRLF 签出编的。
+- 改的（`Prompts.cs`）：`PromptSegment` 建出来的时候，`Text` 里的换行统一成 CRLF。提示词目录里每一段默认文字，不管怎么签出都一样，和包里的一字不差。
+  - 用 \n 转义写的 5 段照写的发：思维导图格式（中、英）、答题思路格式（中、英）、内置模型的对话格式（QwenInstruct）。这 5 段在哪种签出里都一样，包里本来就是 \n；改成 CRLF 反倒会改掉包发给模型的字。对话格式是模型自己的模板，内置模型包装时也直接用这个常量。这 5 段在段上标 `BreaksAsWritten: true`。
+  - 没动的：学生打的字；用户自己改过的提示词；发送口（`Render` 拼段用的 "\n\n"、回答语言那一句）。GuidePick、WorkNow 照旧把换行转成 LF。
+  - 扫过 src 和 samples 下所有跨行的 raw、verbatim 字符串。会发给模型的只在 `Prompts.cs`（45 处）。别的都不发给模型：SQL；`StudyGlossary` 的词表（按行拆开再去空白，换行不影响）；`OfficePdfConverter` 里转 PDF 的 PowerShell 脚本；自检里的测试文字。
+- 自检加一条 `prompts: [CRLF] …`：
+  - 标了 `BreaksAsWritten` 的 5 段以外，每一段都没有单独的 \n 或 \r。
+  - 这 5 段里没有 \r：把 raw string 也标进来，它就又跟着签出走了。
+  - 对话格式那段和 `ChatTemplates.QwenInstruct` 一字不差。
+  - 检查前打一行摘要，用来比两份编译：段数、带换行的段数、全部默认文字的 sha256 前 16 位、照写发的 5 段。
+- 证明：四个新签出，都是 HEAD 7ef8e71 换上这两个文件，输出在 `D:\cc-work\home-c\crlf\proof\`。
+  - 改后的 CRLF 签出、改后的 LF 签出、不改的 CRLF 签出（和包一样）：摘要都是 DBC45D5D21A158F3，自检过。
+  - 不改的 LF 签出：摘要 CE807B0A35CD93D6，这一条自检失败，列出 chat.system 的 persona、tools、protocol，judge.format，intent.frame 等段有单独的 \n。
+  - 所以改后编出来的提示词和新签出的 CRLF 一字不差，LF 签出编出来也一样。包发给模型的字一个没变，不用重跑三档。
+- 以后比两份编译：Fable 的 `比提示词.py` 比的是 dll 里编进去的字。改在运行时，所以改后 LF 签出的 dll 里 raw string 还是 \n，这个脚本会报 153 处换行不同，可发给模型的字是一样的。改后要比，看自检那一行摘要。两份都是 CRLF 签出的，照旧可以用 `比提示词.py`：改后和不改的 CRLF 签出比，0 处不同。
+- 检查（合回 tf/stage1 以前，在 7ef8e71 上）：编译 0 错误；全量自检 1011/1012（没过的是贴来的 Webex 通知那条，tf/stage1 上 3d3f322 已修）；`--check` 中英 exit 0；整套界面测试 600/600。提交 `0c99ff2`，随后合回 tf/stage1（`3e5a42f`）。
+
+### 12-17 线 C：[G15] 合回 tf/stage1 以后 --check 不过：借模型那条检查自己做出「没有本机模型」
+
+- 起因：tf/stage1（`7211f95`）合回 kit（`3e5a42f`，线 A 12-17 要的）后，整套检查里 `--check` 中英都 exit 1。没过的是 models 那行 `28971a0` 新加的「启动时借模型」：它要的是「这台电脑上没有能答的本机模型」。可程序身边有内置模型文件时（包里带着；kit 的编译文件夹里也放了 1.5B，真跑要用），`LocalModelService.Reorder` 不管设置怎么写，都把它注册成最后的兜底；`BorrowLocalModel` 看到已经有本机模型，就不借了。结果是借到 []、问了 0 次，判成失败。线 A 的编译文件夹里没有模型文件，所以那边过了。
+- 要紧的地方：`publish-release.ps1` 的 verify 一步和 `package-check.ps1` 的 rerun 一步都在包里跑 `--check`，包里正好有这个文件。
+- 改的（`9a57039`，只动检查，程序行为不变）：`SelfCheck.Models.cs` 的 `BorrowAt` 给自己那个运行时把 `BuiltInFactory` 置空，再 `Reorder()` 一次，「没有本机模型」由检查自己做出来。
+- 查过：程序旁边有模型文件、没有模型文件（编译输出去掉 models 另复制一份）两种，中英各一遍，都是 exit 0：借到 ollama:qwen2.5:7b、问 1 次；地址在别的电脑上的，借到 []、问 0 次。破坏测试：`AppRuntime.BorrowLocalModel` 去掉「只问这台电脑上的 Ollama」那一句，exit 1（别的电脑上的也借了）；用 copyfile 恢复、重编以后 exit 0。
+- 合后的整套检查（kit `fff8c6b`，改检查以前）：编译 0 错误；全量自检 1026/1026（线 A 的 1025 加上 [CRLF] 那条）；`--check` 中英 exit 1（就是这一条）；整套界面测试 601/601。
+
+### 12-17 线 C：[36] 报告材料 09 不写 git 账号名
+
+- 起因：在 `7211f95` 的干净工作树上试跑 `make-report-material.ps1`，09 列出的账号里有一个是拼音名字加 8 位数字，像出生日期。报告材料 README 第 3 节第 10 条不许出现真实姓名。09:40 问协调，5 分钟内没回复，照建议做；偏离记在待定第 935 行。
+- 改的（`dc94241`）：09 只写 Account A、B、C…，A 是全库提交最多的账号，往下排；哪个标签是哪个账号，只在脚本运行时打印到输出里，不写进 `-Out`，由小组对到组员。README 的日期和第 10 条跟着改（报告材料文件夹不在仓库里）。
+- 查过：09 那一段单独在 `7211f95` 的工作树上跑：12 个项目的行都换成了标签，输出列出 5 个账号。整个脚本试跑：03（库版本 20，24 张表）、04（146 张截图，缺 2 张资料精读「依据」的真窗口图）、05（52 个数，9 个 [UNVERIFIED]，都是没给测试日志和打包记录的）、09 都出来了。
+
+### 2026-12-17｜线 A｜合 tf/stage1-kit 到 2756577（G15 检查修正 9a57039、提示词换行 0c99ff2、09 账号标签 dc94241）
+
+- 来由：协调 12-17 10:17 给线 A：线 C 合回后的界面测试一报完，就把 kit 合到 9a57039。
+  - 线 C 10:2x 报了：合回后 `fff8c6b` 编译 0 错，全量自检 1026/1026，整套界面测试 601/601。
+  - `--check` 中英都 exit 1：G15 启动借模型那一步（`28971a0`，线 A 做的），在程序旁边有内置模型文件时总判失败。线 C 在 `9a57039` 只改了检查。
+- 合的是 kit 的 HEAD `2756577`，比 9a57039 多一个只写开发日志的提交（记的就是 9a57039 和 dc94241），一起合了，免得日志落后。偏离记一条。
+- 合并 `430c1db`，只有开发日志冲突：两边都在「偏离和没做」前面追加，两边都留，先 tf/stage1 的，再 kit 的。
+  - 和两边比都只有增加，纯 CRLF。
+  - 代码没有重叠：kit 动的是 `Prompts.cs`、`SelfCheck.Models.cs`、自检 `Program.cs`、报告脚本；线 A 这段动的是对话和读图。
+  - `SelfCheck.Models.cs`、`Prompts.cs` 合后和 9a57039 一字不差。
+- 检查：
+  - 编译 12 个项目，0 错；
+  - 全量自检 1041/1041（815 秒，kit 多带来 1 条）；
+  - `--check` 中文、英文都 exit 0，各 45 段都过。models 那行：这台电脑上借到 qwen2.5:7b，问 1 次；别处什么都不借，问 0 次。
+  - 编译文件夹旁边没有内置模型文件，所以这里只跑了没有文件那一种；有文件那一种线 C 在 9a57039 上跑过，那段检查合后没变。
+  - 界面代码和界面测试从 `7211f95` 起两边都没动，整套界面测试照用 `7211f95` 的 601/601，没有重跑。
+
+### 2026-12-17｜线 A｜FB-32：X8 补一条自检（MCP 层放了卡以后出错，直接调用不再放第二张）
+
+- 来由：Fable 12-16 裁 FB-32（待定 413）：X8 只认「已放进待确认」一种，认可；另外补一条自检：假的 MCP 先放提议再出错，直接调用不再放第二条。
+- 改法：
+  - `CogniCustosRuntime.Mcp.cs` 加 `McpCallForTests`，只给自检用：代替 MCP 层的那一次调用。平时是 null，走真的层；`CallToolAsync` 里只多一个判断。
+  - 守卫本身（调用前后数待确认里的卡，`Gate.All().Count > proposalsBefore`）没改，回话也没改。
+- 新自检「mcp (FB-32, design 21 X8)」，三种情况：
+  1. 工具在服务里放了卡，然后层出错：回「这一步已经放进待确认，没有再做一次。」，待确认里 1 张。层关掉了，下一次直接调用，放第 2 张。
+  2. 和 1 一样，但服务里放的那张和直接调用会放的不一样：照样只有 1 张。工具自己「一样的卡已经在等」那道查只认一模一样的卡，这种情况只有 X8 的守卫拦得住。
+  3. 层在工具跑之前就出错：直接调用放 1 张。
+- 提交 `e0a4219`。
+- 检查：
+  - 编译 12 个项目 0 错；
+  - 全量自检 1042/1042（846 秒）；
+  - `--check` 中文、英文都 exit 0，各 45 段。
+- 先失败：守卫改成 `> proposalsBefore + 1`（只放了一张时不拦）。
+  - 第 1 种回成了工具自己的 "Identical to proposal …; not staged again."，卡还是 1 张，是工具自己那道查拦住的。
+  - 第 2 种放了第 2 张。
+  - 检查不过。恢复后 `cmp` 过，全部重新编译。
+  - 第一版自检只有第 1、3 种。同样的破坏只因为回话不同才不过，卡的张数看不出守卫在不在，所以加了第 2 种。
+
+### 2026-12-17｜线 A｜G17 真窗口：没有模型时回答末尾的七条，中英文界面都看过
+
+- 来由：G17（`2116c5d`）做的时候屏幕被占着，只用命令行查过。协调 12-17 11:16：屏幕锁空出来就去点真窗口。
+- 怎么点的：
+  - 电脑操作被别的会话占着，改用线 C 的 UI Automation 脚本（复制了一份）。不动鼠标键盘，只读控件上的字，截窗口图。
+  - 拿了屏幕锁，11:19–11:21。
+  - 中英各一个新的测试文件夹。Ollama 地址写端口 9（关着的），调试版程序旁边没有内置模型文件，所以没有模型，也不用模型锁。
+  - 程序是 tf/stage1 的调试版，11:00 编的，和 `e0a4219` 同一份源码。
+  - 每种界面语言问两句，中间按「新对话」：「你好」「怎么添加日程」；"Hello there" "how do I add an event"。
+- 看到的：
+  - 「你好」：先是第一句「现在没有能回答的模型……」，然后「不用模型也能做的事：」和七条。面板上方写「没有可用的模型」，戳记是「聊天 · 没有模型回答」。英文界面一样，七条是英文。
+  - 窗口里读出来的字全文查过，哪一处都没有 "unavailable"。截图里七条排得完整，没有截断。
+  - 「怎么添加日程」"how do I add an event"：给出《添加、修改、删除日程》/ "Add, change or delete an event" 的原文，下面是「出自使用说明」。戳记是「怎么用 · 程序写的，没有用模型 · 使用说明原文」。
+- 顺带看到一处，没改，记进待定给 Fable：
+  - 英文 "Hello there" 的戳记是 "Other · No model answered · type not recognised, handled as a general request"，中文「你好」是「聊天」。
+  - 原因：认寒暄要整句只有问候词（`RequestClassifier.SmallTalkWords`），后面多一个词就不算。
+  - 回答本身一样，只差戳记。
+- 程序没改，这一节没有代码提交。
+
+### 12-17 线 C：[56] 1.5B 给说明原文时，回答下面那行小字显示成键名
+
+- 起因：56 号稿第 9 节「再开真窗口点三次」的第三次，用合回后的编译（`fff8c6b`，测试数据），选内置 1.5B，问「提醒怎么关掉」。回答是《到点提醒》的原文，篇对；可下面那行小字是「怎么用 · 程序写的，没有用模型 · !Assistant.Route.Did.guide-page!」。
+- 原因：`ba52a90`（FB-23）加了两种「程序直接给说明原文」的路线值 `guide-page`（小模型、问「能不能」的）和 `guide-names`（模型写的步骤和说明对不上），两份语言文件里都没有给字，`RouteText` 取不到就显示键名。用脚本把 Core 里所有路线值和语言文件对了一遍，只缺这两个。
+- 改的：中英两份语言文件各加两个键，字照 `guide-verbatim`（「使用说明原文」「the guide as written」）：三种都是把那一篇原样给出来。新加界面测试 `guide_answer_lines_have_words_for_every_way_a_topic_is_given`：四种说明路线在中英文下都有字，行尾就是语言文件里的那句。
+- 提交：`d6bb7a3`（kit，tf/stage1-kit，没有推送）。
+- 查过：新测试改前不过（「…the line reads 'How-to · Written by the app, no model used · !Assistant.Route.Did.guide-page!'」），改后过；语言文件那一组（键一样多、没有重复、没有空值、示例文本、禁用词表、两条回答小字的老测试）7 条都过；整套界面测试 602/602；`--check` 中英文各 exit 0。后两项跑的时候，工作区里还有没提交的 R5 第一版；下一节 R5 提交前的全量检查，又把这一条连同整套测试跑了一遍。
+
+### 12-17 线 C：[56] R5：规则和字面认的是同一篇时，也列相近的篇（分数够一半、上面没点过的）
+
+- 起因：56 号稿第 9 节真窗口第三次，内置 1.5B 问「提醒怎么关掉」，回答是《到点提醒》的原文，下面没有 R5 那一行「要是问的不是这个，还有…」。
+  - 查代码：规则认出「怎么用」、字面排第一的又是同一篇时，`WithGuideAsync`（3B、7B）和 `ByWordsAsync`（1.5B、没有模型）都原样返回，不填 `Near`。
+  - 只有两边不一致时才列。可 R5 写的是三种回答都带这一行。
+- 第一版照协调 10:34 暂定，不加分数线，列字面第 2、3 篇。
+  - 新自检在四种配置（7B、3B、1.5B、没有模型）下都列出来了。
+  - 可「提醒怎么关掉」下面是《发云端前的检查和发送记录》《读邮件里的通知》，跟关提醒无关。
+  - 用一条临时检查（跑完就拿掉）把说明里每篇自己的问法过了一遍。300 句里本篇字面都排第一；第一名分数中位 13.5，第二名 4.8，第三名 3.2。第二名够第一名一半的有 98 句，第三名够一半的有 25 句。已报协调。
+- 照协调 10:40 改定（待定第 975 行）：
+  - 一致时只列分数够第一名一半的（`GuidePick.NearShare = 0.5`），最多两篇。一篇都不够，就不加这一行。
+  - 两边不一致时照旧，Fable 原来的代码没动。
+- 真窗口复查（内置 1.5B，kit 的编译，测试数据）：
+  - 「提醒怎么关掉」下面那行小字是「怎么用 · 程序写的，没有用模型 · 使用说明原文」，没有 R5 那一行。
+  - 「怎么添加日程？」下面有「要是问的不是这个，还有《在对话里加日程》…」。可这一篇原文的最后一句就是「想让助手加，见《在对话里加日程》。」，紧跟着又说一遍。截图上看得出来，UIA 抓到的字里看不出。
+  - 说明里有 8 篇原文自己写着「见《…》」或 see "…"。
+- 照协调 10:52 暂定（待定第 982 行）去重：
+  - 那一行里，上面文字已经点过的篇不列；一篇都不剩，就不加这一行。
+  - 程序给的原文，看有没有《篇名》或 "Title"。模型的回答里出现篇名就算点过，带不带书名号都算。
+  - 只改 `Routes.cs` 拼这一行的地方，不改挑哪几篇。
+- 试过、没用的两条（数字在待定第 993 行，协调 11:14 更正第 984 行；逐句表在共享笔记 `线C_R5近篇_三种做法_1217.md`）：
+  - 下限 6：线 C 11:0x 提的，协调 11:02 暂定。
+    - 英文 145 句里出这一行的从 73 句降到 28 句，可去掉的有用篇和不相干篇差不多一样多。例如「how do I add an event」下面的 Add events from a picture 和 Add to the calendar by chatting 也被去掉了。
+    - 「how do I turn off reminders」该挡的两篇（6.9、6.5）反倒没挡住。
+    - 协调 11:14 撤回（待定第 993 行），`71962a1` 里没有这一条。
+  - 「相近篇要有第一篇得分最高的词」：中文按两个字一对算词，关键词常是「的一」「醒怎」这种对，中文出这一行的从 27 句掉到 10 句。没用。
+- 改的（`71962a1`，kit，tf/stage1-kit，没有推送）：
+  - `CogniCustosRuntime.GuidePick.cs`：两处原样返回，改成 `WithClosest`。一致时取分数够第一名一半的，最多两篇。
+  - `GuidePick.cs`：加常量 `NearShare = 0.5`，加 `PointsTo`（看文字里有没有《篇名》或 "Title"）。
+  - `CogniCustosRuntime.Routes.cs`：`NearUnder` 去掉上面点过的篇。模型写的回答，「出自使用说明」那一句点过的篇、回答里出现篇名的篇，都不再列。
+  - 新自检「guide pick (R5)」：
+    - 四种配置下，「提醒怎么关掉」没有这一行。
+    - 「怎么添加日程？」没有这一行，《在对话里加日程》在回答和注里只出现一次。
+    - 「怎么问资料里的一段」：《问资料里的内容》只出现一次；程序给原文时，它在这一行里。
+    - 7B 问「怎么换到另一台电脑」：回答没提《数据放在哪、更新和换电脑》时列它；回答里写了这个篇名（不带书名号）时不列。
+- 查过：
+  - 新自检在原来的两个文件上各跑一次，都不过（一次只换回一个文件，用 copyfile 换回、重编）；换回我的版本后过。
+  - 56、42 两稿的 14 条自检都过。
+  - 真窗口复查（kit 的编译，测试数据，11:03–11:05）：
+    - 内置 1.5B「怎么添加日程？」不再重复。「怎么问资料里的一段」下面有《问资料里的内容》那一行。
+    - 3B「怎么换到另一台电脑」的注里，列了《数据放在哪、更新和换电脑》。
+    - 3B「怎么添加日程？」的注里两篇都在「出自使用说明」，下面不再列。
+  - 提交前全量检查（kit，含 `d6bb7a3`，11:18–11:48）：自检 1027/0；`--check` 中英文各 exit 0；整套界面测试 602/602。
+- 留给 Fable（待定第 975、982、993 行，协调已转）：
+  - 「够一半」这条线和去重，请 Fable 确认。
+  - 英文 turn off 一类动作词带来的不相干篇怎么办。协调的建议是：相近篇至少要对上问题里一个不是动作词的实词；课程版先不做。
+  - 56 验收「选 1.5B 问『提醒怎么关掉』，看那行小字」到底该看到哪一行。
+
+### 12-17 线 C：[56] R5 自检补英文：see "…" 点过的篇也不列
+
+- 起因：协调 10:5x 要自检三种都有：中文原文点过的，那一行消失；英文 see "…" 点过的，那一行消失；另找一句，那一行还在，只列没点过的那篇。这条消息 11:5x 才到，`71962a1` 里只有中文的。
+- 加的（`0a16ef8`，kit，tf/stage1-kit，没有推送；只改 `GuidePickChecks.cs`）：
+  - 「how do I read mail」：Notices from your mail 的原文写着 see "Important senders"；字面第二名正是这一篇（4.3，够第一名 4.8 的一半）。去重后没有那一行，四种配置（7B、3B、内置、没有模型）都一样。
+  - 「how do I add an event」：字面第二、三名是 Add events from a picture or a pasted notice（5.0）和 Add to the calendar by chatting（4.4）。原文只点了后一篇，那一行只列前一篇，四种配置都一样。
+- 查过：
+  - 把 `Routes.cs` 换回 `d6bb7a3` 的版本（一次只换这一个文件，用 copyfile 换回、重编），新自检不过：两句都把点过的篇又列了一遍。换回后过。
+  - 56、42 两稿的 14 条自检都过；全量自检 1027/0（12:00–12:12，kit）。`--check` 和界面测试不用自检项目，这次没重跑。
+- 看到、没改的：内置 1.5B 给原文时，「how do I add an event」正文最后是 see "Add to the calendar by chatting"，紧跟着 42 号稿 R3 的「See also "Add to the calendar by chatting".」又说一遍。R5 的去重照协调只管 R5 那一行。记在待定第 1019–1032 行，给 Fable。
+- 56 的 `--route-only` 验收组（238 句）：
+  - 没有模型时，改前（`fff8c6b`）和改后（`71962a1` 的代码）每句的路线一字不差。可没有模型时 238 句里只有 1 句进说明，这一比只能说明没模型那条路。
+  - 3B、7B 没有重跑。R5 只在挑完篇以后填相近篇的名字，挑哪种路线、哪一篇都不变，发给模型的提示也没变，所以误进说明的句数动不了。重跑量到的只会是模型自己的波动：同样的请求，3B 会随前一个请求给出不同结果（见 12-17 E04 那条）。
+
+### 12-17 线 C：[56] R5 那一行永远不列《这个程序能做什么》（start）
+
+- 起因：线 A 报 tf/stage1 `48fbb91` 上 guide pick (R5) 不过。
+  - 58 号稿 `a203732` 在《添加、修改、删除日程》里加了一行。按字面打分时，篇越长分越低，这一篇的分被压低了。
+  - 《这个程序能做什么》讲的是全部功能，跟什么问题都沾边，于是够到了第一名的一半。
+  - 结果「怎么添加日程？」下面多了「要是问的不是这个，还有《这个程序能做什么》」。7B、3B、内置、没有模型四种配置都一样。
+- 照协调 12:4x 暂定（下次交 Fable 复核）：
+  - R5 那一行永远不列 start 这一篇，中英文都一样。
+  - 检查的期望不变。
+  - 只改 `WithClosest`；规则和字面不一致时列的那一行不动。
+- 先把 tf/stage1 `48fbb91` 合回 kit（`c08a033`）。这是协调 12:3x「这次不合回」的例外，因为要在合起来的使用说明上修。开发日志自动合上，没有冲突。
+- 改的（`20bae60`，kit，tf/stage1-kit，没有推送）：`CogniCustosRuntime.GuidePick.cs` 的 `WithClosest` 跳过 start 这一篇；加常量 `OverviewTopic`。
+- 查过：
+  - 合并后、改之前，R5 检查不过：四种配置都列《这个程序能做什么》。改后过。
+  - 把修复撤掉（换回 `c08a033` 的版本）又不过；用 copyfile 换回、重编后过。
+  - 56、42 两稿的 14 条自检都过。
+  - 提交前（kit，12:21–12:38）：整个解决方案编译 0 错；全量自检 1044/0；`--check` 中英文各 exit 0（拿着模型锁，它会问本机的 Ollama）。
+  - 界面测试这次没跑：协调只要自检和 `--check`，线 A 合进 tf/stage1 后会跑三套。
+
+### 2026-12-17｜线 A｜合 tf/stage1-ui 到 f06b66a（C19 第 3、6、6b 步，58 号稿，606）
+
+- 来由：
+  - 协调 12-17 11:16：线 B 报 58 做完以后，合 tf/stage1-ui。
+  - 线 B 11:2x 报：tf/stage1-ui 可以合了，HEAD = `f06b66a`，是把 `d88ec84` 合回去的合并。它在 `c9e7dcf` 上跑整套界面测试 619/619；合回以后全量自检 1042/1042，`--check` 中英都 exit 0。
+- 合并 `3c8c6b7`，没有冲突。开发日志也自动合上了，纯 CRLF。
+- 带进来的：
+  - C19 第 3、6、6b 步（`635dc3c`、`2cd227d`、`048ffc3`）：表单、日程列表、门户卡片说出和哪一条撞时间。
+  - 58 号稿：`e16df8b` 日历标记，`a203732` 使用说明。
+  - 606（`c9e7dcf`）：今天页窄卡片的标题。
+  - 动到的有 Core（`ScheduleClash.cs`）、Sample、界面、语言文件、使用说明。
+- 检查：
+  - 编译 12 个项目 0 错；
+  - `--check` 中英都 exit 0，各 45 段。clash 那一行的卡片、表单、日程列表、门户改期都过；
+  - 全量自检 1043/1043（1039 秒，比 1041 多我的 FB-32 和线 B 的 R13 各一条）；
+  - 整套界面测试 619/619（1245 秒，内存峰值 1577 MB），语言文件组在里面。
+
+### 2026-12-17｜线 A｜合 tf/stage1-kit 到 38420e3（回答小字的两个值 d6bb7a3，56 号稿 R5 71962a1）
+
+- 来由：
+  - 协调 12-17 11:16、11:5x：线 C 的 R5 出来后，和 `d6bb7a3` 一起合一次，算手上的收尾。
+  - 线 C 11:5x 报：kit `38420e3` 上全量自检 1027 条、没有失败，`--check` 中英都 exit 0，整套界面测试 602/602；语言文件组 7/7 是在 `d6bb7a3` 时跑的。
+- 等 `3c8c6b7` 的整套界面测试跑完才合：有三条界面测试（`wording_ban_list` 等）跑的时候会读仓库里的源文件，kit 正好改了语言文件和 `Routes.cs`。
+- 合并 `48fbb91`。只有开发日志冲突，两边都留，先 tf/stage1 的，再 kit 的；和两边比都只有增加，纯 CRLF。两份语言文件自动合上。
+- 带进来的：
+  - `d6bb7a3`：回答下面那行小字的 guide-page、guide-names 两个值，中英语言文件都给了字。
+  - `71962a1`：56 号稿 R5。规则和字面一致时，相近的篇要够第一名一半的分才列，上面文字已经点过的不列。
+  - `38420e3`：开发日志。
+- 检查：
+  - 编译 12 个项目 0 错；
+  - `--check` 中英都 exit 0，各 45 段；
+  - 全量自检 1043 过、1 不过（924 秒），不过的是 guide pick (R5)，见下；
+  - 整套界面测试这次有意没跑：紧接着要合 TW 的 main，整套放到合完的提交上跑（见下一节）。
+- R5 那一条不过，是两边合到一起才出的：
+  - 线 C 的 R5 规定，相近的篇要够第一名一半的分才列。
+  - 58 号稿 `a203732` 在《添加、修改、删除日程》里加了一行（橙底加粗、较满）。篇长了，BM25 给每个词的分就低了。于是「怎么添加日程？」的回答下面多列了一行《这个程序能做什么》，而这条检查要求这里不列。没有模型和三档模型都这样。
+  - 实验：代码不动，只拿掉中文那一行，单跑 R5 就过了。文件已经恢复，cmp 核对过一样。
+  - 12:16 报给协调，怎么改由协调定：线 C 改 R5，或者这次推送不带 kit。
+
+### 2026-12-17｜线 A｜照 37 号稿 R14 合 TW 的 main（5b12073）：先用 -s ours 认 a5f87b5，再合 origin/main
+
+- 来由：协调 12-17 12:1x：用户要把现在能推的推给 TW 合。
+  - TW 11:57 推了 `5b12073`：本机模型都改成在设置里按需下载，默认不进包。
+  - 推之前照 37 号稿 R14，把他的 main 合进 tf/stage1。
+  - PR 的提交、新克隆复查、隐私扫描由协调做；tf/stage1 本身不推。
+- 先核的，是 R14「PR 已合并」那几步：
+  - X = `a5f87b5`：main 上带进我们内容的提交，就是 `d532a6d` 的内容压成一个。C = `d532a6d`。
+  - 第 1 步：X^1 = `9972ec8` 已在 tf/stage1 里，跳过。
+  - 第 2 步：comm 那一行没有输出。协调核过，我又跑了一遍。
+- 合了两次：
+  - `2180d42`：`git merge -s ours a5f87b5`。树不变，只是认账。
+  - `99f2af6`：`git merge origin/main`，带进 TW 的三个提交：
+    - `82ee9b4`：检查把临时文件夹写到进程能写的地方。
+    - `4bce909`：说明指向 1.0.20。
+    - `5b12073`：每个本机模型都在设置里按需下载。新加 `OcrModels.cs`、设置页的识字模型一行，语言文件中英各加 8 行。
+  - 冲突只有 `docs/release/README-run.md` 一处，中英两段，都是「识图」那一条。用的是 TW 的写法：先在设置里下载识字模型。
+  - 另外在「要下载的模型」下面中英各加一条：有的包带着内置的 1.5B（比如课程交付包），设置里已经显示装好的，就不用再下载。写成有条件的，因为同一份说明也进 TW 的包。偏离记了一条。
+- 换名字（`0c31b70`，协调 12:2x，线 E 发现的）：
+  - 12-14 那条「人名不算别的语言」的测试句子里，有四个像组员真名的名字。三处一起换成编的：测试、`AnswerLanguage.cs` 的注释、开发日志 12-14 那一节里的一行。这些名字 12-14 起也在 TW 的 main 里。
+  - 新名字里照样有大写开头、正好是马来文小词的字（Yang、Dan、Ke），测试还测得到「名字里的小词不算」。
+  - 检索语言那组 21/21。
+  - 把 `AnswerLanguage` 里「大写开头、不在句首的词不算」那条撤掉，12-14 那条就不过。这条检查里只有名字那一句有这种词，所以不过只能是名字那一句引起的。
+  - 用 copyfile 恢复，cmp 核对一样，12 个项目全部重编以后，又是 21/21。
+- 检查：
+  - `99f2af6`、`0c31b70` 上 12 个项目各编了一次，都是 0 错；检索语言那组和撤掉修复的那一次见上。
+  - 全套检查没在这里跑，放到合完 kit 的 `a94c968` 上一起跑一次，见下一节。
+
+### 2026-12-17｜线 A｜推送前最后两样：协调的 Intensive reading（0f08841）和线 C 修好的 R5（kit 54b35bb），合完整套检查跑一次
+
+- 来由：
+  - 协调 12:17、12:24：R5 选 ①，线 C 在 kit 上修，我合进来以后全套检查只跑一次。
+  - 协调 12:33：用户要英文界面的「Close reading」改叫「Intensive reading」。协调在 tf/stage1-coord 上改好了，是 `0f08841`，接在 `0c31b70` 后面。
+- `0f08841`：直接快进，没有合并提交。
+  - 一共 19 个文件：语言文件、英文使用说明 5 篇、README-run、NoModelCatalog、OfficePdfConverter、Prompts、RequestClassifier、两项自检、两项界面测试、开发日志一节。
+  - RequestClassifier 加了 intensive reading，也留着 close reading，学生打旧名字照样认得。
+- `a94c968`：合 kit `54b35bb`，没有冲突。
+  - 开发日志自动合上，纯 CRLF。和 `0f08841` 比只有增加。和 `54b35bb` 比只少一行，就是 12-14 那一节换了名字的那行。
+  - 带进来的：
+    - `c08a033`：kit 先把 48fbb91 合回去。
+    - `20bae60`：R5 那一行永远不列《这个程序能做什么》（start），中英都一样。只改 `WithClosest`，规则和字面不一致时列的那一行没动，检查的期望不变。协调 12:17 这样定，Fable 发给线 A 的裁定也一样。
+    - `0a16ef8`：R5 的英文自检。
+    - `993e652`、`54b35bb`：开发日志。
+  - 线 C 在 kit 上查过：撤掉修复 R5 就不过，换回来又过；全量自检 1044/0；`--check` 中英都 exit 0。
+- 早跑的那一次：12:26 在 `0c31b70` 上开跑全量自检，想早点看出 TW 的合并有没有出问题。线 C 的提交 12:38 到了，就在 646 条那里停了。停的时候只有已知的 R5 不过。
+- 检查（`a94c968`，一次）：
+  - 编译 12 个项目 0 错；
+  - 全量自检 1046/1046（855 秒）；
+  - 整套界面测试 620/620（1119 秒，内存峰值 1361 MB）；语言文件组 10/10；
+  - `--check` 中英 都 exit 0，各 45 段，没有 ok False。
+- 下次从哪接（协调 13:2x：用户说除了 Fable 写设计稿，别的做完这一批就停，等设计稿全部出来再接着做；这次不叫 B、C、D 合回）：
+  - 先打 Fable 的两个补丁：先 `补丁\57_pasted_text.patch`，再 `59_notices.patch`，用 `git apply --3way`，照 59 号稿第 5 节。
+  - 57 的补丁里也有 R5 不列 start 那一处，`20bae60` 已经改了，打补丁时只留一份。
+  - 等 Fable 定的：T7 没有「不加」按钮；没有模型时打「不加了」又列一遍；1.5B 过不了 F25；英文 "Hello there" 的戳记。
+  - README-run.md 第 11 行 TW 写的「模型不在包里」没改。课程交付包带着 1.5B，这句话放在交付包里不对，交 60 号稿一起定。
 
 ## 偏离和没做（第二轮，三条线共用，只追加）
 
@@ -4367,6 +6827,204 @@ CogniCustos 是一个本地优先的个人 AI 学习助手，Windows 桌面程�
 - 36 号稿偏离：36 号稿原来定的是只换那一句测试问题、不改分类器；实际在 `RequestClassifier.ByRules` 加了 `HowOpening`（怎么 / 如何 / how do I 开头、没有日期和钟点的句子先查说明），因为学生这样问真的会被送进安排。它是固定词的规则，和用户「看上下文，不靠固定词」的要求有出入，线 F 重做请求理解时也会碰这个文件；已记进待定给 Fable 复查。
 
 - 推送前复查 m3 偏离（12-14 线 A，Opus）：裁定写的是「后面有一句是 StrongCommand 或 Polite 就按请求处理」。实际上只靠 Polite 不够，那句还得是要改东西的话（`IsChangeRequest`）。原因：「…？请告诉我」「…? Can you tell me」是 Polite，但只是想让人告诉他，不是让助手替他做；要是照搬裁定，这类问题会被送去安排。自检里有这个例子。等 Fable 复查。
+- G01（12-16 线 B）没做：资料精读概要的语言按生成时的界面语言算，不看概要的字。小模型没照要求的语言写时，「概要是用…写的」可能说错。
+- 资料精读图片型 PDF（12-16 线 B）偏离：裁定写四处判断，实际改了五处，多的是提问时框选那道门（`_vision is { IsAvailable: true }`），不改它 Ollama 关着时框选读不了；还顺带改了 README-run 英文那句（原来说读图里的字要 Ollama）。没做：真窗口没点，授权卡片超时。
+
+- 线 A｜C01 偏离：T3 写的是在界面测试里也查 `AnswerDates.Day`。但界面测试项目只引用界面项目（界面不引用 Core），所以 `AnswerDates` 那一半放在自检「dates S4 (C01, …)」里，同样设成 ms-MY。
+- 线 A｜C01 偏离：按钮过期时认按钮的正则，照旧认 `12/18` 这种旧写法（以前对话里留下的按钮），也认新写法。任务说明没写这一点，这里照保守、容易撤回的做法。
+
+- 线 A｜C02 偏离：T04 的句子是英文，回答和按钮跟着用英文，按钮是 `Fri 11 Dec` / `Fri 18 Dec`；22a §6 写的「12月11日 / 12月18日」是中文的样子。中英混说的 T04b 按钮是「12月11日 周五」「12月18日 周五」。
+- 线 A｜C02 偏离：T30 管所有没写年、今年已过的日期，过去 7 天以内的也问（原来问 T9「已经过去了。还要加吗？」）。十二月里说「1月5日」也会问一次「是说 2027年1月5日 吗？」：照 D3 原文做，问题记进待定。
+- 线 A｜C02 偏离：T10 也认英文星期写在日期旁边（「Thu 18 Dec」）；22a 只举了中文的例子。
+
+- 线 A｜C03 偏离：K5 的说明没进卡的说明行。任务说明说存进 from 要动 `ImageOrigin`，动之前先问；12-16 22:29 问了总控，5 分钟没回，就照我的建议：说明写在回答和提议摘要里，from 和 `ImageOrigin` 不动。记在待定。
+- 线 A｜C03 偏离：C18 移到 C06，理由见开发日志 C03 一节的「没做」。
+- 线 A｜C03 偏离：T10 补开始以后结束怎么算，22a 没写。照 K2「一头带了词另一头跟着」算，「下午三点」加「五点」得 17:00。
+
+- 线 A｜C05 偏离：22a §6 的 T20 第三句「add meeting」表上写 T3。照 L2，剩下的「meeting」够两个字就是标题，程序回 T1，用例 T20b 照 T1 写，记进待定。
+- 线 A｜C05 偏离：C05 排在 C04 前面做，因为 B、C 两条线有任务等它。
+
+- 线 A｜C04 偏离：T31 的英文去掉了 22a 第 140 行原文里的 "Please"（界面英文不用这个词），记进了待定。
+- 线 A｜C04 偏离：几件事放在一张表里排队（任务单让我在「几张表」和「一张表排队」里选）。排队时学生对正在问的那件取消，后面排着的也一起丢掉，22a 没写这种情况，记进了待定。
+- C10（12-17 线 B）偏离：模型读出的依据原来会说成「按规则」，问了协调，5 分钟没回，照我的建议加了模板键 `Assistant.Route.Tip.Frame`，改了 `AnswerRoute.cs`（任务列的文件里没有它）；顺手补了图片那条路的 `picture`、`picture-only` 两个键。
+- FB-31 (2)（12-17 线 B）没做：没在中文文件夹里真跑 `--env-check`，它的 Thunderbird 那一行会读 Thunderbird 的配置文件夹；放进最终包的走查。
+- FB-17 (iii)（12-17 线 B）偏离：裁定说只改两份语言文件的值；使用说明中英两页第 3 条引了原来那句，也跟着改了，不改使用说明那条测试不过。
+- C20（12-17 线 B）偏离：英文的 `Plan.Material.Reply` 多了 `.One`（"1 material suggestion … is on the plan page."），照语言文件里 `.One` 的老写法；31 号稿只写了一个键。
+- C20（12-17 线 B）偏离：`--ask` 那一行的括号用半角 `(asked 2)`，稿子写的是全角。
+- C20（12-17 线 B）偏离：日历计划时段行的链接一个一行，竖着排；稿子写的是一行。
+- C20（12-17 线 B）偏离：演示数据里，日历计划时段行显示那个任务的 2 条建议，稿子的演示数据只写了 1 条。
+- C20（12-17 线 B）没做：31 号稿第 7 节第 5、6 步的真窗口没走，放最终包的走查；第 4 步的任务用的是演示数据自带的。
+- FB-33（12-17 线 B）偏离：R11「一批里语言不对的过半就重来一次」对内置模型的约束答案不做了。约束输出是贪心解码，每次在新的窗口里算，重来一字不差，只多花一倍时间（45 页样本起 40 页，170.7 秒对 57.3 秒）。01:46 问了总控，5 分钟没回，按建议做。Ollama 的约束答案第二次可能不一样（第一版重来以后第 1–10 页变成中文，定稿那次没变），和不约束的一样照旧重来一次。
+- FB-33（12-17 线 B）偏离：裁定没写的两处，为了约束输出好用：答案被截断时留下已经写完的键值对；内置模型里不是意图表的形状走主窗口（4096），不走意图表的 2048 小窗口和留着的前缀。
+- FB-33（12-17 线 B）没做：内置 1.5B 在约束下照抄英文页头，中文界面下名字是英文，R11 的「语言跟界面」做不到，记在待定给 Fable（和 43 号稿的跨语言对照一起看）。7B 没跑。真窗口里点「让 AI 起名」没走。内置模型的依据核对按裁定在 12-18 最终包上补跑。
+
+- 线 A｜C08 偏离：用例编号用 W01–W07，不用 R28a 这类，免得和原来的 R28 撞。「12-27」不带年份时 `DatesIn` 读不出，照 R28 第 5 点不查（W05 期望不加）。
+
+- 线 A｜C06 偏离：C04a 照任务单「P3、P8 以 §9 为准」，按日期对出唯一一条就放卡，不照 P3 原文问 T7，记进了待定。
+
+- 线 A｜C06 偏离：用例跑法加了一条，`> ` 后面的 `\n` 当换行（C16 要写多行的贴通知）；T10 的识别片段从「你写的」放宽成「写的 」。
+
+- 线 A｜C06 偏离：自检 items (#19) 的夹具把明年 12 月 17 日写死成 Thursday（2027 年是周五）。C06 以后图里星期对不上会先问，所以夹具改成按日期算星期，断言没改。
+
+- 线 A｜C11 偏离：T3 的源码扫描加了插值里的写法（`{x:MM/dd}`），并按文件名放行 Core 的 `*Tools.cs`（给模型读的字，R12）。任务单没说扫描要怎么改；不加的话 25 号稿 4.3 点名的摘要时间查不出来。
+
+- 线 A｜C11 偏离：任务单没点名、照 R12「其余写日期的代码归口」改了的：日历窗口选中那天的标题、搜索里 AI 笔记的时间、首页日历卡（Demo 和 Sample）、Demo 邮件的「加进日历」、Core 里放进待确认的摘要时间和改时间的记录、旧桌面壳的提醒。都照 40 号稿 §7 那张表对过。
+
+- 线 A｜C11 偏离：隐私页两张记录表的时间列从固定 92 宽改成按最长的时间定宽（最少 92），时间后空 12。新写法放不下，不截断测试两种尺寸都报了；任务单没写这一处。
+
+- 线 C｜C14 已知局限：讲银行家算法这类题（「银行家算法是怎么避免死锁的？」），本机模型可能把它当成银行信息，发云端前多问学生一次；不会漏掉真正敏感的话。C14 撤回，提示词和类别说明不改（12-16 Fable 裁定）。
+- 线 C｜C09 偏离：这一轮放进了任何待确认（改、完成也算）也不出小条；40 号稿 10.1 第 2 条只说「没有调用过添加类工具」。理由：卡已经在了，再给「加进日历」会让人以为要再加一条。
+- 线 C｜C16 已知局限：R33 只认有要加要改的字（`IsChangeRequest`）的句子；发过图以后「然后周五下午两点开会」这种没有「加」的，仍当追问上一张图。
+- 线 C｜41-1 偏离：第 1 步就用 T49、T50（稿子第 1 步只说回 T48，没读过时 T48 没有时间可写）；界面名字在没有窗口时（命令行、自检）用代码里的一份字，自检核对它和两份语言文件一样。
+- 线 C｜41-1 偏离：R1、R2–R4 照实跑收紧了四处（要加要改的不走问邮件；问怎么、密码这类的交 R4；只提到发件人的要有「发来、那封信、sent me」这类词；「发来、发给我、给我发」先去掉再看写的词），12-17 问了总控没等到回复，等 Fable 看。
+- 线 C｜41-1 已知局限：「能不能告诉我最近的邮件说了什么」被分类规则归成使用说明，不走问邮件；R4 超时或出错时照稿子走聊天，模型可能编。
+
+- 协调｜FB-08 偏离：Fable 只说换 13 条；第 3、4 行的铺垫也换成新的第 1、2 行，第 3 行的卡跟着改成 16:00–17:00，不然正式那次跑里还会出现提示里的原句。
+- 协调｜FB-08 没做：正式的数在最终包上跑；第 18–21 行的小条等 C09 合进来再加；第 25、40 行等线 A 改 `Image.cs`（FB-08 ①②）。
+
+- 协调｜42 号稿偏离：T51 照使用说明对语言按钮的叫法写「点左下角的语言按钮（中 / EN）可以换」/ "Use the language button at the bottom left (中 / EN) to change it."，不是稿上的「点「中/EN」」，学生照说明找得到。
+- 协调｜42 号稿偏离：B 段的英文名字要在说明里整词出现才算找到（"Add" 不算在 "Address" 里找到）；稿上只说「找得到」。核得严一点，最多是多给一次原文。
+- 协调｜42 号稿偏离：加了 `DeadlineNoun`（稿上没写），为了第 5 节第 4 条 X1 三档都过；`AppNoun` 没动。
+- 协调｜42 号稿没做：08 第 25 行等线 A 合了以后改。
+
+- 协调｜邮件钟点偏离：夜里、半夜、深夜加 7 到 11 点读成晚上（加 12）。裁定只说了这几个词加 12 点；不加的话，「夜里11点前交」会读成上午 11 点。
+- 协调｜FB-09 偏离：「怎么还原」「怎么办理」照旧算问怎么做，还原、办理是动词。「怎么样」只在单独成句时去掉，即后面跟着了、啊、呀、呢、吗、嘛、标点或句末；「怎么样才能…」「怎么样把…」照旧算问怎么做。裁定原文是把「怎么样」开头整个去掉。
+- 协调｜FB-19 ③ 偏离：「问」后面是「题」不算，所以「英文问题用中文回答」照旧算点名要中文。
+- 协调｜51 号稿第 3 节偏离：第 4 步没在 08 加一行，08 第 8 行已经有了。
+
+- 线 A｜C05 偏离：保留时长过了半夜只照 K5 记到 23:59，回答里没加提示句。K5 和 T44 的句子说的是「原话到第二天」，保留时长算出来的结束不是学生的原话，用这句不对；新句子要 Fable 定，记进了待定。
+
+- 线 A｜C05 偏离：旧用例 S09 第 4、5 轮的期望从 16:00–17:00 改成 16:00–18:00。ABC123 Lab 原来 14:00–16:00、不是估的，照 12-16 裁定（时长跟原卡）和 40 号稿 R25（后来的裁定赢）。
+
+- 线 A｜合并点 2.1 偏离：协调说代码片段表「以线 A 的为准」，我在 T12、T16、T19、T20 四个代码上用了协调那边更长的片段（和程序的字一字不差、更不容易认错；日历用例 133 条和 frame-46 的读法检查都过）。别的代码用线 A 的。
+
+- 线 A｜C23 偏离：40 号稿 R8 只举了 `18 Dis`。小写的 `dis` 没加进月份表，和原来小写 `mac` 不算月份一样（英文里有这个词）；大写 `DIS`、首字母大写 `Dis` 和小写 `okt` 都认。
+
+- 线 A｜C03 偏离：40 号稿 R10 只举了中文和「9pm to 12」。24 小时写法「21:00-2:00」原来问 T26，这次也照 R10 算第二天：开始在 18:00 以后、结束在 0:00 到 5:59。24 小时写法里 12:00 是中午，所以「21:00-12:00」照旧问 T26。
+
+- 线 A｜C03 偏离：40 号稿 R12 说「一头带了词、另一头跟着」。答的开始跟着结束读出来不在结束之前时（「到下午一点」再答「十点」读成 22:00），稿子没说怎么办。这次不猜，T20 只问开始；按「上午」出 10:00–13:00 的卡。结束跟着开始时，照 22a K2「上午11点到1点是 11:00–13:00」，过了中午算下午。
+
+- 线 A｜C03 偏离：40 号稿 R11 说 `ImageCautions` 加一句。打字的卡没有图片来源，看不到说明行，所以打字的卡照旧把这句写在提议摘要里；图片和粘贴的卡改成显示说明行，摘要里不再写。
+
+- 线 A｜C04 偏离：Fable 说「12/15 15-17」「9-11 Dec 15」里的两个数是钟点。我照这句把它们读成钟点，只在打字时。1 到 11 点没说上午下午的照 K2 问 T20，没有直接定成上午。
+
+- 线 A｜C04 偏离：「9-11 Dec 15」改的是 `MonthDate`，图片和邮件也用它。只在「数-日 月 日」这种样子时换读法，别的写法不变，自检守着。Fable 只说了打字。
+
+- 线 A｜C04 偏离：T56 的「都、剩下、rest」这类词，我多加一条：要和「不要、不加、算了、skip」这类词在同一小句里。照 Fable 的词表，「这个不加，后面的都加」会把后面的也丢掉。
+
+- 线 A｜C04 偏离：最后一件丢掉、待确认里一条也没有时回 T16，不回 T55，照「一件都没放进待确认时才用 T16」。
+
+- 线 A｜C04 偏离：斜线写的范围只认只有一种读法的日子（「12/15-17」「15/12-17」）。「5/6-8」不当范围，照单个日子读。Fable 的写法里只有「12/15-17」。
+
+- 线 C｜41-2 偏离：R1 的读法——意图表回 ask、只因为字和使用说明对得上分数（frame-ask）而归使用说明的，R3 直接认出的照样列邮件，不问 R4；问「怎么」的使用说明路线照旧不走问邮件。12-17 01:39 问了总控没回，照建议做，记进待定第 605 行。
+- 线 C｜41-2 偏离：R8 的读法——意图表在列邮件以后又问了一句时，光说「第二个」交给表；句子自己说了日子算新问题；靠发件人或标题词对上的，句子里还要说到这封信或它的内容；R6 只有日期没有钟点时写日子，不写「全天」，链接和附件放在 R8 的详细里。
+- 线 C｜41-2 已知局限：「能不能告诉我最近的邮件说了什么」仍归使用说明；列出以后改某一封里的事不在这一版；新对话不结束开着的意图表（22 号稿 R9，给线 A）。
+
+- 线 A｜V14 偏离：Fable 给的 T60 英文末句是 "Please send it again."。照 T31 的裁定（英文的界面和聊天句子不写 Please），改成 "Sending it again should work."，中文照原句。
+
+- 线 A｜V14 偏离：Fable 说图片路上走完 a 仍然什么都没放进待确认的，也回 T60。带图问「这是什么」、意图表超时、模型照常说了图里是什么的（V14d），我留着模型的回答，不换成 T60：学生问的是图里是什么，不是要加，换掉就答非所问。模型只说了「已经加进日历了」这种没做的事、删掉以后什么都不剩的（V14e），回 T60。
+
+- 线 A｜V14 偏离：用例程序的两处 Fable 没写到，我自己定的：假模型的 `frame timeout` 只在带这一行的用例里把时限改成 2 秒；真模型跑用例时 `frame fail`、`frame timeout` 的用例列出来跳过（L05 也在里面，原来真模型跑整个文件时它总是不过）。
+
+- 线 A｜C04 第 2 件偏离：Fable 给的英文按钮是 "Add them too"。只过去一天时写 "Add it too"，两天以上照原句。
+
+- 线 A｜C04 第 2 件偏离：Fable 的用例原句「8号到12号开会，都加」里，「都加」是同一句说的，原来的程序不认，会先问 T11。我让单独成一小句的「都加」，和问 T11 时打字的「都加」「两个都要」"both"，都和按钮一样。这两处稿上没写，是我定的。
+
+- 线 A｜C04 第 2 件偏离：有过去也有后面的日子时不问 T30（D3）。单说「8号」会问「是说 2027年1月8日 吗？」，可「8号到12号」里 12 号还没到，说的显然是这个月。全都过去了的照旧先看 T30，按「是」时几天一起挪。
+
+- 线 A｜合并偏离：kit 的 C13 加的分类依据 frame-c13 没有界面的字，我合的时候补了中英各一句（`b665f84`），措辞是我定的，线 C 可以改。
+
+- FB-33（12-17 线 B）偏离：合并 tf/stage1（d4641f7）时，线 A 的 40 号稿 §10.2-1 已经让只有意图表留前缀（`ConstrainedOutput.KeepPrefix`），没有模型文件时走法留下的标记也反过来了（普通走法先记 `uncached`，留前缀的走法拿到回答才记）。FB-33 那条「页名不走意图表的路」的自检照新的事实改：打开 `CacheConstrainedPrefix`，页名留下 `uncached`、意图表什么都不留，并且页名的输出 `KeepPrefix` 是 false。查的还是同一件事：页名不走留前缀的那条路。
+- C19（12-17 线 B）偏离：R12 没有照 31 号稿 §6 第 4 步在三个出口各接一次，而是一轮结束时按「这一轮前后待确认的差」算一次，接在 `ChatReplyAsync`、图片轮（`ChatReplyWithImageAsync`）、按钮（`ChatChoiceAsync`）三个入口上。程序提卡（`StageItemAsync` 的各处、`AnswerWhichAsync` 的几条）、规划工具提卡（`trace.Staged`）和打字改卡（T6、T39）都算在里面，不会因为漏接一个出口而少说；学习计划草稿不算（R1）。
+- C19（12-17 线 B）偏离：演示卡 demo-2 照 31 号稿 §5 写死一条重叠（「小组讨论」10:00–11:00），可演示日历那一天没有「小组讨论」，和演示日历对不上；学生改过它的时间以后，照演示日历现算。
+- C19（12-17 线 B）没做：第 3 步（日历表单和修改表单下面的提示，R11）；第 5 步（对话里卡片的提示行，R10，要等 C12）；第 6 步（当天列表的标记，R13，P2）；第 6b 步（门户改期卡，R8b，P2）。门户提议的钟点写成 `9:00` 时卡上不出提示，是 31 号稿 §11 第 8 条接受的局限。
+- C19（12-17 线 B）没做（外部）：一周负荷；邮件里的改期通知变成修改卡（31 号稿 §11 第 4、5 条，放 38 号稿阶段 4）。
+- FB-17 (v)（12-17 线 B）没做：裁定的「本机小于 3B 不加 R70 那一行」没合。交替的 9 轮里，改后没找到依据的多 4 次、找到的点只有改前的 81%，协调 02:27 裁定的两条线（待定 625 行）都没过；补丁和数字留着，交 Fable，课后和 43 号稿一起看。
+- C12（12-17 线 B）偏离：22 号稿 §7.2 第三条说，在待确认页处理过的，回到对话显示「已在待确认页处理」。照 40 号稿 §3-3 改成按 Id 问：在待确认页确认的显示「已写进日历」，忽略的显示「已忽略」，找不到的才显示「已在待确认页处理」。
+- C12（12-17 线 B）偏离：只给写一条日程的提议出卡。截止（任务）、几处写入的提议、学习计划草稿不出卡，照旧在待确认页处理。卡上的「已写进日历」「去日历」只对日程说得通。
+- C12（12-17 线 B）偏离：卡上的「忽略」不先问，和对话里的「忽略这一条」一样（22 号稿 §4.1 只说走 `IncomingIgnored`）。待确认页的「忽略」照旧先问一次。
+- C12（12-17 线 B）偏离（演示数据）：图片那张演示卡原来确认后不写进演示日历，重读又回来。改成和 demo-1、demo-2 一样，能确认、能忽略、能改。决定过以后再发图片，用新 Id。
+- C12（12-17 线 B）没做：22 号稿依据行里的「原文第几行」和悬停看原句。图片和打字那几轮的提议不存逐条原文，做不出来。依据行用的是待确认那张卡的依据（图片、粘贴原文），打字的写「你说的「…」」。
+- C19 第 5 步（12-17 线 B）偏离：31 号稿 §11 第 2 条说「这条回答的 `Cards` 里有这条提议的卡时不显示」。照「卡的提示行里已经有」这半句做：只看画出来的那几张卡。一条回答超过 5 条提议时，第 6 条起在对话里没有卡（T17），它们里有重叠的，回答下面那一行照画。
+- C19 第 5 步（12-17 线 B）没做：从对话里的卡打开的修改表单没有重叠提示（R10 后半句要把 R11 的函数传进去，可第 3 步两个表单的提示还没做）。上面「C19 没做」那一行里的第 5 步，在这一节做了。
+- C24（12-17 线 B）没做：小条（C09）和打字改卡（C05）没写进《在对话里加日程》。照「要做的事」第 2 步只改不符的步骤，这两样是多出来的路，原来的步骤没有错。英文篇已经 685 个字符，再加就超过 700；拆不拆成两篇，36 号稿没写（C24「停下来问的情况」第 2 条），记进了待定。
+- C24（12-17 线 B）没做：改过的几步没在真窗口里照做（36 号稿 G7）。这次不开窗口，等协调安排真窗口时一起走。
+- C24（12-17 线 B）偏离：讲撞期的那个提交是加了一句，不是改不符的步骤。30 篇里没有讲撞期的，C24 只说「复查」。学生在卡上看到「时间重叠」，说明里该有一句：它只是提醒，照样能确认。不要这一句，就不合那个提交。
+- C19 第 3 步（12-17 线 B）偏离：31 号稿 R11 说日历表单「日期有、开始和结束都读得出、结束晚于开始时才算」。加日程的表单一直显示，默认填着 09:00–10:00；照字面做，选中的那天 9 点到 10 点有课，学生什么都还没填，表单下面就一直挂着一句重叠。改成只在标题框里有字、或正在改一条日程时才算（`CheckFormClashes` 里的 `inUse`）。06:19 问了统筹，5 分钟没有回音，照这个建议做了；要照字面，删掉 `inUse` 这一个条件就行，测试 `clash_calendar_form_…` 开头那两句跟着改。
+- C19 第 6 步（12-17 线 B）偏离：31 号稿 §4 说只加有名字的新控件、不挪现有控件。`DayRowClash` 要放在日程行的时间后面，可时间原来是竖排里单独一个文字块，只好把它和标签一起放进一行横排。时间的位置和字号不变，文字截断检查（两种窗口大小、中英文）过了。
+
+- 线 A｜C06 偏离：第 2 问取标题行。稿上说去掉代码、日期、钟点、地点和标签，剩 2 到 40 个字就是标题。我多加了一条：剩下的只有「Week 9」「Notice」「Reminder」「课表」「通知」这类字的，不算标题，接着往下找（`NoticeOnly`）。
+
+- 线 A｜C06 偏离：第 3 问的用例，Fable 说加在 N 组。N 组是打字加日程的，里面没有贴通知的用例；贴通知的在 C16，所以放成 C16a–C16e。比稿上多两条：C16d（模型读成要加，学生的话只要总结，仍不加）、C16e（第一行问通知说什么，末尾要加，放一张卡）。
+
+- 线 A｜C06 偏离：做第 3 问时查到，贴通知加「帮我总结一下」这类，原来走「问」的路线，进了知识库，答「知识库里还没有资料……不猜」。
+  - 加了一道：学生的话只问贴来的通知（总结、翻译、解释），又没要加，就走闲聊，不查知识库。分类依据记 frame-notice，界面上中英各一句。
+  - 模型读成要加、学生自己的话在问别的（问句、总结、翻译）的，也当闲聊。`dcdd7a9` 原来写成「学生的话没要加就改」，把一行通知自己的话也算进去了，`3d3f322` 收窄成现在这样。
+  - 这两处稿上没写，记进待定请 Fable 看。
+
+- 线 A｜C06 偏离：第 3 问的后续（`ca96bf7`）。请求写在通知后面时，回答的语言原来照 R15 看第一行，英文通知后面接中文「帮我加进日历」，答成英文。改成看末尾学生自己写的那句；第一行是学生自己的话时，照旧看第一行。R15 没写这种情况，记进待定。
+
+- 线 A｜C06 偏离：第 4 问，T59 两条以上的写法。稿上单条的是「按它的按钮」，两条以上我写「按各自的按钮选哪一天」，英文 "Press each one's button to choose the day."。
+
+- 线 A｜C06 偏离：第 4 问，全都对不上时，稿上说只回 T59 加按钮。图里另有已经过去的那条时，「已经过去的那条没有加。」照旧跟在后面。
+
+- 线 A｜C06 偏离：第 4 问，按下午放的卡。卡上的说明原来写「先照字面记成」，这时不对了。加了两个键（图片、原文各一），写「按下午记成」。这两句稿上没写。
+
+- 线 A｜C06 偏离：第 5 问，「先问 T10」也加到了直接放卡的两条路：一条是接着上一张图说要加，一条是贴通知要加。
+  - 写月份名的一起改了：原来在这两条路上，照写的日期直接放。
+  - 贴通知的 T10 写「原文写的」/ "The text's"。稿上只有「图里写的」和「你写的」。
+
+- 线 A｜C06 偏离：第 5 问，数字日期的星期不挨着日期写的（「Fri: ABC123 Quiz 3 17/12/2026」），`PictureClash` 也认同一行别处写的星期，和 X1 原来的认法一样。稿上没写。
+
+- 线 A｜C04 偏离：英文 T11 改了说法。22a D2 原文是 "You gave several times. Which one?"，按钮是几天时，读起来像几个钟点。现在按钮是日子说 "You gave more than one day. Which one?"，是钟点说 "You gave more than one time. Which one?"。中文没改。稿上没分开写，记进待定请 Fable 看。
+
+- 线 A｜G15 偏离：照线 D 的 5d74b0f 补守卫，守卫那一句和上面的注释一字不差，检查的写法不一样。`tf/stage1` 没有线 D 查用的联网记录，也没有 `SelfCheck.Network.cs`，所以 `BorrowLocalModel` 多了一个只给检查用的 `handler` 参数（默认 null），检查放在 `--check` 的 models 段，数问了几次。
+
+- 线 A｜G17 没做：协调要在没装模型的电脑（端口 9）上把清单点一遍。屏幕那时被别的会话占着，我用命令行在端口 9、没有模型文件的新文件夹上走了一遍（见 G17 那段），真窗口里没点，等屏幕空出来再做。
+
+- 线 A｜KB 2 偏离：协调只说写清「来自邮件 / 来自网页」。门户网页也能收录（「还没确认的材料」各种原文都取），清除又在另一处（「设置 › 学校门户」），所以另加一类「门户网页」，提示里说它在哪儿清。
+
+- 线 A｜KB 2 偏离：列表上的名字也改了，原来是 `raw:编号`，现在是邮件或网页的标题。存的名字不变，原因见 ②b：同名、又都没有文件的两份会互相替换。
+
+- 线 A｜KB 2 偏离：协调要两件各一个提交。②b 和 ② 是同一个原因（Core 交出去的也是 `raw:编号`），另做一个提交，没并进 ②：② 只动界面和 Sample，②b 动 Core，分开好查。
+
+- 线 A｜KB 2 没做：知识库搜索的匹配仍用存的名字，邮件标题里的词不算进匹配，记进待定给 Fable。
+
+- 线 A｜12-17 更正（G02）：本节前面有三处说法过时了，原句不改，照现在的代码和记录更正如下。
+  - 「C1 没做：S6-1 记账……」那一行：S6-1 记账和 S6-3 的 T43 由 `4af9009` 做了，本日志「2026-12-10｜线 A｜22a S6」一节有记录。代码是 `CogniCustosRuntime.Ledger.cs` 的 `ReadLedgerAsync` 和 `Settle`，这一轮开始和结束各读一次待确认和日历。S6-2 的加、提醒两类，`Settle` 也删：`StagedTruth.IsClaimForLedger` 用的是 `IsClaim`，里面的 `ClaimIn`（`CogniCustosRuntime.Items.cs` 第 494–495 行）认加类的 `Claim`、提醒类的 `ReminderPromise` 和「已经安排好」这类 `AlreadyArranged`。这一轮放了卡时，加、提醒两类由 `StagedTruth.Rewrite` 删掉，换成程序的「已放进待确认」（`CogniCustosRuntime.cs` 第 970 行）。12-17 用临时探针（没有提交）在 `c40805a` 上试了放卡的那一轮：模型多说的加、提醒两类删掉了；改、取消两类（「另外已经把周五的复习改到周六了」「I've also cancelled Friday's revision.」）留在回答里，22a S6-2 要求这两类也删。原因是放卡的那一轮走 `StagedTruth.Rewrite`，`ChangedClaim` 只在没放卡的那一轮（`Ledger.Settle`）里用。
+  - 「不做：发布包里带源码」和「线 B｜B1：包里还带 `source\`……记进待定」两行：12-14 改判，包里留着 `source\`，见待定_第二轮.md「12-14 文档矛盾裁定」矛盾 1。`samples/CogniCustos.Sample/CogniCustos.Sample.csproj` 第 46、48 行在发布时把 Core 和 Ui 的源码放进 `source\`，`scripts/package-check.ps1` 第 233–235 行查它和 README 在不在。
+  - 「线 B｜B1：语音模型一行写"这一版没有带"……」那一行：B3 的 `150d760` 以后，环境检查的语音一行查 29 号稿的模型文件 `models\speech\ggml-small-q5_1.bin`（`samples/CogniCustos.Sample/EnvCheck.cs` 第 327–335 行）。
+    - 找到：写「本机模型 small，可用」，标通过。
+    - 没找到：写「用 Windows 语音识别（没有找到语音模型文件）」，不标通过。
+    - 没有麦克风：写「没有麦克风」。
+    - 包里有没有这个文件，由 `scripts/package-check.ps1` 第 229–230 行查。
+    - `EnvCheck.cs` 第 325 行还留着 B1 时那句注释（"this version carries no speech model"），和下一行的新注释重了。只是注释，这次没改代码。
+
+- 线 C｜41-1 补 偏离：② 稿上照字面是「有邮件词就列」，收窄成说到学生自己的邮件才列（有邮件词，又有时间词、日期、收到的词或台账、重要名单里的发件人；不问怎么、为什么、密码、设置，不是叫写信、回信），Fable 认可（待定第 715 行）。[41] R1, R3 那条自检改了一处期待：没有本机模型也算答不了，「老师发给我的邮件写了什么」现在列出来（待定第 741 行）。
+- 线 C｜41-1 补：上面 41-2 已知局限的第一句（「能不能告诉我最近的邮件说了什么」归使用说明）由 41-1 补 ③ 改了，现在列邮件。
+- 线 C｜41-1 补 已知局限：刚列过邮件，下一句「how do I change my email password」会被 41 号稿第 8 条「按主题找」接走，打开标题里带 change 的那封；新对话以后不会。改前就这样，归设计 41 的线定（待定第 741 行）。
+- 线 C｜C16 补 偏离：以「呢」结尾的带时间陈述不算新的事（「那周三下午三点呢」照旧问图）；指代词多认了同类的（这一个、哪一个、第一个、this one、which one、the second one）；「周五两点那个」本来就不算追问，用例 D22 只查不放卡，指代词由自检那条查（待定第 745 行）。
+- 线 C｜C17 实跑看到的，不是 C17 带来的：英文问句、中文界面时，放进待确认的那句里面一行是中文；3B 对英文的写信句用中文答，还说了工具名（待定第 881 行起）。
+- 线 C｜C13 已知局限：3B 把带「删」的句子读成 change 时不进 C13（E01、E04），走工具循环；12-17 实跑 4 次里 3 次放进一张照抄提示词示例的卡「写草稿 09:00–11:00」，都在待确认里，没写进日历（待定第 907 行起）。1.5B 的 E04 第 3 句也读成 change。
+- 线 C｜C18 偏离：② 照 Fable 的补丁字面，问题里有课程号、汉字的也会换成「模型的词过半」，比裁定（英文问题、中文页）宽，收窄到问题里没有汉字的（待定第 742 行）。
+- 线 C｜C18 已知局限：3B 的 S 库有一行改前找到、改后没找到，两次量不是同一行（第 20 行递归太深、第 21 行打印队列）；3B 的 E 库第 13 行改后页对、回答成了「第 2 周」；内置模型在 C 库三行都没找到（第 16、18 行它给的是「周几讲解关系模型」「教授数据库课程的」这种半句话）；约束输出在内置模型上慢一倍左右（中位数 748 → 1364 毫秒，量时机器上别的线在跑）。
+- 线 C｜56、57 偏离：界面测试 `every_route_basis_has_words_and_says_who_sorted_it` 的扫描改成也认 `new(`、`Made(` 这种写法，补丁自己的树上就不过（要查的东西没变）。
+- 线 C｜56、57 没做：窗口里点的三项（电脑被别的会话占着）；57 第 5 节第 4 条差一句（7B 的「keep this on top while I watch a lecture」进了日历），第 6 条一半一半（1.5B 上带「帮我」的干活句进日历 10 → 17），都在待定第 846、863 行起等 Fable。
+- 线 C｜12-17 换行定死（`0c99ff2`）：协调 06:24 第 ③ 条「不管怎么签出，模板里都没有单独的 \n」和第 ④ 条「和新签出的 CRLF 一字不差」冲突，照 ④ 做（协调 09:12、09:1x 认可，第 ③ 条是协调写错了）：用 \n 转义写的 5 段（思维导图格式中英、答题思路格式中英、QwenInstruct 对话格式）照原样发，自检里这 5 段不许有 \r。待定第 933 行。
+- 线 C｜12-17 合回以后，程序旁边有内置模型文件时 `--check` 不过（`9a57039` 已修，只动检查）：打包的 verify、package-check 的 rerun 都在包里跑 `--check`。以后写「这台电脑上没有……」这类检查，要由检查自己把条件做出来，不能靠编译文件夹里刚好没有那个文件。
+- 线 C｜12-17 新加的路线值（`Did`）要同时在两份语言文件里给字，不然回答下面那行小字直接显示「!Assistant.Route.Did.…!」，界面测试原来只查固定几个值。`guide_answer_lines_have_words_for_every_way_a_topic_is_given` 现在查四种说明路线；以后加新值，把它加进这条测试的列表。
+
+- 线 A｜S6-2 补 偏离：协调说照 S6-2 删「改、取消」两类。英文原来认不出 "I've also moved"，所以 `ChangedClaim` 的英文那半也改了：动词前面可以有 also、already、just、now。没放卡的那一轮也跟着变。
+
+- 线 A｜回答语言 偏离：协调说 `Closing()` 里的 Describe 用回答语言。标成完成的那一种不走 Describe，用卡的标题来说出任务名，所以一起改了：按回答的语言重写「完成任务 #N：任务名」。
+
+- 线 A｜合 kit 偏离：协调说合到 9a57039，我合的是 kit 的 HEAD 2756577。多出来的只有线 C 记 9a57039 和 dc94241 的开发日志，不带代码。
+
+- 线 A｜R14 偏离：README-run.md 的冲突，协调说保留 TW 的写法，再加上我们交付包的说法（带着内置 1.5B，别的在设置里下）。加的那一条写成有条件的：「有的包带着内置的本机问答模型 Qwen2.5 1.5B（比如课程交付包）」，没有直接写「这个包带着」。因为同一份说明也进 TW 的包，他的包不带模型。
+
+- 线 A｜开发日志只追加 例外：12-14 那一节里有一行测试句子，里面的名字换成了编的（`0c31b70`）。这是协调 12:2x 为隐私定的，三处一起换，只改这一行。
+
+- 线 A｜R14 顺序 偏离：协调说 kit 合并 `48fbb91` 的检查过了再做 R14。全量自检有一条没过（guide pick R5），我 12:16 报给协调后，接着做了 R14 和换名字，这几步不碰选篇的代码和使用说明。协调 12:17 定了：线 C 修 R5，我把 kit 合进来，全套检查只跑一次。另外，待定 1036 说 kit 993e652 放在换名字以前合，我 12:3x 才看到，名字已经换了，kit 就合在后面。kit 不碰那几行，合出来的树一样。我 12:26 还没看到 1039，就在 `0c31b70` 上开跑了一次全量自检，用来早点看出 TW 的合并有没有出问题。线 C 的提交到了，那一轮就在 646 条停了，界面测试和 `--check` 都没跑到。全套检查只在 `a94c968` 上整套跑了一次。
 
 ## 三、记录模板
 
@@ -4385,3 +7043,80 @@ CogniCustos 是一个本地优先的个人 AI 学习助手，Windows 桌面程�
 - 提交：（分支名和提交号）
 - 还没做的、要注意的：
 ```
+
+### 2026-12-17｜协调｜System.Text.Json 10.0.16（51 号稿第 3 节第 5 步，`01a3c01`）
+
+- 来由：
+  - LLamaSharp 和 ModelContextProtocol 带进来的 `System.Text.Json` 是 10.0.13；
+  - `dotnet list package --vulnerable --include-transitive` 报两个高危：GHSA-jhxf-6qff-p2jg、GHSA-mr7c-36pq-2g89；
+  - 用到 Core 的项目都报（12-17 换之前亲自跑过一次）。
+- 改法：套 Fable 的补丁 `补丁\51_system_text_json.patch`：`Directory.Packages.props` 一行，Core 项目一行。
+  - `System.IO.Pipelines`、`System.Text.Encodings.Web` 跟着到 10.0.16；
+  - 别的包没变。
+- 检查：
+  - 编译 0 错误，警告和换之前一样多；
+  - 12 个项目都查不出有漏洞的包；
+  - 全量自检 707/707；`--check` 退出 0。
+- 课后：`tf/post` 上 .NET 10 的框架自带它，12 个项目也查不出（12-17 在 `0b403ab` 上跑过）。`tf/post` 合 `tf/stage1` 时，这两行去掉。
+
+### 2026-12-17｜协调｜三份 Fable 补丁：界面测试省内存（C15）、四处界面小改（53 号稿第 4 节）、确认弹窗能收起（54 号稿）
+
+- 来由：
+  - 50 号稿 C15：提醒计时器一直抓着界面，界面测试每开一个窗口都留在内存里；12-17 一个进程跑到第 468 条时占到 8.4 GB。
+  - 53 号稿第 4 节：置顶按钮、麦克风、按钮字偏左、浅灰小字看不清，四处小改。
+  - 54 号稿：「等你确认的提议」弹窗里不想看的部分能收起来，点一下再打开（用户 12-17 点名）。
+- 改法：在 `f8a5122` 上套 `补丁\` 里的三份，一份一个提交：
+  - `912eb0c`（50_C15_reminder_timer）；
+  - `4416769`（53_four_ui_fixes）；
+  - `2d2d54e`（54_fold_dialog）。
+  - 54 有一块没套上：C11（`8020f82`）改过 `MailText.When` 那几行，补丁的上下文对不上。
+  - 照补丁原样，把 `MailText.WholeWords` 那 17 行手加到 `MailText` 开头；`git diff --numstat` 和补丁逐个文件一样。
+- 检查（`tf/stage1-coord`，低优先级跑）：
+  - 编译 0 错误，警告种类和数目和套之前一样；
+  - 全量自检 807/807；`--check` 通过；
+  - 界面测试全套 575 条一个进程跑完，ALL PASS，974 秒，最高 1414 MB。
+- `tf/post` 上 C15 是 `d7a7da1`，两边改的是同一处。
+
+### 2026-12-17｜协调｜手机照片按 EXIF 方向转正（待定 694、695，`d1ce67b`、`9b0ab89`）
+
+- 来由：
+  - 线 D 12-17 用一张 CC0 手机照片（EXIF 方向 6）试识图时发现：竖着拍的照片作为附件进程序后是横的，送去识字、识图的也是侧着的。
+  - `ImagePicker.Load` 用 Avalonia 的 `Bitmap` 读文件，它不看 JPEG 的方向标记；头像那条路（08 号稿 A2、A7）早就会转正。
+- 改法：
+  - `d1ce67b`：`Load` 先用 `AvatarImage.JpegOrientation` 取方向；`FromBitmap` 先把长边缩到 1600，再用 `AvatarImage.Upright` 转正（转出来的是画布，不能再缩），小预览也转；附件报的宽高是转正后的。粘贴进来的图照旧（方向 1）。
+  - Fable 的 `补丁\photo_upright.patch`（03:34）修的是同一处，多一点：方向只在文件前 64 KB 里找，EXIF 块超出就放弃。手机的 EXIF 块连同厂商注记和小预览可以占满 64 KB，排在 JFIF 块后面就超出了。`9b0ab89` 照补丁改成 128 KB，头像那条路也一起受益。补丁其余部分和 `d1ce67b` 一样，不再另套。
+- 检查（`tf/stage1-coord`，低优先级跑）：
+  - 新界面测试 `image_phone_photo_is_turned_upright_by_its_jpeg_orientation`：真 JPEG（左半红），方向 1、3、6、8 各一张，一张 3200×1600 的方向 6，一张 EXIF 块占满 64 KB 的方向 6；看尺寸、红的那半在哪边、小预览是不是竖的。
+  - 去掉 `d1ce67b` 的修复，测试失败（orientation 6 gave 80x40, not 40x80）；把 128 KB 改回 64 KB，也失败（a full 64 KB EXIF block behind the JFIF block was not read）；恢复后都过。
+  - `d1ce67b` 上：全量自检 807/807，`--check` 通过，界面测试全套 576 条一个进程跑完 ALL PASS，938 秒，最高 1585 MB。`9b0ab89` 上：图片和头像的界面测试 22/22。
+  - 编译 0 错误；`ImagePicker.cs` 那条 CS0618（`Bitmap.Save` 过时）原来就有。
+- 还没做的：真窗口里拿真手机照片看识字结果（线 A 合并后用屏幕锁做）。
+
+### 2026-12-17｜协调｜Ctrl+1 到 Ctrl+7 照左边图标从上到下排（待定 743，`285cdd9`）
+
+- 来由：线 D 12-17 做 1-7 D（快捷键表）时看出：左边导航 7 个图标，第 5 个是知识库，没有快捷键；Ctrl+5 去的是第 6 个「待确认」，Ctrl+6 是第 7 个「AI 笔记」。学生照图标数第几个按，会按错。知识库是后来加进「学习」那一组的，键没跟着挪。
+- 改法：Ctrl+5 知识库、Ctrl+6 待确认、Ctrl+7 AI 笔记；图标的提示文字跟着变；帮助里那句和使用说明 language-keys（中英）改成 Ctrl+1 到 Ctrl+7，写明顺序和左边图标一样。协调暂定，已转 Fable 认。
+- 检查：新界面测试 `nav_ctrl_numbers_follow_the_icons_from_top_to_bottom`：每个图标一个 Ctrl+数字，按下去打开同一位置的图标、只亮它一个；提示文字里的键对得上；中英帮助那句都写 Ctrl+1 和 Ctrl+7。去掉修复就失败（6 Ctrl+number keys for 7 icons）。语言文件组（含 wording_ban_list）、导航和知识库的界面测试 29/29。全套由线 A 合并后一起跑。
+- 课后：线 D 的快捷键表（1-7 D）运行时从键绑定读，`tf/post` 合进 `tf/stage1` 后自己就对。
+- 报告和截图：使用说明 language-keys 那页、帮助里的快捷键那句变了；截图里如果有导航提示「待确认 · Ctrl+5」或「AI 笔记 · Ctrl+6」，要换。
+
+### 2026-12-17｜协调｜英文界面的「Close reading」改叫「Intensive reading」（用户原话「改成intensive reading」）
+
+- 改了这些地方：
+  - 英文语言文件 16 处：页面标题、设置里的分区名、设置副标题、按键说明、复习表空白时的提示、四个提示词的名称、两处提示词的用途、导出文件名（`intensive-reading`）、学习计划里材料来源的说明。
+  - 英文使用说明 5 篇，包括 reader-pages 的 asks 那一行。
+  - 给同学的使用说明 README-run。
+  - 没有模型时的功能说明（NoModelCatalog）。
+  - Office 转 PDF 的英文提示（OfficePdfConverter）。
+  - 给模型的程序功能说明：Prompts.cs 一行，只换了词，换行符仍是 CRLF。
+  - 评测报告里 evidence 那一行（Measure.Round2）。
+  - 可用性测试的任务卡。
+  - 报告截图清单 screens.csv 的说明列。
+- 冠词跟着改：a close-reading 改成 an intensive-reading，两处。
+- 没改：中文的「资料精读」；代码注释和开发日志里的旧记录；TW 写的 docs/UPDATE-1203-1217.md。RequestClassifier 的问题词留着 close reading，另加了 intensive reading，学生照旧的说法问也认得出。
+- 检查：
+  - 编译 0 错误。
+  - 自检 `CC_SELFTEST_ONLY='review B5|guide'`：13 条过，1 条不过。不过的是 guide pick (R5)，就是线 A 12:16 报的那条，线 C 在修，跟改名无关。
+  - 界面测试 6/6：语言文件组 4 条，`no_point_read_words_left_in_either_language`（这次加了一项：英文里不能再出现 Close reading），`advanced_panel_edits_a_segment_and_restores_the_default`。
+  - 把设置里的分区名换回 Close reading 跑一次，`no_point_read_words…` 报错；恢复以后通过。
+- 课后分支（tf/post 等）下次合课程版的时候再搜一遍 close reading，课后新加的英文字也要改。

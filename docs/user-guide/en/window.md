@@ -2,6 +2,7 @@
 title: Window layout and keeping on top
 asks: how do I keep the window on top; how do I change the window layout; the window is too narrow; adaptive or fixed ratio
 order: 182
+about: keeping the window on top, the layout of a narrow window
 ---
 The window can rearrange itself to its size, and can stay in front of other windows.
 

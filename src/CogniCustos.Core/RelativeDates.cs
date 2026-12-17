@@ -22,7 +22,8 @@ public static class RelativeDates
         + @"|(?<![\d.])(?<sa>\d{1,2})\.(?<sb>\d{1,2})\.(?<sy>\d{4})(?![\d.])"
         + @"|(?<rel>大后天|后天|明天|明日|今天|今日|昨天|昨日|前天)"
         // design 22, R4: the 下 of 一下 is not next week's ("记一下下周一" is next Monday, "加一下周五" this Friday); the 一 of 周一 is not 一下's
-        + @"|(?:(?<=(?<![周期拜])一下)(?<zp>下个?)|(?<!(?<![周期拜])一)(?<zp>上上个?|上个?|下下个?|下个?|本|这个?))?\s*(?<![每一二两三四五六七八九十几数半0-9])(?:周|星期|礼拜)(?<zw>[一二三四五六日天1-7])(?![次遍回趟])"
+        // 22a D2 (C02): the 上 of 加上 / 记上 / 排上 is the verb's too ("帮我加上周六的聚餐" is this Saturday, "加上上周六" last week's)
+        + @"|(?:(?<=(?<![周期拜])一下)(?<zp>下个?)|(?<=[加记排]上)(?<zp>上个?)|(?<!(?<![周期拜])一)(?<![加记排])(?<zp>上上个?|上个?)|(?<!(?<![周期拜])一)(?<zp>下下个?|下个?|本|这个?))?\s*(?<![每一二两三四五六七八九十几数半0-9])(?:周|星期|礼拜)(?<zw>[一二三四五六日天1-7])(?![次遍回趟])"
         + @"|(?<![A-Za-z])(?<erel>day after tomorrow|tomorrow|today|yesterday)(?![A-Za-z])"
         + @"|(?<![A-Za-z])(?:(?<ep>next|this|last)\s+)?(?<ew>monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -30,7 +31,7 @@ public static class RelativeDates
     private static readonly Regex Lead = new(@"\A(?:by|before|due|until|在|到)\s*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Tail = new(@"\s*(?:之前|以前|前|截止|为止)\z", RegexOptions.CultureInvariant);
     private static readonly Regex IsoDay = new(@"\A\d{4}-\d{1,2}-\d{1,2}\z", RegexOptions.CultureInvariant);
-    private static readonly string[] ZhWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    internal static readonly string[] ZhWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
     /// <summary>"周五" or "Friday", in the UI language.</summary>
     public static string WeekdayName(DateTime day) =>
@@ -208,6 +209,41 @@ public static class RelativeDates
         + @"|(?<![A-Za-z])(?<ms>isnin|selasa|rabu|khamis|jumaat|sabtu|ahad)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// Design 40 R6 (C23): the weekday a whole word names, in Chinese ("周四"), English ("Thu", "Thursday") or Malay ("Khamis");
+    /// null for any other word. The typed flow and the picture flow check a written date's weekday with it.
+    /// </summary>
+    public static DayOfWeek? WeekdayNamed(string? word)
+    {
+        var text = word ?? string.Empty;
+        var w = AnyWeekday.Match(text);
+        if (!w.Success || w.Length != text.Length) return null;
+        return w.Groups["zh"].Success ? (DayOfWeek)(ZhWeekday(w.Groups["zh"].Value[0]) % 7)
+            : w.Groups["ms"].Success ? MsWeekday(w.Groups["ms"].Value)
+            : ShortEnWeekday(w.Groups["en"].Value);
+    }
+
+    /// <summary>
+    /// The weekdays a text names, in order. The short English forms are left out: "sat" and "sun" are words of their own. With
+    /// <paramref name="joined"/> a row of them counts whole ("周六日", "周二、四").
+    /// </summary>
+    internal static List<DayOfWeek> WeekdaysIn(string? text, bool joined = false)
+    {
+        var days = new List<DayOfWeek>();
+        foreach (Match w in AnyWeekday.Matches(text ?? string.Empty))
+        {
+            if (w.Groups["en"].Success && w.Length < 6) continue;
+            days.Add(w.Groups["zh"].Success ? (DayOfWeek)(ZhWeekday(w.Groups["zh"].Value[0]) % 7)
+                : w.Groups["ms"].Success ? MsWeekday(w.Groups["ms"].Value) : ShortEnWeekday(w.Groups["en"].Value));
+            if (joined && w.Groups["zh"].Success)
+                days.AddRange(WeekdayRow.Match(text!, w.Index + w.Length).Value.Where(c => "一二三四五六日天".Contains(c)).Select(c => (DayOfWeek)(ZhWeekday(c) % 7)));
+        }
+
+        return days.Distinct().ToList();
+    }
+
+    private static readonly Regex WeekdayRow = new(@"\G(?:[、,，和至到\-]?[一二三四五六日天])+", RegexOptions.CultureInvariant);
+
     /// <summary>The one weekday written on the same line as the match (none, or two different ones, give null).</summary>
     private static DayOfWeek? LineWeekday(string text, Match m)
     {
@@ -252,6 +288,22 @@ public static class RelativeDates
         return false;
     }
 
+    /// <summary>
+    /// C06 ruling 5 (Fable 12-17): the line with its weekday names blanked out, the same length, so a numeric date whose weekday fits
+    /// neither order (design 21, X1) is read as it is written, day first as with no weekday.
+    /// </summary>
+    public static string WithoutWeekdays(string line) => AnyWeekday.Replace(line, w => new string(' ', w.Length));
+
+    /// <summary>C06 ruling 5: the one weekday a line names ("Fri"), next to its date or not; null for none, or two different ones.</summary>
+    public static (string Text, DayOfWeek Day)? WeekdayOnLine(string? line)
+    {
+        var named = AnyWeekday.Matches(line ?? string.Empty).Select(w => (Text: w.Value, Day: WeekdayNamed(w.Value))).Where(w => w.Day is not null).ToList();
+        return named.Select(w => w.Day).Distinct().Count() == 1 ? (named[0].Text, named[0].Day!.Value) : null;
+    }
+
+    /// <summary>A month and day without a year more than this many days past is next year's (design 40 R2 counts from it too).</summary>
+    public const int YearRollDays = 7;
+
     /// <summary>A month and day without a year is this year's, or next year's when it is more than a week past.</summary>
     private static bool MonthDay(int? year, int month, int day, DateTime today, out DateTime date)
     {
@@ -260,7 +312,7 @@ public static class RelativeDates
         var y = year ?? today.Year;
         if (day > DateTime.DaysInMonth(y, month)) return false;
         date = new DateTime(y, month, day);
-        if (year is null && date < today.AddDays(-7)) date = date.AddYears(1);
+        if (year is null && date < today.AddDays(-YearRollDays)) date = date.AddYears(1);
         return true;
     }
 }

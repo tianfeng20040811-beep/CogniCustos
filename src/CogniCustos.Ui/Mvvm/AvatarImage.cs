@@ -83,12 +83,12 @@ public static class AvatarImage
         return output.ToArray();
     }
 
-    /// <summary>1 to 8 from the first EXIF block of a JPEG; 1 when absent or unreadable. Reads the first 64 KB only.</summary>
+    /// <summary>1 to 8 from the first EXIF block of a JPEG; 1 when absent or unreadable. Reads the first 128 KB only (the block with the note and a phone's small preview can fill 64 KB).</summary>
     public static int JpegOrientation(ReadOnlySpan<byte> file)
     {
         try
         {
-            var data = file.Length > 65536 ? file[..65536] : file;
+            var data = file.Length > 131072 ? file[..131072] : file;
             if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8) return 1;
             var at = 2;
             while (at + 4 <= data.Length && data[at] == 0xFF)

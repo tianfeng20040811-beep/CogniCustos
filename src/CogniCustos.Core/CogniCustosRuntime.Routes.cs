@@ -17,6 +17,17 @@ public sealed partial class CogniCustosRuntime
     /// </summary>
     private async Task<ChatReply> HowToReplyAsync(string userMessage, RouteDecision decision, Trace trace, CancellationToken ct)
     {
+        var reply = await HowToAnswerAsync(userMessage, decision, trace, ct).ConfigureAwait(false);
+        // design 42, C (R9-R10): an answer made from a guide topic names the buttons in the question's language; when the screen
+        // is in the other language, one line under it says so. Not for "the guide has nothing", nor for the README and source.
+        if (trace.Did is not ("guide" or "guide-verbatim" or "guide-page" or "guide-names")) return reply;
+        return GuideAnswers.ScreenLanguageLine(AnswerLanguage.Of(userMessage), PromptLanguage.Code) is { } line
+            ? reply with { Answer = reply.Answer.TrimEnd() + "\n\n" + line }
+            : reply;
+    }
+
+    private async Task<ChatReply> HowToAnswerAsync(string userMessage, RouteDecision decision, Trace trace, CancellationToken ct)
+    {
         var guide = decision.Guide.Where(h => h.Score >= CogniCustos.Core.SelfDocs.GuideThreshold).Take(2).ToList();
         var carried = Manual.TopicCount("zh") + Manual.TopicCount("en") > 0;
 
@@ -62,6 +73,29 @@ public sealed partial class CogniCustosRuntime
         foreach (var hit in guide) trace.Guide.Add(new GuideRef(hit.Id, hit.Title));
         trace.Retrieved.AddRange(guide.Select(h => PromptLanguage.L($"使用说明《{h.Title}》", $"Guide: {h.Title}")));
 
+        // design 56, R5: the topics next to the one picked, under an answer the program gives itself. One the text above already points to
+        // is left out, and with none left there is no line (12-17 ruling, coordinator, after line C's window run: 《添加、修改、删除日程》
+        // ends with 「想让助手加，见《在对话里加日程》。」, and the line under it named 《在对话里加日程》 again). A model's answer points to
+        // a topic by its name alone, with or without the marks
+        string NearUnder(string above, string? written = null) => GuidePick.NearLine(decision.Near
+            .Where(title => !GuidePick.PointsTo(above, title) && written?.Contains(title, StringComparison.Ordinal) != true).ToList());
+        string WithNear(string page) => NearUnder(page) is { Length: > 0 } line ? page.TrimEnd() + "\n\n" + line : page;
+
+        // design 42, A (R1-R4): a small model on this computer does not reword the guide (12-14: the built-in 1.5B took seconds
+        // and made up the buttons "Reminders" and "Add"); the topic as written is the answer, at once, and is not a failure. The
+        // second topic stays as a chip only when the see-also line names it.
+        // design 56, R9: nor does any model when the question is answered by yes or no. The 3B wrote "a plan for the next month" where the
+        // guide says seven days; the 7B opened with a flat "no" on a topic that was about something else. The topic as written, with one
+        // line above it that the model chose from four
+        var yesOrNo = AsksYesOrNo(userMessage);
+        if (hasModel && (OnDevice.IsSmall(provider) || yesOrNo))
+        {
+            var seeAlso = GuideAnswers.SeeAlso(guide);
+            trace.Guide.RemoveAll(g => g.Id != guide[0].Id && g.Id != seeAlso?.Id);
+            var canIt = yesOrNo ? await CanItAsync(userMessage, guide[0], ct).ConfigureAwait(false) : string.Empty;
+            return ByProgram((canIt.Length == 0 ? "" : canIt + "\n\n") + WithNear(GuideAnswers.Page(guide)), "guide-page");
+        }
+
         if (hasModel)
         {
             var parts = new List<string>();
@@ -74,13 +108,27 @@ public sealed partial class CogniCustosRuntime
                 size += body.Length;
             }
 
-            var answer = await AskGuideModelAsync(provider, userMessage, string.Join("\n\n", parts), trace, ct).ConfigureAwait(false);
+            var guideText = string.Join("\n\n", parts);
+            var answer = await AskGuideModelAsync(provider, userMessage, guideText, trace, ct).ConfigureAwait(false);
+            // design 42, B (R5-R8): every interface name in the answer has to be in the guide text the model was given or in the
+            // question; one made up (12-16, 3B: "Reminders" section, "Add" / "New Reminder" button) and the whole answer is the
+            // first topic as written, not asked again. An answer that names nothing is kept.
+            if (answer is not null && GuideNames.Unsourced(answer, guideText, userMessage, guide.Select(h => h.Title)) is { Count: > 0 } madeUp)
+            {
+                trace.GuideLanguageWrong = false;
+                Log?.Invoke("guide answer replaced, names not in the guide: " + string.Join(" | ", madeUp));   // R7: the model's words, not the student's
+                trace.Guide.RemoveAll(g => g.Id != guide[0].Id);
+                return ByProgram(WithNear(GuideNames.Mismatch(guide[0])), "guide-names");
+            }
+
             if (answer is not null)
             {
                 trace.Did = "guide";
                 // the topics named above the answer (design 05, 5.2 when the chips are not built)
-                var from = PromptLanguage.A("出自使用说明：", "From the guide: ")
-                           + string.Join(PromptLanguage.A("、", ", "), trace.Guide.Select(g => PromptLanguage.A($"《{g.Title}》", $"\"{g.Title}\"")));
+                var named = PromptLanguage.A("出自使用说明：", "From the guide: ")
+                            + string.Join(PromptLanguage.A("、", ", "), trace.Guide.Select(g => PromptLanguage.A($"《{g.Title}》", $"\"{g.Title}\"")));
+                var nearLine = NearUnder(named, answer);
+                var from = named + (nearLine.Length == 0 ? "" : PromptLanguage.A("。", ". ") + nearLine);
                 return new ChatReply(answer, trace.GuideLanguageWrong ? [from, NotInLanguage(AnswerLanguage.Of(userMessage))] : [from]);
             }
         }
@@ -92,7 +140,7 @@ public sealed partial class CogniCustosRuntime
             ? PromptLanguage.A($"模型这次没有答上来，下面是使用说明《{first.Title}》的原文：", $"The model could not answer this time; here is the guide topic \"{first.Title}\" as written:")
             : PromptLanguage.A($"现在没有可用的模型，下面是使用说明《{first.Title}》的原文：", $"No model is available, so here is the guide topic \"{first.Title}\" as written:");
         var text = first.Body.Length <= GuideVerbatimClip ? first.Body : first.Body[..GuideVerbatimClip] + "…";
-        return ByProgram(lead + "\n\n" + text, "guide-verbatim");
+        return ByProgram(WithNear(lead + "\n\n" + text), "guide-verbatim");
     }
 
     /// <summary>One model call, no tools; null when the reply is a tool call, empty, or the call failed.</summary>
@@ -144,7 +192,7 @@ public sealed partial class CogniCustosRuntime
             }
 
             var (text, _) = ToolSyntax.Remove(raw);
-            text = DropLanguageTalk(text.Trim());
+            text = DropLabels(DropLanguageTalk(text.Trim()));
             return text.Length == 0 || text.StartsWith("(内置模型调用失败", StringComparison.Ordinal) ? null : text;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -234,6 +282,20 @@ public sealed partial class CogniCustosRuntime
             return (false, ex.Message);
         }
     }
+
+    /// <summary>
+    /// Design 56, R10: the 3B copies the headings of its own prompt to the top of the answer ("The guide", "学生的问题：…", "回答：").
+    /// They are the program's words, so they come off; an answer that is nothing else stays as it is.
+    /// </summary>
+    public static string DropLabels(string text)
+    {
+        while (PromptLabel.Match(text) is { Success: true } label && text.Length > label.Length) text = text[label.Length..].TrimStart();
+        return text;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex PromptLabel = new(
+        @"\A\s*(?:[-#*\s]*(?:使用说明|the guide)[-*:：\s]*\r?\n|[#*\s]*(?:学生的问题|the student's question)[*\s]*[:：][^\n]*\n|[#*\s]*(?:回答|答|answer)[*\s]*[:：][*\s]*)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// A small model sometimes opens by repeating the answer-language rule ("The user's own language beats…",

@@ -87,9 +87,22 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
 
     private LLama.Batched.BatchedExecutor? _frameExecutor;
     private LLama.Batched.Conversation? _framePrefix;
+
+    /// <summary>The text of the finished frame prefix; null while none is finished (design 40, 10.2-2). Written under the lock.</summary>
     private string? _framePrefixText;
 
-    /// <summary>Design 22, step 9: how the last constrained call went ("cached", "prefix built", "uncached"), for the timing runs.</summary>
+    /// <summary>Design 40, 10.2-3: the prefix build that runs now (or ran last), and the text it builds.</summary>
+    private Task? _prefixBuild;
+    private string? _prefixBuilding;
+    private readonly object _prefixLock = new();
+
+    /// <summary>Design 40, 10.2-3: a prefix build is stopped only when the program closes, never by one sentence's time limit.</summary>
+    private readonly CancellationTokenSource _life = new();
+
+    /// <summary>A stand-in for the student's part when only the prefix is wanted (the prefix ends where the student's part starts).</summary>
+    private const string WarmUpUser = "[warm-up]";
+
+    /// <summary>Design 22, step 9: how the last constrained call went ("cached", "prefix built", "uncached"; null when it gave up), for the timing runs.</summary>
     public static string? LastFramePath { get; private set; }
 
     /// <summary>One Infer call decodes one batch; a prefix longer than a batch needs several (step 9).</summary>
@@ -103,10 +116,22 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
         while (executor.BatchQueueCount > 0);
     }
 
+    /// <summary>The prompt as the plain call would send it, cut where the student's part starts: everything before it is the same each time.</summary>
+    private static (string Prefix, string Suffix) SplitPrompt(string system, string user)
+    {
+        var full = Wrap(system, user);
+        var cut = full.LastIndexOf(user, StringComparison.Ordinal);
+        if (cut <= 0) throw new InvalidOperationException("frame prompt has no user part");
+        return (full[..cut], full[cut..]);
+    }
+
     /// <summary>Design 22, R2: greedy sampling held to a GBNF grammar, at most <see cref="ConstrainedOutput.MaxTokens"/> tokens.</summary>
     public async Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default)
     {
-        if (!CacheConstrainedPrefix)
+        LastFramePath = null; // set once this call gets its answer: a call that gives up leaves none
+        // design 40, 10.2-1: only the intent frame keeps a prefix. Any other constrained call goes the plain way with the grammar, with the
+        // usual context size (a long text is not stopped by the frame's 2048), and leaves the frame's prefix alone
+        if (!CacheConstrainedPrefix || !output.KeepPrefix)
         {
             LastFramePath = "uncached";
             return await InferAsync(system, user, output.MaxTokens,
@@ -117,50 +142,99 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
         if (!IsAvailable)
             throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The built-in model file does not exist"), _modelPath);
 
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        var (prefixText, suffixText) = SplitPrompt(system, user);
+        var path = "cached";
+        while (true)
+        {
+            if (PrefixBuildFor(prefixText) is { } build)
+            {
+                // design 40, 10.2-3: this sentence may give up at its time limit; the build goes on and the next sentence finds it done
+                path = "prefix built";
+                await build.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                // another prefix took its place between the build and here (the prompt changed): build again
+                if (_framePrefix is null || _frameExecutor is null || _framePrefixText != prefixText) continue;
+                LastFramePath = path;
+                var suffix = _frameExecutor.Context.Tokenize(suffixText, false, true);
+                if (_framePrefix.TokenCount + suffix.Length + output.MaxTokens > FrameContext)
+                    throw new PromptTooLongException(_framePrefix.TokenCount + suffix.Length + output.MaxTokens, FrameContext);
+
+                using var turn = _framePrefix.Fork();
+                turn.Prompt(suffix);
+                await InferAll(_frameExecutor, ct).ConfigureAwait(false);
+                using var sampler = new LLama.Sampling.GreedySamplingPipeline { Grammar = new LLama.Sampling.Grammar(output.Gbnf, "root") };
+                var decoder = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
+                for (var i = 0; i < output.MaxTokens; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var token = sampler.Sample(_frameExecutor.Context.NativeHandle, turn.GetSampleIndex());
+                    if (token.IsEndOfGeneration(_weights!.NativeHandle)) break;
+                    decoder.Add(token);
+                    turn.Prompt(token);
+                    await InferAll(_frameExecutor, ct).ConfigureAwait(false);
+                }
+
+                return decoder.Read().Trim();
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Design 40, 10.2-4: start computing the frame prefix for this system prompt in the background (the cursor entered the ask box).
+    /// The task ends when the prefix is ready; cancelling <paramref name="ct"/> stops only the waiting, never the build.
+    /// </summary>
+    public Task WarmUpAsync(string system, ConstrainedOutput output, CancellationToken ct = default)
+    {
+        if (!CacheConstrainedPrefix || !output.KeepPrefix || !IsAvailable) return Task.CompletedTask;
+        var (prefixText, _) = SplitPrompt(system, WarmUpUser);
+        return PrefixBuildFor(prefixText)?.WaitAsync(ct) ?? Task.CompletedTask;
+    }
+
+    /// <summary>Null when the frame prefix for <paramref name="prefixText"/> is ready; otherwise the build that makes it (started when none runs for it).</summary>
+    private Task? PrefixBuildFor(string prefixText)
+    {
+        lock (_prefixLock)
+        {
+            if (_framePrefixText == prefixText) return null;
+            if (_prefixBuild is { IsCompleted: false } && _prefixBuilding == prefixText) return _prefixBuild;
+            _prefixBuilding = prefixText;
+            _prefixBuild = Task.Run(() => BuildPrefixAsync(prefixText));
+            return _prefixBuild;
+        }
+    }
+
+    /// <summary>
+    /// Design 40, 10.2-2 and -3: the frame prefix, computed under the gate. The old text is forgotten before anything is rebuilt, so a build
+    /// stopped half-way is never taken for a finished one; only the program closing stops a build, never one sentence's time limit.
+    /// </summary>
+    private async Task BuildPrefixAsync(string prefixText)
+    {
+        var life = _life.Token;
+        await _gate.WaitAsync(life).ConfigureAwait(false);
         try
         {
+            if (_framePrefixText == prefixText) return; // an earlier build made it meanwhile
+            lock (_prefixLock) _framePrefixText = null;
             EnsureExecutor();
-            // the prompt as the plain call would send it, cut where the student's part starts: everything before it is the same each time
-            var full = Wrap(system, user);
-            var cut = full.LastIndexOf(user, StringComparison.Ordinal);
-            if (cut <= 0) throw new InvalidOperationException("frame prompt has no user part");
-            var prefixText = full[..cut];
-            var suffixText = full[cut..];
-
-            if (_framePrefix is null || _frameExecutor is null || _framePrefixText != prefixText)
-            {
-                _framePrefix?.Dispose();
-                _frameExecutor?.Dispose();
-                _frameExecutor = new LLama.Batched.BatchedExecutor(_weights!, new ModelParams(_modelPath) { ContextSize = FrameContext });
-                _framePrefix = _frameExecutor.Create();
-                _framePrefix.Prompt(_frameExecutor.Context.Tokenize(prefixText, true, true));
-                await InferAll(_frameExecutor, ct).ConfigureAwait(false);
-                _framePrefixText = prefixText;
-                LastFramePath = "prefix built";
-            }
-            else LastFramePath = "cached";
-
-            var suffix = _frameExecutor.Context.Tokenize(suffixText, false, true);
-            if (_framePrefix.TokenCount + suffix.Length + output.MaxTokens > FrameContext)
-                throw new PromptTooLongException(_framePrefix.TokenCount + suffix.Length + output.MaxTokens, FrameContext);
-
-            using var turn = _framePrefix.Fork();
-            turn.Prompt(suffix);
-            await InferAll(_frameExecutor, ct).ConfigureAwait(false);
-            using var sampler = new LLama.Sampling.GreedySamplingPipeline { Grammar = new LLama.Sampling.Grammar(output.Gbnf, "root") };
-            var decoder = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
-            for (var i = 0; i < output.MaxTokens; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                var token = sampler.Sample(_frameExecutor.Context.NativeHandle, turn.GetSampleIndex());
-                if (token.IsEndOfGeneration(_weights!.NativeHandle)) break;
-                decoder.Add(token);
-                turn.Prompt(token);
-                await InferAll(_frameExecutor, ct).ConfigureAwait(false);
-            }
-
-            return decoder.Read().Trim();
+            _framePrefix?.Dispose();
+            _framePrefix = null;
+            _frameExecutor?.Dispose();
+            _frameExecutor = null;
+            var executor = new LLama.Batched.BatchedExecutor(_weights!, new ModelParams(_modelPath) { ContextSize = FrameContext });
+            _frameExecutor = executor;
+            var prefix = executor.Create();
+            _framePrefix = prefix;
+            prefix.Prompt(executor.Context.Tokenize(prefixText, true, true));
+            await InferAll(executor, life).ConfigureAwait(false);
+            lock (_prefixLock) _framePrefixText = prefixText;
         }
         finally
         {
@@ -604,11 +678,19 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
 
     public void Dispose()
     {
+        // design 40, 10.2-3: closing the program is the one thing that stops a prefix build; let it stop before the model is freed
+        _life.Cancel();
+        var stopped = true;
+        try { stopped = _prefixBuild?.Wait(TimeSpan.FromSeconds(10)) ?? true; }
+        catch (AggregateException) { /* cancelled or failed: it has let go of the model */ }
+        if (!stopped) return; // still decoding: the process exit frees the native objects, not this call under the build's feet
+
         _executor = null;
         _framePrefix?.Dispose();
         _frameExecutor?.Dispose();
         _weights?.Dispose();
         _weights = null;
         _gate.Dispose();
+        _life.Dispose();
     }
 }

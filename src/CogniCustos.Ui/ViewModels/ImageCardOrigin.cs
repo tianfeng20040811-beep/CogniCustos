@@ -12,6 +12,8 @@ public static class ImageCautions
     public static IReadOnlyList<string> Of(CardOrigin? origin)
     {
         if (origin is null) return [];
+        // C17 (design 40, section 10): a task typed in the chat: where its due date came from, when it has one; nothing else
+        if (origin.Kind == "typed") return origin.Words.Length > 0 ? [string.Format(Localizer.Get("Inbox.Caution.Said"), origin.Words)] : [];
         var lines = new List<string>();
         if (origin.Edited)
         {
@@ -32,7 +34,12 @@ public static class ImageCautions
         if (origin.YearAssumed) lines.Add(string.Format(Localizer.Get((origin.YearInImage ? "Inbox.Caution.YearShown" : "Inbox.Caution.Year") + k), origin.Date.Year));
         if (origin.SlashAmbiguous) lines.Add(string.Format(Localizer.Get("Inbox.Caution.MonthDay"), origin.Words));
         if (origin.EndAssumed) lines.Add(Localizer.Get("Inbox.Caution.EndAssumed" + k));
-        if (origin.AmPmUnclear) lines.Add(string.Format(Localizer.Get("Inbox.Caution.AmPm" + k), origin.Words, origin.Start));
+        // design 40, R11 (C03): the end said on the next day; the calendar keeps one day per entry, so the card ends at 23:59
+        if (origin.EndNextDay is { Length: > 0 } nextDay) lines.Add(string.Format(Localizer.Get("Inbox.Caution.NextDay"), nextDay));
+        // C06 ruling 4 (Fable 12-17): 都加 takes a 1:00 to 6:59 with no am or pm as afternoon; the card says so, not "literally"
+        if (origin.AmPmUnclear)
+            lines.Add(string.Format(Localizer.Get((string.CompareOrdinal(origin.Start, "12:00") >= 0 ? "Inbox.Caution.AmPmAfternoon" : "Inbox.Caution.AmPm") + k),
+                origin.Words, origin.Start));
         return lines;
     }
 }

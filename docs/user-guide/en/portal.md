@@ -2,6 +2,7 @@
 title: Read the school portal
 asks: how do I read the portal; sign in to the portal; portal deadlines to tasks; daily read; recycle bin
 order: 140
+about: signing in to the school portal, reading its deadlines and files; the app says WebView2 is missing
 ---
 1. Open Settings › "School portal", save the address, click "Sign in" and sign in yourself in the window that opens.
 2. Click "Read once", or "Read portal" on To confirm. Each change becomes a card.

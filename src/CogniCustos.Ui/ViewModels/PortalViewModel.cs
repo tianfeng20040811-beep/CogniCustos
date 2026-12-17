@@ -45,7 +45,7 @@ public sealed record PortalCountBlock(string Number, string Label);
 /// <summary>The portal's sentences, written in the UI from Lang keys (F5): no Core text reaches the screen.</summary>
 public static class PortalText
 {
-    /// <summary>"今天 14:05", "昨天 09:10", or "11/28 14:05".</summary>
+    /// <summary>"今天 14:05", "昨天 09:10", or "11月28日 14:05" (design 25, R11; C11).</summary>
     public static string When(DateTime at) => When(at, DateTime.Now);
 
     public static string When(DateTime at, DateTime now)
@@ -53,7 +53,7 @@ public static class PortalText
         var clock = at.ToString("HH:mm", CultureInfo.InvariantCulture);
         if (at.Date == now.Date) return string.Format(Localizer.Get("Portal.When.Today"), clock);
         if (at.Date == now.Date.AddDays(-1)) return string.Format(Localizer.Get("Portal.When.Yesterday"), clock);
-        return StudyPlanText.ShortDate(at) + " " + clock;
+        return WhenText.Stamp(at, now);
     }
 
     /// <summary>The one sentence a problem gets ("Portal.Error.{name}"); empty for none.</summary>
@@ -364,11 +364,11 @@ public sealed class PortalViewModel : ObservableObject
 
     public string StillWaitingText => string.Format(Localizer.Get("Portal.StillWaiting"), _result?.AlreadyPending ?? 0);
 
-    /// <summary>"读到的日期：12/05 至 12/15": the span of the dates this read recognised.</summary>
+    /// <summary>"读到的日期：12月5日 周六 至 12月15日 周二": the span of the dates this read recognised (when the items are set; R10, C11).</summary>
     public bool ShowRange => !_reading && _result is { DatesFrom: not null, DatesTo: not null } r && PortalText.HasCounts(r);
 
     public string RangeText => _result is { DatesFrom: { } from, DatesTo: { } to }
-        ? string.Format(Localizer.Get("Portal.Range"), from.ToString("MM/dd", CultureInfo.InvariantCulture), to.ToString("MM/dd", CultureInfo.InvariantCulture))
+        ? string.Format(Localizer.Get("Portal.Range"), WhenText.Date(from), WhenText.Date(to))
         : string.Empty;
 
     /// <summary>Design 03, C2: "另有 2 项你没采用、1 项过了截止，这次没有提。" (only the parts that are not 0).</summary>

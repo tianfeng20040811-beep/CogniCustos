@@ -446,7 +446,7 @@ public static partial class ToolSyntax
     [System.Text.RegularExpressions.GeneratedRegex(@"""title""\s*[:：]\s*""([^""\n]+)""")]
     private static partial System.Text.RegularExpressions.Regex Title();
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*(?:[-*•]|\d+[.、)])?\s*(?:调用工具|调用|Call|call the tool)?\s*[:：]?\s*`*\s*$")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*(?:[-*•]|\d+[.、)])?\s*(?:调用工具|调用|工具|结果|Call|Result|call the tool)?\s*[:：]?\s*`*\s*$")]
     private static partial System.Text.RegularExpressions.Regex LeftOver();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\n{3,}")]

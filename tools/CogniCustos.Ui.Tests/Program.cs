@@ -1988,6 +1988,34 @@ internal static partial class Program
             Check(source.Mail.Count == 0, "removing the account did not reach the store");
         });
 
+        Test("email_account_add_shows_what_happened_to_the_password", (_, _) =>
+        {
+            // 12-14 review of the post-push fixes: the page showed only "Added" and lost the note (made-up note and address)
+            var source = new RecordingSource { NextMailNote = "made-up note: the password was not saved" };
+            var shell = new ShellViewModel(source);
+            Pump();
+
+            shell.Settings.EmailRetrieval.Address = "me@usm.my";
+            shell.Settings.EmailRetrieval.Host = "imap.usm.my";
+            shell.Settings.EmailRetrieval.Port = "993";
+            shell.Settings.EmailRetrieval.Secret = "app-password";
+            shell.Settings.EmailRetrieval.AddCommand.Execute(null);
+            Pump();
+            var withNote = shell.Settings.EmailRetrieval.AddStatus;
+
+            source.NextMailNote = null;
+            shell.Settings.EmailRetrieval.Address = "you@usm.my";
+            shell.Settings.EmailRetrieval.Host = "imap.usm.my";
+            shell.Settings.EmailRetrieval.Port = "993";
+            shell.Settings.EmailRetrieval.Secret = "app-password";
+            shell.Settings.EmailRetrieval.AddCommand.Execute(null);
+            Pump();
+            var plain = shell.Settings.EmailRetrieval.AddStatus;
+
+            Check(withNote.Contains("me@usm.my") && withNote.Contains("made-up note"), $"the note was not shown: '{withNote}'");
+            Check(plain.Contains("you@usm.my") && !plain.Contains("made-up note"), $"a plain add showed a note: '{plain}'");
+        });
+
         Test("web_source_add_and_remove_reach_the_store", (_, _) =>
         {
             var source = new RecordingSource();
@@ -3766,7 +3794,7 @@ internal static partial class Program
             shell.Settings.Model.ToggleAdvancedCommand.Execute(null);
             Pump();
 
-            var item = shell.Advanced.Items.First(i => i.Title == "Close reading: persona");
+            var item = shell.Advanced.Items.First(i => i.Title == "Intensive reading: persona");
             var row = item.Rows.First();
             Check(row.Editable, "the persona segment must be editable");
             Check(!row.Overridden, "a fresh build must not report an override");
@@ -3925,7 +3953,7 @@ internal static partial class Program
             Check(!shell.IsListening, "the second press did not stop listening");
             Check(source.VoiceCancelled, "the recogniser was never cancelled");
             Check(shell.MicGlyph == "\uE720", "the button did not go back to the microphone");
-            Check(shell.MicBackground.Contains("CFCFD8"), "the colour did not go back");
+            Check(shell.MicBackground == "Transparent", "the colour did not go back");
             Check(!shell.HasVoiceHint, $"stopping by hand should say nothing (user test 12-06, #17): {shell.VoiceHint}");
             Check(shell.InputText.Length == 0, "a stopped capture added text anyway");
         });
@@ -4153,7 +4181,7 @@ internal static partial class Program
 
             var chosen = plan.Blocks.Count - 1;
             Check(CountEntries(vm) == before + chosen, $"expected {chosen} new calendar entries, got {CountEntries(vm) - before}");
-            var removedWhen = $"{removedItem.Date:MM/dd} {StudyPlanText.Clock(removedItem.Start)}–{StudyPlanText.Clock(removedItem.End)}";
+            var removedWhen = WhenText.Block(removedItem.Date, StudyPlanText.Clock(removedItem.Start), StudyPlanText.Clock(removedItem.End));   // the card's form (C11)
             Check(!vm.Cards[0].Items.Any(e => e.When == removedWhen && e.Title.Contains(removedItem.Title)), "the removed block was written anyway");
             Check(vm.ShowCalendarMonth && !vm.ShowStudyPlan, "confirming did not go back to the month");
             Check(vm.Calendar.SelectedDate == plan.Blocks.Min(b => b.Date), "the month does not show the first written day");
@@ -4455,7 +4483,7 @@ internal static partial class Program
             vm.ConfirmIncomingCommand.Execute(card);
             Pump();
             Check(CountEntries(vm) == before + plan.Blocks.Count - 1, $"the inbox confirm wrote {CountEntries(vm) - before} of {plan.Blocks.Count - 1}");
-            var leftWhen = $"{left.Date:MM/dd} {StudyPlanText.Clock(left.Start)}–{StudyPlanText.Clock(left.End)}";
+            var leftWhen = WhenText.Block(left.Date, StudyPlanText.Clock(left.Start), StudyPlanText.Clock(left.End));   // the card's form (C11)
             Check(vm.Cards[0].Items.All(e => e.When != leftWhen || !e.Title.Contains(plan.TaskOf(left.TaskKey)!.Title)),
                 "the block left out was written from the inbox");
         });
@@ -5066,6 +5094,8 @@ internal static partial class Program
         // ---- request routes, the guide, the AI notes' records (design 05): Program.Routes.cs ----
         RouteTests();
         GuideChipTests();
+        DeleteListTests(); // C13
+        ChipTests(); // [C09] design 22, R20
         MailTodayTests();
         ImportantSenderTests();
         MailReportTests();
@@ -5081,11 +5111,19 @@ internal static partial class Program
         FlowTests(); // design 33, N2
         TodayRoomTests(); // 12-10 window-size rulings
         ReminderFoldTests(); // 12-10 walk-through ruling
-        ReaderSmallTests(); // 12-10 walk-through ruling, close reading
+        ReaderSmallTests(); // 12-10 walk-through ruling, intensive reading
         PlanIssueTests();
         CardRawTests();
         McpTests();
         GuidanceLabelTests();
+        PlanMaterialTests(); // design 31, part B (C20): Program.PlanMaterials.cs
+        ClashTests(); // C19, design 31 part A: Program.Clash.cs
+        FormClashTests(); // C19 step 3, design 31 R11: Program.FormClash.cs
+        DayClashTests(); // C19 step 6, design 31 R13: Program.DayClash.cs
+        MoveClashTests(); // C19 step 6b, design 31 R8b: Program.MoveClash.cs
+        DayMarkTests(); // design 58: Program.DayMarks.cs
+        StripTitleTests(); // open item 606: Program.StripTitle.cs
+        ChatCardTests(); // C12, design 22 4.1 and 7.2, design 40 section 3: Program.ChatCard.cs
         SearchTests();
         CanvasTests();
         CalendarTailTests();
@@ -5098,6 +5136,7 @@ internal static partial class Program
         UserTest1207Tests();
         PicturePdfTests();
         ContentsTests(); // design 27, R1-R7
+        ReaderSummaryLanguageTests(); // G01 (K5; design 27 §10 item 7)
         HintTests(); // design 27, R60-R62
         NamingTests(); // design 27, R10-R13
         EvidenceTests(); // design 27, R20-R31
@@ -5105,6 +5144,7 @@ internal static partial class Program
         ReaderLanguageTests(); // design 23, S10
         ModelListTests(); // design 39, Z13c and Z7 R6
         QuitTests(); // design 21, Y4, Y5
+        FoldTests(); // design 54
         AvatarRotateTests(); // design 21, Y6
         PageFailTests(); // design 21, Y7
         ButtonRoleTests(); // design 24, 3.3
@@ -5122,6 +5162,8 @@ internal static partial class Program
         PortalFileTests();
         // ---- a picture in the chat (design 07): Program.Image.cs ----
         ImageTests();
+        ImageUprightTests(); // a phone photo turned upright by its JPEG orientation (open questions 694–695)
+        NavKeyTests(); // Ctrl+1 to Ctrl+7 follow the navigation icons (open question 743)
         PolishTests();
         PortalBinTests();
         PortalDailyTests();
@@ -5526,6 +5568,7 @@ internal sealed partial class RecordingSource : IShellDataSource
     public string? IncomingConfirmed(CardItem item)
     {
         HoldConfirm?.Wait(TimeSpan.FromSeconds(10));
+        if (RefuseConfirm is { } refused) return refused; // [C12] the store refuses the write: nothing changes
         Confirmed.Add(item);
         PortalRows.Remove(item); // a decided portal card is no longer pending
         ExtraRows.Remove(item);
@@ -5687,6 +5730,12 @@ internal sealed partial class RecordingSource : IShellDataSource
         Mail.Add(new EmailAccountInfo(address, host, port, lookbackDays, unreadOnly));
         return null;
     }
+
+    /// <summary>12-14 review: what the next added account's password note is (null: nothing to say).</summary>
+    public string? NextMailNote;
+
+    public (string? Failure, string? Note) AddEmailAccountWithNote(string address, string host, int port, string secret,
+        int lookbackDays, bool unreadOnly) => (AddEmailAccount(address, host, port, secret, lookbackDays, unreadOnly), NextMailNote);
 
     public bool RemoveEmailAccount(string address)
     {

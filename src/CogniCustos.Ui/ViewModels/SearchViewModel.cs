@@ -434,7 +434,8 @@ public sealed class SearchViewModel : ObservableObject
                 return string.Format(Localizer.Get("Search.Review.Line"), parts[0], r.Page ?? 1, parts.Length > 1 ? parts[1] : string.Empty);
             default:
                 var section = Localizer.HasKey("Search.Notes." + r.Detail) ? Localizer.Get("Search.Notes." + r.Detail) : Localizer.Get("Search.Notes.Other");
-                return r.Date is { } at ? $"{section} · {at:MM/dd}{(r.Start is { } t ? $" {t:hh\\:mm}" : string.Empty)}" : section;
+                // design 25, R11 (C11): when the note was written, without a weekday
+                return r.Date is { } at ? section + " · " + (r.Start is { } t ? WhenText.Stamp(at.Date + t, today) : WhenText.StampDay(at, today)) : section;
         }
     }
 

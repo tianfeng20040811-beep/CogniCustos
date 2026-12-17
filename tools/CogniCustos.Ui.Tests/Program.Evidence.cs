@@ -50,6 +50,11 @@ internal static partial class Program
                 var rows = ex.EvidenceRows.ToList();
                 Check(rows[0].IsFound && rows[0].Line.Contains("Generalization lets", StringComparison.Ordinal)
                       && rows[1].Line == Localizer.Get("Reader.Evidence.NotFound"), $"{lang}: rows '{rows[0].Line}' / '{rows[1].Line}'");
+                // FB-17 (iii), 12-16: a point with none says the look-up did not find it, not that the page lacks it (on 1.5B it is
+                // often the look-up that missed), and sends the student to the page
+                Check(rows[1].Line.Contains(lang == Localizer.Chinese ? "没有自动找到" : "found automatically", StringComparison.Ordinal)
+                      && rows[1].Line.Contains(lang == Localizer.Chinese ? "对照原文" : "against the page", StringComparison.Ordinal),
+                    $"{lang}: a point with none reads '{rows[1].Line}'");
                 rows[0].JumpCommand.Execute(null);
                 Check(vm.Notice == string.Format(Localizer.Get("Reader.Evidence.NoPlace"), ex.Page), $"{lang}: jump says '{vm.Notice}'");
                 vm.Close();

@@ -1,7 +1,10 @@
 namespace CogniCustos.Ui.ViewModels;
 
-/// <summary>Where a material in the knowledge base came from (design 06, 6.1).</summary>
-public enum KnowledgeOrigin { Local, Portal, AiSummary, ReviewSheet, Mail, Web, Legacy }
+/// <summary>
+/// Where a material in the knowledge base came from (design 06, 6.1). Mail, Web and PortalPage: text that was read from a mail, a web
+/// page or a portal page and put into the knowledge base; PortalPage since 12-17, as its text is cleared in another place.
+/// </summary>
+public enum KnowledgeOrigin { Local, Portal, AiSummary, ReviewSheet, Mail, Web, Legacy, PortalPage }
 
 /// <param name="From">What follows "from" in the preview: the file path, the portal host, the source of saved material; else null.</param>
 /// <param name="Indexed">Passages with a vector; -1 when there is no local embedding model (nothing is said on the row).</param>

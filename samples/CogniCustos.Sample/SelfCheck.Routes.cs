@@ -17,6 +17,24 @@ internal static partial class SelfCheck
         public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
     }
 
+    /// <summary>Design 40, 10.2-4: a built-in model on this computer that only records its warm-ups.</summary>
+    private sealed class WarmScript : IConstrainedModelProvider
+    {
+        public int Warmed { get; private set; }
+        public string Id => "builtin:check-warm";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default) => Task.FromResult("""{"action":"answer","text":"好的。"}""");
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+        public Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default) => Task.FromResult(string.Empty);
+
+        public Task WarmUpAsync(string system, ConstrainedOutput output, CancellationToken ct = default)
+        {
+            Warmed++;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class CheckCloud : ICloudModelProvider
     {
         public string Endpoint => "https://api.example-cloud.com/v1";
@@ -88,6 +106,41 @@ internal static partial class SelfCheck
                            && decisions.Contains(("sent-after-consent", "model-flagged")) && decisions.Contains(("sent-unscreened", "model-error"));
             Console.WriteLine($"screen   : model flag asked and recorded, unscreened asked, ok {screenOk}");
             ok &= screenOk;
+
+            // [C09] design 22, R20 with design 40 (10.1-2): the chip reaches the panel through the overload the panel calls (with the
+            // cloud-wait progress), and one press stages one card at that date and start
+            var chipRuntime = CogniCustosRuntime.Create(Path.Combine(root, "chip"));
+            chipRuntime.AddModel(new ScriptModel((system, _) => system.Contains("意图表")
+                ? CogniCustos.Testing.CalendarCases.FrameJson("ask date=明天 time=下午三点 title=课")
+                : """{"action":"answer","text":"明天下午三点你没有课。"}"""));
+            var chipSource = new RuntimeShellDataSource(chipRuntime);
+            var chipReply = chipSource.AskReplyAsync("明天下午三点有课吗", new AskProgress()).GetAwaiter().GetResult();
+            var chipPressed = chipReply?.Chip is { } chip ? chipSource.PressChipAsync(chip.ActionId, chip.Label).GetAwaiter().GetResult() : null;
+            // a new data folder starts with one sample card (示例), so only the card titled 课 is the chip's
+            var chipCards = chipRuntime.Gate.Pending().Where(p => p.Target == PlannerTools.TargetScheduleAdd
+                                                                   && p.Payload.Contains("\"title\":\"课\"", StringComparison.Ordinal)).ToList();
+            var chipOk = chipReply?.Chip is { } shown && shown.Label.StartsWith(PromptLanguage.L("加进日历：", "Add to calendar: "), StringComparison.Ordinal)
+                         && shown.Label.EndsWith("15:00", StringComparison.Ordinal) && chipCards.Count == 1
+                         && chipCards[0].Payload.Contains("\"start\":\"15:00\"", StringComparison.Ordinal);
+            Console.WriteLine($"chip     : '{chipReply?.Chip?.Label}' through the panel's call, pressed: {chipPressed?.Answer}, cards {chipCards.Count}, ok {chipOk}");
+            ok &= chipOk;
+
+            // design 40, 10.2-4: the panel's warm-up reaches the built-in model through the data source, only with a window, once
+            var warmRuntime = CogniCustosRuntime.Create(Path.Combine(root, "warm"));
+            var warmModel = new WarmScript();
+            warmRuntime.AddModel(warmModel);
+            var warmSource = new RuntimeShellDataSource(warmRuntime);
+            warmSource.WarmUpAsk();                                   // no window: nothing
+            for (var i = 0; i < 25 && warmModel.Warmed == 0; i++) Thread.Sleep(20);
+            var warmNoWindow = warmModel.Warmed;
+            warmRuntime.WarmUpAllowed = true;
+            warmSource.WarmUpAsk();
+            warmSource.WarmUpAsk();
+            for (var i = 0; i < 100 && warmModel.Warmed == 0; i++) Thread.Sleep(20);
+            Thread.Sleep(100);
+            var warmOk = warmNoWindow == 0 && warmModel.Warmed == 1 && warmRuntime.FrameWarmUpStarted;
+            Console.WriteLine($"warm-up  : no window {warmNoWindow}, with a window asked twice {warmModel.Warmed} (frame prefix), ok {warmOk}");
+            ok &= warmOk;
         }
         catch (Exception ex)
         {

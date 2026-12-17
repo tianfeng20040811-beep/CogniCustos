@@ -29,7 +29,7 @@ public sealed partial class RuntimeShellDataSource
             var doc = byId[h.DocumentId!.Value];
             // the words to mark: those of the question that the snippet holds
             var shown = terms.Where(t => h.Snippet.Contains(t, StringComparison.OrdinalIgnoreCase)).ToList();
-            return new KnowledgeSearchRow(doc.Id.ToString(CultureInfo.InvariantCulture), doc.Name, OriginOf(doc), h.Page,
+            return new KnowledgeSearchRow(doc.Id.ToString(CultureInfo.InvariantCulture), NameOf(doc), OriginOf(doc), h.Page,
                 h.PassageId?.ToString(CultureInfo.InvariantCulture) ?? "", h.Snippet, shown, h.Via == "vector");
         }).ToList();
     }

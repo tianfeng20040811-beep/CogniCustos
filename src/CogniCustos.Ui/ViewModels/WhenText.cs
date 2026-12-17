@@ -27,6 +27,48 @@ public static class WhenText
             ? day.Date.ToString(Localizer.Get("Tasks.DateFormat"), CultureInfo.GetCultureInfo(Localizer.Current))
             : day.Date.ToString("M/d ddd", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// Design 25, S4 (R11): when something happened, in a list (mail time, read time, added, recorded), without a weekday:
+    /// "12月18日" / "18 Dec"; a day not this year and not within the next 180 days with its year: "2027年1月5日" / "5 Jan 2027".
+    /// </summary>
+    public static string StampDay(DateTime day, DateTime today) =>
+        day.ToString(Format(WithYear(day, today) ? "When.StampYear" : "When.StampDay"), CultureInfo.InvariantCulture);
+
+    /// <summary>Design 25, S4 (R11): "12月18日 14:05" / "18 Dec, 14:05"; with its year "2027年8月1日 14:05" / "1 Aug 2027, 14:05".</summary>
+    public static string Stamp(DateTime at, DateTime today) => WithYear(at, today)
+        ? StampDay(at, today) + (Localizer.Current == Localizer.English ? ", " : " ") + at.ToString("HH:mm", CultureInfo.InvariantCulture)
+        : at.ToString(Format("When.Stamp"), CultureInfo.InvariantCulture);
+
+    /// <summary>Design 25, S9 (C11): a day of the month with its month and no year: "1月1日" / "1 Jan" (the study plan's grid).</summary>
+    public static string MonthDay(DateTime day) => day.ToString(Format("When.StampDay"), CultureInfo.InvariantCulture);
+
+    /// <summary>R10 (C11): a day and a clock time the tasks page's way: "12月18日 周五 15:00" / "Fri 18 Dec, 15:00"; the day alone without one.</summary>
+    public static string DateAndTime(DateTime day, string? clock) => string.IsNullOrWhiteSpace(clock)
+        ? Date(day)
+        : Localizer.HasKey("Reminder.When.Block") ? string.Format(Localizer.Get("Reminder.When.Block"), Date(day), clock.Trim()) : Date(day) + " " + clock.Trim();
+
+    /// <summary>R10 (C11): a block on its own: "12月18日 周五 19:00–20:00" / "Fri 18 Dec, 19:00–20:00"; 全天 / All day without times.</summary>
+    public static string Block(DateTime day, string? start, string? end)
+    {
+        if (string.IsNullOrWhiteSpace(start) && string.IsNullOrWhiteSpace(end))
+            return DateAndTime(day, Localizer.HasKey("Calendar.AllDay") ? Localizer.Get("Calendar.AllDay") : null);
+        var range = TimeSpan.TryParse(start, CultureInfo.InvariantCulture, out var s) && TimeSpan.TryParse(end, CultureInfo.InvariantCulture, out var e)
+            ? StudyPlanText.TimeRange(s, e)
+            : $"{start}–{end}".Trim('–');
+        return DateAndTime(day, range);
+    }
+
+    // R11: the year is written when the day is not this year and not within the next 180 days
+    private static bool WithYear(DateTime day, DateTime today) =>
+        day.Year != today.Year && !(day.Date > today.Date && day.Date <= today.Date.AddDays(180));
+
+    // design 25, section 5 (C11): When.Stamp, When.StampDay, When.StampYear; without the language files (the command-line
+    // checks) the same forms are written here
+    private static string Format(string key) => Localizer.HasKey(key) ? Localizer.Get(key)
+        : Localizer.Current == Localizer.English
+            ? key switch { "When.Stamp" => "d MMM, HH:mm", "When.StampYear" => "d MMM yyyy", _ => "d MMM" }
+            : key switch { "When.Stamp" => "M月d日 HH:mm", "When.StampYear" => "yyyy年M月d日", _ => "M月d日" };
+
     /// <summary>"15:00–17:00", "15:00" without a usable end, 全天, or the stored text when it cannot be read.</summary>
     public static string Range(TimeSpan? start, TimeSpan? end, bool allDay, string rawTime = "")
     {

@@ -259,8 +259,16 @@ public sealed class InfoKeywords
     /// A time of day, when the text states one: "9:00", "09:00-10:30", "上午 9 点".
     /// Returns null when the message is not specific, so the caller can keep its default.
     /// </summary>
-    public (string Start, string End)? FindTime(string text)
+    public (string Start, string End)? FindTime(string text) => FindTime(text, out _);
+
+    /// <summary>
+    /// <see cref="FindTime(string)"/>; <paramref name="unsure"/> is the text of a 1:00 to 6:59 time written with no 上午/下午 or
+    /// am/pm ("3点开会", "Talk 2:00 - 4:00"). Such a time is not read (12-16 ruling, 待定_第二轮 line 500 (1), as 22a K2 rules
+    /// for pictures and notices): a mail has nobody to ask, so the task says what it wrote instead.
+    /// </summary>
+    public (string Start, string End)? FindTime(string text, out string? unsure)
     {
+        unsure = null;
         // design 39, Z13a: the marker needs a boundary ("12:30 Amirul" is not 00:30) and either case ("PM"); R1
         var range = Regex.Match(text,
             @"(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*(?<ap1>" + Ap + @")?\s*[-–~至到]\s*(?<h2>\d{1,2})[:：](?<m2>\d{2})\s*(?<ap2>" + Ap + ")?",
@@ -276,6 +284,13 @@ public sealed class InfoKeywords
                 && end is not null && string.CompareOrdinal(shared, end) < 0) start = shared;
             if (ap1.Length > 0 && ap2.Length == 0 && start is not null && Clock(range.Groups["h2"].Value, range.Groups["m2"].Value, ap1) is { } sharedEnd
                 && string.CompareOrdinal(start, sharedEnd) < 0) end = sharedEnd;
+            // 12-16 ruling (1): no am/pm at either end and a start from 1:00 to 6:59: morning or afternoon is not said
+            if (ap1.Length == 0 && ap2.Length == 0 && Unsure(range.Groups["h1"].Value))
+            {
+                unsure = range.Value.Trim();
+                return null;
+            }
+
             // R4: an end that is not after the start is not a reading
             if (start is not null && end is not null) return string.CompareOrdinal(start, end) < 0 ? (start, end) : null;
         }
@@ -294,6 +309,12 @@ public sealed class InfoKeywords
         var single = Regex.Match(text, @"(?<!\d)(?<h>\d{1,2})[:：](?<m>\d{2})\s*(?<ap>" + Ap + @")?(?!\d)", RegexOptions.IgnoreCase); // Z13a R1
         if (single.Success)
         {
+            if (single.Groups["ap"].Value.Length == 0 && Unsure(single.Groups["h"].Value))
+            {
+                unsure = single.Value.Trim();
+                return null;
+            }
+
             var start = Clock(single.Groups["h"].Value, single.Groups["m"].Value, single.Groups["ap"].Value);
             if (start is not null)
             {
@@ -311,15 +332,29 @@ public sealed class InfoKeywords
         // design 39, Z13a R3 as ruled 12-10 17:11 (coordinator): 上午、早上、凌晨 as written; 下午、晚上、傍晚 add 12; 中午 is 12 or 12:30
         // only. 「N点」 is a clock time unless (1) 以下、这、第… stand right before it, (2) a listing noun (要求、意见…) or a colon follows,
         // or (3) N is over 24. 「N点半」「N点整」「N点钟」 and a period word before it are a time whatever stands around them.
-        foreach (Match chinese in Regex.Matches(text, @"(?<p>上午|早上|凌晨|中午|下午|晚上|傍晚)?\s*(?<!\d)(?<h>\d{1,2})\s*点(?<half>半)?(?<mod>整|钟)?"))
+        foreach (Match chinese in Regex.Matches(text, @"(?<p>上午|早上|凌晨|中午|下午|晚上|傍晚|夜里|半夜|深夜|午夜)?\s*(?<!\d)(?<h>\d{1,2})\s*点(?<half>半)?(?<mod>整|钟)?"))
         {
             var period = chinese.Groups["p"].Value;
             var sure = period.Length > 0 || chinese.Groups["half"].Success || chinese.Groups["mod"].Success;
             if (!sure && (CountBefore.IsMatch(text[..chinese.Index]) || ListAfter.IsMatch(text[(chinese.Index + chinese.Length)..]))) continue;
             var hour = int.Parse(chinese.Groups["h"].Value);
             if (hour > 24) continue;   // (3)
-            if (period == "中午" && hour != 12) continue;
+            // 12-16 ruling (1): 「晚上12点」 (夜里、半夜、深夜、午夜 too) and 「24点」 end that day: 23:59, a deadline like "11:59 PM",
+            // not the next day's 00:00 (the date is read apart from the time); 「晚上12点半」 and 「凌晨12点」 say no time
+            if (hour == 24 || (hour == 12 && period is "晚上" or "夜里" or "半夜" or "深夜" or "午夜"))
+                return chinese.Groups["half"].Success ? null : ("23:59", "23:59");
+            if (hour == 12 && period == "凌晨") return null;
+            if (period is "中午" or "午夜" && hour != 12) continue;
+            // 12-16 ruling (1): 1 to 6 o'clock with no 上午/下午 is not read as the small hours any more
+            if (period.Length == 0 && Unsure(chinese.Groups["h"].Value))
+            {
+                unsure = chinese.Value.Trim();
+                return null;
+            }
+
             if (period is "下午" or "晚上" or "傍晚" && hour < 12) hour += 12;
+            // coordinator 12-16 (beside the ruling): 夜里、半夜、深夜 read 7 to 11 as the evening and 1 to 6 as written, like 凌晨
+            if (period is "夜里" or "半夜" or "深夜" && hour is >= 7 and < 12) hour += 12;
             if (hour > 23) continue;   // R4
 
             var minute = chinese.Groups["half"].Success ? 30 : 0;
@@ -331,6 +366,8 @@ public sealed class InfoKeywords
 
         static string Minutes(Group g) => g.Success ? g.Value : "00";
 
+        static bool Unsure(string h) => int.TryParse(h, out var hour) && hour is >= 1 and <= 6;
+
         static string? Clock(string h, string m, string? ap = null)
         {
             if (!int.TryParse(h, out var hour) || !int.TryParse(m, out var minute)) return null;
@@ -340,12 +377,16 @@ public sealed class InfoKeywords
             var meridiem = (ap ?? string.Empty).Replace(".", string.Empty).Trim().ToUpperInvariant();
             if (meridiem.Length > 0)
             {
-                if (hour is < 1 or > 12) return null;
                 var pm = meridiem.StartsWith("P", StringComparison.Ordinal);
+                // 12-16 ruling (1): "14:00 pm" is 14:00, the pm only said twice; "14:00 am" says two things, so nothing
+                if (pm && hour is >= 13 and <= 23) return $"{hour:00}:{minute:00}";
+                if (hour is < 1 or > 12) return null;
                 if (pm && hour < 12) hour += 12;
                 if (!pm && hour == 12) hour = 0;
             }
 
+            // 12-16 ruling (1): 24:00 ends that day, 23:59 as a deadline (like "11:59 PM")
+            if (hour == 24 && minute == 0 && meridiem.Length == 0) return "23:59";
             if (hour is < 0 or > 23) return null;
             return $"{hour:00}:{minute:00}";
         }
@@ -777,7 +818,8 @@ public sealed class InfoPoller
                     var reference = item.When ?? today;
                     var found = _keywords.FindDateWithText(item.Title + "\n" + item.Text, reference);
                     var due = found?.Date;
-                    var time = due is null ? null : _keywords.FindTime(item.Text);
+                    string? unsureTime = null;
+                    var time = due is null ? null : _keywords.FindTime(item.Text, out unsureTime);
                     // design 26 section 7 (line F's ruling 12-10 17:20, 2): a class mail is routine unless it says the class is online
                     // (an online word, a platform or a meeting link) and gives a date the program reads; then it gets a card with the
                     // link, but not when the calendar already has an entry on that day at that start. Class words are not important words
@@ -815,8 +857,10 @@ public sealed class InfoPoller
                                 due = due?.ToString("yyyy-MM-dd"),
                                 level = "mid",
                                 note = PromptLanguage.L(
-                                    $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}"),
-                                    $"Fetched from {item.Source}" + (place is null ? "" : $", place: {place}")),
+                                    $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}")
+                                    + (unsureTime is null ? "" : $"；{(isMail ? "信里" : "原文")}写的是「{unsureTime}」，没说上午还是下午"),
+                                    $"Fetched from {item.Source}" + (place is null ? "" : $", place: {place}")
+                                    + (unsureTime is null ? "" : $"; {(isMail ? "the mail" : "the text")} says \"{unsureTime}\", without morning or afternoon")),
                             })),
                         };
 

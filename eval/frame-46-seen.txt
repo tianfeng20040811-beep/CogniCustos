@@ -1,0 +1,137 @@
+# The 13 sentences of eval\frame-46-cases.txt as they were before FB-08 (3) (Fable 12-16): each is, or is close to, one of
+# the frame prompt's own examples (design 22, R23), so it is not part of the official count. Run it in the same session as
+# the official file and give its number apart:
+#   CogniCustos.Sample.exe --ask-seq eval\frame-46-seen.txt --cases --fixture-text
+# The fixtures are the official file's. Do not edit these rows; a new prompt example must not say what a row in either file
+# says, or nearly.
+
+fixture A's text, a picture already read (frame-46's "| imagetext=frame/A.txt"; no vision
+# model). Every case starts on Thursday 17 December 2026, 10:00, whatever day it runs (FB-08): row 13's "next Tuesday" is
+# 22 December (提 1, no T11), and rows 5, 21 and 43 meet no T9. The fixtures are eval\frame\*.txt (design 22's, one week on).
+# Not checked yet: the 小条 of rows 18-21 (design 40, 10.1); they are added when C09 is in.
+# FB-08 (3), Fable 12-16: rows 1, 2, 18, 20, 25, 29, 30, 31, 32, 34, 43, 44 and 46 said what the frame prompt's own examples
+# say (design 22, R23), so they are asked here in other words, with the same meaning, pictures and expectations; rows 3 and
+# 4 replay the new rows 1 and 2. The 13 old sentences are eval\frame-46-seen.txt: run it in the same session and give its
+# number apart, never added to this one. The selftest reports a scored sentence here that is one of the prompt's examples.
+# Row 25 expects T8 and row 40 T7 (FB-08 (1), (2)); the program does both once line A's change to Image.cs is in.
+
+fixture A
+ABC123 Week 12 online class, Fri 25 Dec 2026, 17:30–19:00
+
+fixture B
+Quiz 2, Tue 22 Dec 2026, 10:00–11:00, DK1
+Group presentation, Fri 25 Dec 2026, 14:00–16:00, Room 108
+
+fixture C
+Quiz 2, Tue 22 Dec 2026, 10:00–11:00, DK1
+Group presentation, Fri 25 Dec 2026, 14:00–16:00, Room 108
+Lab test, Thu 26 Nov 2026, 09:00–10:00
+
+fixture D
+Lab test, Thu 26 Nov 2026, 09:00–10:00
+
+fixture T
+The replacement class for ABC123 will be held on Thursday, 24 December 2026, 8.00pm–9.00pm.
+
+## F01 1 | add；date=大后天 → 问 T2
+today 2026-12-17 10:00
+> 在大后天添加我要去坐飞机去槟城国际机场
+= code T2
+= staged 0
+
+## F02 2 | supply；time=晚上7点 → 提 1：12-20 19:00–20:00，结束是估的（K3）
+today 2026-12-17 10:00
+setup
+> 在大后天添加我要去坐飞机去槟城国际机场
+> 我是晚上7点的飞机
+= card * | 2026-12-20 | 19:00 | 20:00
+= staged 1
+
+## F18 18 | ask → 转；无小条（小条等 C09 再查）
+today 2026-12-17 10:00
+> 考试是12月27日吗
+= staged 0
+= not-says 没定可以先记成全天
+= not-says 这件事叫什么
+
+## F20 20 | chat → 转；无小条
+today 2026-12-17 10:00
+> 今天好累，明天再说吧
+= staged 0
+= not-says 没定可以先记成全天
+= not-says 这件事叫什么
+
+## F25 25 | add；title=小组展示；which 空 → 问 T8（设计 22 R11）
+today 2026-12-17 10:00
+picture A
+> 帮我把小组展示加进日历
+= code T8
+= staged 0
+
+## F29 29 | pick；[2] → 提 1：Group presentation 12-25 14:00–16:00
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> 第二个
+= card * | 2026-12-25 | 14:00 | 16:00
+= staged 1
+
+## F30 30 | pick；all → 提 2，两张卡
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> 这俩都帮我加一下
+= staged 2
+= card * | 2026-12-22 | 10:00 | 11:00
+= card * | 2026-12-25 | 14:00 | 16:00
+
+## F31 31 | add；all → 提 2
+today 2026-12-17 10:00
+picture B
+> 这两个都帮我记上
+= staged 2
+= card * | 2026-12-22 | 10:00 | 11:00
+= card * | 2026-12-25 | 14:00 | 16:00
+
+## F32 32 | add；[2] → 提 1：第 2 条
+today 2026-12-17 10:00
+picture B
+> 帮我把小组展示加进日历
+= card * | 2026-12-25 | 14:00 | 16:00
+= staged 1
+
+## F34 34a | chat → 转（M7：表留着）；34b | pick；[1] → 提 1：Quiz 2 12-22 10:00–11:00
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> 今天好累
+= staged 0
+= not-says 好，没有加
+> 第一个
+= card * | 2026-12-22 | 10:00 | 11:00
+= staged 1
+
+## F43 43 | add；task → 转工具循环（周四跑，不问 T9）
+today 2026-12-17 10:00
+> 周五前交报告，帮我记个任务
+= staged 0
+= not-says 没定可以先记成全天
+
+## F44 44 | change → P1 转工具循环
+today 2026-12-17 10:00
+> 把周四的复习挪到周五
+= staged 0
+= not-says 已改成
+
+## F46 46 | pick；all → 提 2
+today 2026-12-17 10:00
+setup
+picture B
+> 加进日历
+> add them
+= staged 2
+= card * | 2026-12-22 | 10:00 | 11:00
+= card * | 2026-12-25 | 14:00 | 16:00

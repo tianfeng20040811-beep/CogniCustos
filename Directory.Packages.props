@@ -22,7 +22,9 @@
     <PackageVersion Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageVersion Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
     <PackageVersion Include="NAudio.WinMM" Version="2.2.1" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="8.0.10" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <!-- comes in through LLamaSharp and ModelContextProtocol; 10.0.13 has two known high-severity problems -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <!-- PDF raster + text layer for the point-read reader. Docnet wraps PDFium and hands
          back raw BGRA (no SkiaSharp), so Avalonia's own SkiaSharp 3.119 stays uncontested;
          PdfPig is pure managed and gives word boxes for region hits. -->

@@ -2,6 +2,7 @@
 title: What this app does
 asks: what can this app do; what does this app do; what can you do; what is CogniCustos
 order: 10
+about: what this app is for and what it can do
 ---
 CogniCustos is a study assistant that runs on this computer. The assistant only proposes; nothing is written until you confirm.
 

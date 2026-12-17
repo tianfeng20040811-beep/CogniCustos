@@ -13,8 +13,14 @@ public sealed record RouteDecision(RequestRoute Route, string Basis, bool Lookup
     /// <summary>The guide topics found when the message asks how to use the app.</summary>
     public IReadOnlyList<GuideHit> Guide { get; init; } = [];
 
+    /// <summary>Design 56, R5: the titles next nearest to the topic the model on this computer picked, named under the answer.</summary>
+    public IReadOnlyList<string> Near { get; init; } = [];
+
     /// <summary>The on-device model asked in step 8, by Id.</summary>
     public string? ClassifierModel { get; init; }
+
+    /// <summary>[C15] Design 22, step 13: the act the intent frame read for this turn; null when the turn did not go through a frame.</summary>
+    public string? FrameAct { get; init; }
 }
 
 public sealed record GuideRef(string Id, string Title);
@@ -88,7 +94,7 @@ public static class RequestClassifier
         // design 36, 5.4: the new guide topics (only added, never removed); 资料精读 and 发送记录 are design 25's names
         + @"语音|麦克风|图片|截图|发件人|电脑|链接|小旗|依据|导出|窗口|资料精读|发送记录|"
         + @"\b(?:calendar|events?|tasks?|reminders?|to confirm|proposals?|study plan|review sheet|reader|materials?|knowledge base|ai notes|guidance|settings|models?|cloud|privacy|outbound|portal|mail|language|shortcuts?|import|data folder|update|assistant|"
-        + @"voice|microphone|pictures?|screenshots?|senders?|computer|links?|flags?|export|window|close reading|sending record)\b",
+        + @"voice|microphone|pictures?|screenshots?|senders?|computer|links?|flags?|export|window|intensive reading|close reading|sending record)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -132,9 +138,27 @@ public static class RequestClassifier
 
     private static bool AsksAssistant(string s) => ForMe.IsMatch(s) && CogniCustosRuntime.NamesAction(s);
 
-    /// <summary>Design 36, 5.4: the sentence opens by asking how.</summary>
+    /// <summary>Design 56, R7: the sentence asks the assistant to do something for the student ("帮我 …", "please …"), whatever it is.</summary>
+    internal static bool AsksForMe(string s) => ForMe.IsMatch(s);
+
+    /// <summary>
+    /// Design 36, 5.4: the sentence opens by asking how. FB-09 (12-16 Fable): 怎么还、怎么没、怎么不、怎么又、怎么会、怎么办、怎么样、
+    /// 怎么回事 ask why or what now, not how to do it. Coordinator 12-17: 还原 and 办理 are verbs (「怎么还原删掉的任务」), and
+    /// 怎么样 only when it stands alone (「怎么样了」「怎么样？」「怎么样，…」); 「怎么样才能…」「怎么样把…」 still ask how.
+    /// </summary>
     private static readonly Regex HowOpening = new(
-        @"^\s*(?:请问\s*)?(?:怎么|如何|怎样|要怎么|该怎么)|^\s*how (?:do|can|should) i\b|^\s*how to\b",
+        @"^\s*(?:请问\s*)?(?:(?:要|该)?怎么(?!还(?!原)|没|不|又|会|办(?!理)|样(?=[了啊呀呢吗嘛？?，,。！!\s]|$)|回事)|如何|怎样)"
+        + @"|^\s*how (?:do|can|should) i\b|^\s*how to\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Design 42, 5.4 (12-16): the tasks topic's word. X1 "How do I add a deadline?" named no word of <see cref="AppNoun"/>, so
+    /// the intent frame sorted it (3B read it as an add; the built-in model took 8.5 s cold). Only a sentence that opens by
+    /// asking how and names no date or time counts it: "有没有截止日期？" asks about the student's own deadlines. "ddl" only as
+    /// a whole word ("middle").
+    /// </summary>
+    private static readonly Regex DeadlineNoun = new(
+        @"截止|期限|\b(?:deadlines?|due dates?|ddls?)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex SmallTalkWords = new(
@@ -168,10 +192,11 @@ public static class RequestClassifier
         // review 12-11: m2, a time is read the way the calendar reads it ("15:00", "8:00", "三点" too); m3, a later sentence that
         // asks outright ("…？帮我加一下", "…? Can you just add it for me") is a request, not a how question
         var timed = ListPoint.Replace(t, " ");
-        var howFirst = changing && HowOpening.IsMatch(t) && RelativeDates.Hint(timed, DateTime.Today).Length == 0 && SpokenTimes.Hint(timed).Length == 0
-                       && IntentFrame.AllTimes(timed).Count == 0 && !BareHour.IsMatch(timed) && ImageEvents.DatesIn(timed, DateTime.Today).Count == 0
-                       && !LaterSentenceAsks(t);
-        if ((!changing || howFirst) && IsHowTo(t, out var strong, out var operational))
+        bool PlainHow() => HowOpening.IsMatch(t) && RelativeDates.Hint(timed, DateTime.Today).Length == 0 && SpokenTimes.Hint(timed).Length == 0
+                           && IntentFrame.AllTimes(timed).Count == 0 && !BareHour.IsMatch(timed) && ImageEvents.DatesIn(timed, DateTime.Today).Count == 0
+                           && !LaterSentenceAsks(t);
+        var howFirst = changing && PlainHow();
+        if ((!changing || howFirst) && (IsHowTo(t, out var strong, out var operational) || (DeadlineNoun.IsMatch(t) && PlainHow())))
         {
             var guide = searchGuide(t);
             if (strong) return new RouteDecision(RequestRoute.HowTo, "howto-app", false, true, true) { Guide = guide };
@@ -245,7 +270,7 @@ public static class RequestClassifier
     public static RouteDecision FromFrame(IntentFrameValue frame, string message, Func<string, IReadOnlyList<GuideHit>> searchGuide, string? model)
     {
         RouteDecision Made(RequestRoute route, string basis, bool lookup, bool hold, bool guidance) =>
-            new(route, basis, lookup, hold, guidance) { ClassifierModel = model };
+            new(route, basis, lookup, hold, guidance) { ClassifierModel = model, FrameAct = frame.Act };
         switch (frame.Act)
         {
             case "ask":
@@ -293,6 +318,22 @@ public static class OnDevice
         var name = provider.Id.Contains(':') ? provider.Id[(provider.Id.IndexOf(':') + 1)..] : provider.Id;
         if (LocalModelService.IsHostedModel(name)) return false;
         return provider is not INetworkModel network || ModelPlacement.IsLoopback(network.BaseUrl);
+    }
+
+    /// <summary>
+    /// Design 42, R1: the model a turn uses (the first of a fallback chain) is on this computer and under 3 billion parameters:
+    /// the built-in model, or a local model whose name shows a size below 3B. A name that shows no size is not small.
+    /// </summary>
+    public static bool IsSmall(IModelProvider provider) => IsUnder(provider, 3.0);
+
+    /// <summary>The same for another size: on this computer, and the built-in model or a name that shows fewer billions of parameters.</summary>
+    public static bool IsUnder(IModelProvider provider, double billions)
+    {
+        var used = provider is FallbackModelProvider chain ? chain.Primary : provider;
+        if (!Is(used)) return false;
+        if (used.Id.StartsWith("builtin:", StringComparison.Ordinal)) return true;
+        var name = used.Id.Contains(':') ? used.Id[(used.Id.IndexOf(':') + 1)..] : used.Id;
+        return EvidencePick.SizeOf(name) is { } size && size < billions;
     }
 
     /// <summary>The first such reasoning model in the router; availableOnly false skips the availability question.</summary>

@@ -8,8 +8,8 @@ public sealed record GuideRef(string Id, string Title);
 
 /// <summary>
 /// How a request was sorted and what the turn did (design 05, L1), as codes; the words come from the
-/// language files. Kind: study-plan command how-to materials planner chat other. Did: "" guide
-/// guide-verbatim guide-none selfdocs passages proposals no-proposal unsorted.
+/// language files. Kind: study-plan command how-to materials planner chat other mail. Did: "" guide
+/// guide-verbatim guide-none selfdocs passages proposals no-proposal unsorted mail.
 /// </summary>
 public sealed record AnswerRoute(string Kind, string Did, int Count = 0, IReadOnlyList<GuideRef>? Guide = null,
     string Basis = "", string? ClassifierModel = null, string? Check = null, int? CheckMs = null);
@@ -35,7 +35,7 @@ public static class RouteText
     private static string Did(AnswerRoute route) => route.Did switch
     {
         "" => string.Empty,
-        "guide" or "passages" or "proposals" => string.Format(Localizer.Get("Assistant.Route.Did." + route.Did), route.Count),
+        "guide" or "passages" or "proposals" or "mail" => string.Format(Localizer.Get("Assistant.Route.Did." + route.Did), route.Count),
         _ => Localizer.Get("Assistant.Route.Did." + route.Did),
     };
 
@@ -57,13 +57,24 @@ public static class RouteText
         _ => string.Empty,
     };
 
-    /// <summary>"分类：按规则（要求改动）" / "分类：本机模型 qwen2.5:3b 判断的".</summary>
+    /// <summary>"分类：按规则（要求改动）" / "分类：本机模型 qwen2.5:3b 判断的" / "分类：本机模型 qwen2.5:3b 读出的意图（是提问）".</summary>
     public static string Basis(AnswerRoute route) => route.Basis switch
     {
         "model" => string.Format(Localizer.Get("Assistant.Route.Tip.Model"), Short(route.ClassifierModel)),
         "undecided" or "" => Localizer.Get("Assistant.Route.Tip.Undecided"),
+        _ when ReadByModel(route) => string.Format(Localizer.Get("Assistant.Route.Tip.Frame"), Short(route.ClassifierModel),
+            Localizer.Get("Assistant.Route.Basis." + route.Basis)),
         _ => string.Format(Localizer.Get("Assistant.Route.Tip.Rule"), Localizer.Get("Assistant.Route.Basis." + route.Basis)),
     };
+
+    /// <summary>
+    /// Design 22, section 5 (C10): an intent the local model read (frame-*) names that model, not "by rule"; "frame-light" (not read on a
+    /// slow computer) and "frame-failed" (the model read nothing) were sorted by the program's rules. Designs 56 and 57: so are a guide topic
+    /// the model picked and a text it took for one to translate or reword.
+    /// </summary>
+    private static bool ReadByModel(AnswerRoute route) =>
+        (route.Basis is "guide-pick" or "text-back" || route.Basis.StartsWith("frame-", StringComparison.Ordinal) && route.Basis is not ("frame-light" or "frame-failed"))
+        && !string.IsNullOrEmpty(route.ClassifierModel);
 
     private static string Short(string? id) => id is null ? string.Empty : id.Contains(':') ? id[(id.IndexOf(':') + 1)..] : id;
 }

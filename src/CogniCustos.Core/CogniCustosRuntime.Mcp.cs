@@ -60,6 +60,12 @@ public sealed partial class CogniCustosRuntime
         }
     }
 
+    /// <summary>
+    /// FB-32 (Fable 12-16, design 21 X8), for the self-test only: stands in for the MCP layer's call, so a layer that breaks after
+    /// its tool already ran can be played. Null (always, outside the self-test): the real layer.
+    /// </summary>
+    public Func<string, IReadOnlyDictionary<string, string>, CancellationToken, Task<ToolResult>>? McpCallForTests { get; set; }
+
     /// <summary>One tool call: through MCP when on and working, otherwise straight to the registry.</summary>
     public async Task<ToolResult> CallToolAsync(string name, IReadOnlyDictionary<string, string> args, CancellationToken ct = default)
     {
@@ -70,7 +76,7 @@ public sealed partial class CogniCustosRuntime
             var proposalsBefore = Gate.All().Count;
             try
             {
-                return await layer.InvokeAsync(name, args, ct).ConfigureAwait(false);
+                return await (McpCallForTests is { } played ? played(name, args, ct) : layer.InvokeAsync(name, args, ct)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

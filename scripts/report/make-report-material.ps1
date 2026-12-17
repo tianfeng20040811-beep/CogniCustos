@@ -115,11 +115,26 @@ if (Test-Path $csv) {
 }
 [IO.File]::WriteAllLines((Join-Path $Out '04_界面截图清单.md'), $list, (New-Object Text.UTF8Encoding $false))
 
-Write-Host "09: who did what, from git (account names only; the group maps them to members)"
+Write-Host "09: who did what, from git (accounts as neutral labels; the group maps them to members)"
+# 12-17 (line C; the coordinator gave no answer within five minutes, so the recommendation went in, noted in 待定): an account name
+# can carry a real name or a date of birth, and the material has no real names (README, section 3). Every account gets a label,
+# A for the most commits over the whole repository, then B, C ...; which account each label is goes to this script's output only,
+# never into -Out, and the group fills in the members (H-k).
+$accountLabel = [ordered]@{}
+function Get-AccountLabel([string]$name) {
+    if (-not $accountLabel.Contains($name)) {
+        $n = $accountLabel.Count
+        $accountLabel[$name] = 'Account ' + $(if ($n -lt 26) { [string][char](65 + $n) } else { [string]($n + 1) })
+    }
+    return $accountLabel[$name]
+}
+foreach ($row in (git -C $root shortlog -sn HEAD)) {
+    if ($row.Trim() -match '^(\d+)\s+(.+)$') { [void](Get-AccountLabel $Matches[2]) }
+}
 $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add('# Who did what: evidence from git')
 $lines.Add('')
-$lines.Add("Generated at commit ``$($head.Substring(0, 7))``. Git account names only; which member each account belongs to is filled in by the group (H-k).")
+$lines.Add("Generated at commit ``$($head.Substring(0, 7))``. Git accounts appear as neutral labels, Account A for the most commits over the whole repository; the script prints which account each label is when it runs, and the group fills in which member that is (H-k).")
 $lines.Add('')
 $lines.Add('| Project | Main files (most changed) | First commit by | Commits per account |')
 $lines.Add('|---|---|---|---|')
@@ -127,13 +142,15 @@ $slnx = Get-Content (Join-Path $root 'CogniCustos.slnx') -Raw
 foreach ($m in [regex]::Matches($slnx, 'Path="([^"]+)\.csproj"')) {
     $dir = Split-Path $m.Groups[1].Value
     $name = Split-Path $m.Groups[1].Value -Leaf
-    $first = (git -C $root log --reverse --format=%an -- $dir | Select-Object -First 1)
-    $counts = (git -C $root shortlog -sn HEAD -- $dir) | ForEach-Object { $_.Trim() -replace '^(\d+)\s+(.+)$', '$2 $1' }
+    $first = Get-AccountLabel (git -C $root log --reverse --format=%aN -- $dir | Select-Object -First 1)
+    $counts = (git -C $root shortlog -sn HEAD -- $dir) | ForEach-Object { if ($_.Trim() -match '^(\d+)\s+(.+)$') { "$(Get-AccountLabel $Matches[2]) $($Matches[1])" } }
     $top = (git -C $root log --format= --name-only -- $dir) | Where-Object { $_ -match '\.(cs|axaml)$' } |
         Group-Object | Sort-Object Count -Descending | Select-Object -First 3 | ForEach-Object { '`' + (Split-Path $_.Name -Leaf) + '`' }
     $lines.Add("| $name | $($top -join ', ') | $first | $($counts -join '; ') |")
 }
 [IO.File]::WriteAllLines((Join-Path $Out '09_谁做了什么_证据.md'), $lines, (New-Object Text.UTF8Encoding $false))
+Write-Host "   account labels (here only, not in -Out):"
+foreach ($pair in $accountLabel.GetEnumerator()) { Write-Host "     $($pair.Value) = $($pair.Key)" }
 
 $mmdc = Get-Command mmdc -ErrorAction SilentlyContinue
 foreach ($mmd in (Get-ChildItem $Out -Filter *.mmd)) {

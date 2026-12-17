@@ -96,12 +96,14 @@ internal static class AppRuntime
                 $"设置里的数据文件夹现在找不到（{missingDataRoot}），这次先用默认的数据文件夹（{runtime.Root}）。接上那个盘后重新打开程序，就会用回它。",
                 $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
 
-        // design 39, Z2 (R5): a saved key or app password this computer cannot open is said once at start
-        var unreadableMail = runtime.EmailAccounts.Accounts.Count(a => runtime.EmailAccounts.SecretUnreadable(a.Address));
-        if (runtime.CloudModels.KeyUnreadable || unreadableMail > 0)
+        // design 39, Z2 (R5): a saved cloud key this computer cannot open is said once at start.
+        // 12-14 ruling: the mail app passwords are not mentioned. R35 hides the block where they are entered, and the app
+        // does not read mail with these accounts, so a password it cannot open changes nothing and the student would have
+        // nowhere to enter it again. Put the mail half back when that block is shown again.
+        if (runtime.CloudModels.KeyUnreadable)
             StartupNotices.Add(PromptLanguage.L(
-                "这台电脑读不出保存的" + (runtime.CloudModels.KeyUnreadable ? "云端模型密钥" : "") + (runtime.CloudModels.KeyUnreadable && unreadableMail > 0 ? "和" : "") + (unreadableMail > 0 ? "邮箱应用密码" : "") + "，请在设置里重新填写。",
-                "The saved " + (runtime.CloudModels.KeyUnreadable ? "cloud model key" : "") + (runtime.CloudModels.KeyUnreadable && unreadableMail > 0 ? " and " : "") + (unreadableMail > 0 ? "mail app password" : "") + " cannot be read on this computer. Enter it again in Settings."));
+                "这台电脑读不出保存的云端模型密钥，请在设置里重新填写。",
+                "The saved cloud model key cannot be read on this computer. Enter it again in Settings."));
 
         // review S8 (12-07): the built-in model will be copied to a plain-English folder before its first answer: said now, before the copy
         if (runtime.LocalModels.Settings.LocalModelSource == "builtin"
@@ -214,7 +216,9 @@ internal static class AppRuntime
     /// available and only if one is already installed. This is what makes a fresh demo folder
     /// able to answer questions without a configuration step; it changes no settings on disk.
     /// </summary>
-    public static void BorrowLocalModel(CogniCustosRuntime runtime)
+    /// <param name="handler">Only for the sample check: answers Ollama's calls instead of a real Ollama, and sees whether
+    /// Ollama was asked at all (5d74b0f's check on tf/post-s1 reads the contacts record, which this branch does not have).</param>
+    public static void BorrowLocalModel(CogniCustosRuntime runtime, HttpMessageHandler? handler = null)
     {
         try
         {
@@ -224,10 +228,15 @@ internal static class AppRuntime
                 p.Role == ModelRole.Reasoning && p.IsAvailable && p is not ICloudModelProvider);
             if (already) return;
 
+            // 12-14 ruling, as the commands' NamedModel.BorrowWhenNone: only from Ollama on this computer. An address on another
+            // computer is not even asked (design 45, 1-7 C: nothing goes there until Ollama is turned on), and a model borrowed from
+            // it would answer without the check before sending (design 04, G15 wraps only the one chosen in Settings)
+            if (!runtime.LocalModels.OllamaIsLocal) return;
+
             // a list answered within 2 s is Ollama running (its availability now also asks for one named model); at the address the
             // settings name (design 36, 5.4: a closed port there means no Ollama, it used to borrow from the default address anyway)
             var url = runtime.LocalModels.OllamaBaseUrl;
-            var probe = new OllamaModelProvider(url, "probe");
+            var probe = new OllamaModelProvider(url, "probe", handler: handler);
             IReadOnlyList<string> listed;
             using (var quick = new CancellationTokenSource(OllamaModelProvider.ProbeTimeout))
                 listed = probe.ListModelsAsync(quick.Token).GetAwaiter().GetResult();
@@ -241,7 +250,7 @@ internal static class AppRuntime
 
             if (string.IsNullOrWhiteSpace(pick)) return;
 
-            runtime.AddModel(new OllamaModelProvider(url, pick));
+            runtime.AddModel(new OllamaModelProvider(url, pick, handler: handler));
             Console.WriteLine($"borrowed local model: {pick}");
         }
         catch

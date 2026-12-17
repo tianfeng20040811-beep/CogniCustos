@@ -2,6 +2,7 @@
 title: Have a week of study planned
 asks: how do I get a study plan; how to plan my study; how does the study plan work; how do I make a revision plan; how far ahead does it plan
 order: 60
+about: letting the assistant lay out what to study each day of the week
 ---
 1. On **Today** or **Tasks** click **Plan my study**, or tell the assistant "plan my revision for this week".
 2. The program drafts a plan from your tasks, deadlines, existing entries and your **Guidance for the assistant**, for the next 7 days only and without a model.

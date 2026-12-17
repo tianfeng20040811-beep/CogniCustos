@@ -1,0 +1,25 @@
+# Second layer of the materials search (design 40, 10.3; C18). UTF-8. Rows 13 on, after kb-12's 12 rows, which do not change.
+# Library S: only eval\evidence\ABC123_L3.pdf is in the knowledge base. A fresh data folder, "UseThunderbird": false, then
+#   CogniCustos.Sample.exe --kb-import eval\evidence\ABC123_L3.pdf
+#   CogniCustos.Sample.exe --ask-seq eval\kb-model-S.txt
+# Each library is in a data folder of its own. Each question is its own conversation.
+# Above each question: "# row | stage | source | answer language | who writes the answer | must contain".
+# The stage expected is "model" on every row (the first pass and the glossary find nothing). A row found by the first pass or
+# the glossary is written down as it was and does not count for the second layer. Per run, three things are written down: the
+# rows found, model-words, and the median keywords-ms.
+
+
+# 19 | model | 第 2 页 | 中文 | 模型 | —
+后进先出是什么意思？
+
+# 20 | model | 第 2 页 | 中文 | 模型 | —
+递归太深为什么会把内存用完？
+
+# 21 | model | 第 3 页 | 中文 | 模型 | —
+打印机按什么顺序处理文件？
+
+# 22 | model | 第 3 页 | 中文 | 模型 | —
+环形缓冲区有什么用？
+
+# 23 | model | 第 3 页 | 中文 | 模型 | —
+广度优先搜索用的是哪种结构？

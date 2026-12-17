@@ -48,7 +48,7 @@ internal static partial class Program
             var rows = vm.PortalBin.Bin.ToList();
             Check(rows.Count == 2 && rows.Count(r => r.IsCard) == 1, "the bin rows are wrong");
             Check(rows.First(r => !r.IsCard).Title == string.Format(Localizer.Get("Portal.Bin.PagesTitle"),
-                rows.First(r => !r.IsCard).Row.ReadAt!.Value.ToString("MM/dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), 6), "the pages row is not worded");
+                WhenText.Stamp(rows.First(r => !r.IsCard).Row.ReadAt!.Value, DateTime.Today), 6), "the pages row is not worded");   // R11 (C11)
 
             // 立即删除 asks once, then deletes that one entry
             rows.First(r => !r.IsCard).DeleteCommand.Execute(null);

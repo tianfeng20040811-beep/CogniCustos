@@ -676,6 +676,22 @@ internal static partial class Measure
         return new string(info.Where(c => char.IsLetterOrDigit(c) || c is '.' or '+' or '-').ToArray());
     }
 
+    /// <summary>
+    /// FB-21 (12-16): the line after build, model and time (design 34, 5.5): the version of the Ollama on this computer that the run
+    /// met (GET /api/version). Ollama updates itself (0.40.19 became 0.40.22 between two runs in December), so a tier whose runs met
+    /// two versions during 18-21 December is run again whole. Only an Ollama on this computer is asked; its address is not printed.
+    /// </summary>
+    internal static string OllamaLine(string? baseUrl = null)
+    {
+        string url;
+        try { url = baseUrl ?? SettingsStore.Load(Path.Combine(DataHome.Resolve(), "state", "settings.json")).OllamaBaseUrl; }
+        catch { url = new AppSettings().OllamaBaseUrl; }
+        url = url.TrimEnd('/');
+        if (!IsThisComputer(url)) return "ollama: not on this computer, not asked";
+        using var http = new HttpClient { BaseAddress = new Uri(url + "/"), Timeout = TimeSpan.FromSeconds(3) };
+        return "ollama: " + (OllamaVersion(http) ?? "not answering");
+    }
+
     private static string Registry(string key, string value)
     {
         try

@@ -176,6 +176,9 @@ public sealed partial class KnowledgeViewModel
                 KnowledgeOrigin.AiSummary => Localizer.Get("Knowledge.Preview.From.AiSummary"),
                 KnowledgeOrigin.ReviewSheet => Localizer.Get("Knowledge.Preview.From.Review"),
                 KnowledgeOrigin.Legacy => Localizer.Get("Knowledge.Preview.From.Legacy"),
+                KnowledgeOrigin.Mail => string.Format(Localizer.Get("Knowledge.Preview.From.Mail"), info.From ?? info.Name),
+                KnowledgeOrigin.Web => string.Format(Localizer.Get("Knowledge.Preview.From.Web"), info.From ?? info.Name),
+                KnowledgeOrigin.PortalPage => string.Format(Localizer.Get("Knowledge.Preview.From.PortalPage"), info.From ?? info.Name),
                 _ => string.Format(Localizer.Get("Knowledge.Preview.From.Raw"), info.From ?? info.Name),
             };
         }

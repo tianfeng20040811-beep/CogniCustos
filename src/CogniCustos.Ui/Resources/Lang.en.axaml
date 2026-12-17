@@ -180,7 +180,7 @@
   <x:String x:Key="Review.Export.Done">Exported to {0}.</x:String>
   <x:String x:Key="Review.Export.Failed">Export failed:</x:String>
   <x:String x:Key="Review.Empty.Title">The review sheet is empty</x:String>
-  <x:String x:Key="Review.Empty.Body">After asking about a part in Close reading, click "Add to review sheet" under the explanation. Only a one-line key point is shown here, so you can go over a whole course quickly; the full explanation is one click away.</x:String>
+  <x:String x:Key="Review.Empty.Body">After asking about a part in Intensive reading, click "Add to review sheet" under the explanation. Only a one-line key point is shown here, so you can go over a whole course quickly; the full explanation is one click away.</x:String>
   <x:String x:Key="Review.LoadFailed">Could not read the review sheet:</x:String>
   <x:String x:Key="Review.SaveFailed">Could not save:</x:String>
   <x:String x:Key="Review.Error.EmptyPoint">The key point cannot be empty.</x:String>
@@ -191,7 +191,7 @@
   <x:String x:Key="Reader.InReview">On the review sheet</x:String>
   <x:String x:Key="Reader.ReviewFailed">Could not add it to the review sheet:</x:String>
   <x:String x:Key="Prompt.LectureKeyPoint.Title">Review key point</x:String>
-  <x:String x:Key="Prompt.LectureKeyPoint.Purpose">Condenses a close-reading explanation into the one line the review sheet shows. Without a model, a sentence is cut from the explanation instead and marked as such.</x:String>
+  <x:String x:Key="Prompt.LectureKeyPoint.Purpose">Condenses an intensive-reading explanation into the one line the review sheet shows. Without a model, a sentence is cut from the explanation instead and marked as such.</x:String>
   <x:String x:Key="Prompt.LectureKeyPoint.Instruction">Instruction</x:String>
   <x:String x:Key="Demo.Reader.KeyPoint">Exams ask you to apply the rule to a similar case: learn the rule together with its example.</x:String>
   <x:String x:Key="Demo.Review.P1">include always runs; extend only runs when its condition holds.</x:String>
@@ -300,7 +300,7 @@
   <x:String x:Key="Help.Inbox">To confirm: everything the assistant and the mail, portal and web reads proposed. Confirm, edit or ignore each one.</x:String>
   <x:String x:Key="Help.Sandbox">AI notes: what the AI wrote down for itself and what it did. You can rewrite any of it.</x:String>
   <x:String x:Key="Help.Privacy">Privacy: before anything goes to a cloud model it is checked on this computer; the sending record is under Settings › Privacy settings.</x:String>
-  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+6 switch pages, Enter sends a question, Shift+Enter starts a new line, Esc closes the top window; in Close reading, after boxing text, keys 1 to 9 run the quick actions.</x:String>
+  <x:String x:Key="Help.Keys">Keys: Ctrl+1 to Ctrl+7 switch pages, Enter sends a question, Shift+Enter starts a new line, Esc closes the top window; in Intensive reading, after boxing text, keys 1 to 9 run the quick actions.</x:String>
   <x:String x:Key="Study.OpenFile">Open a document</x:String>
   <x:String x:Key="Inbox.Title">To confirm</x:String>
   <x:String x:Key="Inbox.Hint">The assistant and the automatic reads can only propose. Nothing reaches your calendar or tasks until you confirm it. Click one to see the details and decide.</x:String>
@@ -703,7 +703,7 @@
 
   <!-- settings page -->
   <x:String x:Key="Settings.Title">Settings</x:String>
-  <x:String x:Key="Settings.Subtitle">Models, Close reading quick actions, mail and web sources, privacy. Changes are kept on this computer.</x:String>
+  <x:String x:Key="Settings.Subtitle">Models, Intensive reading quick actions, mail and web sources, privacy. Changes are kept on this computer.</x:String>
   <x:String x:Key="Settings.Placeholder">Settings content area (not implemented yet)</x:String>
   <x:String x:Key="Section.General">General</x:String>
   <x:String x:Key="Section.Model">Model configuration</x:String>
@@ -744,7 +744,7 @@
   <x:String x:Key="Tip.CalendarPending">Calendar mode is not implemented yet</x:String>
   <!-- point-read reader -->
   <x:String x:Key="Tile.ReadFile">Read a file</x:String>
-  <x:String x:Key="Reader.Title">Close reading</x:String>
+  <x:String x:Key="Reader.Title">Intensive reading</x:String>
   <x:String x:Key="Reader.Summary">Summary</x:String>
   <x:String x:Key="Reader.Contents">Page index</x:String>
   <x:String x:Key="Reader.Reading">Reading the whole file…</x:String>
@@ -846,6 +846,9 @@
   <x:String x:Key="Mail.Detail.AttachmentsNote">names only, not downloaded</x:String>
   <x:String x:Key="Mail.Detail.AttachmentsMore">and others, {0} in all</x:String>
   <x:String x:Key="Mail.Detail.Evidence">In the mail's words: {0}</x:String>
+  <x:String x:Key="Fold.MailDetails">Mail details</x:String>
+  <x:String x:Key="Fold.MailText">Mail text</x:String>
+  <x:String x:Key="Fold.Writes.Many">{0} items: {1}</x:String>
   <x:String x:Key="Mail.Detail.Writes">Confirming writes</x:String>
   <x:String x:Key="Mail.Detail.Open">View the mail text</x:String>
   <x:String x:Key="Mail.Source.Folder">Mail folder "{0}"</x:String>
@@ -1053,14 +1056,14 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Prompt.Privacy.Purpose">Runs before anything leaves the machine. Locked: weakening it would weaken the gate itself.</x:String>
   <x:String x:Key="Prompt.Privacy.System">System instruction</x:String>
   <x:String x:Key="Prompt.Privacy.Question">Question plus the text</x:String>
-  <x:String x:Key="Prompt.LecturePersona.Title">Close reading: persona</x:String>
+  <x:String x:Key="Prompt.LecturePersona.Title">Intensive reading: persona</x:String>
   <x:String x:Key="Prompt.LecturePersona.Purpose">The senior-student voice for the outline pass and every question in the reader.</x:String>
   <x:String x:Key="Prompt.LecturePersona.Persona">Persona</x:String>
-  <x:String x:Key="Prompt.LectureOutline.Title">Close reading: outline instruction</x:String>
+  <x:String x:Key="Prompt.LectureOutline.Title">Intensive reading: outline instruction</x:String>
   <x:String x:Key="Prompt.LectureOutline.Purpose">Appended to the whole-file corpus; asks for a summary and a page index.</x:String>
   <x:String x:Key="Prompt.LectureOutline.Instruction">Instruction</x:String>
   <x:String x:Key="Prompt.LectureOutline.Format">Output contract</x:String>
-  <x:String x:Key="Prompt.LectureVision.Title">Close reading: describe a region</x:String>
+  <x:String x:Key="Prompt.LectureVision.Title">Intensive reading: describe a region</x:String>
   <x:String x:Key="Prompt.LectureVision.Purpose">Only when the selected box has no text layer (scanned page, chart, photo).</x:String>
   <x:String x:Key="Prompt.LectureVision.Instruction">Instruction</x:String>
   <x:String x:Key="Prompt.ChatTemplate.Title">Local chat template</x:String>
@@ -1106,7 +1109,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Settings.Email.All">everything</x:String>
   <x:String x:Key="Settings.Email.Added">added {0}</x:String>
   <x:String x:Key="Settings.Email.Removed">removed {0}</x:String>
-  <x:String x:Key="Settings.Email.EmptyNote">No accounts yet: add a mailbox and the daily read will read its messages from the last few days.</x:String>
+  <x:String x:Key="Settings.Email.EmptyNote">No accounts yet. You can save an email account and its app password here and test the server. The app reads mail from Thunderbird and mail folders; it does not fetch mail with these accounts yet.</x:String>
   <x:String x:Key="Settings.Web.Added">added</x:String>
   <x:String x:Key="Settings.Web.Removed">removed</x:String>
   <x:String x:Key="Settings.Web.EmptyNote">No sites yet: add an announcements or course page and the daily read reads its text only, never writing anything back.</x:String>
@@ -1289,14 +1292,18 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Assistant.Route.Kind.planner">Scheduling and tasks</x:String>
   <x:String x:Key="Assistant.Route.Kind.chat">Chat</x:String>
   <x:String x:Key="Assistant.Route.Kind.other">Other</x:String>
+  <x:String x:Key="Assistant.Route.Kind.mail">Mail</x:String>
   <x:String x:Key="Assistant.Route.Did.guide">guide topics used: {0}</x:String>
   <x:String x:Key="Assistant.Route.Did.guide-verbatim">the guide as written</x:String>
+  <x:String x:Key="Assistant.Route.Did.guide-page">the guide as written</x:String>
+  <x:String x:Key="Assistant.Route.Did.guide-names">the guide as written</x:String>
   <x:String x:Key="Assistant.Route.Did.guide-none">not found in the guide</x:String>
   <x:String x:Key="Assistant.Route.Did.selfdocs">from the app's own notes and code</x:String>
   <x:String x:Key="Assistant.Route.Did.passages">passages from your documents: {0}</x:String>
   <x:String x:Key="Assistant.Route.Did.proposals">proposals under To confirm: {0}</x:String>
   <x:String x:Key="Assistant.Route.Did.no-proposal">no proposal made</x:String>
   <x:String x:Key="Assistant.Route.Did.unsorted">type not recognised, handled as a general request</x:String>
+  <x:String x:Key="Assistant.Route.Did.mail">{0} emails listed</x:String>
   <x:String x:Key="Assistant.Route.Tip.Head">This line says: the kind of request, who actually answered, and what was done</x:String>
   <x:String x:Key="Assistant.Route.Tip.Rule">Sorted by rule ({0})</x:String>
   <x:String x:Key="Assistant.Route.Tip.Model">Sorted by the local model {0}</x:String>
@@ -1305,10 +1312,13 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Assistant.Route.Basis.plan-request">asks for a study plan</x:String>
   <x:String x:Key="Assistant.Route.Basis.howto-app">asks about this app</x:String>
   <x:String x:Key="Assistant.Route.Basis.howto-guide">matches a guide topic</x:String>
+  <x:String x:Key="Assistant.Route.Basis.guide-pick">asks how to use this app</x:String>
+  <x:String x:Key="Assistant.Route.Basis.text-back">wants a text it brought translated or reworded</x:String>
   <x:String x:Key="Assistant.Route.Basis.change-request">asks for a change</x:String>
   <x:String x:Key="Assistant.Route.Basis.question">a question</x:String>
   <x:String x:Key="Assistant.Route.Basis.statement-with-time">a statement with a date or time</x:String>
   <x:String x:Key="Assistant.Route.Basis.small-talk">a greeting or thanks</x:String>
+  <x:String x:Key="Assistant.Route.Basis.mail-rule">asks about mail received</x:String>
   <x:String x:Key="Help.Guide.Hint">Pick a topic for the steps, or just ask the assistant, for example "How do I add a calendar entry?"</x:String>
   <x:String x:Key="Help.Guide.Back">‹ All topics</x:String>
   <x:String x:Key="Help.Guide.Missing">This copy has no guide files; a short note on each page follows.</x:String>
@@ -1323,9 +1333,47 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Prompt.Route.Title">Request classification</x:String>
   <x:String x:Key="Prompt.Route.Purpose">When the rules cannot tell the type, the model on this computer picks one of four words. Locked: the program dispatches on these words.</x:String>
   <x:String x:Key="Prompt.Route.System">Classification instruction</x:String>
+  <x:String x:Key="Prompt.GuidePick.Title">Finding the guide topic</x:String>
+  <x:String x:Key="Prompt.GuidePick.Purpose">The model on this computer picks one of the nearest guide topics, so that no model makes up buttons. Locked: the program dispatches on the titles.</x:String>
+  <x:String x:Key="Prompt.GuidePick.Instruction">Picking rules</x:String>
+  <x:String x:Key="Prompt.GuidePick.Instruction.En">Picking rules (English questions)</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Title">A small model says: is it about this app</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Purpose">The bundled model is too small to pick a guide topic, so it only says whether a sentence is about this app; the words pick the topic.</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Instruction">The two answers</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Instruction.En">The two answers (English sentences)</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Examples">Examples</x:String>
+  <x:String x:Key="Prompt.GuideAbout.Examples.En">Examples (English sentences)</x:String>
+  <x:String x:Key="Prompt.GuideKind.Title">What the student wants</x:String>
+  <x:String x:Key="Prompt.GuideKind.Purpose">When a sentence seems to be about the app, the model on this computer is asked once more: how to use the app, or the student's own classes and assignments? Looking up their own things is never answered from the guide. Locked: the program dispatches on the answer.</x:String>
+  <x:String x:Key="Prompt.GuideKind.Instruction">The five kinds</x:String>
+  <x:String x:Key="Prompt.GuideKind.Instruction.En">The five kinds (English questions)</x:String>
+  <x:String x:Key="Prompt.GuideKind.Examples">Worked examples</x:String>
+  <x:String x:Key="Prompt.GuideKind.Examples.En">Worked examples (English questions)</x:String>
   <x:String x:Key="Prompt.Help.Title">Answering "how do I use this"</x:String>
   <x:String x:Key="Prompt.Help.Purpose">When the student asks how to use the app, answer from the guide only.</x:String>
   <x:String x:Key="Prompt.Help.Instruction">Answering rules</x:String>
+  <x:String x:Key="Prompt.GuideCan.Title">Whether the guide says yes or no</x:String>
+  <x:String x:Key="Prompt.GuideCan.Purpose">When a question asks whether the app can do something, the model on this computer reads that one topic and chooses yes, no, it depends, or not said. Only yes and it depends are shown, above the topic as written.</x:String>
+  <x:String x:Key="Prompt.GuideCan.Instruction">The four answers</x:String>
+  <x:String x:Key="Prompt.GuideCan.Instruction.En">The four answers (English questions)</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Title">Answer now, or put it down</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Purpose">Before a sentence is taken for a new or changed entry, the model on this computer says whether the student wants something in the answer now, or something put into the calendar or the tasks.</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Instruction">The two places</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Instruction.En">The two places (English sentences)</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Examples">Examples</x:String>
+  <x:String x:Key="Prompt.WorkWhere.Examples.En">Examples (English sentences)</x:String>
+  <x:String x:Key="Prompt.WorkJob.Title">Whether the text is to be reworded or answered</x:String>
+  <x:String x:Key="Prompt.WorkJob.Purpose">When a sentence brings a piece of text along, the model on this computer says whether to give that text back translated or reworded, or to answer the student.</x:String>
+  <x:String x:Key="Prompt.WorkJob.Instruction">The two answers</x:String>
+  <x:String x:Key="Prompt.WorkJob.Instruction.En">The two answers (English sentences)</x:String>
+  <x:String x:Key="Prompt.WorkJob.Examples">Examples</x:String>
+  <x:String x:Key="Prompt.WorkJob.Examples.En">Examples (English sentences)</x:String>
+  <x:String x:Key="Prompt.WorkText.Title">Translating and rewriting a text</x:String>
+  <x:String x:Key="Prompt.WorkText.Purpose">What the model is told when it translates, polishes or shortens a text the student brought.</x:String>
+  <x:String x:Key="Prompt.WorkText.Instruction">What to do</x:String>
+  <x:String x:Key="Prompt.WorkText.Instruction.En">What to do (English sentences)</x:String>
+  <x:String x:Key="Prompt.WorkText.Examples">Examples</x:String>
+  <x:String x:Key="Prompt.WorkText.Examples.En">Examples (English sentences)</x:String>
   <x:String x:Key="Demo.Guide.T1.Title">Add, change or delete an event</x:String>
   <x:String x:Key="Demo.Guide.T2.Title">Confirm, edit or ignore a proposal</x:String>
   <x:String x:Key="Demo.Guide.T3.Title">Read and edit the AI notes</x:String>
@@ -1409,14 +1457,17 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Knowledge.Origin.Mail">Mail</x:String>
   <x:String x:Key="Knowledge.Origin.Web">Web page</x:String>
   <x:String x:Key="Knowledge.Origin.Legacy">From an older version</x:String>
+  <x:String x:Key="Knowledge.Origin.PortalPage">Portal page</x:String>
   <x:String x:Key="Knowledge.Row.EmptyPages">pages without text: {0}</x:String>
   <x:String x:Key="Knowledge.Row.FileMissing">The original file is no longer where it was</x:String>
   <x:String x:Key="Knowledge.Open">Open</x:String>
   <x:String x:Key="Knowledge.Delete.Tip">Remove from the knowledge base (your own file is not touched)</x:String>
   <x:String x:Key="Knowledge.Delete.TipPortal">Remove from the knowledge base and delete the downloaded copy</x:String>
   <x:String x:Key="Knowledge.Delete.TipNoFile">Remove from the knowledge base (there is no file behind it, so it cannot be brought back)</x:String>
+  <x:String x:Key="Knowledge.Delete.TipRead">Remove from the knowledge base (its text stays on this computer until "{1}" under Settings › {0} deletes it)</x:String>
   <x:String x:Key="Knowledge.Delete.Confirm">Yes, remove</x:String>
   <x:String x:Key="Knowledge.Deleted">Removed from the knowledge base: {0}</x:String>
+  <x:String x:Key="Knowledge.DeletedRead">Removed from the knowledge base: {0}. Its text stays on this computer with the rest of what was read, which "{2}" under Settings › {1} deletes.</x:String>
   <x:String x:Key="Knowledge.Delete.Failed">Could not be removed:</x:String>
   <x:String x:Key="Knowledge.Review.Go">Go to the review sheet</x:String>
   <x:String x:Key="Knowledge.Review.Tip">These come from your review sheet: change or remove them there and this follows.</x:String>
@@ -1579,6 +1630,9 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Knowledge.Preview.From.AiSummary">A summary the AI wrote and you confirmed</x:String>
   <x:String x:Key="Knowledge.Preview.From.Review">From the key points you kept on the review sheet</x:String>
   <x:String x:Key="Knowledge.Preview.From.Raw">From: {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Mail">From a message in {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.Web">From a web page on {0}</x:String>
+  <x:String x:Key="Knowledge.Preview.From.PortalPage">From a portal page at {0}</x:String>
   <x:String x:Key="Knowledge.Preview.From.Legacy">Moved in from an older version</x:String>
   <x:String x:Key="Knowledge.Preview.Page">Page {0}</x:String>
   <x:String x:Key="Knowledge.Preview.OpenPage">Open this page</x:String>
@@ -1593,8 +1647,11 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Inbox.Caution.Edited">From a picture; you changed the date or time.</x:String>
   <x:String x:Key="Inbox.Caution.Edited.Text">From pasted text; you changed the date or time.</x:String>
   <x:String x:Key="Inbox.Caution.EndAssumed">The picture gives no end time; one hour is assumed (the end time is a guess).</x:String>
+  <x:String x:Key="Inbox.Caution.NextDay">You said until {0} the next day; one entry covers one day, so it ends at 23:59.</x:String>
   <x:String x:Key="Inbox.Caution.AmPm">The picture says "{0}" without am or pm; it is taken literally as {1}. Check it.</x:String>
   <x:String x:Key="Inbox.Caution.AmPm.Text">The text says "{0}" without am or pm; it is taken literally as {1}. Check it.</x:String>
+  <x:String x:Key="Inbox.Caution.AmPmAfternoon">The picture says "{0}" without am or pm; it is taken as afternoon, {1}. Check it.</x:String>
+  <x:String x:Key="Inbox.Caution.AmPmAfternoon.Text">The text says "{0}" without am or pm; it is taken as afternoon, {1}. Check it.</x:String>
   <x:String x:Key="Inbox.Tag.Image">Picture</x:String>
   <x:String x:Key="Demo.Image.CardTitle">SDLC midterm quiz (sample)</x:String>
   <x:String x:Key="Demo.Image.Words">next Thursday 2 pm</x:String>
@@ -1639,7 +1696,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Mail.Report.More">Not listed: {0} more.</x:String>
   <x:String x:Key="Mail.Report.Empty">No new mail was read this time.</x:String>
   <x:String x:Key="Reminder.Done">Done</x:String>
-  <x:String x:Key="Prompt.LectureMindMap.Title">Close reading: mind-map outline</x:String>
+  <x:String x:Key="Prompt.LectureMindMap.Title">Intensive reading: mind-map outline</x:String>
   <x:String x:Key="Prompt.LectureMindMap.Purpose">Used when a quick action's result is a mind map: the first segment is the system prompt; the format segment (Chinese or English, by answer language) follows the instruction.</x:String>
   <x:String x:Key="Prompt.LectureMindMap.Role">Role</x:String>
   <x:String x:Key="Prompt.LectureMindMap.FormatZh">Output format (Chinese answers)</x:String>
@@ -1654,7 +1711,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Quick.NoneShown">Every quick action is hidden. Use the gear above to turn some on in Settings.</x:String>
   <x:String x:Key="Reader.Quick.Manage">Manage quick actions (in Settings)</x:String>
   <x:String x:Key="Reader.Quick.Manage.Armed">Click again to leave</x:String>
-  <x:String x:Key="Reader.Quick.Manage.Warn">Opening Settings closes Close reading; explanations not yet on the review sheet are not kept.</x:String>
+  <x:String x:Key="Reader.Quick.Manage.Warn">Opening Settings closes Intensive reading; explanations not yet on the review sheet are not kept.</x:String>
   <x:String x:Key="Reader.Quick.Running">Working on: {0}…</x:String>
   <x:String x:Key="Reader.Quick.Failed">Nothing was produced:</x:String>
   <x:String x:Key="Reader.Quick.Status.unsupported">This version cannot do this.</x:String>
@@ -1681,16 +1738,16 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Map.Export.Failed">Export failed:</x:String>
   <x:String x:Key="Reader.Map.ExpandAll">Expand all</x:String>
   <x:String x:Key="Reader.Map.CollapseAll">Collapse all</x:String>
-  <x:String x:Key="Section.Reader">Close reading</x:String>
+  <x:String x:Key="Section.Reader">Intensive reading</x:String>
   <x:String x:Key="Settings.Reader.Actions.Header">Quick actions</x:String>
-  <x:String x:Key="Settings.Reader.Actions.Note">After you box some text in Close reading, these buttons appear under the ask box. Rename them, rewrite their instructions, reorder, hide, or add your own. Everything is kept on this computer.</x:String>
+  <x:String x:Key="Settings.Reader.Actions.Note">After you box some text in Intensive reading, these buttons appear under the ask box. Rename them, rewrite their instructions, reorder, hide, or add your own. Everything is kept on this computer.</x:String>
   <x:String x:Key="Settings.Reader.Count">{0} of {1}</x:String>
   <x:String x:Key="Settings.Reader.Add">Add an action</x:String>
   <x:String x:Key="Settings.Reader.Add.Full">There are {0} already. Delete one of your own before adding another.</x:String>
   <x:String x:Key="Settings.Reader.Reset">Restore default</x:String>
   <x:String x:Key="Settings.Reader.Reset.Confirm">Restore now</x:String>
   <x:String x:Key="Settings.Reader.Reset.Warn">This deletes the actions you added and puts the built-in ones back to their original names, instructions and order. Reading preferences stay.</x:String>
-  <x:String x:Key="Settings.Reader.Shown">Show in Close reading</x:String>
+  <x:String x:Key="Settings.Reader.Shown">Show in Intensive reading</x:String>
   <x:String x:Key="Settings.Reader.BuiltIn">Built-in</x:String>
   <x:String x:Key="Settings.Reader.Edited">Edited</x:String>
   <x:String x:Key="Settings.Reader.Form.Text">Text</x:String>
@@ -1944,7 +2001,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Names.None">The AI gave no usable names.</x:String>
   <x:String x:Key="Reader.Names.NoModel">No model is available to suggest names.</x:String>
   <x:String x:Key="Prompt.LectureEvidence.Title">Find supporting sentences</x:String>
-  <x:String x:Key="Prompt.LectureEvidence.Purpose">After a close-reading result, the model points each point to one sentence of the page, word for word; the program then checks that the sentence is really on the page.</x:String>
+  <x:String x:Key="Prompt.LectureEvidence.Purpose">After an intensive-reading result, the model points each point to one sentence of the page, word for word; the program then checks that the sentence is really on the page.</x:String>
   <x:String x:Key="Prompt.LectureEvidence.System">System line</x:String>
   <x:String x:Key="Prompt.LectureEvidence.SourceZh">Source heading (Chinese interface)</x:String>
   <x:String x:Key="Prompt.LectureEvidence.AskZh">Request (Chinese interface)</x:String>
@@ -1962,7 +2019,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Evidence.NotChecked">AI-written, not yet compared with the original</x:String>
   <x:String x:Key="Reader.Evidence.Translation">AI translation</x:String>
   <x:String x:Key="Reader.Evidence.Source">Supporting sentence: "{0}"</x:String>
-  <x:String x:Key="Reader.Evidence.NotFound">No matching sentence found in the source</x:String>
+  <x:String x:Key="Reader.Evidence.NotFound">No matching sentence was found automatically. Check it against the page.</x:String>
   <x:String x:Key="Reader.Evidence.NoPlace">The sentence is on page {0}; its position cannot be shown.</x:String>
   <x:String x:Key="Reader.Evidence.Tip">The AI pointed to these sentences; the program checked that each is really on this page. This does not guarantee the explanation has no mistakes.</x:String>
   <x:String x:Key="Reader.Evidence.Picture">(this page's text was read from a picture)</x:String>
@@ -1978,7 +2035,7 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Reader.Export.Txt">Text file</x:String>
   <x:String x:Key="Reader.Export.Tip">Save as a text file (.txt) or a Markdown file (.md)</x:String>
   <x:String x:Key="Reader.Export.PickTitle">Export the result</x:String>
-  <x:String x:Key="Reader.Export.FileName">close-reading</x:String>
+  <x:String x:Key="Reader.Export.FileName">intensive-reading</x:String>
   <!-- 第二轮 B5：39 号稿 Z13c -->
   <x:String x:Key="Settings.Model.DownloadAsk">Download {0} (about {1} GB) to this computer?</x:String>
   <x:String x:Key="Settings.Model.Download">Download</x:String>
@@ -2110,6 +2167,8 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Prompt.LectureEvidencePick.QuestionZh">Question (Chinese page)</x:String>
   <x:String x:Key="Prompt.LectureEvidencePick.QuestionEn">Question (English page)</x:String>
   <x:String x:Key="Settings.Model.Api.EnterAgain">The saved API key cannot be opened on this computer, so the cloud model was not saved. Enter the key again.</x:String>
+  <x:String x:Key="Settings.Email.Secret.NotKept">This version cannot store the app password encrypted. The one you enter is used only until the app closes.</x:String>
+  <x:String x:Key="Settings.Email.Added.WithNote">Added {0}. {1}</x:String>
   <!-- 第二轮 23 -->
   <x:String x:Key="Assistant.Translate.ToChinese">Translate to Chinese</x:String>
   <x:String x:Key="Assistant.Translate.ToEnglish">Translate to English</x:String>
@@ -2211,6 +2270,10 @@ First, the sentence is defining the term before using it, so read it as a defini
   <x:String x:Key="Prompt.IntentFrame.Title">Chat: intent frame</x:String>
   <x:String x:Key="Prompt.IntentFrame.Purpose">When a sentence looks like a calendar request, the local model first fills a fixed form; dates and times are read by the program from the student's own words, the model only copies words.</x:String>
   <x:String x:Key="Prompt.IntentFrame.Prefix">Instructions and examples</x:String>
+  <!-- 第二轮 41 -->
+  <x:String x:Key="Prompt.MailAsk.Title">Chat: asking about mail</x:String>
+  <x:String x:Key="Prompt.MailAsk.Purpose">When a sentence mentions mail and the program cannot tell whether the student wants to see mail received, the local model answers only read, write or other; it gets this one sentence and none of the mail.</x:String>
+  <x:String x:Key="Prompt.MailAsk.Prefix">Instructions and examples</x:String>
   <!-- 第二轮 22a -->
   <x:String x:Key="Assistant.Image.FirstLoad">The first time, loading the model may take half a minute.</x:String>
   <!-- 第二轮 26 -->
@@ -2263,8 +2326,69 @@ First, the sentence is defining the term before using it, so read it as a defini
   <!-- 第二轮 25 -->
   <x:String x:Key="Portal.Count.New.One">new deadline</x:String>
   <x:String x:Key="Portal.Count.Files.One">course file</x:String>
+  <x:String x:Key="When.Stamp">d MMM, HH:mm</x:String>
+  <x:String x:Key="When.StampDay">d MMM</x:String>
+  <x:String x:Key="When.StampYear">d MMM yyyy</x:String>
   <!-- 第二轮 36 号稿 12-11 裁定：说明这条路跟提问的语言 -->
   <x:String x:Key="Prompt.Help.Instruction.En">Answering rules (English questions)</x:String>
   <!-- 第二轮 25 号稿 S7：截断 -->
   <x:String x:Key="Reader.Names.Suggest.Tip">Nothing changes until you accept</x:String>
+  <!-- 第二轮 27 -->
+  <x:String x:Key="Reader.SummaryLanguage">The summary was written in {0}.</x:String>
+  <x:String x:Key="Reader.SummaryLanguage.Zh">Chinese</x:String>
+  <x:String x:Key="Reader.SummaryLanguage.En">English</x:String>
+  <!-- 第二轮 22 -->
+  <x:String x:Key="Assistant.Route.Tip.Frame">Sorted by the local model {0} from the intent it read ({1})</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-ask">a question</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-chat">chat, no change asked for</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-change">asks to add, change or cancel a calendar entry or task</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-add">asks to add a calendar entry</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-supply">fills in or changes the one being added</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-pick">picks one of the listed choices</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-cancel">wants to cancel the one being added</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-light">reading intents was too slow on this computer, so this one was not read</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-failed">the local model could not read the intent</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-c1">asks to change a calendar entry it names; the app looked for it in the calendar and under To confirm</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-c1-one">asks to change a calendar entry, and exactly one matched</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-c13">asks to delete a calendar entry; the app listed what matched and deleted nothing</x:String>
+  <x:String x:Key="Assistant.Route.Basis.frame-notice">asks about a pasted notice (a summary, a translation, an explanation); no entry asked for</x:String>
+  <x:String x:Key="Assistant.Route.Basis.picture">came with a picture</x:String>
+  <x:String x:Key="Assistant.Route.Basis.picture-only">a picture only</x:String>
+  <!-- 第二轮 31 -->
+  <x:String x:Key="Plan.Material.Asked">Suggested: {0}, page {1} (you asked about this page {2} times)</x:String>
+  <x:String x:Key="Plan.Material.Asked.One">Suggested: {0}, page {1} (you asked about this page {2} time)</x:String>
+  <x:String x:Key="Plan.Material.Plain">Related material: {0}</x:String>
+  <x:String x:Key="Plan.Material.Chip">Materials {0}</x:String>
+  <x:String x:Key="Plan.Material.Source">The program finds these in your knowledge base by course code; pages you asked about most in Intensive reading come first.</x:String>
+  <x:String x:Key="Plan.Material.Reply">{0} material suggestions, matched by course code, are on the plan page.</x:String>
+  <x:String x:Key="Plan.Material.Reply.One">{0} material suggestion, matched by course code, is on the plan page.</x:String>
+  <!-- 第二轮 31 A（C19）：撞期提示 -->
+  <x:String x:Key="Clash.Line">Overlaps with "{0}" ({1}).</x:String>
+  <x:String x:Key="Clash.Line.Waiting">Overlaps with "{0}" ({1}), which is still waiting to be confirmed.</x:String>
+  <x:String x:Key="Clash.More">And {0} more.</x:String>
+  <x:String x:Key="Clash.Untitled">(untitled)</x:String>
+  <x:String x:Key="Clash.Reply.Several">Time overlaps were found for {0} of them; each card says which.</x:String>
+  <!-- 第二轮 22 §4.1（C12）：对话里的确认卡 -->
+  <x:String x:Key="Chat.Card.Said">Based on your words: "{0}"</x:String>
+  <x:String x:Key="Chat.Card.EndAssumed">No end time given; set to 1 hour</x:String>
+  <x:String x:Key="Chat.Card.Past">This day has passed</x:String>
+  <x:String x:Key="Chat.Card.Written">Added to your calendar</x:String>
+  <x:String x:Key="Chat.Card.GoCalendar">Open calendar</x:String>
+  <x:String x:Key="Chat.Card.Ignored">Ignored</x:String>
+  <x:String x:Key="Chat.Card.Gone">Handled on the To confirm page</x:String>
+  <x:String x:Key="Chat.Card.More">The other {0} are under To confirm.</x:String>
+  <x:String x:Key="Chat.Card.More.One">The other {0} is under To confirm.</x:String>
+  <!-- 第二轮 31 A（C19 第 6 步）：当天列表的撞期标记 -->
+  <x:String x:Key="Clash.Mark">Overlaps</x:String>
+  <!-- round two, 58: overlaps and a full day on the calendar -->
+  <x:String x:Key="Day.Mark.Clash">Overlap</x:String>
+  <x:String x:Key="Day.Mark.Full">Full</x:String>
+  <x:String x:Key="Day.Clash">{0} entries overlap.</x:String>
+  <x:String x:Key="Day.Full">A full day: {0}.</x:String>
+  <x:String x:Key="Day.Full.With">With this one it is a full day: {0}.</x:String>
+  <x:String x:Key="Day.Full.Waiting">Counting what is waiting to be confirmed, it is a full day: {0}.</x:String>
+  <x:String x:Key="Day.Full.Things">{0} items</x:String>
+  <x:String x:Key="Day.Full.Hours">{0} h</x:String>
+  <x:String x:Key="Day.Full.HoursMinutes">{0} h {1} min</x:String>
+  <x:String x:Key="Day.Full.Join" xml:space="preserve">, </x:String>
 </ResourceDictionary>

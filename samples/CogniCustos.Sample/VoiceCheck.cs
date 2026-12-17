@@ -70,33 +70,37 @@ public static class VoiceCheck
 
     private static int RunFilePathless(string[] args)
     {
+        // 12-14 review, after the push: an error exit also starts with build, model, time (the speech model is not loaded yet)
+        int Stop(string line)
+        {
+            EvalOutput.Header("(not loaded) " + (Option(args, "--speech-model") is { } named ? Path.GetFileName(named) : "speech model"));
+            Console.WriteLine(line);
+            return 2;
+        }
+
         var at = Array.IndexOf(args, "--voice-file");
         if (at < 0 || at + 1 >= args.Length)
-        {
-            Console.WriteLine("usage: --voice-file <16 kHz mono wav> [--lang auto|zh|en] [--speech-model <bin>]");
-            return 2;
-        }
+            return Stop("usage: --voice-file <16 kHz mono wav> [--lang auto|zh|en] [--speech-model <bin>]");
 
-        if (!File.Exists(args[at + 1]))
-        {
-            // 10.1: named by its file name; an unhandled exception would print the whole path
-            Console.WriteLine($"not found: {Path.GetFileName(args[at + 1])}");
-            return 2;
-        }
+        // 10.1: named by its file name; an unhandled exception would print the whole path
+        if (!File.Exists(args[at + 1])) return Stop($"not found: {Path.GetFileName(args[at + 1])}");
 
         float[] samples;
-        using (var reader = new WaveFileReader(args[at + 1]))
+        try
         {
+            using var reader = new WaveFileReader(args[at + 1]);
             if (reader.WaveFormat.SampleRate != SpeechGate.SampleRate || reader.WaveFormat.Channels != 1 || reader.WaveFormat.BitsPerSample != 16)
-            {
-                Console.WriteLine($"not 16 kHz 16-bit mono: {reader.WaveFormat}");
-                return 2;
-            }
+                return Stop($"not 16 kHz 16-bit mono: {reader.WaveFormat}");
 
             var bytes = new byte[reader.Length];
             var read = reader.Read(bytes, 0, bytes.Length);
             samples = new float[read / 2];
             for (var i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(bytes, i * 2) / 32768f;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or InvalidDataException)
+        {
+            // a file that is busy or not a wav: said without its path
+            return Stop($"cannot read {Path.GetFileName(args[at + 1])}: {ex.GetType().Name}");
         }
 
         // P2: --after-llm <gguf> loads the built-in model on Vulkan first (as the app does), so turbo follows it onto
@@ -104,11 +108,21 @@ public static class VoiceCheck
         SpeechGpu? gpu = null;
         if (Option(args, "--after-llm") is { } gguf)
         {
-            var llm = new LlamaModelProvider(gguf, gpuLayers: 99, preferVulkan: true);
-            var watch = Stopwatch.StartNew();
-            var reply = llm.CompleteAsync("Answer in one word.", "Say OK.").GetAwaiter().GetResult();
-            Console.WriteLine($"llm     : {LlamaModelProvider.LastVulkanDevice?.Name} {LlamaModelProvider.LastVulkanDevice?.Description}, {watch.ElapsedMilliseconds} ms, '{reply.Trim()}'");
-            gpu = SpeechSetup.GpuOf(LlamaModelProvider.LastVulkanDevice);
+            // 12-14 review of the post-push fixes: a model file that is not there or does not load stops with the header and
+            // one line naming the file only, instead of an unhandled exception with the whole path on stderr
+            if (!File.Exists(gguf)) return Stop($"llm model not found: {Path.GetFileName(gguf)}");
+            try
+            {
+                var llm = new LlamaModelProvider(gguf, gpuLayers: 99, preferVulkan: true);
+                var watch = Stopwatch.StartNew();
+                var reply = llm.CompleteAsync("Answer in one word.", "Say OK.").GetAwaiter().GetResult();
+                Console.WriteLine($"llm     : {LlamaModelProvider.LastVulkanDevice?.Name} {LlamaModelProvider.LastVulkanDevice?.Description}, {watch.ElapsedMilliseconds} ms, '{reply.Trim()}'");
+                gpu = SpeechSetup.GpuOf(LlamaModelProvider.LastVulkanDevice);
+            }
+            catch (Exception ex)
+            {
+                return Stop($"llm model could not be loaded: {Path.GetFileName(gguf)}: {ex.GetType().Name}");
+            }
         }
 
         if (Option(args, "--gpu") is { } forced && int.TryParse(forced, out var index)) gpu = new SpeechGpu(index, "Vulkan" + index);

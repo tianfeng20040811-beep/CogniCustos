@@ -448,6 +448,6 @@ public sealed class SandboxViewModel : ObservableObject
         var time = at.ToString("HH:mm", CultureInfo.InvariantCulture);
         if (at.Date == DateTime.Today) return Localizer.Get("Sandbox.Today") + " " + time;
         if (at.Date == DateTime.Today.AddDays(-1)) return Localizer.Get("Sandbox.Yesterday") + " " + time;
-        return at.ToString("MM/dd", CultureInfo.InvariantCulture) + " " + time;
+        return WhenText.Stamp(at, DateTime.Today);   // design 25, R11 (C11)
     }
 }

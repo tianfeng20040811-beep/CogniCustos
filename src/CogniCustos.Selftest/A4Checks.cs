@@ -31,7 +31,29 @@ internal static partial class Program
                 ("9 点半见", "09:30-10:30"),
                 ("明天9点开会", "09:00-10:00"),
                 ("上午 9 点半见", "09:30-10:30"),
-                ("3点前交", "03:00-04:00"),   // a time; morning or afternoon by the rule for no 上午/下午 (as written), not changed here
+                // 12-16 ruling (待定_第二轮 line 500 (1)): 1 to 6 o'clock with no 上午/下午 or am/pm is not read
+                ("3点前交", null),
+                ("明天3点开会", null),
+                ("Talk 2:00 - 4:00 in DK A", null),
+                ("Due 5:30", null),
+                ("3点半见", null),
+                ("7点集合", "07:00-08:00"),
+                ("12点吃饭", "12:00-13:00"),
+                // 「晚上12点」 and the like, 24点 and 24:00 end that day (23:59, a deadline); 12点半 at night and 凌晨12点 say nothing
+                ("20日晚上12点前交", "23:59-23:59"),
+                ("夜里12点", "23:59-23:59"),
+                ("午夜12点截止", "23:59-23:59"),
+                ("24点前交", "23:59-23:59"),
+                ("24:00", "23:59-23:59"),
+                ("Submit by 24:00", "23:59-23:59"),
+                ("凌晨12点", null),
+                ("晚上12点半前交", null),
+                // pm after 13 to 23 is only said twice; am there says two things
+                ("Meeting 14:00 pm", "14:00-15:00"),
+                ("Meeting 14:00 am", null),
+                // beside the ruling: 夜里、半夜、深夜 read 7 to 11 as the evening, 1 to 6 as written (they say when)
+                ("夜里11点前交", "23:00-23:00"),
+                ("半夜2点", "02:00-03:00"),
                 ("8点整集合", "08:00-09:00"),
                 ("傍晚6点跑步", "18:00-19:00"),
                 ("共30点", null),
@@ -48,8 +70,50 @@ internal static partial class Program
                 if (want == "23:59-23:59" ? got?.StartsWith("23:59", StringComparison.Ordinal) != true : got != want) problems.Add($"{text} → {got ?? "none"} (want {want ?? "none"})");
             }
 
+            // the words given back for the task's note
+            k.FindTime("明天3点开会，地点：DK A", out var zh);
+            k.FindTime("Talk 2:00 - 4:00 in DK A", out var en);
+            k.FindTime("下午3点开会", out var sure);
+            if (zh != "3点" || en != "2:00 - 4:00" || sure is not null) problems.Add($"unsure words: {zh} | {en} | {sure}");
             foreach (var p in problems) Console.WriteLine("      " + p);
             return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("mail (12-16 ruling): a 1 to 6 o'clock time with no 上午/下午 gives a task without a time that says what the mail wrote", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "mailunsure-" + Guid.NewGuid().ToString("N")[..6]);
+            var was = PromptLanguage.Code;
+            try
+            {
+                PromptLanguage.Set("zh");
+                var runtime = CogniCustosRuntime.Create(own);
+                var today = new DateTime(2026, 12, 6);
+                var items = new[]
+                {
+                    new FetchedItem("email", "folder", "期中考试通知", "期中考试 2026-12-20 3点开始，地点：DK A", Key: "u1", When: today),
+                    new FetchedItem("email", "folder", "作业截止通知", "作业 2026-12-21 晚上12点前交", Key: "u2", When: today),
+                };
+                var poller = new InfoPoller(runtime.Raw, runtime.Gate, new IInfoSource[] { new FixedSource(items) },
+                    Path.Combine(own, "state", "settings.json"), mail: runtime.Mail);
+                await poller.RunAsync(today);
+                // the payloads are JSON with the Chinese escaped: read the fields
+                var tasks = runtime.Gate.Pending().SelectMany(p => p.Changes)
+                    .Select(c => System.Text.Json.JsonDocument.Parse(c.Payload).RootElement)
+                    .Select(e => (Title: e.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
+                                  Note: e.TryGetProperty("note", out var note) ? note.GetString() ?? "" : "", Raw: e.GetRawText()))
+                    .ToList();
+                foreach (var task in tasks) Console.WriteLine($"      {task.Title} | {task.Note}");
+                var exam = tasks.Where(x => x.Title.Contains("期中考试", StringComparison.Ordinal)).ToList();
+                var homework = tasks.Where(x => x.Title.Contains("作业", StringComparison.Ordinal)).ToList();
+                return exam.Count == 1 && exam[0].Note.EndsWith("；信里写的是「3点」，没说上午还是下午", StringComparison.Ordinal) && !exam[0].Raw.Contains("03:00", StringComparison.Ordinal)
+                       && homework.Count >= 1 && homework.All(x => !x.Note.Contains("没说上午还是下午", StringComparison.Ordinal) && !x.Raw.Contains("12:00", StringComparison.Ordinal));
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
         });
     }
 

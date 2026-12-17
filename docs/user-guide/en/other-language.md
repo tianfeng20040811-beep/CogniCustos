@@ -2,6 +2,7 @@
 title: Ask in one language about materials in another
 asks: can I ask in Chinese about English materials; the answer came in the wrong language; ask about English materials in Chinese; how do I translate an answer; what if nothing is found
 order: 122
+about: which language answers come in, asking in Chinese about English materials, translating an answer
 ---
 Your materials can be in English and your question in Chinese, or the other way round.
 

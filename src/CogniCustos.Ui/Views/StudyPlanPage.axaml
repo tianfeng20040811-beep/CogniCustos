@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:CogniCustos.Ui.ViewModels"
              xmlns:mvvm="using:CogniCustos.Ui.Mvvm"
+             xmlns:views="using:CogniCustos.Ui.Views"
              x:Class="CogniCustos.Ui.Views.StudyPlanPage"
              x:DataType="vm:ShellViewModel">
 
@@ -353,7 +354,7 @@
     </StackPanel>
 
     <!-- C: total, one chip per task (a click picks its subject's colour), the guidance the plan followed -->
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Height="28" Margin="0,10,0,0"
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" Height="28" Margin="0,10,0,0"
           IsVisible="{Binding StudyPlan.ShowGrid}">
       <TextBlock Grid.Column="0" Name="PlanTotal" Text="{Binding StudyPlan.TotalText}" FontSize="13"
                  FontWeight="SemiBold" Foreground="{DynamicResource Text1}" VerticalAlignment="Center"
@@ -417,6 +418,16 @@
           <TextBlock Text="{Binding StudyPlan.GuidanceText}" FontSize="12.5" Foreground="{DynamicResource NoteInk}"
                      VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="380" />
           <TextBlock Text="›" FontSize="14" Foreground="{DynamicResource NoteInk}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+      <!-- design 31: materials from the knowledge base that go with the tasks, by course code; none, no chip -->
+      <Button Grid.Column="5" Name="PlanMaterialsChip" Classes="guideChip" Margin="8,0,0,0"
+              Command="{Binding StudyPlan.OpenMaterialsCommand}" IsVisible="{Binding StudyPlan.HasMaterials}"
+              ToolTip.Tip="{DynamicResource Plan.Material.Source}" AutomationProperties.Name="{Binding StudyPlan.MaterialsChipText}">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Classes="glyph" Text="&#xE8F1;" FontSize="12" Foreground="{DynamicResource NoteInk}" />
+          <TextBlock Text="{Binding StudyPlan.MaterialsChipText}" FontSize="12.5" Foreground="{DynamicResource NoteInk}"
+                     VerticalAlignment="Center" />
         </StackPanel>
       </Button>
     </Grid>
@@ -645,7 +656,7 @@
                                         IsVisible="{Binding HasBar}"
                                         Background="{Binding Bar, Converter={x:Static mvvm:ResourceBrush.Instance}}" />
                                 <StackPanel Margin="{Binding TextMargin}">
-                                  <TextBlock Text="{Binding Text}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                  <TextBlock Classes="busyText" Classes.clash="{Binding IsClash}" Text="{Binding Text}" FontSize="12" TextTrimming="CharacterEllipsis"
                                              Foreground="{Binding Ink, Converter={x:Static mvvm:ResourceBrush.Instance}}" />
                                   <TextBlock Text="{Binding TimeText}" FontSize="11" IsVisible="{Binding ShowTime}"
                                              TextTrimming="CharacterEllipsis"
@@ -829,6 +840,11 @@
                    FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
       </StackPanel>
     </Border>
+
+    <!-- design 31: the material suggestions, opened from the chip at the right end of the legend row -->
+    <views:PlanMaterialsPanel Grid.Row="3" Grid.RowSpan="2" Name="PlanMaterialsPanel" ZIndex="5" Width="380"
+                              Margin="0,6,0,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                              IsVisible="{Binding StudyPlan.MaterialsOpen}" />
 
     <!-- no task with a deadline in the next two weeks -->
     <Border Grid.Row="4" Name="PlanEmpty" Classes="surface" IsVisible="{Binding StudyPlan.IsEmpty}" Width="520"

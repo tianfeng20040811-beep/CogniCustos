@@ -79,10 +79,16 @@ public sealed class NavItem : ObservableObject
 /// <summary>One entry shown in a day column of the 7-day strip.</summary>
 public sealed record StripEntry(string Time, string Title, bool IsDeadline = false, bool IsWaiting = false)
 {
+    /// <summary>Design 58: the entry shares its time with another (amber and bold); <see cref="Tip"/> then says with what.</summary>
+    public bool IsClash { get; init; }
+
     /// <summary>The whole entry when the pointer rests on it (the title may be cut on screen).</summary>
     public string Tip { get; init; } = string.Empty;
 
     public string FullTip => Tip.Length > 0 ? Tip : $"{Time}  {Title}";
+
+    /// <summary>Open item 606: the title as the narrow card draws it, free to end a line after a full-width mark before a Latin word.</summary>
+    public string ShownTitle => LineBreaks.AfterPhraseMarks(Title);
 }
 
 /// <summary>
@@ -94,8 +100,14 @@ public sealed class StripDay
 {
     public const int MaxShown = 2;
 
-    public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarItemView> items, RelayCommand open, DateTime? today = null)
+    /// <param name="all">Design 58: every row of the day, waiting ones too, for what the day says about itself.</param>
+    public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarItemView> items, RelayCommand open, DateTime? today = null,
+        IReadOnlyList<CalendarItemView>? all = null)
     {
+        var marks = new DayMarks(date, all ?? items, today ?? DateTime.Today, Math.Min(MaxShown, items.Count));
+        Mark = marks.Word;
+        MarkIsClash = marks.Hidden;
+        DayTip = marks.Tip;
         Date = date.Date;
         Weekday = weekday;
         IsToday = Date == (today ?? DateTime.Today).Date;
@@ -107,10 +119,21 @@ public sealed class StripDay
             Tip = (i.IsDeadline ? WhenText.InDay(i) : WhenText.Standalone(
                 new ReminderNotice(i.Ref, ReminderCard.BlockKind, i.Title, i.Day + (i.Start ?? TimeSpan.Zero),
                     i.End is { } e ? i.Day + e : null, Timed: !i.AllDay && i.Start is not null), today ?? DateTime.Today))
-                  + "  " + i.Title,
+                  + "  " + i.Title + string.Concat(ClashText.Lines(i.Clashes).Select(l => Environment.NewLine + l)),
+            IsClash = i.HasClash,
         }).ToList();
         OpenCommand = open;
     }
+
+    /// <summary>Design 58: one word at most beside the weekday: 重叠 when no shown entry carries the overlap, or else 较满.</summary>
+    public string Mark { get; }
+
+    public bool HasMark => Mark.Length > 0;
+
+    public bool MarkIsClash { get; }
+
+    /// <summary>Design 58: the hover on the day, away from its entries; null when the day has nothing to say.</summary>
+    public string? DayTip { get; }
 
     /// <summary>The calendar entries alone (deadlines not counted): the Today summary's "N entries today".</summary>
     public int EntryCount { get; }
@@ -822,6 +845,82 @@ public sealed class ChatMessage : ObservableObject
 
     public bool HasStamp => _stamp.Length > 0;
 
+    /// <summary>
+    /// Design 31, R12 (ruling 2 in section 11): what the cards this answer staged overlap, one line under the answer in the cards'
+    /// amber; not part of the answer. Null: nothing overlaps. When a card under this answer says it in its own lines, the line is
+    /// kept but not drawn (<see cref="ShowsClashLine"/>).
+    /// </summary>
+    public string? ClashLine
+    {
+        get => _clashLine;
+        set
+        {
+            if (!Set(ref _clashLine, string.IsNullOrWhiteSpace(value) ? null : value.Trim())) return;
+            OnPropertyChanged(nameof(HasClashLine));
+            OnPropertyChanged(nameof(ShowsClashLine));
+        }
+    }
+
+    private string? _clashLine;
+
+    public bool HasClashLine => _clashLine is not null;
+
+    private bool _clashOnCards;
+
+    /// <summary>
+    /// [C19] Design 31, step 5 and ruling 2 in section 11: a card drawn under this answer says the overlap in its lines, so the same
+    /// sentence is not said again under the answer. Once set it stays: the card's lines follow To confirm (R9), the answer does not.
+    /// </summary>
+    public bool ClashOnCards
+    {
+        get => _clashOnCards;
+        set
+        {
+            if (!Set(ref _clashOnCards, value)) return;
+            OnPropertyChanged(nameof(ShowsClashLine));
+        }
+    }
+
+    /// <summary>[C19] One of this answer's proposals past the five cards (T17) overlaps: no card here says it, so the line stays.</summary>
+    public bool ClashBeyondCards { get; set; }
+
+    /// <summary>[C19] The line under the answer: there is one and no card of this answer says it.</summary>
+    public bool ShowsClashLine => _clashLine is not null && !_clashOnCards;
+
+    /// <summary>
+    /// [C12] Design 22, 4.1: the cards of this answer, one for each proposal it put under To confirm (at most five), drawn and redrawn
+    /// by the shell from the proposals' ids (design 40, 3-3); then T17 for the rest.
+    /// </summary>
+    public System.Collections.ObjectModel.ObservableCollection<ChatCardViewModel> Cards { get; } = [];
+
+    public bool HasCards => Cards.Count > 0;
+
+    private int _moreCards;
+
+    /// <summary>[C12] T17: how many more this answer put under To confirm than it shows as cards.</summary>
+    public int MoreCards => _moreCards;
+
+    public bool HasMoreCards => _moreCards > 0;
+
+    public string MoreCardsText => _moreCards > 0
+        ? string.Format(CogniCustos.Ui.Localization.Localizer.Get(_moreCards == 1 ? "Chat.Card.More.One" : "Chat.Card.More"), _moreCards)
+        : string.Empty;
+
+    /// <summary>[C12] The cards of this answer and how many more it put under To confirm (T17).</summary>
+    public void SetCards(IEnumerable<ChatCardViewModel> cards, int more)
+    {
+        Cards.Clear();
+        foreach (var card in cards) Cards.Add(card);
+        _moreCards = Math.Max(0, more);
+        OnPropertyChanged(nameof(HasCards));
+        OnPropertyChanged(nameof(MoreCards));
+        OnPropertyChanged(nameof(HasMoreCards));
+        OnPropertyChanged(nameof(MoreCardsText));
+    }
+
+    /// <summary>[C12] A language switch words the T17 line again (the cards themselves are drawn again by the shell).</summary>
+    public void RewordCards() => OnPropertyChanged(nameof(MoreCardsText));
+
     /// <summary>The structured stamp, kept so a language switch can reword it.</summary>
     public AnswerStamp? StampInfo { get; set; }
 
@@ -837,6 +936,35 @@ public sealed class ChatMessage : ObservableObject
     public System.Collections.ObjectModel.ObservableCollection<ReplyChoice> Choices { get; } = [];
 
     public bool HasChoices => Choices.Count > 0;
+
+    private ReplyChip? _chip;
+    private System.Windows.Input.ICommand? _chipCommand;
+
+    /// <summary>[C09] Design 22, R20: the small chip under the answer (date and start); null: none.</summary>
+    public string? ChipLabel => _chip?.Label;
+
+    public System.Windows.Input.ICommand? ChipCommand => _chipCommand;
+
+    public bool HasChip => _chip is not null;
+
+    /// <summary>[C09] Pressing the chip takes it away (one press) and hands it to <paramref name="press"/>.</summary>
+    public void SetChip(ReplyChip? chip, Action<ReplyChip> press)
+    {
+        _chip = chip;
+        _chipCommand = chip is null ? null : new CogniCustos.Ui.Mvvm.RelayCommand(() =>
+        {
+            var pressed = _chip;
+            _chip = null;
+            _chipCommand = null;
+            OnPropertyChanged(nameof(HasChip));
+            OnPropertyChanged(nameof(ChipLabel));
+            OnPropertyChanged(nameof(ChipCommand));
+            if (pressed is not null) press(pressed);
+        });
+        OnPropertyChanged(nameof(HasChip));
+        OnPropertyChanged(nameof(ChipLabel));
+        OnPropertyChanged(nameof(ChipCommand));
+    }
 
     /// <summary>Pressing one sends its label and takes the buttons away (the question is answered).</summary>
     public void SetChoices(IReadOnlyList<string>? labels, Action<string> send)

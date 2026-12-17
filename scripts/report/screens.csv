@@ -24,8 +24,8 @@ settings-general,Settings: General,en,"General settings: language, start-up and 
 settings-general-zh,Settings: General,zh,General settings in Chinese,4 Settings
 settings-model,Settings: Model Configuration,en,"Model settings: the built-in model, a local Ollama model and the optional cloud model",4 Settings
 settings-model-zh,Settings: Model Configuration,zh,Model settings in Chinese,4 Settings
-settings-reader,Settings: Close reading,en,Close reading settings: the quick actions shown after selecting text,4 Settings
-settings-reader-zh,Settings: Close reading,zh,Close reading settings in Chinese,4 Settings
+settings-reader,Settings: Intensive reading,en,Intensive reading settings: the quick actions shown after selecting text,4 Settings
+settings-reader-zh,Settings: Intensive reading,zh,Intensive reading settings in Chinese,4 Settings
 settings-email,Settings: Mail reading,en,"Mail reading: the local mail folder, important senders and the daily read",4 Settings
 settings-email-zh,Settings: Mail reading,zh,Mail reading settings in Chinese,4 Settings
 settings-web,Settings: Website Browsing,en,Website browsing settings,4 Settings
@@ -34,11 +34,11 @@ portal-done-en,Settings: School portal,en,The school portal card after a read,4 
 portal-signedin-zh,Settings: School portal,zh,The school portal card while signed in (Chinese),4 Settings
 settings-privacy,Settings: Privacy,en,"Privacy settings: what may leave the computer, and the outbound record",4 Settings
 settings-privacy-zh,Settings: Privacy,zh,Privacy settings in Chinese,4 Settings
-reader,Close reading,en,Close reading with a lecture open,4 Interface
-reader-zh,Close reading,zh,Close reading in Chinese,4 Interface
-reader-contents,Close reading: contents,en,The page index of a document (rename and flag buttons on each row),4 Interface
-reader-contents-zh,Close reading: contents,zh,The page index in Chinese,4 Interface
-reader-evidence,Close reading: evidence,en,Each point of an answer checked against the page (真窗口补: real-window shot after the freeze),4 Interface
-reader-evidence-zh,Close reading: evidence,zh,Evidence check in Chinese (真窗口补: real-window shot after the freeze),4 Interface
-reader-map,Close reading: mind map,en,A mind map of the page,4 Interface
-reader-map-zh,Close reading: mind map,zh,A mind map of the page in Chinese,4 Interface
+reader,Intensive reading,en,Intensive reading with a lecture open,4 Interface
+reader-zh,Intensive reading,zh,Intensive reading in Chinese,4 Interface
+reader-contents,Intensive reading: contents,en,The page index of a document (rename and flag buttons on each row),4 Interface
+reader-contents-zh,Intensive reading: contents,zh,The page index in Chinese,4 Interface
+reader-evidence,Intensive reading: evidence,en,Each point of an answer checked against the page (真窗口补: real-window shot after the freeze),4 Interface
+reader-evidence-zh,Intensive reading: evidence,zh,Evidence check in Chinese (真窗口补: real-window shot after the freeze),4 Interface
+reader-map,Intensive reading: mind map,en,A mind map of the page,4 Interface
+reader-map-zh,Intensive reading: mind map,zh,A mind map of the page in Chinese,4 Interface

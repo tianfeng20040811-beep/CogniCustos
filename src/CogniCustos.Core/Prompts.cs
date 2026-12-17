@@ -16,7 +16,19 @@ public sealed record PromptSegment(
     string Id,
     string LabelKey,
     string Text,
-    PromptSegmentKind Kind);
+    PromptSegmentKind Kind,
+    bool BreaksAsWritten = false)
+{
+    /// <summary>
+    /// The shipped text, its line breaks CRLF however the source was checked out (coordinator, 12-17 06:4x). A raw string literal
+    /// keeps the line endings of the file it sits in, so a build from a checkout with LF line endings sent the models other bytes
+    /// than the packages, which are built from CRLF checkouts, and the 3B answered a calendar case differently (design 56, case
+    /// F19). CRLF because the packages and the measurements so far were made that way. A segment written with \n escapes
+    /// (<see cref="BreaksAsWritten"/>) is the same in every checkout and is sent as written, as the packages always did. The places
+    /// that want LF (GuidePick, WorkNow) still turn it into LF; the user's own edits of a prompt are not touched.
+    /// </summary>
+    public string Text { get; init; } = BreaksAsWritten ? Text : Text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+}
 
 /// <summary>
 /// One prompt as it is actually sent, described well enough to be shown, exercised and (from
@@ -67,6 +79,13 @@ public static class PromptKeys
     public const string LectureAnswerFlow = "lecture.answer-flow"; // design 33, 4.3 (N2)
     public const string ProviderChatTemplate = "provider.chat-template";
     public const string RouteClassify = "route.classify";
+    public const string GuidePick = "guide.pick"; // design 56
+    public const string GuideKind = "guide.kind"; // design 56, the second question
+    public const string GuideAbout = "guide.about"; // design 56, R6
+    public const string GuideCan = "guide.can"; // design 56, R9
+    public const string WorkWhere = "work.where"; // design 57
+    public const string WorkJob = "work.job"; // design 57
+    public const string WorkText = "work.text"; // design 57
     public const string HelpAnswer = "help.answer";
     public const string ImageTranscribe = "image.transcribe";
     public const string KbKeywords = "kb.keywords";
@@ -74,6 +93,7 @@ public static class PromptKeys
     public const string MailDigestTopic = "mail.digest-topic";
     public const string MailDigestSummary = "mail.digest-summary";
     public const string IntentFrame = "intent.frame";
+    public const string MailAsk = "mail.ask"; // design 41, R4
 
     public const string GroupPrompt = "prompt";
     public const string GroupParameter = "parameter";
@@ -216,6 +236,29 @@ public static class PromptCatalog
             []),
 
         new(
+            PromptKeys.MailAsk,
+            PromptKeys.GroupPrompt,
+            "Prompt.MailAsk.Title",
+            "Prompt.MailAsk.Purpose",
+            "CogniCustosRuntime.MailKindAsync（设计 41，R4：提到邮件、程序判不准时问本机模型）",
+            [
+                new("prefix", "Prompt.MailAsk.Prefix", """
+                    你读学生的一句话，判断他要的是哪一种，只输出下面三个词中的一个，不要解释，不要加标点：
+                    read：想看自己收到的邮件，问某封信或最近的邮件里说了什么。
+                    write：要写、回、发、起草或翻译一封邮件。
+                    other：别的，比如邮件方面的知识、邮箱怎么用。
+                    例子：
+                    学生：Dr Lim 那封信讲了啥 → read
+                    学生：邮件里写的教室是哪间 → read
+                    学生：帮我写一封邮件跟老师请假 → write
+                    学生：reply to Dr Lim's email for me → write
+                    学生：电子邮件用的是什么协议 → other
+                    学生：What is email spoofing? → other
+                    """, PromptSegmentKind.Locked),
+            ],
+            []),
+
+        new(
             PromptKeys.RouteClassify,
             PromptKeys.GroupPrompt,
             "Prompt.Route.Title",
@@ -232,6 +275,421 @@ public static class PromptCatalog
                     """, PromptSegmentKind.Locked),
             ],
             []),
+
+        new(
+            PromptKeys.GuidePick,
+            PromptKeys.GroupPrompt,
+            "Prompt.GuidePick.Title",
+            "Prompt.GuidePick.Purpose",
+            "CogniCustosRuntime.WithGuideAsync",
+            [
+                // design 56, R3: sent in the sentence's language; the program dispatches on the two fields and the titles, so locked
+                new("instruction", "Prompt.GuidePick.Instruction", """
+                    你是一个学习助手程序的前台。下面是这个程序的使用说明，一行一篇：
+                    {{topics}}
+
+                    学生对这个程序说了一句话。先看这句话说的是不是这个程序：怎么用它、它的某个功能在哪里、它能不能做某件事、它出了什么毛病，都算；问课程知识、问生活里的事、问别的软件，不算。
+                    算的话，再挑出能帮到他的那一篇，照抄篇名。
+                    输出 {"about_app": true 或 false, "topic": "篇名"}。
+
+                    例子：
+                    「手机上能装这个吗」→ {"about_app": true, "topic": "..."}（在问这个程序能不能做某件事）
+                    「牛顿第二定律怎么推」→ {"about_app": false, "topic": "..."}（课程知识）
+                    「怎么在 Excel 里求和」→ {"about_app": false, "topic": "..."}（别的软件）
+                    「老师说的那个表在哪填」→ {"about_app": false, "topic": "..."}（生活里的事）
+                    """, PromptSegmentKind.Locked),
+                new("instruction-en", "Prompt.GuidePick.Instruction.En", """
+                    You are the front desk of a study assistant app. This is the app's user guide, one topic per line:
+                    {{topics}}
+
+                    A student said one sentence to the app. First decide whether the sentence is about this app: how to use it, where one of its features is, whether it can do something, or something going wrong in it. Course knowledge, daily life and other software do not count.
+                    If it is, pick the topic that would help and copy its title.
+                    Output {"about_app": true or false, "topic": "title"}.
+
+                    Examples:
+                    "does it run on my phone" -> {"about_app": true, "topic": "..."} (asks whether this app can do something)
+                    "how is Newton's second law derived" -> {"about_app": false, "topic": "..."} (course knowledge)
+                    "how do I sum a column in Excel" -> {"about_app": false, "topic": "..."} (other software)
+                    "where do I hand in the form" -> {"about_app": false, "topic": "..."} (daily life)
+                    """, PromptSegmentKind.Locked),
+            ],
+            ["topics"]),
+        new(
+            PromptKeys.GuideAbout,
+            PromptKeys.GroupPrompt,
+            "Prompt.GuideAbout.Title",
+            "Prompt.GuideAbout.Purpose",
+            "CogniCustosRuntime.ByWordsAsync",
+            [
+                // design 56, R6: the 1.5B cannot pick a topic from a list, but it can say whether a sentence is about the program
+                new("instruction", "Prompt.GuideAbout.Instruction", """
+                    学生在一个学习助手程序里打了一句话。判断这句话是不是在问这个程序本身，只输出 {"about": "..."}。
+                    app：问这个程序怎么用、能做什么、在哪里设置、为什么这样、安不安全。
+                    other：别的。问功课、问自己的安排、闲聊、让它写东西、要加日程。
+                    """, PromptSegmentKind.Locked),
+                new("instruction-en", "Prompt.GuideAbout.Instruction.En", """
+                    A student typed a sentence into a study assistant program. Is the sentence a question about the program itself? Output only {"about": "..."}.
+                    app: how to use the program, what it can do, where a setting is, why it does something, whether it is safe.
+                    other: anything else. Coursework, their own plans, small talk, something to write, an event to add.
+                    """, PromptSegmentKind.Locked),
+                new("examples", "Prompt.GuideAbout.Examples", """
+                    学生：字太小了，在哪放大
+                    答：{"about": "app"}
+                    学生：二叉树怎么遍历
+                    答：{"about": "other"}
+                    学生：你会把我的文件发给别人吗
+                    答：{"about": "app"}
+                    学生：这周六有课吗
+                    答：{"about": "other"}
+                    学生：为什么它一直在转
+                    答：{"about": "app"}
+                    学生：帮我写一段自我介绍
+                    答：{"about": "other"}
+                    学生：能不能在手机上打开
+                    答：{"about": "app"}
+                    学生：食堂的饭真难吃
+                    答：{"about": "other"}
+                    学生：下周一晚上和小李打球
+                    答：{"about": "other"}
+                    学生：{{sentence}}
+                    答：
+                    """, PromptSegmentKind.Locked),
+                new("examples-en", "Prompt.GuideAbout.Examples.En", """
+                    Student: the letters are too small, where do I make them bigger
+                    Answer: {"about": "app"}
+                    Student: how do you walk a binary tree
+                    Answer: {"about": "other"}
+                    Student: will you send my files to other people
+                    Answer: {"about": "app"}
+                    Student: do I have class this Saturday
+                    Answer: {"about": "other"}
+                    Student: why does it keep spinning
+                    Answer: {"about": "app"}
+                    Student: write a short introduction of myself
+                    Answer: {"about": "other"}
+                    Student: can I open it on my phone
+                    Answer: {"about": "app"}
+                    Student: the canteen food is awful
+                    Answer: {"about": "other"}
+                    Student: basketball with Lee next Monday evening
+                    Answer: {"about": "other"}
+                    Student: {{sentence}}
+                    Answer:
+                    """, PromptSegmentKind.Locked),
+            ],
+            ["sentence"]),
+
+        new(
+            PromptKeys.GuideKind,
+            PromptKeys.GroupPrompt,
+            "Prompt.GuideKind.Title",
+            "Prompt.GuideKind.Purpose",
+            "CogniCustosRuntime.WithGuideAsync",
+            [
+                // design 56, R3, second question: the examples are written as a script in the user's part, which small models follow best
+                new("instruction", "Prompt.GuideKind.Instruction", """
+                    学生正在用一个学习助手程序。它有日历、任务、提醒、知识库、资料精读、复习表、学习计划、语音输入，会读邮件、网页和学校门户。
+                    学生每次打一句话。判断他要的是哪一种：
+                    usage：问这个程序本身。怎么操作、在哪里点、它能不能做某件事、它为什么不对劲。
+                    mine：查自己的安排和记录。有什么课、哪些作业、邮件里写了什么、以前说过什么。
+                    content：要学课本、课件、讲义、文章、笔记里的内容。让程序讲、找、总结、比较、出题。
+                    do：叫程序记一件事。加、改、取消、提醒、安排。
+                    other：和程序无关。课程知识、生活里的事、别的软件。
+                    只输出 {"kind": "..."}。
+                    """, PromptSegmentKind.Locked),
+                new("instruction-en", "Prompt.GuideKind.Instruction.En", """
+                    The student is using a study assistant app. It has a calendar, tasks, reminders, a knowledge base, intensive reading, a review sheet, a study plan and voice input, and it reads mail, web pages and the school portal.
+                    Each time the student types one sentence. Decide which kind it is:
+                    usage: about the app itself. How to do something in it, where to click, whether it can do something, why it misbehaves.
+                    mine: looks up their own plans and records. Which classes, which assignments, what the mail says, what was said before.
+                    content: wants what is in their textbook, slides, handouts, articles or notes. Explain it, find it, sum it up, compare, quiz me.
+                    do: tells the app to put something down. Add, change, cancel, remind, arrange.
+                    other: nothing to do with the app. Course knowledge, daily life, other software.
+                    Output only {"kind": "..."}.
+                    """, PromptSegmentKind.Locked),
+                new("examples", "Prompt.GuideKind.Examples", """
+                    学生：手机上能装这个吗
+                    答：{"kind": "usage"}
+                    学生：我后天有没有课
+                    答：{"kind": "mine"}
+                    学生：牛顿第二定律怎么推
+                    答：{"kind": "other"}
+                    学生：上次的讲义里写了哪几个公式
+                    答：{"kind": "content"}
+                    学生：你怎么没按时叫我
+                    答：{"kind": "usage"}
+                    学生：加一个讲座
+                    答：{"kind": "do"}
+                    学生：怎么在 Excel 里求和
+                    答：{"kind": "other"}
+                    学生：出两道关于树的题考考我
+                    答：{"kind": "content"}
+                    学生：字太小了，在哪调大
+                    答：{"kind": "usage"}
+                    学生：还剩几份作业
+                    答：{"kind": "mine"}
+                    学生：这一章讲了什么，帮我理一理
+                    答：{"kind": "content"}
+                    学生：宿舍的灯坏了找谁
+                    答：{"kind": "other"}
+                    学生：把明天的会挪到后天
+                    答：{"kind": "do"}
+                    学生：你能听懂方言吗
+                    答：{"kind": "usage"}
+                    学生：{{sentence}}
+                    答：
+                    """, PromptSegmentKind.Locked),
+                new("examples-en", "Prompt.GuideKind.Examples.En", """
+                    Student: does it run on my phone
+                    Answer: {"kind": "usage"}
+                    Student: do I have a class the day after tomorrow
+                    Answer: {"kind": "mine"}
+                    Student: how is Newton's second law derived
+                    Answer: {"kind": "other"}
+                    Student: which formulas were in the last handout
+                    Answer: {"kind": "content"}
+                    Student: why didn't it wake me in time
+                    Answer: {"kind": "usage"}
+                    Student: add a talk
+                    Answer: {"kind": "do"}
+                    Student: how do I sum a column in Excel
+                    Answer: {"kind": "other"}
+                    Student: give me two questions about trees
+                    Answer: {"kind": "content"}
+                    Student: the letters are too small, where do I change that
+                    Answer: {"kind": "usage"}
+                    Student: how many assignments are left
+                    Answer: {"kind": "mine"}
+                    Student: go over what this chapter says
+                    Answer: {"kind": "content"}
+                    Student: who fixes the light in my dorm
+                    Answer: {"kind": "other"}
+                    Student: move tomorrow's meeting to Friday
+                    Answer: {"kind": "do"}
+                    Student: can you understand a strong accent
+                    Answer: {"kind": "usage"}
+                    Student: {{sentence}}
+                    Answer:
+                    """, PromptSegmentKind.Locked),
+            ],
+            ["sentence"]),
+
+        new(
+            PromptKeys.GuideCan,
+            PromptKeys.GroupPrompt,
+            "Prompt.GuideCan.Title",
+            "Prompt.GuideCan.Purpose",
+            "CogniCustosRuntime.CanItAsync",
+            [
+                // design 56, R9: one word from a list, read from the one topic that is shown under it; the program words the line
+                new("instruction", "Prompt.GuideCan.Instruction", """
+                    你看一篇使用说明，回答学生的一句问话。只按这一篇写的答，不猜。只写 JSON。
+                    - yes：说明里写了能做、会做，或者写了怎么做。
+                    - no：说明里写了不能、不会、没有、改不了。
+                    - depends：说明里写了要先满足什么条件，或者一部分能、一部分不能。
+                    - unsaid：这一篇没有写学生问的这件事。拿不准也写 unsaid。
+                    """, PromptSegmentKind.Locked),
+                new("instruction-en", "Prompt.GuideCan.Instruction.En", """
+                    You read one topic of a user guide and answer one question from a student. Go only by this topic; do not guess. Write JSON only.
+                    - yes: the topic says the app can or does do it, or tells how to do it.
+                    - no: the topic says it cannot, does not, has no such thing, or that it cannot be changed.
+                    - depends: the topic says a condition has to be met first, or that part of it works and part of it does not.
+                    - unsaid: this topic does not write about what the student asks. When unsure, write unsaid.
+                    """, PromptSegmentKind.Locked),
+            ],
+            []),
+
+        // design 57: before a sentence is taken for an entry: does what the student wants come in the answer, or go into their plans?
+        new(
+            PromptKeys.WorkWhere,
+            PromptKeys.GroupPrompt,
+            "Prompt.WorkWhere.Title",
+            "Prompt.WorkWhere.Purpose",
+            "CogniCustosRuntime.InTheReplyAsync",
+            [
+                new("instruction", "Prompt.WorkWhere.Instruction", """
+                    学生在学习助手里打了一句话。判断他要的东西给到哪里，只输出 {"where": "..."}。
+                    reply：现在就在回答里给他。写、改、翻译、列、算、出题、讲解、陪练、答问题，助手说完就做完了。
+                    plan：记进他的日历或任务。以后他自己去做、去参加的事；加、记下、提醒、改期、取消。
+                    """, PromptSegmentKind.Locked),
+                new("instruction-en", "Prompt.WorkWhere.Instruction.En", """
+                    A student typed a sentence into a study assistant. Decide where what they want goes. Output only {"where": "..."}.
+                    reply: in the answer, right now. Write, rewrite, translate, list, work out, set questions, explain, practise, answer; when the assistant has said it, it is done.
+                    plan: into their calendar or tasks. Something they will do or attend later; add, note down, remind, move, cancel.
+                    """, PromptSegmentKind.Locked),
+                new("examples", "Prompt.WorkWhere.Examples", """
+                    学生：译成法文：我们明天见
+                    答：{"where": "reply"}
+                    学生：记到日历里：周六上午考英语
+                    答：{"where": "plan"}
+                    学生：帮我写一段开场白
+                    答：{"where": "reply"}
+                    学生：记个任务，写开场白
+                    答：{"where": "plan"}
+                    学生：太啰嗦了，精简一下：我想说的是我觉得我可能会晚一点到
+                    答：{"where": "reply"}
+                    学生：别忘了：周一交表
+                    答：{"where": "plan"}
+                    学生：「栈」和「队列」哪个先进先出
+                    答：{"where": "reply"}
+                    学生：把「开会」挪到下午
+                    答：{"where": "plan"}
+                    学生：出几道英语选择题
+                    答：{"where": "reply"}
+                    学生：我要去打印店
+                    答：{"where": "plan"}
+                    学生：{{sentence}}
+                    答：
+                    """, PromptSegmentKind.Locked),
+                new("examples-en", "Prompt.WorkWhere.Examples.En", """
+                    Student: put this into French: see you tomorrow
+                    Answer: {"where": "reply"}
+                    Student: note: English test on Saturday morning
+                    Answer: {"where": "plan"}
+                    Student: write me an opening line
+                    Answer: {"where": "reply"}
+                    Student: add a task, write the opening line
+                    Answer: {"where": "plan"}
+                    Student: too wordy, trim it: what I want to say is that I think I may be a little late
+                    Answer: {"where": "reply"}
+                    Student: don't let me forget: the form is due Monday
+                    Answer: {"where": "plan"}
+                    Student: is a "stack" or a "queue" first in, first out
+                    Answer: {"where": "reply"}
+                    Student: cancel "study group"
+                    Answer: {"where": "plan"}
+                    Student: make up a few multiple-choice questions
+                    Answer: {"where": "reply"}
+                    Student: I have to go to the print shop
+                    Answer: {"where": "plan"}
+                    Student: {{sentence}}
+                    Answer:
+                    """, PromptSegmentKind.Locked),
+            ],
+            ["sentence"]),
+
+        // design 57: the sentence brings a text along: does the student want that text back in another form?
+        new(
+            PromptKeys.WorkJob,
+            PromptKeys.GroupPrompt,
+            "Prompt.WorkJob.Title",
+            "Prompt.WorkJob.Purpose",
+            "CogniCustosRuntime.TextBackAsync",
+            [
+                new("instruction", "Prompt.WorkJob.Instruction", """
+                    学生打了一句要求，里面带着一段文字。判断他要助手拿这段文字做什么，只输出 {"job": "..."}。
+                    rewrite：把这段文字改写了还给他。翻译、润色、改短、改客气、扩写、改语病、换个说法。
+                    answer：回答他。讲解、答疑、判断对错、举例、比较、解决毛病。
+                    """, PromptSegmentKind.Locked),
+                new("instruction-en", "Prompt.WorkJob.Instruction.En", """
+                    A student typed a request that carries a piece of text. Decide what the assistant is to do with that text. Output only {"job": "..."}.
+                    rewrite: give the text back reworded. Translate, polish, shorten, make polite, expand, fix the grammar, put it another way.
+                    answer: answer them. Explain, settle a doubt, judge whether it is right, give an example, compare, deal with a fault.
+                    """, PromptSegmentKind.Locked),
+                new("examples", "Prompt.WorkJob.Examples", """
+                    学生：译成法文：我们明天见
+                    答：{"job": "rewrite"}
+                    学生：讲讲这个概念：哈希表
+                    答：{"job": "answer"}
+                    学生：奇怪：一打开就闪退
+                    答：{"job": "answer"}
+                    学生：太啰嗦了，精简一下：我想说的是我觉得我可能会晚一点到
+                    答：{"job": "rewrite"}
+                    学生：「栈」和「队列」哪个先进先出
+                    答：{"job": "answer"}
+                    学生：「谢谢你的帮助」用日文怎么写
+                    答：{"job": "rewrite"}
+                    学生：想问一下：字体在哪里调大
+                    答：{"job": "answer"}
+                    学生：把这句写正式些：我来不了了
+                    答：{"job": "rewrite"}
+                    学生：{{sentence}}
+                    答：
+                    """, PromptSegmentKind.Locked),
+                new("examples-en", "Prompt.WorkJob.Examples.En", """
+                    Student: put this into French: see you tomorrow
+                    Answer: {"job": "rewrite"}
+                    Student: tell me about this idea: hash tables
+                    Answer: {"job": "answer"}
+                    Student: strange: it closes as soon as I open it
+                    Answer: {"job": "answer"}
+                    Student: too wordy, trim it: what I want to say is that I think I may be a little late
+                    Answer: {"job": "rewrite"}
+                    Student: is a "stack" or a "queue" first in, first out
+                    Answer: {"job": "answer"}
+                    Student: how do you write "thank you for your help" in Japanese
+                    Answer: {"job": "rewrite"}
+                    Student: just asking: where do I make the letters bigger
+                    Answer: {"job": "answer"}
+                    Student: make this sound formal: can't come
+                    Answer: {"job": "rewrite"}
+                    Student: {{sentence}}
+                    Answer:
+                    """, PromptSegmentKind.Locked),
+            ],
+            ["sentence"]),
+
+        new(
+            PromptKeys.WorkText,
+            PromptKeys.GroupPrompt,
+            "Prompt.WorkText.Title",
+            "Prompt.WorkText.Purpose",
+            "CogniCustosRuntime.TextReplyAsync",
+            [
+                new("instruction", "Prompt.WorkText.Instruction", """
+                    照要求处理给出的文字，只写处理好的文字，不解释，不评论。
+                    要求里点名了一种语言，就用那种语言写；没有点名，就用原文的语言写。
+                    原文里的人、时间、地点、数字一个不少，也不添。
+                    """, PromptSegmentKind.Editable),
+                new("instruction-en", "Prompt.WorkText.Instruction.En", """
+                    Do what the request says with the text given and write only the finished text: no explanation, no comment.
+                    If the request names a language, write in that language; if not, keep the language of the text.
+                    Keep every person, time, place and number, and add none.
+                    """, PromptSegmentKind.Editable),
+                new("examples", "Prompt.WorkText.Examples", """
+                    要求：精简一下
+                    文字：我想说的是我觉得我可能会晚一点到
+                    结果：我可能会晚点到。
+
+                    要求：译成英文
+                    文字：我们明天见
+                    结果：See you tomorrow.
+
+                    要求：改得正式点
+                    文字：hey, can't come today
+                    结果：I am unable to come today.
+
+                    要求：说得客气点
+                    文字：把窗户关上
+                    结果：麻烦您把窗户关一下，谢谢。
+
+                    要求：{{request}}
+                    文字：{{text}}
+                    结果：
+                    """, PromptSegmentKind.Locked),
+                new("examples-en", "Prompt.WorkText.Examples.En", """
+                    Request: trim it
+                    Text: what I want to say is that I think I may be a little late
+                    Result: I may be a little late.
+
+                    Request: put this into Chinese
+                    Text: see you tomorrow
+                    Result: 明天见。
+
+                    Request: make it sound formal
+                    Text: 今天来不了了
+                    Result: 我今天无法到场。
+
+                    Request: make it polite
+                    Text: close the window
+                    Result: Could you close the window, please?
+
+                    Request: {{request}}
+                    Text: {{text}}
+                    Result:
+                    """, PromptSegmentKind.Locked),
+            ],
+            ["request", "text"]),
 
         new(
             PromptKeys.HelpAnswer,
@@ -418,9 +876,10 @@ public static class PromptCatalog
                     只输出这一个对象。
                     """, PromptSegmentKind.Locked),
                 new("format-names", "Prompt.LectureOutline.FormatNames", """
-                    {"sections":[{"page":3,"title":"这一页讲什么的短标题"}]}
-                    每个 title 是短标题：中文不超过 12 个字，英文不超过 6 个词；不要整句，不要表头，不要“本部分是……”这类话。
-                    只给下面列出的页起标题，只输出这一个对象。
+                    {"p3":"这一页讲什么的短标题"}
+                    键是 p 加页号（第 21 页的键是 "p21"）；上面列出的每一页都有一个键，不多不少。
+                    每个值是短标题：中文不超过 12 个字，英文不超过 6 个词；不要整句，不要表头，不要“本部分是……”这类话。
+                    只给上面列出的页起标题，只输出这一个对象。
                     """, PromptSegmentKind.Locked),
             ],
             []),
@@ -455,12 +914,12 @@ public static class PromptCatalog
                     "写法：用缩进的短横线列表。第一行写这段内容的主题，只有这一行顶格；要点写在它下面，缩进两个空格；细节再缩进两个空格。最多三层，总共不超过 30 行，每行不超过 20 个字。只输出这个列表，不要开场白，不要解释，不要代码块。\n" +
                     "格式示例（内容和本题无关，只看缩进）：\n" +
                     "- 水的三态\n  - 固态\n    - 冰\n  - 液态\n  - 气态\n    - 水蒸气",
-                    PromptSegmentKind.Locked),
+                    PromptSegmentKind.Locked, BreaksAsWritten: true),
                 new("format-en", "Prompt.LectureMindMap.FormatEn",
                     "How to write it: an indented dash list. The first line is the topic of the passage and is the only line without indentation; main points go under it, indented two spaces; details are indented two more spaces. At most three levels, 30 lines in total, 8 words per line. Output the list only: no opening line, no explanation, no code block.\n" +
                     "Format example (unrelated content, look at the indentation only):\n" +
                     "- States of water\n  - Solid\n    - Ice\n  - Liquid\n  - Gas\n    - Steam",
-                    PromptSegmentKind.Locked),
+                    PromptSegmentKind.Locked, BreaksAsWritten: true),
             ],
             []),
 
@@ -548,12 +1007,12 @@ public static class PromptCatalog
                     "写法：编号列表，一行一步，3 到 6 步，每步不超过 40 个字。除了题目里已有的数字，不要写别的数字（个数用汉字写）。只输出这个列表。\n" +
                     "示例（内容无关，只看格式）：\n" +
                     "1. 烧一壶水\n2. 往杯里放茶叶\n3. 倒水，等三分钟",
-                    PromptSegmentKind.Locked),
+                    PromptSegmentKind.Locked, BreaksAsWritten: true),
                 new("format-en", "Prompt.LectureAnswerFlow.FormatEn",
                     "How to write it: a numbered list, one step per line, 3 to 6 steps, at most 12 words per step. Do not write any number that is not already in the question (write counts as words). Output the list only.\n" +
                     "Example (unrelated content, look at the format only):\n" +
                     "1. Boil a kettle of water\n2. Put tea leaves in the cup\n3. Pour the water and wait three minutes",
-                    PromptSegmentKind.Locked),
+                    PromptSegmentKind.Locked, BreaksAsWritten: true),
             ],
             []),
 
@@ -578,7 +1037,10 @@ public static class PromptCatalog
             "Prompt.ChatTemplate.Purpose",
             "LlamaModelProvider.Wrap（内置模型每次调用）",
             [
-                new("template", "Prompt.ChatTemplate.Template", CogniCustos.Contracts.ChatTemplates.QwenInstruct, PromptSegmentKind.Locked),
+                // written with \n escapes, and the built-in model wraps with this constant itself (LlamaModelProvider.Wrap): the panel
+                // shows it as it is sent
+                new("template", "Prompt.ChatTemplate.Template", CogniCustos.Contracts.ChatTemplates.QwenInstruct, PromptSegmentKind.Locked,
+                    BreaksAsWritten: true),
             ],
             ["system", "user"]),
     ];

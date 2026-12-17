@@ -160,6 +160,12 @@ public sealed record AppSettings
     public bool KeepOnTop { get; init; }
 
     /// <summary>
+    /// Design 54, R4: the parts of a card the student opened (true) or folded (false), by name, for example "mail.details".
+    /// Null in a file written before this key, or while nothing was touched.
+    /// </summary>
+    public System.Collections.Generic.Dictionary<string, bool>? PartsOpen { get; init; }
+
+    /// <summary>
     /// Design 26, R18: hosts (whole names, lower case) the student said not to ask about again before a class link opens.
     /// Null in a file written before this key: no host.
     /// </summary>
@@ -317,7 +323,7 @@ public static class SettingsStore
     }
 
     /// <summary>Reads the whole file, letting a save replace it meanwhile; a file busy for a moment is read again.</summary>
-    private static string ReadWhenFree(string path)
+    internal static string ReadWhenFree(string path)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -552,7 +558,9 @@ public sealed class ReminderService : IDisposable
                 {
                     if (!_fired.Add(reminder.Key)) continue;
                 }
-                ReminderRaised?.Invoke($"提醒：#{reminder.Id} {reminder.Title}（{reminder.At:MM-dd HH:mm}）");
+                // design 25, R10 (C11): "12月18日 周五 14:05"; this shell writes Chinese only
+                var at = reminder.At.LocalDateTime;
+                ReminderRaised?.Invoke($"提醒：#{reminder.Id} {reminder.Title}（{AnswerDates.When(at.Date, AnswerDates.Clock(at), null, false, code: "zh")}）");
             }
         }
         catch { /* a reminder must never crash the app */ }

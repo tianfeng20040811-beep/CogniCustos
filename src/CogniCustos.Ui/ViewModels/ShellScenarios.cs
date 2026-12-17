@@ -319,6 +319,52 @@ public static class ShellScenarios
                 vm.InputText = "帮我把 SDLC 复习排进下周";
                 vm.SubmitInputCommand.Execute(null);
                 break;
+            case "chat-picture":
+                // a picture sent with no words: the sample answer (design 07, F12) and the text read from it
+                vm.AttachImage(new ImageAttachment("notice.png", 900, 360, [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]));
+                vm.SubmitInputCommand.Execute(null);
+                break;
+            case "calendar-marks" or "calendar-marks-zh" or "calendar-marks-assistant-zh" or "home-marks" or "home-marks-zh" or "home-marks-assistant-zh" or "plan-marks-zh":
+                // design 58: the day after tomorrow has two pairs at the same time and is full; tomorrow's pair is not among its chips
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Calendar);
+                AddSample(vm, 1, ("08:00", "09:00", "ABC123 Tutorial"), ("09:00", "10:00", "XYZ200 Lab"), ("15:00", "16:00", "ABC123 Lecture"), ("15:30", "16:30", "Group meeting"));
+                AddSample(vm, 2, ("10:00", "12:00", "ABC123 Lecture"), ("11:00", "12:30", "Group meeting for the project report"), ("14:00", "17:00", "XYZ200 Lab"),
+                    ("17:00", "18:00", "ABC123 Tutorial"), ("19:00", "21:30", "Club night"));
+                vm.Calendar.SelectDay(DateTime.Today.AddDays(2));
+                if (state.StartsWith("home", StringComparison.Ordinal)) vm.Navigate(NavPage.Today);
+                if (state.StartsWith("plan", StringComparison.Ordinal)) vm.PlanStudyCommand.Execute(null);
+                if (state.Contains("assistant", StringComparison.Ordinal)) vm.ToggleAssistantCommand.Execute(null);
+                break;
+            case "calendar-clash":
+                // design 31, R11: the add form in use on the day of the sample exam, which is still waiting (the longest sentence)
+                vm.Navigate(NavPage.Calendar);
+                vm.Calendar.SelectDay(DateTime.Today.AddDays(6));
+                vm.Calendar.FormTitle = "ABC123 Tutorial";
+                vm.Calendar.FormStart = "09:30";
+                vm.Calendar.FormEnd = "10:30";
+                break;
+            case "calendar-day-clash":
+                // design 31, R13: a lab saved over the sample's 13:00–14:00 class five days on: both rows carry the mark
+                vm.Navigate(NavPage.Calendar);
+                vm.Calendar.SelectDay(DateTime.Today.AddDays(5));
+                vm.Calendar.FormTitle = "XYZ110 Lab";
+                vm.Calendar.FormStart = "13:30";
+                vm.Calendar.FormEnd = "14:30";
+                vm.Calendar.SaveCommand.Execute(null);
+                break;
+            case "revise-clash":
+                // design 31, R11: the sample item's edit form moved onto the sample exam, which is still waiting
+                vm.Navigate(NavPage.Inbox);
+                if (vm.Inbox.FirstOrDefault(e => e.Head.Ref == "demo-2") is { } entry) vm.ReviseIncomingCommand.Execute(entry);
+                if (vm.Dialog.Form is { } form)
+                {
+                    form.Date = DateTime.Today.AddDays(6);
+                    form.Start = "09:30";
+                    form.End = "10:30";
+                }
+
+                break;
             case "settings-privacy-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.ToggleSettingsCommand.Execute(null);
@@ -852,5 +898,18 @@ public static class ShellScenarios
         demo.Pinned.Clear();
         demo.Pinned.AddRange(all.Take(count));
         vm.CheckReminders(DateTime.Now);
+    }
+
+    /// <summary>Design 58: sample entries saved through the calendar's own form, so the marks are the program's.</summary>
+    private static void AddSample(ShellViewModel vm, int days, params (string Start, string End, string Title)[] entries)
+    {
+        foreach (var (start, end, title) in entries)
+        {
+            vm.Calendar.SelectDay(DateTime.Today.AddDays(days));
+            vm.Calendar.FormTitle = title;
+            vm.Calendar.FormStart = start;
+            vm.Calendar.FormEnd = end;
+            vm.Calendar.SaveCommand.Execute(null);
+        }
     }
 }

@@ -524,6 +524,158 @@ internal static partial class Program
                 try { Directory.Delete(own, true); } catch { }
             }
         });
+        await Check("calendar S6-2 on a turn that staged a card (coordinator 12-17 08:55): the model's 'changed / cancelled' goes there too, in Chinese and English, in the chat and after a picture; the program's sentence stays, and so do a quoted line and the teacher's change", async () =>
+        {
+            var problems = new List<string>();
+            var was = PromptLanguage.Code;
+            const string notice = "ABC123 Lab\nThursday, 17 December 2026, 2:00pm-4:00pm\nLab 3";
+
+            async Task Turn(string name, string language, string? picture, string ask, string answer, string[] gone, string[] kept)
+            {
+                PromptLanguage.Set(language);
+                var own = Path.Combine(AppContext.BaseDirectory, "s62-" + Guid.NewGuid().ToString("N")[..6]);
+                try
+                {
+                    var rt = CogniCustosRuntime.Create(own);
+                    rt.ClassifyByModel = false;   // a scripted model; the intent frame is not under test here
+                    rt.FrameClock = () => new DateTime(2026, 12, 10, 9, 0, 0);
+                    var said = System.Text.Json.JsonSerializer.Serialize(new { action = "answer", text = answer });
+                    ChatReply reply;
+                    if (picture is null)
+                    {
+                        rt.AddModel(new ScriptedChatProvider(
+                            """{"action":"tool","tool":"schedule.add","args":{"date":"2027-03-02","start":"15:00","end":"16:00","title":"ABC123 Quiz"}}""", said));
+                        reply = await rt.ChatReplyAsync(ask);
+                    }
+                    else
+                    {
+                        // the picture alone first (it stages nothing), then words about it that ask to add it and ask something else
+                        rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"ABC123 Lab"}""", said));
+                        rt.Vision = new FakeVision(picture);
+                        await rt.ChatReplyWithImageAsync("", await rt.ReadImageAsync(TinyPng));
+                        reply = await rt.ChatReplyAsync(ask);
+                    }
+
+                    var waiting = rt.Gate.Pending().Count;
+                    Console.WriteLine($"      {name}: waiting {waiting} | '{reply.Answer.Replace("\n", " / ")}'");
+                    if (waiting != 1) problems.Add($"{name}: {waiting} waiting, not 1");
+                    problems.AddRange(gone.Where(g => reply.Answer.Contains(g, StringComparison.Ordinal)).Select(g => $"{name}: still says '{g}'"));
+                    problems.AddRange(kept.Where(k => !reply.Answer.Contains(k, StringComparison.Ordinal)).Select(k => $"{name}: lost '{k}'"));
+                }
+                finally
+                {
+                    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                    try { Directory.Delete(own, true); } catch { }
+                }
+            }
+
+            try
+            {
+                const string zh = "帮我安排 3 月 2 日下午三点的测验", en = "Add a quiz on 2 March at 3 pm";
+                await Turn("zh, changed", "zh", null, zh, "测验放进待确认了。另外已经把周五的复习改到周六了。", ["改到周六"], ["已放进待确认"]);
+                await Turn("zh, cancelled", "zh", null, zh, "测验放进待确认了。另外已经把周五的复习取消了。", ["复习取消了"], ["已放进待确认"]);
+                await Turn("en, moved", "en", null, en, "The quiz is waiting under To confirm. I've also moved Friday's revision to Saturday.",
+                    ["moved Friday's revision"], ["Put under To confirm"]);
+                await Turn("en, cancelled", "en", null, en, "The quiz is waiting under To confirm. I've already cancelled Friday's revision.",
+                    ["cancelled Friday's revision"], ["Put under To confirm"]);
+                await Turn("zh, the teacher's change and a quoted line", "zh", null, zh, "测验放进待确认了。老师把考试改到 20 日了。通知原文写着「讲座已改到周五」。",
+                    [], ["老师把考试改到 20 日了", "「讲座已改到周五」", "已放进待确认"]);
+                await Turn("zh, picture", "zh", notice, "把图里的实验加进日历，实验前要准备什么？", "实验前把讲义看一遍。另外已经把周五的复习改到周六了。",
+                    ["改到周六"], ["实验前把讲义看一遍", "已放进待确认"]);
+                await Turn("en, picture", "en", notice, "Add the lab in the picture to my calendar. What should I bring?",
+                    "I've also moved Friday's revision to Saturday. Bring your lab sheet.", ["moved Friday's revision"], ["Bring your lab sheet", "Put under To confirm"]);
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+            }
+
+            var words = new[] { "I've also moved it to Friday.", "It has already been cancelled.", "The school has also moved the exam." }
+                .Select(CogniCustosRuntime.ChangedClaimForTests).ToList();
+            if (words is not [true, true, false]) problems.Add("the change words: " + string.Join(",", words));
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return problems.Count == 0;
+        });
+        await Check("answer language (coordinator 12-17 08:55, line C's report): the program's sentence about what it put under To confirm is in the answer's language, the item's line too; the card keeps the interface language", async () =>
+        {
+            var problems = new List<string>();
+            var was = PromptLanguage.Code;
+
+            async Task Turn(string name, string screen, string ask, string tool, string[] said, string[] notSaid, string card)
+            {
+                PromptLanguage.Set(screen);
+                var own = Path.Combine(AppContext.BaseDirectory, "lang-" + Guid.NewGuid().ToString("N")[..6]);
+                try
+                {
+                    var rt = CogniCustosRuntime.Create(own);
+                    rt.ClassifyByModel = false;   // a scripted model; the intent frame is not under test here
+                    rt.FrameClock = () => new DateTime(2026, 12, 10, 9, 0, 0);
+                    await rt.Tasks.AddAsync("Read chapter 3", null);
+                    rt.AddModel(new ScriptedChatProvider(tool, """{"action":"answer","text":"OK."}"""));
+                    var reply = await rt.ChatReplyAsync(ask);
+                    var waiting = rt.Gate.Pending();
+                    var cardLine = waiting is [{ Changes: [{ } change, ..] }] ? ChangeRenderer.Describe(change).Line : "(no card)";
+                    Console.WriteLine($"      {name}: '{reply.Answer.Replace("\n", " / ")}' | card '{cardLine}'");
+                    problems.AddRange(said.Where(s => !reply.Answer.Contains(s, StringComparison.Ordinal)).Select(s => $"{name}: does not say '{s}'"));
+                    problems.AddRange(notSaid.Where(s => reply.Answer.Contains(s, StringComparison.Ordinal)).Select(s => $"{name}: says '{s}'"));
+                    if (!cardLine.StartsWith(card, StringComparison.Ordinal)) problems.Add($"{name}: the card reads '{cardLine}'");
+                }
+                finally
+                {
+                    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                    try { Directory.Delete(own, true); } catch { }
+                }
+            }
+
+            try
+            {
+                const string quiz = """{"action":"tool","tool":"schedule.add","args":{"date":"2027-03-02","start":"15:00","end":"16:00","title":"ABC123 Quiz"}}""";
+                await Turn("Chinese screen, English question, calendar", "zh", "Add a quiz on 2 March at 3 pm", quiz,
+                    ["Put under To confirm: Calendar entry Tue 2 Mar 15:00–16:00 \"ABC123 Quiz\". It goes into the calendar"], ["日程", "周二", "「"], "日程 3月2日 周二");
+                await Turn("English screen, Chinese question, calendar", "en", "帮我安排 3 月 2 日下午三点的测验", quiz,
+                    ["已放进待确认：日程 3月2日 周二 15:00–16:00「ABC123 Quiz」。确认后才会写进日历。"], ["Calendar entry", "Tue"], "Calendar entry Tue 2 Mar");
+                await Turn("Chinese screen, English question, task", "zh", "Add a task: review lecture 5", """{"action":"tool","tool":"task.add","args":{"title":"Review lecture 5"}}""",
+                    ["Put under To confirm: New task \"Review lecture 5\" (short-term). It is added to your tasks"], ["新增任务", "短期", "「"], "新增任务「Review lecture 5」");
+                await Turn("Chinese screen, English question, done", "zh", "Mark task 1 as done", """{"action":"tool","tool":"task.complete","args":{"id":"1"}}""",
+                    ["Put under To confirm: Complete task #1: Read chapter 3. It is marked done only after you confirm it."], ["完成任务"], "完成任务 #1");
+                await Turn("English screen, Chinese question, done", "en", "把任务 1 标成完成", """{"action":"tool","tool":"task.complete","args":{"id":"1"}}""",
+                    ["已放进待确认：完成任务 #1：Read chapter 3。确认后才会标成完成。"], ["Complete task"], "Mark task #1 done");
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return problems.Count == 0;
+        });
+        await Check("calendar S6-3 (K1, 12-14): a how-to question that mentions reminders is answered from the guide with no T43; a calendar change still gets it", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "s6h-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.ClassifyByModel = false;   // rules route the questions; the model's answers are scripted
+                // design 56, R9: both questions also ask for a yes or no, so the topic as written is the answer and no model is asked
+                rt.AddModel(new ScriptedChatProvider(
+                    """{"action":"answer","text":"好的，已经改到周六了。"}"""));
+                var english = await rt.ChatReplyAsync("How do I set a reminder? Will it remind me on my phone?");
+                var chinese = await rt.ChatReplyAsync("怎么设置提醒？提醒我的时间可以改吗？");
+                var change = await rt.ChatReplyAsync("把周五的复习改到周六");
+                string All(ChatReply r) => r.Answer + " | " + string.Join(" | ", r.Notes);
+                bool Said(ChatReply r) => All(r).Contains("这一轮没有改动日历和待确认") || All(r).Contains("Nothing in your calendar or To confirm changed");
+                Console.WriteLine($"      english [{english.Route?.Kind}] '{All(english)}'; chinese [{chinese.Route?.Kind}] '{All(chinese)}'; change '{All(change)}'");
+                return english.Route?.Kind == "how-to" && chinese.Route?.Kind == "how-to"
+                       && !Said(english) && !Said(chinese)
+                       && english.Answer.Contains("while the app is open") && chinese.Answer.Contains("程序开着的时候出现")
+                       && Said(change) && !change.Answer.Contains("已经改到");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
         await Check("secrets Z2 (39, R1, R4, R5): sealed as dpapi1:, opened again; plain is plain; a damaged or unprotected value is null, never an exception", () =>
         {
             var was = SecretBox.Protector;

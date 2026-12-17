@@ -48,8 +48,15 @@ public sealed record SelfDocsLayout(string Base, string? GuideRoot, IReadOnlyLis
     }
 }
 
-/// <summary>One topic of the user guide: three header lines (title, asks, order) and a short body.</summary>
-public sealed record GuideTopic(string Id, string Language, string Title, IReadOnlyList<string> Asks, string Body, int Order);
+/// <summary>One topic of the user guide: four header lines (title, asks, order, about) and a short body.</summary>
+public sealed record GuideTopic(string Id, string Language, string Title, IReadOnlyList<string> Asks, string Body, int Order)
+{
+    /// <summary>Design 56, R1: in one line, what a student comes to this topic for. Empty when the file has no such line.</summary>
+    public string About { get; init; } = string.Empty;
+}
+
+/// <summary>Design 56, R2: a topic and how near it is to a sentence by words (BM25; from 6 up the words say something, see R6).</summary>
+public sealed record NearTopic(GuideTopic Topic, double Score);
 
 /// <summary>A guide topic found for a question; TitleHits counts the terms that fell in its title or asks.</summary>
 public sealed record GuideHit(string Id, string Language, string Title, string Body, double Score, int TitleHits);
@@ -68,6 +75,7 @@ public sealed class SelfDocs : ISelfDocs
 
     private readonly List<Doc> _docs = new();
     private readonly List<GuideTopic> _topics = new();
+    private Dictionary<string, GuideRanker> _rankers = new(StringComparer.Ordinal);
     private readonly object _sync = new();
 
     public SelfDocs(string root) : this(SelfDocsLayout.ForRoot(root)) { }
@@ -147,6 +155,7 @@ public sealed class SelfDocs : ISelfDocs
             _docs.AddRange(fresh);
             _topics.Clear();
             _topics.AddRange(topics);
+            _rankers = topics.GroupBy(t => t.Language).ToDictionary(g => g.Key, g => new GuideRanker(g), StringComparer.Ordinal);
         }
         return Task.FromResult(fresh.Count + topics.Count);
     }
@@ -155,7 +164,7 @@ public sealed class SelfDocs : ISelfDocs
     {
         var id = Path.GetFileNameWithoutExtension(file);
         var lines = File.ReadAllText(file).Replace("\r\n", "\n").Split('\n').ToList();
-        string title = id, asks = string.Empty;
+        string title = id, asks = string.Empty, about = string.Empty;
         var order = 999;
         if (lines.Count > 0 && lines[0].Trim() == "---")
         {
@@ -171,6 +180,7 @@ public sealed class SelfDocs : ISelfDocs
                     if (key == "title") title = value;
                     else if (key == "asks") asks = value;
                     else if (key == "order" && int.TryParse(value, out var n)) order = n;
+                    else if (key == "about") about = value;
                 }
                 lines = lines.Skip(end + 1).ToList();
             }
@@ -182,7 +192,7 @@ public sealed class SelfDocs : ISelfDocs
         }
 
         var askList = asks.Split(['；', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new GuideTopic(id, language, title, askList, string.Join("\n", lines).Trim(), order);
+        return new GuideTopic(id, language, title, askList, string.Join("\n", lines).Trim(), order) { About = about };
     }
 
     private static void AddDoc(List<Doc> target, string source, string text)
@@ -289,6 +299,17 @@ public sealed class SelfDocs : ISelfDocs
             .OrderByDescending(h => h.Score).ThenByDescending(h => h.TitleHits)
             .Take(topK)
             .ToList();
+    }
+
+    /// <summary>
+    /// Design 56, R2: the topics nearest to a sentence in its own language, the nearest first; none when no word is shared. This only
+    /// orders them: that the first is the right one is for <see cref="GuidePick"/> to say.
+    /// </summary>
+    public IReadOnlyList<NearTopic> NearestTopics(string sentence, int topK)
+    {
+        GuideRanker? ranker;
+        lock (_sync) ranker = _rankers.GetValueOrDefault((sentence ?? string.Empty).Any(IsHan) ? "zh" : "en");
+        return ranker?.Rank(sentence ?? string.Empty, topK) ?? [];
     }
 
     private GuideHit Prefer(GuideHit hit, string language) =>

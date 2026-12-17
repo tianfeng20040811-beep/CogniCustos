@@ -125,14 +125,16 @@ public static class ImageMessages
     public static string More(int count) => PromptLanguage.A($"图里一共认出 {count} 处带时间的安排，只提了第一处；其余的手动添加。",
         $"Items with a time found in the picture: {count}. Only the first was put under To confirm. Add the others by hand.");
 
-    /// <summary>12-07: a date as the messages show it; with its year when that is not this year ("2027/11/16").</summary>
-    public static string Day(DateTime date, DateTime today, string format = "MM/dd") =>
-        date.ToString(date.Year == today.Year ? format : "yyyy/" + format, System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>A date as the messages show it: design 25, S4 (R10, R11), "12月18日 周五" / "Fri 18 Dec", with its year when R11 asks.</summary>
+    public static string Day(DateTime date, DateTime today) => AnswerDates.Day(date, today);
 
     /// <summary>12-07: a written date that has passed, said plainly (the "counted from the day the picture came" basis is for relative words).</summary>
-    public static string PastWritten(string day, string weekday, string start, string? end) => PromptLanguage.A(
-        $"图里的安排是 {day}（{weekday}）{start}{(end is null ? "" : "–" + end)}，已经过去了，没有提议。",
-        $"The item in the picture is {day} ({weekday}) {start}{(end is null ? "" : "–" + end)}, which has passed, so nothing was put under To confirm.");
+    public static string PastWritten(DateTime date, DateTime today, string start, string? end)
+    {
+        var when = AnswerDates.When(date, start, end, false, today);
+        return PromptLanguage.A($"图里的安排是 {when}，已经过去了，没有提议。",
+            $"The item in the picture is {when}, which has passed, so nothing was put under To confirm.");
+    }
 
     /// <summary>
     /// Review 12-07 (#11): several items, and the student's words name none of them: nothing is staged; the items are listed
@@ -142,12 +144,13 @@ public static class ImageMessages
     {
         // review round 3 (D9): a guessed end is not shown as if the text said it
         var shown = items.Take(5).Select(c =>
-            $"- {Day(c.Date, today, "M/d")}{PromptLanguage.A($"（{RelativeDates.WeekdayName(c.Date)}）", $" ({RelativeDates.WeekdayName(c.Date)}) ")}{c.Start}{(c.EndAssumed ? "" : "–" + c.End)} {c.Title}");
+            $"- {AnswerDates.When(c.Date, c.Start, c.EndAssumed ? null : c.End, false, today)} {c.Title}");
         var list = string.Join("\n", shown);
         var rest = items.Count > 5 ? "\n" + PromptLanguage.A($"（还有 {items.Count - 5} 处没列出）", $"({items.Count - 5} more not listed)") : "";
-        // review round 3 (RC-1): the example is a date the next message is read with (M/d, never with a year); a picture's
-        // items are kept for the next message, pasted text is not, so text is sent again with the date
-        var example = items[^1].Date.ToString("M/d", System.Globalization.CultureInfo.InvariantCulture);
+        // review round 3 (RC-1): the example is a date the next message is read with; a picture's items are kept for the next
+        // message, pasted text is not, so text is sent again with the date. Design 25, S4: written as the listing writes it, never
+        // "12/18" (AnswerDates; a self-check reads each form back)
+        var example = AnswerDates.Date(items[^1].Date, today);
         var exampleZh = $"{items[^1].Date.Month} 月 {items[^1].Date.Day} 号";
         if (kind == "image")
             return PromptLanguage.A(
@@ -212,11 +215,6 @@ public static class ImageMessages
     public static string PasteAnswer() => PromptLanguage.A("把图里的字直接贴在这里发给我，我按这些字找安排。", "Paste the picture's text here and send it; I will look for the items in it.");
     public static string ManualAnswer() => PromptLanguage.A("到「日历」页，点「添加」手动填。什么都没有写入。", "Open the Calendar page and press Add to fill it in. Nothing was written.");
 
-    /// <summary>Design 21, X1: the written date and its weekday disagree, so that item was not staged.</summary>
-    public static string WeekdayMismatch(IReadOnlyList<string> lines) => PromptLanguage.A(
-        $"写的日期和星期对不上，这一条没有提：「{string.Join("」「", lines)}」。告诉我是哪一天，我再提。",
-        $"The written date and weekday do not match, so this item was not put under To confirm: \"{string.Join("\", \"", lines)}\". Tell me the date and I will put it there.");
-
     public static string AlreadyPending() => PromptLanguage.A("待确认里已经有这一条，没有再提。", "This item is already waiting under To confirm.");
 
     public static string AlreadyInCalendar() => PromptLanguage.A("日历里已经有这一条，没有再提。", "This item is already in your calendar.");
@@ -235,7 +233,8 @@ public static class ImageMessages
         "The program has already put the item from the picture under To confirm (not in the calendar yet); do not schedule it again.");
 
     /// <summary>Review round 3 (RC-8): a model's answer to a question about the picture was only a claim that it added something.</summary>
-    public static string NothingStaged() => PromptLanguage.A("这一轮没有提议。", "Nothing was put under To confirm in this turn.");
+    // 12-17 Fable on V14 (c): says plainly that nothing went under To confirm or into the calendar
+    public static string NothingStaged() => PromptLanguage.A("这次什么都没有放进待确认，也没有写进日历。", "Nothing was put under To confirm or into the calendar this time.");
 
     public static string OnlyPicture() => PromptLanguage.L("（只发了图片）", "(picture only)");
 
@@ -253,6 +252,9 @@ public sealed record ImageEventCandidate(DateTime Date, string Start, string End
     /// <summary>Design 26, R7: the meeting address the text gives for this item (R4, R5), or null.</summary>
     public string? Link { get; init; }
 
+    /// <summary>40 R11 (C03): the end the student said on the next day ("02:00") when the item ends at 23:59 for it (22a K5), or null.</summary>
+    public string? EndNextDay { get; init; }
+
     /// <summary>Design 26, R5: up to five meeting addresses when none could be picked.</summary>
     public IReadOnlyList<string> LinkChoices { get; init; } = [];
 
@@ -269,8 +271,11 @@ public sealed record ImageEventCandidate(DateTime Date, string Start, string End
 
 /// <summary>The first future item, how many there were, a date with no time, a past item, and (review 12-07) every future item.</summary>
 public sealed record ImageEventScan(ImageEventCandidate? First, int Timed, DateTime? DateOnly, ImageEventCandidate? Past,
-    IReadOnlyList<ImageEventCandidate>? Futures = null, IReadOnlyList<string>? Mismatched = null)
+    IReadOnlyList<ImageEventCandidate>? Futures = null)
 {
+    /// <summary>22a P6 (C06): the items with a date and no clock time, still to come; candidates when no item has a time.</summary>
+    public IReadOnlyList<ImageEventCandidate> Undated { get; init; } = [];
+
     public IReadOnlyList<ImageEventCandidate> All => Futures ?? (First is null ? [] : [First]);
 }
 
@@ -290,18 +295,22 @@ public static class ImageEvents
         @"(?<![\d.])(?<sh>\d{1,2})(?:[.:：](?<sm>\d{2}))?\s*(?<sa>am|pm)?\s*(?:-|–|~|to|至|到)\s*(?<eh>\d{1,2})(?:[.:：](?<em>\d{2}))?\s*(?<ea>am|pm)(?![a-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private const string MonthNames = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
+    // C23 (design 21, X1): the Malay names that differ from the English ones come first, so "Julai" is not cut to "Jul"
+    // 40 R8 (C23): the Malay short forms Okt and Dis too ("18 Dis"), each after its whole name
+    private const string MonthNames = "Januari|Februari|Mac|Mei|Julai|Ogos|Oktober|Okt|Disember|Dis|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
 
     /// <summary>Review C5: an all-caps notice ("26 NOVEMBER 2026") and a student's own "11 dec"; a lowercase "may" is still a verb.</summary>
-    private const string MonthNamesUpper = "JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?";
+    private const string MonthNamesUpper = "JANUARI|FEBRUARI|MAC|MEI|JULAI|OGOS|OKTOBER|OKT|DISEMBER|DIS|JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?";
 
-    private const string MonthNamesLower = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+    // lowercase "mac" stays out, as "may" does (C23); so does lowercase "dis" (40 R8)
+    private const string MonthNamesLower = "januari|februari|mei|julai|ogos|oktober|okt|disember|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 
     private const string AnyMonth = MonthNames + "|" + MonthNamesUpper + "|" + MonthNamesLower;
 
     /// <summary>#19: "26 November 2026", "Nov 26, 2026", "November 26" (month names capitalised, so "may" in a sentence is not a month).</summary>
+    /// <remarks>12-16 Fable on C04: in "9-11 Dec 15" the 11 ends two numbers and a day follows the month: the date is Dec 15.</remarks>
     private static readonly Regex MonthDate = new(
-        $@"\b(?:(?<d>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?\s+(?<m>{AnyMonth})\.?|(?<m2>{AnyMonth})\.?\s+(?<d2>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?)(?:,?\s+(?<y>\d{{4}}))?\b",
+        $@"\b(?:(?!(?<=\d\s*[-–~]\s*)\d{{1,2}}(?:st|nd|rd|th|ST|ND|RD|TH)?\s+(?:{AnyMonth})\.?\s+\d{{1,2}}(?![\d:：.]|\s*(?:[aApP]\.?[mM](?![A-Za-z])|点|时)))(?<d>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?\s+(?<m>{AnyMonth})\.?|(?<m2>{AnyMonth})\.?\s+(?<d2>\d{{1,2}})(?:st|nd|rd|th|ST|ND|RD|TH)?)(?:,?\s+(?<y>\d{{4}}))?\b",
         RegexOptions.CultureInvariant);
 
     /// <summary>#19: a course code: "CAT304W", "CAT 304" (the one pattern every reader shares, design 23, R13).</summary>
@@ -378,9 +387,17 @@ public static class ImageEvents
         return null;
     }
 
-    private static int MonthOf(string name) =>
-        Array.FindIndex(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"],
-            k => name.StartsWith(k, StringComparison.OrdinalIgnoreCase)) + 1;
+    private static int MonthOf(string name) => name.ToLowerInvariant() switch
+    {
+        // C23: the Malay names whose first three letters are not the English ones
+        "mac" => 3,
+        "mei" => 5,
+        "ogos" => 8,
+        "oktober" or "okt" => 10,
+        "disember" or "dis" => 12,
+        _ => Array.FindIndex(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"],
+            k => name.StartsWith(k, StringComparison.OrdinalIgnoreCase)) + 1,
+    };
 
     /// <summary>
     /// #19: the written dates of a text with English month names, with the date each means. No year: this year, or next when
@@ -415,7 +432,7 @@ public static class ImageEvents
             if (day <= DateTime.DaysInMonth(today.Year, month))
             {
                 var d = new DateTime(today.Year, month, day);
-                rolled = d < today.AddDays(-7) ? d.AddYears(1) : d;
+                rolled = d < today.AddDays(-RelativeDates.YearRollDays) ? d.AddYears(1) : d;
             }
 
             DateTime? anchor = placed is not null
@@ -440,6 +457,74 @@ public static class ImageEvents
     /// #19: the dates of a line. A written date (it has digits: "26 November 2026", "12/11", "2026-12-11") wins over a weekday
     /// or a relative word in the same line, so "Thursday, 26 November 2026" never becomes "next Thursday".
     /// </summary>
+    // 12-16 Fable on C04 (22a N4 with a month): a range of days written with its month. Not ranges: "12/15 15-17" (two numbers after a
+    // space are times), "12/15-17:00" (a number with a colon, 点, 时, am or pm is a time), "9-11 Dec 15" (a day after the month)
+    private static readonly Regex RangeZh = new(
+        @"(?<![\d])(?<first>(?:\d{4}\s*年\s*)?(?<m1>1[0-2]|0?[1-9])\s*月\s*(?<d1>3[01]|[12]\d|0?[1-9])\s*[日号]?)\s*(?:到|至|-|–|~|～)\s*"
+        + @"(?:(?<m2>1[0-2]|0?[1-9])\s*月\s*)?(?<d2>3[01]|[12]\d|0?[1-9])\s*(?<u>[日号])(?![楼线门房室座馆院内后前])",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex RangeSlash = new(
+        @"(?<![\d/.])(?<first>(?<a>\d{1,2})/(?<b>\d{1,2})(?:/(?:\d{4}|\d{2}))?)\s*(?:-|–|~|～|到|至|to)\s*(?<d2>\d{1,2})"
+        + @"(?![\d/:：.]|\s*(?:[ap]\.?m(?![A-Za-z])|点|时|o'?clock))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // a time after the month ("15–17 Dec 2pm") is no day; a bare number after it is ("9-11 Dec 15")
+    private const string NoDayAfter = @"(?!\s*\d{1,2}(?![\d:：.]|\s*(?:[ap]\.?m(?![A-Za-z])|点|时)))";
+
+    private static readonly Regex RangeMonthFirst = new(
+        $@"(?<![A-Za-z])(?<mon>{AnyMonth})\.?\s+(?<d1>\d{{1,2}})(?:st|nd|rd|th)?\s*(?:-|–|~|to|until|till)\s*(?<d2>\d{{1,2}})(?:st|nd|rd|th)?"
+        + @"(?![\d:：A-Za-z]|\s*(?:[ap]\.?m(?![A-Za-z])|o'?clock))(?:,?\s*(?<y>\d{4})(?!\d))?",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex RangeDayFirst = new(
+        $@"(?<![\d/.:：])(?<d1>\d{{1,2}})(?:st|nd|rd|th)?\s*(?:-|–|~|to)\s*(?<d2>\d{{1,2}})(?:st|nd|rd|th)?\s+(?<mon>{AnyMonth})(?![A-Za-z])\.?"
+        + @"(?:,?\s*(?<y>\d{4})(?!\d))?" + NoDayAfter,
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 12-16 Fable on C04 (22a N4 with a month): the two ends of a range of days written with its month, the first one first: "12月15日到17日",
+    /// "12/15-17", "Dec 15 to 17", "15–17 Dec", "12月30日到1月2日" (the year as D3 reads it). An end with no month takes the first one's;
+    /// one that is then not after the first is no range (null), nor is anything that is not one of these.
+    /// </summary>
+    public static IReadOnlyList<(string Text, DateTime Date)>? MonthDayRange(string? text, DateTime today)
+    {
+        var s = text ?? string.Empty;
+        if (RangeZh.Match(s) is { Success: true } zh && DatesIn(zh.Groups["first"].Value, today) is [var (_, start)])
+        {
+            var unit = zh.Groups["u"].Value;
+            var d2 = int.Parse(zh.Groups["d2"].Value, System.Globalization.CultureInfo.InvariantCulture);
+            var m2 = zh.Groups["m2"].Success ? int.Parse(zh.Groups["m2"].Value, System.Globalization.CultureInfo.InvariantCulture) : start.Month;
+            var year = m2 < start.Month ? start.Year + 1 : start.Year;
+            if (d2 <= DateTime.DaysInMonth(year, m2) && new DateTime(year, m2, d2) is var end && end > start)
+                return [($"{start.Month}月{start.Day}{unit}", start), ($"{end.Month}月{end.Day}{unit}", end)];
+        }
+
+        if (RangeSlash.Match(s) is { Success: true } sl && DatesIn(sl.Groups["first"].Value, today) is [var (_, first)])
+        {
+            int a = int.Parse(sl.Groups["a"].Value, System.Globalization.CultureInfo.InvariantCulture), b = int.Parse(sl.Groups["b"].Value, System.Globalization.CultureInfo.InvariantCulture);
+            var d2 = int.Parse(sl.Groups["d2"].Value, System.Globalization.CultureInfo.InvariantCulture);
+            // only a date that reads one way ("12/15", "15/12"); "5/6-8" stays as the single-date readers take it
+            var monthFirst = first.Month == a && first.Day == b && b > 12;
+            var dayFirst = first.Month == b && first.Day == a && a > 12;
+            if ((monthFirst || dayFirst) && d2 > first.Day && d2 <= DateTime.DaysInMonth(first.Year, first.Month))
+                return [($"{a}/{b}", first), (monthFirst ? $"{a}/{d2}" : $"{d2}/{b}", first.AddDays(d2 - first.Day))];
+        }
+
+        foreach (var m in new[] { RangeMonthFirst.Match(s), RangeDayFirst.Match(s) })
+        {
+            if (!m.Success) continue;
+            var mon = m.Groups["mon"].Value;
+            int d1 = int.Parse(m.Groups["d1"].Value, System.Globalization.CultureInfo.InvariantCulture), d2 = int.Parse(m.Groups["d2"].Value, System.Globalization.CultureInfo.InvariantCulture);
+            var monthFirst = m.Index == m.Groups["mon"].Index;
+            var said = (monthFirst ? $"{mon} {d1}" : $"{d1} {mon}") + (m.Groups["y"].Success ? " " + m.Groups["y"].Value : string.Empty);
+            if (DatesIn(said, today) is not [var (_, begin)] || d2 <= d1 || d2 > DateTime.DaysInMonth(begin.Year, begin.Month)) continue;
+            return [(monthFirst ? $"{mon} {d1}" : $"{d1} {mon}", begin), (monthFirst ? $"{mon} {d2}" : $"{d2} {mon}", begin.AddDays(d2 - d1))];
+        }
+
+        return null;
+    }
+
     public static IReadOnlyList<(string Text, DateTime Date)> DatesIn(string line, DateTime today, IReadOnlyList<DateTime>? anchors = null)
     {
         // design 21, X1: the written date and the weekday disagree: nothing is read from this line (the student is asked)
@@ -448,6 +533,14 @@ public static class ImageEvents
         var written = all.Where(d => Regex.IsMatch(d.Item1, @"\d")).ToList();
         return written.Count > 0 ? written : all;
     }
+
+    /// <summary>
+    /// C06 ruling 5 (Fable 12-17, 22a P5, D4): the dates of one line of a picture or a pasted notice. A numeric date whose weekday fits
+    /// neither order (design 21, X1: "Fri 17/12/2026") is read as written, day first as with no weekday, so the item is a candidate
+    /// and asks T10 with its two buttons, as a written month does. An order that fits the weekday is still taken without asking.
+    /// </summary>
+    private static IReadOnlyList<(string Text, DateTime Date)> ItemDatesIn(string line, DateTime today, IReadOnlyList<DateTime>? anchors) =>
+        DatesIn(RelativeDates.WeekdayMismatch(line) ? RelativeDates.WithoutWeekdays(line) : line, today, anchors);
 
     private static readonly Regex Place = new(@"(?:地点|地址|教室|Venue|Location|Place)\s*[:：]\s*(?<p>[^\n。；;，,]{1,40})",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -485,6 +578,7 @@ public static class ImageEvents
         }
 
         var futures = new List<ImageEventCandidate>();
+        var undated = new List<ImageEventCandidate>();
         var pasts = new List<ImageEventCandidate>();
         var everything = new List<ImageEventCandidate>();
         var consumed = new HashSet<int>();
@@ -495,9 +589,9 @@ public static class ImageEvents
         var blocks = new Dictionary<int, int>();
         for (var k = 0; k < lines.Count; k++)
         {
-            if (DatesIn(lines[k], today, A(k)).Count == 0) continue;
+            if (ItemDatesIn(lines[k], today, A(k)).Count == 0) continue;
             if (TimeOf(lines[k]) is not null) blocks[k] = k;
-            else if (k + 1 < lines.Count && TimeOf(lines[k + 1]) is not null && DatesIn(lines[k + 1], today, A(k + 1)).Count == 0) blocks[k] = k + 1;
+            else if (k + 1 < lines.Count && TimeOf(lines[k + 1]) is not null && ItemDatesIn(lines[k + 1], today, A(k + 1)).Count == 0) blocks[k] = k + 1;
         }
 
         var itemLines = blocks.SelectMany(b => new[] { b.Key, b.Value }).ToHashSet();
@@ -506,7 +600,7 @@ public static class ImageEvents
         {
             if (consumed.Contains(i)) continue;
             var line = lines[i];
-            var dates = DatesIn(line, today, A(i))
+            var dates = ItemDatesIn(line, today, A(i))
                 .Where(d => !SentLabel.IsMatch(line[..Math.Max(0, line.IndexOf(d.Text, StringComparison.Ordinal))]))
                 .ToList();
             if (dates.Count == 0) continue;
@@ -521,7 +615,7 @@ public static class ImageEvents
                 foreach (var j in new[] { i - 1, i + 1, i + 2 })
                 {
                     if (j < 0 || j >= lines.Count) continue;
-                    var near = DatesIn(lines[j], today, A(j)).Where(d => Regex.IsMatch(d.Text, @"\d") && d.Date.DayOfWeek == date.DayOfWeek).ToList();
+                    var near = ItemDatesIn(lines[j], today, A(j)).Where(d => Regex.IsMatch(d.Text, @"\d") && d.Date.DayOfWeek == date.DayOfWeek).ToList();
                     if (near.Count == 0) continue;
                     if (produced.Contains(j)) { redundant = true; break; }
                     (words, date) = near[0];
@@ -535,7 +629,7 @@ public static class ImageEvents
             var time = TimeOf(line);
             var timeLine = i;
             for (var j = i + 1; time is null && j <= i + 2 && j < lines.Count; j++)
-                if (consumed.Contains(j) || DatesIn(lines[j], today, A(j)).Count == 0)
+                if (consumed.Contains(j) || ItemDatesIn(lines[j], today, A(j)).Count == 0)
                 {
                     time = TimeOf(lines[j]);
                     if (time is not null) timeLine = j;
@@ -548,6 +642,12 @@ public static class ImageEvents
             if (time is null)
             {
                 if (date >= today) dateOnly ??= date;
+                // 22a P6 (C06): a date with no clock time is a candidate too (asked T2 once chosen)
+                if (date >= today && undated.Count < 9)
+                    undated.Add(new ImageEventCandidate(date, string.Empty, string.Empty,
+                        TitleOf(i, words, words, lines, itemLines, blocks, imageText ?? string.Empty, kind), place, words, "written", today,
+                        YearAssumed: !Regex.IsMatch(words, @"\d{4}"), SlashAmbiguous: false, EndAssumed: false, AmPmUnclear: false,
+                        SourceLine: line.Length <= 200 ? line : line[..200]));
                 continue;
             }
 
@@ -579,10 +679,10 @@ public static class ImageEvents
             .Select(c => c.YearAssumed && Regex.IsMatch(imageText ?? string.Empty, $@"(?<!\d){c.Date.Year}(?!\d)") ? c with { YearInImage = true } : c)
             .ToList();
         var first = merged.FirstOrDefault();
-        // design 21, X1: lines whose written date and weekday disagree are named back to the student, never guessed
-        var mismatched = lines.Where(RelativeDates.WeekdayMismatch).Select(l => l.Length <= 80 ? l : l[..80]).ToList();
-        return new ImageEventScan(first, merged.Count, first is null ? dateOnly : null, Merge(pasts).FirstOrDefault(), merged,
-            mismatched.Count == 0 ? null : mismatched);
+        // C06 ruling 5 (Fable 12-17): a line whose numeric date and weekday disagree is an item like any other (ItemDatesIn), and the
+        // frame asks about it; the old sentence that only named the line back, with no button, is gone
+        return new ImageEventScan(first, merged.Count, first is null ? dateOnly : null, Merge(pasts).FirstOrDefault(), merged)
+            { Undated = Refine(undated) };   // C06: their titles are tidied the same way (G5)
     }
 
     /// <summary>
@@ -849,15 +949,25 @@ public static class ImageEvents
             : !ThingAt(untitled - 1) && ThingAt(End(untitled) + 1));
         var end = End(at);
         var near = below ? new[] { end + 1, at - 1 } : new[] { at - 1, end + 1 };
-        var own = Bare(line);
+        // 22a G5 (12-17, line A): a room on the item's own line is its place, never its title. A room named like an event
+        // ("Lab 2" after "9:00am-10:00am, ") was read as the line's own title and the title line above ("ABC221 Lab test") was lost
+        var own = Bare(OwnPlace.Replace(line, " "));
         var found = new[] { at }.Concat(near.Where(Free)).Concat(Enumerable.Range(0, lines.Count).Where(Free))
-            .Select(k => Bare(lines[k])).Where(Thing).ToList();
+            .Select(k => k == at ? own : Bare(lines[k])).Where(Thing).ToList();
         // review round 3: the item's own line keeps its title unless it is a letter's sentence ("Dear All, …"); only then does
         // a heading-like line win
         var thing = Thing(own) && !Narrative.IsMatch(own) ? own : found.FirstOrDefault(Heading) ?? found.FirstOrDefault();
         // design 21, X2: a line with its own course code keeps its own words ("ABC123 Systems Analysis 18/12/2026 9.00am"); a heading
         // is used only when the line has no title words at all
         if (ownCode is not null && !Thing(own) && own.Length >= 2 && !Narrative.IsMatch(own) && !DateWords.IsMatch(own)) thing = own;
+        // C06 (Fable 12-17, 22a G5 item 3): no line has an event word: the notice's title line, read without the event word list
+        // ("ABC123 group discussion" above "Friday, 18 December 2026, 3:00"). See TitleLine
+        if (thing is null && TitleLine() is { } titled)
+        {
+            thing = titled.Words;
+            if (titled.Code is { } lineCode) code = lineCode;
+        }
+
         if (thing is not null) thing = Phrase(thing);   // design 22a, G5
         if (thing is not null || code is not null)
         {
@@ -867,7 +977,32 @@ public static class ImageEvents
 
         var plain = OldTitleOf(line, words, time, lines, kind);
         return DateWords.IsMatch(plain) ? FallbackTitle(kind) : plain;
+
+        // C06 (Fable 12-17, 22a G5 item 3): the line with a course code (the item's own, then the line above it, then the one
+        // below), else the first short line with no date; its words without the code, dates, times, places and labels are the
+        // title. Null when they only say what the notice is ("Week 13", "Announcements", "通知", "课表"): the code alone stays
+        (string Words, string? Code)? TitleLine()
+        {
+            string Left(int k) => Tidy(OwnPlace.Replace(Place.Replace(CourseCode.Replace(Bare(lines[k]), " "), " "), " "));
+            (string, string?)? Said(int k)
+            {
+                var left = Left(k);
+                if (left.Length is < 2 or > 40 || Narrative.IsMatch(left) || NoticeOnly.IsMatch(left) || DateWords.IsMatch(left)) return null;
+                return (left, CourseCode.Match(lines[k]) is { Success: true } c ? Regex.Replace(c.Value, @"\s+", "") : null);
+            }
+
+            var near = new[] { at, at - 1, end + 1 }.Where(k => (k == at || Free(k)) && CourseCode.IsMatch(lines[k])).ToList();
+            if (near.Count > 0) return near.Select(Said).FirstOrDefault(s => s is not null);
+            var first = Enumerable.Range(0, lines.Count).FirstOrDefault(k => k != at && Free(k) && !DateWords.IsMatch(lines[k])
+                && !NumericDateText.IsMatch(lines[k]) && !Narrative.IsMatch(lines[k].Trim()) && Left(k).Length >= 2, -1);
+            return first >= 0 ? Said(first) : null;
+        }
     }
+
+    /// <summary>C06 (Fable 12-17, 22a G5 item 3): words that say what a notice is, not what happens.</summary>
+    private static readonly Regex NoticeOnly = new(
+        @"^(?:[\s:：,，.。/|\-–]|\b(?:week|wk)\s*\d+\b|\b(?:announcements?|notices?|reminders?|updates?|news|timetable|schedule)\b|课表|通知|公告|提醒|安排|日程|时间表|第\s*\d+\s*周)+$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>Review T10: text the student pasted is not a picture.</summary>
     private static string FallbackTitle(string kind) =>
@@ -923,6 +1058,7 @@ public static class ImageEvents
         MeetingLinks.WithLinkKeys(payload, c.Link, c.LinkChoices, c.Online);
         // only when true, so every payload written before stays the same string (R23 compares them)
         if (c.YearInImage) from["yearInImage"] = true;
+        if (c.EndNextDay is { Length: > 0 } nextDay) from["endNextDay"] = nextDay;   // 40 R11 (C03): only when there is one
         payload["taskId"] = null;
         payload["from"] = from;
         return JsonSerializer.Serialize(payload, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
