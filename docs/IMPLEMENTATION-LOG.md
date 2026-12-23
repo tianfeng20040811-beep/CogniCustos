@@ -1047,15 +1047,15 @@ mail.server.serverK.hostname      → 服务器主机名
 ### 3. 真实数据实测（本机）
 
 ```
-0209560@student.uow.edu.my / INBOX     (outlook.office365-1.com)  943.5 MB
-wutianhao@student.usm.my   / INBOX     (outlook.office365.com)    282.3 MB
-wutianhao373737@gmail.com  / INBOX     (imap.gmail-1.com)         107.6 MB
-imap.gmail-2.com           / INBOX     (imap.gmail-2.com)          76.6 MB   ← 见下
-18916954605@163.com        / INBOX     (imap.163-1.com)            0.4 MB
-wutianhao@student.usm.my   / Trash     (outlook.office365.com)       0 MB
+student1@example.edu        / INBOX     (outlook.office365-1.com)  943.5 MB
+student2@example.edu        / INBOX     (outlook.office365.com)    282.3 MB
+student3@example.com        / INBOX     (imap.gmail-1.com)         107.6 MB
+imap.gmail-2.com            / INBOX     (imap.gmail-2.com)          76.6 MB   ← 见下
+student4@example.com        / INBOX     (imap.163-1.com)            0.4 MB
+student2@example.edu        / Trash     (outlook.office365.com)       0 MB
 ```
 
-可见的 5 个真实邮箱里 4 个识别成功。`imap.gmail-2.com` 对应的雷鸟账号在 prefs 里已经没有身份、也没有
+可见的 5 个邮箱（这里已换成示例地址）里 4 个识别成功。`imap.gmail-2.com` 对应的雷鸟账号在 prefs 里已经没有身份、也没有
 `userName`，所以显示目录名——**没有凭据就不猜**。界面上邮箱是主行，服务器目录作为灰色小字留作参考。
 
 ### 4. 涉及文件
@@ -1107,7 +1107,7 @@ dotnet run --project src/CogniCustos.Selftest -c Debug     # passed=86
 
 ### 2. 只读某个邮箱
 
-界面把文件夹按**邮箱**分组（`wutianhao@student.usm.my` 这类地址），每个邮箱一行：总开关 + `只读这个` 按钮 + 服务器名；
+界面把文件夹按**邮箱**分组（`student@example.edu` 这类地址），每个邮箱一行：总开关 + `只读这个` 按钮 + 服务器名；
 下面嵌套它自己的文件夹，可单独勾。`只读这个` 会把其它邮箱的所有文件夹写进 `MutedMailFolders`，下次抓取只读它。
 
 ### 3. 打标签 → 精细概括 → 待确认 → 日历
@@ -1184,7 +1184,7 @@ dotnet run --project tools/CogniCustos.Ui.Tests -c Debug                        
 
 ```
 打开软件 → 设置里配置模型（模型名/地址/Key 保存即生效）
-        → 设置里选邮箱（只读 wutianhao@student.usm.my）
+        → 设置里选邮箱（只读 student@example.edu）
         → 抽屉点"读邮件" → 后台读雷鸟本地邮件 → 重要邮件打标签 → 生成待确认（带日期/时间摘要）
         → 点待确认里的行 → 确认 → 进入当日提醒 + 日历（时间块用邮件里写的时间）
 ```
