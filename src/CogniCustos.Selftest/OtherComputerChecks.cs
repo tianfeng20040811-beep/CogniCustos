@@ -148,7 +148,15 @@ internal static partial class Program
 
         await Check("other computers: a built-in model file that is cut short or damaged is named in the student's words, without the path", async () =>
         {
-            var folder = Path.Combine(Scratch.Root, "damaged-" + Guid.NewGuid().ToString("N")[..6]);
+            // this check tells a bundled model from one the student downloaded: a folder inside the
+            // program folder would count as bundled, so when Scratch falls back to the output folder
+            // (no writable temp on this machine) use its parent, which is still writable and outside
+            var scratch = Path.GetFullPath(Scratch.Root);
+            var outside = Path.GetFullPath(AppContext.BaseDirectory);
+            var root = scratch.StartsWith(outside, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetDirectoryName(outside.TrimEnd(Path.DirectorySeparatorChar)) ?? scratch
+                : scratch;
+            var folder = Path.Combine(root, "damaged-" + Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(folder);
             var was = PromptLanguage.Code;
             try

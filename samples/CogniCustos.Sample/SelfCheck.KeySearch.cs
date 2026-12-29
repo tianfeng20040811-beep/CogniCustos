@@ -17,7 +17,7 @@ internal static partial class SelfCheck
     private static bool KeySearchChecks()
     {
         const string key = "made-up-key-39-search";
-        var home = Path.Combine(Path.GetTempPath(), "cc-key-search-" + Guid.NewGuid().ToString("N")[..6]);
+        var home = Path.Combine(Scratch.Root, "cc-key-search-" + Guid.NewGuid().ToString("N")[..6]);
         var before = AppRuntime.StartupNotices.ToList();
         var listener = new TcpListener(IPAddress.Loopback, 0);
         var sentKey = 0;

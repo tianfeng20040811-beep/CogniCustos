@@ -80,7 +80,7 @@ internal static partial class Program
         foreach (var language in new[] { Localizer.Chinese, Localizer.English })
             Test($"mail_file_answer_shows_the_files_name_where_the_answer_is_narrow_{language}", (_, _) =>
             {
-                var folder = Path.Combine(Path.GetTempPath(), "cc-ui-mailnarrow-" + Guid.NewGuid().ToString("N")[..8]);
+                var folder = Path.Combine(AppContext.BaseDirectory, "cc-ui-mailnarrow-" + Guid.NewGuid().ToString("N")[..8]);
                 Directory.CreateDirectory(folder);
                 Localizer.SetLanguage(language);
                 var source = new DemoShellDataSource();
@@ -208,7 +208,7 @@ internal static partial class Program
         foreach (var lang in new[] { Localizer.Chinese, Localizer.English })
             Test($"mail_file_answer_row_says_the_file_is_in_the_knowledge_base_once_added_{lang}", (_, _) =>
             {
-                var folder = Path.Combine(Path.GetTempPath(), "cc-ui-mailanswer-" + Guid.NewGuid().ToString("N")[..8]);
+                var folder = Path.Combine(AppContext.BaseDirectory, "cc-ui-mailanswer-" + Guid.NewGuid().ToString("N")[..8]);
                 Directory.CreateDirectory(folder);
                 Localizer.SetLanguage(lang);
                 var source = new DemoShellDataSource();

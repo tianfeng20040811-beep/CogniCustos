@@ -13,6 +13,7 @@ internal static partial class Program
 {
     private static int _passed;
     private static int _failed;
+    private static int _skipped;
 
     private static async Task<int> Main()
     {
@@ -2752,7 +2753,7 @@ internal static partial class Program
         // 12-24, real window: the settings row said "builtin" (the folder's name) while the table above it said "内置 · Qwen2.5 1.5B" (the default then)
         await Check("local model: the status line names the built-in model as the rest of the app does", () =>
         {
-            var root = Path.Combine(Path.GetTempPath(), "ccl_" + Guid.NewGuid().ToString("N")[..8]);
+            var root = Path.Combine(Scratch.Root, "ccl_" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(Path.Combine(root, "models", "builtin"));
             Directory.CreateDirectory(Path.Combine(root, "state"));
             try
@@ -6441,7 +6442,7 @@ internal static partial class Program
                                    && ReadingPrefs.MapLanguageOf("both") == "both" && ReadingPrefs.MapLanguageOf("x") is null);
         });
 
-        Console.WriteLine($"passed={_passed} failed={_failed}");
+        Console.WriteLine(_skipped > 0 ? $"passed={_passed} failed={_failed} skipped={_skipped}" : $"passed={_passed} failed={_failed}");
         try { Directory.Delete(root, true); } catch { }
         return _failed == 0 ? 0 : 1;
     }
@@ -8201,10 +8202,16 @@ internal static partial class Program
             if (ok) { _passed++; Console.WriteLine($"  PASS  {name}"); }
             else { _failed++; Console.WriteLine($"  FAIL  {name}"); }
         }
+        catch (CheckSkippedException skippedCheck)
+        {
+            _skipped++;
+            Console.WriteLine($"  SKIP  {name}  ({skippedCheck.Message})");
+        }
         catch (Exception ex)
         {
             _failed++;
             Console.WriteLine($"  FAIL  {name}  ({ex.GetType().Name}: {ex.Message})");
+            if (Environment.GetEnvironmentVariable("CC_SELFTEST_STACK") is { Length: > 0 }) Console.WriteLine(ex.ToString());
         }
     }
 }

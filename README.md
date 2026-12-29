@@ -1,5 +1,5 @@
 > 开发、构建、自检与打包说明见 **[docs/README-CORE.md](docs/README-CORE.md)**（可运行骨架 + UI 沙箱 + 小样）。
-> 这份代码的版本是 **1.1.2**（Windows x64，免安装，解压即可运行），发布页上还没有它的安装包。发布页上能下载的见 [Releases](../../releases)，目前最新的是 [ver1.0.22_261201](../../releases/tag/ver1.0.22_261201)。
+> 最新可运行版本：**[ver1.1.2_261229](../../releases/tag/ver1.1.2_261229)** — Windows x64，免安装，解压即可运行。（1.1.1 是内部测试版本，未对外发布，已跳过；本次从 1.0.22 直接发布 1.1.2。）
 
 <div align="center">
 
@@ -191,8 +191,8 @@ flowchart TB
 
 ### 下载运行（推荐）
 
-1. 到 [Releases](../../releases) 下载最新的 **CogniCustos-ver….zip**（1.1.2 发布以前，那里最新的是 1.0.22）；
-2. 解压到任意目录（免安装，不需要另外装 .NET 运行时）；压缩包里就是 `CogniCustos/` 这一个文件夹，解开即用；
+1. 到 [Releases](../../releases/tag/ver1.1.2_261229) 下载 **CogniCustos-ver1.1.2-win-x64.zip**（约 1.77 GB）；
+2. 解压到任意目录（免安装，不需要另外装 .NET 运行时）；压缩包里是一个 `CogniCustos-ver1.1.2-…-win-x64/` 文件夹，解开进入即可；
 3. 进入 `CogniCustos` 文件夹，双击 `CogniCustos.exe`。
 
 环境要求：
@@ -216,7 +216,7 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 ### 这个版本里有什么（1.1.2）
 
-> 1.1.2 是在 1.0.23 上接着做的一版，相对 1.0.23 多了这些：
+> 1.1.2 是 1.0.22 之后对外发布的一版（1.1.1 是内部测试版本，未对外发布，已跳过）；相对 1.0.22 多了这些：
 >
 > - 读懂一句话：模型只负责读，程序核对它读得对不对、把日子算出来，再决定写进日历、放进待确认还是反问；问一句「为什么是那天」，能照原话说清楚。
 > - 内置模型：换成 Qwen3.5 2B，带两个小组训练的小文件；内存 16 GB 以上的电脑，可以在设置里一键下载 Qwen3.5 4B。
@@ -269,6 +269,6 @@ dotnet run --project src/CogniCustos.Selftest            # 后端自检
 
 <sub><b>CogniCustos</b> · Cognition × Custos · 认知的守护者</sub><br/>
 <sub>对齐 <b>SDG 4 优质教育</b> · MySTIE（AI · 数字技术 · 教育）· Madani（创新 · 可持续 · 信任 · 关怀）</sub><br/>
-<sub>项目处于早期阶段 · 代码版本 <b>1.1.2</b>，发布页最新 <b>ver1.0.22_261201</b> · 欢迎 Issue / Discussion / PR · License 待定</sub>
+<sub>项目处于早期阶段 · 代码版本 <b>1.1.2</b>，发布页最新 <b>ver1.1.2_261229</b> · 欢迎 Issue / Discussion / PR · License 待定</sub>
 
 </div>

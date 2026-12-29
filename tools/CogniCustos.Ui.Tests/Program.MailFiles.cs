@@ -21,7 +21,7 @@ internal static partial class Program
     private static void WithMailFiles(string language, Action<DemoShellDataSource, ShellViewModel, ShellWindow, string> body,
         int width = 1280, int height = 720)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "cc-ui-mailfiles-" + Guid.NewGuid().ToString("N")[..8]);
+        var folder = Path.Combine(AppContext.BaseDirectory, "cc-ui-mailfiles-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
         var source = new DemoShellDataSource();
         var shell = new ShellViewModel(source);

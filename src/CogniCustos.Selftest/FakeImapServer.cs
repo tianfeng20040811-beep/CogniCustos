@@ -134,7 +134,16 @@ internal sealed class FakeImapServer : IDisposable
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false)); // server authentication
         using var made = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
-        return X509CertificateLoader.LoadPkcs12(made.Export(X509ContentType.Pfx), null);
+        try
+        {
+            return X509CertificateLoader.LoadPkcs12(made.Export(X509ContentType.Pfx), null);
+        }
+        catch (CryptographicException ex)
+        {
+            // sandboxes that block the user's key store cannot hold the private key this test server needs;
+            // the checks that use this server are skipped there, not failed (they are not about certificates)
+            throw new CheckSkippedException("the fake IMAP server needs a certificate key in the user's key store, which this environment refuses: " + ex.Message);
+        }
     }
 
     private async Task AcceptAsync()

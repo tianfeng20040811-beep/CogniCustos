@@ -35,7 +35,7 @@ internal static partial class Program
                   && SoftwareFacts.From("1.0.19", "x", "2026-13-40", null, null, null).PackDate is null, "a packaging day not written yyyy-MM-dd is read");
 
             var home = Environment.GetEnvironmentVariable("COGNICUSTOS_HOME");
-            var folder = Path.Combine(string.IsNullOrEmpty(home) ? Path.GetTempPath() : home, "software-" + Guid.NewGuid().ToString("N")[..8]);
+            var folder = Path.Combine(string.IsNullOrEmpty(home) ? AppContext.BaseDirectory : home, "software-" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(folder);
             try
             {

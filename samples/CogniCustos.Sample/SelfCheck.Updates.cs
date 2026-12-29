@@ -77,7 +77,7 @@ internal static partial class SelfCheck
     private static bool StartupSentenceChecks()
     {
         var before = Localizer.Current;
-        var state = Path.Combine(Path.GetTempPath(), "cc-toonew-" + Guid.NewGuid().ToString("N")[..6], "state");
+        var state = Path.Combine(Scratch.Root, "cc-toonew-" + Guid.NewGuid().ToString("N")[..6], "state");
         try
         {
             if (Avalonia.Application.Current is null)

@@ -8,7 +8,7 @@ internal static partial class Program
     private static async Task DocsSourceChecksAsync()
     {
         // outside this build's bin folder: the index leaves out every path through bin and obj
-        static string Own(string name) => Path.Combine(Path.GetTempPath(), "cc-" + name + "-" + Guid.NewGuid().ToString("N")[..6]);
+        static string Own(string name) => Path.Combine(Scratch.Root, "cc-" + name + "-" + Guid.NewGuid().ToString("N")[..6]);
         static void Drop(string folder)
         {
             try { Directory.Delete(folder, true); } catch { /* left for the next clean */ }

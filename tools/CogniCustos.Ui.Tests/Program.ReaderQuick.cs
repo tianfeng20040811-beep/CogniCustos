@@ -417,7 +417,7 @@ internal static partial class Program
 
         Test("reader_results_and_question_come_back_with_the_file", (_, w) =>
         {
-            var file = Path.Combine(Path.GetTempPath(), "cc-kept-" + Guid.NewGuid().ToString("N") + ".pdf");
+            var file = Path.Combine(AppContext.BaseDirectory, "cc-kept-" + Guid.NewGuid().ToString("N") + ".pdf");
             File.WriteAllText(file, "made up");
             try
             {

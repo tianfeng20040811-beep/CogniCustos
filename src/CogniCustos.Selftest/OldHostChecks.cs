@@ -9,7 +9,7 @@ internal static partial class Program
     {
         await Check("old host (design 50, C13): a new cloud address drops the file's key text; the same address keeps it", () =>
         {
-            var folder = Path.Combine(Path.GetTempPath(), "cc-c13-" + Guid.NewGuid().ToString("N")[..6]);
+            var folder = Path.Combine(Scratch.Root, "cc-c13-" + Guid.NewGuid().ToString("N")[..6]);
             try
             {
                 Directory.CreateDirectory(folder);

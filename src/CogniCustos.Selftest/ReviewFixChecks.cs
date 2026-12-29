@@ -297,7 +297,7 @@ internal static partial class Program
                 }
             }
 
-            var plainDir = WritableAscii(AppContext.BaseDirectory) ?? WritableAscii(Path.GetTempPath());
+            var plainDir = WritableAscii(AppContext.BaseDirectory) ?? WritableAscii(Scratch.Root);
             var ascii = plainDir is null ? null : Path.Combine(plainDir, "s8-plain-" + Guid.NewGuid().ToString("N")[..6] + ".gguf");
             try
             {
@@ -407,7 +407,7 @@ internal static partial class Program
         await Check("picture pages (12-24): the mark reads in English outside the Chinese interface, the old one too; what is stored and recognised stays; a snippet never cuts it", async () =>
         {
             var was = PromptLanguage.Code;
-            var root = Path.Combine(Path.GetTempPath(), "cc-mark-" + Guid.NewGuid().ToString("N"));
+            var root = Path.Combine(Scratch.Root, "cc-mark-" + Guid.NewGuid().ToString("N"));
             try
             {
                 var (stored, old) = (ImagePageText.Mark + " heap", ImagePageText.OldMark + " heap");

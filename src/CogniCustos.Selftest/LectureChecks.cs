@@ -38,7 +38,7 @@ internal static partial class Program
 
         await Check("lecture: stopped halfway and gone on from what is on disk, nothing twice and nothing lost (47 3-7, R4)", async () =>
         {
-            var own = Path.Combine(Path.GetTempPath(), "cc-lecture-" + Guid.NewGuid().ToString("N")[..6]);
+            var own = Path.Combine(Scratch.Root, "cc-lecture-" + Guid.NewGuid().ToString("N")[..6]);
             try
             {
                 var audio = new MadeLecture(Join(Talk(5, 1), new float[70 * Rate], Talk(5, 2), new float[5 * Rate], Talk(5, 3), new float[60 * Rate], Talk(5, 4)));
@@ -123,7 +123,7 @@ internal static partial class Program
 
         await Check("lecture: wav, mp3 and m4a are read as 16 kHz mono, any number of channels (47 3-7, R2)", () =>
         {
-            var own = Path.Combine(Path.GetTempPath(), "cc-recording-" + Guid.NewGuid().ToString("N")[..6]);
+            var own = Path.Combine(Scratch.Root, "cc-recording-" + Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(own);
             try
             {
@@ -166,7 +166,7 @@ internal static partial class Program
 
         await Check("lecture: the text is found by its minute and quoted as not checked, never as a page (47 3-7, R6)", async () =>
         {
-            var own = Path.Combine(Path.GetTempPath(), "cc-lecture-kb-" + Guid.NewGuid().ToString("N")[..6]);
+            var own = Path.Combine(Scratch.Root, "cc-lecture-kb-" + Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(own);
             try
             {

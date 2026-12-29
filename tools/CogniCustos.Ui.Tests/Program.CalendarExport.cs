@@ -97,7 +97,7 @@ internal static partial class Program
         Test("calendar_export_saves_whole_says_where_and_what_it_does_not_do_and_a_second_press_waits", (_, _) =>
         {
             var source = new RecordingSource { ExportCounts = [2, 5, 9] };
-            var folder = Path.Combine(Path.GetTempPath(), "cc-ics-" + Guid.NewGuid().ToString("N")[..6]);
+            var folder = Path.Combine(AppContext.BaseDirectory, "cc-ics-" + Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(folder);
             try
             {
