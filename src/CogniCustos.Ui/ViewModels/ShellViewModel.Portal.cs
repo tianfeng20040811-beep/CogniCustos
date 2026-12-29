@@ -12,12 +12,13 @@ namespace CogniCustos.Ui.ViewModels;
 public sealed partial class ShellViewModel
 {
     /// <summary>The most pages one read goes through (the reader's own cap is the same).</summary>
-    public const int PortalMaxPages = 24;
+    public const int PortalMaxPages = 96;
 
     private CancellationTokenSource? _portalReadCts;
     private int _portalReadSeq;
     private bool _portalToast;
     private bool _portalSigningIn;
+    private readonly SemaphoreSlim _downloadTurn = new(1, 1);
     private readonly Dictionary<string, PortalDownloadView> _portalDownloads = new(StringComparer.Ordinal);
 
     /// <summary>「读取门户」 in the Inbox header (UI-9): reads, or opens the portal settings when it is not set up.</summary>
@@ -68,7 +69,23 @@ public sealed partial class ShellViewModel
         portal.SeeInboxRequested += () => Navigate(NavPage.Inbox);
         portal.ViewLogRequested += OpenPortalLog;
         portal.RefreshRequested += RefreshPortalStatus;
+        // 45's 1-2, R2: the address is the program's own, so it opens without the question a link from a material gets
+        portal.OpenWebView2PageRequested += OpenLinkNow;
+        portal.CheckWebView2Requested += () => Settings.Portal.ShowWebView2Check(WebView2Installed());
         RefreshPortalStatus();
+    }
+
+    /// <summary>Design 24, R7: the source looks for the WebView2 Runtime; a source that throws counts as not found.</summary>
+    private bool WebView2Installed()
+    {
+        try
+        {
+            return _source.WebView2Installed();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>What the source says now; a source that fails to answer keeps the last state on screen.</summary>
@@ -86,7 +103,7 @@ public sealed partial class ShellViewModel
 
     public void RefreshPortalStatus()
     {
-        Settings.Portal.WebView2Missing = !_source.WebView2Installed();
+        Settings.Portal.WebView2Missing = !WebView2Installed();
         Settings.Portal.ShowStatus(ReadPortalStatus());
         Settings.Portal.Files.Refresh();
         // user test 12-06, round 2: the daily-read box was only read on the first half-minute tick, so right after a
@@ -141,6 +158,7 @@ public sealed partial class ShellViewModel
         PortalReadResult result;
         try
         {
+            await _portalFinding.ConfigureAwait(true); // one thing at a time on the portal's site
             result = auto
                 ? await _source.PortalAutoReadAsync(progress, cts.Token).ConfigureAwait(true)
                 : await _source.PortalReadAsync(progress, cts.Token).ConfigureAwait(true);
@@ -167,6 +185,7 @@ public sealed partial class ShellViewModel
         if (seq != _portalReadSeq) return result;
 
         Settings.Portal.ShowResult(result, ReadPortalStatus());
+        Settings.Portal.Files.Refresh(); // a course seen for the first time can be chosen at once (12-29)
         if (toast)
         {
             _portalToast = false;
@@ -230,9 +249,38 @@ public sealed partial class ShellViewModel
             _portalSigningIn = false;
         }
 
+        // 45's 1-2, R4: a window that did not open is checked against WebView2, so a missing runtime shows its two buttons
+        if (result?.Outcome == PortalSignInOutcome.WindowFailed) Settings.Portal.WebView2Missing = !WebView2Installed();
         Settings.Portal.EndSignIn(result, ReadPortalStatus());
-        if (result.Outcome == PortalSignInOutcome.SignedIn) SetSignInCard(false);   // DR-6: a sign-in that worked closes the card
+        if (result?.Outcome == PortalSignInOutcome.SignedIn)
+        {
+            SetSignInCard(false);   // DR-6: a sign-in that worked closes the card
+            _portalFinding = FindPortalCoursesAsync();
+        }
+
         RefreshPortalDaily();
+    }
+
+    /// <summary>The look for the courses after a sign-in, while it runs; a read waits for it.</summary>
+    private Task _portalFinding = Task.CompletedTask;
+
+    /// <summary>At every sign-in the courses are looked up again (the student's own wish, 12-29): a new one can be ticked at once, one that is gone goes.</summary>
+    private async Task FindPortalCoursesAsync()
+    {
+        var files = Settings.Portal.Files;
+        files.SayFinding();
+        IReadOnlyList<string>? found = null;
+        try
+        {
+            found = await _source.PortalFindCoursesAsync().ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+            // the next read finds them as well
+        }
+
+        files.Refresh();
+        files.SayFound(found);
     }
 
     /// <summary>清空记录 asks once more: the request rows cannot be brought back.</summary>
@@ -267,7 +315,7 @@ public sealed partial class ShellViewModel
     {
         Settings.Privacy.RefreshReadText();
         var stored = Settings.Privacy.ReadText;
-        if (stored.Total == 0)
+        if (!stored.Any)
         {
             SetToast(Localizer.Get("Privacy.ClearRead.Empty"));
             return;
@@ -277,9 +325,29 @@ public sealed partial class ShellViewModel
         _dialogCard = null;
         _dialogOrigin = DialogOrigin.None;
         Dialog.Open(DialogKind.ReadTextClear, Localizer.Get("Privacy.ClearRead.Title"),
-            string.Format(Localizer.Get("Privacy.ClearRead.Body"), stored.Mails, stored.Pages),
+            string.Format(Localizer.Get("Privacy.ClearRead.Body"), stored.Mails, stored.Pages, ClearReadFilesText(stored.Files, stored.FileBytes, stored.FilesKept) + ClearReadCopyText("Privacy.ClearRead.Copy", stored.Copies)),
             BuildDialogButtons(DialogKind.ReadTextClear));
     }
+
+    /// <summary>
+    /// Design 55, R29: the files from mail that go with the text (how many, how big), and those that stay because they are in the
+    /// knowledge base (M19); empty when neither. Ends ready for the next sentence.
+    /// </summary>
+    private static string ClearReadFilesText(int files, long bytes, int kept)
+    {
+        var gap = Localizer.Current == Localizer.Chinese ? string.Empty : " ";
+        var text = files > 0 ? string.Format(Localizer.Get("Privacy.ClearRead.Files"), files, MailFileWords.Size(bytes)) + gap : string.Empty;
+        if (kept > 0)
+            text += (kept == 1 ? Localizer.Get("Privacy.ClearRead.Kept.One") : string.Format(Localizer.Get("Privacy.ClearRead.Kept"), kept)) + gap;
+        return text;
+    }
+
+    /// <summary>12-23: the copy kept from before an upgrade holds the same texts and goes with them; said before the student agrees.</summary>
+    private string BackupGoesToo() => _source.HasUpgradeBackup ? Localizer.Get("Privacy.Clear.Backup") : string.Empty;
+
+    /// <summary>12-19 (pending line 1565): the copy from before an upgrade goes with the text; empty when there is none. Ends ready for the next sentence.</summary>
+    private static string ClearReadCopyText(string key, int copies) =>
+        copies == 0 ? string.Empty : Localizer.Get(key) + (Localizer.Current == Localizer.Chinese ? string.Empty : " ");
 
     private void ClearReadText()
     {
@@ -296,7 +364,29 @@ public sealed partial class ShellViewModel
 
         Settings.Privacy.RefreshPortal();
         ReloadBoards();
-        SetToast(result.Ok ? string.Format(Localizer.Get("Privacy.ClearRead.Done"), result.Mails, result.Pages)
+        _sandbox?.Refresh(); // design 50, C1: the answers made from the text went with it
+        RefreshMailFileTotals(); // design 55, R29: the files went with the text
+        RefreshClearedAnswers(); // design 32, R36
+        if (MailFilesList.IsOpen) MailFilesList.Reload();
+        // design 45, 1-7 A: started from 存储与数据, its row is counted again
+        if (Settings.ShowStorage) _ = CountStorageAsync();
+        var done = string.Format(Localizer.Get(result.Left > 0 ? "Privacy.ClearRead.Left" : "Privacy.ClearRead.Done"), result.Mails, result.Pages, result.Left);
+        if (result.Ok && (result.Files > 0 || result.FilesKept > 0))
+        {
+            var gap = Localizer.Current == Localizer.Chinese ? string.Empty : " ";
+            if (result.Files > 0) done += gap + string.Format(Localizer.Get("Privacy.ClearRead.Done.Files"), result.Files);
+            if (result.FilesKept > 0)
+                done += gap + (result.FilesKept == 1 ? Localizer.Get("Privacy.ClearRead.Kept.One") : string.Format(Localizer.Get("Privacy.ClearRead.Kept"), result.FilesKept));
+        }
+
+        if (result.Ok)
+        {
+            // the copy from before an upgrade: gone too, or (a file in use) still there, and then the text in it is as well
+            var copy = result.CopiesLeft > 0 ? "Privacy.ClearRead.CopyLeft" : result.Copies > 0 ? "Privacy.ClearRead.Done.Copy" : null;
+            if (copy is not null) done += (Localizer.Current == Localizer.Chinese ? string.Empty : " ") + Localizer.Get(copy);
+        }
+
+        SetToast(result.Ok ? done
             : result.Busy ? Localizer.Get("Privacy.ClearRead.Busy")
             : Localizer.Get("Portal.Error.Failed"));
     }
@@ -327,6 +417,7 @@ public sealed partial class ShellViewModel
         }
 
         Settings.Portal.EndSignOut(result, ReadPortalStatus());
+        RefreshPortalDaily(); // DR-2: signing out also ends the daily read; its box stayed ticked until the next check
     }
 
     /// <summary>"查看读取记录 ›": the privacy section, with the portal's record brought into view.</summary>
@@ -409,7 +500,8 @@ public sealed partial class ShellViewModel
             OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Portal.Keep.Title"), Localizer.Get("Portal.Keep.Body"),
                 bodyWithEntry: true);
         else
-            OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"), Localizer.Get("Portal.Ignore.Body"),
+            OpenDialog(DialogKind.IgnoreConfirm, Localizer.Get("Dialog.IgnoreTitle"),
+                Localizer.Get(portal.Kind == PortalCardKind.Submitted ? "Portal.Tip.NotDone" : "Portal.Ignore.Body"),
                 bodyWithEntry: true);
         return true;
     }
@@ -438,6 +530,8 @@ public sealed partial class ShellViewModel
     /// "下载并收录" (F6): the source downloads, reads and imports off the UI thread, then approves the card.
     /// The card shows the stage meanwhile with its buttons off; a failure is one sentence and the card stays.
     /// </summary>
+    /// <remarks>Several cards pressed one after another wait for each other (review 12-24: all but the first failed at once with
+    /// "the portal is being read"; the reader takes one file at a time).</remarks>
     private async Task DownloadPortalFileAsync(CardItem item)
     {
         var key = item.Ref ?? string.Empty;
@@ -446,6 +540,7 @@ public sealed partial class ShellViewModel
         var view = new PortalDownloadView();
         _portalDownloads[key] = view;
         view.Start();
+        if (_downloadTurn.CurrentCount == 0) view.ShowQueued();
         RefreshPendingPreview(); // the card shows its stage and its buttons go grey
 
         var progress = new Progress<PortalDownloadProgress>(report =>
@@ -454,8 +549,12 @@ public sealed partial class ShellViewModel
         });
 
         PortalDownloadResult result;
+        var hasTurn = false;
         try
         {
+            await _downloadTurn.WaitAsync(view.Token).ConfigureAwait(true);
+            hasTurn = true;
+            view.Report(new PortalDownloadProgress(PortalDownloadStage.Downloading, 0, null, 0, 0));
             result = await _source.PortalDownloadAsync(item, progress, view.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -465,6 +564,10 @@ public sealed partial class ShellViewModel
         catch (Exception)
         {
             result = new PortalDownloadResult(false, null, 0, PortalProblem.Failed);
+        }
+        finally
+        {
+            if (hasTurn) _downloadTurn.Release();
         }
 
         view.Stop();

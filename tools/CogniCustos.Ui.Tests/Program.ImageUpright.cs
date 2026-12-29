@@ -46,6 +46,23 @@ internal static partial class Program
 
     private static void ImageUprightTests()
     {
+        // 12-24, realistic pictures: an article of 1080 x 3999 went to the reader 432 pixels wide, and nothing in it could be read
+        Test("image_a_long_screenshot_keeps_its_width_and_any_other_picture_its_1600", (_, _) =>
+        {
+            foreach (var (w, h, width, height) in new[] { (1080, 3999, 832, 3080), (3999, 1080, 3080, 832), (1080, 2400, 720, 1600), (3000, 4000, 1200, 1600), (700, 2100, 700, 2100) })
+            {
+                using var sk = new SKBitmap(w, h);
+                sk.Erase(SKColors.White);
+                using var image = SKImage.FromBitmap(sk);
+                using var data = image.Encode(SKEncodedImageFormat.Png, 90);
+                using var stream = data.AsStream();
+                using var bitmap = new Bitmap(stream);
+                var made = ImagePicker.FromBitmap(bitmap, "a.png");
+                Check(Math.Abs(made.Width - width) <= 2 && Math.Abs(made.Height - height) <= 2, $"{w}x{h} became {made.Width}x{made.Height}, not {width}x{height}");
+                Check(made.Width * (long)made.Height <= 1600L * 1600, $"{w}x{h} gives the reader more pixels than any other picture");
+            }
+        });
+
         Test("image_phone_photo_is_turned_upright_by_its_jpeg_orientation", (_, _) =>
         {
             var folder = Path.Combine(AppContext.BaseDirectory, "cc-ui-upright-" + Guid.NewGuid().ToString("N"));

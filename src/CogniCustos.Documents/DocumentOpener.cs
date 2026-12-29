@@ -65,12 +65,11 @@ public static class DocumentOpener
             return null;
         }
 
-        var pdfPath = Path.Combine(cacheDirectory, "reader",
-            Path.GetFileNameWithoutExtension(path) + "-" + Fingerprint(path) + ".pdf");
+        var pdfPath = ConvertedPath(path, cacheDirectory);
 
-        if (!File.Exists(pdfPath) || new FileInfo(pdfPath).Length == 0)
+        if (!IsConverted(pdfPath))
         {
-            if (OfficePdfConverter.TryConvert(path, pdfPath, TimeSpan.FromSeconds(25), log) is { } failure)
+            if (OfficePdfConverter.TryConvert(path, pdfPath, OfficePdfConverter.Limit, log) is { } failure)
             {
                 message = failure;
                 return null;
@@ -83,10 +82,37 @@ public static class DocumentOpener
         }
         catch (Exception ex)
         {
-            message = "转换后的 PDF 打不开：" + ex.Message;
+            log?.Invoke("the converted PDF cannot be opened: " + (ex.InnerException ?? ex).Message);
+            // a damaged conversion used to be found again at every try; without it the next try converts again
+            try { File.Delete(pdfPath); } catch (Exception) { /* held: the next try deletes it */ }
+            message = OfficePdfConverter.English // 12-19; review 12-23, item 27
+                ? "The PDF made from this file cannot be opened. Open the file once more and it is converted again. If that does not help:\n" + OfficePdfConverter.SaveAsEn
+                : "由这份文件转成的 PDF 打不开。再打开一次，会重新转。还是不行的话：\n" + OfficePdfConverter.SaveAsZh;
             return null;
         }
     }
+
+    /// <summary>
+    /// 12-24: the program that must turn this file into a PDF before it opens ("Word", "PowerPoint"); null when it opens as it is
+    /// (a PDF, or one converted before). That takes seconds, so the window does it first, away from its own thread
+    /// (<see cref="Convert"/>), and then opens the result.
+    /// </summary>
+    public static string? ConvertsWith(string path, string cacheDirectory)
+    {
+        if (!OperatingSystem.IsWindows() || !OfficePdfConverter.IsOfficeDocument(path) || !File.Exists(path)) return null;
+        return IsConverted(ConvertedPath(path, cacheDirectory)) ? null : OfficePdfConverter.ProgramFor(path);
+    }
+
+    /// <summary>Makes the PDF for <see cref="TryOpen"/>; null when it is there, else the reason.</summary>
+    public static string? Convert(string path, string cacheDirectory, Action<string>? log = null) =>
+        OperatingSystem.IsWindows()
+            ? OfficePdfConverter.TryConvert(path, ConvertedPath(path, cacheDirectory), OfficePdfConverter.Limit, log)
+            : null; // TryOpen says it
+
+    private static string ConvertedPath(string path, string cacheDirectory) => Path.Combine(cacheDirectory, "reader",
+        Path.GetFileNameWithoutExtension(path) + "-" + Fingerprint(path) + ".pdf");
+
+    private static bool IsConverted(string pdfPath) => File.Exists(pdfPath) && new FileInfo(pdfPath).Length > 0;
 
     /// <summary>Reuse a conversion until the source file itself changes.</summary>
     private static string Fingerprint(string path)
@@ -94,6 +120,6 @@ public static class DocumentOpener
         var info = new FileInfo(path);
         var stamp = $"{info.Length}-{info.LastWriteTimeUtc.Ticks}";
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stamp));
-        return Convert.ToHexString(hash)[..12].ToLowerInvariant();
+        return System.Convert.ToHexString(hash)[..12].ToLowerInvariant();
     }
 }

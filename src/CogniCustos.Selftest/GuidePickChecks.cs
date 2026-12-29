@@ -22,7 +22,10 @@ internal static partial class Program
         public int WhereAsked { get; private set; }
         public int AboutAsked { get; private set; }
         public int FramesAsked { get; private set; }
-        public string Says { get; init; } = "made-up answer";
+        public string Says { get; set; } = "made-up answer";
+
+        /// <summary>What it says at the first plain calls, in order; <see cref="Says"/> once they are used up.</summary>
+        public Queue<string> SaysFirst { get; init; } = new();
 
         /// <summary>What it says when the prompt gives it no tools; the same as ever when null.</summary>
         public string? SaysWithoutTools { get; init; }
@@ -30,6 +33,18 @@ internal static partial class Program
         /// <summary>What it says once a tool's result stands in the prompt; the same as ever when null.</summary>
         public string? SaysAfterTools { get; init; }
         public TimeSpan Takes { get; init; }
+
+        /// <summary>The lines of a message it takes for the student's own words (design 57, R3); any other line is the pasted text's.</summary>
+        public IReadOnlyList<string> OwnLines { get; init; } = [];
+        public int LinesAsked { get; private set; }
+
+        /// <summary>Who does the thing in a sentence with a day in it (design 57, R1).</summary>
+        public string Who { get; init; } = "student";
+        public int WhoAsked { get; private set; }
+
+        /// <summary>What it says of a sentence after a text it made (design 57, R12).</summary>
+        public string Next { get; set; } = "ask";
+        public int NextAsked { get; private set; }
         public string Id => id;
         public ModelRole Role => ModelRole.Reasoning;
         public bool IsAvailable => true;
@@ -41,11 +56,18 @@ internal static partial class Program
             {
                 Systems.Add(system);
                 Users.Add(user);
+                if (SaysFirst.TryDequeue(out var first)) return Task.FromResult(first);
             }
 
-            return Task.FromResult(SaysWithoutTools is { } plain && system.Contains("这一次没有工具") ? plain
+            return Task.FromResult(SaysWithoutTools is { } plain && (system.Contains("这一次没有工具") || user.Contains("Now answer the student in plain words.")) ? plain
                 : SaysAfterTools is { } after && user.Contains("--- 你已经调用的工具与结果 ---") ? after : Says);
         }
+
+        /// <summary>The frame it reads of one question, by what it was sent; null for a question read as usual.</summary>
+        public Func<string, string?>? FrameOf { get; init; }
+
+        /// <summary>What it reads of every sentence after the first one; the same frame as ever when null.</summary>
+        public string? ThenFrame { get; init; }
 
         private const string AskFrame = """{"act": "ask", "kind": "event", "which": [], "all": false, "date_text": "", "time_text": "", "title_text": "", "place_text": ""}""";
 
@@ -54,13 +76,32 @@ internal static partial class Program
             if (output.KeepPrefix)
             {
                 FramesAsked++;
-                return frame ?? AskFrame;
+                return FrameOf?.Invoke(user) ?? (FramesAsked > 1 && ThenFrame is { } then ? then : frame ?? AskFrame);
             }
 
             if (ReferenceEquals(output, WorkNow.WhereOutput))
             {
                 WhereAsked++;
                 return where is null ? "?" : "{\"where\": \"" + where + "\"}";
+            }
+
+            if (ReferenceEquals(output, WorkNow.NextOutput))
+            {
+                NextAsked++;
+                return "{\"next\": \"" + Next + "\"}";
+            }
+
+            if (ReferenceEquals(output, WorkNow.WhoOutput))
+            {
+                WhoAsked++;
+                return "{\"who\": \"" + Who + "\"}";
+            }
+
+            if (ReferenceEquals(output, WorkNow.LineOutput))
+            {
+                LinesAsked++;
+                var shown = user.Replace("\r\n", "\n").TrimEnd().Split('\n')[^2];   // "一行：…" or "Line: …", and then the empty answer
+                return OwnLines.Any(l => shown.EndsWith(l, StringComparison.Ordinal)) ? "{\"line\": \"ask\"}" : "{\"line\": \"text\"}";
             }
 
             if (ReferenceEquals(output, GuidePick.AboutOutput))
@@ -123,6 +164,27 @@ internal static partial class Program
             return asked > 200 && first >= asked * 9 / 10 && lost.Count <= 3 && rare == "portal" && nothing == 0;
         });
 
+        // 12-25, on the built-in model: 「快捷键有哪些」 got keys that do not exist, 「没有网能用吗」 "I cannot access the network"
+        await Check("guide ask: a page's own question opens that page, with small words round it and without a model; other sentences are left alone", async () =>
+        {
+            if (RepoRoot() is not { } repo) return true;
+            var docs = new SelfDocs(repo);
+            await docs.IndexAsync();
+            var pages = new (string Said, string Topic)[]
+            {
+                ("快捷键有哪些", "language-keys"), ("请问快捷键有哪些呀？", "language-keys"), ("怎么换成英文界面", "language-keys"), ("怎么让它读我的邮件", "mail"), ("怎么删掉一个日程", "add-schedule"),
+                ("没有网能用吗", "privacy"), ("要不要装别的东西", "start"), ("怎么换个大一点的模型", "models"), ("点了确认之后去哪看", "confirm"), ("怎么把日程导到手机上", "phone-calendar"),
+                ("does it work offline?", "privacy"), ("hey, how can I delete an event?", "add-schedule"), ("Where are my files stored", "data"), ("how do I use a bigger model", "models"), ("do I need to install anything else?", "start")
+            };
+            var other = new[] { "快捷键", "明天下午三点小组会", "怎么证明这个定理", "没有网", "what is a deadlock", "delete the event on Friday", "how do I solve question 3", "小组会改到四点", "你好" };
+            var wrong = pages.Where(p => docs.AskedFor(p.Said)?.Id != p.Topic).Select(p => $"{p.Said} -> {docs.AskedFor(p.Said)?.Id ?? "none"}")
+                .Concat(other.Where(o => docs.AskedFor(o) is not null).Select(o => $"{o} -> {docs.AskedFor(o)!.Id}")).ToList();
+            var own = docs.Topics("zh").Concat(docs.Topics("en")).SelectMany(t => t.Asks.Concat(t.Also).Select(a => (Ask: a, t.Id))).ToList();
+            var lost = own.Where(a => docs.AskedFor(a.Ask)?.Id != a.Id).Select(a => $"{a.Ask} ({a.Id})").ToList();
+            Console.WriteLine($"      {own.Count} questions of the pages, {lost.Count} shared by two or too short: {string.Join(" | ", lost.Take(12))}; wrong: {string.Join(" | ", wrong)}");
+            return wrong.Count == 0 && lost.Count <= own.Count / 20;
+        });
+
         await Check("guide pick (R3): the form holds the titles offered; anything else is read as no answer", () =>
         {
             GuideTopic T(string title) => new("id-" + title.Length, "zh", title, [], "1. 步骤。", 1) { About = "讲什么" };
@@ -149,6 +211,7 @@ internal static partial class Program
                     string? frame = null, string? where = null)
                 {
                     var runtime = CogniCustosRuntime.Create(Path.Combine(folder, Guid.NewGuid().ToString("N")[..6]));
+                    runtime.FormFirst = false;   // these answers are scripted for the older way: no model is asked first what the sentence means
                     var model = new GuideModel(pick, frame, id, kind, where: where);
                     runtime.AddModel(model);
                     return (await runtime.ChatReplyAsync(sentence), model);
@@ -164,10 +227,16 @@ internal static partial class Program
                 var (none, far) = await Turn("""{"about_app": true, "topic": "读学校门户"}""", "what is a deadlock");
                 // below 7 billion the model only says whether it is about the app; the topic is the nearest by words
                 var (small, _) = await Turn("""{"about_app": true, "topic": "读学校门户"}""", "电脑上没有 WebView2 怎么办", "ollama:pick-test:3b");
+                // 12-17: nearly one of the topic's own questions, and the 3B said it is not about the app: the second question decides, for the 7B the first one stands
+                var (fewer, _) = await Turn("""{"about_app": false}""", "通知能少一点吗", "ollama:pick-test:3b");
+                var (minePlan, _) = await Turn("""{"about_app": false}""", "这周的学习计划排得满不满", "ollama:pick-test:3b", kind: "mine");
+                var (bigger, _) = await Turn("""{"about_app": false}""", "通知能少一点吗", "ollama:pick-test:7b");
+                var nearly = fewer.Route?.Basis == "guide-pick" && minePlan.Route?.Basis != "guide-pick" && bigger.Route?.Basis != "guide-pick";
+                if (!nearly) Console.WriteLine($"      nearly its own: {fewer.Route} / {minePlan.Route} / {bigger.Route}");
                 // the second question: looking up their own things is never answered from the guide, whatever the first answer was
-                var (own, ownAsked) = await Turn("""{"about_app": true, "topic": "添加任务、设截止、勾完成"}""", "这周还有哪些作业没交", kind: "mine");
+                var (own, ownAsked) = await Turn("""{"about_app": true, "topic": "添加任务、设截止、勾完成"}""", "上周勾完成的任务有哪些", kind: "mine"); // 12-24: 「这周还有哪些作业没交」 and 「我的任务都勾完了没」 are answered from the tasks, no model asked
                 var (content, _) = await Turn("""{"about_app": true, "topic": "问资料里的内容"}""", "帮我总结一下这份资料", kind: "content");
-                var (unread, _) = await Turn("""{"about_app": true, "topic": "添加任务、设截止、勾完成"}""", "这周还有哪些作业没交", kind: "");
+                var (unread, _) = await Turn("""{"about_app": true, "topic": "添加任务、设截止、勾完成"}""", "上周勾完成的任务有哪些", kind: "");
                 // "do" is enough for the guide, but not when the sentence brings the text to work on
                 var (work, _) = await Turn("""{"about_app": true, "topic": "用中文问英文资料"}""", "把这段话翻译成英文：今天的课很有意思", kind: "do");
                 var (trouble, _) = await Turn("""{"about_app": true, "topic": "到点提醒"}""", "我遇到一个问题：提醒不弹出来", kind: "usage");
@@ -191,11 +260,55 @@ internal static partial class Program
                 return picked.Route is { Kind: "how-to", Basis: "guide-pick", ClassifierModel: "ollama:pick-test:7b" } && picked.Route.Guide.Single().Id == "portal"
                        && asked.Asked.Single().EndsWith("学生：" + sentence + "\n答：") && own.Route is { Kind: "chat" } && ownAsked.Asked.Count == 1
                        && content.Route is { Kind: not "how-to" } && unread.Route is { Kind: "chat" } && notAsked.Offered.Count == 0 && notAsked.Asked.Count == 0
-                       && small.Route?.Guide.Single().Id == "portal" && Line(missed) && !Line(sure) && !Line(greeting)
+                       && nearly && small.Route?.Guide.Single().Id == "portal" && Line(missed) && !Line(sure) && !Line(greeting)
                        && (string.Join(" ", picked.Notes) + picked.Answer).Contains("要是问的不是这个，还有《") && asked.Offered.Single().Contains("读学校门户：")
                        && other.Route is { Kind: "chat" } && broken.Route is { Kind: "chat" } && failed.Route is { Kind: "chat" }
                        && work.Route is { Kind: "chat" } && trouble.Route is { Kind: "how-to" } && bullets.Route is { Kind: "chat" } && where.Route is { Kind: "how-to" } && mark.Route is { Kind: "how-to" }
                        && quiet.Offered.Count == 0 && rules.Offered.Count == 0 && about.Route is { Basis: "howto-guide" } && far.Offered.Count == 0;
+            }
+            finally { Drop(folder); }
+        });
+
+        await Check("guide pick (1457): asked to put something back the way it was, the model of 7 billion or more picks the topic that is not in the guide and the program says what is true; no page stands in for it", async () =>
+        {
+            if (RepoRoot() is null) return true;
+            var folder = Own("guide-nopage");
+            try
+            {
+                async Task<(ChatReply Reply, GuideModel Model)> Turn(string pick, string sentence, string id = "ollama:pick-test:7b", string kind = "usage")
+                {
+                    var runtime = CogniCustosRuntime.Create(Path.Combine(folder, Guid.NewGuid().ToString("N")[..6]));
+                    runtime.FormFirst = false;   // these answers are scripted for the older way: no model is asked first what the sentence means
+                    var model = new GuideModel(pick, null, id, kind);
+                    runtime.AddModel(model);
+                    return (await runtime.ChatReplyAsync(sentence), model);
+                }
+
+                static string Pick(string title) => "{\"about_app\": true, \"topic\": \"" + title + "\"}";
+                var (zh, en) = (GuidePick.NoPage(true), GuidePick.NoPage(false));
+                // 12-23, 3B on the unchanged program: "好的，我们可以回到昨天的状态。…我们可以重置你的任务、计划和日程。" with nothing changed
+                const string sentence = "我把设置弄乱了，能恢复成昨天那样吗";
+                var (undo, asked) = await Turn(Pick(zh.Title), sentence);
+                // below 7 billion the topic is not offered (12-24: the 3B picked it for questions that have a page of their own)
+                var (_, small) = await Turn(Pick(zh.Title), sentence, "ollama:pick-test:3b");
+                var (english, _) = await Turn(Pick(en.Title), "I messed up my settings, can I get them back the way they were yesterday");
+                // it opens no page that does not fit either; how to do a thing the guide does explain still opens its page
+                // (the page the words put first: one named here falls out of the six offered whenever a page's words change)
+                const string back = "把知识库恢复到上周的状态";
+                var wrongPage = CogniCustosRuntime.Create(Path.Combine(folder, "nearest")).Manual.NearestTopics(back, 1)[0].Topic.Title;
+                var (unfit, unfitModel) = await Turn(Pick(wrongPage), back, "ollama:pick-test:3b");
+                var (page, _) = await Turn(Pick("换到另一台电脑"), "换电脑以后怎么找回原来的资料", "ollama:pick-test:3b");
+                // a text to write is not taken for a question about the program, and the model is not asked
+                var (written, writer) = await Turn(Pick("看和改 AI 笔记、写给助手的指导"), "帮我写一段话，说明我为什么要恢复出厂设置", "ollama:pick-test:3b");
+                // a question the second answer calls course knowledge stays a question (a real page picked is covered by R3 and R5)
+                var (course, _) = await Turn(Pick(zh.Title), "怎么恢复二叉搜索树的平衡", kind: "other");
+                static bool Said(ChatReply r, string start) => r.ByProgram && r.Answer.StartsWith(start, StringComparison.Ordinal)
+                    && r.Route is { Kind: "how-to", Basis: "guide-pick", Did: "guide-none" } && r.Route.Guide.Count == 0 && r.Notes.Count == 0;
+                Console.WriteLine($"      7B {undo.Route?.Kind}/{undo.Route?.Basis}/{undo.Route?.Did} by program {undo.ByProgram}: {undo.Answer[..Math.Min(30, undo.Answer.Length)]}; 3B offered it: {small.Offered.Any(o => o.Contains(zh.Title, StringComparison.Ordinal))}; English: {english.Answer[..Math.Min(40, english.Answer.Length)]}");
+                Console.WriteLine($"      offered {asked.Offered.Count}: {asked.Offered.LastOrDefault()}; course knowledge {course.Route?.Kind}; unfit {unfit.Route?.Kind}/{unfit.Route?.Did}, offered {string.Join(" / ", unfitModel.Offered)}; page {page.Route?.Kind}/{page.Route?.Did}; to write {written.Route?.Kind}/{written.Route?.Basis}/{written.Route?.Did}, offered {writer.Offered.Count}");
+                return Said(undo, "这一步我做不了，什么都没有动。") && small.Offered.Count == 1 && !small.Offered[0].Contains(zh.Title, StringComparison.Ordinal) && Said(english, "I can't do this, and nothing was changed.")
+                       && asked.Offered.Single().Contains(zh.Title, StringComparison.Ordinal) && course.Route is { Kind: "chat" }
+                       && Said(unfit, "这一步我做不了，什么都没有动。") && written.Route is { Kind: "chat" } && writer.Offered.Count == 0 && page.Route is { Kind: "how-to" } && !page.Answer.StartsWith("这一步我做不了", StringComparison.Ordinal);
             }
             finally { Drop(folder); }
         });
@@ -215,7 +328,9 @@ internal static partial class Program
                 }
 
                 static bool Line(ChatReply reply) => reply.Notes.Any(n => n.StartsWith("要是在问这个程序怎么用"));
-                const string near = "你把我的专业记错了，在哪纠正", fair = "右下角老弹出来，太烦了，怎么弄没";
+                // fair: between GuidePick.WorthAsking and NearEnough by words (5.0 on 12-17); "右下角老弹出来，太烦了，怎么弄没" became near
+                // (11.0) once design 45's topic on Windows notifications was in the guide
+                const string near = "你把我的专业记错了，在哪纠正", fair = "每次打开都要等好久，怎么快一点";
                 var (taken, one) = await Turn(near, "app");
                 var (material, two) = await Turn(near, "app", "content");   // "帮我看看资料里参与者那一部分" also says "app" on the 1.5B
                 var (other, three) = await Turn(near, "other");
@@ -242,8 +357,10 @@ internal static partial class Program
         // named here ("提醒怎么关掉" on the built-in 1.5B); named regardless, the next two were mostly unrelated ("提醒怎么关掉": the check before
         // the cloud, the notices from mail); and 《添加、修改、删除日程》 ends with 「见《在对话里加日程》」, which the line said again. The same in
         // English, where the guide writes see "…": "how do I read mail" has no line ("Important senders" is pointed to), and under "how do I add
-        // an event" the line keeps only the topic the text does not point to
-        await Check("guide pick (R5): the rules and the words agree on the topic; only topics with half its score by words, and not named above, are named under it, in Chinese and English, with any model or none", async () =>
+        // an event" the line keeps only the topic the text does not point to. Fable 12-17 (待定 1110 起第 18 条): the line goes after the answer's own
+        // text with a model's answer too, and the note that named the given topics above a model's answer is gone; the chips under the answer
+        // name them, so a topic is named once by the text or, failing that, by the chips
+        await Check("guide pick (R5): the rules and the words agree on the topic; only topics with half its score by words, and not named above or in the chips, are named after the answer's own text, in Chinese and English, with any model or none", async () =>
         {
             if (RepoRoot() is null) return true;
             var folder = Own("guide-agree");
@@ -267,28 +384,54 @@ internal static partial class Program
 
                 static int Count(string text, string part) => (text.Length - text.Replace(part, "").Length) / part.Length;
                 static bool Topic(ChatReply r, string id) => r.Route is { Kind: "how-to" } && r.Route.Guide.FirstOrDefault()?.Id == id;
+                // named once: by the text (answer and notes), or else by the chips under the answer (Route.Guide)
+                static bool Once(ChatReply r, string title, string marked)
+                {
+                    var said = Count(r.Answer + "\n" + string.Join("\n", r.Notes), marked);
+                    return said == 1 || said == 0 && r.Route?.Guide.Any(g => g.Title == title) == true;
+                }
+
+                // R5's line, when there is one, is in the answer after its own text, followed at most by design 42's line on the screen's language
+                // (R9, an English question on a Chinese screen); no note names the guide
+                static bool Placed(ChatReply r)
+                {
+                    var near = Near(r);
+                    var at = near.Length == 0 ? -1 : r.Answer.LastIndexOf("\n\n" + near, StringComparison.Ordinal);
+                    var after = at < 0 ? string.Empty : r.Answer[(at + 2 + near.Length)..].Trim();
+                    return (near.Length == 0 || at > 0 && (after.Length == 0 || after.Contains("(中 / EN / BM)") || after.Contains("（中 / EN / BM）")))
+                           && !r.Notes.Any(n => n.Contains("出自使用说明") || n.Contains("From the guide") || n.Contains(Head) || n.Contains(HeadEn));
+                }
                 var ok = true;
                 foreach (var id in new[] { "ollama:pick-test:7b", "ollama:pick-test:3b", "builtin:pick-test", null })
                 {
-                    var off = await Ask(id, "提醒怎么关掉");
+                    var off = await Ask(id, "提醒怎么设置");   // "提醒怎么关掉" has the program's own answer since 12-24
                     var add = await Ask(id, "怎么添加日程？");
                     var part = await Ask(id, "怎么问资料里的一段");
                     var mail = await Ask(id, "how do I read mail");
                     var evt = await Ask(id, "how do I add an event");
+                    if (off.Route?.Guide.FirstOrDefault() is null) Console.WriteLine($"      no topic for 提醒怎么设置: {off.Route?.Kind}/{off.Route?.Basis} {off.Answer.Replace("\n", " / ")}");
                     Console.WriteLine($"      {id ?? "no model"}: {off.Route?.Did} {off.Route?.Guide.FirstOrDefault()?.Id} [{Near(off)}]; {add.Route?.Did} {add.Route?.Guide.FirstOrDefault()?.Id} [{Near(add)}]; {part.Route?.Did} {part.Route?.Guide.FirstOrDefault()?.Id} [{Near(part)}]");
                     Console.WriteLine($"        {mail.Route?.Did} {mail.Route?.Guide.FirstOrDefault()?.Id} [{Near(mail)}]; {evt.Route?.Did} {evt.Route?.Guide.FirstOrDefault()?.Id} [{Near(evt)}]");
-                    // a close topic is named once: by the topic's own text or the note naming what the model was given, else by the line;
+                    Console.WriteLine($"        placed {string.Concat(new[] { off, add, part, mail, evt }.Select(r => Placed(r) ? "y" : "n"))}; once: add {Once(add, "在对话里加日程", "《在对话里加日程》")}, chatting {Once(evt, "Add to the calendar by chatting", "\"Add to the calendar by chatting\"")}, part {Once(part, "问资料里的内容", "《问资料里的内容》")}, mail {Once(mail, "Important senders", "\"Important senders\"")}; chips add [{string.Join("|", add.Route?.Guide.Select(g => g.Title) ?? [])}]; notes {string.Join(" / ", new[] { off, add, part, mail, evt }.SelectMany(r => r.Notes))}");
+                    // a close topic is named once: by the topic's own text, by the chips naming what the model was given, else by the line;
                     // the program's answer to "怎么问资料里的一段" points nowhere else, so the line names 《问资料里的内容》
                     static string All(ChatReply r) => r.Answer + "\n" + string.Join("\n", r.Notes);
-                    ok &= Topic(off, "reminders") && Near(off).Length == 0
-                          && Topic(add, "add-schedule") && Near(add).Length == 0 && Count(All(add), "《在对话里加日程》") == 1
-                          && Topic(part, "reader") && Count(All(part), "《问资料里的内容》") == 1
+                    ok &= new[] { off, add, part, mail, evt }.All(Placed)
+                          && (Topic(off, "reminders") || Topic(off, "reminder-settings"))
+                          // post-course (12-19 merge): the reminder settings topic, where Windows notifications are turned off, is the one a model may
+                          // pick for 提醒怎么关掉, or R5 lists it under the reminders topic
+                          && (Near(off).Length == 0 || Near(off).Contains("《提醒设置：", StringComparison.Ordinal))
+                          && Topic(add, "add-schedule") && (Near(add).Length == 0 || Near(add).Contains("《添加任务、设截止、勾完成》", StringComparison.Ordinal))
+                          && Once(add, "在对话里加日程", "《在对话里加日程》")
+                          && Topic(part, "reader") && Once(part, "问资料里的内容", "《问资料里的内容》")
                           && (part.Route?.Did == "guide" || Near(part).StartsWith(Head + "问资料里的内容》，", StringComparison.Ordinal))
-                          && Topic(mail, "mail") && Near(mail).Length == 0 && Count(All(mail), "\"Important senders\"") == 1
-                          // only R5's line is counted here: on the 1.5B the see-also line of design 42 (R3) says "Add to the calendar by
-                          // chatting" again after the topic's own see "…" (12-17, left to Fable)
-                          && Topic(evt, "add-schedule") && Count(All(evt), "\"Add events from a picture or a pasted notice\"") == 1
-                          && Near(evt) == HeadEn + "Add events from a picture or a pasted notice\" under Help at the bottom left.";
+                          // design 44: with a page for the mail accounts beside it, the chips may name that one, and the line the two others: what to leave out (design 48, 4-6) and the important senders
+                          && Topic(mail, "mail") && (Near(mail).Length == 0 || Near(mail) == HeadEn + "Senders and ads to leave out\" and \"Important senders\" under Help at the bottom left.") && Once(mail, "Important senders", "\"Important senders\"")
+                          // design 42's see-also line (R3) no longer says "Add to the calendar by chatting" again after the topic's own
+                          // see "…" on the 1.5B (Fable 12-17, 待定 1110 起第 19 条)
+                          && Topic(evt, "add-schedule") && Count(All(evt), "\"Add entries from a picture or a pasted notice\"") == 1
+                          && Once(evt, "Add to the calendar by chatting", "\"Add to the calendar by chatting\"")
+                          && Near(evt) == HeadEn + "Add entries from a picture or a pasted notice\" under Help at the bottom left.";
                 }
 
                 // a model's answer points to a topic by its name alone: said without the marks, it is not named again under the answer
@@ -303,7 +446,8 @@ internal static partial class Program
                 var named = await Written("先看数据放在哪、更新和换电脑那一篇，再照着做。");
                 Console.WriteLine($"      7B, the topic not in its answer: [{Near(plain)}]; named in it without the marks: [{Near(named)}]");
                 return ok && plain.Route?.Did == "guide" && Near(plain).StartsWith(Head + "数据放在哪、更新和换电脑》，", StringComparison.Ordinal)
-                       && named.Route?.Did == "guide" && Near(named).Length == 0;
+                       && plain.Answer.StartsWith("好的。\n\n" + Head, StringComparison.Ordinal) && Placed(plain) && plain.Notes.Count == 0
+                       && named.Route?.Did == "guide" && Near(named).Length == 0 && named.Notes.Count == 0;
             }
             finally { Drop(folder); }
         });
@@ -317,6 +461,7 @@ internal static partial class Program
                 async Task<(ChatReply Reply, GuideModel Model)> Turn(string pick, string sentence, string id, string says, string can = "no")
                 {
                     var runtime = CogniCustosRuntime.Create(Path.Combine(folder, Guid.NewGuid().ToString("N")[..6]));
+                    runtime.FormFirst = false;   // these answers are scripted for the older way: no model is asked first what the sentence means
                     var model = new GuideModel(pick, null, id, can: can) { Says = says };
                     runtime.AddModel(model);
                     return (await runtime.ChatReplyAsync(sentence), model);
@@ -331,10 +476,13 @@ internal static partial class Program
                 var (odd, _) = await Turn(voice, can, "ollama:pick-test:7b", "不能。", "maybe");
                 // two questions at once: one word cannot say which of them it answers
                 var (two, _) = await Turn(voice, can + "？手机上也能用吗？", "ollama:pick-test:3b", "不能。", "yes");
-                var (steps, third) = await Turn(voice, how, "ollama:pick-test:3b", "使用说明\n1. 点输入框旁的麦克风。");
+                var (steps, third) = await Turn(voice, how, "ollama:pick-test:7b", "使用说明\n1. 点输入框旁的麦克风。");
+                // the 3B added steps the guide has not (12-17), so it gets the topic as written, like the built-in model
+                var (asWritten, threeB) = await Turn(voice, how, "ollama:pick-test:3b", "1. 在通知设置里调整。");
                 var (words, _) = await Turn("throw", "资料精读的讲解好长", "ollama:pick-test:7b", "1. 点「讲解」。");
                 // a computer too slow for it is asked twice, not at every sentence
                 var slow = CogniCustosRuntime.Create(Path.Combine(folder, "slow"));
+                slow.FormFirst = false;
                 var late = new GuideModel(voice) { Takes = TimeSpan.FromSeconds(5) };
                 slow.AddModel(late);
                 slow.GuidePickLimit = slow.GuidePickFirstLimit = TimeSpan.FromMilliseconds(50);
@@ -342,6 +490,7 @@ internal static partial class Program
                 for (var i = 0; i < 4; i++) notes.Add(string.Join(" ", (await slow.ChatReplyAsync("你把我的专业记错了，在哪纠正")).Notes));
                 // the first one after a pause may have to wait for the model to load; the next ones are cut short as usual
                 var cold = CogniCustosRuntime.Create(Path.Combine(folder, "cold"));
+                cold.FormFirst = false;
                 cold.AddModel(new GuideModel("""{"about_app": true, "topic": "读学校门户"}""") { Takes = TimeSpan.FromMilliseconds(400) });
                 cold.GuidePickLimit = TimeSpan.FromMilliseconds(50);
                 var waited = await cold.ChatReplyAsync("电脑上没有 WebView2 怎么办");
@@ -373,8 +522,8 @@ internal static partial class Program
                 Console.WriteLine($"      forms misread: {string.Join(" | ", misread)}; labels left: {string.Join(" | ", left)}; four sentences on a slow computer, asked {late.Offered.Count} times: {notes[^1]}");
                 return written.Answer.StartsWith("使用说明《") && written.Answer.Contains("最多听 1 分钟") && written.Answer.Contains("要是问的不是这个，还有《") && small.Systems.Count == 0
                        && worded.Answer == written.Answer && large.Systems.Count == 0 && yes.Answer == "能。\n\n" + written.Answer
-                       && unsaid.Answer == written.Answer && odd.Answer == written.Answer && two.Answer.StartsWith("使用说明《") && misworded.Count == 0 && english == "Yes.It depends."
-                       && steps.Answer.StartsWith("1. 点输入框旁") && third.Systems.Count == 1
+                       && unsaid.Answer.EndsWith(written.Answer, StringComparison.Ordinal) && unsaid.Answer.StartsWith("使用说明里没直接写这一点", StringComparison.Ordinal) && odd.Answer == written.Answer && two.Answer.StartsWith("使用说明《") && misworded.Count == 0 && english == "Yes.It depends."
+                       && steps.Answer.StartsWith("1. 点输入框旁") && third.Systems.Count == 1 && asWritten.Answer.StartsWith("使用说明《") && threeB.Systems.Count == 0
                        && waited.Route is { Basis: "guide-pick" } && waited.Route.Guide.Single().Id == "portal" && cut.Route is { Kind: "how-to" } && cut.Route.Basis != "guide-pick"
                        && words.Route is { Kind: "how-to" } && misread.Count == 0 && left.Count == 0
                        && late.Offered.Count == 2 && !notes[0].Contains("要是在问这个程序怎么用") && notes[^1].Contains("要是在问这个程序怎么用");
@@ -405,7 +554,7 @@ internal static partial class Program
                     ("我有个讲座要去", Frame("add", "讲座"), true, null), ("I have a dentist appointment", Frame("add", "dentist appointment"), true, null),
                     ("turn these notes into bullet points", Frame("supply", "turn these notes into bullet points", "task"), false, "reply"),
                     ("note something down for me", Frame("supply"), true, "plan"), ("想记点东西", Frame("add"), true, "plan"), ("窗口拉窄了东西都挤在一起", Frame("add"), false, "reply"),
-                    ("今天图书馆几点关门", Frame("supply", "图书馆", date: "今天"), false, null), ("后天上午我有空吗", Frame("supply", "我有空吗", date: "后天上午"), false, null),
+                    ("今天图书馆几点关门", Frame("supply", "图书馆", date: "今天"), false, null),
                 };
                 var wrong = new List<string>();
                 foreach (var (sentence, frame, request, where) in cases)
@@ -429,7 +578,8 @@ internal static partial class Program
                     ("组会改时间了", Frame("change"), true, null, tiny), ("讲座不去了", Frame("cancel"), true, null, tiny), ("my class got moved", Frame("change"), true, null, tiny),
                     ("窗口拉窄了东西都挤在一起", Frame("add"), false, null, tiny),
                     ("周四讲座讲怎么写简历", Frame("add", "讲座讲怎么写简历", date: "周四"), true, null, big), ("周五和几个同学讨论项目", Frame("add", "和几个同学讨论项目", date: "周五"), true, null, big),
-                    ("if I just tell you I have a quiz on Monday, does it get saved", Frame("supply", date: "Monday"), false, null, big), ("明天有什么", Frame("supply", date: "明天"), false, null, tiny),
+                    ("if I just tell you I have a quiz on Monday, does it get saved", Frame("supply", date: "Monday"), false, null, big), ("明天有什么", Frame("supply", date: "明天"), true, null, tiny),   // 22a Q1
+                    ("后天上午我有空吗", Frame("supply", "我有空吗", date: "后天上午"), true, null, tiny),   // 22a Q1: read in the calendar
                 };
                 foreach (var (sentence, frame, program, where, id) in more)
                 {

@@ -14,7 +14,7 @@ public sealed partial class RuntimeShellDataSource
         return new KnowledgePassagePage(passages.Select(p =>
         {
             var key = p.Id.ToString(CultureInfo.InvariantCulture);
-            return new KnowledgePassageInfo(key, p.Page, p.Text, key == highlight);
+            return new KnowledgePassageInfo(key, p.Page, ImagePageText.Shown(p.Text), key == highlight);
         }).ToList(), total);
     }
 
@@ -28,9 +28,10 @@ public sealed partial class RuntimeShellDataSource
         {
             var doc = byId[h.DocumentId!.Value];
             // the words to mark: those of the question that the snippet holds
-            var shown = terms.Where(t => h.Snippet.Contains(t, StringComparison.OrdinalIgnoreCase)).ToList();
+            var snippet = ImagePageText.Shown(h.Snippet);
+            var shown = terms.Where(t => snippet.Contains(t, StringComparison.OrdinalIgnoreCase)).ToList();
             return new KnowledgeSearchRow(doc.Id.ToString(CultureInfo.InvariantCulture), NameOf(doc), OriginOf(doc), h.Page,
-                h.PassageId?.ToString(CultureInfo.InvariantCulture) ?? "", h.Snippet, shown, h.Via == "vector");
+                h.PassageId?.ToString(CultureInfo.InvariantCulture) ?? "", snippet, shown, h.Via == "vector");
         }).ToList();
     }
 }

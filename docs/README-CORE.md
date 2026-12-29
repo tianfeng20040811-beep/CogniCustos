@@ -1,15 +1,15 @@
-# CogniCustos — 可运行骨架（架构验证版）
+# CogniCustos — 从源码构建、自检与打包
 
-> **已经可以下载运行了**：最新发布 [ver1.0.19_261201](../../releases/tag/ver1.0.19_261201)（Windows x64，免安装）。
+> **已经可以下载运行了**：见 [Releases](../../../releases)（Windows x64，免安装）。这份代码的版本是 1.1.2，发布页上目前最新的是 1.0.22。
 > 下面的说明保留为「从源码构建与自检」的参考。
 
-这不是产品，也不是本学期的完成版本。它是**一个能跑的“系统与操作层面”的主体**，用来验证：
+这份文件从 2026 年 11 月的架构验证版写起。那一版是**一个能跑的“系统与操作层面”的主体**，用来验证：
 
 1. 分层是否成立（UI / 编排 / 模型 / 工具 / 数据 各自可换）；
 2. “AI 只能提议、人确认后才落库”这条规则能否在代码层面强制；
 3. 既有 JS 仓库的能力能不能通过**接口**接进来，而不是被重写或丢弃。
 
-UI 是占位的，随时会被替换；不要在这个版本上设计视觉。
+那时的界面是占位的，后来已经换掉。
 
 ---
 
@@ -34,7 +34,7 @@ samples/CogniCustos.Sample/bin/Debug/net8.0/CogniCustos.Sample.exe --check   # �
 
 ```powershell
 dotnet publish samples/CogniCustos.Sample -c Release -r win-x64 --self-contained true `
-  -p:PublishSingleFile=false -p:Version=1.0.22 -o artifacts/pack/CogniCustos
+  -p:PublishSingleFile=false -o artifacts/pack/CogniCustos
 
 # 发布包里不该带的三类东西：调试符号、WebView2 的 XML 文档、别的平台的原生库
 Get-ChildItem artifacts/pack/CogniCustos -Recurse -File -Filter *.pdb | Remove-Item -Force
@@ -59,7 +59,7 @@ foreach ($d in 'msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_
 }
 
 # 包里只有一个顶层文件夹，解开即用
-tar -a -c -f artifacts/CogniCustos-ver1.0.22_261201-win-x64.zip -C artifacts/pack CogniCustos
+tar -a -c -f artifacts/CogniCustos-ver1.1.2-win-x64.zip -C artifacts/pack CogniCustos
 ```
 
 `Directory.Build.props` 已经在 Release 下关掉 `DebugType`（此前 pdb 占了 100 MB）；其余几项在 publish 之后清，因为 NuGet 的原生包会把所有平台的 `runtimes/` 一起复制。清理后从发布目录直接跑一次 `--check`（改名后是 `CogniCustos.exe --check`）再打包，确认没有删到需要的文件。
@@ -68,7 +68,9 @@ tar -a -c -f artifacts/CogniCustos-ver1.0.22_261201-win-x64.zip -C artifacts/pac
 
 细节见 `samples/CogniCustos.Sample/README.md`。
 
-## 一、它现在能做什么（实测）
+## 一、它在架构验证版时能做什么（2026-11 实测）
+
+> 第一到八节是 2026 年 11 月架构验证版的记录，留作历史，里面的数字和「没接」「占位」都是那时的。现在的功能看 [README](../README.md) 和 `docs/user-guide/`，自检和界面测试的条数以运行时打印的为准。
 
 | 能力 | 状态 |
 |---|---|

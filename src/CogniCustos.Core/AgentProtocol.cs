@@ -75,7 +75,7 @@ public static class AgentProtocol
         var body = raw[head.Length..];
         var tail = AnswerTail.Match(body);
         if (tail.Success) body = body[..tail.Index];
-        var text = JsonEscape.Replace(body, m => m.Groups[1].Value switch
+        var text = JsonEscape.Replace(KeepCommands(body), m => m.Groups[1].Value switch
         {
             "n" => "\n",
             "t" => "\t",
@@ -350,6 +350,16 @@ public static class AgentProtocol
     }
 
     /// <summary>
+    /// A model writes a formula into the object as it would on paper: "1 \times 4", and JSON reads "\t" as a tab, so the student saw "1 &#9;imes 4" (7B, 12-24).
+    /// The backslash of a formula's command is doubled first; "\n" and "\t" before anything else are left as they are.
+    /// </summary>
+    internal static string KeepCommands(string json) => json.Contains('\\') ? FormulaCommand.Replace(json, @"\\") : json;
+
+    private static readonly Regex FormulaCommand = new(
+        @"(?<=(?<!\\)(?:\\\\)*)\\(?=(?:b(?:egin|eta|ar|inom|mod|igg?[lr]?|ullet|oxed|oldsymbol|ot|m)|f(?:rac|orall|box)|n(?:abla|eq|eg(?![.,:])|otin)|r(?:ight(?:arrow)?|ho|angle|ceil|floor)|"
+        + @"t(?:imes|ext(?:bf|it|rm)?|heta|anh?|au|o|op|riangle|frac|ilde|herefore)|u(?:nder(?:line|brace|set)|parrow|psilon))(?![A-Za-z]))", RegexOptions.CultureInvariant);
+
+    /// <summary>
     /// A small model sometimes writes the same key twice ({"title":"a","title":"b"}; F2, 2026-11-28,
     /// qwen2.5:3b in two runs of three). JsonNode.Parse takes such text but throws once the object is
     /// read, and the chat turn ended in that exception. Read through JsonDocument instead, the last
@@ -357,7 +367,7 @@ public static class AgentProtocol
     /// </summary>
     private static JsonNode? ParseLastWins(string json)
     {
-        using var doc = JsonDocument.Parse(json);
+        using var doc = JsonDocument.Parse(KeepCommands(json));
         return Copy(doc.RootElement);
     }
 

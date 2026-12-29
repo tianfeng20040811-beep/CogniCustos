@@ -51,6 +51,14 @@ public sealed class DemoReaderService : IReaderService
         var hit = _known?.Invoke(path);
         _titleKey = hit?.TitleKey;
         _pages = hit?.Pages ?? DefaultPages;
+        if (path == HintsPath)
+            Hints =
+            [
+                new(1, "You must know how to trace push and pop on paper; this is likely to be tested.", true),
+                new(4, "★ 四分位距的算法必须掌握，历年都考。", true),
+                new(6, "Students lose marks on the wrap-around in every final, so practise it until you can draw it from memory.", false),
+                new(7, "小测里每次都有一道类似的。", false),
+            ];
         return null;
     }
 
@@ -107,6 +115,35 @@ public sealed class DemoReaderService : IReaderService
     public Task<string> AskAsync(int page, double x0, double y0, double x1, double y1,
         string question, CancellationToken ct = default) => AskOverride is { } slow ? slow() :
         Task.FromResult(Localizer.Get("Demo.Reader.Answer"));
+
+    /// <summary>Design 27, R26: where the made-up source sentence is drawn; empty: its place is not known.</summary>
+    public IReadOnlyList<PageArea> Places { get; set; } = [];
+
+    public IReadOnlyList<PageArea> PlaceOf(int page, string quote) => Places;
+
+    /// <summary>The drawn document whose pages say something about the exam, for its screenshots.</summary>
+    public const string HintsPath = "demo-exam-hints.pdf";
+
+    /// <summary>The same document has source sentences under an explanation.</summary>
+    public Task<ReaderEvidenceResult?> EvidenceAsync(int page, double x0, double y0, double x1, double y1, IReadOnlyList<string> points,
+        string modelId, bool cloud, TimeSpan limit, CancellationToken ct = default) => Task.FromResult(Hints.Count == 0 ? null : new ReaderEvidenceResult(
+        points.Select((p, i) => new ReaderEvidencePoint(i + 1, p, ReaderEvidenceStates.Found, Localizer.Get(i == 0 ? "Demo.Practice.S1" : i == 1 ? "Demo.Practice.S2" : "Demo.Practice.S3"))).ToList(), ReaderEvidenceOutcomes.Checked, 0, false));
+
+    /// <summary>Design 47, 3-2: the hints of the drawn document, by page; none unless they are set.</summary>
+    public IReadOnlyList<ReaderExamHint> Hints { get; set; } = [];
+
+    public Task<ReaderExamHints?> PageHintsAsync(int page, bool askModel, CancellationToken ct = default) =>
+        Task.FromResult<ReaderExamHints?>(new ReaderExamHints(Hints.Where(h => h.Page == page).ToList()));
+
+    public Task<ReaderExamHints?> FileHintsAsync(IProgress<int>? progress, CancellationToken ct = default) =>
+        Task.FromResult<ReaderExamHints?>(new ReaderExamHints(Hints, _pages));
+
+    /// <summary>Design 23, S10: a set answer (its note and translate button) instead of the plain one.</summary>
+    public ReaderAnswer? AnswerOverride { get; set; }
+
+    public async Task<ReaderAnswer> AskCheckedAsync(int page, double x0, double y0, double x1, double y1,
+        string question, CancellationToken ct = default) =>
+        AnswerOverride ?? new ReaderAnswer(await AskAsync(page, x0, y0, x1, y1, question, ct).ConfigureAwait(false));
 
     /// <summary>
     /// Design 14, 6.9: an unknown id is "missing"; a mind map is the demo outline built from ten keys (never multi-line

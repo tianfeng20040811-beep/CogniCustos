@@ -26,7 +26,31 @@
       </Button>
     </DataTemplate>
 
+    <!-- design 46, 2-4 R7: what the student's textbooks say about the boxed word -->
+    <DataTemplate x:Key="BookTermRow" x:DataType="vm:ReaderTermRow">
+      <StackPanel Spacing="2" Margin="0,0,0,8">
+        <SelectableTextBlock Text="{Binding Word}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+        <SelectableTextBlock Name="ReaderTermMeaning" Text="{Binding Meaning}" FontSize="13.5" LineHeight="20" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+        <Button Name="ReaderTermOpen" Classes="cardRow" Padding="2,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding OpenCommand}"
+                ToolTip.Tip="{Binding OpenTip}">
+          <TextBlock Classes="evidence" Text="{Binding Where}" FontSize="12.5" TextWrapping="Wrap" />
+        </Button>
+        <SelectableTextBlock Name="ReaderTermSaid" Text="{Binding Said}" IsVisible="{Binding HasSaid}" FontSize="13.5" LineHeight="20" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding SaidNote}" IsVisible="{Binding HasSaid}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
+        <Button Name="ReaderTermSay" Classes="mini soft" HorizontalAlignment="Left" Content="{Binding SayText}" Command="{Binding SayCommand}" IsVisible="{Binding ShowSay}" />
+        <TextBlock Text="{Binding FailedText}" IsVisible="{Binding Failed}" FontSize="12" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+      </StackPanel>
+    </DataTemplate>
+
     <!-- one question/answer pair in the right-hand log -->
+    <!-- design 47, 3-2: a sentence of the material and its page; a press goes there and marks it -->
+    <DataTemplate x:Key="HintRow" x:DataType="vm:ReaderHintRow">
+      <Button Classes="cardRow" Name="ReaderHintJump" Command="{Binding JumpCommand}" Padding="4,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+              ToolTip.Tip="{Binding Tip}">
+        <TextBlock Text="{Binding Line}" FontSize="12.5" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" />
+      </Button>
+    </DataTemplate>
+
     <DataTemplate x:Key="ExchangeRow" x:DataType="vm:ReaderExchange">
       <StackPanel Spacing="4" Margin="0,0,0,16">
         <TextBlock Text="{Binding PageTag}" FontSize="11.5" Foreground="{DynamicResource Text3}" />
@@ -40,41 +64,59 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <!-- design 23, S10: T4 above, and the button that translates the result -->
+        <!-- design 46, 2-4 R7: the book first, the model's words under it -->
+        <StackPanel Name="ReaderBookTerms" IsVisible="{Binding HasBookTerms}" Margin="0,2,0,0">
+          <TextBlock Text="{Binding BookTermsTitle}" FontSize="12" Foreground="{DynamicResource Text3}" Margin="0,0,0,4" />
+          <ItemsControl ItemsSource="{Binding BookTerms}" ItemTemplate="{StaticResource BookTermRow}" />
+          <TextBlock Text="{DynamicResource Reader.Term.Model}" FontSize="12" Foreground="{DynamicResource Text3}" />
+        </StackPanel>
+        <!-- design 23, S10: T4 above, and the button that translates the result; S11: then it swaps the original and the translation -->
         <Button Name="ReaderTranslate" Classes="mini soft" HorizontalAlignment="Left" Content="{Binding TranslateText}" Command="{Binding TranslateCommand}"
-                IsVisible="{Binding ShowTranslate}" IsEnabled="{Binding CanTranslate}" />
+                ToolTip.Tip="{Binding TranslateTip}" IsVisible="{Binding ShowTranslate}" IsEnabled="{Binding CanTranslate}" />
         <!-- design 27, R72 and R75: the AI's marks drawn on the highlight colour while 标重点 is on -->
         <SelectableTextBlock Name="ReaderAnswerText" mvvm:MarkdownText.HighlightSource="{Binding Answer}"
                              mvvm:MarkdownText.ShowHighlights="{Binding ShowHighlights}" mvvm:MarkdownText.HighlightBrush="{DynamicResource ReaderHighlight}"
                              FontSize="13.5" Foreground="{DynamicResource Text2}"
                              TextWrapping="Wrap" LineHeight="20" IsVisible="{Binding IsText}" />
         <!-- user test 12-06 (#5): 看导图 above the outline, so a long outline cannot push it out of sight -->
-        <Button Name="ReaderMapOpen" Classes="mini soft" IsVisible="{Binding IsMap}" HorizontalAlignment="Left"
-                Content="{Binding OpenText}"
-                Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapCommand}" CommandParameter="{Binding}" />
+        <WrapPanel IsVisible="{Binding IsMap}">
+          <Button Name="ReaderMapOpen" Classes="mini soft" Content="{Binding OpenText}" Margin="0,0,6,4"
+                  Command="{Binding $parent[UserControl].((vm:ShellViewModel)DataContext).Reader.OpenMapCommand}" CommandParameter="{Binding}" />
+          <Button Name="ReaderMapToggleAll" Classes="mini" Content="{Binding ToggleAllText}" Command="{Binding ToggleAllCommand}" Margin="0,0,0,4" />
+        </WrapPanel>
         <!-- design 14, 5.3: a mind map as a foldable outline -->
         <ItemsControl Name="ReaderOutline" ItemsSource="{Binding OutlineRows}" IsVisible="{Binding IsMap}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:MindMapRow">
               <Panel Margin="{Binding IndentMargin}">
-                <Button Classes="cardRow" Name="ReaderOutlineToggle" Command="{Binding ToggleCommand}" IsVisible="{Binding HasChildren}"
+                <Button Classes="cardRow" Name="ReaderOutlineToggle" Command="{Binding ToggleCommand}" IsVisible="{Binding HasChildren}" AutomationProperties.Name="{Binding Text}"
                         Padding="2,3" Margin="0,0,0,1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
                   <Grid ColumnDefinitions="18,*">
                     <TextBlock Grid.Column="0" Classes="glyph" Text="{Binding Glyph}" FontSize="10" Foreground="{DynamicResource Text3}"
                                VerticalAlignment="Top" Margin="0,4,0,0" />
-                    <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
-                               FontWeight="{Binding Weight}" />
+                    <StackPanel Grid.Column="1">
+                      <TextBlock Text="{Binding Text}" FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
+                                 FontWeight="{Binding Weight}" />
+                      <!-- design 43, R14: a short node that is on this page -->
+                      <TextBlock Name="ReaderTermHere" Text="{Binding Here}" IsVisible="{Binding HasHere}" FontSize="12"
+                                 Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
+                    </StackPanel>
                   </Grid>
                 </Button>
                 <Grid ColumnDefinitions="18,*" IsVisible="{Binding IsLeaf}" Margin="2,3,2,4">
                   <TextBlock Grid.Column="0" Text="·" FontSize="13.5" Foreground="{DynamicResource Text3}" />
-                  <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="{Binding Text}" FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                    <TextBlock Name="ReaderTermHereLeaf" Text="{Binding Here}" IsVisible="{Binding HasHere}" FontSize="12"
+                               Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
+                  </StackPanel>
                 </Grid>
               </Panel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <!-- design 27, R26: each point that was looked up, with its source sentence (E7 jumps to the page) or E8 / E13 -->
+        <!-- design 27, R26: each point that was looked up, with its source sentence (E7 jumps to the page) or E8 / E13;
+             design 43, R11: a sentence that may be the one jumps too, in grey -->
         <ItemsControl Name="ReaderEvidenceRows" ItemsSource="{Binding EvidenceRows}" IsVisible="{Binding HasEvidenceRows}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ReaderEvidenceRow">
@@ -82,9 +124,9 @@
                 <TextBlock FontSize="12.5" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis">
                   <Run Text="{Binding Index}" /><Run Text=". " /><Run Text="{Binding Point}" />
                 </TextBlock>
-                <Button Classes="cardRow" Name="ReaderEvidenceJump" Command="{Binding JumpCommand}" IsVisible="{Binding IsFound}" Padding="12,2,2,2"
+                <Button Classes="cardRow" Name="ReaderEvidenceJump" Command="{Binding JumpCommand}" IsVisible="{Binding HasSentence}" Padding="12,2,2,2"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" ToolTip.Tip="{Binding Tip}">
-                  <TextBlock Text="{Binding Line}" FontSize="12.5" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" />
+                  <TextBlock Classes="evidence" Classes.possible="{Binding IsPossible}" Text="{Binding Line}" FontSize="12.5" TextWrapping="Wrap" />
                 </Button>
                 <TextBlock Text="{Binding Line}" IsVisible="{Binding IsMissing}" FontSize="12.5" Foreground="{DynamicResource Text3}" Margin="12,0,0,0" TextWrapping="Wrap" />
               </StackPanel>
@@ -99,51 +141,113 @@
         <!-- R27: the label under every quick-action result (E3, E4, E5, E6), E10 on hover; 对照原文 with E5 -->
         <TextBlock Name="ReaderMapLabel" Text="{Binding MapLabel}" IsVisible="{Binding IsMap}" FontSize="12" Foreground="{DynamicResource Text3}"
                    ToolTip.Tip="{Binding EvidenceTip}" TextWrapping="Wrap" />
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Name="ReaderEvidenceLabel" Text="{Binding EvidenceLabel}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap"
-                     ToolTip.Tip="{Binding EvidenceTip}" VerticalAlignment="Center">
-            <TextBlock.IsVisible>
-              <MultiBinding Converter="{x:Static BoolConverters.And}">
-                <Binding Path="IsText" />
-                <Binding Path="HasEvidenceLabel" />
-                <Binding Path="!IsLooking" />
-              </MultiBinding>
-            </TextBlock.IsVisible>
-          </TextBlock>
-          <Button Grid.Column="1" Name="ReaderEvidenceCompare" Classes="mini soft" Content="{Binding CompareText}" Command="{Binding CompareCommand}"
-                  IsVisible="{Binding CanCompare}" />
-        </Grid>
+        <!-- design 53, section 4: the label has a line of its own (beside a button the English one ran to four) -->
+        <TextBlock Name="ReaderEvidenceLabel" Text="{Binding EvidenceLabel}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap"
+                   ToolTip.Tip="{Binding EvidenceTip}">
+          <TextBlock.IsVisible>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="IsText" />
+              <Binding Path="HasEvidenceLabel" />
+              <Binding Path="!IsLooking" />
+            </MultiBinding>
+          </TextBlock.IsVisible>
+        </TextBlock>
+        <!-- design 47, 3-2 R3: what the page itself says about being examined; nothing when it says nothing -->
+        <StackPanel Name="ReaderHints" Spacing="1" IsVisible="{Binding HasHints}">
+          <TextBlock Name="ReaderHintHeading" Text="{Binding HintHeading}" IsVisible="{Binding HasHintHeading}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+          <ItemsControl ItemsSource="{Binding HintRows}" ItemTemplate="{StaticResource HintRow}" />
+          <TextBlock Text="{Binding HintMore}" IsVisible="{Binding HasHintMore}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
+        </StackPanel>
+        <!-- design 47, 3-2 R5: a few questions from the sentences the look-up found, in place -->
+        <Panel Name="ReaderQuiz" IsVisible="{Binding HasQuiz}">
+          <StackPanel x:DataType="vm:ReaderQuizViewModel" DataContext="{Binding Quiz}" Spacing="6">
+            <TextBlock Name="ReaderQuizDone" Text="{Binding DoneText}" IsVisible="{Binding IsDone}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                       AutomationProperties.LiveSetting="Polite" />
+            <Button Name="ReaderQuizStart" Classes="mini" HorizontalAlignment="Left" Content="{Binding StartText}" ToolTip.Tip="{DynamicResource Reader.QuizMe.Tip}"
+                    Command="{Binding StartCommand}" IsVisible="{Binding CanStart}" />
+            <TextBlock Text="{DynamicResource Reader.QuizMe.Preparing}" IsVisible="{Binding IsPreparing}" FontSize="12.5" Foreground="{DynamicResource Text3}" />
+            <Border Name="ReaderQuizCard" Classes="surface" Padding="12,10" IsVisible="{Binding ShowQuestion}">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding CountText}" FontSize="12" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Name="ReaderQuizStop" Classes="mini soft" Content="{DynamicResource Practice.Stop}" Command="{Binding StopCommand}" />
+                </Grid>
+                <SelectableTextBlock Name="ReaderQuizQuestion" Text="{Binding Question}" FontSize="14" LineHeight="21" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                <TextBox Name="ReaderQuizGiven" Classes="field" MaxLength="120" Text="{Binding Given}" PlaceholderText="{DynamicResource Practice.Fill}"
+                         AutomationProperties.Name="{DynamicResource Practice.Fill}" IsReadOnly="{Binding IsAnswered}">
+                  <TextBox.KeyBindings>
+                    <KeyBinding Gesture="Enter" Command="{Binding AnswerCommand}" />
+                  </TextBox.KeyBindings>
+                </TextBox>
+                <Button Name="ReaderQuizAnswer" Classes="mini filled" HorizontalAlignment="Left" Content="{DynamicResource Practice.Show}" Command="{Binding AnswerCommand}"
+                        IsVisible="{Binding IsAsking}" />
+                <StackPanel Spacing="6" IsVisible="{Binding IsAnswered}">
+                  <TextBlock Name="ReaderQuizVerdict" Text="{Binding Verdict}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
+                             Classes.right="{Binding IsRight}" Classes.wrong="{Binding IsWrong}" AutomationProperties.LiveSetting="Assertive" />
+                  <SelectableTextBlock Text="{Binding AnswerText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                  <Button Classes="cardRow" Name="ReaderQuizSentence" Command="{Binding OpenSentenceCommand}" Padding="4,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          ToolTip.Tip="{DynamicResource Reader.QuizMe.Sentence}">
+                    <TextBlock Text="{Binding Quote}" FontSize="12.5" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" />
+                  </Button>
+                  <WrapPanel>
+                    <Button Name="ReaderQuizNext" Classes="mini filled" Margin="0,0,6,6" Content="{Binding NextText}" Command="{Binding NextCommand}" />
+                    <Button Name="ReaderQuizOwn" Classes="mini" Margin="0,0,6,6" Content="{Binding OwnCallText}" Command="{Binding OwnCallCommand}" IsVisible="{Binding CanCallRight}" />
+                    <Button Name="ReaderQuizBad" Classes="mini" Height="NaN" MinHeight="36" Padding="14,6" Margin="0,0,0,6" ToolTip.Tip="{DynamicResource Practice.Bad.Tip}" Command="{Binding BadCommand}">
+                      <TextBlock Text="{Binding BadText}" TextWrapping="Wrap" /> <!-- the English one is wider than the pane -->
+                    </Button>
+                  </WrapPanel>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <TextBlock Text="{Binding Message}" IsVisible="{Binding HasMessage}" FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Panel>
         <!-- design 27, R72: beside the label while highlights show -->
         <TextBlock Name="ReaderHighlightNote" Text="{Binding HighlightNoteText}" IsVisible="{Binding ShowsHighlightNote}" FontSize="12"
                    Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
-        <WrapPanel Orientation="Horizontal">
-          <Button Name="ReaderResultCopy" Classes="mini soft" Content="{DynamicResource Reader.Result.Copy}" Click="OnResultCopyClicked" Margin="0,0,6,0" />
-          <Button Name="ReaderMapExport" Classes="mini soft" Content="{DynamicResource Reader.Map.Export}" ToolTip.Tip="{DynamicResource Reader.Docx.Tip}"
-                  Click="OnMapExportClicked" Margin="0,0,6,0" />
-          <Button Name="ReaderMapToggleAll" Classes="mini soft" Content="{Binding ToggleAllText}" Command="{Binding ToggleAllCommand}" IsVisible="{Binding IsMap}" Margin="0,0,6,0" />
-        </WrapPanel>
-        <!-- keep this explanation on the review sheet (one key point); pressing it is the consent -->
-        <Panel Margin="0,4,0,0">
-          <Button Classes="mini" HorizontalAlignment="Left" Command="{Binding AddToReviewCommand}"
+        <!-- design 53, section 4: the two used most, and 「更多」, which opens the rest below. Adding to the review sheet keeps this
+             explanation there (one key point); pressing it is the consent -->
+        <WrapPanel Name="ReaderResultButtons" Orientation="Horizontal" Margin="0,2,0,0">
+          <Button Name="ReaderAddToReview" Classes="mini" Command="{Binding AddToReviewCommand}" Margin="0,0,6,4"
                   IsVisible="{Binding CanAddToReview}" IsEnabled="{Binding ReviewButtonEnabled}"
                   AutomationProperties.Name="{Binding ReviewButtonText}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <TextBlock Classes="glyph" Text="&#xE710;" FontSize="11" Foreground="{DynamicResource Accent}" />
-              <TextBlock Text="{Binding ReviewButtonText}" FontSize="12.5" VerticalAlignment="Center"
+              <TextBlock Text="{Binding ReviewButtonText}" FontSize="13" VerticalAlignment="Center"
                          Foreground="{DynamicResource Accent}" />
             </StackPanel>
           </Button>
-          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding InReview}" MinHeight="36">
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding InReview}" MinHeight="36" Margin="0,0,10,4">
             <TextBlock Classes="glyph" Text="&#xE73E;" FontSize="12" VerticalAlignment="Center"
                        Foreground="{DynamicResource OkInk}" />
-            <TextBlock Text="{Binding InReviewText}" FontSize="12.5" VerticalAlignment="Center"
+            <TextBlock Text="{Binding InReviewText}" FontSize="13" VerticalAlignment="Center"
                        Foreground="{DynamicResource OkInk}" />
           </StackPanel>
-        </Panel>
+          <Button Name="ReaderEvidenceCompare" Classes="mini" Content="{Binding CompareText}" Command="{Binding CompareCommand}" Margin="0,0,6,4"
+                  IsVisible="{Binding CanCompare}" />
+          <Button Name="ReaderResultMore" Classes="mini" Command="{Binding ToggleMoreCommand}" Margin="0,0,0,4" AutomationProperties.Name="{Binding MoreText}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="{Binding MoreText}" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Classes="glyph" Text="{Binding MoreGlyph}" FontSize="9" />
+            </StackPanel>
+          </Button>
+        </WrapPanel>
+        <WrapPanel Name="ReaderResultRest" Orientation="Horizontal" IsVisible="{Binding IsMoreOpen}">
+          <Button Name="ReaderResultCopy" Classes="mini" Content="{DynamicResource Reader.Result.Copy}" Click="OnResultCopyClicked" Margin="0,0,6,4" />
+          <Button Name="ReaderMapExport" Classes="mini" Content="{DynamicResource Reader.Map.Export}" ToolTip.Tip="{DynamicResource Reader.Docx.Tip}"
+                  Click="OnMapExportClicked" Margin="0,0,6,4" />
+          <Button Name="ReaderSaveToKnowledge" Classes="mini" Content="{Binding KnowledgeButtonText}" Margin="0,0,0,4"
+                  Command="{Binding SaveToKnowledgeCommand}" IsEnabled="{Binding KnowledgeButtonEnabled}">
+            <Button.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="HasEvidenceLabel" />
+                <Binding Path="CanSaveToKnowledge" />
+              </MultiBinding>
+            </Button.IsVisible>
+          </Button>
+        </WrapPanel>
         <!-- design 27, R40 and R44: 存进知识库 (quick-action results only); once saved, S1's last form and S4 -->
         <StackPanel Spacing="2" IsVisible="{Binding HasEvidenceLabel}">
-          <Button Name="ReaderSaveToKnowledge" Classes="mini" HorizontalAlignment="Left" Content="{Binding KnowledgeButtonText}"
-                  Command="{Binding SaveToKnowledgeCommand}" IsVisible="{Binding CanSaveToKnowledge}" IsEnabled="{Binding KnowledgeButtonEnabled}" />
           <TextBlock Name="ReaderSavedToKnowledge" Text="{Binding KnowledgeSavedText}" IsVisible="{Binding SavedToKnowledge}" FontSize="12.5"
                      Foreground="{DynamicResource OkInk}" />
           <TextBlock Text="{Binding KnowledgeSavedNote}" IsVisible="{Binding SavedToKnowledge}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
@@ -156,6 +260,12 @@
     <!-- design 27, R1 and R4: the row of the page on screen has the AccentSoft ground; the pencil and an empty flag show
          only on hover or on that row; a planted flag is a filled accent chip and always shows -->
     <!-- design 27, R60 and R61: the next step after a box, and the ask row that waits for it -->
+    <Style Selector="TextBlock.evidence">
+      <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    </Style>
+    <Style Selector="TextBlock.evidence.possible">
+      <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    </Style>
     <Style Selector="TextBlock.hint">
       <Setter Property="FontSize" Value="13" />
       <Setter Property="Foreground" Value="{DynamicResource Accent}" />
@@ -184,12 +294,14 @@
     <Style Selector="Button.flagged /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource ReaderHighlight}" />
     </Style>
+    <Style Selector="TextBlock#ReaderQuizVerdict.right"><Setter Property="Foreground" Value="{DynamicResource OkInk}" /></Style>
+    <Style Selector="TextBlock#ReaderQuizVerdict.wrong"><Setter Property="Foreground" Value="{DynamicResource PendingInk}" /></Style>
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,*" Margin="40,24,40,20">
 
     <!-- header: the page title with the open file under it; where we are; the two ways out -->
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,16">
+    <Grid Grid.Row="0" Classes="pageHead" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="{Binding HeadGap16}">
       <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
         <TextBlock Classes="pageTitle" Text="{DynamicResource Reader.Title}" />
         <TextBlock Name="ReaderFileName" Classes="caption" Text="{Binding Reader.Title}" TextTrimming="CharacterEllipsis" />
@@ -221,7 +333,18 @@
       <Button Grid.Column="2" Name="ReaderOpenFile" Classes="mini soft" Content="{DynamicResource Reader.OpenFile}"
               Click="OnOpenFileClicked" Margin="12,0,0,0" VerticalAlignment="Center" />
 
-      <Button Grid.Column="3" Name="ReaderClose" Classes="icon" Width="36" Height="36" Margin="8,0,0,0"
+      <!-- design 48, 4-1: 更多 › 把这份计划写进日历 -->
+      <Button Grid.Column="3" Name="ReaderMore" Classes="mini" Width="36" Padding="0" Margin="8,0,0,0" VerticalAlignment="Center" HorizontalContentAlignment="Center"
+              ToolTip.Tip="{DynamicResource Calendar.More}" AutomationProperties.Name="{DynamicResource Calendar.More}">
+        <TextBlock Classes="glyph" Text="{StaticResource GlyphMore}" FontSize="12" />
+        <Button.Flyout>
+          <MenuFlyout Placement="BottomEdgeAlignedRight">
+            <MenuItem Name="ReaderCoursePlanMenu" Header="{DynamicResource CoursePlan.Menu}" Command="{Binding CoursePlan.OpenCommand}" />
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
+
+      <Button Grid.Column="4" Name="ReaderClose" Classes="icon" Width="36" Height="36" Margin="8,0,0,0"
               VerticalAlignment="Center" Command="{Binding Reader.CloseCommand}"
               ToolTip.Tip="{DynamicResource Tip.Close}" AutomationProperties.Name="{DynamicResource Tip.Close}">
         <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="14" />
@@ -283,9 +406,14 @@
                            IsChecked="{Binding Reader.FlaggedOnly}" />
             </StackPanel>
             <!-- design 27, R10–R12: names only when asked, and only as suggestions -->
-            <Button Name="ReaderSuggestNames" Classes="mini" HorizontalAlignment="Left" Content="{Binding Reader.SuggestNamesText}"
-                    ToolTip.Tip="{DynamicResource Reader.Names.Suggest.Tip}"
-                    Command="{Binding Reader.SuggestNamesCommand}" IsVisible="{Binding Reader.HasContents}" />
+            <WrapPanel IsVisible="{Binding Reader.HasContents}" Margin="0,0,0,-6">
+              <Button Name="ReaderSuggestNames" Classes="mini" HorizontalAlignment="Left" Content="{Binding Reader.SuggestNamesText}" Margin="0,0,6,6"
+                      ToolTip.Tip="{DynamicResource Reader.Names.Suggest.Tip}"
+                      Command="{Binding Reader.SuggestNamesCommand}" />
+              <!-- design 47, 3-2 R4: over the whole file; the sentences are listed on the right -->
+              <Button Name="ReaderFindHints" Classes="mini" HorizontalAlignment="Left" Content="{Binding Reader.FindHintsText}" Margin="0,0,0,6"
+                      ToolTip.Tip="{Binding Reader.FindHintsTip}" Command="{Binding Reader.FindHintsCommand}" />
+            </WrapPanel>
             <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding Reader.IsNaming}">
               <TextBlock Name="ReaderNaming" Classes="caption" FontSize="12.5" Text="{Binding Reader.NamingText}" VerticalAlignment="Center" TextWrapping="Wrap" />
               <Button Grid.Column="1" Name="ReaderNamingCancel" Classes="mini" Content="{Binding Reader.CancelNamingText}" Command="{Binding Reader.CancelNamingCommand}" />
@@ -296,7 +424,7 @@
             </StackPanel>
           </StackPanel>
 
-          <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="-4,6,-4,0">
+          <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="-4,6,-12,0" Padding="0,0,8,0">
             <StackPanel>
               <TextBlock Name="ReaderNoFlags" Classes="caption" FontSize="12.5" Text="{DynamicResource Reader.Filter.None}" TextWrapping="Wrap"
                          IsVisible="{Binding Reader.ShowNoFlags}" Margin="4,4,4,0" />
@@ -304,7 +432,7 @@
                 <ItemsControl.DataTemplates>
                   <!-- design 27, R6: ten pages under a head that folds -->
                   <DataTemplate DataType="vm:ReaderPageGroupRow">
-                    <Button Classes="cardRow" Command="{Binding ToggleCommand}" Margin="0,4,0,2" Padding="4,3" HorizontalAlignment="Stretch">
+                    <Button Classes="cardRow" Command="{Binding ToggleCommand}" Margin="0,4,0,2" Padding="4,3" HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding Header}">
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Classes="glyph" Text="{Binding Chevron}" FontSize="10" Foreground="{DynamicResource Text3}" />
                         <TextBlock Text="{Binding Header}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Text2}" />
@@ -320,7 +448,7 @@
                                 HorizontalContentAlignment="Left" ToolTip.Tip="{Binding Tip}" IsVisible="{Binding !IsEditing}">
                           <TextBlock Text="{Binding Display}" FontSize="13.5" Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis" />
                         </Button>
-                        <TextBox Name="ReaderPageNameBox" Text="{Binding EditText}" IsVisible="{Binding IsEditing}" FontSize="13.5" MinHeight="28" Padding="6,3"
+                        <TextBox Name="ReaderPageNameBox" AutomationProperties.Name="{DynamicResource Reader.Page.Rename}" Text="{Binding EditText}" IsVisible="{Binding IsEditing}" FontSize="13.5" MinHeight="28" Padding="6,3"
                                  AcceptsReturn="False" KeyDown="OnPageNameKeyDown" LostFocus="OnPageNameLostFocus" PropertyChanged="OnPageNameBoxPropertyChanged"
                                  ToolTip.Tip="{DynamicResource Reader.Page.Rename}" Watermark="{DynamicResource Reader.Page.Rename}" />
                         <Button Grid.Column="1" Classes="icon rowTool" Width="36" Height="36" Command="{Binding RenameCommand}"
@@ -411,13 +539,14 @@
                 PointerPressed="OnPagePointerPressed"
                 PointerMoved="OnPagePointerMoved"
                 PointerReleased="OnPagePointerReleased">
-          <Grid>
+          <!-- design 53, section 4: the zoom row has a strip of its own above the page; floating over it, it hid the page's heading -->
+          <Grid RowDefinitions="Auto,*">
             <!-- #4: fit (no scroll bars, the picture fits) or zoomed (sized in code, scroll bars both ways) -->
-            <ScrollViewer Name="PageScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+            <ScrollViewer Grid.Row="1" Name="PageScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
               <Image Name="PageImage" Source="{Binding Reader.PageBitmap}" Stretch="Uniform" />
             </ScrollViewer>
-            <!-- user test 12-06 (#4): smaller, the ratio (a press goes back to fit), bigger, fit the width: the map panel's row, floating over the page's top right corner so the page keeps its height -->
-            <StackPanel Name="ReaderZoomRow" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,12,0"
+            <!-- user test 12-06 (#4): smaller, the ratio (a press goes back to fit), bigger, fit the width: the map panel's row -->
+            <StackPanel Name="ReaderZoomRow" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,12,8"
                         IsVisible="{Binding Reader.HasPage}">
               <Button Name="ReaderZoomOut" Classes="mini" Width="36" Padding="0" HorizontalContentAlignment="Center"
                       Command="{Binding Reader.PageZoomOutCommand}" ToolTip.Tip="{DynamicResource Reader.Page.Zoom.Out}"
@@ -433,16 +562,18 @@
               </Button>
               <Button Name="ReaderZoomFitWidth" Classes="mini" Content="{DynamicResource Reader.Page.Zoom.FitWidth}" Click="OnPageFitWidthClicked" />
             </StackPanel>
-            <Button Name="ReaderCollapseMiddle" Classes="mini" Padding="8,0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,8,0,0"
+            <Button Name="ReaderCollapseMiddle" Classes="mini" Padding="8,0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,8,0,8"
                     Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="middle"
                     ToolTip.Tip="{Binding Reader.CollapseMiddleTip}" AutomationProperties.Name="{Binding Reader.CollapseMiddleTip}">
               <TextBlock Classes="glyph" Text="&#xE8A5;" FontSize="11" />
             </Button>
-            <Canvas Name="SelectionCanvas" IsHitTestVisible="False">
+            <Canvas Grid.RowSpan="2" Name="SelectionCanvas" IsHitTestVisible="False">
+              <!-- design 27, R26: the source sentence a line under a result jumped to; see-through, so the words stay readable -->
+              <Canvas Name="SourceMarks" Opacity="0.5" />
               <Rectangle Name="SelectionBand" IsVisible="False"
-                         Fill="#2E4C5FD5" Stroke="#CC4C5FD5" StrokeThickness="1.5" />
+                         Fill="{DynamicResource SelectionBandBg}" Stroke="{DynamicResource SelectionBandEdge}" StrokeThickness="1.5" />
             </Canvas>
-            <TextBlock Text="{DynamicResource Reader.Empty}" FontSize="14"
+            <TextBlock Grid.Row="1" Text="{DynamicResource Reader.Empty}" FontSize="14"
                        Foreground="{DynamicResource Text3}" HorizontalAlignment="Center" VerticalAlignment="Center"
                        TextWrapping="Wrap" Width="320" TextAlignment="Center"
                        IsVisible="{Binding !Reader.HasPage}" />
@@ -473,10 +604,15 @@
                 <!-- user test 12-06 (#13, #17): what the microphone is doing, or why it stopped -->
                 <TextBlock Name="ReaderVoiceHint" Text="{Binding Reader.VoiceHint}" IsVisible="{Binding Reader.HasVoiceHint}"
                            FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" Margin="2,4,2,0" />
+                <Grid Name="HeardFixReader" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="2,2,0,0" IsVisible="{Binding HeardFix.InReader}">
+                  <TextBlock Text="{Binding HeardFix.Text}" FontSize="12" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" VerticalAlignment="Center"
+                             AutomationProperties.LiveSetting="Polite" />
+                  <Button Grid.Column="1" Classes="textLink" Content="{DynamicResource Voice.Fixed.Undo}" Command="{Binding HeardFix.UndoCommand}" />
+                </Grid>
               </StackPanel>
               <!-- #13: the assistant's microphone, here too: input box → microphone → 提问 → gear -->
               <Button Grid.Column="1" Name="ReaderMic" Width="36" Height="36" CornerRadius="18" VerticalAlignment="Top" Margin="0,0,8,0"
-                      Background="{Binding MicBackground}" BorderThickness="0"
+                      mvvm:Tint.Background="{Binding MicBackground}" BorderThickness="0"
                       Command="{Binding MicCommand}" CommandParameter="reader" ToolTip.Tip="{Binding MicTooltip}" AutomationProperties.Name="{Binding MicTooltip}">
                 <TextBlock Classes="glyph" Text="{Binding MicGlyph}" FontSize="16" Foreground="{DynamicResource Text2}" />
               </Button>
@@ -533,7 +669,8 @@
             <TextBlock Classes="sectionTitle" Text="{Binding Reader.MapView.Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
               <!-- design 27, R80 (M1): the map's language; a change draws the same box again -->
-              <StackPanel Name="ReaderMapLanguage" Orientation="Horizontal" Spacing="2" Margin="0,0,10,0" VerticalAlignment="Center">
+              <StackPanel Name="ReaderMapLanguage" Orientation="Horizontal" Spacing="2" Margin="0,0,10,0" VerticalAlignment="Center"
+                          IsVisible="{Binding !Reader.MapView.IsFlow}">
                 <Button Name="ReaderMapLangZh" Classes="mini" Classes.soft="{Binding Reader.MapLanguageZh}" Content="{DynamicResource Reader.Map.Lang.Zh}"
                               Command="{Binding Reader.ChooseMapLanguageCommand}" CommandParameter="zh"
                               IsEnabled="{Binding Reader.CanSwitchMapLanguage}" />
@@ -542,6 +679,9 @@
                               IsEnabled="{Binding Reader.CanSwitchMapLanguage}" />
                 <Button Name="ReaderMapLangBoth" Classes="mini" Classes.soft="{Binding Reader.MapLanguageBoth}" Content="{DynamicResource Reader.Map.Lang.Both}"
                               Command="{Binding Reader.ChooseMapLanguageCommand}" CommandParameter="both"
+                              IsEnabled="{Binding Reader.CanSwitchMapLanguage}" />
+                <Button Name="ReaderMapLangMs" Classes="mini" Classes.soft="{Binding Reader.MapLanguageMs}" Content="{DynamicResource Reader.Map.Lang.Ms}"
+                              Command="{Binding Reader.ChooseMapLanguageCommand}" CommandParameter="ms" IsVisible="{Binding Reader.OffersMalayMap}"
                               IsEnabled="{Binding Reader.CanSwitchMapLanguage}" />
               </StackPanel>
               <Button Name="ReaderMapZoomOut" Classes="icon" Width="36" Height="36" Command="{Binding Reader.MapView.ZoomOutCommand}"
@@ -600,9 +740,10 @@
                           <TextBlock Text="{Binding Text}" FontSize="13" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
                           <TextBlock Text="{Binding Line}" FontSize="12" Foreground="{DynamicResource Accent}" TextWrapping="Wrap"
                                      IsVisible="{Binding IsFound}" ToolTip.Tip="{Binding Tip}" />
-                          <TextBlock Text="{Binding Line}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" IsVisible="{Binding IsMissing}" />
+                          <TextBlock Text="{Binding Line}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" IsVisible="{Binding HasGreyLine}"
+                                     ToolTip.Tip="{Binding Tip}" />
                           <Button Name="ReaderMapNodeShow" Classes="mini ghost" HorizontalAlignment="Left" Content="{Binding ShowText}"
-                                  Command="{Binding ShowCommand}" IsVisible="{Binding IsFound}" />
+                                  Command="{Binding ShowCommand}" IsVisible="{Binding HasSentence}" />
                         </StackPanel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -634,8 +775,8 @@
           <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
             <TextBlock Classes="sectionTitle" Text="{DynamicResource Reader.Log}" VerticalAlignment="Center" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-            <!-- design 27, R72: 标重点 over all results; no model is asked -->
-            <Button Name="ReaderHighlightsToggle" Classes="mini" Classes.soft="{Binding Reader.ShowHighlights}" Margin="0,-8,0,-6"
+            <!-- design 27, R72: 标重点 over all results; no model is asked. Design 50, C12: not with a model that never marks any -->
+            <Button Name="ReaderHighlightsToggle" Classes="mini" IsVisible="{Binding Reader.ShowsHighlightSwitch}" Classes.soft="{Binding Reader.ShowHighlights}" Margin="0,-8,0,-6"
                     Content="{Binding Reader.HighlightsLabel}" Command="{Binding Reader.ToggleHighlightsCommand}" />
             <Button Name="ReaderCollapseRight" Classes="icon" Width="36" Height="36" Margin="0,-10,-10,-8"
                     Command="{Binding Reader.ToggleColumnCommand}" CommandParameter="right"
@@ -647,15 +788,57 @@
           <TextBlock Grid.Row="1" Text="{Binding Reader.Status}" IsVisible="{Binding Reader.HasStatus}"
                      FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" Margin="0,6,0,0" />
           <TextBlock Grid.Row="2" Name="ReaderLogEmpty" Classes="caption" Text="{DynamicResource Reader.LogEmpty}"
-                     IsVisible="{Binding !Reader.HasExchanges}" TextWrapping="Wrap" Margin="0,10,0,0" />
-          <ScrollViewer Grid.Row="3" Name="ReaderLogScroll" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
-            <ItemsControl Name="ReaderLogList" ItemsSource="{Binding Reader.Exchanges}" ItemTemplate="{StaticResource ExchangeRow}" />
+                     IsVisible="{Binding Reader.ShowLogEmpty}" TextWrapping="Wrap" Margin="0,10,0,0" />
+          <!-- real window, 12-24: the bar lies over the last 8 pixels; the text ends before it ("pop" had a line through it) -->
+          <ScrollViewer Grid.Row="3" Name="ReaderLogScroll" Margin="0,10,-8,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,10,0">
+              <!-- design 47, 3-2 R4: the hints of the whole file, above the results until they are closed -->
+              <Border Name="ReaderHintPanel" Classes="surface" Padding="12,10" Margin="0,0,0,12" IsVisible="{Binding Reader.ShowHints}">
+                <StackPanel Spacing="6">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Classes="sectionTitle" FontSize="13.5" Text="{Binding Reader.HintsTitle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <Button Grid.Column="1" Name="ReaderHintClose" Classes="icon" Width="36" Height="36" Margin="6,-8,-8,-8" Command="{Binding Reader.CloseHintsCommand}"
+                            ToolTip.Tip="{DynamicResource Reader.Hints.Close}" AutomationProperties.Name="{DynamicResource Reader.Hints.Close}">
+                      <TextBlock Classes="glyph" Text="&#xE711;" FontSize="11" />
+                    </Button>
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding Reader.IsFinding}">
+                    <TextBlock Name="ReaderHintFinding" Text="{Binding Reader.FindingText}" FontSize="12.5" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <Button Grid.Column="1" Name="ReaderHintCancel" Classes="mini soft" Content="{DynamicResource Dialog.Cancel}" Command="{Binding Reader.CancelFindCommand}" />
+                  </Grid>
+                  <TextBlock Name="ReaderHintSure" Text="{Binding Reader.SureText}" IsVisible="{Binding Reader.HasSureHints}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <ItemsControl Name="ReaderSureHints" ItemsSource="{Binding Reader.SureHints}" IsVisible="{Binding Reader.HasSureHints}" ItemTemplate="{StaticResource HintRow}" />
+                  <TextBlock Name="ReaderHintUnsure" Text="{Binding Reader.UnsureText}" IsVisible="{Binding Reader.HasUnsureHints}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <ItemsControl Name="ReaderUnsureHints" ItemsSource="{Binding Reader.UnsureHints}" IsVisible="{Binding Reader.HasUnsureHints}" ItemTemplate="{StaticResource HintRow}" />
+                  <TextBlock Name="ReaderHintNone" Text="{Binding Reader.HintsNoneText}" IsVisible="{Binding Reader.HasHintsNone}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                  <TextBlock Name="ReaderHintLeftOut" Text="{Binding Reader.HintsLeftOut}" IsVisible="{Binding Reader.HasHintsLeftOut}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+              <ItemsControl Name="ReaderLogList" ItemsSource="{Binding Reader.Exchanges}" ItemTemplate="{StaticResource ExchangeRow}" />
+            </StackPanel>
           </ScrollViewer>
-          <!-- design 14, 5.2: a request in progress, or "copied" / "exported" -->
-          <TextBlock Grid.Row="4" Name="ReaderBusy" Text="{Binding Reader.FooterText}" IsVisible="{Binding Reader.HasFooter}"
-                     FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" Margin="0,8,0,0" />
+          <StackPanel Grid.Row="4">
+            <!-- design 46, 2-4 R7: there before the model has answered -->
+            <StackPanel Name="ReaderBookTermsNow" IsVisible="{Binding Reader.HasBookTerms}" Margin="0,10,0,0">
+              <TextBlock Text="{Binding Reader.BookTermsTitle}" FontSize="12" Foreground="{DynamicResource Text3}" Margin="0,0,0,4" />
+              <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Reader.BookTerms}" ItemTemplate="{StaticResource BookTermRow}" />
+              </ScrollViewer>
+            </StackPanel>
+            <!-- design 14, 5.2: a request in progress, or "copied" / "exported" -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding Reader.HasFooter}" Margin="0,8,0,0">
+              <TextBlock Name="ReaderBusy" Text="{Binding Reader.FooterText}" IsVisible="{Binding Reader.HasFooter}" VerticalAlignment="Center"
+                         FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <Button Grid.Column="1" Name="ReaderStop" Classes="mini" Content="{DynamicResource Reader.Stop}" VerticalAlignment="Center"
+                      Command="{Binding Reader.StopAskingCommand}" IsVisible="{Binding Reader.CanStopAsking}" />
+            </Grid>
+          </StackPanel>
         </Grid>
       </Border>
+
+      <!-- design 48, 4-1: over the right column and part of the page; the page can still be read beside it -->
+      <views:CoursePlanPanel Grid.Column="0" Grid.ColumnSpan="5" Name="ReaderCoursePlan" Width="500" HorizontalAlignment="Right" ZIndex="20"
+                             IsVisible="{Binding CoursePlan.IsOpen}" />
     </Grid>
   </Grid>
 </UserControl>

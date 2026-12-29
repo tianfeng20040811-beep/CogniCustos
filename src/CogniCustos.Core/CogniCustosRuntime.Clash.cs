@@ -17,16 +17,23 @@ public sealed partial class CogniCustosRuntime
     /// Design 22, R19: a button pressed under an answer. No model is asked. A button of a frame that is gone answers the expired sentence.
     /// A press that stages or changes a card carries the line too (design 31, R12).
     /// </summary>
-    public Task<ChatReply> ChatChoiceAsync(string actionId, string label, CancellationToken ct = default) =>
-        WithClashesAsync(() => ChatChoiceTurnAsync(actionId, label, ct), _frame?.Language ?? AnswerLanguage.Of(label), ct);
+    public Task<ChatReply> ChatChoiceAsync(string actionId, string label, CancellationToken ct = default, ChatTurn? turn = null) =>
+        KeptAsync(label, null, () => WithClashesAsync(async () =>
+        {
+            using var entered = ChatTurn.Enter(turn);
+            return await ChatChoiceTurnAsync(actionId, label, ct).ConfigureAwait(false);
+        }, _frame?.Language ?? AnswerLanguage.Of(label), ct), ct);
 
     /// <summary>A turn that does not pass <see cref="ChatReplyAsync(string, ChatTurn?, CancellationToken)"/> (a picture, a button), read the same way.</summary>
     private async Task<ChatReply> WithClashesAsync(Func<Task<ChatReply>> turn, string? language, CancellationToken ct)
     {
+        _turnNo++;
+        _atOnce.Clear();
         var before = WaitingNow();
         var remembered = _remembered;
         var reply = await turn().ConfigureAwait(false);
         var after = WaitingNow();
+        NoteMade(before, after);   // W19
         reply = WithCards(reply, before, after); // [C12] design 22, 4.1: the cards this turn put under To confirm
         using var answerIn = PromptLanguage.AnswerIn(language);
         return await ClashLineAsync(before, after, ct).ConfigureAwait(false) is { } line ? WithClashLine(reply, line, remembered) : reply;
@@ -67,6 +74,7 @@ public sealed partial class CogniCustosRuntime
     /// </summary>
     private ChatReply WithClashLine(ChatReply reply, string line, int rememberedBefore)
     {
+        NoteClash(line);   // design 32, R12
         lock (_turns)
             if (_remembered > rememberedBefore && _turns.Count > 0)
                 _turns[^1] = _turns[^1] with { Answer = _turns[^1].Answer + "\n" + line };

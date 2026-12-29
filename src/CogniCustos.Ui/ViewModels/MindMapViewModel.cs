@@ -105,6 +105,9 @@ public sealed partial class MindMapViewModel : ObservableObject
         IsOpen = false;
     }
 
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid() => CardMessage = string.Empty;
+
     public void RefreshText()
     {
         foreach (var name in new[] { nameof(Title), nameof(Label), nameof(ZoomInTip), nameof(ZoomOutTip), nameof(ResetTip), nameof(FitTip), nameof(SaveText), nameof(CloseTip) })

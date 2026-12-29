@@ -72,12 +72,34 @@ public sealed partial class PortalService
             if (why != PortalDecisionProblem.None) return new(false, why, why.ToString());
             var reopened = _gate.Reopen(proposalId);
             if (!reopened.Ok) return new(false, PortalDecisionProblem.Failed, reopened.Content);
-            _ledger.PutBack(proposalId, card.EventId, card.EventId is not null && !card.EventActive ? "not-on-portal" : null);
+            var (note, now) = (card.EventId is not null && !card.EventActive ? "not-on-portal" : null, ((string Due, string? Time)?)null);
+            // design 48, 4-4 R8: the portal says another day or hour by now: the card is put back with that one, and says so
+            if (card is { EventActive: true, EventDue: { Length: > 0 } due } && (due != card.Due || card.EventTime != card.DueTime)
+                && _gate.Get(proposalId) is { Changes: [{ } change] } there && WithDue(change.Payload, due, card.EventTime) is { } payload
+                && _gate.Revise(proposalId, [change with { Payload = payload }]).Ok)
+                (note, now) = ("new-when-put-back", (due, card.EventTime));
+            _ledger.PutBack(proposalId, card.EventId, note, now);
             return new(true, PortalDecisionProblem.None, reopened.Content);
         }
         finally
         {
             _flowLock.Release();
+        }
+    }
+
+    /// <summary>The change with another day and hour; null when it carries none (a file, a thing gone from the portal).</summary>
+    private static string? WithDue(string payload, string due, string? time)
+    {
+        try
+        {
+            if (System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(payload) is not { } fields || !fields.ContainsKey("due")) return null;
+            var changed = fields.ToDictionary(f => f.Key, f => (object?)f.Value);
+            (changed["due"], changed["time"]) = (due, time);
+            return System.Text.Json.JsonSerializer.Serialize(changed);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
         }
     }
 
@@ -92,9 +114,17 @@ public sealed partial class PortalService
         var today = Day(now);
         var setAside = 0;
         var binned = 0;
+        var done = 0;
         _flowLock.Wait();
         try
         {
+            foreach (var askedId in _ledger.AnsweredSubmitted())
+            {
+                if (_gate.Get(askedId) is { Status: ProposalStatus.Pending }) _gate.Reject(askedId);
+                _ledger.SetState(askedId, "dropped", null, now);
+                done++;
+            }
+
             foreach (var card in _ledger.WaitingCards())
             {
                 if (DayOf(card.Due) is not { } due || today.DayNumber - due.DayNumber <= PortalRules.LateDays) continue;
@@ -137,7 +167,7 @@ public sealed partial class PortalService
             ? Day(at) : (DateOnly?)null;
         var askDue = oldest is { } first && today.DayNumber - Day(first).DayNumber >= PortalRules.BinAskDays
                      && (answered is null || today.DayNumber - answered.Value.DayNumber >= PortalRules.BinAskDays);
-        return new PortalSweepResult(setAside, binned, askDue, bin.Count, oldest, bin.Select(b => b.Id).ToList());
+        return new PortalSweepResult(setAside, binned, askDue, bin.Count, oldest, bin.Select(b => b.Id).ToList()) { Answered = done };
     }
 
     /// <summary>RB-2: any answer to the 30-day question (clear, not now, show me, Escape) counts; asked again 30 days later.</summary>
@@ -162,9 +192,9 @@ public sealed partial class PortalService
             var events = _ledger.EventsOfCards(cards);
             _gate.Purge(cards);
             var files = _ledger.Delete(cards, pages, events);
-            DeleteRawFiles(files);
+            var left = DeleteRawFiles(files);
             Log?.Write(null, new PortalRequestRecord(_clock(), "clear", "", "", chosen.Count.ToString(CultureInfo.InvariantCulture), 0, "ok", 0));
-            return new(true, chosen.Count);
+            return new(true, chosen.Count, left);
         }
         catch (Exception)
         {
@@ -187,16 +217,18 @@ public sealed partial class PortalService
         _flowLock.Wait();
         try
         {
+            // a copy kept from before an upgrade holds the same pages: it goes first, or nothing is cleared
+            if (_raw is SqliteRawStore store && !DatabaseBackups.Drop(store.DatabaseFile)) return new(false, 0);
             var counts = Stored();
             var cards = _ledger.UnconfirmedCards();
             var pages = _ledger.AllPages();
             _gate.Purge(cards.Where(id => _gate.Get(id) is { Status: not ProposalStatus.Approved }).ToList());
             var files = _ledger.Delete(cards, pages, []);
             _ledger.ForgetAllEvents();
-            DeleteRawFiles(files);
+            var left = DeleteRawFiles(files);
             var items = counts.Waiting + counts.SetAside + counts.BinItems + counts.Pages;
             Log?.Write(null, new PortalRequestRecord(_clock(), "clear", "", "", items.ToString(CultureInfo.InvariantCulture), 0, "ok", 0));
-            return new(true, items);
+            return new(true, items, left);
         }
         catch (Exception)
         {
@@ -214,24 +246,22 @@ public sealed partial class PortalService
         ? new(0, 0, 0, 0)
         : new(_gate.Pending().Count(p => _ledger.Card(p.Id) is not null), _ledger.CountSetAside(), Bin().Count, _ledger.PageCount());
 
-    private void DeleteRawFiles(IEnumerable<string> relativePaths)
+    /// <summary>
+    /// Returns how many files another program held, so they are still there. Their rows are gone by now; the next start removes
+    /// them (<see cref="SqliteRawStore.RemoveOrphans"/>).
+    /// </summary>
+    private int DeleteRawFiles(IEnumerable<string> relativePaths)
     {
-        if (_raw is null) return;
+        if (_raw is null) return 0;
         var stateDir = Path.GetDirectoryName(_raw.Root);
-        if (stateDir is null) return;
+        if (stateDir is null) return 0;
+        var left = 0;
         foreach (var relative in relativePaths)
         {
-            try
-            {
-                var path = Path.GetFullPath(Path.Combine(stateDir, relative));
-                if (path.StartsWith(Path.GetFullPath(_raw.Root), StringComparison.OrdinalIgnoreCase) && File.Exists(path)) File.Delete(path);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            var path = Path.GetFullPath(Path.Combine(stateDir, relative));
+            if (path.StartsWith(Path.GetFullPath(_raw.Root), StringComparison.OrdinalIgnoreCase) && !SqliteRawStore.DeleteFile(path)) left++;
         }
+
+        return left;
     }
 }

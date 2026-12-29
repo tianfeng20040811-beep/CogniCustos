@@ -8,25 +8,38 @@ namespace CogniCustos.Ui.ViewModels;
 /// <summary>Design 33, R15 and 4.1: one point on a node card, its source line (E7 or E8) and 「看原文」.</summary>
 public sealed class MindMapNodeRow
 {
-    internal MindMapNodeRow(ReaderNodePoint point, Action? show, string source = "")
+    internal MindMapNodeRow(ReaderNodePoint point, Action? show, string source = "", int page = 0)
     {
         Text = point.Text;
         Quote = point.Quote;
-        IsFound = point.Found;
-        IsCrossLanguage = !point.Found && EvidenceLanguage.Crosses(point.Text, source); // 12-10 walk-through ruling
-        Line = point.Found
-            ? string.Format(Localizer.Get("Reader.Evidence.Source"), Clip(point.Quote, 80))
-            : IsCrossLanguage ? EvidenceLanguage.Line(point.Text) : Localizer.Get("Reader.Evidence.NotFound");
-        ShowCommand = new RelayCommand(() => show?.Invoke(), () => IsFound && show is not null);
+        IsFromPage = point.FromPage;
+        IsFound = point.Found && !IsFromPage;
+        IsPossible = point.Possible && !point.Found && !IsFromPage;
+        IsCrossLanguage = !HasSentence && EvidenceLanguage.Crosses(point.Text, source); // 12-10 walk-through ruling
+        Line = IsFromPage ? string.Format(Localizer.Get("Reader.Node.FromPage"), page)
+            : IsFound ? string.Format(Localizer.Get("Reader.Evidence.Source"), Clip(point.Quote, 80))
+            : IsPossible ? string.Format(Localizer.Get("Reader.Evidence.Possible"), Clip(point.Quote, 80))
+            : IsCrossLanguage ? string.Empty : Localizer.Get("Reader.Evidence.NotFound"); // 12-24: said once, in the label under the points
+        ShowCommand = new RelayCommand(() => show?.Invoke(), () => HasSentence && show is not null);
     }
 
     public string Text { get; }
     public string Quote { get; }
     public bool IsFound { get; }
     public bool IsMissing => !IsFound;
+
+    /// <summary>The line in grey: a possible sentence, or that none was found; nothing for a point in another language.</summary>
+    public bool HasGreyLine => !IsFound && Line.Length > 0;
+
+    /// <summary>Design 43: "可能是这一句", in grey; the button goes to the page as for a source.</summary>
+    public bool IsPossible { get; }
+    public bool HasSentence => IsFound || IsPossible || IsFromPage;
+
+    /// <summary>12-24, F25: the page's own sentence, not a point of the model's.</summary>
+    public bool IsFromPage { get; }
     public bool IsCrossLanguage { get; }
     public string Line { get; }
-    public string? Tip => IsFound ? Quote : null;
+    public string? Tip => IsFound ? Quote : IsPossible ? Quote + "\n" + Localizer.Get("Reader.Evidence.PossibleTip") : null;
     public string ShowText => Localizer.Get("Reader.Node.Show");
     public RelayCommand ShowCommand { get; }
 
@@ -52,6 +65,9 @@ public sealed partial class MindMapViewModel
 
     /// <summary>Set by the reader: the service call (null: no file open, nothing is asked).</summary>
     public Func<ReaderNodeRequest, TimeSpan, CancellationToken, Task<ReaderNodeResult?>>? NodeRunner { get; set; }
+
+    /// <summary>Set by the reader: the language chosen for maps, which the card is written in as well.</summary>
+    public Func<string>? NodeLanguage { get; set; }
 
     /// <summary>Set by the reader: 「看原文」 closes the panel and goes to the page (27 R26; the place is marked once 27 step 8 is in).</summary>
     public Action<int, string>? ShowSource { get; set; }
@@ -113,10 +129,9 @@ public sealed partial class MindMapViewModel
     public bool HasCardMessage => _nodeMessage.Length > 0;
 
     /// <summary>R19: 27's E3 counted on this card (K found of N points); empty while running or with no points.</summary>
-    public string CardLabel => _nodeBusy || _nodeResult is not { Points.Count: > 0 } r
+    public string CardLabel => _nodeBusy || _nodeResult is not { Points.Count: > 0, IsFromPage: false } r
         ? string.Empty
-        : string.Format(Localizer.Get("Reader.Evidence.Checked"), r.Found, r.Points.Count - CardRows.Count(c => c.IsCrossLanguage), _exchange?.Page ?? 0)
-          + EvidenceLanguage.CountNote(CardRows.Count(c => c.IsCrossLanguage));
+        : EvidenceLanguage.Counted(r.Found, CardRows.Count(c => c.IsPossible), CardRows.Count(c => c.IsCrossLanguage), r.Points.Count, _exchange?.Page ?? 0);
 
     public string CardTip => Localizer.Get("Reader.Evidence.Tip");
     public string CancelText => Localizer.Get("Dialog.Cancel");
@@ -162,6 +177,7 @@ public sealed partial class MindMapViewModel
     {
         if (!_nodeBusy) return;
         StopNode();
+        if (_selected is { } node && ShowEarlier(node, Localizer.Get("Reader.Node.Cancelled"))) return;
         CardMessage = Localizer.Get("Reader.Node.Cancelled");
     }
 
@@ -181,9 +197,14 @@ public sealed partial class MindMapViewModel
             if (_selected is null || _nodeResult is not { Points.Count: > 0 } r) return string.Empty;
             var text = new StringBuilder().AppendLine(_selected.Text);
             foreach (var row in CardRows)
-                text.AppendLine("- " + row.Text).AppendLine("  " + row.Line);
+            {
+                text.AppendLine("- " + row.Text);
+                if (row.Line.Length > 0) text.AppendLine("  " + row.Line);
+            }
+
             if (CardLabel.Length > 0) text.AppendLine(CardLabel);
             if (r.LanguageOff) text.AppendLine(Localizer.Get("Reader.Node.LanguageOff"));
+            if (r.IsFromPage) text.AppendLine(CardMessage);
             return text.ToString().TrimEnd();
         }
     }
@@ -203,7 +224,7 @@ public sealed partial class MindMapViewModel
         var cancelled = false;
         try
         {
-            var request = new ReaderNodeRequest(exchange.Page, exchange.Excerpt, PathOf(node), exchange.Cloud, exchange.ModelId);
+            var request = new ReaderNodeRequest(exchange.Page, exchange.Excerpt, PathOf(node), exchange.Cloud, exchange.ModelId, exchange.Box, NodeLanguage?.Invoke() ?? string.Empty);
             result = await Task.Run(() => run(request, NodeLimit, cts.Token), cts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -212,19 +233,46 @@ public sealed partial class MindMapViewModel
         }
         catch (Exception ex)
         {
-            result = new ReaderNodeResult(ReaderNodeStatuses.Failed, [], ex.Message, false);
+            result = new ReaderNodeResult(ReaderNodeStatuses.Failed, [], Localizer.Reason(ex), false);
         }
 
         // another node, a cancel or a close came in the meantime: that one owns the card now
-        if (mine != _nodeRun || cancelled || !ReferenceEquals(_exchange, exchange)) return;
+        if (mine != _nodeRun || !ReferenceEquals(_exchange, exchange)) return;
         _nodeCts = null;
         cts.Dispose();
         CardBusy = false;
+        // the run stopped by itself: the card says so instead of turning for ever
+        if (cancelled && !ShowEarlier(node, Localizer.Get("Reader.Node.Cancelled"))) CardMessage = Localizer.Get("Reader.Node.Cancelled");
         if (result is null) return;
+        // asked again and nothing came: the points the student already had stay on the card
+        if (result.Points.Count == 0 && ShowEarlier(node, WhyNone(result))) return;
+        // 12-24, F25: the page's sentences do not take the place of points the model did write before
+        if (result.IsFromPage && exchange.NodePoints.TryGetValue(node, out var had) && !had.IsFromPage && ShowEarlier(node, Localizer.Get("Reader.Node.NoSentence"))) return;
         // R12: finished runs (K4 included) are kept; a time-out or a failure is not
         if (result.Status is ReaderNodeStatuses.Ok or ReaderNodeStatuses.Empty) exchange.NodePoints[node] = result;
         Show(result);
     }
+
+    /// <summary>
+    /// 「重新生成」 that ends with no points (cancelled, out of time, failed, none found) puts the earlier card back and says
+    /// why under it. False when this node had no points before.
+    /// </summary>
+    private bool ShowEarlier(MindMapNode node, string why)
+    {
+        if (_exchange?.NodePoints.TryGetValue(node, out var earlier) != true || earlier is not { Points.Count: > 0 }) return false;
+        Show(earlier);
+        CardMessage = string.Format(Localizer.Get("Reader.Node.Earlier"), why);
+        return true;
+    }
+
+    private string WhyNone(ReaderNodeResult result) => result.Status switch
+    {
+        ReaderNodeStatuses.Empty => string.Format(Localizer.Get("Reader.Node.Empty"), _exchange?.Page ?? 0, _selected?.Text ?? string.Empty),
+        ReaderNodeStatuses.TimedOut => Localizer.Get("Reader.Node.TimedOut"),
+        ReaderNodeStatuses.NoSentence => Localizer.Get("Reader.Node.NoSentence"),
+        ReaderNodeStatuses.Failed => (Localizer.Get("Reader.Node.Failed") + " " + result.Message).Trim(),
+        _ => string.Empty,
+    };
 
     private void Show(ReaderNodeResult result)
     {
@@ -232,13 +280,14 @@ public sealed partial class MindMapViewModel
         _nodeResult = result;
         var page = _exchange?.Page ?? 0;
         foreach (var point in result.Points)
-            CardRows.Add(new MindMapNodeRow(point, ShowSource is { } show ? () => show(page, point.Quote) : null, _exchange?.Excerpt ?? string.Empty));
+            CardRows.Add(new MindMapNodeRow(point, ShowSource is { } show ? () => show(page, point.Quote) : null, _exchange?.Excerpt ?? string.Empty, page));
         CardMessage = result.Status switch
         {
-            ReaderNodeStatuses.Empty => string.Format(Localizer.Get("Reader.Node.Empty"), page, _selected?.Text ?? string.Empty),
-            ReaderNodeStatuses.TimedOut => Localizer.Get("Reader.Node.TimedOut"),
-            ReaderNodeStatuses.Failed => (Localizer.Get("Reader.Node.Failed") + " " + result.Message).Trim(),
-            _ => result.LanguageOff ? Localizer.Get("Reader.Node.LanguageOff") : string.Empty,
+            // R17: with some points finished in time they are shown, and K5 says there may be more
+            ReaderNodeStatuses.TimedOut => WhyNone(result) + (result.LanguageOff ? " " + Localizer.Get("Reader.Node.LanguageOff") : string.Empty),
+            ReaderNodeStatuses.Empty or ReaderNodeStatuses.Failed or ReaderNodeStatuses.NoSentence => WhyNone(result),
+            _ => result.IsFromPage ? string.Format(Localizer.Get("Reader.Node.FromPageNote"), page)
+                : result.LanguageOff ? Localizer.Get("Reader.Node.LanguageOff") : string.Empty,
         };
         CardChanged();
     }

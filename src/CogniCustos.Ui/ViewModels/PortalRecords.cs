@@ -65,8 +65,12 @@ public enum PortalSignOutOutcome { Cleared, ClearedAfterRestart, WindowOpen, Not
 
 public sealed record PortalSignOutResult(PortalSignOutOutcome Outcome);
 
-/// <summary>Pages read so far in one read, and the cap (24).</summary>
-public sealed record PortalReadProgress(int PagesRead, int MaxPages);
+/// <summary>Pages read so far in one read, and the most one read takes (96).</summary>
+public sealed record PortalReadProgress(int PagesRead, int MaxPages)
+{
+    /// <summary><see cref="MaxPages"/> is how many pages there are, no longer the most one read takes.</summary>
+    public bool Known { get; init; }
+}
 
 /// <summary>
 /// One read in numbers; every sentence about it is written by the UI (F5). The counts are cards this
@@ -81,7 +85,10 @@ public sealed record PortalReadResult(
     int NewDeadlines, int TimeChanged, int Files, int Gone, int Unchanged, int AlreadyPending,
     PortalProblem Problem, PortalNextStep Next)
 {
-    public int Cards => NewDeadlines + TimeChanged + Files + Gone;
+    /// <summary>Cards that ask whether a task is done, because the portal says it is handed in (design 48, 4-7).</summary>
+    public int Submitted { get; init; }
+
+    public int Cards => NewDeadlines + TimeChanged + Files + Gone + Submitted;
 
     public bool HasNews => Cards > 0;
 
@@ -95,18 +102,30 @@ public sealed record PortalReadResult(
     public int SkippedOverdue { get; init; }
     public int SkippedSubmitted { get; init; }
 
+    /// <summary>Deadlines of courses the student did not choose (12-29).</summary>
+    public int OtherCourses { get; init; }
+
+    /// <summary>Pages one read's guard left out (12-29).</summary>
+    public int PagesLeft { get; init; }
+
+    /// <summary>Courses asked for that the portal does not show, and the ones it shows (12-29).</summary>
+    public IReadOnlyList<string> CoursesNotFound { get; init; } = [];
+
+    public IReadOnlyList<string> CoursesSeen { get; init; } = [];
+
     /// <summary>"Gone" cards held back because a page lost several at once (GN-5).</summary>
     public int GoneHeld { get; init; }
 
-    public static PortalReadResult NotWired { get; } = new("", DateTime.MinValue, 0, 24, 0, 0,
+    public static PortalReadResult NotWired { get; } = new("", DateTime.MinValue, 0, ShellViewModel.PortalMaxPages, 0, 0,
         0, 0, 0, 0, 0, 0, PortalProblem.NotAvailable, PortalNextStep.None);
 }
 
-/// <summary>What a portal card is. <see cref="Mismatch"/>: a task of the student's with the same name and another date.</summary>
-public enum PortalCardKind { NewDeadline, NewEvent, TimeChanged, File, Gone, Mismatch }
+/// <summary>What a portal card is. <see cref="Mismatch"/>: a task of the student's with the same name and another date.
+/// <see cref="Submitted"/>: handed in on the portal, the task still open (design 48, 4-7).</summary>
+public enum PortalCardKind { NewDeadline, NewEvent, TimeChanged, File, Gone, Mismatch, Submitted }
 
 /// <summary>Why a card is back (design 03, 5.1): one more line on it.</summary>
-public enum PortalCardNote { None, DeclinedBefore, ExpiredBefore, RemovedBefore, KeptTimeBefore, ChangedAgain, BackOnPortal, TitleMatch, NotOnPortal }
+public enum PortalCardNote { None, DeclinedBefore, ExpiredBefore, RemovedBefore, KeptTimeBefore, ChangedAgain, BackOnPortal, TitleMatch, NotOnPortal, NewWhenPutBack }
 
 public enum PortalSubmission { Unknown, NotSubmitted, Submitted }
 
@@ -163,4 +182,5 @@ public sealed record PortalDownloadResult(bool Ok, string? Name, int Pages, Port
 /// <param name="Path">The path plus the query with its values masked, e.g. "/mod/assign/view.php?id=…".</param>
 /// <param name="FileName">Downloads only.</param>
 /// <param name="Result">"ok", "redirect", "needs-login", "http-error", "too-large", "not-allowed", "unreachable", "cancelled" or "failed".</param>
-public sealed record PortalAccessRow(DateTime At, string Action, string Host, string Path, string? FileName, string Result, bool Auto = false);
+public sealed record PortalAccessRow(DateTime At, string Action, string Host, string Path, string? FileName, string Result, bool Auto = false,
+    bool Chat = false);

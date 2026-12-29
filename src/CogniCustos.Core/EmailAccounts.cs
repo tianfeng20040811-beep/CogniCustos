@@ -1,26 +1,30 @@
-using System.Net.Sockets;
-
 namespace CogniCustos.Core;
 
-/// <summary>One email account the daily fetch may read (IMAP).</summary>
+/// <summary>One email account mail is read from (IMAP, design 44).</summary>
+/// <param name="UnreadOnly">Off by default (R5): a mail opened on the phone may still be about homework to hand in.</param>
 public sealed record EmailAccount(string Address, string ImapHost, int ImapPort, int LookbackDays = 7,
-    bool UnreadOnly = true);
+    bool UnreadOnly = false)
+{
+    /// <summary>R3: the day (yyyy-MM-dd) the server last refused the password; null after it was accepted, and for a new password.</summary>
+    public string? SignInFailedOn { get; init; }
+}
 
 /// <summary>
 /// Email accounts for the fetch. Mirrors the mail plugin's shape: an account has an
-/// address, a host/port, and a secret that is never echoed back; "test" really opens a
-/// TCP connection to the IMAP port, so the status on the page means something.
+/// address, a host/port, and a secret that is never echoed back; "test" really signs in
+/// (design 44, R12), so the status on the page means something.
 /// </summary>
 public sealed class EmailAccountsService
 {
-    /// <summary>Common providers, so the user only types an address and an app password.</summary>
-    public static readonly (string Name, string Host, int Port)[] Presets =
+    /// <summary>
+    /// Common providers, so the student only types an address and an app password (design 44, R10: none of Microsoft's). Domain: the
+    /// addresses that belong to it.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Host, int Port, string Domain)> Presets =>
     [
-        ("Outlook / Office 365", "outlook.office365.com", 993),
-        ("Gmail", "imap.gmail.com", 993),
-        ("QQ 邮箱", "imap.qq.com", 993),
-        ("网易 163", "imap.163.com", 993),
-        ("自填服务器", "", 993),
+        ("Gmail", "imap.gmail.com", 993, "gmail.com"),
+        (PromptLanguage.L("QQ 邮箱", "QQ Mail"), "imap.qq.com", 993, "qq.com"),
+        (PromptLanguage.L("网易 163", "NetEase 163"), "imap.163.com", 993, "163.com"),
     ];
 
     private readonly string _settingsPath;
@@ -46,46 +50,58 @@ public sealed class EmailAccountsService
     {
         address = (address ?? "").Trim();
         host = (host ?? "").Trim();
+        secret = (secret ?? "").Trim(); // pasted with a space or a line end around it
+        // the same mailbox typed with other capitals is the account that is there, not a second one
+        if (Accounts.FirstOrDefault(a => a.Address.Equals(address, StringComparison.OrdinalIgnoreCase)) is { } there) address = there.Address;
 
         if (address.Length == 0 || !address.Contains('@')) return (false, PromptLanguage.L("请填写邮箱地址。", "Enter the email address."), null);
         if (host.Length == 0) return (false, PromptLanguage.L("请填写 IMAP 服务器。", "Enter the IMAP server."), null);
         if (port is <= 0 or > 65535) return (false, PromptLanguage.L("端口应该在 1-65535 之间。", "The port must be in the range 1-65535."), null);
+        if (ImapRules.IsMicrosoft(address, host)) return (false, MicrosoftNote(), null);
         if (string.IsNullOrWhiteSpace(secret)) return (false, PromptLanguage.L("请填写应用专用密码（不是登录密码）。",
             "Enter the app password (not the sign-in password)."), null);
 
         var kept = SaveSecret(address, secret);
 
-        var settings = SettingsStore.Load(_settingsPath);
-        var accounts = (settings.EmailAccounts ?? []).Where(a => a.Address != address).ToList();
-        accounts.Add(new EmailAccount(address, host, port, Math.Clamp(lookbackDays, 1, 90), unreadOnly));
-
-        SettingsStore.Save(_settingsPath, settings with { EmailAccounts = accounts });
-        var added = PromptLanguage.L($"已添加 {address}（{host}:{port}）", $"Added {address} ({host}:{port})");
+        SettingsStore.Update(_settingsPath, settings =>
+        {
+            var accounts = (settings.EmailAccounts ?? []).Where(a => a.Address != address).ToList();
+            accounts.Add(new EmailAccount(address, host, port, Math.Clamp(lookbackDays, 1, 90), unreadOnly));
+            // R13: its password is in use again, so it is no longer one to delete at the next start
+            var still = (settings.MailSecretsToDelete ?? []).Where(a => a != address).ToList();
+            return settings with { EmailAccounts = accounts, MailAccountsRead = true, MailSecretsToDelete = still.Count > 0 ? still : null };
+        });
+        Changed?.Invoke();
+        var added = PromptLanguage.L($"已添加 {address}（{host}:{port}）", $"Added {address} ({host}:{port})", $"{address} ditambah ({host}:{port})");
         return (true, added, NoteFor(kept));
     }
+
+    /// <summary>R10: Exchange Online takes no app password over IMAP any more, and an outlook.com one is not counted on.</summary>
+    public static string MicrosoftNote() => PromptLanguage.L(
+        "微软的邮箱不再收应用专用密码。请用 Thunderbird 登录，这里会自动读到。",
+        "Microsoft mailboxes no longer accept app passwords. Sign in with Thunderbird instead; the app reads it from there.");
 
     /// <summary>12-14 reviews: what the student is told about the password just added; null when it was sealed and saved.</summary>
     public static string? NoteFor(SecretSave kept) => kept switch
     {
         SecretSave.FileBusy => PromptLanguage.L(
-            "保存应用密码的文件正被别的程序占用，这次的密码没有存下，只用到关闭程序为止；稍后再添加一次就能存上。",
+            "保存应用专用密码的文件正被别的程序占用，这次的密码没有存下，只用到关闭程序为止；稍后再添加一次就能存上。",
             "The file that keeps app passwords is in use by another program, so this password was not saved and is used only until the app closes; add the account again later to save it."),
         SecretSave.FileBrokenReplaced => PromptLanguage.L(
-            "原来保存应用密码的文件读不出来，已在同一文件夹留了副本；这次的密码已经存好，别的邮箱要重新输入密码。",
+            "原来保存应用专用密码的文件读不出来，已在同一文件夹留了副本；这次的密码已经存好，别的邮箱要重新输入密码。",
             "The old file that kept app passwords could not be read; a copy of it was kept in the same folder. This password is saved; enter the passwords of the other accounts again."),
         SecretSave.FileBrokenNotSaved => PromptLanguage.L(
-            "保存应用密码的文件读不出来，也没能挪开，这次的密码没有存下，只用到关闭程序为止。",
+            "保存应用专用密码的文件读不出来，也没能挪开，这次的密码没有存下，只用到关闭程序为止。",
             "The file that keeps app passwords cannot be read and could not be moved aside, so this password was not saved and is used only until the app closes."),
         SecretSave.NotSealed => PromptLanguage.L(
-            "这个版本不能加密保存应用密码，这次填的只用到关闭程序为止。",
+            "这个版本不能加密保存应用专用密码，这次填的只用到关闭程序为止。",
             "This version cannot store the app password encrypted; the one you entered is used only until the app closes."),
         _ => null,
     };
 
     /// <summary>
-    /// Where the app password goes. There is no credential vault yet, so it is a local file
-    /// next to the database and the page says so; the IMAP reader is the next step and will
-    /// read from here.
+    /// Where the app passwords are: a local file, each one sealed with the Windows account
+    /// (design 39, Z2); the reader and the test open one only to sign in.
     /// </summary>
     public string SecretsPath => Path.Combine(Path.GetDirectoryName(_settingsPath) ?? ".", "secrets.json");
 
@@ -218,13 +234,23 @@ public sealed class EmailAccountsService
         }
     }
 
-    /// <summary>Design 39, Z2 (R7): removing an account removes its password too.</summary>
-    private void RemoveSecret(string address)
+    /// <summary>Design 39, Z2 (R7): removing an account removes its password too; false when the file could not be read or written now.</summary>
+    private bool RemoveSecret(string address)
     {
         lock (SecretsGate)
         {
             Unsaved.Remove(address);
-            if (LoadSecrets() is { } secrets && secrets.Remove(address)) WriteSecrets(secrets);
+            if (LoadSecrets() is not { } secrets) return false;
+            if (!secrets.Remove(address)) return true;
+            try
+            {
+                WriteSecrets(secrets);
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
     }
 
@@ -325,90 +351,163 @@ public sealed class EmailAccountsService
     }
 
     /// <summary>
-    /// Import the accounts Thunderbird already knows: read its prefs.js for server hostnames
-    /// and identities' addresses. Passwords cannot be read (Thunderbird encrypts them), so the
-    /// import reports that each account still needs its app password.
+    /// Import the accounts Thunderbird already knows: each one's own address and server (<see cref="ThunderbirdMail.ParseAccounts"/>
+    /// goes by the account, so an address never gets another account's server and its password never goes there). An account that is
+    /// here already stays as it is; a Microsoft one takes no app password (design 44, R10). Passwords cannot be read (Thunderbird
+    /// encrypts them), so the import reports that each account still needs its app password.
     /// </summary>
     public (int Imported, string Message) ImportFromThunderbird(string? profilesRoot = null)
     {
-        profilesRoot ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Thunderbird", "Profiles");
-
-        if (!Directory.Exists(profilesRoot)) return (0, PromptLanguage.L("没有找到 Thunderbird 的配置目录",
+        var profiles = ThunderbirdMail.DiscoverProfiles(profilesRoot);
+        if (profiles.Count == 0) return (0, PromptLanguage.L("没有找到 Thunderbird 的配置目录",
             "Thunderbird's profile folder was not found"));
 
-        var hosts = new List<string>();
-        var addresses = new List<string>();
-
-        foreach (var prefs in Directory.EnumerateFiles(profilesRoot, "prefs.js", SearchOption.AllDirectories))
-        {
-            foreach (var line in File.ReadLines(prefs))
-            {
-                var host = System.Text.RegularExpressions.Regex.Match(line,
-                    @"mail\.server\.server\d+\.hostname"",\s*""(?<v>[^""]+)""");
-                if (host.Success) hosts.Add(host.Groups["v"].Value);
-
-                var address = System.Text.RegularExpressions.Regex.Match(line,
-                    @"mail\.identity\.id\d+\.useremail"",\s*""(?<v>[^""]+)""");
-                if (address.Success) addresses.Add(address.Groups["v"].Value);
-            }
-        }
-
+        var found = profiles.SelectMany(ThunderbirdMail.ParseAccounts)
+            .Where(a => a.Email.Contains('@') && a.Hostname.Contains('.') && a.Type is "" or "imap")
+            .DistinctBy(a => a.Email, StringComparer.OrdinalIgnoreCase).ToList();
+        var microsoft = found.Count(a => ImapRules.IsMicrosoft(a.Email, a.Hostname));
         var added = 0;
-        for (var i = 0; i < Math.Min(hosts.Count, addresses.Count); i++)
+        var known = 0;
+        SettingsStore.Update(_settingsPath, settings =>
         {
-            var settings = SettingsStore.Load(_settingsPath);
-            var accounts = (settings.EmailAccounts ?? []).Where(a => a.Address != addresses[i]).ToList();
-            accounts.Add(new EmailAccount(addresses[i], hosts[i], 993));
-            SettingsStore.Save(_settingsPath, settings with { EmailAccounts = accounts });
-            added++;
-        }
+            var accounts = (settings.EmailAccounts ?? []).ToList();
+            foreach (var account in found.Where(a => !ImapRules.IsMicrosoft(a.Email, a.Hostname)))
+            {
+                if (accounts.Any(a => string.Equals(a.Address, account.Email, StringComparison.OrdinalIgnoreCase)))
+                {
+                    known++;
+                    continue;
+                }
 
-        return added == 0
-            ? (0, PromptLanguage.L("Thunderbird 里没有找到邮箱账号", "No mail account found in Thunderbird"))
-            : (added, PromptLanguage.L($"从 Thunderbird 导入 {added} 个账号；密码读不出来，逐个填写应用密码",
-                $"Accounts imported from Thunderbird: {added}. Passwords cannot be read, so enter each app password"));
-    }
+                accounts.Add(new EmailAccount(account.Email, account.Hostname, 993));
+                added++;
+            }
 
-    public bool Remove(string address)
-    {
-        var settings = SettingsStore.Load(_settingsPath);
-        var accounts = (settings.EmailAccounts ?? []).Where(a => a.Address != address).ToList();
-        SettingsStore.Save(_settingsPath, settings with { EmailAccounts = accounts });
-        RemoveSecret(address);   // design 39, Z2 (R7)
-        return true;
+            return added == 0 ? null : settings with { EmailAccounts = accounts, MailAccountsRead = true };
+        });
+        if (added > 0) Changed?.Invoke();
+
+        var message = added > 0
+            ? PromptLanguage.L($"从 Thunderbird 导入 {added} 个账号；密码读不出来，逐个填写应用专用密码",
+                $"Accounts imported from Thunderbird: {added}. Passwords cannot be read, so enter each app password",
+                $"Akaun yang diimport daripada Thunderbird: {added}. Kata laluan tidak dapat dibaca, jadi masukkan kata laluan aplikasi bagi setiap akaun")
+            : known > 0 ? PromptLanguage.L("Thunderbird 里的账号这里都已经有了", "The accounts in Thunderbird are all here already")
+            : microsoft > 0 ? string.Empty
+            : PromptLanguage.L("Thunderbird 里没有找到邮箱账号", "No mail account found in Thunderbird");
+        if (microsoft > 0) message += (message.Length == 0 ? string.Empty : PromptLanguage.L("。", ". ")) + MicrosoftNote();
+        return (added, message);
     }
 
     /// <summary>
-    /// A real check without an IMAP library: open the TLS-less TCP port and see whether the
-    /// server greets us. Enough to tell "wrong host" from "right host", honest about the rest.
+    /// Design 44, R13: the account and its password go together. When the file with the passwords is busy or cannot be read, the
+    /// password is written down as still to be deleted, and the next start deletes it (<see cref="DeleteLeftSecrets"/>).
     /// </summary>
-    public async Task<(bool Ok, string Message)> TestAsync(EmailAccount account,
-        CancellationToken ct = default)
+    public bool Remove(string address)
+    {
+        SettingsStore.Update(_settingsPath, settings => settings with
+        {
+            EmailAccounts = (settings.EmailAccounts ?? []).Where(a => a.Address != address).ToList(),
+        });
+        if (!RemoveSecret(address))   // design 39, Z2 (R7)
+            SettingsStore.Update(_settingsPath, settings => (settings.MailSecretsToDelete ?? []).Contains(address) ? null
+                : settings with { MailSecretsToDelete = [.. settings.MailSecretsToDelete ?? [], address] });
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>R13: at start, the passwords that could not be deleted with their account; only those written down, never by guessing. Returns how many went.</summary>
+    public int DeleteLeftSecrets()
+    {
+        var left = SettingsStore.Load(_settingsPath).MailSecretsToDelete;
+        if (left is not { Count: > 0 }) return 0;
+        // an account added again since then keeps its new password
+        var gone = left.Where(a => Accounts.Any(b => b.Address == a) || RemoveSecret(a)).ToList();
+        if (gone.Count > 0)
+            SettingsStore.Update(_settingsPath, settings => settings with
+            {
+                MailSecretsToDelete = (settings.MailSecretsToDelete ?? []).Except(gone).ToList() is { Count: > 0 } still ? still : null,
+            });
+        return gone.Count;
+    }
+
+    // ---------- signing in (design 44, step A) ----------
+
+    /// <summary>How an account is reached; the host sets it (the mail library is not in this project). Null: nothing connects.</summary>
+    public IImapConnector? Connector { get; set; }
+
+    /// <summary>An account was added or removed: the sources of the next read are made again.</summary>
+    public event Action? Changed;
+
+    /// <summary>
+    /// R12: signs in and out again with the saved password; no mail is read. None with the number of mails in the inbox, or why it did
+    /// not work (4.3).
+    /// </summary>
+    public async Task<(MailTrouble Trouble, int Count)> TestAsync(EmailAccount account, CancellationToken ct = default)
+    {
+        if (Connector is not { } connector) return (MailTrouble.Failed, 0);
+        if (SecretFor(account.Address) is not { Length: > 0 } password) return (MailTrouble.PasswordMissing, 0);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(ImapBudget.AccountLimit);
+        try
+        {
+            await using var session = await connector.OpenAsync(account, password, limit.Token).ConfigureAwait(false);
+            SignedIn(account.Address);
+            return (MailTrouble.None, session.Count);
+        }
+        catch (ImapException e)
+        {
+            if (e.Trouble == MailTrouble.SignInFailed) SignInFailed(account.Address);
+            return (e.Trouble, 0);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return (MailTrouble.ServerUnreachable, 0);
+        }
+    }
+
+    /// <summary>The clock of R3's "today"; the checks move it.</summary>
+    public Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+
+    private string Today => Clock().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>R3: the server refused this account's password today: no automatic read tries again before tomorrow.</summary>
+    public bool SignInFailedToday(string address) => Accounts.FirstOrDefault(a => a.Address == address)?.SignInFailedOn == Today;
+
+    internal void SignInFailed(string address) => MarkSignIn(address, Today);
+
+    internal void SignedIn(string address) => MarkSignIn(address, null);
+
+    private void MarkSignIn(string address, string? day)
     {
         try
         {
-            using var client = new TcpClient();
-            var connect = client.ConnectAsync(account.ImapHost, account.ImapPort, ct).AsTask();
-            var finished = await Task.WhenAny(connect, Task.Delay(TimeSpan.FromSeconds(8), ct));
-            if (finished != connect) return (false, PromptLanguage.L($"{account.ImapHost}:{account.ImapPort} 8 秒内没有响应",
-                $"{account.ImapHost}:{account.ImapPort} did not answer within 8 seconds"));
-
-            await connect;
-            using var stream = client.GetStream();
-            var buffer = new byte[256];
-            var read = await stream.ReadAsync(buffer, ct);
-            var greeting = System.Text.Encoding.ASCII.GetString(buffer, 0, Math.Max(0, read)).Trim();
-
-            return greeting.StartsWith("* OK", StringComparison.OrdinalIgnoreCase)
-                ? (true, PromptLanguage.L($"已连接 {account.ImapHost}（{greeting}）", $"Connected to {account.ImapHost} ({greeting})"))
-                : (false, PromptLanguage.L($"端口有响应但不像 IMAP：{greeting}", $"The port answers but does not look like IMAP: {greeting}"));
+            SettingsStore.Update(_settingsPath, settings =>
+            {
+                var accounts = (settings.EmailAccounts ?? []).ToList();
+                var at = accounts.FindIndex(a => a.Address == address);
+                if (at < 0 || accounts[at].SignInFailedOn == day) return null;
+                accounts[at] = accounts[at] with { SignInFailedOn = day };
+                return settings with { EmailAccounts = accounts };
+            });
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return (false, PromptLanguage.L($"连接失败：{ex.Message}", $"Connection failed: {ex.Message}"));
+            // the settings file is held elsewhere: the read goes on, and the mark is set or cleared at the next sign-in
         }
     }
+
+    /// <summary>
+    /// R5: accounts saved before the app read mail with them (it only tested the server then) had "unread only" ticked by default: it is
+    /// turned off once, so a mail opened on the phone is read too, and the mail card says so (<see cref="AppSettings.MailAccountsNote"/>).
+    /// </summary>
+    public void BeginReading() => SettingsStore.Update(_settingsPath, settings =>
+        settings.MailAccountsRead || settings.EmailAccounts is not { Count: > 0 } accounts ? null
+            : settings with
+            {
+                EmailAccounts = accounts.Select(a => a with { UnreadOnly = false }).ToList(),
+                MailAccountsRead = true,
+                MailAccountsNote = accounts.Any(a => !ImapRules.IsMicrosoft(a.Address, a.ImapHost)),
+            });
 }
 
 /// <summary>12-14 review, after the push: what happened to an app password when it was saved.</summary>

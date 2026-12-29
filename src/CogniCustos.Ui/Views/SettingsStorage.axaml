@@ -1,0 +1,175 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:v="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.SettingsStorage"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 45, 1-7 A: 存储与数据, in its own file (design 52, section 4). First the table: each kind says how much space it takes,
+       where it is (folders under the data folder, written with ›, never a whole path) and whether it can be cleared; a block per kind,
+       as on 离线与网络, so a narrow window has room. Then 数据目录与更新, moved here from 隐私设置 as it was. An armed button keeps its place
+       when 取消 appears beside it, so a second press lands on the same button. -->
+  <UserControl.Styles>
+    <Style Selector="TextBlock.storageName">
+      <Setter Property="FontSize" Value="14.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.storageSize">
+      <Setter Property="FontSize" Value="13.5" />
+      <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.storageWhere">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.storageNote">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.storageWarn">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </UserControl.Styles>
+
+  <ScrollViewer Name="StorageScroll" Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="18">
+      <TextBlock Name="StorageHeader" Text="{Binding Settings.Storage.KindsHeader}" FontSize="16" FontWeight="SemiBold"
+                 Foreground="{DynamicResource Text1}" />
+
+      <ItemsControl Name="StorageKinds" ItemsSource="{Binding Settings.Storage.Kinds}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Spacing="18" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:StorageKindRow">
+            <StackPanel Spacing="3">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Grid.Column="0" Classes="storageName" Text="{Binding Name}" />
+                <TextBlock Grid.Column="1" Name="StorageSize" Classes="storageSize" Text="{Binding SizeText}" />
+              </Grid>
+              <TextBlock Name="StorageWhere" Classes="storageWhere" Text="{Binding WhereText}" IsVisible="{Binding HasWhere}" />
+              <TextBlock Classes="storageNote" Text="{Binding Note}" />
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0" IsVisible="{Binding HasAction}">
+                <Button Name="StorageAction" Classes="mini" Content="{Binding ActionText}" Command="{Binding ActionCommand}"
+                        Classes.danger="{Binding Armed}" />
+                <Button Name="StorageCancel" Classes="mini" Content="{Binding CancelText}" Command="{Binding CancelCommand}"
+                        IsVisible="{Binding Armed}" />
+              </StackPanel>
+              <TextBlock Name="StorageWarn" Classes="storageWarn" Text="{Binding WarnText}" IsVisible="{Binding Armed}" />
+
+              <!-- 下载的模型: one line each; the one in use says so and has no 删除 -->
+              <ItemsControl Name="StorageModels" ItemsSource="{Binding ModelRows}" IsVisible="{Binding IsModels}" Margin="0,4,0,0">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="8" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:DownloadedModelRow">
+                    <StackPanel Spacing="3">
+                      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="13" Foreground="{DynamicResource Text1}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="13" Foreground="{DynamicResource Text2}"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                          <TextBlock Name="ModelInUse" Text="{Binding InUseText}" IsVisible="{Binding InUse}" FontSize="12.5"
+                                     Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                          <Button Name="ModelCancel" Classes="mini" Content="{Binding CancelText}" Command="{Binding CancelCommand}"
+                                  IsVisible="{Binding Armed}" />
+                          <Button Name="ModelDelete" Classes="mini" Content="{Binding DeleteText}" Command="{Binding DeleteCommand}"
+                                  IsVisible="{Binding CanDelete}" Classes.danger="{Binding Armed}" />
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Classes="storageWarn" Text="{Binding WarnText}" IsVisible="{Binding Armed}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Name="StorageNoModels" Classes="storageNote" Text="{Binding NoModelsText}" IsVisible="{Binding ShowNoModels}" />
+              <Button Name="StorageToModels" Classes="textLink" HorizontalAlignment="Left" Content="{Binding ToModelsText}"
+                      Command="{Binding ToModelsCommand}" IsVisible="{Binding ShowNoModels}" />
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <Border Height="1" Background="{DynamicResource Hairline}" />
+
+      <!-- 数据目录与更新：大文件放哪，以及检查新版本（design 45, 1-7 A: moved here from 隐私设置, as it was） -->
+      <StackPanel Spacing="6" Margin="0,6,0,0">
+        <TextBlock Text="{Binding Settings.Storage.Header}" FontSize="16" FontWeight="SemiBold"
+                   Foreground="{DynamicResource Text1}" />
+        <TextBlock Text="{Binding Settings.Storage.Note}" FontSize="13"
+                   Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <TextBox Grid.Column="0" Classes="field" FontSize="13"
+                   Text="{Binding Settings.Storage.DataRootText, Mode=TwoWay}" AutomationProperties.Name="{Binding Settings.Storage.Header}" />
+          <Button Grid.Column="1" Name="DataRootPick" Classes="mini"
+                  Content="{Binding Settings.Storage.PickDataRootLabel}"
+                  Command="{Binding Settings.Storage.PickDataRootCommand}" />
+          <Button Grid.Column="2" Name="DataRootApply" Classes="mini"
+                  Content="{Binding Settings.Storage.ApplyLabel}"
+                  Command="{Binding Settings.Storage.ApplyDataRootCommand}" />
+        </Grid>
+        <!-- design 49, 5-4 R5: the chosen folder already holds data -->
+        <Border Name="DataRootAsk" IsVisible="{Binding Settings.Storage.AsksToUse}" Margin="0,2,0,4" Padding="12,10" CornerRadius="8"
+                BorderThickness="1" BorderBrush="{DynamicResource Hairline}">
+          <StackPanel Spacing="8">
+            <TextBlock Name="DataRootQuestion" Text="{Binding Settings.Storage.UseQuestion}" FontSize="13" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Text1}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Name="DataRootUse" Classes="mini filled" Content="{Binding Settings.Storage.UseLabel}"
+                      Command="{Binding Settings.Storage.UseFoundCommand}" />
+              <Button Name="DataRootLeave" Classes="mini" Content="{Binding Settings.Storage.LeaveLabel}"
+                      Command="{Binding Settings.Storage.LeaveFoundCommand}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <TextBlock Text="{Binding Settings.Storage.DataRootCurrent}" FontSize="12" Foreground="{DynamicResource Text2}"
+                   TextWrapping="Wrap" />
+        <TextBlock Text="{Binding Settings.Storage.Status}" FontSize="13" TextWrapping="Wrap"
+                   Foreground="{DynamicResource Text1}"
+                   IsVisible="{Binding Settings.Storage.HasStatus}" />
+        <TextBlock Text="{Binding Settings.Storage.VersionLine}" FontSize="13" Margin="0,6,0,0"
+                   Foreground="{DynamicResource Text1}" />
+        <TextBlock Text="{Binding Settings.Storage.UpdateNote}" FontSize="13"
+                   Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+        <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
+          <!-- design 08, U18: an outlined button; checking for updates is not this page's main action -->
+          <Button Name="CheckUpdate" Classes="mini" HorizontalAlignment="Left"
+                  Content="{Binding Settings.Storage.CheckUpdateLabel}"
+                  Command="{Binding Settings.Storage.CheckUpdateCommand}" />
+          <Button Name="OpenUpdates" Classes="mini" HorizontalAlignment="Left"
+                  Content="{Binding Settings.Storage.OpenUpdatesLabel}"
+                  IsVisible="{Binding Settings.Storage.HasNewProgram}"
+                  Command="{Binding Settings.Storage.OpenUpdatesCommand}" />
+          <Button Name="DownloadUpdate" Classes="mini" HorizontalAlignment="Left"
+                  Content="{Binding Settings.Storage.DownloadUpdateLabel}"
+                  IsVisible="{Binding Settings.Storage.CanDownload}"
+                  Command="{Binding Settings.Storage.DownloadUpdateCommand}" />
+          <Button Name="StopDownload" Classes="mini" HorizontalAlignment="Left"
+                  Content="{Binding Settings.Storage.StopDownloadLabel}"
+                  IsVisible="{Binding Settings.Storage.IsDownloading}"
+                  Command="{Binding Settings.Storage.StopDownloadCommand}" />
+        </WrapPanel>
+        <ProgressBar Name="UpdateProgress" Minimum="0" Maximum="100" Height="6" HorizontalAlignment="Stretch"
+                     Value="{Binding Settings.Storage.DownloadPercent}"
+                     IsVisible="{Binding Settings.Storage.IsDownloading}" />
+        <TextBlock Name="UpdateLine" Text="{Binding Settings.Storage.UpdateLine}" FontSize="13" TextWrapping="Wrap"
+                   Foreground="{DynamicResource Text1}"
+                   IsVisible="{Binding Settings.Storage.HasUpdateLine}" />
+      </StackPanel>
+
+      <v:SettingsMove Name="SettingsMoveSection" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

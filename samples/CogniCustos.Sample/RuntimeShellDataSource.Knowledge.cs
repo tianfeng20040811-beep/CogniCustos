@@ -12,20 +12,34 @@ public sealed partial class RuntimeShellDataSource
     /// <summary>A material holds at most this many pages (R8).</summary>
     private const int MaxPages = 3000;
 
-    private readonly ConcurrentDictionary<string, List<MaterialText>> _previews = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, List<ReadFile>> _previews = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A file read for the preview, with its size and SHA-256 taken when it was read (design 46, 2-3 R1), and, for a file taken
+    /// out of mail, its path below mail-files (design 55, R22).
+    /// </summary>
+    private sealed record ReadFile(MaterialText Text, long? Bytes, string? Sha256, string? MailFile = null);
+
+    /// <summary>Design 55, R22: what a material from mail keeps in source_ref, before its path below mail-files.</summary>
+    private const string MailFileRef = "mailfile:";
 
     private SqliteKnowledgeBase? KnowledgeStore => _rt.KnowledgeStore;
 
     private KnowledgeOrigin OriginOf(KnowledgeDocument d) =>
         d.Kind == "review" ? KnowledgeOrigin.ReviewSheet
         : d.Kind == "summary" ? KnowledgeOrigin.AiSummary
+        : d.Kind == PageWords.Recording ? KnowledgeOrigin.Recording // design 47, 3-7
+        : d.SourceRef is { } f && f.StartsWith(MailFileRef, StringComparison.Ordinal) ? KnowledgeOrigin.MailFile // design 55, R22
         : ReadTextOf(d) is { } read ? read.Origin
         : d.SourceRef is { } h && h.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? KnowledgeOrigin.Portal
         : d.SourceRef == "knowledge.json" ? KnowledgeOrigin.Legacy
         : KnowledgeOrigin.Local;
 
-    /// <summary>The file behind a material: its path, or a portal file re-found under the current data folder (in Core since design 31, step 12).</summary>
-    private string? FileOf(KnowledgeDocument d) => KnowledgeFiles.Find(d, _rt.Root);
+    /// <summary>
+    /// The file behind a material: its path, or a portal file re-found under the current data folder (in Core since design 31, step 12),
+    /// or a file from mail re-found there (design 55, R30).
+    /// </summary>
+    private string? FileOf(KnowledgeDocument d) => KnowledgeFiles.Find(d, _rt.Root); // R30 is in Find since 待定 1016
 
     /// <summary>
     /// 12-17, the coordinator's second knowledge fix: a material put in with 收录 is the mail or page that was read, never the
@@ -60,17 +74,19 @@ public sealed partial class RuntimeShellDataSource
         var portalRoot = Path.GetFullPath(Path.Combine(_rt.Root, "portal-files"));
         var from = origin switch
         {
-            KnowledgeOrigin.Local => d.Path,
+            KnowledgeOrigin.Local or KnowledgeOrigin.MailFile or KnowledgeOrigin.Recording => file ?? d.Path, // where it is now (design 49, 5-4 R7)
             KnowledgeOrigin.Portal => Uri.TryCreate(d.SourceRef, UriKind.Absolute, out var u) ? u.Host : d.SourceRef,
             KnowledgeOrigin.Mail or KnowledgeOrigin.Web or KnowledgeOrigin.PortalPage => read?.From,
             _ => null,
         };
-        var changed = origin == KnowledgeOrigin.Local && file is not null
-                      && File.GetLastWriteTime(file) > d.ImportedAt.LocalDateTime.AddSeconds(2);
-        return new KnowledgeDocumentInfo(d.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), read?.Name ?? d.Name, origin, d.Path, from,
-            file is not null && DocumentOpener.IsSupported(file), d.Path is { Length: > 0 } && file is null, changed,
+        // design 46, 2-3 R2: "changed" only once a look in the background has compared the file (RuntimeShellDataSource.Reimport.cs)
+        var changed = file is not null && FileChangedOf(d);
+        return new KnowledgeDocumentInfo(d.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), read?.Name ?? d.Name, origin, d.Path, from, // the path its questions, last page and review sheet are kept under; opening it finds the file (49 5-4 R7)
+            file is not null && DocumentOpener.IsSupported(file), d.Path is { Length: > 0 } && file is null && origin != KnowledgeOrigin.Recording, changed, // a recording is not needed again (47 3-7, R8)
             d.Pages, d.EmptyPages, d.Passages, -1, d.ImportedAt.LocalDateTime, origin != KnowledgeOrigin.ReviewSheet,
-            file is not null && Path.GetFullPath(file).StartsWith(portalRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+            file is not null && Path.GetFullPath(file).StartsWith(portalRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
+            KnowledgeFiles.CourseOf(d.Name, d.Path), d.Kind == "textbook", // design 46, 2-3 R6: the list's filters
+            d.Cloud); // design 55, R22
     }
 
     public IReadOnlyList<KnowledgeDocumentInfo> KnowledgeDocuments() =>
@@ -90,7 +106,7 @@ public sealed partial class RuntimeShellDataSource
             var chosen = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var trimmed = chosen.Count > 10;
             if (trimmed) chosen = chosen.Take(10).ToList();
-            var texts = new List<MaterialText>();
+            var texts = new List<ReadFile>();
             var items = new List<KnowledgeImportItem>();
             for (var i = 0; i < chosen.Count; i++)
             {
@@ -102,7 +118,10 @@ public sealed partial class RuntimeShellDataSource
                 progress?.Report(new KnowledgeReadProgress(file, chosen.Count, name, 0, 0, office));
                 var pageProgress = new Progress<(int Done, int Total)>(p =>
                     progress?.Report(new KnowledgeReadProgress(file, chosen.Count, name, p.Done, p.Total, false)));
-                var text = MaterialReader.Read(path, _rt.Root, pageProgress, ct);
+                // design 49, 5-4 R7: read from where the file is now, and keep the path the records know it by
+                var disk = MovedMaterials.Resolve(path, _rt.Root) ?? path;
+                var text = MaterialReader.Read(disk, _rt.Root, pageProgress, ct);
+                if (disk != path) text = text with { Path = path, Name = name };
                 // 12-07: pages without text (a scan, screenshots saved as PDF) are read from pictures: the built-in text reader
                 // first, the local vision model when that reads too little (12-16 ruling)
                 var pictures = new ImagePagesResult(text.Pages, [], 0, false);
@@ -112,7 +131,7 @@ public sealed partial class RuntimeShellDataSource
                 {
                     var pictureProgress = new DirectProgress<(int Done, int Total)>(p =>
                         progress?.Report(new KnowledgeReadProgress(file, chosen.Count, name, Math.Min(p.Done + 1, p.Total), p.Total, false, true)));
-                    pictures = ImagePageText.FillAsync(path, _rt.Root, text.Pages, (png, c) => _rt.ReadPagePictureAsync(png, c), pictureProgress, ct)
+                    pictures = ImagePageText.FillAsync(disk, _rt.Root, text.Pages, (png, c) => _rt.ReadPagePictureAsync(png, c), pictureProgress, ct)
                         .GetAwaiter().GetResult();
                     if (pictures.ImagePages.Count > 0)
                         text = text with { Pages = pictures.Pages, Problem = MaterialProblem.None };
@@ -128,6 +147,7 @@ public sealed partial class RuntimeShellDataSource
                         MaterialProblem.Unsupported => KnowledgeImportProblem.Unsupported,
                         MaterialProblem.TooLarge => KnowledgeImportProblem.TooLarge,
                         MaterialProblem.NoText => KnowledgeImportProblem.NoText,
+                        MaterialProblem.Protected => KnowledgeImportProblem.Protected,
                         _ => KnowledgeImportProblem.Unreadable,
                     }, 0, 0, [], false, office, NoVision: text.Problem == MaterialProblem.NoText && pictures.VisionMissing));
                     continue;
@@ -139,10 +159,19 @@ public sealed partial class RuntimeShellDataSource
                     continue;
                 }
 
+                // design 55, R22: a file taken out of mail keeps the attachment's own name (the kept copy may be "name (2).pdf")
+                var mailFile = _rt.BelowMailFiles(path);
+                if (mailFile is not null && _rt.MailFiles.NameAt(mailFile) is { Length: > 0 } attachment)
+                    (name, text) = (attachment, text with { Name = attachment });
                 var preview = store.Preview(new MaterialImport(name, "material", path, text.Pages));
-                texts.Add(text);
+                var stamp = KnowledgeFiles.Stamp(disk);
+                texts.Add(new ReadFile(text, stamp?.Bytes, stamp?.Sha256, mailFile));
                 items.Add(new KnowledgeImportItem(path, preview.Name, KnowledgeImportProblem.None, preview.Pages, preview.Passages,
-                    preview.EmptyPages, preview.Replaces, office, ImagePageText.Ranges(pictures.ImagePages), pictures.Skipped));
+                    preview.EmptyPages, preview.Replaces, office, ImagePageText.Ranges(pictures.ImagePages), pictures.Skipped,
+                    FromMail: mailFile is not null,
+                    // Fable 12-17 ⑥: read again, a file from mail starts with the answer it had
+                    WasCloud: mailFile is not null && OldVersionOf(store, path) is { Cloud: true },
+                    WasTextbook: OldVersionOf(store, path) is { Kind: "textbook" })); // design 46, 2-4 R1
             }
 
             var id = Guid.NewGuid().ToString("N");
@@ -153,30 +182,57 @@ public sealed partial class RuntimeShellDataSource
         }, ct);
     }
 
-    public Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, CancellationToken ct = default)
+    public Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, CancellationToken ct = default) => Import(previewId, null, null, ct);
+
+    /// <summary>Design 55, R22: the student's answer to 「云端模型也可以看」 goes with the files from mail.</summary>
+    public Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, bool cloudForMail, CancellationToken ct = default) =>
+        Import(previewId, cloudForMail, null, ct);
+
+    /// <summary>Design 46, 2-4 R1: with the ticks 「这是教材」.</summary>
+    public Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, bool? cloudForMail, IReadOnlySet<string> textbooks, CancellationToken ct = default) =>
+        Import(previewId, cloudForMail, textbooks, ct);
+
+    private Task<KnowledgeImportResult> Import(string previewId, bool? cloudForMail, IReadOnlySet<string>? textbooks, CancellationToken ct)
     {
-        if (KnowledgeStore is not { } store || !_previews.TryRemove(previewId, out var texts))
+        if (KnowledgeStore is not { } store || !_previews.TryGetValue(previewId, out var texts))
             return Task.FromResult(new KnowledgeImportResult([], [], CogniCustos.Ui.Localization.Localizer.Get("Knowledge.Error.Unsupported")));
         return Task.Run(() =>
         {
             var imported = new List<KnowledgeImported>();
             var failed = new List<KnowledgeImportItem>();
             string? failure = null;
-            foreach (var text in texts)
+            foreach (var (text, bytes, sha256, mailFile) in texts)
             {
                 try
                 {
-                    var stored = store.Import(new MaterialImport(text.Name, "material", text.Path, text.Pages));
+                    // design 46, 2-3 R4, R5: what the old version had, read before the swap takes it away
+                    var old = OldVersionOf(store, text.Path);
+                    var oldPages = old is null ? null : store.PageTexts(old.Id);
+                    // design 55, R22: a file from mail is marked so, keeps its name, and a cloud model reads it only when the student
+                    // said so; read again without an answer, it keeps what it had (a new one stays here)
+                    var material = mailFile is null
+                        ? new MaterialImport(text.Name, "material", text.Path, text.Pages) { Bytes = bytes, Sha256 = sha256 }
+                        : new MaterialImport(text.Name, "material", text.Path, text.Pages, SourceRef: MailFileRef + mailFile)
+                        {
+                            Bytes = bytes, Sha256 = sha256, Cloud = cloudForMail ?? (old is null ? false : null),
+                        };
+                    // design 46, 2-4 R1: no tick asked for (an import without the dialog): it stays what it was
+                    material = material with { Textbook = textbooks is null ? null : textbooks.Contains(text.Path), Bold = text.Bold };
+                    var stored = store.Import(material);
+                    var (marks, review) = old is null ? (0, 0) : FollowNewVersion(store, old, oldPages!, stored, text.Pages);
                     imported.Add(new KnowledgeImported(stored.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), stored.Name,
-                        stored.Pages, stored.Passages));
+                        stored.Pages, stored.Passages, marks, review, stored.Kind == "textbook" ? store.TermCount(stored.Id) : -1));
                 }
                 catch (Exception ex)
                 {
-                    failure = ex.Message;
+                    Console.Error.WriteLine($"[kb] {text.Name}: {ex.Message}");
+                    failure = CogniCustos.Ui.Localization.Localizer.WriteFailed(PlainErrors.Say(ex));
                     failed.Add(new KnowledgeImportItem(text.Path, text.Name, KnowledgeImportProblem.Failed, text.Pages.Count, 0, [], false, false));
                 }
             }
 
+            // review 12-23, item 26: nothing written: the text read stays, so the same preview can be confirmed again
+            if (imported.Count > 0) _previews.TryRemove(previewId, out _);
             return new KnowledgeImportResult(imported, failed, failure);
         }, ct);
     }
@@ -212,8 +268,10 @@ public sealed partial class RuntimeShellDataSource
         : document.Name.StartsWith("raw:", StringComparison.Ordinal) ? document.Name : null;
 
     /// <summary>The sources of an answer, as the interface shows them (a mail or page put in with 收录 by its title, 12-17).</summary>
-    internal IReadOnlyList<AnswerSourceInfo> SourcesOf(ChatReply reply) =>
-        reply.Sources.Select(s =>
+    internal IReadOnlyList<AnswerSourceInfo> SourcesOf(ChatReply reply) => SourcesOf(reply.Sources);
+
+    private IReadOnlyList<AnswerSourceInfo> SourcesOf(IReadOnlyList<AnswerSource> sources) =>
+        sources.Select(s =>
         {
             var d = new KnowledgeDocument(s.DocumentId, s.Name, s.Kind, null, 0, [], 0, DateTimeOffset.MinValue, SourceRef: s.SourceRef);
             return new AnswerSourceInfo(s.DocumentId.ToString(System.Globalization.CultureInfo.InvariantCulture), NameOf(d), OriginOf(d),

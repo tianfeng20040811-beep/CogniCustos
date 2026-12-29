@@ -77,8 +77,9 @@ internal static partial class SelfCheck
             ];
             var kinds = six.Select(s => source.AskReplyAsync(s.Ask, new AskProgress()).GetAwaiter().GetResult()?.Route?.Kind ?? "none").ToList();
             var record = source.SandboxRequests(1).FirstOrDefault();
-            // "你好" right after a card was staged is read through the open frame (design 22, R8), so its basis is frame-chat
-            var routeOk = kinds.SequenceEqual(six.Select(s => s.Kind)) && record?.Route is { Kind: "chat", Basis: "small-talk" or "frame-chat" };
+            // "你好" right after a card was staged is read through the open frame (design 22, R8), so its basis is frame-chat; since 12-28 a greeting is answered by the program itself, with no
+            // model asked, and the newest record is that of the card
+            var routeOk = kinds.SequenceEqual(six.Select(s => s.Kind)) && record?.Route is { Kind: "chat", Basis: "small-talk" or "frame-chat" } or { Kind: "planner", Basis: "frame-add" };
             Console.WriteLine($"route    : {string.Join(" ", kinds)}, record keeps the route {record?.Route is not null} ({record?.Route?.Basis}), ok {routeOk}");
             ok &= routeOk;
 

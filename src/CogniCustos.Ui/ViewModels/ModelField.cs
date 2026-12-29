@@ -26,6 +26,9 @@ public sealed class ModelField : ObservableObject
 
     public string Label => Localizer.Get(_labelKey);
 
+    /// <summary>What a screen reader says for the pencil.</summary>
+    public string EditName => Localizer.Get("Sandbox.Edit") + " " + Label;
+
     private readonly bool _secret;
 
     public string Value => _value;

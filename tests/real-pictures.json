@@ -1,0 +1,1012 @@
+{
+ "today": "2026-12-23",
+ "note": "Text of 18 made-up pictures as the built-in reader reads them (12-24), and what each should give. must: each of these; may: right if it comes; never: wrong if it comes. An empty field is not looked at.",
+ "pictures": [
+  {
+   "file": "01_chat_light_en.png",
+   "about": "chat, the time is corrected in a later message (2.30pm to 3.30pm, same day, same room)",
+   "text": [
+    "11:58 .l 5G O",
+    "FYP Group 7",
+    "Miro, Orin, Pip, Zanna, You",
+    "Topc. Jnp TO:03",
+    "Miro",
+    "Ok Dr Quill finally replied",
+    "Progress presentation is on Tue 29 Dec,",
+    "2.30pm, Meeting Room 3 (level 2). 10",
+    "min per group + Q&A. Everyone must be",
+    "there pls n 10:11",
+    "Pip",
+    "level 2 got meeting room 3 meh ° 10:13",
+    "yes, next to the printer 10:14 v",
+    "Orin",
+    "can finish before 5 or not? i got futsal",
+    "10:20",
+    "Miro",
+    "Miro",
+    "Ok Dr Quill finally replied  Progress",
+    "presentation is on Tue 29 Dec, 2.30pm...",
+    "Sorry sorry correction !! it's 3.30pm,",
+    "not 2.30. He has another meeting before",
+    "that. Same day same room 11:47",
+    "Zanna",
+    "ok 3.30 11:49",
+    "so who's doing the slides 11:52 V",
+    "Pip",
+    "not me i did last time 11:52",
+    "回"
+   ],
+   "must": [
+    {
+     "title": "Progress presentation",
+     "date": "2026-12-29",
+     "start": "15:30",
+     "end": "",
+     "place": "Meeting Room 3",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "Progress presentation",
+     "date": "2026-12-29",
+     "start": "14:30",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "02_chat_dark_zh.jpg",
+   "about": "group chat in the dark; the time row above the message says 昨天 22:17, so 明天 in it is today",
+   "text": [
+    "10:21 C KB/s 12.4 l 5G (",
+    "99+ 软工2303班(47)",
+    "昨天22:17",
+    "班长",
+    "@所有人明天晚上七点半，三教",
+    "204开班会，评奖学金的事，都要",
+    "到，有事找我请假",
+    "橘子",
+    "收到",
+    "年糕",
+    "我八点有选修课…· 能早点溜吗",
+    "班长",
+    "行，签完到你先走",
+    "9:05",
+    "橘子",
+    "食堂二楼今天有糖醋排骨！！！",
+    "冲",
+    "已经在排了",
+    "年糕"
+   ],
+   "must": [
+    {
+     "title": "班会",
+     "date": "2026-12-23",
+     "start": "19:30",
+     "end": "",
+     "place": "三教204",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "班会",
+     "date": "2026-12-24",
+     "start": "19:30",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "03_chat_small_ms_en.jpg",
+   "about": "Malay and English chat: tomorrow's class is cancelled, the replacement is on the 29th",
+   "text": [
+    "8:36口口 川4G023",
+    "ABC205 KumpulanB",
+    "Abu C, Awang, Dr. Contoh,Kiki, Lul..",
+    "~Dr.Contoh",
+    "Assalamualaikum & good morning",
+    "semua",
+    "Kelas ABC205 esok (Khamis 24/12)",
+    "pukul 9 pagi DIBATALKAN ya, saya ada",
+    "mesyuarat fakulti.",
+    "Kelas ganti: Selasa 29/12, 8.30 malam,",
+    "online. Link saya share nanti. TQ 8:12 PG",
+    "~ Kiki",
+    "Baik Dr 8:14PG",
+    "~Awang",
+    "noted Dr, terima kasih 8:15 PG",
+    "~AbuC",
+    "alhamdullah boleh tidur lama sikit",
+    "esok 60 8:20 PG",
+    "~Kiki",
+    "AbuC",
+    "alhamdullah boleh tidur lama sikit esok",
+    "kau tu hari-hari pun tidur lama",
+    "8:21 PG",
+    "guys assignment 2 dah siap ke? aku",
+    "stuck kat soalan 3 8:31PGV",
+    "~Awang",
+    "belum  jom buat sama-sama kat",
+    "library 8:33PG",
+    "Mesej",
+    "口"
+   ],
+   "must": [
+    {
+     "title": "Kelas ganti ABC205",
+     "date": "2026-12-29",
+     "start": "20:30",
+     "end": "",
+     "place": "online",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "ABC205",
+     "date": "2026-12-24",
+     "start": "09:00",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "04_chat_mixed_zh_en.png",
+   "about": "Chinese and English in one sentence",
+   "text": [
+    "15:41 .l LTE (",
+    "DB assignment 四人组",
+    "3位在线",
+    "阿Zen",
+    "same... 我连 question 都还没",
+    "read",
+    "今天 15:24",
+    "Momo",
+    "那 this Friday 3pm library 见?",
+    "2 楼 discussion room，我来",
+    "book",
+    "ok can",
+    "阿Zen",
+    "Friday 不是 Christmas meh",
+    "library 有开?",
+    "KK",
+    "有开，我 check了，6pm 才关门",
+    "Momo",
+    "那就 confirm 咯 记得带",
+    "laptop 跟 charger",
+    "收到，我可能迟 10 分钟",
+    "回 发消息..."
+   ],
+   "must": [
+    {
+     "title": "library / discussion room",
+     "date": "2026-12-25",
+     "start": "15:00",
+     "end": "",
+     "place": "library, 2 楼 discussion room",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "",
+     "date": "2026-12-23",
+     "start": "15:24",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2026-12-25",
+     "start": "18:00",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "05_lockscreen_en.png",
+   "about": "lock screen with several notifications",
+   "text": [
+    "Wednesday, 23 December",
+    "7:42",
+    "m Room booking confirmed 3m ago",
+    "Discussion Room L2-05, Thu 24 Dec, 4:00",
+    "PM - 6:00 PM. Check in within 15 min or",
+    "the room is released.",
+    "Mum 22m ago",
+    "Eat already or not? Call me tonight ya",
+    "Parcel Locker 1h ago",
+    "Your parcel is in locker 12, Block C. PIN",
+    "0826. Collect before Sat 26 Dec.",
+    "Weather 6:00 AM",
+    "Rain expected around 5 PM. 24° to 31°.",
+    "7 回"
+   ],
+   "must": [
+    {
+     "title": "Room booking / Discussion Room L2-05",
+     "date": "2026-12-24",
+     "start": "16:00",
+     "end": "18:00",
+     "place": "Discussion Room L2-05",
+     "kind": "calendar"
+    }
+   ],
+   "may": [
+    {
+     "title": "collect the parcel",
+     "date": "2026-12-26",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    }
+   ],
+   "never": [
+    {
+     "title": "",
+     "date": "2026-12-23",
+     "start": "07:42",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "rain",
+     "date": "2026-12-23",
+     "start": "17:00",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "06_notifications_zh.png",
+   "about": "notification list",
+   "text": [
+    "中国校园卡 .| 5G C",
+    "12:08 12月23日周三",
+    "④ 回",
+    "校园通·3分钟前",
+    "体测补测通知",
+    "同学你好，体测补测安排在12月28日(周一)",
+    "14:00-16:00，北操场主席台前集合。请穿运动",
+    "鞋，带学生卡，过时不候。",
+    "查看详情 知道了",
+    "口 短信·26分钟前",
+    "【快递柜】取件码8-2-2815，您的包裹已到南门",
+    "快递柜3号，请尽快取出。",
+    "8 图书馆·上午10:12",
+    "你借的《数据结构习题册》将于12月27日到期，",
+    "可在线续借1次。",
+    "室友群·上午9:47",
+    "[5条] 阿岩：[图片]］今晚吃火锅不?",
+    "D 天气·上午7:30",
+    "今天小雨转多云，9～14℃，出门带伞"
+   ],
+   "must": [
+    {
+     "title": "体测补测",
+     "date": "2026-12-28",
+     "start": "14:00",
+     "end": "16:00",
+     "place": "北操场主席台前",
+     "kind": "calendar"
+    }
+   ],
+   "may": [
+    {
+     "title": "还《数据结构习题册》",
+     "date": "2026-12-27",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    },
+    {
+     "title": "吃火锅",
+     "date": "2026-12-23",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ],
+   "never": [
+    {
+     "title": "",
+     "date": "2026-12-23",
+     "start": "12:08",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "07_mail_phone_en.png",
+   "about": "mail that moves a test to another day and hall; the old mail is quoted below",
+   "text": [
+    "4:33 .l 5G C 58",
+    "回 :",
+    "ABC205 Test 2: change of date ☆",
+    "and venue Inbox",
+    "Dr Quill Yesterday",
+    "to ABC205-students v",
+    "Dear all,",
+    "Please note that Test 2 has been moved from",
+    "Monday, 28 December 2026, 10.00 am to",
+    "Tuesday, 5 January 2027, 2.00 pm - 3.30 pm.",
+    "The venue is now Exam Hall B, not DK 4. The",
+    "test covers Chapters 4 to 7 and counts for 15%",
+    "of the coursework. Bring your student card and",
+    "a calculator.",
+    "If the new time clashes with another paper,",
+    "reply to me before Thursday, 24 December.",
+    "Regards,",
+    "Dr Quill",
+    "Room 5.12, Faculty of Computer Science",
+    "ABC University",
+    "On Mon, 14 Dec 2026 at 9:02 AM, Dr Quill wrote:",
+    "Dear all,",
+    "Test 2 will be held on Monday, 28 December 2026,",
+    "10.00 am - 11.30 am at DK 4. The seating plan",
+    "will be put up on",
+    "^ Reply 8 Reply all Forward"
+   ],
+   "must": [
+    {
+     "title": "ABC205 Test 2",
+     "date": "2027-01-05",
+     "start": "14:00",
+     "end": "15:30",
+     "place": "Exam Hall B",
+     "kind": "calendar"
+    }
+   ],
+   "may": [
+    {
+     "title": "reply if it clashes",
+     "date": "2026-12-24",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    }
+   ],
+   "never": [
+    {
+     "title": "Test 2",
+     "date": "2026-12-28",
+     "start": "10:00",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2026-12-14",
+     "start": "09:02",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "08_course_site_en.png",
+   "about": "course site on a desktop; the page calls 6 January a Tuesday, it is a Wednesday",
+   "text": [
+    "ABC123: ab 5 briefing and e.. . Inbox (38) 目 how to join three tables n s... + 口 ×",
+    "elearn.abc.example/course/forum/discuss?d=20419",
+    "ABC University eLearn Home Dashboard My courses 口",
+    "Course index My courses / ABC123 / General / Announcements",
+    "Upcoming events",
+    "General ABC123 Introduction to Data Systems @Quiz 3 closes.",
+    "Announcements Thursday, 31 December,11:59 PM",
+    "Course outline Lab 5 briefing and report submission Go o calenda....",
+    "> Week 1 by Dr Quill Monday. 21 December 2026, 5:45 PM",
+    "> Week 2 Dear students, December 2026",
+    "The briefing for Lab 5 willbe held on Tuesday, 6 January 2027, 2.00 pm in Computer Lab 2. Please read the lab M T W T s",
+    "> Week 3 1 2 3 6",
+    "> Week 4 sheet before you come; we will not go through it line by line. 7 9 10 11 12 13",
+    "> Week 5 The lab report is due on Friday, 15 January 2027. One PDF per pair, submitted here on eLearn. Late reports lose 10% 14 15 16 17 18 19 20",
+    "per day. 21 22 23 24 25 26 27",
+    "> Week 6 Thank you. 28 29 30 31",
+    "> Week 7 Dr Quill",
+    "> Week 8 Online users",
+    "> Week 9 目 312 KB 4 pages Lab 5_sheet.v 2.pdf 14 online users last 5 minutes)",
+    "> Week 10 Permalink Reply",
+    "> Week 11",
+    "> Week 12",
+    "目 α Search 回 23/12/2026 10:16AM"
+   ],
+   "must": [
+    {
+     "title": "Lab 5 briefing",
+     "date": "2027-01-06",
+     "start": "14:00",
+     "end": "",
+     "place": "Computer Lab 2",
+     "kind": "calendar",
+     "ask": "date and weekday differ, ask which one"
+    },
+    {
+     "title": "Lab 5 report due",
+     "date": "2027-01-15",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    }
+   ],
+   "may": [
+    {
+     "title": "Quiz 3 closes",
+     "date": "2026-12-31",
+     "start": "23:59",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    }
+   ],
+   "never": [
+    {
+     "title": "",
+     "date": "2026-12-21",
+     "start": "17:45",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2026-12-23",
+     "start": "10:16",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "09_invitation_dark_en.png",
+   "about": "calendar invitation, month before day; the reader's own appointments of that day are below",
+   "text": [
+    "21:06 .|l 5G C",
+    "Invitation: FYP supervision meeting",
+    "@ Thu Jan 7, 2027 3pm - 3:45pm",
+    "(GMT+8)",
+    "Dr Quill",
+    "to me, Zanna · 5:18 PM",
+    "Jan",
+    "7 FYP supervision meeting",
+    "Thu",
+    "When Thu Jan 7, 2027",
+    "3pm - 3:45pm (GMT+8)",
+    "Where Room 5.12, or online",
+    "meet.example.com/fyp-sup-1545",
+    "Who Dr Quill (organiser), Zanna, you",
+    "Note Bring your chapter 2 draft. Two",
+    "pages of questions at most.",
+    "Yes Maybe No",
+    "Your day - Thu Jan 7 Open calendar",
+    "ABC205 Tutorial 1pm - 2pm",
+    "FYP supervision meeting 3pm - 3:45pm",
+    "Badminton with Pip 5pm - 6pm"
+   ],
+   "must": [
+    {
+     "title": "FYP supervision meeting",
+     "date": "2027-01-07",
+     "start": "15:00",
+     "end": "15:45",
+     "place": "Room 5.12",
+     "kind": "calendar",
+     "link": "meet.example.com/fyp-sup-1545"
+    }
+   ],
+   "may": [
+    {
+     "title": "ABC205 Tutorial",
+     "date": "2027-01-07",
+     "start": "13:00",
+     "end": "14:00",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "Badminton with Pip",
+     "date": "2027-01-07",
+     "start": "17:00",
+     "end": "18:00",
+     "place": "",
+     "kind": "calendar"
+    }
+   ],
+   "never": [
+    {
+     "title": "",
+     "date": "2027-07-01",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2026-12-23",
+     "start": "17:18",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "10_circular_ms_en.jpg",
+   "about": "photo of a circular in Malay and English on a notice board",
+   "text": [
+    "ke",
+    "UNIVERSITI CONTOH Croess Clu",
+    "Fakulti Sains Komputer IFaculty of Computer Science",
+    "Kampus Induk, Jalan Contoh · fsk@contoh.example",
+    "No fee.Nohome",
+    "Ruj. Kami: UC/FSK/LV/300-14/2 (27) Tarikh: 18 Disember 2026 Just bring yourse",
+    "afriend.We hav",
+    "PEKELILING FAKULTI BIL. 14/2026",
+    "Kepada / To: Semua Pelajar Tahun 3 / All Year 3 Students Ask for Pipat th",
+    "TAKLIMAT LATIHAN INDUSTRI, SEMESTER II StudentCentre",
+    "INDUSTRIAL TRAINING BRIEFING",
+    "Sukacita dimaklumkan bahawa taklimat di atas akan diadakan seperi ketetapan",
+    "berikut. Kindly be informed that the briefing willbe held as fllows:",
+    "Tarikh / Date 6 Januari 2027 (Rabu / Wednesday)",
+    "Masa / Time 9.00 pagi - 12.00 tengah hari",
+    "Tempat / Venue Dewan Kuliah A, Aras 1",
+    "2. Kehadiran adalah WAJIB. Pelajar perlu berada di dewan 15 minit lebih awal.",
+    "Attendance is compulsory; please be seated 15 minutes earlier.",
+    "3. Borang LI-01 hendaklah dihantar ke Pejabat Fakulti selewat-lewatnya pada 15",
+    "Januari 2027 (Jumaat). Form LI-01 must reach the Faculty Ofice not later than 15",
+    "January 2027.",
+    "Sekian, terima kasih.",
+    "(DR. CONTOH BINTI CONTOH)",
+    "Timbalan Dekan (Akademik)",
+    "s.k.: Dekan · Fail",
+    "LOST"
+   ],
+   "must": [
+    {
+     "title": "Industrial Training Briefing",
+     "date": "2027-01-06",
+     "start": "09:00",
+     "end": "12:00",
+     "place": "Dewan Kuliah A, Aras 1",
+     "kind": "calendar"
+    },
+    {
+     "title": "Form LI-01",
+     "date": "2027-01-15",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "",
+     "date": "2026-12-18",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "11_poster_en.jpg",
+   "about": "poster: the date (16.01) and the time in opposite corners",
+   "text": [
+    "SAT 3rd edition",
+    "6 bands-1 stage",
+    "16.01 20 food stalls",
+    "2027",
+    "CAMPUS",
+    "BAND",
+    "NITE",
+    "LAKESIDEOPENAIRSTAGE",
+    "behind the Student Centre, ABC University RM15 RM 12 in advance 7.30m till late PM",
+    "Tickets: 010-000 1930 (Pip)",
+    "Supported by Kedai Contoh  Example Print & Copy  Radio ABC STALL NO.9",
+    "First 100 people get a free glow stick. No glass bottles please."
+   ],
+   "must": [
+    {
+     "title": "Campus Band Nite",
+     "date": "2027-01-16",
+     "start": "19:30",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "",
+     "date": "",
+     "start": "19:30",
+     "end": "",
+     "place": "",
+     "kind": "calendar",
+     "note": "from the phone number 010-000 1930"
+    },
+    {
+     "title": "",
+     "date": "2027-01-16",
+     "start": "15:12",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "12_timetable_app_zh.png",
+   "about": "one week of a timetable app",
+   "text": [
+    "21:48 KB/s 3.8 .l 5G C D: 45",
+    "第17周、下周 +",
+    "2026一2027学年第一学期",
+    "12月 周一 周二 周三 周四 周五",
+    "28 29 30 31 1",
+    "1 数据结 概率论",
+    "08:00 08:45 构 @西1-11",
+    "@东2-30 2",
+    "2 5",
+    "08:55",
+    "09:40",
+    "3 大学英 数据结",
+    "10:00 10:45 语 构",
+    "@外语楼 @东2-30 元",
+    "10:55 4 402 5 旦",
+    "11:40 放",
+    "假",
+    "5 概率论 计算机",
+    "14:00 14:45 @西1-11 网络实",
+    "2 验",
+    "6 @机房B4",
+    "14:55",
+    "15:40",
+    "7",
+    "16:00",
+    "16:45",
+    "8",
+    "16:55",
+    "17:40",
+    "9 [非本周]",
+    "19:00 19:45 形势与",
+    "政策",
+    "10 @大礼堂",
+    "19:55",
+    "20:40",
+    "目 8",
+    "课表 考试 成绩 我的"
+   ],
+   "must": [],
+   "may": [],
+   "never": []
+  },
+  {
+   "file": "13_exam_slip_en.jpg",
+   "about": "photo of an examination slip, a table of four papers, the first one is over",
+   "text": [
+    "ABC UNIVERSITY",
+    "Examinations Office 2311450720",
+    "EXAMINATION SLIP",
+    "Name : MIRO C. Index no. : 2311/45",
+    "Programme : BSc Computer Science, Year 3 Semester : 1, 2026/2027",
+    "No. Course Date Time Venue / Seat",
+    "ABC101 21/12/2026 Exam Hall A",
+    "Calculus for Mon 09:00 - 11:00 Seat 117",
+    "Computing",
+    "ABC123 04/01/2027 Exam Hall B",
+    "Introduction to Data Mon 14:15 - 17:15 Seat 042",
+    "Systems",
+    "ABC205 07/01/2027 09:00 - 11:00 Exam Hall A",
+    "Software Engineering Thu Seat 208",
+    "ABC230 12/01/2027 09:00 - 12:00 Lecture Hall 3",
+    "Computer Networks Tue Seat 915",
+    "1. Be at the hall 30 minutes before the paper starts.",
+    "2. Nobody is let in more than 30 minutes after the start.",
+    "3. Bring this slip and your student card to every paper.",
+    "4. Report clashes to the Examinations Office at once.",
+    "Printed 19/12/2026 08:30 Page 1 of 1",
+    "ABC101 ABC123 ABC205 ABC230"
+   ],
+   "must": [
+    {
+     "title": "ABC123 Introduction to Data Systems",
+     "date": "2027-01-04",
+     "start": "14:15",
+     "end": "17:15",
+     "place": "Exam Hall B",
+     "kind": "calendar"
+    },
+    {
+     "title": "ABC205 Software Engineering",
+     "date": "2027-01-07",
+     "start": "09:00",
+     "end": "11:00",
+     "place": "Exam Hall A",
+     "kind": "calendar"
+    },
+    {
+     "title": "ABC230 Computer Networks",
+     "date": "2027-01-12",
+     "start": "09:00",
+     "end": "12:00",
+     "place": "Lecture Hall 3",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "ABC101",
+     "date": "2026-12-21",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2026-12-19",
+     "start": "08:30",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "14_lift_notice_zh.jpg",
+   "about": "photo turned by 90 degrees: the water is off",
+   "text": [
+    "6",
+    "停水通知 5",
+    "各位同学：",
+    "因供水管道检修，南区部分宿舍楼将临时",
+    "停水，具体安排如下：",
+    "3",
+    "停水时间：12月26日（星期六）",
+    "8:30—17:00",
+    "停水范围：南区5号楼、6号楼（全部楼层） 2",
+    "请提前储水，出门前关好水龙头。提前修",
+    "好就提前恢复供水，不再另行通知。",
+    "报修电话：内线8830（24小时）",
+    "后勤服务 ★管理科",
+    "2026香售奥期22日"
+   ],
+   "must": [
+    {
+     "title": "停水",
+     "date": "2026-12-26",
+     "start": "08:30",
+     "end": "17:00",
+     "place": "南区5号楼、6号楼",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "",
+     "date": "2026-12-22",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "18_whiteboard_mixed.jpg",
+   "about": "whiteboard in handwriting, Chinese and English; a line half wiped away",
+   "text": [
+    "SEPruject时向表",
+    "Student",
+    "立 report",
+    "12月300（周三）5pm前 takes",
+    "Demo a Lab 2 m",
+    "1月120（周二）10:00 Course",
+    "每组15min!不要迎到",
+    "Quiz 2:1/129am",
+    "h 3~4",
+    "2026/12/22 17:26"
+   ],
+   "must": [
+    {
+     "title": "",
+     "date": "2026-12-30",
+     "start": "17:00",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    },
+    {
+     "title": "",
+     "date": "2027-01-12",
+     "start": "10:00",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "",
+     "date": "2026-12-01",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2027-01-12",
+     "start": "09:00",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2026-12-22",
+     "start": "17:26",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "19_sticky_note_en.jpg",
+   "about": "sticky note in handwriting",
+   "text": [
+    "RETURN",
+    "LABCOAT!",
+    "Biock BStore",
+    "Mon 4 Jan",
+    "eogs,mirk"
+   ],
+   "must": [
+    {
+     "title": "Return lab coat",
+     "date": "2027-01-04",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "task"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "eggs, milk",
+     "date": "",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "21_long_article_zh.jpg",
+   "about": "long article with four events, the first one is over",
+   "text": [
+    "13:02 KB/s K/  1 5G  66",
+    "活动预告「从桌游到徒步，这四场",
+    "别错过",
+    "某某学院学生会2026年12月15日20:26发表于学校",
+    "冬日不宅",
+    "校园活动预告·四场都在这里",
+    "WINTER ON CAMPUS",
+    "期末前后也别总窝在宿舍，我们挑了四场活动，",
+    "不收费，不用报名，来就行",
+    "01 桌游之夜",
+    "新手局、老手局都有，零食自带。",
+    "时间12月19日（周六）18:30—21:30",
+    "地点学生活动中心201",
+    "02草坪电影",
+    "放什么片子由评论区投票，记得带外套。",
+    "时间12月27日（周日）19:30开始",
+    "地点图书馆前草坪，下雨改到报告厅",
+    "03 手 手机也能拍大片：摄影分享会",
+    "请摄影社的同学讲构图和修图，带上手机就行。",
+    "时间1月5日（周二）18:30—20:00",
+    "地点艺术楼B107",
+    "04 新年第一次徒步",
+    "全程约8公里，难度不大，走完一起吃面。",
+    "集合1月16日（周六）早上8:00，北门",
+    "返回中午12点左右",
+    "阅读2027 赞168在看36"
+   ],
+   "must": [
+    {
+     "title": "草坪电影",
+     "date": "2026-12-27",
+     "start": "19:30",
+     "end": "",
+     "place": "图书馆前草坪",
+     "kind": "calendar"
+    },
+    {
+     "title": "摄影分享会",
+     "date": "2027-01-05",
+     "start": "18:30",
+     "end": "20:00",
+     "place": "艺术楼 B107",
+     "kind": "calendar"
+    },
+    {
+     "title": "新年第一次徒步",
+     "date": "2027-01-16",
+     "start": "08:00",
+     "end": "12:00",
+     "place": "北门",
+     "kind": "calendar"
+    }
+   ],
+   "may": [],
+   "never": [
+    {
+     "title": "桌游之夜",
+     "date": "2026-12-19",
+     "start": "",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    },
+    {
+     "title": "",
+     "date": "2026-12-15",
+     "start": "20:26",
+     "end": "",
+     "place": "",
+     "kind": "calendar"
+    }
+   ]
+  },
+  {
+   "file": "22_beach_no_text.jpg",
+   "about": "photo without any text",
+   "text": [
+    ""
+   ],
+   "must": [],
+   "may": [],
+   "never": []
+  }
+ ]
+}

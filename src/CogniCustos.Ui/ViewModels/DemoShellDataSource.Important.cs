@@ -28,6 +28,16 @@ public sealed partial class DemoShellDataSource
         return null;
     }
 
+    /// <summary>Tests: a summary every listed mail has, in this language (the sample has no model, so it has none); null when there is none.</summary>
+    public (string Text, string Language)? MailSummaryForTests { get; set; }
+
+    /// <summary>Tests: what a rewrite brings back; null fails.</summary>
+    public string? MailRewriteForTests { get; set; }
+
+    public Task<MailListedInfo?> RewriteMailSummaryAsync(string mailKey, CancellationToken ct = default) =>
+        Task.FromResult(MailRewriteForTests is { } text && ListedDemo().FirstOrDefault(x => KeyOf(x.Mail) == mailKey) is { Info: { } info }
+            ? info with { Summary = text, SummaryState = MailSummaryState.Ready, SummaryLanguage = CogniCustos.Ui.Localization.Localizer.Current } : null);
+
     public DateTime? ImportantSince() => _importantSince;
 
     public ImportantAddResult AddImportantSender(string raw)
@@ -40,11 +50,73 @@ public sealed partial class DemoShellDataSource
             : entry.Length is >= 2 and <= 64;
         if (!ok) return ImportantAddResult.Bad;
         if (_important.Any(e => string.Equals(e, entry, StringComparison.OrdinalIgnoreCase))) return ImportantAddResult.Same;
+        if (_notRead.Contains(entry)) return ImportantAddResult.NotRead;
         if (_important.Count >= 20) return ImportantAddResult.Full;
         _important.Add(entry);
         _importantSince ??= DateTime.Today.AddDays(-30);
         return ImportantAddResult.Added;
     }
+
+    /// <summary>Design 48, 4-6 d: the demo mails have tags (off until a scene turns it on: the demo mails are a course's own).</summary>
+    public bool ShowMailTags { get; set; }
+
+    private readonly List<string> _trusted = [];
+
+    public IReadOnlyList<string> TrustedMailSenders() => _trusted.ToList();
+
+    public bool TrustMailSender(string address)
+    {
+        if (!address.Contains('@')) return false;
+        if (!_trusted.Contains(address)) _trusted.Add(address);
+        return true;
+    }
+
+    public bool ForgetTrustedMailSender(string address) => _trusted.Remove(address);
+
+    private MailDoubt DemoDoubt(DemoMailSet.DemoMail mail) => !ShowMailTags || _trusted.Contains(mail.SenderAddress) ? MailDoubt.None
+        : mail.File switch { "04-urgent.eml" => MailDoubt.Suspicious, "03-registration.eml" => MailDoubt.Ad, _ => MailDoubt.None };
+
+    private bool _mailWatch;
+
+    public bool MailWatch() => _mailWatch;
+
+    public void SetMailWatch(bool on) => _mailWatch = on;
+
+    private readonly List<string> _notRead = [];
+
+    public IReadOnlyList<string> NotReadSenders() => _notRead.ToList();
+
+    public NotReadAddResult AddNotReadSender(string raw)
+    {
+        var entry = (raw ?? string.Empty).Trim().ToLowerInvariant();
+        if (!Regex.IsMatch(entry, @"^[^@\s]*@[a-z0-9-]+(\.[a-z0-9-]+)+$")) return NotReadAddResult.Bad;
+        if (_notRead.Contains(entry)) return NotReadAddResult.Same;
+        if (_important.Contains(entry)) return NotReadAddResult.Important;
+        if (_notRead.Count >= 20) return NotReadAddResult.Full;
+        _notRead.Add(entry);
+        return NotReadAddResult.Added;
+    }
+
+    public bool RemoveNotReadSender(string entry) => _notRead.Remove(entry);
+
+    private readonly List<string> _adWords = [];
+
+    public IReadOnlyList<string> AdWords() => _adWords.ToList();
+
+    public AdWordAddResult AddAdWord(string raw)
+    {
+        var word = (raw ?? string.Empty).Trim();
+        if (word.Length is < 2 or > 20) return AdWordAddResult.Bad;
+        if (_adWords.Contains(word, StringComparer.OrdinalIgnoreCase)) return AdWordAddResult.Same;
+        if (_adWords.Count >= 30) return AdWordAddResult.Full;
+        _adWords.Add(word);
+        return AdWordAddResult.Added;
+    }
+
+    public bool RemoveAdWord(string word) => _adWords.Remove(word);
+
+    public IReadOnlyList<bool> CanStopReading(IReadOnlyList<(string Name, string Address)> senders) =>
+        senders.Select(s => !_notRead.Concat(_important).Any(e => e == s.Address || e.StartsWith('@') && s.Address.EndsWith(e, StringComparison.Ordinal))).ToList();
 
     public bool RemoveImportantSender(string entry) =>
         _important.RemoveAll(e => string.Equals(e, entry, StringComparison.OrdinalIgnoreCase)) > 0;
@@ -82,7 +154,7 @@ public sealed partial class DemoShellDataSource
             var mails = listed.Where(x => x.Entry == entry && x.Mail.Sent >= since)
                 .OrderByDescending(x => x.Mail.Sent)
                 .Select(x => new MailSenderMail(KeyOf(x.Mail), x.Mail.Subject, x.Mail.Sent, x.Mail.SenderAddress,
-                    x.Info.Card == MailCardState.Waiting ? MailVerdict.Card : MailVerdict.Routine, x.Info))
+                    x.Info.Card == MailCardState.Waiting ? MailVerdict.Card : MailVerdict.Routine, x.Info) { SenderFlagged = DemoFlagged(x.Mail) })
                 .ToList();
             return new MailSenderGroup(entry, since, mails.Take(30).ToList(), Math.Max(0, mails.Count - 30));
         }).ToList();
@@ -109,7 +181,9 @@ public sealed partial class DemoShellDataSource
                 : MailTopic.Notice;
             var card = expect.StartsWith("card", StringComparison.Ordinal) ? MailCardState.Waiting : MailCardState.None;
             var links = Regex.Matches(m.Body, @"https?://([^/\s]+)").Select(x => x.Groups[1].Value).Distinct().Take(5).ToList();
-            list.Add((entry, m, new MailListedInfo(entry, topic, false, null, MailSummaryState.NoModel, null, null, null, links, m.Attachments, card)));
+            list.Add((entry, m, new MailListedInfo(entry, topic, false, MailSummaryForTests?.Text,
+                MailSummaryForTests is null ? MailSummaryState.NoModel : MailSummaryState.Ready, null, null, null, links, m.Attachments, card)
+                { SummaryLanguage = MailSummaryForTests?.Language }));
         }
 
         return list;

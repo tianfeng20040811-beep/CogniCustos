@@ -45,6 +45,7 @@ public static class MailListedText
         MailCardState.Waiting => Localizer.Get("Mail.State.Waiting"),
         MailCardState.Confirmed => Localizer.Get("Mail.State.Confirmed"),
         MailCardState.Dismissed => Localizer.Get("Mail.State.Dismissed"),
+        MailCardState.Undone => Localizer.Get("Chat.Card.Undone"),
         _ => Localizer.Get("Mail.Report.Verdict." + verdict),
     };
 }
@@ -91,7 +92,8 @@ public sealed class ImportantSendersViewModel : ObservableObject
 
     public ImportantSendersViewModel()
     {
-        AddCommand = new RelayCommand(() => Add(_input));
+        AddCommand = new RelayCommand(AddTyped);
+        PutBackCommand = new RelayCommand(() => { if (_removed.Length > 0) Add(_removed); });
         SaveSinceCommand = new RelayCommand(SaveSince);
     }
 
@@ -99,6 +101,20 @@ public sealed class ImportantSendersViewModel : ObservableObject
     public ObservableCollection<RecentSenderRow> Candidates { get; } = [];
     public RelayCommand AddCommand { get; }
     public RelayCommand SaveSinceCommand { get; }
+
+    /// <summary>移除 takes an entry off at once; until the next change to the list one press puts it back (review 12-24).</summary>
+    public RelayCommand PutBackCommand { get; }
+
+    private string _removed = string.Empty;
+    public bool HasRemoved => _removed.Length > 0;
+    public string RemovedText => _removed.Length > 0 ? string.Format(Localizer.Get("Mail.Imp.Removed"), _removed) : string.Empty;
+
+    private void ShowRemoved(string entry)
+    {
+        _removed = entry;
+        OnPropertyChanged(nameof(HasRemoved));
+        OnPropertyChanged(nameof(RemovedText));
+    }
 
     /// <summary>The input box: an address, a display name or @domain.</summary>
     public string Input
@@ -158,6 +174,55 @@ public sealed class ImportantSendersViewModel : ObservableObject
         foreach (var name in new[] { nameof(HasCandidates), nameof(HasEntries), nameof(CountText) }) OnPropertyChanged(name);
     }
 
+    /// <summary>
+    /// 添加 (待定 1984): the box can hold several entries. Each is added on its own; what could not be added is named and stays in
+    /// the box, one already on the list is not an error when others came with it.
+    /// </summary>
+    private void AddTyped()
+    {
+        var entries = Split(_input);
+        if (entries.Count <= 1)
+        {
+            if (Add(entries.Count == 1 ? entries[0] : _input) == ImportantAddResult.Added) Input = string.Empty;
+            return;
+        }
+
+        List<string> bad = [], over = [], notRead = [];
+        foreach (var entry in entries)
+            switch (Add(entry))
+            {
+                case ImportantAddResult.Full: over.Add(entry); break;
+                case ImportantAddResult.NotRead: notRead.Add(entry); break; // design 48, 4-6 b
+                case ImportantAddResult.Bad or ImportantAddResult.NotAvailable: bad.Add(entry); break;
+            }
+
+        Input = string.Join(", ", bad.Concat(notRead).Concat(over));
+        ShowError(string.Join(' ', new[] { ("Mail.Imp.Err.Some", bad), ("Mail.Imp.Err.NotReadSome", notRead), ("Mail.Imp.Err.FullSome", over) }
+            .Where(p => p.Item2.Count > 0).Select(p => string.Format(Localizer.Get(p.Item1), string.Join(", ", p.Item2)))));
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex QuotedName = new(@"""[^""]*""\s*(?=<)");
+
+    /// <summary>
+    /// The entries typed or pasted into the box: apart at commas, semicolons and new lines, and at spaces when one of the words is an
+    /// address (a display name has spaces of its own). "Name &lt;address&gt;", as mail programs copy it, counts as the address.
+    /// </summary>
+    internal static IReadOnlyList<string> Split(string text)
+    {
+        static bool Address(string word) => word.IndexOf('@') is >= 0 and var at && word.IndexOf('.', at) > at + 1 && !word.EndsWith('.');
+        var entries = new List<string>();
+        foreach (var piece in QuotedName.Replace(text, string.Empty).Split([',', ';', '，', '；', '、', '\r', '\n'],
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var words = piece.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (piece.Contains('<') && piece.Contains('@')) entries.AddRange(words.Where(w => w.Contains('@')).Select(w => w.Trim('<', '>')));
+            else if (words.Length == 1 || !words.Any(Address)) entries.Add(piece);
+            else entries.AddRange(words);
+        }
+
+        return entries.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     /// <summary>R1–R3; the message under the box says why an entry was not added.</summary>
     public ImportantAddResult Add(string raw)
     {
@@ -167,11 +232,13 @@ public sealed class ImportantSendersViewModel : ObservableObject
             ImportantAddResult.Full => Localizer.Get("Mail.Imp.Err.Full"),
             ImportantAddResult.Same => Localizer.Get("Mail.Imp.Err.Same"),
             ImportantAddResult.Bad => Localizer.Get("Mail.Imp.Err.Bad"),
+            ImportantAddResult.NotRead => Localizer.Get("Mail.Imp.Err.NotRead"),
             _ => string.Empty,
         });
         if (result == ImportantAddResult.Added)
         {
             if (string.Equals(raw, _input, StringComparison.Ordinal)) Input = string.Empty;
+            ShowRemoved(string.Empty);
             Reload();
             Changed?.Invoke();
         }
@@ -183,6 +250,7 @@ public sealed class ImportantSendersViewModel : ObservableObject
     {
         if (_source?.RemoveImportantSender(entry) != true) return;
         ShowError(string.Empty);
+        ShowRemoved(entry);
         Reload();
         Changed?.Invoke();
     }
@@ -214,6 +282,7 @@ public sealed class ImportantSendersViewModel : ObservableObject
     {
         if (_error.Length > 0) ShowError(string.Empty);
         OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(RemovedText));
         var rows = Candidates.ToList();
         Candidates.Clear();
         foreach (var row in rows) Candidates.Add(row);

@@ -7,7 +7,7 @@ using CogniCustos.Ui.ViewModels;
 namespace CogniCustos.Ui.Tests;
 
 /// <summary>A reader whose quick actions answer what the test sets, and can be held until the test lets go.</summary>
-internal sealed class QuickReader : IReaderService
+internal sealed partial class QuickReader : IReaderService
 {
     public string Selected { get; set; } = "Generalization lets a use case inherit the behaviour of a parent use case.";
     public Queue<ReaderActionResult> Results { get; } = new();
@@ -25,8 +25,22 @@ internal sealed class QuickReader : IReaderService
     public string PageText(int page) => "page " + page;
     public string TextIn(int page, double x0, double y0, double x1, double y1) => Selected;
     public Task<ReaderOutline> OutlineAsync(CancellationToken ct = default) => Task.FromResult(new ReaderOutline("", []));
-    public Task<string> AskAsync(int page, double x0, double y0, double x1, double y1, string question, CancellationToken ct = default) =>
-        Task.FromResult("**bold** answer\n\n- one\n- two");
+    public async Task<string> AskAsync(int page, double x0, double y0, double x1, double y1, string question, CancellationToken ct = default)
+    {
+        if (Hold is { } hold) await hold.Task;
+        return "**bold** answer\n\n- one\n- two";
+    }
+
+    /// <summary>Design 27, R26: where a source sentence stands, by its words.</summary>
+    public Func<int, string, IReadOnlyList<PageArea>>? Places { get; set; }
+
+    public IReadOnlyList<PageArea> PlaceOf(int page, string quote) => Places?.Invoke(page, quote) ?? [];
+
+    /// <summary>Design 23, S10: what a typed question gets, when set.</summary>
+    public ReaderAnswer? Answered { get; set; }
+
+    public async Task<ReaderAnswer> AskCheckedAsync(int page, double x0, double y0, double x1, double y1, string question, CancellationToken ct = default) =>
+        Answered ?? new ReaderAnswer(await AskAsync(page, x0, y0, x1, y1, question, ct));
 
     public Task<string?> KeyPointAsync(string question, string answer, CancellationToken ct = default)
     {
@@ -55,6 +69,18 @@ internal sealed class QuickReader : IReaderService
         return Task.FromResult(RereadWorks);
     }
 
+    /// <summary>Design 50, C12: whether the model marks, and what one more question gives back (null: nothing).</summary>
+    public bool Marks { get; set; } = true;
+    public bool MarksHighlights => Marks;
+    public Func<string, CancellationToken, Task<string?>>? Mark { get; set; }
+    public List<string> MarkAsked { get; } = [];
+
+    public Task<string?> MarkHighlightsAsync(string answer, string modelId, CancellationToken ct = default)
+    {
+        lock (MarkAsked) MarkAsked.Add(answer);
+        return Mark?.Invoke(answer, ct) ?? Task.FromResult<string?>(null);
+    }
+
     /// <summary>Design 27, R81: the languages a map was asked for, in order.</summary>
     public List<string?> MapLanguages { get; } = [];
 
@@ -75,6 +101,17 @@ internal sealed class QuickReader : IReaderService
         EvidenceCalls++;
         return Evidence?.Invoke(points, ct) ?? Task.FromResult<ReaderEvidenceResult?>(null);
     }
+
+    /// <summary>Design 43 tests: what the page has for a map's short nodes (null: none can be looked for).</summary>
+    public Func<IReadOnlyList<string>, IReadOnlyList<string?>>? Terms { get; set; }
+
+    public IReadOnlyList<string?> TermsOnPage(int page, IReadOnlyList<string> nodes) => Terms?.Invoke(nodes) ?? nodes.Select(_ => (string?)null).ToList();
+
+    /// <summary>Design 46, 2-4 tests: what the textbooks have for a word, and what its translation gives.</summary>
+    public Func<string, IReadOnlyList<ReaderBookTerm>>? Books { get; set; }
+    public Func<ReaderBookTerm, ReaderBookTerm?>? Say { get; set; }
+    public IReadOnlyList<ReaderBookTerm> BookTerms(string selection) => Books?.Invoke(selection) ?? [];
+    public Task<ReaderBookTerm?> SayTermAsync(ReaderBookTerm term, CancellationToken ct = default) => Task.FromResult(Say?.Invoke(term));
 
     public void Close()
     {
@@ -349,7 +386,7 @@ internal static partial class Program
                   && !draft.KeyPoint.Contains('\n') && stub.KeyPoints == 0, "the review item is wrong");
         });
 
-        Test("reader_manage_button_asks_twice_when_results_would_be_lost", (_, _) =>
+        Test("reader_manage_button_asks_twice_while_an_answer_is_being_written", (_, _) =>
         {
             var stub = new QuickReader();
             var vm = QuickReaderVm(stub);
@@ -361,12 +398,69 @@ internal static partial class Program
             vm.QuickButtons[0].RunCommand.Execute(null);
             PumpUntil(() => vm.Exchanges.Count == 1, "the result");
             vm.ManageQuickCommand.Execute(null);
-            Check(opened == 1 && vm.ManageArmed && vm.Status == Localizer.Get("Reader.Quick.Manage.Warn"), "the first press should only warn");
+            Check(opened == 2 && !vm.ManageArmed, "a finished result comes back with the file: no second press");
+
+            stub.Hold = new TaskCompletionSource();
+            vm.QuickButtons[0].RunCommand.Execute(null);
+            vm.ManageQuickCommand.Execute(null);
+            Check(opened == 2 && vm.ManageArmed && vm.Status == Localizer.Get("Reader.Quick.Manage.Warn"), "the first press should only warn");
             vm.SelectRectangle(0.2, 0.2, 0.6, 0.6);
             Check(!vm.ManageArmed, "a new box should cancel the warning");
+            // every other way out asks once too, while the answer is being written (review 12-23, item 23)
+            Check(!vm.ReadyToLeave() && vm.Status == Localizer.Get("Reader.Leave.Warn") && vm.ReadyToLeave(), $"leaving while an answer is written: '{vm.Status}'");
             vm.ManageQuickCommand.Execute(null);
             vm.ManageQuickCommand.Execute(null);
-            Check(opened == 2, "the second press did not go");
+            Check(opened == 3, "the second press did not go");
+            stub.Hold.SetResult();
+            Pump();
+        });
+
+        Test("reader_results_and_question_come_back_with_the_file", (_, w) =>
+        {
+            var file = Path.Combine(Path.GetTempPath(), "cc-kept-" + Guid.NewGuid().ToString("N") + ".pdf");
+            File.WriteAllText(file, "made up");
+            try
+            {
+                var source = new RecordingSource { ReaderOverride = new QuickReader() };
+                var shell = new ShellViewModel(source);
+                shell.Reader.OpenPreview(file);
+                shell.Reader.SelectRectangle(0.1, 0.1, 0.5, 0.5);
+                shell.Reader.QuickButtons[0].RunCommand.Execute(null);
+                PumpUntil(() => shell.Reader.Exchanges.Count == 1, "the result");
+                var result = shell.Reader.Exchanges[0];
+                shell.Reader.Question = "half a question";
+
+                shell.Navigate(NavPage.Calendar);
+                Check(!shell.Reader.IsOpen && shell.Reader.Exchanges.Count == 0, "the page did not close");
+                shell.Reader.OpenPreview("other.pdf");
+                Check(shell.Reader.Exchanges.Count == 0 && shell.Reader.Question.Length == 0, "another file got what belongs to the first");
+                shell.Reader.OpenPreview(file); // straight from one file to the other
+                Check(shell.Reader.Exchanges.SingleOrDefault() == result && shell.Reader.Question == "half a question" && !result.IsLooking,
+                    $"{shell.Reader.Exchanges.Count} results and '{shell.Reader.Question}' came back");
+
+                result.AddToReviewCommand!.Execute(null);
+                PumpUntil(() => result.InReview, "the review sheet");
+                shell.Reader.Close();
+                shell.Reader.OpenPreview(file);
+                Check(result.InReview, "a point still on the sheet lost its mark");
+                shell.Reader.Close();
+                source.Drafts.Clear(); // removed from the sheet meanwhile
+                shell.Reader.OpenPreview(file);
+                Check(!result.InReview && result.CanAddToReview, "it still says it is on the review sheet");
+
+                shell.Reader.Close();
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(5));
+                shell.Reader.OpenPreview(file);
+                Check(shell.Reader.Exchanges.Count == 0, "results of the old text were put beside a changed file");
+
+                shell.Reader.Question = "again";
+                shell.Reader.Close();
+                shell.Reader.Forget(file); // removed from the study list
+                shell.Reader.OpenPreview(file);
+                Check(shell.Reader.Question.Length == 0, "a removed file kept its question");
+                shell.Reader.Close();
+            }
+            finally { File.Delete(file); }
         });
 
         Test("reader_quick_follows_a_language_switch", (vm, _) =>

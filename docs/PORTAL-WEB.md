@@ -105,10 +105,10 @@
 
 ```powershell
 # 抓一页样本（登录窗口 + 保存 HTML + 作业页），给解析器当回归样本
-.\samples\CogniCustos.Sample\bin\Debug\net8.0-windows\CogniCustos.Sample.exe --portal-capture "I:\...\fixtures" "https://elearning.usm.my/sidang2627/my/"
+.\samples\CogniCustos.Sample\bin\Debug\net10.0-windows\CogniCustos.Sample.exe --portal-capture "I:\...\fixtures" "https://elearning.usm.my/sidang2627/my/"
 
 # 离线复算：不登录、不联网，直接对已保存的 HTML 跑抽取
-.\samples\CogniCustos.Sample\bin\Debug\net8.0-windows\CogniCustos.Sample.exe --portal-events "I:\...\fixtures"
+.\samples\CogniCustos.Sample\bin\Debug\net10.0-windows\CogniCustos.Sample.exe --portal-events "I:\...\fixtures"
 
 # 再进一步：把抽出来的事件生成到临时库的待确认里（不碰真实数据）
 ... --portal-events "I:\...\fixtures" --stage --root "I:\...\portal-plan-db"
@@ -151,8 +151,8 @@ ApprovalGate(appliers)   确认后才写；事务 + 归档规则
 
 几个刻意的取舍：
 
-- **登录窗口不在 Core 里**：WebView2 是 Win32 组件，放进 `CogniCustos.Portal.Windows`（`net8.0-windows`），
-  Core 只接受 `PortalCookie[]`。所以 Core/Ui/测试仍是 `net8.0`，自检里能用假会话跑完整的抓取链路。
+- **登录窗口不在 Core 里**：WebView2 是 Win32 组件，放进 `CogniCustos.Portal.Windows`（`net10.0-windows`），
+  Core 只接受 `PortalCookie[]`。所以 Core/Ui/测试仍是 `net10.0`，自检里能用假会话跑完整的抓取链路。
 - **抓取与读取分开**：`PortalFetcher` 不跟重定向，`PortalReader` 才决定跟不跟；这样「每一跳各用自己主机的
   Cookie」是结构上成立的，而不是靠记得清空请求头。
 - **抽取器只认结构，不认语义**：认不出就返回空，由 `PortalCrawler` 的 notes 和扫描状态如实报「一个页面都没读到 /
@@ -237,8 +237,8 @@ schedule_blocks.archived_at / archived_reason / superseded_by
 - **页面结构变化**：抽取器返回空 → 状态行会写「没有识别到事件」；回退方式是 `--portal-events` 对着新样本调规则，
   不需要动抓取层。
 - **登录过期**：扫描会明确报「这一页是登录页」，不会把登录页当正文；重新登录即可。
-- **门户限流**：一次扫描是 1 + 课程数 + 1(upcoming) + ≤20(作业页) 个 GET，且都是顺序请求；
-  若要扩大范围，先在 `PortalCrawler.MaxAssignmentPages` 和 `DefaultMaxPages` 设上限。
+- **门户限流**：一次扫描是 1 + 课程数 + 1(upcoming) + 所选科目的作业页和测验页 个 GET，且都是顺序请求；
+  上限在 `PortalCrawler.DefaultMaxPages`（96 页）和 `MaxRequests`（240 个请求），没读到的页数会写在结果里。
 - **schema 冲突**（多人同时升级）：本次已按「先发布者保留编号、后来者顺延」处理；
   继续遵守这条规则就不会再撞。
 

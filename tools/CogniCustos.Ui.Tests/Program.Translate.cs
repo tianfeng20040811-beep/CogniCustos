@@ -55,12 +55,23 @@ internal static partial class Program
                     $"the call did not carry the answer alone, the language and the same model: {string.Join(" | ", source.Translated)}");
                 Check(reply.Text == "Test 1 在第 9 周。", $"the text was not swapped: {reply.Text}");
                 Check(reply.Note == T5Zh, $"the note is not T5: {reply.Note}");
-                Check(!reply.CanTranslate && Zh() is null, "the button is still there after the translation");
+                Button? Original() => window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "AnswerShowOriginal" && b.IsEffectivelyVisible);
+                Check(Zh() is null && Original() is { } back && (back.Content as string) == "Show original", $"after the translation the button reads '{Original()?.Content}'");
                 Check(reply.HasSources && reply.Sources.Count == 1, "the source tag went away");
                 var tags = window.GetVisualDescendants().OfType<ItemsControl>().FirstOrDefault(i => i.Name == "AnswerSources" && i.IsEffectivelyVisible);
                 Check(tags is not null, "the source tags are not on screen after the translation");
                 var shown = window.GetVisualDescendants().OfType<SelectableTextBlock>().Where(t => t.IsEffectivelyVisible).Select(Shown).ToList();
                 Check(shown.Any(t => t == "Test 1 在第 9 周。") && shown.All(t => t != "Test 1 is in week 9."), "the screen still shows the original");
+
+                // S11: back to the original with the note it had, the tags stay; then the kept translation, with no second call
+                Original()!.Command!.Execute(null);
+                Pump();
+                Check(reply.Text == "Test 1 is in week 9." && reply.Note?.Contains("qwen2.5:3b") == true && Original() is null && Zh() is not null && reply.HasSources,
+                    $"看原文 gives '{reply.Text}' with '{reply.Note}'");
+                Zh()!.Command!.Execute(null);
+                Pump();
+                Check(reply.Text == "Test 1 在第 9 周。" && reply.Note == T5Zh && Original() is not null && source.Translated.Count == 1,
+                    $"pressed again: '{reply.Text}', {source.Translated.Count} call(s)");
             }
             finally
             {

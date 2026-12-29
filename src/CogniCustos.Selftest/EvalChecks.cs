@@ -100,8 +100,10 @@ internal static partial class Program
             var root = RepoRoot();
             if (root is null) { Console.WriteLine("      not in a repository: skipped"); return true; }
             var config = AppContext.BaseDirectory.Contains($"{Path.DirectorySeparatorChar}Release{Path.DirectorySeparatorChar}") ? "Release" : "Debug";
-            var exe = Path.Combine(root, "samples", "CogniCustos.Sample", "bin", config, "net8.0-windows", "CogniCustos.Sample.exe");
-            if (!File.Exists(exe)) { Console.WriteLine($"      {exe} not built"); return false; }
+            // P01 (51 R4): the Sample is built for the same framework as this program, with "-windows"
+            var framework = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).Name;
+            var exe = Path.Combine(root, "samples", "CogniCustos.Sample", "bin", config, framework + "-windows", "CogniCustos.Sample.exe");
+            if (!File.Exists(exe)) { Console.WriteLine($"      {exe} is not there: run 'dotnet build samples/CogniCustos.Sample -c {config}' first"); return false; }
 
             // not under %TEMP%: that is inside %LOCALAPPDATA%, which the command refuses
             var folder = Path.Combine(AppContext.BaseDirectory, "demo-data-test");
@@ -114,7 +116,6 @@ internal static partial class Program
                     info.ArgumentList.Add("--demo-data");
                     info.ArgumentList.Add(folder);
                     foreach (var e in extra) info.ArgumentList.Add(e);
-                    info.Environment["DOTNET_ROLL_FORWARD"] = "LatestMajor";
                     info.Environment.Remove("COGNICUSTOS_HOME");
                     using var process = System.Diagnostics.Process.Start(info)!;
                     await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));

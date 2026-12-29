@@ -18,6 +18,7 @@ Fixed, made-up inputs for the evaluation in design 34 (accuracy, timing, usabili
 | `frame-46.txt`, `frame\` | a: request understanding, 46 turns | `--ask-seq` | line A |
 | `kb-12-E.txt`, `kb-12-C.txt`, `kb\` | b: Chinese questions over English materials and back, 12 questions (7 on library E, 5 on library C, each in its own data folder) | `--kb-import`, then `--ask-seq` | line A |
 | `evidence\` | e: supporting sentences on three made-up pages | `--reader-evidence` | line B |
+| `mail-guess-20.tsv` | tags on mail from unknown senders: 20 mails (8 normal, 6 ads, 6 suspicious), run together with the 14 demo mails. The prompt was written with the 12 mails of `mail-guess-seen.tsv` only | `--eval-mail-guess` | line M |
 | `usability\` | materials for the usability test (picture, notice, task cards, record sheet) | none | line C |
 
 Speech audio (set f) is not in the repository.

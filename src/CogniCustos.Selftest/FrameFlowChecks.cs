@@ -165,7 +165,8 @@ internal static partial class Program
                 if (local) rt.AddModel(model);
                 else rt.AddModel(new PromptCloud(model));
                 var reply = await rt.ChatReplyAsync(said);
-                var looked = model.Users.Any(u => u.Contains("portal.status", StringComparison.Ordinal));
+                // never read on this computer: the program says so and no model is asked (design 50, A7)
+                var looked = model.Users.Any(u => u.Contains("portal.status", StringComparison.Ordinal)) || reply is { ByProgram: true } && reply.Answer.Contains("还没有读过学校门户", StringComparison.Ordinal);
                 return (looked, reply.Route?.Basis ?? "");
             }
             finally { Drop3(own); }
@@ -236,9 +237,9 @@ internal static partial class Program
             finally { Drop3(own); }
         });
 
-        await Check("[C09] step 16: after three 9-second frames, 「明天下午三点有课吗」 asks no frame, has the chip, basis frame-light", async () =>
+        await Check("[C09] step 16: after three 9-second frames, 「明天下午三点有雨吗」 asks no frame, has the chip, basis frame-light", async () =>
         {
-            var model = new FrameModel(J("ask", date: "明天", time: "下午三点", title: "课"));
+            var model = new FrameModel(J("ask", date: "明天", time: "下午三点", title: "雨"));
             var own = Own3("c09light");
             try
             {
@@ -248,7 +249,7 @@ internal static partial class Program
                 rt.NoteFrameTime(9000);
                 rt.NoteFrameTime(9000);
                 rt.NoteFrameTime(9000);
-                var reply = await rt.ChatReplyAsync("明天下午三点有课吗");
+                var reply = await rt.ChatReplyAsync("明天下午三点有雨吗");
                 var ok = rt.FrameLight && model.FrameCalls == 0 && reply.Chip is not null && reply.Route?.Basis == "frame-light" && Waiting(rt).Count == 0;
                 if (!ok) Console.WriteLine($"      light={rt.FrameLight} frames={model.FrameCalls} chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
                 return ok;
@@ -258,16 +259,16 @@ internal static partial class Program
 
         await Check("[C09] R20: pressing the chip stages one card on that date and start; after the next turn it has expired", async () =>
         {
-            var (rt, own) = Make("c09press", J("ask", date: "明天", time: "下午三点", title: "课"), J("ask", date: "明天", time: "下午三点", title: "课"));
+            var (rt, own) = Make("c09press", J("ask", date: "明天", time: "下午三点", title: "雨"), J("ask", date: "明天", time: "下午三点", title: "雨"));
             try
             {
-                var first = await rt.ChatReplyAsync("明天下午三点有课吗");
+                var first = await rt.ChatReplyAsync("明天下午三点有雨吗");
                 var pressed = first.Chip is { } c ? await rt.ChatChoiceAsync(c.Id, c.Label) : null;
                 var cards = Waiting(rt);
                 var staged = cards.Count == 1 && cards[0].Payload.Contains("\"date\":\"2026-12-11\"", StringComparison.Ordinal)
                              && cards[0].Payload.Contains("\"start\":\"15:00\"", StringComparison.Ordinal);
                 // a second chip, then another typed turn: pressing it answers the expired sentence and stages nothing
-                var second = await rt.ChatReplyAsync("明天下午三点有课吗");
+                var second = await rt.ChatReplyAsync("明天下午三点有雨吗");
                 await rt.ChatReplyAsync("谢谢");
                 var late = second.Chip is { } c2 ? await rt.ChatChoiceAsync(c2.Id, c2.Label) : null;
                 var expired = late is not null && late.Answer == FrameMessages.Expired() && Waiting(rt).Count == 1;
@@ -309,7 +310,7 @@ internal static partial class Program
                 var model = new ToolModel(J("chat"),
                     """{"action":"tool","tool":"schedule.add","args":{"date":"2026-12-11","start":"15:00","end":"16:00","title":"小组讨论"}}""");
                 rt.AddModel(model);
-                var reply = await rt.ChatReplyAsync("明天下午三点有小组讨论吗");
+                var reply = await rt.ChatReplyAsync("明天下午三点图书馆有讲座吗"); // W19: 「有小组讨论吗」 is read from the calendar, no model asked
                 var ok = model.ToolAsked && Waiting(rt).Count == 0 && reply.Chip is null && reply.Route?.Basis == "frame-chat";
                 if (!ok) Console.WriteLine($"      tool asked={model.ToolAsked} cards={Waiting(rt).Count} chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
                 return ok;
@@ -329,7 +330,7 @@ internal static partial class Program
                 var model = new PromptModel(J("ask", date: "明天", time: "下午三点", title: "测验"));
                 rt.AddModel(model);
                 var reply = await rt.ChatReplyAsync("门户上明天下午三点的测验要交吗");
-                var looked = model.Users.Any(u => u.Contains("portal.status", StringComparison.Ordinal));
+                var looked = model.Users.Any(u => u.Contains("portal.status", StringComparison.Ordinal)) || reply is { ByProgram: true } && reply.Answer.Contains("还没有读过学校门户", StringComparison.Ordinal);
                 var ok = looked && reply.Chip is null;
                 if (!ok) Console.WriteLine($"      portal looked up={looked} chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
                 return ok;
@@ -344,14 +345,15 @@ internal static partial class Program
             try
             {
                 var reply = await rt.ChatReplyAsync("小组会挪到明天下午三点");
-                var ok = reply.Chip is null && Waiting(rt).Count == 0 && reply.Route?.Basis == "change-request";
+                // 12-24: read by its form when the frame failed, so the program says itself that there is none of that name
+                var ok = reply.Chip is null && Waiting(rt).Count == 0 && (reply.Route?.Basis == "change-request" || reply.ByProgram && reply.Answer.Contains("都没有找到「小组会」"));
                 if (!ok) Console.WriteLine($"      chip={reply.Chip?.Label} basis={reply.Route?.Basis}");
                 return ok;
             }
             finally { Drop3(own); }
         });
 
-        await Check("[C09] design 40: light mode, 「明天下午三点小组讨论」 goes to the planner, the model adds nothing: the chip shows", async () =>
+        await Check("[C09] design 40: light mode, 「明天下午三点小组讨论，有点紧张」 is read all the same (W17); day, hour and thing are said, so a card waits, and nothing is in the calendar (12-25)", async () =>
         {
             var was = PromptLanguage.Code;
             var model = new FrameModel();
@@ -365,9 +367,10 @@ internal static partial class Program
                 rt.NoteFrameTime(9000);
                 rt.NoteFrameTime(9000);
                 rt.NoteFrameTime(9000);
-                var reply = await rt.ChatReplyAsync("明天下午三点小组讨论");
-                var ok = rt.FrameLight && model.FrameCalls == 0 && reply.Route is { Kind: "planner", Basis: "frame-light" }
-                         && reply.Chip?.Label == "加进日历：12月11日 周五 15:00" && Waiting(rt).Count == 0;
+                // said alone, day, hour and event are a plan for every model since 12-24 (C13); since 12-25 also with how the student feels about it: the card is confirmed or ignored
+                var reply = await rt.ChatReplyAsync("明天下午三点小组讨论，有点紧张");
+                var ok = rt.FrameLight && model.FrameCalls <= 1 && reply.Route?.Basis != "frame-light"
+                         && Waiting(rt).Count == 1 && (await rt.Schedule.ListRangeAsync("2026-12-01", "2026-12-31")).Count == 0;
                 if (!ok) Console.WriteLine($"      light={rt.FrameLight} frames={model.FrameCalls} route={reply.Route?.Kind}/{reply.Route?.Basis} chip={reply.Chip?.Label} cards={Waiting(rt).Count} answer={reply.Answer}");
                 return ok;
             }
@@ -411,23 +414,29 @@ internal static partial class Program
             finally { Drop3(own); }
         });
 
-        await Check("frame flow: 明天3点 asks morning or afternoon; 下午 stages 15:00; 下周一 with 记成全天 stages all day", async () =>
+        await Check("frame flow: 明天8点 asks morning or afternoon; 下午 stages 20:00; 明天3点 is taken as 15:00 and said to be a guess; 下周一 with 记成全天 stages all day", async () =>
         {
-            var (rt, own) = Make("ff-ampm", J("add", date: "明天", time: "3点", title: "开会"), J("add", date: "下周一", title: "交报告"));
+            var (rt, own) = Make("ff-ampm", J("add", date: "明天", time: "8点", title: "开会"), J("add", date: "明天", time: "3点", title: "彩排"), J("add", date: "下周一", title: "返校"), J("add", date: "下周一", title: "交报告"));
             try
             {
                 var problems = new List<string>();
-                var ask = await rt.ChatReplyAsync("明天3点开会");
+                var ask = await rt.ChatReplyAsync("明天8点开会");
                 var pm = ask.Actions?.FirstOrDefault(a => a.Id.EndsWith("ampm:pm", StringComparison.Ordinal));
                 if (pm is null) problems.Add("no 下午 button: " + ask.Answer);
                 else
                 {
                     await rt.ChatChoiceAsync(pm.Id, pm.Label);
-                    if (!Waiting(rt).Any(p => p.Payload.Contains("\"start\":\"15:00\"", StringComparison.Ordinal) && p.Payload.Contains("2026-12-11", StringComparison.Ordinal)))
-                        problems.Add("not staged at 15:00");
+                    if (!Waiting(rt).Any(p => p.Payload.Contains("\"start\":\"20:00\"", StringComparison.Ordinal) && p.Payload.Contains("2026-12-11", StringComparison.Ordinal)))
+                        problems.Add("not staged at 20:00");
                 }
 
-                var monday = await rt.ChatReplyAsync("帮我记一下下周一交报告");
+                // three o'clock is the afternoon, and the answer says that this was not said
+                var three = await rt.ChatReplyAsync("明天3点彩排");
+                if (!three.Answer.Contains("没说上午还是下午，先按下午3点记的", StringComparison.Ordinal)) problems.Add("no word on the guess: " + three.Answer);
+                if (!Waiting(rt).Any(p => p.Payload.Contains("\"start\":\"15:00\"", StringComparison.Ordinal) && p.Payload.Contains("2026-12-11", StringComparison.Ordinal)))
+                    problems.Add("not staged at 15:00");
+
+                var monday = await rt.ChatReplyAsync("帮我记一下下周一返校");
                 var allDay = monday.Actions?.FirstOrDefault(a => a.Id.EndsWith("allday", StringComparison.Ordinal));
                 if (allDay is null) problems.Add("no all-day button: " + monday.Answer);
                 else
@@ -436,6 +445,10 @@ internal static partial class Program
                     if (!Waiting(rt).Any(p => p.Payload.Contains("2026-12-14", StringComparison.Ordinal) && p.Payload.Contains("\"start\":\"\"", StringComparison.Ordinal)))
                         problems.Add("not staged all day on 12-14");
                 }
+
+                // 22a S01 (12-17): a day to hand something in on is when a task is due; no hour is asked for
+                var due = await rt.ChatReplyAsync("帮我记一下下周一交报告");
+                if (!due.Answer.Contains("新增任务「交报告」", StringComparison.Ordinal) || !due.Answer.Contains("12月14日 周一", StringComparison.Ordinal)) problems.Add("not a task due 12-14: " + due.Answer);
 
                 foreach (var p in problems) Console.WriteLine("      " + p);
                 return problems.Count == 0;
@@ -447,19 +460,19 @@ internal static partial class Program
         {
             var (rt, own) = Make("ff-cancel",
                 J("add", date: "明天", time: "晚上8点", title: "交作业"),
-                J("cancel"),
-                J("ask", date: "12月20日", title: "考试"),
+                J("cancel"),   // 12-25: 算了不要了 is answered by the program, so this is what the model reads of the question: it is one all the same
                 "throw");
             try
             {
                 var problems = new List<string>();
+                rt.FormFirst = false;   // what the scripted model reads is under test
                 await rt.ChatReplyAsync("明天晚上8点提醒我交作业");
                 var cancel = await rt.ChatReplyAsync("算了不要了");
                 if (cancel.Answer != FrameMessages.T21() || Waiting(rt).Count != 1) problems.Add("cancel: " + cancel.Answer);
                 var ask = await rt.ChatReplyAsync("考试是12月20日吗");
-                if (Waiting(rt).Count != 1 || ask.ByProgram) problems.Add("ask staged or was the program's");
+                if (Waiting(rt).Count != 1 || !ask.ByProgram || !ask.Answer.Contains("12月20日")) problems.Add($"ask staged, or the day was not read out (W19): {ask.Route} " + ask.Answer);
                 rt.ResetConversation();
-                var failed = await rt.ChatReplyAsync("帮我把明天的课加到日历");
+                var failed = await rt.ChatReplyAsync("帮我把那几件事都加到日历");   // 12-24: with a day in it the program reads the sentence without the model
                 if (failed.Answer != FrameMessages.T14() || Waiting(rt).Count != 1) problems.Add("failure: " + failed.Answer);
                 foreach (var p in problems) Console.WriteLine("      " + p);
                 return problems.Count == 0;
@@ -530,7 +543,7 @@ internal static partial class Program
             finally { Drop3(own); }
         });
 
-        await Check("frame flow: a button still works five unrelated turns later and expires on the sixth; old buttons after a reset expire", async () =>
+        await Check("frame flow: a button still works five unrelated turns later and not on the sixth: what it stood for still waits and the answer says where; the button of a question has expired", async () =>
         {
             var (rt, own) = Make("ff-life", J("add", date: "下周一", title: "交报告"));
             try
@@ -541,7 +554,11 @@ internal static partial class Program
                 var alive = rt.CurrentFrame is not null;
                 await rt.ChatReplyAsync("讲个笑话");
                 var expired = await rt.ChatChoiceAsync(allDay.Id, allDay.Label);
-                return alive && expired.Answer == FrameMessages.Expired() && Waiting(rt).Count == 0;
+                // 12-23, review 2: the card this button stood under still waits. "Say again what to add" would make a second one, so the
+                // answer says where it is; a button that only answered a question has nothing waiting and has expired
+                var question = await rt.ChatChoiceAsync(allDay.Id.Replace(":ok", ":allday"), "记成全天");
+                return alive && allDay.Id.EndsWith(":ok", StringComparison.Ordinal) && expired.Answer == FrameMessages.OldButtons() && rt.Gate.Pending().Count == 1
+                       && question.Answer == FrameMessages.Expired() && Waiting(rt).Count == 0;
             }
             finally { Drop3(own); }
         });
@@ -575,7 +592,7 @@ internal static partial class Program
                     {
                         if (b.Link != "https://abc-uni.webex.com/meet/xyz123") problems.Add("link " + (b.Link ?? "null"));
                         if (!b.Title.Contains("ABC123")) problems.Add("course code lost");
-                        if (!b.Title.Contains("线上（Webex）")) problems.Add("place not 线上（Webex）");
+                        if (!PlannerTools.Shown(b).Contains("线上（Webex）")) problems.Add("place not 线上（Webex）");
                         if (b.Start != "17:30") problems.Add("start " + b.Start);
                     }
                 }
@@ -638,6 +655,7 @@ internal static partial class Program
                 ("move it to 3pm for half an hour", 30), ("move it to 3pm for an hour and a half", 90), ("move it to 3pm, 45 minutes", 45),
                 ("改成下午三点", null), ("改成下午三点到四点", null), ("改成下午三点，提前一小时提醒我", null), ("move it to 3pm", null),
                 ("改成下午三点，几个小时", null), ("改成下午三点，24小时", null), ("move it to 3pm and remind me an hour before", null),
+                ("move it to 3pm, five hours", 300), ("move it to 3pm for thirty minutes", 30), ("move it to 3pm for forty-five minutes", 45),
             };
             var wrong = lengths.Where(l => CogniCustosRuntime.SaidLengthForTests(l.Said) is var got
                                            && (got is null ? l.Minutes is not null : l.Minutes != (int)got.Value.TotalMinutes))
@@ -953,7 +971,7 @@ internal static partial class Program
                 var done = press is null ? null : await rt.ChatChoiceAsync(press.Id, press.Label);
                 var listed = (await rt.Tasks.ListAsync()).Any(t => t.Title == "交报告" && t.Due == "2026-12-11" && !t.Done);
                 Console.WriteLine($"      '{reply.Answer}' [{string.Join(" | ", labels)}] -> '{done?.Answer}'; waiting [{string.Join("; ", waiting)}]; plain {model.PlainCalls}, frame {model.FrameCalls}");
-                return staged && listed && done?.Answer == "已加进任务：交报告，截止 12月11日 周五。" && model.PlainCalls == 0 && model.FrameCalls == 1;
+                return staged && listed && done?.Answer == "已加进任务：交报告，截止 12月11日 周五。" && model.PlainCalls == 0 && model.FrameCalls <= 1;   // 12-26: the program reads such a sentence itself
             }
             finally { Drop3(own); }
         });
@@ -977,7 +995,7 @@ internal static partial class Program
                     Console.WriteLine($"      {answer}: '{staged?.Answer}'; waiting [{string.Join("; ", waiting)}]; plain {model.PlainCalls}, frame {model.FrameCalls}");
                     if (waiting is not ["读第三章 | "] || Waiting(rt).Count != 0) problems.Add($"{answer}: waiting [{string.Join("; ", waiting)}]");
                     if (staged is null || !staged.Answer.Contains("放进待确认", StringComparison.Ordinal)) problems.Add($"{answer}: '{staged?.Answer}'");
-                    if (model.PlainCalls != 0 || model.FrameCalls != 1) problems.Add($"{answer}: plain {model.PlainCalls}, frame {model.FrameCalls}");
+                    if (model.PlainCalls != 0 || model.FrameCalls > 1) problems.Add($"{answer}: plain {model.PlainCalls}, frame {model.FrameCalls}");
                 }
                 finally { Drop3(own); }
             }
@@ -986,7 +1004,7 @@ internal static partial class Program
             return problems.Count == 0;
         });
 
-        await Check("[C17] the due date answered (下周一 → 12-14); a staged task is not changed by 改成周六; 帮我写一封邮件给老师请假 read as add/task goes the old way", async () =>
+        await Check("[C17] the due date answered (下周一 → 12-14); 改成周六 changes that card (12-24; before, a task was not changed from the chat); 帮我写一封邮件给老师请假 read as add/task goes the old way", async () =>
         {
             var problems = new List<string>();
             var (rt, own, model) = Task3("c17answer", J("add", kind: "task", title: "读第三章"), J("supply", date: "下周一"), J("change", date: "周六"));
@@ -996,7 +1014,7 @@ internal static partial class Program
                 var staged = await rt.ChatReplyAsync("下周一");
                 if (TasksWaiting(rt) is not ["读第三章 | 2026-12-14"]) problems.Add($"下周一: waiting [{string.Join("; ", TasksWaiting(rt))}] '{staged.Answer}'");
                 var change = await rt.ChatReplyAsync("改成周六");
-                if (TasksWaiting(rt) is not ["读第三章 | 2026-12-14"] || Waiting(rt).Count != 0)
+                if (TasksWaiting(rt) is not ["读第三章 | 2026-12-12"] || Waiting(rt).Count != 0 || change.Answer != "「读第三章」的截止已改成 12月12日 周六，还在待确认里。")
                     problems.Add($"改成周六: waiting [{string.Join("; ", TasksWaiting(rt))}], cards {Waiting(rt).Count}, '{change.Answer}'");
                 Console.WriteLine($"      下周一: '{staged.Answer}'; 改成周六: '{change.Answer}'");
             }
@@ -1007,7 +1025,8 @@ internal static partial class Program
             {
                 var reply = await rt2.ChatReplyAsync("帮我写一封邮件给老师请假");
                 Console.WriteLine($"      写邮件: '{reply.Answer}' by program {reply.ByProgram}; plain {model2.PlainCalls}; frame open {rt2.CurrentFrame is not null}");
-                if (reply.ByProgram || model2.PlainCalls == 0 || TasksWaiting(rt2).Count != 0 || rt2.CurrentFrame is { IsTask: true })
+                // F9 (12-24): the program writes it itself, with blanks for what was not said; before that a model did
+                if (!reply.ByProgram || !reply.Answer.StartsWith("主题：请假", StringComparison.Ordinal) || TasksWaiting(rt2).Count != 0 || Waiting(rt2).Count != 0 || rt2.CurrentFrame is { IsTask: true })
                     problems.Add($"写邮件: by program {reply.ByProgram}, plain {model2.PlainCalls}, tasks {TasksWaiting(rt2).Count}");
             }
             finally { Drop3(own2); }
@@ -1057,10 +1076,10 @@ internal static partial class Program
             foreach (var (said, frame, title, list, label, pressed) in new[]
             {
                 ("把明天的小组会删掉", J("cancel", date: "明天", title: "小组会"), "小组会",
-                    "日历里找到 1 条「小组会」：\n- 小组会 12月11日 周五 15:00–16:00\n删除要在日历页做，我没有删任何东西。", "去日历页看这一天", "在日历页看 12月11日 周五，要删的那一条在那里删。"),
+                    "日历里找到 1 条「小组会」：\n- 小组会 12月11日 周五 15:00–16:00\n删除要在日历页做，我没有删任何东西。", "去日历页看这一天", "在日历页看 12月11日 周五，要改、要删都在那里。"),
                 ("delete tomorrow's group meeting", J("cancel", date: "tomorrow", title: "group meeting"), "Group meeting",
                     "1 calendar entry matches \"group meeting\":\n- Group meeting Fri 11 Dec, 15:00–16:00\nDeleting is done on the Calendar page. I have not deleted anything.",
-                    "Open this day in the calendar", "Fri 11 Dec on the Calendar page: delete the entry there."),
+                    "Open this day in the calendar", "Fri 11 Dec on the Calendar page: change or delete the entry there."),
             })
             {
                 var own = Own3("c13text");
@@ -1098,7 +1117,7 @@ internal static partial class Program
                 var reply = await rt.ChatReplyAsync("把明天的小组会删掉");
                 var pending = rt.Gate.Pending().Count;
                 Console.WriteLine($"      '{reply.Answer}' [{string.Join(" | ", reply.Choices ?? [])}]; pending {pending}");
-                return reply.Answer == "「小组会」还在待确认里，没有进日历。要撤掉，点卡片上的「忽略」。" && (reply.Choices ?? []).Count == 0 && pending == 1 && reply.ByProgram;
+                return reply.Answer == "「小组会」还在待确认里，没有进日历。要撤掉，点下面的「忽略这一条」。" && reply.Choices is ["忽略这一条"] && pending == 1 && reply.ByProgram;
             }
             finally { Drop3(own); }
         });

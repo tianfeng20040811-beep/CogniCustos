@@ -68,7 +68,8 @@ internal sealed class GuideRanker
     /// <summary>English words without their endings, Chinese in neighbouring pairs; the words that name no topic left out.</summary>
     internal static List<string> Terms(string text)
     {
-        var lower = (text ?? string.Empty).ToLowerInvariant();
+        // C25 (12-24): "换了新笔记本，之前的东西怎么弄过去" was answered with the old versions of the notes: that 笔记本 is a computer
+        var lower = Laptop.Replace((text ?? string.Empty).ToLowerInvariant(), m => m.Value[0] < 128 ? "computer" : "电脑");
         var terms = Regex.Matches(lower, @"[a-z0-9][a-z0-9\-']*").Select(m => m.Value)
             .Where(w => w.Length > 1 && !LightEn.Contains(w)).Select(Stem).ToList();
         foreach (Match run in Regex.Matches(lower, @"[一-鿿]+"))
@@ -76,6 +77,8 @@ internal sealed class GuideRanker
                 if (!(LightZh.Contains(run.Value[i]) && LightZh.Contains(run.Value[i + 1]))) terms.Add(run.Value.Substring(i, 2));
         return terms;
     }
+
+    private static readonly Regex Laptop = new(@"笔记本电脑|(?<=新|旧|台|换了?|换个|换成|换到|买了?|买个)笔记本(?!子|里|上写)|手提电脑|\blaptops?\b|\bnotebook\s+computers?\b", RegexOptions.CultureInvariant);
 
     private static string Stem(string word)
     {

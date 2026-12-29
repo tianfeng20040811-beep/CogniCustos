@@ -1,0 +1,18 @@
+{
+  "both": {
+    "zh": "这个包已经带着问答模型（{model}）和图片识字模型（PP-OCRv3），解压就能用，不用下载。",
+    "en": "This package already has the question-answering model ({model}) and the picture text reader (PP-OCRv3). Unzip and use it; nothing to download."
+  },
+  "model": {
+    "zh": "这个包已经带着问答模型（{model}），解压就能问。",
+    "en": "This package already has the question-answering model ({model}). Unzip and ask."
+  },
+  "ocr": {
+    "zh": "这个包带着图片识字模型（PP-OCRv3），没有带问答模型。",
+    "en": "This package has the picture text reader (PP-OCRv3) and no question-answering model."
+  },
+  "none": {
+    "zh": "这个包没有带模型。日历、任务、搜索、资料精读照常能用；想问问题，先下载一个问答模型。",
+    "en": "This package comes with no model. The calendar, tasks, search and Intensive reading work as they are; to ask questions, download a question-answering model first."
+  }
+}

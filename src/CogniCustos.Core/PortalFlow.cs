@@ -7,7 +7,11 @@ namespace CogniCustos.Core;
 /// <summary>What one read hands the flow (design 03, 6.3).</summary>
 internal sealed record PortalFlowInput(long SiteId, long ReadId, DateTimeOffset At, PortalExtraction Read, bool MetLogin,
     IReadOnlyList<(string Course, PortalActivity Document)> Documents, string SeedHost,
-    IReadOnlyList<TaskItem> Tasks, IReadOnlyList<ScheduleBlock> Blocks);
+    IReadOnlyList<TaskItem> Tasks, IReadOnlyList<ScheduleBlock> Blocks)
+{
+    /// <summary>A course the student did not choose (12-29); null when every course is read. False for one whose course is not known.</summary>
+    public Func<string?, bool>? Elsewhere { get; init; }
+}
 
 internal sealed record PortalFlowResult(IReadOnlyList<PortalStagedCard> Staged, PortalReadCounts Counts);
 
@@ -21,7 +25,7 @@ internal sealed record PortalFlowResult(IReadOnlyList<PortalStagedCard> Staged, 
 internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowledgeBase? knowledge)
 {
     private readonly List<PortalStagedCard> _staged = [];
-    private int _new, _changed, _files, _gone, _unchanged, _pending, _undated, _declined, _overdue, _submitted, _withdrawn, _held;
+    private int _new, _changed, _files, _gone, _unchanged, _pending, _undated, _declined, _overdue, _submitted, _withdrawn, _held, _handedIn, _elsewhere;
 
     public PortalFlowResult Run(PortalFlowInput input)
     {
@@ -44,6 +48,13 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
 
             var key = e.Key;
             if (!seenKeys.Add(key)) continue;
+            // a course the student did not choose (12-29): left alone, unless it is in the tasks already or its card waits
+            if (input.Elsewhere?.Invoke(e.Course) == true && !Followed(rows.GetValueOrDefault(key), cards))
+            {
+                _elsewhere++;
+                continue;
+            }
+
             var now = (Day: (e.Due ?? e.Date)!, Time: e.DueTime);
 
             // the row: by key; else an old title key (ID-5); else a new one. Since the real portal check (12-06) an
@@ -84,13 +95,20 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
                     ledger.SetLink(row.Id, null, null);
                     ledger.Decide(row.Id, "removed", seen0.Day, seen0.Time, input.At);
                     row = row with { TaskId = null, BlockId = null, Decision = "removed", DecidedDue = seen0.Day, DecidedTime = seen0.Time };
+                    DropHandedIn(open, input.At);
                     Unlinked(input, e, row, now, open, today, tasks, linked, legacy);
                 }
                 else if (!task.Done)
                 {
                     Linked(input, e, row, task, seen0, now, open);
+                    HandedIn(e, row, task, now, open, input.At);
                 }
-                // a task already done: nothing to ask (LK-4); the value below still follows the portal
+                else
+                {
+                    // a task already done: nothing to ask (LK-4); the value below still follows the portal
+                    DropHandedIn(open, input.At);
+                    if (PortalDisplay.StatusCode(e.Status) == "not-submitted" && row.SubmittedOffered) ledger.SetSubmittedOffered(row.Id, false);
+                }
             }
             else
             {
@@ -108,9 +126,13 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
         var counts = new PortalReadCounts(_new, 0, _changed, _files, _gone, _unchanged, _pending, _undated)
         {
             Declined = _declined, SkippedOverdue = _overdue, SkippedSubmitted = _submitted, Withdrawn = _withdrawn, GoneHeld = _held,
+            Submitted = _handedIn, OtherCourses = _elsewhere,
         };
         return new PortalFlowResult(_staged, counts);
     }
+
+    private static bool Followed(LedgerEvent? row, Dictionary<long, List<LedgerCard>> cards) =>
+        row is not null && (row.TaskId is not null || (cards.GetValueOrDefault(row.Id) ?? []).Any(c => c.State == "waiting"));
 
     // ---------- an event linked to a live task ----------
 
@@ -122,11 +144,15 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
         var changed = seen0.Day is not null && (!Same(seen0, now) || Gained(seen0, now));   // TM-8: no value yet is not a change
         TaskDue.TryParse(task.Due, out var mineDay, out var mineTime);
         var mine = (Day: (string?)Iso(mineDay), Time: Clock(mineTime));
-        var mineIsNow = mine.Day == now.Day && mine.Time == now.Time;
+        // the task's side of the comparison: a portal time of 00:00 is the day before at 23:59 there (TaskDue.BeforeMidnight)
+        var mineIsNow = Equal(mine, TaskDue.BeforeMidnight(now.Day, now.Time));
 
         if (!changed)
         {
             if (waiting is not null) Pending(waiting, e, row, now, PortalStagedKind.TimeChanged);
+            // 12-24: a task written before that rule has the 00:00 itself, which every page reads as that whole day: asked once
+            else if (now.Time == "00:00" && task.Due?.Trim() == now.Day + " 00:00" && row.Decision is null && set is null)
+                Stage(PortalStagedKind.TimeChanged, e, row, now, (now.Day, null), null, PortalFlowNote.None, RetimeChanges(row, e, now, null));
             else _unchanged++;
             return;
         }
@@ -140,7 +166,7 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
             return;
         }
 
-        var showMine = !Equal(mine, seen0) && !Equal(mine, now);
+        var showMine = !Equal(mine, TaskDue.BeforeMidnight(seen0.Day, seen0.Time)) && !mineIsNow;
         if (waiting is not null)
         {
             var old = ValueOf(waiting.ProposalId, "old");
@@ -160,6 +186,50 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
         }
 
         Stage(PortalStagedKind.TimeChanged, e, row, now, seen0, showMine ? mine : null, PortalFlowNote.None, RetimeChanges(row, e, now, null));
+    }
+
+    // ---------- handed in on the portal, the task still open (design 48, 4-7) ----------
+
+    /// <summary>
+    /// R1 to R3: the page's own words say it is handed in and the linked task is not done: one card asks whether to mark it done.
+    /// Asked once; the student's no stands. When the page says it is not handed in (it was returned), the card goes and the
+    /// next hand-in is asked about again. A page that was not read, or says nothing about it, changes nothing.
+    /// </summary>
+    private void HandedIn(PortalEvent e, LedgerEvent row, TaskItem task, (string Day, string? Time) now, List<LedgerCard> open, DateTimeOffset at)
+    {
+        var waiting = open.FirstOrDefault(c => c is { Kind: PortalStagedKind.Submitted, State: "waiting" });
+        switch (PortalDisplay.StatusCode(e.Status))
+        {
+            case "not-submitted":
+                if (waiting is not null) Drop(waiting, at);
+                if (row.SubmittedOffered) ledger.SetSubmittedOffered(row.Id, false);
+                return;
+            case "submitted" when waiting is not null:
+                Pending(waiting, e, row, now, PortalStagedKind.Submitted);
+                return;
+            case "submitted" when !row.SubmittedOffered:
+                break;
+            default:
+                return;
+        }
+
+        var name = PortalDisplay.CleanTitle(e.Title, e.Course);
+        var card = gate.ProposeSet(
+            PromptLanguage.L($"门户上显示《{name}》已经提交，要标成做完吗？", $"The portal shows \"{name}\" as submitted. Mark it as done?",
+                $"Portal menunjukkan \"{name}\" sudah dihantar. Tandakan tugas ini selesai?"),
+            PromptLanguage.L("确认后把这条任务标成做完，别的不变。", "Confirming marks this task as done and changes nothing else."),
+            [new Change(BuiltinTools.TargetTasksComplete, JsonSerializer.Serialize(new { id = task.Id, title = task.Title }))], PortalProposals.Tag);
+        ledger.EnsureCard(card.Id, row.Id, PortalStagedKind.Submitted, e.StoredTitle, at);
+        ledger.SetSubmittedOffered(row.Id, true);
+        _handedIn++;
+        _staged.Add(new PortalStagedCard(card, PortalStagedKind.Submitted, e.Course ?? string.Empty, e.Title, e.Kind, now.Day, now.Time, null,
+            null, null, e.Status, e.Url, false) { EventId = row.Id });
+    }
+
+    /// <summary>The question about a task that is done or gone answers itself.</summary>
+    private void DropHandedIn(List<LedgerCard> open, DateTimeOffset at)
+    {
+        foreach (var card in open.Where(c => c is { Kind: PortalStagedKind.Submitted, State: "waiting" }).ToList()) Drop(card, at);
     }
 
     // ---------- an event without a task ----------
@@ -214,13 +284,14 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
         if (match is not null)
         {
             TaskDue.TryParse(match.Due, out var mineDay, out var mineTime);
-            var sameDay = match.Due is not null && mineDay == day;
+            var sameDay = match.Due is not null && Iso(mineDay) == TaskDue.BeforeMidnight(now.Day, now.Time).Day;
             if (match.Done || sameDay || today.DayNumber - day.DayNumber > PortalRules.LateDays)
             {
                 linked.Add(match.Id);
                 ledger.SetLink(row.Id, match.Id, BlockOf(input.Blocks, match));
                 if (before is not null) DropLegacy(before, input.At);
                 _unchanged++;
+                if (!match.Done) HandedIn(e, row, match, now, open, input.At);
                 return;
             }
 
@@ -313,7 +384,7 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
                 var title = Titled(row.Course, row.Title);
                 var payload = JsonSerializer.Serialize(new { @event = row.Id, title });
                 var card = gate.ProposeSet(
-                    PromptLanguage.L($"门户上找不到了：{title}", $"Gone from the portal: {title}"),
+                    PromptLanguage.L($"门户上找不到了：{title}", $"Gone from the portal: {title}", $"Tiada lagi di portal: {title}"),
                     PromptLanguage.L("上次读取还在，这次月历和课程页上都没有。确认后归档（不删除）。",
                         "It was there last time; neither the month calendar nor the course page lists it now. Confirming archives it (nothing is deleted)."),
                     [new Change(PortalProposals.TargetArchive, payload)], PortalProposals.Tag);
@@ -329,16 +400,18 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
     private void Files(PortalFlowInput input, Dictionary<long, List<LedgerCard>> cards, Dictionary<string, Proposal> legacy)
     {
         if (knowledge is null) return;
-        var known = knowledge.Documents().Select(d => d.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var kept = PortalDisplay.KeptFiles(knowledge);
+        var offered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (course, document) in input.Documents)
         {
             var title = string.IsNullOrWhiteSpace(course) ? document.Title : $"{course} · {document.Title}";
             var row = ledger.FileRow(input.SiteId, PortalIdentity.FileKey(document), course, title, document.Url.ToString(), input.At);
             if (row.Decision == "declined") continue;   // "do not download" is not asked again (DM-5)
-            if (!known.Add(title)) continue;            // already in the knowledge base
+            if (kept.Contains(PortalDisplay.CleanDocumentTitle(title)) || !offered.Add(title)) continue;   // already in the knowledge base
 
             var payload = JsonSerializer.Serialize(new { url = document.Url.ToString(), title, course });
             var waiting = (cards.GetValueOrDefault(row.Id) ?? []).FirstOrDefault(c => c.State == "waiting");
+            if (waiting is null && input.Elsewhere?.Invoke(course) == true) continue; // a course not chosen (12-29)
             var proposal = waiting is not null ? gate.Get(waiting.ProposalId)
                 : BuiltinTools.WaitingAlready(gate, PortalProposals.TargetFile, payload);
             if (proposal is { Status: ProposalStatus.Pending })
@@ -350,9 +423,10 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
             }
 
             var card = gate.ProposeSet(
-                PromptLanguage.L($"下载课件：{title}", $"Download material: {title}"),
+                PromptLanguage.L($"下载课件：{title}", $"Download material: {title}", $"Muat turun bahan: {title}"),
                 PromptLanguage.L($"确认后从门户下载这份文件并收进知识库（可引用）。来源：{input.SeedHost}",
-                    $"Confirming downloads this file from the portal and adds it to the knowledge base (citable). From {input.SeedHost}."),
+                    $"Confirming downloads this file from the portal and adds it to the knowledge base (citable). From {input.SeedHost}.",
+                    $"Selepas disahkan, fail ini dimuat turun daripada portal dan ditambah ke dalam pangkalan pengetahuan (boleh dipetik). Daripada {input.SeedHost}."),
                 [new Change(PortalProposals.TargetFile, payload)], PortalProposals.Tag);
             _files++;
             _staged.Add(FileCard(card, course, document, false, row.Id));
@@ -375,11 +449,11 @@ internal sealed class PortalFlow(ApprovalGate gate, PortalLedger ledger, IKnowle
         var title = e.StoredTitle;
         var (cardTitle, summary) = kind switch
         {
-            PortalStagedKind.TimeChanged => (PromptLanguage.L($"时间有变化：{title}", $"Time changed: {title}"),
+            PortalStagedKind.TimeChanged => (PromptLanguage.L($"时间有变化：{title}", $"Time changed: {title}", $"Masa berubah: {title}"),
                 PromptLanguage.L("门户上的截止时间变了。确认后改同一条任务和它的全天日程。", "The portal moved this deadline. Confirming changes the same task and its all-day entry.")),
-            PortalStagedKind.Mismatch => (PromptLanguage.L($"时间对不上：{title}", $"Dates differ: {title}"),
+            PortalStagedKind.Mismatch => (PromptLanguage.L($"时间对不上：{title}", $"Dates differ: {title}", $"Tarikh berbeza: {title}"),
                 PromptLanguage.L("你的任务里有同名的一项，日期和门户上的不同。", "A task of yours has this name with another date than the portal's.")),
-            _ => (PromptLanguage.L($"新增：{title}", $"New: {title}"),
+            _ => (PromptLanguage.L($"新增：{title}", $"New: {title}", $"Baharu: {title}"),
                 PromptLanguage.L("确认后加进任务，日历上同一天出一条全天日程。", "Confirming adds it to your tasks, with an all-day entry on that day.")),
         };
 

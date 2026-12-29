@@ -29,6 +29,7 @@ public partial class ReaderPage : UserControl
         LayoutUpdated += (_, _) =>
         {
             if (_watched?.HasSelection == true) DrawCommitted();
+            DrawSource();
         };
 
         // user test 12-06 (#6): Ctrl+wheel zooms the map around the pointer; the wheel alone scrolls
@@ -71,6 +72,7 @@ public partial class ReaderPage : UserControl
         // user test 12-06 (#4, #11): zoom and the wheel over the page
         WireZoom();
         WireLayout(); // user test round 2: the three columns
+        WireLog();    // 12-24: a new result at the top of the log
 
         // user test 12-06 (#16): whether the digits reach the quick actions shows on the buttons
         PageHost.GotFocus += (_, _) => { if (Reader is { } r) r.PageFocused = true; };
@@ -107,8 +109,10 @@ public partial class ReaderPage : UserControl
     /// <summary>Design 27, R73: the highlight colour (results and page flags) as the settings say.</summary>
     private void ApplyHighlightColour()
     {
-        var hex = ViewModels.ReaderHighlights.HexOf(_watched?.HighlightColour);
-        Resources["ReaderHighlight"] = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse(hex));
+        // design 49, R4: the dark set has its own shade of each colour, so the token is asked, not the hex
+        var name = ViewModels.ReaderHighlights.ColourOf(_watched?.HighlightColour);
+        if (Application.Current?.TryGetResource("Highlight" + char.ToUpperInvariant(name[0]) + name[1..], ActualThemeVariant, out var found) == true)
+            Resources["ReaderHighlight"] = found;
     }
 
     // ---------- design 14, R6 (P3): number keys 1 to 9 run the quick actions ----------
@@ -118,6 +122,7 @@ public partial class ReaderPage : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        ApplyHighlightColour();
         _keyRoot = TopLevel.GetTopLevel(this);
         _keyRoot?.AddHandler(KeyDownEvent, OnRootKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
@@ -172,7 +177,7 @@ public partial class ReaderPage : UserControl
         }
         catch (Exception ex)
         {
-            reader.SayProblem(ex.Message);
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Reason(ex));
         }
     }
 
@@ -185,27 +190,27 @@ public partial class ReaderPage : UserControl
         {
             var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
             {
-                Title = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.PickTitle"),
-                SuggestedFileName = CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.FileName") + ".png",
+                // an answer approach is a flow, not a mind map: its box only says 「存成图片」
+                Title = CogniCustos.Ui.Localization.Localizer.Get(reader.MapView.IsFlow ? "Reader.Map.SaveImage" : "Reader.Map.SaveImage.PickTitle"),
+                SuggestedFileName = ReaderExport.FileName(reader.MapView.Exchange!) + ".png",
                 DefaultExtension = "png",
                 FileTypeChoices = [new Avalonia.Platform.Storage.FilePickerFileType("PNG") { Patterns = ["*.png"] }],
             });
             if (file is null) return;
             var png = RenderMap(root, reader.MapView.Label, reader.MapView.IsFlow, reader.MapView.FlowQuotes);
-            await using (var stream = await file.OpenWriteAsync())
-                await stream.WriteAsync(png);
+            await WriteWholeAsync(file, png);
             reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Done"), file.Name));
         }
         catch (Exception ex)
         {
-            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Failed") + " " + ex.Message);
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.SaveImage.Failed") + " " + CogniCustos.Ui.Localization.Localizer.Reason(ex));
         }
     }
 
     /// <summary>The whole map (not the visible part) at twice the size, with the label line; for saving and for tests.</summary>
     public static byte[] RenderMap(MindMapNode root, string label, bool flow = false, IReadOnlyDictionary<int, string>? quotes = null)
     {
-        var canvas = new MindMapCanvas { Root = root, Flow = flow, Quotes = quotes }; // design 33, R57: a flow is saved as drawn
+        var canvas = new MindMapCanvas { Root = root, Flow = flow, Quotes = quotes, OnPaper = true }; // design 33, R57: a flow is saved as drawn
         var caption = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(24, 0, 24, 16), Foreground = Avalonia.Media.Brushes.Gray };
         var panel = new StackPanel { Background = Avalonia.Media.Brushes.White, Children = { canvas, caption } };
         panel.Measure(Size.Infinity);
@@ -220,16 +225,37 @@ public partial class ReaderPage : UserControl
 
     // ---------- design 14: results in the log ----------
 
-    /// <summary>A new result: scroll the log so its first line is in view.</summary>
+    /// <summary>The newest result, kept at the top of the log until the student scrolls or presses something there; null afterwards.</summary>
+    private ReaderExchange? _newest;
+
+    /// <summary>
+    /// A new result starts at the top of the log. Real window, 12-24: only its title came into view, so from the second question on
+    /// the answer itself stood below the edge. Its sentences in the source are looked up afterwards and make it longer: see WireLog.
+    /// </summary>
     private void OnExchangeAdded(object? sender, ReaderExchange exchange)
     {
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            if (this.FindControl<ItemsControl>("ReaderLogList") is not { } list) return;
-            var index = list.Items.IndexOf(exchange);
-            if (index < 0 || list.ContainerFromIndex(index) is not Control row) return;
-            row.BringIntoView(new Rect(0, 0, row.Bounds.Width, Math.Min(row.Bounds.Height, 40)));
-        }, Avalonia.Threading.DispatcherPriority.Background);
+        _newest = exchange;
+        Avalonia.Threading.Dispatcher.UIThread.Post(ShowNewest, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    private void ShowNewest()
+    {
+        if (_newest is not { } exchange || this.FindControl<ScrollViewer>("ReaderLogScroll") is not { } log
+            || this.FindControl<ItemsControl>("ReaderLogList") is not { } list) return;
+        var index = list.Items.IndexOf(exchange);
+        if (index < 0 || list.ContainerFromIndex(index) is not Control row || row.TranslatePoint(default, list) is not { } at) return;
+        log.Offset = new Vector(log.Offset.X, at.Y); // past the end is cut to the end, so a short last result shows whole
+    }
+
+    /// <summary>What comes later (the sentences in the source) makes the log longer: the newest result is put at the top again, until the student takes over.</summary>
+    private void WireLog()
+    {
+        if (this.FindControl<ScrollViewer>("ReaderLogScroll") is not { } log) return;
+        log.ScrollChanged += (_, e) => { if (e.ExtentDelta.Y != 0) ShowNewest(); };
+        const Avalonia.Interactivity.RoutingStrategies down = Avalonia.Interactivity.RoutingStrategies.Tunnel;
+        log.AddHandler(PointerWheelChangedEvent, (_, _) => _newest = null, down, handledEventsToo: true);
+        log.AddHandler(PointerPressedEvent, (_, _) => _newest = null, down, handledEventsToo: true);
+        log.AddHandler(KeyDownEvent, (_, _) => _newest = null, down, handledEventsToo: true);
     }
 
     /// <summary>复制: a text result as it is; a map as the outline plus the "not checked" line.</summary>
@@ -244,7 +270,7 @@ public partial class ReaderPage : UserControl
         }
         catch (Exception ex)
         {
-            reader.SayProblem(ex.Message);
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Reason(ex));
         }
     }
 
@@ -254,53 +280,44 @@ public partial class ReaderPage : UserControl
         // design 27, R45: every result exports; .txt first and the default, .md second; the chosen extension decides
         if ((sender as Control)?.DataContext is not ReaderExchange exchange || Reader is not { } reader) return;
         if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return;
-        var bare = System.IO.Path.GetFileNameWithoutExtension(exchange.DocumentTitle);
-        var name = CogniCustos.Ui.Localization.Localizer.Get(exchange.IsMap ? "Reader.Map.Export.FileName" : "Reader.Export.FileName") + "_" + bare + "_p" + exchange.Page;
-        foreach (var c in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         try
         {
             var file = await storage.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
             {
-                Title = CogniCustos.Ui.Localization.Localizer.Get(exchange.IsMap ? "Reader.Map.Export.PickTitle" : "Reader.Export.PickTitle"),
-                SuggestedFileName = name + ".txt",
+                Title = CogniCustos.Ui.Localization.Localizer.Get(exchange.IsMap && !exchange.IsFlow ? "Reader.Map.Export.PickTitle" : "Reader.Export.PickTitle"),
+                SuggestedFileName = ReaderExport.FileName(exchange) + ".txt",
                 DefaultExtension = "txt",
                 // design 33, R37: .txt (still the default), Word (.docx), Markdown (.md)
                 FileTypeChoices = ReaderDocx.SaveTypes()
                     .Select(t => new Avalonia.Platform.Storage.FilePickerFileType(t.Name) { Patterns = [t.Pattern] }).ToList(),
             });
             if (file is null) return;
-            if (file.Name.EndsWith(".docx", StringComparison.OrdinalIgnoreCase))
-            {
-                // R38: the whole package first, then one write; a seekable stream is cut to what was written
-                var docx = DocxWriter.Write(ReaderDocx.Blocks(exchange, exchange.ShowHighlights, DateTime.Today));
-                await using (var stream = await file.OpenWriteAsync())
-                {
-                    await stream.WriteAsync(docx);
-                    if (stream.CanSeek) stream.SetLength(stream.Position);
-                }
-
-                reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Done"), file.Name));
-                return;
-            }
-
-            var markdown = file.Name.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
-            await using (var stream = await file.OpenWriteAsync())
-            await using (var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(true)))
-            {
-                await writer.WriteAsync(markdown ? ReaderExport.Md(exchange, DateTime.Today) : ReaderExport.Txt(exchange, DateTime.Today));
-            }
-
+            await WriteWholeAsync(file, ReaderExport.FileBytes(exchange, file.Name, DateTime.Today));
             reader.SayNotice(string.Format(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Done"), file.Name));
         }
         catch (Exception ex)
         {
-            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Failed") + " " + ex.Message);
+            reader.SayProblem(CogniCustos.Ui.Localization.Localizer.Get("Reader.Map.Export.Failed") + " " + CogniCustos.Ui.Localization.Localizer.Reason(ex));
         }
+    }
+
+    /// <summary>Design 33, R38: the whole file is made first, then written once; over a longer old file nothing of the old one stays.</summary>
+    private static async Task WriteWholeAsync(Avalonia.Platform.Storage.IStorageFile file, byte[] bytes)
+    {
+        await using var stream = await file.OpenWriteAsync();
+        await stream.WriteAsync(bytes);
+        if (stream.CanSeek) stream.SetLength(stream.Position);
     }
 
     private void OnReaderPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ReaderViewModel.HighlightColour)) ApplyHighlightColour();
+        if (e.PropertyName is nameof(ReaderViewModel.SourceAreas))
+        {
+            DrawSource();
+            BringSourceIntoView();
+        }
+
         if (e.PropertyName is nameof(ReaderViewModel.HasSelection))
         {
             // a selection can also be set without a drag (fixtures, tests): keep the band honest
@@ -361,7 +378,7 @@ public partial class ReaderPage : UserControl
 
     private void OnOpenFileClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (DataContext is ShellViewModel shell)
+        if (DataContext is ShellViewModel shell && shell.Reader.ReadyToLeave())
             _ = DocumentPicker.OpenIntoReaderAsync(shell, TopLevel.GetTopLevel(this));
     }
 

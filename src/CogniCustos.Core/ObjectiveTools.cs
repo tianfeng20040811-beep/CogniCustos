@@ -119,14 +119,15 @@ public static class ObjectiveTools
             async (args, ct) =>
             {
                 var cloud = cloudAccessor();
-                if (cloud is null) return ToolResult.Fail(PromptLanguage.L("未配置云端模型（设置里填 OpenAI 兼容端点）。这条链路已按接口预留。",
-                    "No cloud model is configured (enter an OpenAI-compatible endpoint in Settings). "
-                    + "This path is reserved in the interface."));
+                if (cloud is null) return ToolResult.Fail(PromptLanguage.L("未配置云端模型（设置里填 OpenAI 兼容端点）。",
+                    "No cloud model is configured (enter an OpenAI-compatible endpoint in Settings)."));
                 args.TryGetValue("text", out var text);
                 if (string.IsNullOrWhiteSpace(text)) return ToolResult.Fail("text is required");
                 // an "allowFlagged" argument is ignored: only the user's answer in the dialog releases flagged text
-                var result = await cloud.SendAsync("你是家用学习助手，用中文简洁回答。", text!, ct).ConfigureAwait(false);
-                if (!result.Sent) return ToolResult.Fail(result.Refusal ?? "未发送");
+                // 12-19 (English cards): the cloud answers in the language of this turn's answer, not always in Chinese
+                var result = await cloud.SendAsync(PromptLanguage.A("你是家用学习助手，用中文简洁回答。",
+                    "You are a study assistant at home. Answer briefly in English."), text!, ct).ConfigureAwait(false);
+                if (!result.Sent) return ToolResult.Fail(result.Refusal ?? PromptLanguage.A("未发送", "Not sent"));
                 return ToolResult.Ok0(result.Reply, result);
             });
 

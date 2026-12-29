@@ -65,7 +65,7 @@ public sealed class AvatarStore
         catch (Exception ex)
         {
             try { if (File.Exists(TempPath)) File.Delete(TempPath); } catch (Exception) { }
-            return (false, ex.Message);
+            return (false, PlainErrors.Say(ex));
         }
     }
 
@@ -81,7 +81,7 @@ public sealed class AvatarStore
         }
         catch (Exception ex)
         {
-            return (false, ex.Message);
+            return (false, PlainErrors.Say(ex));
         }
 
         SweepCopies();

@@ -27,7 +27,7 @@ public sealed class TasksViewModel : ObservableObject
     private string _newTitle = string.Empty;
     private DateTime? _newDue;
     private string _error = string.Empty;
-    private string _dateProblem = string.Empty;
+    private string? _badDate; // what the date box could not read; worded when it is said
     private bool _showDone;
     private string _editingId = string.Empty;
     private string _armedId = string.Empty;
@@ -70,7 +70,7 @@ public sealed class TasksViewModel : ObservableObject
         get => _newDue;
         set
         {
-            if (Set(ref _newDue, value)) _dateProblem = string.Empty;
+            if (Set(ref _newDue, value)) _badDate = null;
         }
     }
 
@@ -118,7 +118,7 @@ public sealed class TasksViewModel : ObservableObject
     public void Arrive()
     {
         _armedId = string.Empty;
-        _dateProblem = string.Empty;
+        _badDate = null;
         Error = string.Empty;
         Refresh();
     }
@@ -144,9 +144,14 @@ public sealed class TasksViewModel : ObservableObject
     /// <summary>The date box held text that is not a date: say so, and do not add without it unasked.</summary>
     public void ReportBadNewDate(string? text)
     {
-        _dateProblem = string.Format(Localizer.Get("Tasks.Error.Date"), text ?? string.Empty);
-        Error = _dateProblem;
+        _badDate = text ?? string.Empty;
+        Error = DateProblem;
     }
+
+    private string DateProblem => string.Format(Localizer.Get("Tasks.Error.Date"), _badDate);
+
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid() => Error = _badDate is null ? string.Empty : DateProblem;
 
     public void Refresh()
     {
@@ -159,7 +164,7 @@ public sealed class TasksViewModel : ObservableObject
         catch (Exception ex)
         {
             // the rows already on screen stay; the reason is shown where adding happens
-            Error = string.Format(Localizer.Get("Tasks.Error.Read"), ex.Message);
+            Error = string.Format(Localizer.Get("Tasks.Error.Read"), Localizer.Reason(ex));
             return;
         }
 
@@ -237,26 +242,31 @@ public sealed class TasksViewModel : ObservableObject
         return $"{when} · {relative}";
     }
 
+    /// <summary>When a task was last added.</summary>
+    private long? _addedAt;
+
     private void Add()
     {
         var title = NewTitle.Trim();
         if (title.Length == 0)
         {
+            if (_addedAt is { } at && Environment.TickCount64 - at < CalendarViewModel.DoubleClickMs) return; // 12-24: the rest of a double click, as in the calendar
             Error = Localizer.Get("Tasks.Error.NoTitle");
             return;
         }
 
-        if (_dateProblem.Length > 0)
+        if (_badDate is not null)
         {
             // blocked once with the reason; pressing again adds with what the date box shows now
-            Error = _dateProblem;
-            _dateProblem = string.Empty;
+            Error = DateProblem;
+            _badDate = null;
             return;
         }
 
         var before = Ids();
         _armedId = string.Empty;
         if (!Write(_source.AddTask(title, NewDue))) return;
+        _addedAt = Environment.TickCount64;
         NewTitle = string.Empty;
         NewDue = null;
         Focus(TaskFocusTarget.NewBox);
@@ -357,8 +367,29 @@ public sealed class TasksViewModel : ObservableObject
 
     private void Focus(TaskFocusTarget target, string id = "") => FocusRequested?.Invoke(new TaskFocus(target, id));
 
-    /// <summary>Scroll one task into view (去任务页 on a calendar deadline row, design 12, 5.3).</summary>
-    public void Reveal(string id) => Focus(TaskFocusTarget.Reveal, id);
+    /// <summary>Design 46, 2-2 (R1): the page asks its view to scroll to this row and outline it.</summary>
+    public event Action<TaskRow>? RevealRequested;
+
+    /// <summary>
+    /// Design 46, 2-2 (R1, R4, R5): one task scrolled into view and outlined (a search result; 去任务页 on a calendar
+    /// deadline row, design 12, 5.3). A finished task opens the folded 已完成 section, whose chevron then shows it
+    /// open. The list is read again once when the task is not on it; false when it is gone.
+    /// </summary>
+    public bool Reveal(string id)
+    {
+        TaskRow? Find() => Groups.SelectMany(g => g.Rows).Concat(DoneRows).FirstOrDefault(r => r.Id == id);
+        var row = Find();
+        if (row is null)
+        {
+            Refresh();
+            row = Find();
+        }
+
+        if (row is null) return false;
+        if (DoneRows.Contains(row)) ShowDone = true;
+        RevealRequested?.Invoke(row);
+        return true;
+    }
 
     /// <summary>Show the reason when a write was refused; otherwise read again and tell the shell.</summary>
     private bool Write(string? failure)

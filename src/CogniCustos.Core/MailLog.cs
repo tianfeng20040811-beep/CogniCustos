@@ -5,11 +5,24 @@ using Microsoft.Data.Sqlite;
 namespace CogniCustos.Core;
 
 /// <summary>Why a mail source (or a whole read) gave nothing (design 11, R29).</summary>
-public enum MailTrouble { None, NotSetUp, FolderMissing, FolderEmpty, NoMailboxSelected, ThunderbirdMissing, Busy, Failed, BadFolder, OwnFolder }
+/// <remarks>The last four are a mail account's (design 44, 4.3); PasswordMissing: none is saved, or this computer cannot open the saved one.</remarks>
+public enum MailTrouble
+{
+    None, NotSetUp, FolderMissing, FolderEmpty, NoMailboxSelected, ThunderbirdMissing, Busy, Failed, BadFolder, OwnFolder,
+    SignInFailed, ServerUnreachable, CertificateBad, PasswordMissing,
+}
 
 /// <summary>One source's part of a read: how many mails it saw, how many it could not read or did not look at.</summary>
-/// <param name="Kind">"folder" or "thunderbird".</param>
-public sealed record MailSourceReport(string Kind, string Label, int Found, int Unreadable, int LeftOut, MailTrouble Trouble);
+/// <param name="Kind">"folder", "thunderbird" or "imap".</param>
+/// <param name="Label">What it is called: the folder's name, or an account's part after the @ (design 44), never a whole address.</param>
+public sealed record MailSourceReport(string Kind, string Label, int Found, int Unreadable, int LeftOut, MailTrouble Trouble)
+{
+    /// <summary>Design 48, 4-6 b: mails of this source passed over because their sender is on the "do not read" list. Kept here, in the read's own row.</summary>
+    public int NotRead { get; init; }
+
+    /// <summary>Mails of this source judged again. Kept here, in the read's own row, so the status line still has the number afterwards.</summary>
+    public int Rechecked { get; init; }
+}
 
 /// <summary>A mail source that says how its last fetch went.</summary>
 public interface IMailSourceReport
@@ -18,7 +31,7 @@ public interface IMailSourceReport
 }
 
 /// <summary>What one mail read did (design 11, F3, F4).</summary>
-/// <param name="Trigger">"manual" or "daily".</param>
+/// <param name="Trigger">"manual", "recheck", "daily" or "watch" (design 48, 4-6 a: read when mail arrived).</param>
 public sealed record MailReadOutcome(long ReadId, DateTimeOffset At, string Trigger,
     int NewMails, int AlreadyRead, int Cards, int Routine, int Promo, int Unreadable, int LeftOut,
     MailTrouble Trouble, IReadOnlyList<MailSourceReport> Sources)
@@ -28,6 +41,11 @@ public sealed record MailReadOutcome(long ReadId, DateTimeOffset At, string Trig
 
     /// <summary>Design 28: mails from important senders handled in this read (new or rechecked).</summary>
     public int Listed { get; init; }
+
+    /// <summary>Design 55: of the files of the mails handled in this read, those now in the program and those only in the mail.</summary>
+    public int FilesTaken { get; init; }
+
+    public int FilesLeft { get; init; }
 }
 
 /// <summary>What the program read in one mail and what it proposed (R20, R22, R23). No body: that stays in the raw zone.</summary>
@@ -61,6 +79,21 @@ public sealed record MailFacts(
     public string? SummaryLang { get; init; }
     public string? DigestModel { get; init; }
     public int DigestTries { get; init; }
+
+    /// <summary>Design 55, R19: "high" when the sender marked the mail important.</summary>
+    public string? SenderFlag { get; init; }
+
+    /// <summary>Design 48, 4-6 d: one of <see cref="MailGuess"/>'s words; null while not looked at.</summary>
+    public string? Guess { get; init; }
+
+    /// <summary>Design 55, R18: the passages the sender marked (<see cref="MailMarks"/>); stored as JSON, NULL when none.</summary>
+    public IReadOnlyList<string> Marked { get; init; } = [];
+
+    /// <summary>Design 55, R15, R16: where the card's date came from when it was a file of the mail (<see cref="MailFileDate.ToJson"/>).</summary>
+    public string? DateFrom { get; init; }
+
+    /// <summary>Design 55, R26: the mail's cloud-drive links (<see cref="MailCloudLinks"/>); stored as JSON, NULL when none.</summary>
+    public IReadOnlyList<MailCloudLink> CloudLinks { get; init; } = [];
 }
 
 /// <summary>The mail ledger: one row per read, one row per mail (design 11, 6.3). Not searched, not given to a model.</summary>
@@ -92,11 +125,11 @@ public sealed class MailLog
     {
         using var conn = Open();
         // design 28, R20: a row written again keeps its summary, the model's category and the tries
-        string? keptSummary = null, keptLang = null, keptModel = null, keptTopic = null, keptBy = null;
+        string? keptSummary = null, keptLang = null, keptModel = null, keptTopic = null, keptBy = null, keptGuess = null;
         var keptTries = 0;
         using (var old = conn.CreateCommand())
         {
-            old.CommandText = "SELECT summary, summary_lang, digest_model, digest_tries, imp_topic, imp_topic_by FROM mail_messages WHERE key = $k;";
+            old.CommandText = "SELECT summary, summary_lang, digest_model, digest_tries, imp_topic, imp_topic_by, guess FROM mail_messages WHERE key = $k;";
             old.Parameters.AddWithValue("$k", f.Key);
             using var r = old.ExecuteReader();
             if (r.Read())
@@ -104,6 +137,7 @@ public sealed class MailLog
                 string? S(int i) => r.IsDBNull(i) ? null : r.GetString(i);
                 (keptSummary, keptLang, keptModel, keptTries) = (S(0), S(1), S(2), r.GetInt32(3));
                 if (S(5) == "model") (keptTopic, keptBy) = (S(4), "model");
+                keptGuess = S(6);
             }
         }
 
@@ -112,12 +146,18 @@ public sealed class MailLog
             INSERT OR REPLACE INTO mail_messages (key, read_id, artifact_id, source_kind, mailbox, folder, subject, sender_name,
                 sender_address, sent_at, preview, attachments, was_html, truncated, label, category, found_date, found_clock,
                 found_end, found_place, evidence, time_kind, proposed_date, proposed_start, proposed_end, proposal_id, skip_reason, source_ref,
-                imp_sender, imp_topic, imp_topic_by, link_hosts, summary, summary_lang, digest_model, digest_tries)
+                imp_sender, imp_topic, imp_topic_by, link_hosts, summary, summary_lang, digest_model, digest_tries, sender_flag, date_from, marked,
+                cloud_links, guess)
             VALUES ($key, $read, $art, $kind, $mailbox, $folder, $subject, $name, $addr, $sent, $preview, $att, $html, $trunc, $label,
                 $cat, $fd, $fc, $fe, $fp, $ev, $tk, $pd, $ps, $pe, $pid, $skip, $ref,
-                $imp, $topic, $by, $hosts, $sum, $lang, $dm, $tries);
+                $imp, $topic, $by, $hosts, $sum, $lang, $dm, $tries, $flag, $from, $marked, $cloud, $guess);
             """;
         object Db(object? v) => v ?? DBNull.Value;
+        cmd.Parameters.AddWithValue("$flag", Db(f.SenderFlag));
+        cmd.Parameters.AddWithValue("$marked", f.Marked.Count > 0 ? JsonSerializer.Serialize(f.Marked) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$cloud", f.CloudLinks.Count > 0 ? JsonSerializer.Serialize(f.CloudLinks) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$from", Db(f.DateFrom));
+        cmd.Parameters.AddWithValue("$guess", Db(keptGuess ?? f.Guess));
         cmd.Parameters.AddWithValue("$imp", Db(f.ImpSender));
         cmd.Parameters.AddWithValue("$topic", Db(keptTopic ?? f.Topic));
         cmd.Parameters.AddWithValue("$by", Db(keptBy ?? f.TopicBy));
@@ -181,6 +221,16 @@ public sealed class MailLog
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>Design 48, 4-6 a: a read that found nothing leaves no row; only one no mail belongs to is taken away.</summary>
+    public void Drop(long readId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM mail_reads WHERE id = $id AND NOT EXISTS (SELECT 1 FROM mail_messages WHERE read_id = $id);";
+        cmd.Parameters.AddWithValue("$id", readId);
+        cmd.ExecuteNonQuery();
+    }
+
     /// <summary>The newest read that finished.</summary>
     public MailReadOutcome? LastFinished()
     {
@@ -195,7 +245,9 @@ public sealed class MailLog
         var sources = TryJson<List<MailSourceReport>>(r.GetString(11)) ?? [];
         return new MailReadOutcome(r.GetInt64(0), DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture), r.GetString(2),
             r.GetInt32(3), r.GetInt32(4), r.GetInt32(5), r.GetInt32(6), r.GetInt32(7), r.GetInt32(8), r.GetInt32(9),
-            Enum.TryParse<MailTrouble>(r.GetString(10), out var t) ? t : MailTrouble.Failed, sources);
+            Enum.TryParse<MailTrouble>(r.GetString(10), out var t) ? t : MailTrouble.Failed, sources)
+            // review 12-24: without it a recheck was told as "no new mail", and its mails could not be opened
+            { Rechecked = sources.Sum(s => s.Rechecked) };
     }
 
     /// <summary>Design 41, R7: when the newest read that finished without trouble started; null when none did.</summary>
@@ -223,12 +275,37 @@ public sealed class MailLog
         foreach (var id in ids)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"SELECT {Columns} FROM mail_messages WHERE proposal_id = $p AND skip_reason IS NULL LIMIT 1;";
+            // design 48, 4-4: a later mail that moved what the card holds is the one the card shows
+            cmd.CommandText = $"SELECT {Columns} FROM mail_messages WHERE proposal_id = $p AND (skip_reason IS NULL OR skip_reason = 'changed') ORDER BY skip_reason IS NULL, rowid DESC LIMIT 1;";
             cmd.Parameters.AddWithValue("$p", id);
             using var r = cmd.ExecuteReader();
             if (r.Read()) result[id] = Facts(r);
         }
         return result;
+    }
+
+    /// <summary>Design 50, C1: the titles and the quoted lines (evidence and highlights) of the mails behind these texts.</summary>
+    public IReadOnlyList<string> WordsOf(IReadOnlyCollection<string> artifactIds)
+    {
+        var words = new List<string>();
+        if (artifactIds.Count == 0) return words;
+        using var conn = Open();
+        foreach (var id in artifactIds)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SELECT {Columns} FROM mail_messages WHERE artifact_id = $a;";
+            cmd.Parameters.AddWithValue("$a", id);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var facts = Facts(r);
+                words.Add(facts.Subject);
+                if (facts.Evidence is { } line) words.Add(line);
+                words.AddRange(facts.Marked);
+            }
+        }
+
+        return words;
     }
 
     public MailFacts? ByKey(string key)
@@ -258,7 +335,8 @@ public sealed class MailLog
         key, read_id, artifact_id, source_kind, mailbox, folder, subject, sender_name, sender_address, sent_at, preview, attachments,
         was_html, truncated, label, category, found_date, found_clock, found_end, found_place, evidence, time_kind, proposed_date,
         proposed_start, proposed_end, proposal_id, skip_reason,
-        imp_sender, imp_topic, imp_topic_by, link_hosts, summary, summary_lang, digest_model, digest_tries
+        imp_sender, imp_topic, imp_topic_by, link_hosts, summary, summary_lang, digest_model, digest_tries, sender_flag, date_from, marked,
+        cloud_links, guess
         """;
 
     /// <summary>Design 28, R14: rows from important senders still without a summary, newest first.</summary>
@@ -270,7 +348,8 @@ public sealed class MailLog
 
     /// <summary>Design 28, R16–R18: one digest attempt; a null summary or topic leaves that column as it was.</summary>
     /// <summary>
-    /// Design 39, Z3 (R2 ②): the mail rows of these texts lose what they quoted (preview, evidence line, summary) and their link to
+    /// Design 39, Z3 (R2 ②): the mail rows of these texts lose what they quoted (preview, evidence line, summary, and design 55's
+    /// highlights, R18, and cloud-drive links, R26: they are the text's own words, line E's rulings ㉜ and ㉞) and their link to
     /// the text; with no text left they are not summarised again (digest_tries 2). On a secure_delete connection.
     /// </summary>
     public int ClearText(IReadOnlyCollection<string> artifactIds)
@@ -291,7 +370,7 @@ public sealed class MailLog
             cmd.Transaction = tx;
             cmd.CommandText = """
                 UPDATE mail_messages SET preview = '', evidence = NULL, artifact_id = NULL, summary = NULL, summary_lang = NULL,
-                    digest_tries = 2
+                    marked = NULL, cloud_links = NULL, digest_tries = 2
                 WHERE artifact_id = $a;
                 """;
             cmd.Parameters.AddWithValue("$a", id);
@@ -353,6 +432,38 @@ public sealed class MailLog
         return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Design 48, 4-6 d: mails the rules did not call advertising, from no important sender, not looked at yet; newest first.</summary>
+    public IReadOnlyList<MailFacts> NotGuessed(DateTime since, int limit) => Query($"""
+        SELECT {Columns} FROM mail_messages
+        WHERE guess IS NULL AND label <> 'promo' AND imp_sender IS NULL AND sent_at IS NOT NULL AND substr(sent_at, 1, 10) >= $since
+        ORDER BY sent_at DESC LIMIT $n;
+        """, ("$since", since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("$n", limit));
+
+    public void SetGuess(string key, string word)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE mail_messages SET guess = $g WHERE key = $k;";
+        cmd.Parameters.AddWithValue("$g", word);
+        cmd.Parameters.AddWithValue("$k", key);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Design 48, 4-6 d: the addresses of senders a card of whose mail the student confirmed.</summary>
+    public IReadOnlySet<string> ConfirmedSenders()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT DISTINCT lower(m.sender_address) FROM mail_messages m JOIN proposals p ON p.id = m.proposal_id
+            WHERE p.status = 'Approved' AND m.sender_address <> '';
+            """;
+        using var r = cmd.ExecuteReader();
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (r.Read()) found.Add(r.GetString(0));
+        return found;
+    }
+
     /// <summary>Design 28, 4: recent senders with their mail count, newest first; senders whose every mail looked like an ad are left out.</summary>
     public IReadOnlyList<(string Name, string Address, int Count)> RecentSenders(int limit)
     {
@@ -392,7 +503,11 @@ public sealed class MailLog
             r.GetString(14), r.GetString(15), S(16), S(17), S(18), S(19), S(20), r.GetString(21), S(22), S(23), S(24), S(25), S(26))
         {
             ImpSender = S(27), Topic = S(28), TopicBy = S(29), LinkHosts = TryJson<List<string>>(r.GetString(30)) ?? [],
-            Summary = S(31), SummaryLang = S(32), DigestModel = S(33), DigestTries = r.GetInt32(34),
+            Summary = S(31), SummaryLang = S(32), DigestModel = S(33), DigestTries = r.GetInt32(34), SenderFlag = S(35),
+            DateFrom = S(36),
+            Marked = S(37) is { } marked ? TryJson<List<string>>(marked) ?? [] : [],
+            CloudLinks = S(38) is { } cloud ? TryJson<List<MailCloudLink>>(cloud) ?? [] : [],
+            Guess = S(39),
         };
     }
 

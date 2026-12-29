@@ -340,7 +340,7 @@ internal static partial class Program
                 words.TryGetValue(key, out var text) ? string.Format(System.Globalization.CultureInfo.InvariantCulture, text, args) : "(missing)";
         });
 
-        await Check("schedule clash (31 R12, ruling 2): a press that stages the card (下午 for 明天3点) carries the line too; the question before it does not", async () =>
+        await Check("schedule clash (31 R12, ruling 2): a press that stages the card (下午 for 明天8点) carries the line too; the question before it does not", async () =>
         {
             var own = Path.Combine(AppContext.BaseDirectory, "clashpress-" + Guid.NewGuid().ToString("N")[..6]);
             var was = PromptLanguage.Code;
@@ -349,13 +349,13 @@ internal static partial class Program
             {
                 var rt = CogniCustosRuntime.Create(own);
                 rt.FrameClock = () => CalendarCases.DefaultToday;
-                rt.AddModel(new FrameModel(J("add", date: "明天", time: "3点", title: "开会")));
-                await rt.Schedule.AddAsync("2026-12-11", "14:00", "16:00", "ABC123 讲座", null);
-                var ask = await rt.ChatReplyAsync("明天3点开会");
+                rt.AddModel(new FrameModel(J("add", date: "明天", time: "8点", title: "开会")));
+                await rt.Schedule.AddAsync("2026-12-11", "19:00", "21:00", "ABC123 讲座", null);
+                var ask = await rt.ChatReplyAsync("明天8点开会");
                 var pm = ask.Actions?.FirstOrDefault(a => a.Id.EndsWith("ampm:pm", StringComparison.Ordinal));
                 var pressed = pm is null ? null : await rt.ChatChoiceAsync(pm.Id, pm.Label);
                 Console.WriteLine($"      asked: line {ask.ClashLine ?? "null"}; pressed: {pressed?.Answer.Replace("\n", " / ")} | line {pressed?.ClashLine ?? "null"}");
-                return ask.ClashLine is null && pressed?.ClashLine == "和「ABC123 讲座」（14:00–16:00）时间重叠。"
+                return ask.ClashLine is null && pressed?.ClashLine == "和「ABC123 讲座」（19:00–21:00）时间重叠。"
                        && !pressed.Answer.Contains("时间重叠", StringComparison.Ordinal);
             }
             finally

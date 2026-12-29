@@ -14,7 +14,7 @@ internal static partial class SelfCheck
             var runtime = CogniCustosRuntime.Create(data);
             var source = new RuntimeShellDataSource(runtime);
             var rows = source.ModelRolesAsync(probe: true).GetAwaiter().GetResult();
-            string[] states = ["ready", "not-running", "not-installed", "not-configured", "untested", "failed", "not-local"];
+            string[] states = ["ready", "not-running", "not-installed", "not-configured", "untested", "failed", "not-local", "not-found"];
             var statesOk = rows.Select(r => r.Role).SequenceEqual(new[] { "reasoning", "embedding", "speech", "vision" })
                            && rows.All(r => states.Contains(r.State)) && rows[1].State == "not-installed";
 

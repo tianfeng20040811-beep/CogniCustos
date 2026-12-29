@@ -48,6 +48,7 @@ internal static partial class Program
             Test($"reminders_fold_on_the_reader_after_ten_seconds_and_cover_no_button_{width}x{height}", (vm, w) =>
             {
                 ShellScenarios.Apply(vm, "reader-reminder-zh");
+                vm.ImportantFoldIn10 = true; // these are about cards that fold by themselves; the ones that wait are in Program.ReminderStay.cs
                 Pump();
                 Check(vm.Reader.IsOpen && !vm.RemindersAtHome && vm.DueReminders.Count == 2, "the reader is not open with two reminders");
                 // seen on the today page before the reader opened, they start folded; the button brings them out
@@ -56,10 +57,10 @@ internal static partial class Program
                 Check(OutCards(w).Count == 2 && !vm.HasFoldedReminders, "the cards are not out on the reader");
 
                 // the headless dispatcher runs no timers: check the 10 s timer is armed, then do what its tick does
-                Check(vm.ReminderFoldPending == TimeSpan.FromSeconds(10), $"no 10 s fold waiting ({vm.ReminderFoldPending})");
+                Check(vm.ImportantFoldPending == TimeSpan.FromSeconds(10), $"no 10 s fold waiting ({vm.ImportantFoldPending})");
                 vm.FoldReminders();
                 Pump();
-                Check(OutCards(w).Count == 0 && vm.HasFoldedReminders && vm.ReminderFoldPending is null, $"the cards did not fold ({OutCards(w).Count} out)");
+                Check(OutCards(w).Count == 0 && vm.HasFoldedReminders && vm.ImportantFoldPending is null, $"the cards did not fold ({OutCards(w).Count} out)");
                 var pill = Find<Button>(w, "ReminderFolded");
                 Wait(0.2);
                 var pillRect = Rect(pill, w);
@@ -86,16 +87,71 @@ internal static partial class Program
                 Pump();
                 Check(vm.RemindersAtHome && OutCards(w).Count == 2 && !vm.HasFoldedReminders && !pill.IsEffectivelyVisible,
                     "on the today page every card must be out and the folded button gone");
-                Check(vm.ReminderFoldPending is null, "a fold is waiting on the today page");
+                Check(vm.ImportantFoldPending is null, "a fold is waiting on the today page");
                 vm.FoldReminders();
                 Pump();
                 Check(OutCards(w).Count == 2, "cards folded on the today page");
             }, width, height);
         }
 
+        foreach (var (width, height) in new[] { (1434, 900), (1280, 720) })
+            Test($"reminders_beside_the_open_assistant_fold_on_the_today_page_and_the_week_is_whole_{width}", (vm, w) =>
+            {
+                ShellScenarios.Apply(vm, "reminder-zh");
+                vm.ImportantFoldIn10 = true; // these are about cards that fold by themselves; the ones that wait are in Program.ReminderStay.cs
+                vm.AssistantOpen = false;
+                vm.NavigateCommand.Execute(NavPage.Today);
+                Pump();
+                Check(OutCards(w).Count == 2 && vm.TodayMakesRoom, "with the assistant closed the cards stay beside the week");
+                vm.AssistantOpen = true;
+                Pump();
+                Wait(0.1);
+                SaveShot(w, $"walk_today_folded_{width}");
+                var strip = Find<ScrollViewer>(w, "WeekStripScroll");
+                Check(OutCards(w).Count == 0 && !vm.TodayMakesRoom, $"{OutCards(w).Count} cards are still out");
+                Check(strip.Extent.Width <= strip.Viewport.Width + 0.5, $"the week is {strip.Extent.Width:0} wide in {strip.Viewport.Width:0}");
+                var pill = Find<Button>(w, "ReminderPill");
+                Check(pill.IsEffectivelyVisible && !Find<Button>(w, "ReminderFolded").IsEffectivelyVisible, "one button stands for the reminders, the page's own");
+
+                void Press() { var at = Rect(pill, w).Center; Wait(0.6); /* longer than a double press, whose second half the window ignores */ w.MouseDown(at, MouseButton.Left); w.MouseUp(at, MouseButton.Left); Pump(); Wait(0.1); }
+                Press();
+                SaveShot(w, $"walk_today_out_{width}");
+                Check(OutCards(w).Count == 2 && !vm.Today.IsListOpen && vm.ImportantFoldPending is null, $"the button did not bring the same cards out to stay ({OutCards(w).Count})");
+                Check(OutCards(w).All(c => !Rect(c, w).Intersects(Rect(pill, w))), "a card lies over the button");
+                // user, 12-24: "it shows three different things, and I cannot fold them": two looks and no third
+                Press();
+                Check(OutCards(w).Count == 0 && vm.HasFoldedReminders && !vm.Today.IsListOpen && vm.ReminderPillGlyph == "\uE70D", "a second press does not fold them");
+                Press();
+                Check(OutCards(w).Count == 2 && !vm.Today.IsListOpen && vm.ReminderPillGlyph == "\uE70E", "a third press does not bring them out again");
+                vm.FoldReminders();
+                Pump();
+                Check(OutCards(w).Count == 2, "a click elsewhere on the page folded cards that lie over nothing");
+                vm.AssistantOpen = false;
+                Pump();
+                Check(OutCards(w).Count == 2 && vm.TodayMakesRoom && vm.ImportantFoldPending is null, "with the assistant closed again the cards do not come back");
+                // the same button and the same two looks with the assistant closed; the week takes the cards' column while they are folded
+                Press();
+                Check(OutCards(w).Count == 0 && !vm.TodayMakesRoom && !vm.Today.IsListOpen, "with the assistant closed the button does not fold the cards");
+                vm.NavigateCommand.Execute(NavPage.Tasks);
+                Pump();
+                vm.NavigateCommand.Execute(NavPage.Today);
+                Pump();
+                Check(OutCards(w).Count == 0, "folded by hand, they came out by themselves after another page");
+                Press();
+                Check(OutCards(w).Count == 2 && vm.TodayMakesRoom, "nor bring them out again");
+                // with every card answered it shows the list of today
+                foreach (var card in vm.DueReminders.ToList()) card.DismissCommand.Execute(null);
+                Pump();
+                Press();
+                Check(vm.Today.IsListOpen, "with no card left the button does not open the list");
+                Press();
+                Check(!vm.Today.IsListOpen, "nor close it");
+            }, width, height);
+
         Test("reminders_a_new_one_pops_up_on_another_page_and_the_seen_ones_stay_folded", (vm, w) =>
         {
             ShellScenarios.Apply(vm, "reminder-zh");
+            vm.ImportantFoldIn10 = true; // these are about cards that fold by themselves; the ones that wait are in Program.ReminderStay.cs
             vm.NavigateCommand.Execute(NavPage.Knowledge);
             Pump();
             Check(OutCards(w).Count == 0 && vm.FoldedReminderCount == 2, "leaving the today page must fold the cards already seen");

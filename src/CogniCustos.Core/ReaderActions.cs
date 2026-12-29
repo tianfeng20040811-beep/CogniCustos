@@ -64,9 +64,12 @@ public sealed record ReaderActionEntry
     public bool Hidden { get; init; }
 }
 
-/// <summary>A built-in action: its form, its default instruction in both languages, and which rules apply to it.</summary>
+/// <summary>
+/// A built-in action: its form, its default instruction in the three languages, and which rules apply to it. The Malay one is what the settings page shows in the Malay window
+/// (12-29: it was the one text left in English there); the model is still given the English one, with a line that names Malay for the answer.
+/// </summary>
 public sealed record BuiltInReaderAction(
-    string Id, string Form, string InstructionZh, string InstructionEn, bool UsesDepth, bool PageContext);
+    string Id, string Form, string InstructionZh, string InstructionEn, string InstructionMs, bool UsesDepth, bool PageContext);
 
 /// <summary>One action after the stored list was cleaned.</summary>
 public sealed record ReaderActionView(
@@ -84,8 +87,11 @@ public sealed record ReadingPrefs(string Language, string Depth, bool KeepTerms)
     /// <summary>Design 27, R80: a map with Chinese nodes and the English term in brackets.</summary>
     public const string Both = "both";
 
+    /// <summary>Design 49, 5-2: a map in Malay, offered in the Malay interface only.</summary>
+    public const string Malay = "ms";
+
     /// <summary>R80: a chosen map language, or null when none was chosen or the word is unknown.</summary>
-    public static string? MapLanguageOf(string? word) => word is Chinese or English or Both ? word : null;
+    public static string? MapLanguageOf(string? word) => word is Chinese or English or Both or Malay ? word : null;
 
     /// <summary>Missing or unknown words become auto, standard, true.</summary>
     public static ReadingPrefs From(ReaderSettings? settings) => new(
@@ -116,31 +122,38 @@ public static class ReaderActionCatalog
         new(Explain, FormText,
             "把选中的内容讲明白：它在说什么，为什么重要。",
             "Explain the boxed passage: what it says and why it matters.",
+            "Terangkan petikan yang dipilih: apa yang dinyatakan dan mengapa ia penting.",
             UsesDepth: true, PageContext: true),
         new(Deep, FormText,
             "深入解析选中的内容：先说结论，再讲它依据的概念和前提、各部分之间的关系、容易混淆或出错的地方、考试可能怎么考。不超过 400 个字。",
             "Analyse the boxed passage in depth: the conclusion first, then the concepts and assumptions it rests on, how its parts relate, where students usually go wrong, and how it could be examined. At most 300 words.",
+            "Huraikan petikan yang dipilih dengan mendalam: kesimpulannya dahulu, kemudian konsep dan andaian yang menjadi asasnya, hubungan antara bahagiannya, kesilapan yang biasa dibuat pelajar, dan cara ia mungkin ditanya dalam peperiksaan. Tidak lebih daripada 300 patah perkataan.",
             UsesDepth: false, PageContext: true),
         new(Example, FormText,
             "给选中的内容举一个贴近大学生活的具体例子，并说明例子的每一部分对应材料里的哪一句。",
             "Give one concrete example from university life for the boxed passage, and say which sentence of the passage each part of the example matches.",
+            "Beri satu contoh yang nyata daripada kehidupan universiti untuk petikan yang dipilih, dan nyatakan ayat dalam petikan yang sepadan dengan setiap bahagian contoh itu.",
             UsesDepth: true, PageContext: true),
         new(Translate, FormText,
             "把选中的内容翻译出来。只给译文，不要解释，不要加开场白。",
             "Translate the boxed passage. Give the translation only: no explanation, no opening line.",
+            "Terjemahkan petikan yang dipilih. Beri terjemahan sahaja, tanpa penerangan dan tanpa ayat pembuka.",
             UsesDepth: false, PageContext: false),
         new(Quiz, FormText,
             "只根据选中的内容出两道题考我：先列出两道题，不要马上给答案；最后另起一段，以“答案：”开头，给出每题的答案和它在材料里的依据。",
             "Write two questions on the boxed passage only: list both questions first without the answers; then, in a last paragraph that starts with \"Answers:\", give each answer and the words in the passage it rests on.",
+            "Tulis dua soalan berdasarkan petikan yang dipilih sahaja: senaraikan kedua-dua soalan dahulu tanpa jawapannya; kemudian, dalam perenggan terakhir yang bermula dengan \"Jawapan:\", beri setiap jawapan dan perkataan dalam petikan yang menjadi asasnya.",
             UsesDepth: false, PageContext: false),
         new(MindMap, FormMap,
             "把选中的内容整理成一份思维导图提纲。",
             "Turn the boxed passage into a mind-map outline.",
+            "Susun petikan yang dipilih menjadi rangka peta minda.",
             UsesDepth: false, PageContext: false),
         // design 33, R50 and 4.3: after the mind map
         new(Approach, FormFlow,
             "选中的内容是一道题。写出在考场上答这道题的步骤：先审题，再写必须提到的要点和作答顺序，最后写容易丢分的地方。只给方法，不要写最后的答案，不要算出结果。",
             "The boxed passage is an exam question. Write the steps for answering it in the exam: what is asked, then the points to cover and their order, then where marks are usually lost. Give the method only: no final answer, no computed result.",
+            "Petikan yang dipilih ialah soalan peperiksaan. Tulis langkah-langkah untuk menjawabnya: apa yang ditanya, kemudian isi yang perlu ada dan urutannya, kemudian bahagian yang selalu menyebabkan markah hilang. Beri kaedah sahaja, tanpa jawapan akhir dan tanpa hasil kiraan.",
             UsesDepth: false, PageContext: true),
     ];
 
@@ -211,13 +224,13 @@ public static class ReaderActionRules
     public static string? Validate(IReadOnlyList<ReaderActionEntry> entries)
     {
         if (entries.Count > MaxActions)
-            return PromptLanguage.L($"最多 {MaxActions} 个操作。", $"At most {MaxActions} actions.");
+            return PromptLanguage.L($"最多 {MaxActions} 个操作。", $"At most {MaxActions} actions.", $"Paling banyak {MaxActions} tindakan.");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in entries)
         {
-            if (!ids.Add(e.Id)) return PromptLanguage.L("有两个操作的编号相同。", "Two actions have the same id.");
+            if (!ids.Add(e.Id)) return PromptLanguage.L("有两个操作的编号相同。", "Two actions have the same id.", "Dua tindakan mempunyai ID yang sama.");
             if (ReaderActionCatalog.Find(e.Id) is null && !IsCustomId(e.Id))
-                return PromptLanguage.L($"不认识的操作编号：{e.Id}", $"Unknown action id: {e.Id}");
+                return PromptLanguage.L($"不认识的操作编号：{e.Id}", $"Unknown action id: {e.Id}", $"ID tindakan tidak dikenali: {e.Id}");
         }
 
         if (ReaderActionCatalog.BuiltIns.Any(b => !ids.Contains(b.Id)))
@@ -264,7 +277,7 @@ public static class ReaderActionRules
 
     /// <summary>The student's instruction, else the default one in that language.</summary>
     public static string InstructionShown(ReaderActionView action, bool chinese) =>
-        action.CustomInstruction ?? ReaderActionCatalog.DefaultInstruction(action.Id, chinese);
+        action.CustomInstruction ?? (!chinese && PromptLanguage.Malay && ReaderActionCatalog.Find(action.Id) is { } its ? its.InstructionMs : ReaderActionCatalog.DefaultInstruction(action.Id, chinese));
 }
 
 /// <summary>The three "the instruction already says so" checks and the language guess (design 14, 6.7).</summary>
@@ -289,6 +302,14 @@ public static class ReaderPromptRules
     public static bool NamesLanguage(string instruction) => Has(instruction ?? string.Empty, LanguageWords);
     public static bool MentionsLength(string instruction) => Has(instruction ?? string.Empty, LengthWords);
     public static bool MentionsTerms(string instruction) => Has(instruction ?? string.Empty, TermWords);
+
+    /// <summary>
+    /// Design 27, R81: the map is not in the language chosen on its canvas ("both" is written in Chinese). 12-16 ruling
+    /// (FB-22): a map in German is not an English one; words of <paramref name="region"/>, the box, do not count.
+    /// </summary>
+    public static bool MapLanguageOff(string text, string language, string region) =>
+        MostlyChinese(text) != (language is not (ReadingPrefs.English or ReadingPrefs.Malay))
+        || language == ReadingPrefs.English && AnswerLanguage.OtherLatinLanguage(text, region);
 
     /// <summary>CJK characters are at least 30% of (CJK characters + other letters).</summary>
     public static bool MostlyChinese(string text)

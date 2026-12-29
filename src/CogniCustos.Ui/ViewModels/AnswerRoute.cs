@@ -16,7 +16,12 @@ public sealed record AnswerRoute(string Kind, string Did, int Count = 0, IReadOn
 
 public sealed record GuideTopicInfo(string Id, string Title);
 
-public sealed record GuideTopicText(string Id, string Title, string Body);
+public sealed record GuideTopicText(string Id, string Title, string Body)
+{
+    /// <summary>What it is for, in one line; the way there, click by click (12-29). Empty: the line is not shown.</summary>
+    public string About { get; init; } = string.Empty;
+    public string Where { get; init; } = string.Empty;
+}
 
 /// <summary>The line under an answer: kind · who answered · what was done (5.1).</summary>
 public static class RouteText
@@ -35,6 +40,7 @@ public static class RouteText
     private static string Did(AnswerRoute route) => route.Did switch
     {
         "" => string.Empty,
+        "mail" when route.Count == 1 => string.Format(Localizer.Get("Assistant.Route.Did.mail.One"), 1),
         "guide" or "passages" or "proposals" or "mail" => string.Format(Localizer.Get("Assistant.Route.Did." + route.Did), route.Count),
         _ => Localizer.Get("Assistant.Route.Did." + route.Did),
     };
@@ -63,9 +69,23 @@ public static class RouteText
         "model" => string.Format(Localizer.Get("Assistant.Route.Tip.Model"), Short(route.ClassifierModel)),
         "undecided" or "" => Localizer.Get("Assistant.Route.Tip.Undecided"),
         _ when ReadByModel(route) => string.Format(Localizer.Get("Assistant.Route.Tip.Frame"), Short(route.ClassifierModel),
-            Localizer.Get("Assistant.Route.Basis." + route.Basis)),
-        _ => string.Format(Localizer.Get("Assistant.Route.Tip.Rule"), Localizer.Get("Assistant.Route.Basis." + route.Basis)),
+            BasisWords(route.Basis)),
+        _ => string.Format(Localizer.Get("Assistant.Route.Tip.Rule"), BasisWords(route.Basis)),
     };
+
+    /// <summary>The words for what a sentence was sorted as; a kind without words of its own is told as the one it is most like, never as its key (12-27).</summary>
+    private static string BasisWords(string basis)
+    {
+        var key = "Assistant.Route.Basis." + basis;
+        var words = Localizer.Get(key);
+        return words.Length > 0 && !words.Contains(key, StringComparison.Ordinal) ? words : Localizer.Get("Assistant.Route.Basis." + basis switch
+        {
+            "own-days" or "holiday-asked" or "twice-asked" => "frame-day",
+            "clear-asked" => "frame-c13",
+            _ when basis.StartsWith("guide-", StringComparison.Ordinal) => "howto-guide",
+            _ => "question",
+        });
+    }
 
     /// <summary>
     /// Design 22, section 5 (C10): an intent the local model read (frame-*) names that model, not "by rule"; "frame-light" (not read on a
@@ -73,7 +93,7 @@ public static class RouteText
     /// the model picked and a text it took for one to translate or reword.
     /// </summary>
     private static bool ReadByModel(AnswerRoute route) =>
-        (route.Basis is "guide-pick" or "text-back" || route.Basis.StartsWith("frame-", StringComparison.Ordinal) && route.Basis is not ("frame-light" or "frame-failed"))
+        (route.Basis is "guide-pick" or "follow-guide" or "text-back" || route.Basis.StartsWith("frame-", StringComparison.Ordinal) && route.Basis is not ("frame-light" or "frame-failed" or "frame-day"))   // 22a Q1: what is on a day is read by the program, no model is asked
         && !string.IsNullOrEmpty(route.ClassifierModel);
 
     private static string Short(string? id) => id is null ? string.Empty : id.Contains(':') ? id[(id.IndexOf(':') + 1)..] : id;
@@ -115,6 +135,10 @@ public sealed class HelpViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFallback));
             OnPropertyChanged(nameof(TopicTitle));
             OnPropertyChanged(nameof(TopicBody));
+            OnPropertyChanged(nameof(TopicAbout));
+            OnPropertyChanged(nameof(TopicWhere));
+            OnPropertyChanged(nameof(HasTopicAbout));
+            OnPropertyChanged(nameof(HasTopicWhere));
         }
     }
 
@@ -123,6 +147,10 @@ public sealed class HelpViewModel : ObservableObject
     public bool IsFallback => _current is null && Topics.Count == 0;
     public string TopicTitle => _current?.Title ?? string.Empty;
     public string TopicBody => _current?.Body ?? string.Empty;
+    public string TopicAbout => _current?.About ?? string.Empty;
+    public string TopicWhere => _current?.Where ?? string.Empty;
+    public bool HasTopicAbout => TopicAbout.Length > 0;
+    public bool HasTopicWhere => TopicWhere.Length > 0;
 
     public bool ShowGone
     {

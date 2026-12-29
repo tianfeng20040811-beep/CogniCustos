@@ -243,9 +243,11 @@ public sealed class OutboundGuard
                 };
                 throw new OutboundRefusedException(flagged
                     ? PromptLanguage.L($"本机模型认为要发往云端的这段话可能含有{CategoryName(outcome.Category)}，而这里没有人能确认，所以没有发送。",
-                        $"The local model thinks what was about to go to the cloud may contain {CategoryName(outcome.Category)}, and nobody is here to confirm, so nothing was sent.")
+                        $"The local model thinks what was about to go to the cloud may contain {CategoryName(outcome.Category)}, and nobody is here to confirm, so nothing was sent.",
+                        $"Menurut model tempatan, kandungan yang hendak dihantar ke awan mungkin mengandungi {CategoryName(outcome.Category)}, dan tiada sesiapa di sini untuk mengesahkannya, jadi tiada apa-apa dihantar.")
                     : PromptLanguage.L($"发云端前的本机模型检查这次没做成（{reason}），而这里没有人能确认，所以没有发送。",
-                        $"The local-model check before the cloud could not run this time ({reason}), and nobody is here to confirm, so nothing was sent."),
+                        $"The local-model check before the cloud could not run this time ({reason}), and nobody is here to confirm, so nothing was sent.",
+                        $"Semakan model tempatan sebelum penghantaran ke awan tidak dapat dijalankan kali ini ({reason}), dan tiada sesiapa di sini untuk mengesahkannya, jadi tiada apa-apa dihantar."),
                     "refused-no-consent");
             }
 
@@ -333,7 +335,8 @@ public sealed class OutboundGuard
                 throw new OutboundRefusedException(PromptLanguage.L(
                     "本地检查发现要发往云端的内容里有敏感信息（" + string.Join("、", reasons) + "），而这里没有人能确认，所以没有发送。",
                     "The local check found sensitive information in what was about to go to the cloud ("
-                    + string.Join(", ", reasons) + "), and nobody is here to confirm, so nothing was sent."),
+                    + string.Join(", ", reasons) + "), and nobody is here to confirm, so nothing was sent.",
+                    "Semakan tempatan menemui maklumat sensitif dalam kandungan yang hendak dihantar ke awan (" + string.Join(", ", reasons) + "), dan tiada sesiapa di sini untuk mengesahkannya, jadi tiada apa-apa dihantar."),
                     "refused-no-consent");
             }
 
@@ -493,6 +496,9 @@ public sealed class GuardedModelProvider : ICloudModelProvider
     }
 
     public IModelProvider Inner => _inner;
+
+    /// <summary>Design 45, 1-4 (R5): what the student agreed to send went to the account before; another account asks again.</summary>
+    public void ForgetDecisions() => _guard.Forget();
 
     public string Id => _inner.Id;
 

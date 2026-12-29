@@ -12,6 +12,7 @@ public static class OcrRead
 {
     public static int Run(string[] args)
     {
+        try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
         var at = Array.IndexOf(args, "--ocr-read");
         var files = args.Skip(at + 1).Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
         using var reader = OnnxOcrReader.Find(Path.Combine(AppRuntime.Home(), "models", "ocr"), Path.Combine(AppContext.BaseDirectory, "models", "ocr"));

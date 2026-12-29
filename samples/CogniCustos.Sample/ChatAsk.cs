@@ -76,7 +76,7 @@ public static class ChatAsk
         for (var n = 0; n < turns.Count; n++)
         {
             if (turns.Count > 1) Console.WriteLine($"turn     : {n + 1}");
-            if (Ask(source, turns[n].Text, turns[n].Image, toolLines) is { } failed) return failed;
+            if (Ask(source, turns[n].Text, turns[n].Image, turns[n].Pasted, toolLines) is { } failed) return failed;
         }
 
         Console.WriteLine($"mcp      : {(runtime.McpOn ? runtime.McpFault is { } fault ? "fell back to direct calls: " + fault : "on" : "off")}");
@@ -87,20 +87,22 @@ public static class ChatAsk
     }
 
     /// <summary>The words and the picture of each turn: the first after --ask, then one after each --then.</summary>
-    private static List<(string Text, string? Image)> Turns(string[] rest)
+    private static List<(string Text, string? Image, bool Pasted)> Turns(string[] rest)
     {
-        var turns = new List<(string Text, string? Image)>();
+        var turns = new List<(string Text, string? Image, bool Pasted)>();
         var words = new List<string>();
         string? image = null;
+        var pasted = false;   // design 48, 4-9: --pasted: the picture is sent as one from the clipboard
         for (var i = 0; i <= rest.Length; i++)
         {
             if (i == rest.Length || rest[i] == "--then")
             {
-                turns.Add((string.Join(' ', words).Trim(), image));
+                turns.Add((string.Join(' ', words).Trim(), image, pasted));
                 words.Clear();
-                image = null;
+                (image, pasted) = (null, false);
             }
             else if (rest[i] == "--image" && i + 1 < rest.Length) image = rest[++i];
+            else if (rest[i] == "--pasted") pasted = true;
             else words.Add(rest[i]);
         }
 
@@ -108,7 +110,7 @@ public static class ChatAsk
     }
 
     /// <summary>One turn, printed as before; null when it ran, else the exit code.</summary>
-    private static int? Ask(RuntimeShellDataSource source, string text, string? imagePath, List<string> toolLines)
+    private static int? Ask(RuntimeShellDataSource source, string text, string? imagePath, bool pasted, List<string> toolLines)
     {
         Console.WriteLine($"asked    : {text}");
 
@@ -129,14 +131,20 @@ public static class ChatAsk
             {
                 if (p.Stage == CogniCustos.Ui.ViewModels.ImageAskStage.Read) Console.WriteLine($"read     : {p.Text.Length} chars in {clock.Elapsed.TotalSeconds:0.0} s");
             });
-            reply = source.AskWithImageAsync(text, png, progress).GetAwaiter().GetResult();
+            reply = source.AskWithImageAsync(text, png, progress, pasted: pasted).GetAwaiter().GetResult();
         }
         else reply = source.AskReplyAsync(text, new CogniCustos.Ui.ViewModels.AskProgress()).GetAwaiter().GetResult();
         Console.WriteLine($"time     : {clock.Elapsed.TotalSeconds:0.0}s");
         Console.WriteLine($"answer   : {reply?.Answer}");
         if (reply?.ClashLine is { } overlap) Console.WriteLine($"clash    : {overlap}"); // design 31, R12: on its own line after the answer
         if (reply?.Cards is { Count: > 0 } cards) Console.WriteLine($"cards    : {cards.Count} ({string.Join(", ", cards)})"); // [C12] the window draws one card each
+        if (reply?.Choices is { Count: > 0 } buttons) Console.WriteLine($"buttons  : {string.Join(" | ", buttons)}"); // the buttons under the answer
         foreach (var note in reply?.Notes ?? []) Console.WriteLine($"note     : {note}");
+        foreach (var group in reply?.MailFiles ?? []) // design 61, 5.5: the files under the answer, as words
+        {
+            Console.WriteLine($"files    : {group.Line}{(group.More > 0 ? $" (+{group.More} more in this email)" : "")}");
+            foreach (var row in group.Rows ?? []) Console.WriteLine($"  {row}");
+        }
         if (reply?.TranslateTo is { } to) Console.WriteLine($"translate: button offered, to {to}");
         // who really answered (design 04, T5): the engine and the name, or the program, or nobody
         if (reply?.Stamp is { } stamp)

@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Avalonia.Controls;
 using CogniCustos.Ui.Views;
 
@@ -8,6 +9,33 @@ internal static partial class Program
 {
     private static void ButtonRoleTests()
     {
+        ThemeTests(); // design 49, 5-1: Program.Themes.cs
+        // design 49, 5-5 R2: a picture alone says nothing to a screen reader, nor to someone who does not know it
+        Test("button_roles_icon_only_buttons_have_a_tip_and_a_name", (_, _) =>
+        {
+            var views = Path.GetDirectoryName(FindSourceFile("src/CogniCustos.Ui/Views/ShellView.axaml"))!;
+            string[] buttons = ["Button", "ToggleButton", "RepeatButton", "RadioButton"];
+            string[] words = ["TextBlock", "SelectableTextBlock", "AccessText", "ContentControl", "ContentPresenter", "ItemsControl"];
+            bool IsGlyph(XElement e) => e.Name.LocalName is "Path" or "PathIcon" or "Image"
+                || (e.Name.LocalName == "TextBlock" && ((string?)e.Attribute("Classes") ?? "").Split(' ').Contains("glyph"));
+            var seen = 0;
+            var bare = new List<string>();
+            foreach (var file in Directory.EnumerateFiles(views, "*.axaml"))
+                foreach (var button in XDocument.Load(file, LoadOptions.SetLineInfo).Descendants().Where(e => buttons.Contains(e.Name.LocalName)))
+                {
+                    var inside = button.Descendants().ToList();
+                    if (button.Attribute("Content") is not null || !inside.Any(IsGlyph)) continue;
+                    if (inside.Any(e => words.Contains(e.Name.LocalName) && !IsGlyph(e))) continue;
+                    seen++;
+                    var missing = new[] { "ToolTip.Tip", "AutomationProperties.Name" }
+                        .Where(k => button.Attribute(k) is null && button.Elements().All(e => e.Name.LocalName != k)).ToList();
+                    if (missing.Count > 0) bare.Add($"{Path.GetFileName(file)}:{((System.Xml.IXmlLineInfo)button).LineNumber} {string.Join(" and ", missing)}");
+                }
+
+            Check(seen > 50, $"only {seen} icon-only buttons were found");
+            Check(bare.Count == 0, "without a tip or a name: " + string.Join(", ", bare));
+        });
+
         Test("button_roles_follow_design_24_section_3_3", (_, _) =>
         {
             var views = new Dictionary<string, Control>
@@ -51,5 +79,6 @@ internal static partial class Program
                         $"discard armed: '{string.Join(' ', discard.Classes)}'");
             }
         });
+        InterfaceTests(); ReaderInterfaceTests(); // 12-24: Program.Interface.cs
     }
 }

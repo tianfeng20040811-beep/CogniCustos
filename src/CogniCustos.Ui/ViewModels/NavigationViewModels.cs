@@ -76,53 +76,135 @@ public sealed class NavItem : ObservableObject
     }
 }
 
-/// <summary>One entry shown in a day column of the 7-day strip.</summary>
-public sealed record StripEntry(string Time, string Title, bool IsDeadline = false, bool IsWaiting = false)
+/// <summary>One line of the hover on an entry; a link stays on one line and is cut when it is long (design 62, R8).</summary>
+public sealed record StripTipLine(string Text, bool IsLink = false)
 {
-    /// <summary>Design 58: the entry shares its time with another (amber and bold); <see cref="Tip"/> then says with what.</summary>
-    public bool IsClash { get; init; }
-
-    /// <summary>The whole entry when the pointer rests on it (the title may be cut on screen).</summary>
-    public string Tip { get; init; } = string.Empty;
-
-    public string FullTip => Tip.Length > 0 ? Tip : $"{Time}  {Title}";
-
-    /// <summary>Open item 606: the title as the narrow card draws it, free to end a line after a full-width mark before a Latin word.</summary>
-    public string ShownTitle => LineBreaks.AfterPhraseMarks(Title);
+    public Avalonia.Media.TextWrapping Wrapping => IsLink ? Avalonia.Media.TextWrapping.NoWrap : Avalonia.Media.TextWrapping.Wrap;
 }
 
 /// <summary>
-/// One day of the rolling 7-day strip on the today page: the weekday, the date, up to
-/// <see cref="MaxShown"/> entries and a "+N" for the rest. The whole column is a button
-/// that opens the calendar page on that day.
+/// One entry shown in a day column of the 7-day strip. User, 12-24 ("crowded, and still not all of it is shown"; the sample was approved) and design 62: the box
+/// holds the time and the name alone, the hover says everything the entry has, and a press opens the entry to change or delete it.
+/// </summary>
+public sealed record StripEntry(string Time, string Title, bool IsDeadline = false, bool IsWaiting = false)
+{
+    /// <summary>Design 58: the entry shares its time with another (amber and bold); <see cref="TipLines"/> then says with what.</summary>
+    public bool IsClash { get; init; }
+
+    /// <summary>Design 62, R4: it is over; shown where there is room for it, in pale letters.</summary>
+    public bool IsOver { get; init; }
+
+    /// <summary>"entry:7" or "deadline:3": what a press opens.</summary>
+    public string Ref { get; init; } = string.Empty;
+
+    /// <summary>The hover, under the name: the day and both times ("12月25日 周五 15:00–17:00", "截止：12月27日 周日 23:59").</summary>
+    public string TipWhen { get; init; } = string.Empty;
+
+    /// <summary>The hover, under that: the type, the place, the link and what it overlaps; only what the entry has.</summary>
+    public IReadOnlyList<StripTipLine> TipLines { get; init; } = [];
+
+    /// <summary>The whole hover as text: what a screen reader says for the button.</summary>
+    public string FullTip => string.Join(Environment.NewLine, TipLines.Select(l => l.Text).Prepend(TipWhen.Length > 0 ? TipWhen : Time).Prepend(Title));
+
+    /// <summary>A press on the entry: its form, on the Today page.</summary>
+    public RelayCommand? OpenCommand { get; init; }
+
+    /// <summary>What the box shows of <paramref name="item"/>, and all of it for the hover.</summary>
+    public static StripEntry Of(CalendarItemView item, bool over = false, Action<CalendarItemView>? open = null)
+    {
+        var lines = new List<StripTipLine>();
+        if (!item.IsDeadline && CalendarViewModel.CategoryName(item.Category) is { } type) lines.Add(new(string.Format(Localizer.Get("Today.Strip.Tip.Type"), type)));
+        if (item.Place is { Length: > 0 } place) lines.Add(new(string.Format(Localizer.Get("Calendar.Entry.Place"), place)));
+        if (item.Link is { } link) lines.Add(new(string.Format(Localizer.Get("Link.Card.Host"), link.Url), IsLink: true));
+        lines.AddRange(ClashText.Lines(item.HasClash ? item.Clashes : []).Select(l => new StripTipLine(l)));
+        var time = WhenText.Short(item);
+        return new StripEntry(!item.IsDeadline && item.Category == "exam" && time.Length > 0 ? $"{time} · {Localizer.Get("Calendar.Category.Exam")}" : time,
+            item.Title, item.IsDeadline, item.Waiting)
+        {
+            Ref = item.Ref,
+            IsClash = item.HasClash,
+            IsOver = over,
+            TipWhen = item.IsDeadline
+                ? string.Format(Localizer.Get("Reminder.When.Task"), WhenText.DateAndTime(item.Day, item.Start is { } due ? StudyPlanText.Clock(due) : null))
+                : WhenText.DateAndTime(item.Day, WhenText.InDay(item)),
+            TipLines = lines,
+            OpenCommand = open is null ? null : new RelayCommand(() => open(item)),
+        };
+    }
+
+    /// <summary>Open item 606: the title as the narrow card draws it, free to end a line after a full-width mark before a Latin word.</summary>
+    public string ShownTitle => LineBreaks.AfterPhraseMarks(Title);
+
+    /// <summary>
+    /// User, 12-24: English is not laid out like Chinese. Its words are long and break only between them, so a name without a Chinese character has a slightly smaller
+    /// letter. Every name may take three lines (Fable's check of design 62, R3).
+    /// </summary>
+    public double TitleSize => IsChinese ? 14 : 13;
+
+    private bool IsChinese => Title.Any(c => c > 0x2E7F);
+}
+
+/// <summary>
+/// One day of the rolling 7-day strip on the today page (design 62): the weekday and the date on a button that opens the calendar on that day, up to
+/// <see cref="MaxShown"/> entries, each a button that opens the entry, and "N more" for the rest.
 /// </summary>
 public sealed class StripDay
 {
     public const int MaxShown = 2;
 
+    /// <summary>R5: the hover on "N more" names this many.</summary>
+    public const int MaxNamed = 6;
+
+    /// <param name="today">The day it is, with the hour: what is over by now gives its place to what is still to come.</param>
     /// <param name="all">Design 58: every row of the day, waiting ones too, for what the day says about itself.</param>
+    /// <param name="openEntry">A press on one entry.</param>
     public StripDay(DateTime date, string weekday, IReadOnlyList<CalendarItemView> items, RelayCommand open, DateTime? today = null,
-        IReadOnlyList<CalendarItemView>? all = null)
+        IReadOnlyList<CalendarItemView>? all = null, Action<CalendarItemView>? openEntry = null)
     {
-        var marks = new DayMarks(date, all ?? items, today ?? DateTime.Today, Math.Min(MaxShown, items.Count));
+        var now = today ?? DateTime.Now;
+        var shown = Pick(items, now);
+        // R6: the day's word is for an overlap that none of the entries really drawn carries
+        var marks = new DayMarks(date, [.. shown, .. (all ?? items).Where(i => !shown.Contains(i))], now, shown.Count);
         Mark = marks.Word;
         MarkIsClash = marks.Hidden;
         DayTip = marks.Tip;
         Date = date.Date;
         Weekday = weekday;
-        IsToday = Date == (today ?? DateTime.Today).Date;
+        IsToday = Date == now.Date;
         Count = items.Count;
         EntryCount = items.Count(i => !i.IsDeadline && !i.Waiting);
-        // the short time of 3.5 on the strip; the whole sentence when the pointer rests on it
-        Entries = items.Take(MaxShown).Select(i => new StripEntry(WhenText.Short(i), i.Title, i.IsDeadline, i.Waiting)
-        {
-            Tip = (i.IsDeadline ? WhenText.InDay(i) : WhenText.Standalone(
-                new ReminderNotice(i.Ref, ReminderCard.BlockKind, i.Title, i.Day + (i.Start ?? TimeSpan.Zero),
-                    i.End is { } e ? i.Day + e : null, Timed: !i.AllDay && i.Start is not null), today ?? DateTime.Today))
-                  + "  " + i.Title + string.Concat(ClashText.Lines(i.Clashes).Select(l => Environment.NewLine + l)),
-            IsClash = i.HasClash,
-        }).ToList();
+        Entries = shown.Select(i => StripEntry.Of(i, IsOver(i, now), openEntry)).ToList();
+        var rest = InOrder(items.Where(i => !shown.Contains(i))).Select(i => $"{WhenText.InDay(i)}  {i.Title}").ToList();
+        if (rest.Count > MaxNamed) rest = [.. rest.Take(MaxNamed), string.Format(Localizer.Get("Clash.More"), rest.Count - MaxNamed)];
+        MoreTip = rest.Count > 0 ? string.Join(Environment.NewLine, rest) : null;
+        var waiting = (all ?? items).Count(i => i.Waiting);
+        FreeText = shown.Count > 0 ? null : waiting > 0 ? string.Format(Localizer.Get("Calendar.Day.Waiting"), waiting) : Mark.Length > 0 ? null : Localizer.Get("Today.Strip.Free");
         OpenCommand = open;
+    }
+
+    /// <summary>What a day without entries says in their place: how many things wait for a yes on it, or that nothing is on; null when it has entries.</summary>
+    public string? FreeText { get; }
+
+    public bool SaysFree => FreeText is not null;
+
+    /// <summary>The order the entries are drawn in: a whole day first, then by the clock, a deadline without an hour last.</summary>
+    private static IReadOnlyList<CalendarItemView> InOrder(IEnumerable<CalendarItemView> items) =>
+        items.OrderBy(i => i.Start is not null ? 1 : i.IsDeadline ? 2 : 0).ThenBy(i => i.Start ?? TimeSpan.Zero).ToList();
+
+    /// <summary>R4: it has an end, and that is past. What is going on now, a deadline and a whole day are not over.</summary>
+    private static bool IsOver(CalendarItemView item, DateTime now) =>
+        !item.IsDeadline && item.Day.Date == now.Date && item.End is { } end && end <= now.TimeOfDay;
+
+    /// <summary>
+    /// R4: which of the day's things find room: an exam, then a deadline, then the rest, then a block of the study plan; what is over comes last, the one that
+    /// ended last first. Before (12-24), an exam in the afternoon stood behind "+2" while the lecture of the morning, long over, kept its place.
+    /// </summary>
+    public static IReadOnlyList<CalendarItemView> Pick(IReadOnlyList<CalendarItemView> items, DateTime now)
+    {
+        var first = InOrder(items).OrderBy(Rank).ThenBy(i => IsOver(i, now) ? -i.End!.Value.Ticks : 0).Take(MaxShown);
+        return InOrder(first);
+
+        int Rank(CalendarItemView i) => IsOver(i, now) ? 4 : i.IsDeadline ? 1 : i.Category switch { "exam" => 0, "deadline" => 1, "study" => 3, _ => 2 };
     }
 
     /// <summary>Design 58: one word at most beside the weekday: 重叠 when no shown entry carries the overlap, or else 较满.</summary>
@@ -155,12 +237,58 @@ public sealed class StripDay
 
     public bool HasMore => Count > MaxShown;
 
-    public string MoreText => "+" + (Count - MaxShown).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    public string MoreText => string.Format(Localizer.Get("Today.Strip.More"), Count - MaxShown);
+
+    /// <summary>The entries behind <see cref="MoreText"/>, one line each; null when all are shown.</summary>
+    public string? MoreTip { get; }
+
+    /// <summary>Screen-reader name of "N more": with the entries it stands for.</summary>
+    public string MoreName => MoreTip is null ? MoreText : MoreText + Environment.NewLine + MoreTip;
+
+    /// <summary>The day has entries to read in its column.</summary>
+    public bool IsBusy => Entries.Count > 0;
+
+    /// <summary>R2: a free day beside busy ones is narrower, so the names of the others get the room (<see cref="StripWidths"/>).</summary>
+    public bool IsQuiet { get; internal set; }
 
     public RelayCommand OpenCommand { get; }
 
-    /// <summary>Screen-reader name: "Fri 27, 2".</summary>
-    public string AccessibleName => $"{Weekday} {DayNumber}, {Count}";
+    /// <summary>Screen-reader name of the day: "周五 25 日，2 条".</summary>
+    public string AccessibleName => string.Format(Localizer.Get("Today.Strip.Day"), Weekday, DayNumber, Count);
+}
+
+/// <summary>
+/// User, 12-24, and design 62, R1: the seven days keep the width they had together, but a free day is narrower, and the days with entries share the rest, so more of
+/// a name fits. With all seven days busy, or none, they are as wide as each other.
+/// </summary>
+public static class StripWidths
+{
+    /// <summary>
+    /// The number beside the weekday, and under them that nothing is on. At 50, with the weekday under the number, a week that ends in a free day looked as if it
+    /// ended the day before (user, 12-24).
+    /// </summary>
+    public const double Narrow = 80;
+
+    /// <summary>A name needs no more than this; what is left over goes back to the free days.</summary>
+    public const double Widest = 220;
+
+    /// <summary>In whole pixels; what is left over goes to the last day with entries.</summary>
+    public static IReadOnlyList<double> Of(double width, IReadOnlyList<bool> busy)
+    {
+        if (busy.Count == 0) return [];
+        var full = busy.Count(b => b);
+        var equal = width / busy.Count;
+        double wide = equal, narrow = equal;
+        if (full > 0 && full < busy.Count && equal > Narrow)
+        {
+            wide = Math.Floor(Math.Min(Math.Max(Widest, equal), (width - (busy.Count - full) * Narrow) / full));
+            narrow = Math.Floor((width - full * wide) / (busy.Count - full));
+        }
+
+        var widths = busy.Select(b => Math.Floor(b ? wide : narrow)).ToList();
+        widths[full > 0 ? busy.ToList().LastIndexOf(true) : busy.Count - 1] += width - widths.Sum();
+        return widths;
+    }
 }
 
 /// <summary>
@@ -203,6 +331,7 @@ public sealed partial class InboxEntry
         {
             Title = MailTitle(mail);
             Time = MailTime(mail);
+            OldTime = MailOldTime(mail);
             Place = mail.Place ?? string.Empty;
         }
 
@@ -249,8 +378,8 @@ public sealed partial class InboxEntry
 
     public bool HasLinkNote => LinkNote.Length > 0;
 
-    /// <summary>An event with a time but no stated place: say so instead of leaving a gap (the portal never states one).</summary>
-    public bool PlaceMissing => HasTime && !HasPlace && !IsPortal
+    /// <summary>An event with a time but no stated place: say so instead of leaving a gap (the portal never states one; a change says only what changes, 12-24).</summary>
+    public bool PlaceMissing => HasTime && !HasPlace && !IsPortal && string.IsNullOrWhiteSpace(Head.Was)
                                 && (Head.Mail is null || Head.Mail.Category is MailCategory.Exam or MailCategory.Event);
 
     public bool HasTimeOrPlace => HasTime || HasPlace || HasOldTime || HasLinkLine || HasLinkNote;
@@ -372,22 +501,24 @@ public sealed partial class InboxEntry
     public bool HasFactRow => IsNotPlan && (HasFacts || HasPortalLine || HasMailEffect);
 
     /// <summary>The portal card's buttons say what they do (design 03, 5.1); the shared confirm label on every other row.</summary>
-    public string PrimaryLabel => Localizer.Get(Head.Portal?.Kind switch
+    public string PrimaryLabel => IsNotice ? Localizer.Get("Mail.Notice.Seen") : TakesOff ? Localizer.Get("Mail.Change.TakeOff") : Localizer.Get(Head.Portal?.Kind switch
     {
         PortalCardKind.File => "Portal.Button.Download",
         PortalCardKind.Gone => "Portal.Button.Archive",
         PortalCardKind.TimeChanged => "Portal.Button.Retime",
         PortalCardKind.Mismatch => "Portal.Button.UsePortal",
+        PortalCardKind.Submitted => "Portal.Button.Done",
         PortalCardKind.NewDeadline or PortalCardKind.NewEvent => "Portal.Button.Add",
         _ => "Dialog.Confirm",
     });
 
     /// <summary>不加入 / 保持原时间 / 保持我的 / 不下载 / 保留 on a portal card; the shared ignore label elsewhere.</summary>
-    public string SecondaryLabel => Localizer.Get(Head.Portal?.Kind switch
+    public string SecondaryLabel => TakesOff ? Localizer.Get("Mail.Notice.Seen") : Localizer.Get(Head.Portal?.Kind switch
     {
         PortalCardKind.Gone => "Portal.Button.Keep",
         PortalCardKind.TimeChanged => "Portal.Button.KeepTime",
         PortalCardKind.Mismatch => "Portal.Button.KeepMine",
+        PortalCardKind.Submitted => "Portal.Button.NotDone",
         PortalCardKind.File => "Portal.Button.NoDownload",
         PortalCardKind.NewDeadline or PortalCardKind.NewEvent => "Portal.Button.Skip",
         // design 02, R34: a study plan is given up, not "ignored"
@@ -396,7 +527,12 @@ public sealed partial class InboxEntry
 
     /// <summary>The second button's pointer-rest note on a portal card: what setting it aside means.</summary>
     public string? SecondaryTip => Head.Portal is null ? null
-        : Localizer.Get(Head.Portal.Kind == PortalCardKind.Gone ? "Portal.Tip.Keep" : "Portal.Tip.SetAside");
+        : Localizer.Get(Head.Portal.Kind switch
+        {
+            PortalCardKind.Gone => "Portal.Tip.Keep",
+            PortalCardKind.Submitted => "Portal.Tip.NotDone",
+            _ => "Portal.Tip.SetAside",
+        });
 
     /// <summary>Why the card is back, or what the task says now (design 03, 5.1); null when there is nothing to add.</summary>
     public string? PortalNote => Head.Portal is { } portal ? NoteOf(portal) : null;
@@ -404,7 +540,19 @@ public sealed partial class InboxEntry
     public bool HasPortalNote => PortalNote is not null;
 
     /// <summary>False when the dry run says confirming would fail: the primary button is disabled (UI-20).</summary>
-    public bool CanConfirm => Head.Portal?.CanConfirm ?? Head.Mail?.CanConfirm ?? true;
+    public bool CanConfirm => IsNotice || Head.Mail?.Change is not { Asks: true } && (Head.Portal?.CanConfirm ?? Head.Mail?.CanConfirm ?? true);
+
+    /// <summary>
+    /// A mail's card that only tells something (an invitation called off): 「知道了」 is its one button, and nothing is written
+    /// (the coordinator's list 1113, 4: before, confirming it added a task without a date).
+    /// </summary>
+    public bool IsNotice => Head.Mail?.TellsOnly == true;
+
+    /// <summary>忽略 and its portal words: not on a card that is only a notice.</summary>
+    public bool HasSecondary => !IsNotice;
+
+    /// <summary>The same in the short list of the first page, where a study plan has none either.</summary>
+    public bool ShortHasSecondary => !IsNotice && IsNotPlan;
 
     /// <summary>A portal card that cannot be confirmed now: its line says why, in amber.</summary>
     public bool IsBlocked => (IsPortal || IsMail) && !CanConfirm;
@@ -445,7 +593,7 @@ public sealed partial class InboxEntry
     public PortalDownloadView? Download { get; set; }
 
     /// <summary>A calendar entry rather than a task: a new event, or a time change that carries an end time.</summary>
-    private static bool IsPortalEvent(PortalCardInfo portal) =>
+    internal static bool IsPortalEvent(PortalCardInfo portal) =>
         portal.Kind == PortalCardKind.NewEvent ||
         (portal.Kind == PortalCardKind.TimeChanged && !string.IsNullOrWhiteSpace(portal.EndTime));
 
@@ -490,6 +638,7 @@ public sealed partial class InboxEntry
                 When(portal.Due, portal.DueTime), When(portal.OldDue, portal.OldTime)),
             PortalCardKind.File => Localizer.Get("Portal.Line.File"),
             PortalCardKind.Gone => Localizer.Get("Portal.Line.Gone"),
+            PortalCardKind.Submitted => Localizer.Get("Portal.Line.Submitted"),
             PortalCardKind.TimeChanged => Localizer.Get(IsPortalEvent(portal) ? "Portal.Line.Moved" : "Portal.Line.Changed"),
             PortalCardKind.NewEvent => string.Format(Localizer.Get("Portal.Line.Event"), ActivityWord(portal.Activity)),
             _ => string.Format(
@@ -505,6 +654,7 @@ public sealed partial class InboxEntry
         {
             PortalCardNote.DeclinedBefore or PortalCardNote.ExpiredBefore or PortalCardNote.RemovedBefore =>
                 string.Format(Localizer.Get("Portal.Note." + portal.Note), When(portal.OldDue, portal.OldTime), When(portal.Due, portal.DueTime)),
+            PortalCardNote.NewWhenPutBack => string.Format(Localizer.Get("Portal.Note.NewWhenPutBack"), When(portal.Due, portal.DueTime)),
             PortalCardNote.KeptTimeBefore or PortalCardNote.ChangedAgain or PortalCardNote.BackOnPortal => Localizer.Get("Portal.Note." + portal.Note),
             _ => null,
         };
@@ -515,7 +665,7 @@ public sealed partial class InboxEntry
     private static string When(DateTime? day, string? time)
     {
         if (day is not { } d) return string.Empty;
-        var text = $"{d.Month}/{d.Day} {StudyPlanText.Weekday(d)}";
+        var text = Localizer.Current == Localizer.Malay ? WhenText.Date(d) : $"{d.Month}/{d.Day} {StudyPlanText.Weekday(d)}";
         return string.IsNullOrWhiteSpace(time) ? text : $"{text} {time}";
     }
 
@@ -663,6 +813,9 @@ public sealed class PortalDownloadView : ObservableObject
         Report(new PortalDownloadProgress(PortalDownloadStage.Downloading, 0, null, 0, 0));
     }
 
+    /// <summary>Another file is being downloaded; this one starts when it is done.</summary>
+    public void ShowQueued() => StageText = Localizer.Get("Portal.Download.Queued");
+
     public void Report(PortalDownloadProgress progress)
     {
         switch (progress.Stage)
@@ -722,18 +875,20 @@ public enum ChatRole
 /// One line in the assistant panel. The assistant's line starts as "thinking…" and is
 /// replaced in place when the answer arrives, so the list never jumps.
 /// </summary>
-public sealed class ChatMessage : ObservableObject
+public sealed partial class ChatMessage : ObservableObject
 {
     private string _text;
     private bool _isPending;
     private string? _note;
+    private readonly DateTime _at;
 
-    public ChatMessage(ChatRole role, string text, bool isPending = false)
+    /// <param name="at">Design 32: when a saved message was said; now for a new one.</param>
+    public ChatMessage(ChatRole role, string text, bool isPending = false, DateTime? at = null)
     {
         Role = role;
         _text = text;
         _isPending = isPending;
-        Time = DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        _at = at ?? DateTime.Now;
     }
 
     public ChatRole Role { get; }
@@ -744,7 +899,7 @@ public sealed class ChatMessage : ObservableObject
 
     public bool IsStatus => Role == ChatRole.Status;
 
-    public string Time { get; }
+    public string Time => TimeText(_at);
 
     public string Text
     {
@@ -918,6 +1073,17 @@ public sealed class ChatMessage : ObservableObject
         OnPropertyChanged(nameof(MoreCardsText));
     }
 
+    /// <summary>The line of <see cref="Note"/> that says the cards are not written yet.</summary>
+    public string? WaitingNote { get; set; }
+
+    /// <summary>12-24: every card is decided, and the note above them still said that nothing was written.</summary>
+    public void DropWaitingNote()
+    {
+        if (WaitingNote?.Trim() is not { } line || HasMoreCards || Cards.Count == 0 || Cards.Any(c => c.IsWaiting)) return;
+        WaitingNote = null;
+        Note = Note is { } note && note.Split('\n').Where(l => l.Trim() != line).ToList() is { Count: > 0 } left ? string.Join("\n", left) : null;
+    }
+
     /// <summary>[C12] A language switch words the T17 line again (the cards themselves are drawn again by the shell).</summary>
     public void RewordCards() => OnPropertyChanged(nameof(MoreCardsText));
 
@@ -966,18 +1132,20 @@ public sealed class ChatMessage : ObservableObject
         OnPropertyChanged(nameof(ChipCommand));
     }
 
-    /// <summary>Pressing one sends its label and takes the buttons away (the question is answered).</summary>
-    public void SetChoices(IReadOnlyList<string>? labels, Action<string> send)
+    public void SetChoices(IReadOnlyList<string>? labels, Action<string> send) =>
+        SetChoices((labels ?? []).Select(label => (label, (string?)null)).ToList(), (label, _) => send(label));
+
+    /// <summary>Pressing one sends its label and its id and takes the buttons away (the question is answered).</summary>
+    public void SetChoices(IReadOnlyList<(string Label, string? Id)> choices, Action<string, string?> send)
     {
         Choices.Clear();
-        foreach (var label in labels ?? [])
+        foreach (var (label, id) in choices)
         {
-            var text = label;
-            Choices.Add(new ReplyChoice(text, new CogniCustos.Ui.Mvvm.RelayCommand(() =>
+            Choices.Add(new ReplyChoice(label, new CogniCustos.Ui.Mvvm.RelayCommand(() =>
             {
                 Choices.Clear();
                 OnPropertyChanged(nameof(HasChoices));
-                send(text);
+                send(label, id);
             })));
         }
 
@@ -989,7 +1157,12 @@ public sealed class ChatMessage : ObservableObject
     private bool _translateFailed;
     private Func<Task<AnswerTranslation?>>? _translate;
 
-    /// <summary>Design 23, R19: "zh" or "en" while the answer offers a translation; null when it does not (or once translated).</summary>
+    // S11: the answer as it came, and its translation once there is one; the button swaps them, the model is asked once
+    private AnswerTranslation? _original;
+    private AnswerTranslation? _translated;
+    private bool _showsTranslation;
+
+    /// <summary>Design 23, R19: "zh" or "en" when the answer offers a translation; null when it does not.</summary>
     public string? TranslateTo
     {
         get => _translateTo;
@@ -1003,8 +1176,22 @@ public sealed class ChatMessage : ObservableObject
     }
 
     public bool CanTranslate => _translateTo is not null;
-    public bool TranslateToChinese => _translateTo == "zh";
-    public bool TranslateToEnglish => _translateTo == "en";
+    public bool TranslateToChinese => _translateTo == "zh" && !_showsTranslation;
+    public bool TranslateToEnglish => _translateTo == "en" && !_showsTranslation;
+
+    /// <summary>S11: the translation is shown, and the button reads 「看原文」.</summary>
+    public bool ShowsTranslation
+    {
+        get => _showsTranslation;
+        private set
+        {
+            if (!Set(ref _showsTranslation, value)) return;
+            OnPropertyChanged(nameof(TranslateToChinese));
+            OnPropertyChanged(nameof(TranslateToEnglish));
+        }
+    }
+
+    public CogniCustos.Ui.Mvvm.RelayCommand? ShowOriginalCommand { get; private set; }
 
     /// <summary>The button is grey and "正在翻译…" shows while it runs.</summary>
     public bool IsTranslating
@@ -1032,14 +1219,23 @@ public sealed class ChatMessage : ObservableObject
     {
         _translate = translate;
         TranslateCommand = new CogniCustos.Ui.Mvvm.RelayCommand(() => _ = TranslateAsync());
+        ShowOriginalCommand = new CogniCustos.Ui.Mvvm.RelayCommand(ShowOriginal);
         OnPropertyChanged(nameof(TranslateCommand));
+        OnPropertyChanged(nameof(ShowOriginalCommand));
         TranslateFailed = false;
+        (_original, _translated, ShowsTranslation) = (null, null, false);
         TranslateTo = translate is null || to is not ("zh" or "en") ? null : to;
     }
 
     public async Task TranslateAsync()
     {
-        if (_translate is null || _translating || _translateTo is null) return;
+        if (_translate is null || _translating || _translateTo is null || _showsTranslation) return;
+        if (_translated is { } kept)
+        {
+            Swap(kept, translation: true); // translated before: the same words again, no second call
+            return;
+        }
+
         IsTranslating = true;
         TranslateFailed = false;
         AnswerTranslation? done = null;
@@ -1059,9 +1255,22 @@ public sealed class ChatMessage : ObservableObject
             return;
         }
 
-        Text = done.Text;
-        Note = done.Note;
-        TranslateTo = null;
+        _original = new AnswerTranslation(Text, Note ?? string.Empty);
+        _translated = done;
+        Swap(done, translation: true);
+    }
+
+    /// <summary>S11: back to the answer as it came, with the note it had then (T5 would be wrong under the original).</summary>
+    private void ShowOriginal()
+    {
+        if (_showsTranslation && _original is { } original) Swap(original, translation: false);
+    }
+
+    private void Swap(AnswerTranslation shown, bool translation)
+    {
+        Text = shown.Text;
+        Note = shown.Note;
+        ShowsTranslation = translation;
     }
 
     public void SetGuide(IReadOnlyList<GuideRef>? guide, Action<GuideRef> open)
@@ -1249,6 +1458,25 @@ public sealed class ChatMessage : ObservableObject
         get => _switching;
         set => Set(ref _switching, value);
     }
+
+    private bool _canStop;
+    private bool _stopping;
+
+    /// <summary>12-23 (design 53, rows 8 and 9): 「停下」 under a question that is still being answered.</summary>
+    public bool CanStop
+    {
+        get => _canStop;
+        set => Set(ref _canStop, value);
+    }
+
+    /// <summary>Stop was pressed; the question ends as soon as the model lets go of it.</summary>
+    public bool IsStopping
+    {
+        get => _stopping;
+        set => Set(ref _stopping, value);
+    }
+
+    public RelayCommand? StopCommand { get; set; }
 
     public RelayCommand? UseLocalCommand { get; set; }
 

@@ -12,10 +12,12 @@ namespace CogniCustos.Ui.ViewModels;
 /// <param name="End">An entry's end when it reads and is later than the start.</param>
 /// <param name="RawTime">An entry whose time cannot be read: the stored "start–end".</param>
 /// <param name="PairedRef">A timed entry that is one thing with a task of the same name: that task's Ref.</param>
+/// <param name="Place">Design 48, 4-10: an entry's place, in its own field; null without one.</param>
+/// <param name="Category">Design 48, 4-4 R9: "exam", "class", "deadline", "study"; null when not said.</param>
 public sealed record CalendarItemView(
     string Ref, string Kind, DateTime Day, TimeSpan? Start, TimeSpan? End, string Title,
     bool AllDay = false, string RawTime = "", string? PairedRef = null, bool Waiting = false, string? ProposalId = null,
-    LinkView? Link = null)
+    LinkView? Link = null, string? Place = null, string? Category = null)
 {
     public const string Entry = "entry", Deadline = "deadline";
 
@@ -39,17 +41,19 @@ public sealed record CalendarItemView(
         var allDay = string.IsNullOrWhiteSpace(entry.Start) && string.IsNullOrWhiteSpace(entry.End);
         var start = ReadClock(entry.Start);
         var end = ReadClock(entry.End);
-        if (allDay) return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, null, null, entry.Title, AllDay: true, Link: entry.Link);
+        if (allDay) return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, null, null, entry.Title, AllDay: true, Link: entry.Link,
+            Place: entry.Place, Category: entry.Category);
         if (start is null)
             return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, null, null, entry.Title, RawTime: $"{entry.Start}–{entry.End}",
-                Link: entry.Link);
+                Link: entry.Link, Place: entry.Place, Category: entry.Category);
         return new CalendarItemView(Entry + ":" + entry.Id, Entry, entry.Date.Date, start, end is { } e && e > start ? e : null, entry.Title,
-            Link: entry.Link);
+            Link: entry.Link, Place: entry.Place, Category: entry.Category);
     }
 
     /// <summary>"9:00" or "09:00", below 24:00.</summary>
     public static TimeSpan? ReadClock(string? text) =>
-        TimeSpan.TryParseExact(text?.Trim(), [@"h\:mm", @"hh\:mm"], CultureInfo.InvariantCulture, out var t) && t < TimeSpan.FromHours(24) ? t : null;
+        // a Chinese keyboard types "１５：００" (12-23): the wide digits and colon are the same time
+        TimeSpan.TryParseExact(text?.Normalize(System.Text.NormalizationForm.FormKC).Trim(), [@"h\:mm", @"hh\:mm"], CultureInfo.InvariantCulture, out var t) && t < TimeSpan.FromHours(24) ? t : null;
 
     /// <summary>R4: deadlines (date only first, then by time), all-day entries, timed entries, unclear entries.</summary>
     public static IReadOnlyList<CalendarItemView> Ordered(IEnumerable<CalendarItemView> items) =>

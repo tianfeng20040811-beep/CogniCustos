@@ -261,6 +261,9 @@ internal static partial class Program
             var view = File.ReadAllText(FindSourceFile("src/CogniCustos.Ui/Views/ShellView.axaml.cs"));
             Check(view.Contains("PastingFromClipboardEvent") && view.Contains("TryGetBitmapAsync") && view.Contains("DragDrop.DropEvent")
                   && view.Contains("AskPill") && view.Contains("box.Paste()"), "paste or drop of a picture is not wired");
+            // design 48, 4-9, R3: only the picture itself from the clipboard counts as a screenshot just taken; a file, chosen, dropped or copied, does not
+            Check(System.Text.RegularExpressions.Regex.Matches(view, @"pasted: true").Count == 1
+                  && System.Text.RegularExpressions.Regex.IsMatch(view, @"using \(bitmap\) vm\.AttachImage\(ImagePicker\.FromBitmap\([^;]*pasted: true\)\);"), "a pasted picture is not sent as pasted");
         });
     }
 }

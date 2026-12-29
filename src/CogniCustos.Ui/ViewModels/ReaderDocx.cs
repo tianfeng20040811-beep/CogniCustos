@@ -38,12 +38,13 @@ public static class ReaderDocx
             : highlightsOn ? ReaderHighlights.Bold(exchange.Answer) : ReaderHighlights.Strip(exchange.Answer);
         var result = Paragraphs(body);
 
-        // a found sentence follows the first item that starts like its point; any left over go after the result
-        var found = exchange.EvidenceRows.Where(r => r.IsFound).ToList();
+        // a found sentence follows the first item that starts like its point; any left over go after the result. Design 43: one that
+        // may be the sentence goes too, and says so
+        var found = exchange.EvidenceRows.Where(r => r.HasSentence).ToList();
         foreach (var block in result)
         {
             blocks.Add(block);
-            if (block.Kind is DocxKind.Title or DocxKind.Heading) continue;
+            if (block.Kind is DocxKind.Title or DocxKind.Heading or DocxKind.Code) continue;
             var plain = Plain(block.Text);
             var match = found.FirstOrDefault(r => Plain(r.Point.TrimEnd('…')) is { Length: > 0 } p && plain.StartsWith(p, StringComparison.Ordinal));
             if (match is null) continue;
@@ -52,20 +53,42 @@ public static class ReaderDocx
         }
 
         blocks.AddRange(found.Select(r => new DocxBlock(DocxKind.Evidence, r.Line)));
+        if (exchange.HiddenNote.Length > 0) blocks.Add(new DocxBlock(DocxKind.Label, exchange.HiddenNote)); // R54: what ＿＿ stands for
         if (exchange.EvidenceLabel.Length > 0) blocks.Add(new DocxBlock(DocxKind.Label, exchange.EvidenceLabel));
         return blocks;
     }
 
     /// <summary>
     /// R35: a <c>#</c> line is a heading; a dash line is a list item (two spaces a level, at most three); a numbered line
-    /// at the left edge is a step with its own number; fence lines go; any other line is a paragraph.
+    /// at the left edge is a step with its own number; fence lines go and what is between them stays as written, one
+    /// paragraph with its own lines (a comment line is not a heading there); any other line is a paragraph.
     /// </summary>
     public static IReadOnlyList<DocxBlock> Paragraphs(string? text)
     {
         var blocks = new List<DocxBlock>();
+        List<string>? code = null;
+        void EndCode()
+        {
+            if (code is { Count: > 0 } && code.Any(l => l.Trim().Length > 0)) blocks.Add(new DocxBlock(DocxKind.Code, string.Join("\n", code)));
+            code = null;
+        }
+
         foreach (var raw in (text ?? string.Empty).Replace("\r", "").Split('\n'))
         {
-            if (raw.Trim().Length == 0 || Fence.IsMatch(raw)) continue;
+            if (Fence.IsMatch(raw))
+            {
+                if (code is null) code = [];
+                else EndCode();
+                continue;
+            }
+
+            if (code is not null)
+            {
+                code.Add(raw.TrimEnd());
+                continue;
+            }
+
+            if (raw.Trim().Length == 0) continue;
             if (Heading.Match(raw.TrimStart()) is { Success: true } h)
                 blocks.Add(new DocxBlock(DocxKind.Heading, h.Groups[1].Value.Trim()));
             else if (Bullet.Match(raw) is { Success: true } b)
@@ -78,6 +101,7 @@ public static class ReaderDocx
                 blocks.Add(new DocxBlock(DocxKind.Body, raw.Trim()));
         }
 
+        EndCode(); // an answer cut off inside a block
         return blocks;
     }
 

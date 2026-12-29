@@ -40,7 +40,7 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
 
     /// <summary>What this instance will actually use, for logs and the settings page.</summary>
     public string Backend => _preferVulkan && _gpuLayers > 0 && !VulkanMissing
-        ? PromptLanguage.L($"vulkan · {_gpuLayers} 层", $"vulkan · {_gpuLayers} layers")
+        ? PromptLanguage.L($"vulkan · {_gpuLayers} 层", $"vulkan · {_gpuLayers} layers", $"vulkan · {_gpuLayers} lapisan")
         : "cpu";
 
     /// <summary>The context window this instance was built with; the advanced panel shows it.</summary>
@@ -55,7 +55,7 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
     /// <summary>The same sampling temperature as the Ollama path: small models call tools more steadily (B5).</summary>
     public const float Temperature = 0.2f;
 
-    /// <summary>How the conversation is wrapped for this model family.</summary>
+    /// <summary>How the conversation is wrapped for the default model; <see cref="ChatTemplates.For"/> has the one of each file.</summary>
     public static string ChatTemplate => ChatTemplates.QwenInstruct;
 
     public string Id => "builtin:" + Path.GetFileNameWithoutExtension(_modelPath);
@@ -64,9 +64,9 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
 
     public bool IsAvailable => File.Exists(_modelPath);
 
-    /// <summary>Qwen2.5 / Qwen2 template, from the shared contract so the panel cannot drift.</summary>
-    private static string Wrap(string system, string user) =>
-        Template.Fill(ChatTemplates.QwenInstruct, new Dictionary<string, string>
+    /// <summary>This model file's template, from the shared contract so the panel cannot drift.</summary>
+    private string Wrap(string system, string user) =>
+        Template.Fill(ChatTemplates.For(_modelPath), new Dictionary<string, string>
         {
             ["system"] = system,
             ["user"] = user,
@@ -82,18 +82,51 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
     /// <summary>Design 22, step 9: the frame prefix is computed once and kept; each call forks it and adds only its own suffix.</summary>
     public bool CacheConstrainedPrefix { get; set; } = true;
 
-    /// <summary>Design 22, step 9: the frame's own context size (prefix under 1000 tokens, suffix 350, answer 160).</summary>
-    public const int FrameContext = 2048;
+    /// <summary>
+    /// Design 22, step 9: the context size of the calls that keep their prefix. 12-26: 6144. The instruction for reading the meaning counts 3,420 to
+    /// 3,610 tokens (Qwen3.5 and Qwen2.5), a usual sentence with its lines and turns before it 350 to 420, at the most some 1,500, the answer 180.
+    /// </summary>
+    public const int FrameContext = 6144;
+
+    /// <summary>
+    /// 12-26: the kept prefix and the one sentence that goes on from it. Qwen3.5 keeps a running state for each of them; with room for one
+    /// only, the fork is refused (NoKvSlot). Qwen2.5 does not mind.
+    /// </summary>
+    private const uint FrameSequences = 2;
+
+    /// <summary>
+    /// 12-26: where computed instructions are kept for the next start, a folder of its own; null keeps them in memory only. At most
+    /// <see cref="PrefixStore.Most"/> files of 50 to 200 MB.
+    /// </summary>
+    public string? PrefixFolder { get; init; }
+
+    private PrefixStore? _store;
+    private string? _modelMark, _engineMark;
+
+    /// <summary>
+    /// 12-26: instructions computed before that have no file, for as long as another one is in use; the one used last at the end. With
+    /// files this stays empty: with the 4B each would take some 150 MB of memory.
+    /// </summary>
+    private readonly List<(string Text, LLama.Batched.Conversation.State State)> _aside = [];
+
+    /// <summary>With the one in use, four: reading the meaning and the intent frame, each in Chinese and in English.</summary>
+    private const int MostAside = 3;
 
     private LLama.Batched.BatchedExecutor? _frameExecutor;
+
+    /// <summary>The instruction in use. Only one is in the engine at a time; another one is put in its place in a tenth of a second.</summary>
     private LLama.Batched.Conversation? _framePrefix;
 
     /// <summary>The text of the finished frame prefix; null while none is finished (design 40, 10.2-2). Written under the lock.</summary>
     private string? _framePrefixText;
 
-    /// <summary>Design 40, 10.2-3: the prefix build that runs now (or ran last), and the text it builds.</summary>
-    private Task? _prefixBuild;
+    /// <summary>The instruction in use lies in a file as well.</summary>
+    private bool _framePrefixFiled;
+
+    /// <summary>Design 40, 10.2-3: the prefix build asked for last, and the text it builds; <see cref="_prefixBuilds"/> has every one that still runs.</summary>
+    private Task<string>? _prefixBuild;
     private string? _prefixBuilding;
+    private readonly List<Task> _prefixBuilds = [];
     private readonly object _prefixLock = new();
 
     /// <summary>Design 40, 10.2-3: a prefix build is stopped only when the program closes, never by one sentence's time limit.</summary>
@@ -102,22 +135,31 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
     /// <summary>A stand-in for the student's part when only the prefix is wanted (the prefix ends where the student's part starts).</summary>
     private const string WarmUpUser = "[warm-up]";
 
-    /// <summary>Design 22, step 9: how the last constrained call went ("cached", "prefix built", "uncached"; null when it gave up), for the timing runs.</summary>
+    /// <summary>
+    /// Design 22, step 9: how the last constrained call went, for the timing runs: "cached" (the instruction was in use), "read back" (it was
+    /// computed before and came from its file or from memory), "prefix built", "uncached"; null when the call gave up.
+    /// </summary>
     public static string? LastFramePath { get; private set; }
 
-    /// <summary>One Infer call decodes one batch; a prefix longer than a batch needs several (step 9).</summary>
-    private static async Task InferAll(LLama.Batched.BatchedExecutor executor, CancellationToken ct)
+    /// <summary>
+    /// One Infer call decodes one batch; a prefix longer than a batch needs several (step 9). What is queued is always decoded to the
+    /// end: 12-23, a sentence that reached its time limit during a decode left its batch in the executor that every sentence shares, and
+    /// the next sentence failed at once (CannotSampleRequiresInferenceException). So a time limit is looked at between the steps of a
+    /// sentence, never inside one; <paramref name="closing"/> is only for the prefix build, whose executor is thrown away when it stops.
+    /// </summary>
+    private static async Task InferAll(LLama.Batched.BatchedExecutor executor, CancellationToken closing = default)
     {
         do
         {
-            var result = await executor.Infer(ct).ConfigureAwait(false);
+            closing.ThrowIfCancellationRequested();
+            var result = await executor.Infer(CancellationToken.None).ConfigureAwait(false);
             if (result != LLama.Native.DecodeResult.Ok) throw new InvalidOperationException("frame decode failed: " + result);
         }
         while (executor.BatchQueueCount > 0);
     }
 
     /// <summary>The prompt as the plain call would send it, cut where the student's part starts: everything before it is the same each time.</summary>
-    private static (string Prefix, string Suffix) SplitPrompt(string system, string user)
+    private (string Prefix, string Suffix) SplitPrompt(string system, string user)
     {
         var full = Wrap(system, user);
         var cut = full.LastIndexOf(user, StringComparison.Ordinal);
@@ -129,14 +171,18 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
     public async Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default)
     {
         LastFramePath = null; // set once this call gets its answer: a call that gives up leaves none
+        if (output.ByReader && HasReader) return await ReadAsync(system, user, output, ct).ConfigureAwait(false);
+        if (output.ByTalker && HasTalker) return await TalkAsync(system, user, output, ct).ConfigureAwait(false);
         // design 40, 10.2-1: only the intent frame keeps a prefix. Any other constrained call goes the plain way with the grammar, with the
-        // usual context size (a long text is not stopped by the frame's 2048), and leaves the frame's prefix alone
-        if (!CacheConstrainedPrefix || !output.KeepPrefix)
+        // usual context size, and leaves the frame's prefix alone
+        if (!CacheConstrainedPrefix || !output.KeepPrefix && !output.KeepsAlso)
         {
             LastFramePath = "uncached";
-            return await InferAsync(system, user, output.MaxTokens,
-                () => new LLama.Sampling.GreedySamplingPipeline { Grammar = new LLama.Sampling.Grammar(output.Gbnf, "root") }, static _ => { }, ct)
+            GreedyGrammarSampler? held = null;
+            var written = await InferAsync(system, user, output.MaxTokens,
+                () => held = new GreedyGrammarSampler(output.Gbnf) { Weighed = output.TellsShare ? Enumerable.Range(0, 10).Select(i => _weights!.Tokenize(i.ToString(System.Globalization.CultureInfo.InvariantCulture), false, false, Encoding.UTF8)[^1]).ToHashSet() : null }, static _ => { }, ct)
                 .ConfigureAwait(false);
+            return output.TellsShare && held is not null ? written + "\t" + held.Share.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) : written;
         }
 
         if (!IsAvailable)
@@ -146,100 +192,441 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
         var path = "cached";
         while (true)
         {
-            if (PrefixBuildFor(prefixText) is { } build)
-            {
-                // design 40, 10.2-3: this sentence may give up at its time limit; the build goes on and the next sentence finds it done
-                path = "prefix built";
-                await build.WaitAsync(ct).ConfigureAwait(false);
-            }
-
+            // design 40, 10.2-3: this sentence may give up at its time limit; the build goes on and the next sentence finds it done
+            if (BuildRunningFor(prefixText) is { } running) path = await running.WaitAsync(ct).ConfigureAwait(false);
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                // another prefix took its place between the build and here (the prompt changed): build again
-                if (_framePrefix is null || _frameExecutor is null || _framePrefixText != prefixText) continue;
-                LastFramePath = path;
-                var suffix = _frameExecutor.Context.Tokenize(suffixText, false, true);
-                if (_framePrefix.TokenCount + suffix.Length + output.MaxTokens > FrameContext)
-                    throw new PromptTooLongException(_framePrefix.TokenCount + suffix.Length + output.MaxTokens, FrameContext);
-
-                using var turn = _framePrefix.Fork();
-                turn.Prompt(suffix);
-                await InferAll(_frameExecutor, ct).ConfigureAwait(false);
-                using var sampler = new LLama.Sampling.GreedySamplingPipeline { Grammar = new LLama.Sampling.Grammar(output.Gbnf, "root") };
-                var decoder = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
-                for (var i = 0; i < output.MaxTokens; i++)
+                if (_framePrefixText != prefixText && _frameExecutor is not null && BringBack(prefixText) && path == "cached") path = "read back";
+                if (_framePrefixText == prefixText)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var token = sampler.Sample(_frameExecutor.Context.NativeHandle, turn.GetSampleIndex());
-                    if (token.IsEndOfGeneration(_weights!.NativeHandle)) break;
-                    decoder.Add(token);
-                    turn.Prompt(token);
-                    await InferAll(_frameExecutor, ct).ConfigureAwait(false);
+                    LastFramePath = path;
+                    return await GoOnAsync(suffixText, output, ct).ConfigureAwait(false);
                 }
-
-                return decoder.Read().Trim();
             }
             finally
             {
                 _gate.Release();
             }
+
+            path = await PrefixBuildFor(prefixText).WaitAsync(ct).ConfigureAwait(false);
         }
     }
 
-    /// <summary>
-    /// Design 40, 10.2-4: start computing the frame prefix for this system prompt in the background (the cursor entered the ask box).
-    /// The task ends when the prefix is ready; cancelling <paramref name="ct"/> stops only the waiting, never the build.
-    /// </summary>
-    public Task WarmUpAsync(string system, ConstrainedOutput output, CancellationToken ct = default)
+    /// <summary>One sentence, going on from the instruction in use. Called under the gate.</summary>
+    private async Task<string> GoOnAsync(string suffixText, ConstrainedOutput output, CancellationToken ct)
     {
-        if (!CacheConstrainedPrefix || !output.KeepPrefix || !IsAvailable) return Task.CompletedTask;
-        var (prefixText, _) = SplitPrompt(system, WarmUpUser);
-        return PrefixBuildFor(prefixText)?.WaitAsync(ct) ?? Task.CompletedTask;
-    }
-
-    /// <summary>Null when the frame prefix for <paramref name="prefixText"/> is ready; otherwise the build that makes it (started when none runs for it).</summary>
-    private Task? PrefixBuildFor(string prefixText)
-    {
-        lock (_prefixLock)
-        {
-            if (_framePrefixText == prefixText) return null;
-            if (_prefixBuild is { IsCompleted: false } && _prefixBuilding == prefixText) return _prefixBuild;
-            _prefixBuilding = prefixText;
-            _prefixBuild = Task.Run(() => BuildPrefixAsync(prefixText));
-            return _prefixBuild;
-        }
-    }
-
-    /// <summary>
-    /// Design 40, 10.2-2 and -3: the frame prefix, computed under the gate. The old text is forgotten before anything is rebuilt, so a build
-    /// stopped half-way is never taken for a finished one; only the program closing stops a build, never one sentence's time limit.
-    /// </summary>
-    private async Task BuildPrefixAsync(string prefixText)
-    {
-        var life = _life.Token;
-        await _gate.WaitAsync(life).ConfigureAwait(false);
         try
         {
-            if (_framePrefixText == prefixText) return; // an earlier build made it meanwhile
-            lock (_prefixLock) _framePrefixText = null;
+            var suffix = _frameExecutor!.Context.Tokenize(suffixText, false, true);
+            if (_framePrefix!.TokenCount + suffix.Length + output.MaxTokens > FrameContext)
+                throw new PromptTooLongException(_framePrefix.TokenCount + suffix.Length + output.MaxTokens, FrameContext);
+
+            ct.ThrowIfCancellationRequested();   // before anything is queued; see InferAll
+            using var turn = _framePrefix.Fork();
+            return await AnswerAsync(_frameExecutor, turn, suffix, output, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or PromptTooLongException))
+        {
+            DropFrameExecutor(); // what is queued in it would fail the next sentence as well
+            throw;
+        }
+    }
+
+    /// <summary>What the engine answers to these tokens in this turn, held to the form.</summary>
+    private async Task<string> AnswerAsync(LLama.Batched.BatchedExecutor executor, LLama.Batched.Conversation turn, LLamaToken[] prompt, ConstrainedOutput output, CancellationToken ct)
+    {
+        turn.Prompt(prompt);
+        await InferAll(executor).ConfigureAwait(false);
+        if (output.Fork is { } fork) return await ForkedAsync(executor, turn, output, fork, ct).ConfigureAwait(false);
+        using var sampler = new GreedyGrammarSampler(output.Gbnf);
+        var decoder = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
+        for (var i = 0; i < output.MaxTokens; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var token = sampler.Sample(executor.Context.NativeHandle, turn.GetSampleIndex());
+            if (token.IsEndOfGeneration(_weights!.NativeHandle)) break;
+            decoder.Add(token);
+            turn.Prompt(token);
+            await InferAll(executor).ConfigureAwait(false);
+        }
+
+        return decoder.Read().Trim();
+    }
+
+    /// <summary>
+    /// The same, with an eye on one word of the answer (<see cref="AnswerFork"/>): the share it had, and, when the model was not sure of it, the answer it would have given with the next word. The
+    /// second one goes on from the same place, so what was read of the question is not read again.
+    /// </summary>
+    private async Task<string> ForkedAsync(LLama.Batched.BatchedExecutor executor, LLama.Batched.Conversation turn, ConstrainedOutput output, AnswerFork fork, CancellationToken ct)
+    {
+        var words = fork.Words.Select(w => executor.Context.Tokenize(w, false, false)[0]).ToArray();
+        var of = words[fork.Words.ToList().IndexOf(fork.Of)];
+        var said = new List<LLamaToken>();
+        var (at, share, next) = (-1, 1d, default(LLamaToken));
+        LLama.Batched.Conversation? other = null;
+        try
+        {
+            using var sampler = new GreedyGrammarSampler(output.Gbnf);
+            var first = await WriteAsync(turn, sampler, text =>
+            {
+                if (at >= 0 || !text.Replace(" ", string.Empty).EndsWith(fork.Behind, StringComparison.Ordinal)) return;
+                at = said.Count;
+                (share, var best, next) = Shares(executor.Context.NativeHandle, turn.GetSampleIndex(), words);
+                if (best == of && share < fork.Below) other = turn.Fork();
+            }, said).ConfigureAwait(false);
+            var told = first + "\t" + share.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + "\t";
+            if (other is null) return told;
+
+            using var second = new GreedyGrammarSampler(output.Gbnf);
+            var before = said.Take(at).Append(next).ToList();
+            second.Begin(executor.Context.NativeHandle, before);
+            var opening = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
+            opening.AddRange(before);
+            other.Prompt(next);
+            await InferAll(executor).ConfigureAwait(false);
+            return told + opening.Read() + await WriteAsync(other, second, null, []).ConfigureAwait(false);
+        }
+        finally
+        {
+            other?.Dispose();
+        }
+
+        async Task<string> WriteAsync(LLama.Batched.Conversation conversation, GreedyGrammarSampler sampler, Action<string>? look, List<LLamaToken> tokens)
+        {
+            var decoder = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
+            var text = new StringBuilder();
+            for (var i = 0; i < output.MaxTokens; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                look?.Invoke(text.ToString());
+                var token = sampler.Sample(executor.Context.NativeHandle, conversation.GetSampleIndex());
+                if (token.IsEndOfGeneration(_weights!.NativeHandle)) break;
+                tokens.Add(token);
+                decoder.Add(token);
+                text.Append(decoder.Read());
+                conversation.Prompt(token);
+                await InferAll(executor).ConfigureAwait(false);
+            }
+
+            return text.ToString().Trim();
+        }
+    }
+
+    /// <summary>What the best of these words has of all of them at this place of the answer, which one it is, and the one that comes after it.</summary>
+    private static (double Share, LLamaToken Best, LLamaToken Next) Shares(SafeLLamaContextHandle context, int index, LLamaToken[] words)
+    {
+        var logits = context.GetLogitsIth(index);
+        var scores = new double[words.Length];
+        for (var i = 0; i < words.Length; i++) scores[i] = logits[(int)words[i]];
+        var order = Enumerable.Range(0, words.Length).OrderByDescending(i => scores[i]).ToArray();
+        return (1 / scores.Sum(s => Math.Exp(s - scores[order[0]])), words[order[0]], words[order[1]]);
+    }
+
+    // ---- the trained reader (12-26)
+
+    /// <summary>The sentence with its lines and the turns before it: 300 to 700 tokens, at the most some 1,500; the answer 180.</summary>
+    public const int ReaderContext = 3072;
+
+    private LLama.Batched.BatchedExecutor? _readerExecutor;
+    private LoraAdapter? _reader;
+    private bool? _hasReader;
+
+    /// <summary>
+    /// 12-26: a small file trained for one call, the reading of what a sentence means: <c>&lt;model file&gt;.reader</c>, beside the model, or in the program's own folder for a model that was downloaded
+    /// later. A model that was trained as a whole read just as well, and could write no message any more; so the model stays as its makers gave it, and this file works in that one call only.
+    /// </summary>
+    public static string? ReaderFor(string modelPath) => BesideModel(modelPath, ".reader");
+
+    /// <summary>12-27: the same for talk and for short explanations, <c>&lt;model file&gt;.talk</c>. A small model hears an order well and talks badly ("That's a funny observation, and it sounds like you're trying to make a joke").</summary>
+    public static string? TalkerFor(string modelPath) => BesideModel(modelPath, ".talk");
+
+    private static string? BesideModel(string modelPath, string ending)
+    {
+        var name = Path.GetFileNameWithoutExtension(modelPath) + ending;
+        return new[] { Path.GetDirectoryName(modelPath), Path.Combine(AppContext.BaseDirectory, "models", "builtin") }
+            .Where(d => !string.IsNullOrEmpty(d)).Select(d => Path.Combine(d!, name)).FirstOrDefault(File.Exists);
+    }
+
+    public bool HasReader => _hasReader ??= ReaderFor(_modelPath) is not null;
+
+    /// <summary>A line said before, the remark or the question, and an answer of 80 tokens.</summary>
+    public const int TalkerContext = 1024;
+
+    private LLama.Batched.BatchedExecutor? _talkerExecutor;
+    private LoraAdapter? _talker;
+    private bool? _hasTalker;
+
+    public bool HasTalker => _hasTalker ??= TalkerFor(_modelPath) is not null;
+
+    /// <summary>The likeliest word at this place, and the logarithm of the share it had of all of them.</summary>
+    private static (LLamaToken Token, double Log) Likeliest(SafeLLamaContextHandle context, int index)
+    {
+        var logits = context.GetLogitsIth(index);
+        var best = 0;
+        for (var i = 1; i < logits.Length; i++) if (logits[i] > logits[best]) best = i;
+        var (top, all) = (logits[best], 0d);
+        foreach (var l in logits) if (l > top - 20) all += Math.Exp(l - top);
+        return ((LLamaToken)best, -Math.Log(all));
+    }
+
+    /// <summary>One line, always the likeliest word, and behind a tab how sure of it the model was on the whole (the mean of the logarithms: near 0 it was, under -1.2 it was guessing).</summary>
+    private async Task<string> TalkAsync(string system, string user, ConstrainedOutput output, CancellationToken ct)
+    {
+        if (!IsAvailable)
+            throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The built-in model file does not exist"), _modelPath);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
             EnsureExecutor();
-            _framePrefix?.Dispose();
-            _framePrefix = null;
-            _frameExecutor?.Dispose();
-            _frameExecutor = null;
-            var executor = new LLama.Batched.BatchedExecutor(_weights!, new ModelParams(_modelPath) { ContextSize = FrameContext });
-            _frameExecutor = executor;
-            var prefix = executor.Create();
-            _framePrefix = prefix;
-            prefix.Prompt(executor.Context.Tokenize(prefixText, true, true));
-            await InferAll(executor, life).ConfigureAwait(false);
-            lock (_prefixLock) _framePrefixText = prefixText;
+            if (_talkerExecutor is null)
+            {
+                _talker ??= _weights!.NativeHandle.LoadLoraFromFile(AsciiPathOf(TalkerFor(_modelPath)!, say: false));
+                _talkerExecutor = new LLama.Batched.BatchedExecutor(_weights!, new ModelParams(_modelPath) { ContextSize = TalkerContext, SeqMax = 1 });
+                _talkerExecutor.Context.NativeHandle.SetLoraAdapters((_talker, 1f));
+            }
+
+            var prompt = _talkerExecutor.Context.Tokenize(Wrap(system, user), true, true);
+            if (prompt.Length + output.MaxTokens > TalkerContext) throw new PromptTooLongException(prompt.Length + output.MaxTokens, TalkerContext);
+            ct.ThrowIfCancellationRequested();   // before anything is queued; see InferAll
+            using var turn = _talkerExecutor.Create();
+            turn.Prompt(prompt);
+            await InferAll(_talkerExecutor).ConfigureAwait(false);
+            var decoder = new StreamingTokenDecoder(Encoding.UTF8, _weights!);
+            var text = new StringBuilder();
+            var (sum, count) = (0d, 0);
+            for (var i = 0; i < output.MaxTokens; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (token, log) = Likeliest(_talkerExecutor.Context.NativeHandle, turn.GetSampleIndex());
+                (sum, count) = (sum + log, count + 1);
+                if (token.IsEndOfGeneration(_weights!.NativeHandle)) break;
+                decoder.Add(token);
+                var piece = decoder.Read();
+                var end = piece.IndexOf('\n');
+                text.Append(end < 0 ? piece : piece[..end]);
+                if (end >= 0 && text.ToString().Trim().Length > 0) break;   // one line is all that was asked for
+                turn.Prompt(token);
+                await InferAll(_talkerExecutor).ConfigureAwait(false);
+            }
+
+            LastFramePath = "talker";
+            return text.ToString().Trim() + "\t" + (count == 0 ? 0 : sum / count).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or PromptTooLongException))
+        {
+            _talkerExecutor?.Dispose();
+            _talkerExecutor = null;
+            throw;
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private async Task<string> ReadAsync(string system, string user, ConstrainedOutput output, CancellationToken ct)
+    {
+        if (!IsAvailable)
+            throw new FileNotFoundException(PromptLanguage.L("内置模型文件不存在", "The built-in model file does not exist"), _modelPath);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            EnsureExecutor();
+            _readerExecutor ??= NewReader();
+            var prompt = _readerExecutor.Context.Tokenize(Wrap(system, user), true, true);
+            if (prompt.Length + output.MaxTokens > ReaderContext) throw new PromptTooLongException(prompt.Length + output.MaxTokens, ReaderContext);
+            ct.ThrowIfCancellationRequested();   // before anything is queued; see InferAll
+            using var turn = _readerExecutor.Create();
+            var answer = await AnswerAsync(_readerExecutor, turn, prompt, output, ct).ConfigureAwait(false);
+            LastFramePath = "reader";
+            return answer;
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or PromptTooLongException))
+        {
+            _readerExecutor?.Dispose(); // what is queued in it would fail the next sentence as well
+            _readerExecutor = null;
+            throw;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>A small context of its own, the only one the trained file is put on. Called under the gate, with the weights loaded.</summary>
+    private LLama.Batched.BatchedExecutor NewReader()
+    {
+        _reader ??= _weights!.NativeHandle.LoadLoraFromFile(AsciiPathOf(ReaderFor(_modelPath)!, say: false));
+        // two: the answer, and the one that branches off from it (see ForkedAsync)
+        var executor = new LLama.Batched.BatchedExecutor(_weights!, new ModelParams(_modelPath) { ContextSize = ReaderContext, SeqMax = 2 });
+        executor.Context.NativeHandle.SetLoraAdapters((_reader, 1f));
+        return executor;
+    }
+
+    /// <summary>
+    /// Design 40, 10.2-4: get the prefix for this system prompt ready in the background (the program has started, the cursor entered the ask
+    /// box): from its file when it has one, computed otherwise. Any instruction whose output keeps its prefix can be asked for; after several,
+    /// the last one is in use and the others are ready to be put back. The task ends when the prefix is ready; cancelling
+    /// <paramref name="ct"/> stops only the waiting, never the build.
+    /// </summary>
+    public Task WarmUpAsync(string system, ConstrainedOutput output, CancellationToken ct = default)
+    {
+        // the reader has nothing long to compute; the model and its file are loaded, and one word is asked for
+        if (output.ByReader && HasReader && IsAvailable) return Task.Run(() => ReadAsync(system, WarmUpUser, output with { MaxTokens = 1 }, _life.Token)).WaitAsync(ct);
+        if (!CacheConstrainedPrefix || !output.KeepPrefix && !output.KeepsAlso || !IsAvailable) return Task.CompletedTask;
+        var (prefixText, _) = SplitPrompt(system, WarmUpUser);
+        return PrefixBuildFor(prefixText).WaitAsync(ct);
+    }
+
+    private Task<string>? BuildRunningFor(string prefixText)
+    {
+        lock (_prefixLock) return _prefixBuild is { IsCompleted: false } && _prefixBuilding == prefixText ? _prefixBuild : null;
+    }
+
+    /// <summary>The task that has the prefix for <paramref name="prefixText"/> in use at its end, and says how it got there (started when none runs for it).</summary>
+    private Task<string> PrefixBuildFor(string prefixText)
+    {
+        lock (_prefixLock)
+        {
+            if (_framePrefixText == prefixText) return Task.FromResult("cached");
+            if (_prefixBuild is { IsCompleted: false } && _prefixBuilding == prefixText) return _prefixBuild;
+            _prefixBuilding = prefixText;
+            _prefixBuild = Task.Run(() => BuildPrefixAsync(prefixText));
+            _prefixBuilds.RemoveAll(b => b.IsCompleted);
+            _prefixBuilds.Add(_prefixBuild);
+            return _prefixBuild;
+        }
+    }
+
+    /// <summary>
+    /// Design 40, 10.2-2 and -3: the frame prefix, brought back or computed under the gate. The old text is forgotten before anything is
+    /// rebuilt, so a build stopped half-way is never taken for a finished one; only the program closing stops a build, never one sentence's
+    /// time limit.
+    /// </summary>
+    private async Task<string> BuildPrefixAsync(string prefixText)
+    {
+        var life = _life.Token;
+        await _gate.WaitAsync(life).ConfigureAwait(false);
+        try
+        {
+            if (_framePrefixText == prefixText) return "cached"; // an earlier build made it meanwhile
+            EnsureExecutor();
+            _frameExecutor ??= NewFrameExecutor();
+            if (BringBack(prefixText)) return "read back";
+            PutAside();
+            _frameExecutor ??= NewFrameExecutor();
+            try
+            {
+                var prefix = _framePrefix = _frameExecutor.Create();
+                prefix.Prompt(_frameExecutor.Context.Tokenize(prefixText, true, true));
+                await InferAll(_frameExecutor, life).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                DropFrameExecutor(); // a part of it is still queued
+                throw;
+            }
+
+            lock (_prefixLock) _framePrefixText = prefixText;
+            _framePrefixFiled = FileNameOf(prefixText) is { } name && Store!.Keep(name, _framePrefix.Save);
+            return "prefix built";
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private LLama.Batched.BatchedExecutor NewFrameExecutor() =>
+        new(_weights!, new ModelParams(_modelPath) { ContextSize = FrameContext, SeqMax = FrameSequences });
+
+    private PrefixStore? Store => PrefixFolder is { Length: > 0 } folder ? _store ??= new PrefixStore(folder) : null;
+
+    /// <summary>
+    /// The engine and the processor or graphics card are in the name: they round differently, and an answer is to be the same after a start as
+    /// before it. Null when nothing is kept in files.
+    /// </summary>
+    private string? FileNameOf(string prefixText)
+    {
+        if (Store is null) return null;
+        try { _modelMark ??= PrefixStore.ModelMark(_modelPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        _engineMark ??= $"{typeof(LLamaWeights).Assembly.GetName().Version} {LastNativeSet} {(UsesVulkanSet(LastNativeSet) ? LastDevice : null)}";
+        return PrefixStore.NameFor(_modelMark, _engineMark, FrameContext, prefixText);
+    }
+
+    /// <summary>
+    /// 12-26: put an instruction that was computed before in the place of the one in use, from its file or from memory. False when there is
+    /// none, or when it cannot be read: then it has to be computed. Called under the gate, with an executor.
+    /// </summary>
+    private bool BringBack(string prefixText)
+    {
+        var name = FileNameOf(prefixText);
+        var file = name is null ? null : Store!.Find(name);
+        var at = _aside.FindIndex(a => a.Text == prefixText);
+        if (file is null && at < 0) return false;
+        PutAside(keeping: prefixText);
+        at = _aside.FindIndex(a => a.Text == prefixText);
+        try
+        {
+            var back = file is not null ? _frameExecutor!.Load(file) : _frameExecutor!.Load(_aside[at].State);
+            _framePrefix = back;
+            if (back.TokenCount != _frameExecutor.Context.Tokenize(prefixText, true, true).Length) throw new InvalidDataException("another instruction");
+            _framePrefixFiled = file is not null;
+            lock (_prefixLock) _framePrefixText = prefixText;
+            return true;
+        }
+        catch (Exception)
+        {
+            // whole, but not what this engine can go on from: never the student's trouble, it is computed anew
+            if (name is not null) Store!.Drop(name);
+            DropFrameExecutor();
+            return false;
+        }
+        finally
+        {
+            if (at >= 0)
+            {
+                _aside[at].State.Dispose();
+                _aside.RemoveAt(at);
+            }
+        }
+    }
+
+    /// <summary>Take the instruction in use out of the engine; one that has no file is held in memory, the one used longest ago makes room.</summary>
+    /// <param name="keeping">Never the one to make room: it is wanted next.</param>
+    private void PutAside(string? keeping = null)
+    {
+        if (_framePrefix is null) return;
+        var text = _framePrefixText;
+        lock (_prefixLock) _framePrefixText = null;
+        if (text is not null && !_framePrefixFiled)
+        {
+            try { _aside.Add((text, _framePrefix.Save())); }
+            catch (Exception) { /* no memory for it: it is computed anew when it is wanted again */ }
+
+            while (_aside.Count(a => a.Text != keeping) > MostAside)
+            {
+                var oldest = _aside.FindIndex(a => a.Text != keeping);
+                _aside[oldest].State.Dispose();
+                _aside.RemoveAt(oldest);
+            }
+        }
+
+        _framePrefix.Dispose();
+        _framePrefix = null;
+    }
+
+    private void DropFrameExecutor()
+    {
+        lock (_prefixLock) _framePrefixText = null;
+        _framePrefix?.Dispose();
+        _framePrefix = null;
+        _frameExecutor?.Dispose();
+        _frameExecutor = null;
     }
 
     private async Task<string> InferAsync(string system, string user, int maxTokens, Func<LLama.Sampling.ISamplingPipeline> sampling,
@@ -283,7 +670,12 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
                 if (!string.IsNullOrEmpty(token)) onText(token);
             }
 
-            return builder.ToString().Trim();
+            // LLamaSharp ends the loop quietly when it is stopped: half an answer must not go back as a whole one (as with Ollama)
+            ct.ThrowIfCancellationRequested();
+            var answer = builder.ToString().Trim();
+            // review 12-23, 6: it stopped because no more tokens were allowed, not because it had finished
+            if (AnswerMarks.Current is { } marks && answer.Length > 0 && _weights.Tokenize(builder.ToString(), false, false, Encoding.UTF8).Length >= maxTokens - 2) marks.Stopped.Add(answer);
+            return answer;
         }
         finally
         {
@@ -350,7 +742,7 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
             files.AddRange(Directory.EnumerateFiles(cpu).Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)));
         }
 
-        var allCopied = true;
+        var (allCopied, denied) = (true, false);
         foreach (var file in files)
         {
             var target = Path.Combine(AppContext.BaseDirectory, Path.GetFileName(file));
@@ -366,9 +758,13 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
             }
             catch (UnauthorizedAccessException)
             {
-                allCopied = false;
+                (allCopied, denied) = (false, true);
             }
         }
+
+        // 12-24, tried on "somebody else's computer": unzipped where this student may not write (Program Files, a shared folder), nothing
+        // could be put beside the exe and no question was answered. The set is then loaded from the folder it came in
+        if (denied || !allCopied && files.Any(f => !File.Exists(Path.Combine(AppContext.BaseDirectory, Path.GetFileName(f))))) LoadInPlace(files);
 
         if (allCopied && !same)
         {
@@ -376,6 +772,35 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>The order the native files need each other in: a file already loaded is found by its name, whatever folder it lies in.</summary>
+    private static readonly string[] RuntimeFiles = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "vcomp140.dll"],
+        SetFiles = ["ggml-base.dll", "ggml-cpu.dll", "ggml-vulkan.dll", "ggml.dll"];
+
+    /// <summary>What <see cref="LoadInPlace"/> loads, in order: the C++ runtime beside the exe, then the set's own files (never an older set's file beside the exe).</summary>
+    public static IReadOnlyList<string> InPlaceOrder(string appFolder, IReadOnlyList<string> set) =>
+        [.. RuntimeFiles.Select(name => Path.Combine(appFolder, name)).Where(File.Exists),
+            .. SetFiles.SelectMany(name => set.Where(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase)).Take(1))];
+
+    private static void LoadInPlace(IReadOnlyList<string> set)
+    {
+        string? Of(string name) => set.FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (Of("llama.dll") is not { } llama) return;
+        var loaded = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in InPlaceOrder(AppContext.BaseDirectory, set).Append(llama).Append(Of("mtmd.dll")).OfType<string>())
+            if (NativeLibrary.TryLoad(file, out var handle)) loaded[Path.GetFileNameWithoutExtension(file)] = handle;
+        try
+        {
+#if NET10_0_OR_GREATER
+            // LLamaSharp for .NET 10 has a loader of its own
+            LLama.Native.NativeLibraryConfig.All.WithLibrary(llama, Of("mtmd.dll"));
+#else
+            NativeLibrary.SetDllImportResolver(typeof(LLama.Native.NativeApi).Assembly,
+                (name, _, _) => loaded.GetValueOrDefault(name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name));
+#endif
+        }
+        catch (InvalidOperationException) { } // said once in this run already
     }
 
     /// <summary>Review A2: the native set that was put beside the program is the Vulkan one.</summary>
@@ -439,13 +864,16 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
     /// happens the file is mirrored once into an ASCII path under LocalApplicationData and
     /// loaded from there; everything else keeps using the real location.
     /// </summary>
-    private string ResolveLoadPath()
+    private string ResolveLoadPath() => AsciiPathOf(_modelPath, say: true);
+
+    /// <summary>The same for any file the engine opens; <paramref name="say"/>: a copy is announced (the model's own file, about a gigabyte).</summary>
+    private static string AsciiPathOf(string file, bool say)
     {
-        if (_modelPath.All(c => c < 128)) return _modelPath;
+        if (file.All(c => c < 128)) return file;
 
         // a Windows 8.3 short path is plain ASCII and points at the same file, so a
         // non-ASCII data directory works without copying half a gigabyte
-        var shortPath = ShortPathOf(_modelPath);
+        var shortPath = ShortPathOf(file);
         if (!string.IsNullOrEmpty(shortPath) && shortPath.All(c => c < 128)) return shortPath;
 
         // review S8 (12-06): with a Chinese Windows user name the per-user folder is not ASCII either; the mirror
@@ -459,16 +887,17 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
             "The model file's folder path has non-English characters, which the built-in model cannot read, and no folder with a plain English path was found for a copy. Unzip the app into a folder whose path has only English letters (for example D:\\CogniCustos) and try again."));
         Directory.CreateDirectory(asciiDir);
 
-        var mirrored = Path.Combine(asciiDir, Path.GetFileName(_modelPath));
-        var sourceLength = new FileInfo(_modelPath).Length;
+        var mirrored = Path.Combine(asciiDir, Path.GetFileName(file));
+        var sourceLength = new FileInfo(file).Length;
         if (File.Exists(mirrored) && new FileInfo(mirrored).Length == sourceLength) return mirrored;
 
         // the copy is about a gigabyte: say where it goes (the log and the model status show it)
-        MirrorNotice = PromptLanguage.L(
+        if (say) MirrorNotice = PromptLanguage.L(
             $"程序文件夹的路径里有中文，内置模型第一次使用前要把模型复制一份到 {asciiDir}（约 {sourceLength / (1024 * 1024)} MB），之后不再复制。",
-            $"The app folder's path has non-English characters, so before its first use the built-in model is copied once to {asciiDir} (about {sourceLength / (1024 * 1024)} MB).");
+            $"The app folder's path has non-English characters, so before its first use the built-in model is copied once to {asciiDir} (about {sourceLength / (1024 * 1024)} MB).",
+            $"Laluan folder aplikasi mengandungi aksara bukan Inggeris, jadi sebelum kali pertama digunakan, model terbina dalam akan disalin sekali ke {asciiDir} (lebih kurang {sourceLength / (1024 * 1024)} MB).");
         var partial = mirrored + ".part";
-        File.Copy(_modelPath, partial, overwrite: true);
+        File.Copy(file, partial, overwrite: true);
         File.Move(partial, mirrored, overwrite: true);
         return mirrored;
     }
@@ -498,7 +927,8 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
                          ?? MirrorCandidates().FirstOrDefault(d => d.All(c => c < 128)) ?? "C:\\CogniCustos-models";
             return PromptLanguage.L(
                 $"程序所在文件夹的路径里有中文，内置模型读不了这样的路径。第一次提问前，程序会把模型复制一份到 {target}（约 {length / (1024 * 1024)} MB），这一次会多等一两分钟，以后不再复制。想避免复制，可以把程序解压到只有英文字母的文件夹（例如 D:\\CogniCustos）。",
-                $"The app folder's path has non-English characters, which the built-in model cannot read. Before the first question the app copies the model once to {target} (about {length / (1024 * 1024)} MB); that first answer takes a minute or two longer, later ones do not. To avoid the copy, unzip the app into a folder whose path has only English letters (for example D:\\CogniCustos).");
+                $"The app folder's path has non-English characters, which the built-in model cannot read. Before the first question the app copies the model once to {target} (about {length / (1024 * 1024)} MB); that first answer takes a minute or two longer, later ones do not. To avoid the copy, unzip the app into a folder whose path has only English letters (for example D:\\CogniCustos).",
+                $"Laluan folder aplikasi mengandungi aksara bukan Inggeris, yang tidak dapat dibaca oleh model terbina dalam. Sebelum soalan pertama, aplikasi akan menyalin model itu sekali ke {target} (lebih kurang {length / (1024 * 1024)} MB); jawapan pertama itu mengambil masa seminit dua lebih lama, tetapi jawapan yang seterusnya tidak. Untuk mengelakkan penyalinan, ekstrak aplikasi ini ke dalam folder yang laluannya hanya mengandungi huruf Inggeris (contohnya D:\\CogniCustos).");
         }
         catch (Exception)
         {
@@ -555,14 +985,24 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
 
         // the CPU backend ships its native library under runtimes/<rid>/native (with AVX
         // variants in subfolders); point the loader there before the first native call
+        NativeModelLog.Route(); // design 50, C2: before it, so nothing reaches the error stream
         EnsureNativeBesideApp();
 
-        var parameters = new ModelParams(ResolveLoadPath())
+        ModelParams parameters;
+        try
         {
-            ContextSize = (uint)_contextSize,
-            // review A2 (12-07): with the CPU set loaded (no usable Vulkan) no layer goes to a GPU and no device is named
-            GpuLayerCount = UsesVulkanSet(LastNativeSet) ? _gpuLayers : 0,
-        };
+            parameters = new ModelParams(ResolveLoadPath())
+            {
+                ContextSize = (uint)_contextSize,
+                // review A2 (12-07): with the CPU set loaded (no usable Vulkan) no layer goes to a GPU and no device is named
+                GpuLayerCount = UsesVulkanSet(LastNativeSet) ? _gpuLayers : 0,
+            };
+        }
+        catch (Exception ex) when (IsNativeLoadFailure(ex))
+        {
+            // 12-24: this is the first native call, so a library that cannot be loaded fails here, not at LoadFromFile
+            throw NativeNotLoaded(ex);
+        }
 
         (string Name, string Description)? chosenVulkan = null;
         if (_preferVulkan && _gpuLayers > 0 && UsesVulkanSet(LastNativeSet))
@@ -582,31 +1022,110 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
             // design 29, R20: the speech model may follow onto this GPU when it is a discrete one
             if (chosenVulkan is { } loaded) LastVulkanDevice = loaded;
         }
-        catch (Exception ex) when (IsNativeLoadFailure(ex) && LastNativeSet?.StartsWith("vulkan", StringComparison.Ordinal) == true)
-        {
-            // review S4: the GPU set did not load; say it is the graphics side, not the VC++ runtime
-            throw new InvalidOperationException(CogniCustos.Core.PromptLanguage.L(
-                "内置模型的显卡加速（Vulkan）在这台电脑上启动不了，可能是显卡驱动太旧或不支持。请在设置的「模型配置」里关掉硬件加速，改用 CPU 运行，然后重新打开程序。",
-                "The built-in model's graphics acceleration (Vulkan) could not start on this computer; the graphics driver may be too old or not support it. Turn hardware acceleration off under Settings › Model Configuration to run on the CPU, then restart the app."), ex);
-        }
         catch (Exception ex) when (ex.GetType().Name.Contains("UnknownDevice", StringComparison.Ordinal))
         {
             // review A2: a device name the loaded build does not know; say it in the student's words
             throw new InvalidOperationException(CogniCustos.Core.PromptLanguage.L(
                 "内置模型找不到可用的显卡。请在设置的「模型配置」里关掉硬件加速，改用 CPU 运行。",
-                "The built-in model found no graphics card it can use. Turn hardware acceleration off under Settings › Model Configuration to run on the CPU."), ex);
+                "The built-in model found no graphics card it can use. Turn hardware acceleration off under Settings › Model configuration to run on the CPU."), ex);
+        }
+        catch (LLama.Exceptions.LoadWeightsFailedException ex)
+        {
+            // 12-24: its own message is English and holds the whole path
+            throw new InvalidOperationException(NotOpened(contextFailed: false), ex);
         }
         catch (Exception ex) when (IsNativeLoadFailure(ex))
         {
-            // user test 12-06 (#23): a computer without the VC++ runtime (or with a broken copy) cannot load llama.dll;
-            // say what it means in the student's words instead of a crash or an English loader message
-            throw new InvalidOperationException(CogniCustos.Core.PromptLanguage.L(
-                "内置模型的底层程序库加载不了，这台电脑可能缺少 Microsoft Visual C++ 运行库。发布包里本来带着这几个文件（msvcp140.dll、vcruntime140.dll 等），请确认解压时没有漏掉；也可以改用 Ollama 或云端模型。",
-                "The built-in model's native library could not be loaded; this computer may be missing the Microsoft Visual C++ runtime. The package carries those files (msvcp140.dll, vcruntime140.dll and others), so check nothing was left out when unzipping; or use Ollama or a cloud model instead."), ex);
+            throw NativeNotLoaded(ex);
         }
 
-        _executor = new StatelessExecutor(_weights, parameters);
+        try
+        {
+            _executor = new StatelessExecutor(_weights, parameters);
+        }
+        catch (LLama.Exceptions.RuntimeError ex)
+        {
+            // 12-24: "Failed to create context from model": the working memory could not be had. The weights go again, or
+            // every further question would load the file once more on top of them
+            _weights.Dispose();
+            _weights = null;
+            throw new InvalidOperationException(NotOpened(contextFailed: true), ex);
+        }
+
         return _executor;
+    }
+
+    /// <summary>The native library itself could not be loaded, in the student's words and in the answer's language (see <see cref="NotOpenedWords"/>).</summary>
+    private static InvalidOperationException NativeNotLoaded(Exception ex)
+    {
+        // review S4: the GPU set did not load; say it is the graphics side, not the VC++ runtime
+        if (UsesVulkanSet(LastNativeSet))
+            return new InvalidOperationException(PromptLanguage.A(
+                "内置模型的显卡加速（Vulkan）在这台电脑上启动不了，可能是显卡驱动太旧或不支持。请在设置的「模型配置」里关掉硬件加速，改用 CPU 运行，然后重新打开程序。",
+                "The built-in model's graphics acceleration (Vulkan) could not start on this computer; the graphics driver may be too old or not support it. Turn hardware acceleration off under Settings › Model configuration to run on the CPU, then restart the app."), ex);
+        // user test 12-06 (#23): a computer without the VC++ runtime (or with a broken copy) cannot load llama.dll;
+        // say what it means in the student's words instead of a crash or an English loader message
+        return new InvalidOperationException(PromptLanguage.A(
+            "内置模型的底层程序库加载不了，这台电脑可能缺少 Microsoft Visual C++ 运行库。发布包里本来带着这几个文件（msvcp140.dll、vcruntime140.dll 等），请确认解压时没有漏掉；也可以改用 Ollama 或云端模型。",
+            "The built-in model's native library could not be loaded; this computer may be missing the Microsoft Visual C++ runtime. The package carries those files (msvcp140.dll, vcruntime140.dll and others), so check nothing was left out when unzipping; or use Ollama or a cloud model instead."), ex);
+    }
+
+    private string NotOpened(bool contextFailed)
+    {
+        var bundled = Path.GetFullPath(_modelPath).StartsWith(Path.GetFullPath(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase);
+        var onGpu = UsesVulkanSet(LastNativeSet) && _gpuLayers > 0;
+        var shortOfMemory = false;
+        try { shortOfMemory = FreeCommitBytes() is { } free && free < new FileInfo(_modelPath).Length * 11 / 10 + 512L * 1024 * 1024; }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return NotOpenedWords(Path.GetFileName(_modelPath), bundled, onGpu, contextFailed || shortOfMemory);
+    }
+
+    /// <summary>
+    /// 12-24: why the built-in model could not be opened and what to do, in the student's words. A graphics card is said first
+    /// (its memory is what runs out on a small one), then the computer's memory; only then is it the file. One that came with
+    /// the zip cannot be downloaded over, so that one is unzipped again. In the answer's language: PlainErrors keeps only such a sentence.
+    /// </summary>
+    public static string NotOpenedWords(string file, bool bundled, bool onGpu, bool shortOfMemory)
+    {
+        if (onGpu)
+            return PromptLanguage.A(
+                $"内置模型（{file}）没能在显卡上打开，可能是显存不够。请在设置的「模型配置」里关掉硬件加速，改用 CPU 运行。",
+                $"The built-in model ({file}) could not be opened on the graphics card, which may not have enough memory. Turn hardware acceleration off under Settings › Model configuration to run on the CPU.",
+                $"Model terbina dalam ({file}) tidak dapat dibuka pada kad grafik; memori kad itu mungkin tidak mencukupi. Matikan pecutan perkakasan di Tetapan › Konfigurasi model supaya model berjalan pada CPU.");
+        if (shortOfMemory)
+            return PromptLanguage.A(
+                $"内存不够，内置模型（{file}）这次没能打开。关掉几个别的程序再问一次；还是不行，在设置的「模型配置」里换一个小一点的模型。",
+                $"There was not enough memory to open the built-in model ({file}) this time. Close some other programs and ask again; if it still fails, choose a smaller model under Settings › Model configuration.",
+                $"Memori tidak mencukupi untuk membuka model terbina dalam ({file}) kali ini. Tutup beberapa program lain dan tanya sekali lagi; jika masih gagal, pilih model yang lebih kecil di Tetapan › Konfigurasi model.");
+        return bundled
+            ? PromptLanguage.A(
+                $"内置模型的文件打不开（{file}），可能没有解压完整，或者已经损坏。请把压缩包整个重新解压一次。",
+                $"The built-in model's file could not be opened ({file}); it may not have been fully extracted, or it is damaged. Extract the whole zip again.",
+                $"Fail model terbina dalam tidak dapat dibuka ({file}); fail itu mungkin tidak diekstrak sepenuhnya, atau sudah rosak. Ekstrak keseluruhan fail zip sekali lagi.")
+            : PromptLanguage.A(
+                $"内置模型的文件打不开（{file}），可能没有下载完整，或者已经损坏。请在设置的「存储与数据」里删掉它，再到「模型配置」重新下载；也可以先用 Ollama 或云端模型。",
+                $"The built-in model's file could not be opened ({file}); it may be incomplete or damaged. Delete it under Settings › Storage and data, then download it again under Model configuration; or use Ollama or a cloud model for now.",
+                $"Fail model terbina dalam tidak dapat dibuka ({file}); fail itu mungkin tidak lengkap atau rosak. Padam fail itu di Tetapan › Storan dan data, kemudian muat turun semula di Konfigurasi model; atau gunakan Ollama atau model awan buat masa ini.");
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Length, Load;
+        public ulong TotalPhysical, FreePhysical, TotalCommit, FreeCommit, TotalVirtual, FreeVirtual, FreeExtended;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
+    /// <summary>What programs may still ask Windows for (memory and page file together); null when it cannot be read.</summary>
+    public static long? FreeCommitBytes()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var status = new MemoryStatus { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref status) ? (long)status.FreeCommit : null;
     }
 
     /// <summary>Design 29, R20: the Vulkan device the built-in model loaded on in this run ("Vulkan1", its description); null until then.</summary>
@@ -681,13 +1200,20 @@ public sealed class LlamaModelProvider : IStreamingModelProvider, IConstrainedMo
         // design 40, 10.2-3: closing the program is the one thing that stops a prefix build; let it stop before the model is freed
         _life.Cancel();
         var stopped = true;
-        try { stopped = _prefixBuild?.Wait(TimeSpan.FromSeconds(10)) ?? true; }
+        Task[] builds;
+        lock (_prefixLock) builds = [.. _prefixBuilds];
+        try { stopped = Task.WaitAll(builds, TimeSpan.FromSeconds(10)); }
         catch (AggregateException) { /* cancelled or failed: it has let go of the model */ }
         if (!stopped) return; // still decoding: the process exit frees the native objects, not this call under the build's feet
 
         _executor = null;
-        _framePrefix?.Dispose();
-        _frameExecutor?.Dispose();
+        _readerExecutor?.Dispose();
+        _readerExecutor = null;
+        _talkerExecutor?.Dispose();
+        _talkerExecutor = null;
+        DropFrameExecutor();
+        foreach (var (_, state) in _aside) state.Dispose();
+        _aside.Clear();
         _weights?.Dispose();
         _weights = null;
         _gate.Dispose();

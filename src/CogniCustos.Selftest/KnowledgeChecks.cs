@@ -75,8 +75,8 @@ internal static partial class Program
                 var rt = CogniCustosRuntime.Create(folder);
                 rt.ClassifyByModel = false;
                 rt.Knowledge.Import(new MaterialImport("SAD lecture 3.pdf", "material", Pdf, pages));
-                rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"晴天。"}"""));
-                var reply = await rt.ChatReplyAsync("今天天气怎么样？");
+                rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"它反射太阳光。"}"""));
+                var reply = await rt.ChatReplyAsync("月亮为什么会发光？");
                 // design 23, R14: the not-found note is T1 now, first above the answer, without the keyword sentence
                 var note = reply.Notes.FirstOrDefault(n => n.Contains("你的资料里没查到相关内容"));
                 Console.WriteLine($"      {note}");
@@ -219,6 +219,37 @@ internal static partial class Program
                 return accepted && stored && inPrompt && inSources && inLine && inTool && inSearch && inRecord;
             }
             finally { Drop(folder); }
+        });
+
+        await Check("knowledge (12-19, pending line 922): a mail or page put in with 收录 is matched by its title, taken whole; a file by its name as before", async () =>
+        {
+            var own = Own("label-match");
+            Directory.CreateDirectory(own);
+            try
+            {
+                const string moved = "It moves to Thursday at 3 pm in room DK B.";
+                var titles = new Dictionary<string, string> { ["raw:7"] = "ABC123 lab test moved", ["raw:8"] = "Week 5. Lab moved to Thursday" };
+                var kb = new SqliteKnowledgeBase(Path.Combine(own, "kb.db")) { Label = n => titles.GetValueOrDefault(n) };
+                kb.Import(new MaterialImport("raw:7", "material", null, [moved]));
+                kb.Import(new MaterialImport("raw:8", "material", null, ["Bring your coat; the room is DK C."]));
+                // the asked words other than "Thursday" are only in the mail's title
+                var byTitle = await kb.SearchAsync("Is the ABC123 lab test on Thursday?");
+                var widened = await kb.SearchWidenedAsync("ABC123 lab test", GlossaryMatch.None, ["room"], 3);
+                // a full stop in a title is no extension: "Lab moved to Thursday" still counts after "Week 5."
+                var whole = await kb.SearchAsync("lab moved Thursday coat");
+                // with no title to give, the stored raw:<id> is all there is, as before: the same question finds nothing
+                var plain = new SqliteKnowledgeBase(Path.Combine(own, "kb2.db"));
+                plain.Import(new MaterialImport("raw:7", "material", null, [moved]));
+                var unnamed = await plain.SearchAsync("Is the ABC123 lab test on Thursday?");
+                plain.Import(new MaterialImport("ABC123 lab test.pdf", "material", null, [moved]));
+                var file = await plain.SearchAsync("Is the ABC123 lab test on Thursday?");
+                string Names(IReadOnlyList<KnowledgeHit> hits) => "[" + string.Join(" | ", hits.Select(h => h.Source)) + "]";
+                Console.WriteLine($"      by title {Names(byTitle)}, widened {Names(widened)}, whole title {Names(whole)}; no title {Names(unnamed)}, file {Names(file)}");
+                return byTitle is [{ Source: "ABC123 lab test moved" }] && widened is [{ Source: "ABC123 lab test moved" }]
+                    && whole.Any(h => h.Source == "Week 5. Lab moved to Thursday") && unnamed.Count == 0
+                    && file is [{ Source: "ABC123 lab test.pdf" }];
+            }
+            finally { Drop(own); }
         });
 
         await Check("schema: v17 adds the review link, the vector table and the raw link", () =>

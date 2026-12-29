@@ -66,6 +66,15 @@ public sealed record PlanBlock(string Key, string TaskKey, DateTime Date, TimeSp
     string? ConflictWith = null, bool Chosen = true, string? Issue = null)
 {
     public int Minutes => (int)Math.Round((End - Start).TotalMinutes);
+
+    /// <summary>
+    /// Design 47, 3-4 R7: its task is done, deleted or has no deadline now. Drawn as left out (the source sets
+    /// <see cref="Chosen"/> to false), never written, never counted, and it cannot be taken back.
+    /// </summary>
+    public bool Off { get; init; }
+
+    /// <summary>The task's name for a block that is <see cref="Off"/>: the task is no longer in the plan's list.</summary>
+    public string? Title { get; init; }
 }
 
 /// <summary>Something already in the calendar on one of the plan's days.</summary>
@@ -101,7 +110,7 @@ public sealed record PlanShortfall(string TaskKey, string Title, DateTime Due, i
 /// null when nothing was staged (no task to plan, or not one block fitted).
 /// <para>What a data source must keep to (the page relies on it):</para>
 /// <list type="bullet">
-/// <item><paramref name="From"/> is the day of <paramref name="Now"/> and <paramref name="Days"/> is 7;
+/// <item><paramref name="From"/> is the day of <paramref name="Now"/> and <paramref name="Days"/> is 7 or 14 (design 47, 3-4);
 /// a block that is already over is never written (the page also guards this).</item>
 /// <item><paramref name="Busy"/> holds the calendar only, never this draft's own blocks (a planner
 /// that treats waiting proposals as busy time must leave this one out here).</item>
@@ -219,8 +228,8 @@ public static class StudyPlanText
         _ => "Weekday.Sun",
     });
 
-    /// <summary>"11/30".</summary>
-    public static string ShortDate(DateTime date) => date.ToString("M/d", CultureInfo.InvariantCulture);
+    /// <summary>"11/30" in Chinese; "30 Nov" in English and Malay, as every other date there (12-29: "12/29–1/4" stood beside "Tue 29 Dec").</summary>
+    public static string ShortDate(DateTime date) => Localizer.Current == Localizer.Chinese ? date.ToString("M/d", CultureInfo.InvariantCulture) : WhenText.MonthDay(date);
 
     /// <summary>
     /// When something is due (R17): today, tomorrow, the weekday within 6 days, else the date (12/14); never
@@ -336,7 +345,7 @@ public static class StudyPlanText
         if (!plan.HasTasks)
             return Sentences(new[]
             {
-                Localizer.Get("Plan.Reply.NoTasks"),
+                Localizer.Get(plan.Days > 7 ? "Plan.Reply.NoTasks.Long" : "Plan.Reply.NoTasks"),
                 plan.PastExamList.Count > 0 ? string.Format(Localizer.Get("Plan.PastExams"), Names(plan.PastExamList)) : string.Empty,
                 plan.TooLate > 0 ? Counted("Plan.TooLate", plan.TooLate, plan.TooLate, 7) : string.Empty,
             });
@@ -392,10 +401,16 @@ public static class StudyPlanText
 public sealed record PlanThumbDay(string Weekday, bool IsToday, IReadOnlyList<string> Bars, bool HasDeadline)
 {
     public bool IsOtherDay => !IsToday;
+
+    /// <summary>Only the first row names its weekdays; the second week stands under them (design 47, 3-4).</summary>
+    public bool ShowWeekday { get; init; } = true;
 }
 
+/// <summary>One row of the small picture: seven days.</summary>
+public sealed record PlanThumbWeek(IReadOnlyList<PlanThumbDay> Days, bool OnGrey);
+
 /// <summary>
-/// The small week picture the inbox card and the assistant's answer share: seven cells, a coloured
+/// The small week picture the inbox card and the assistant's answer share: seven cells (two rows for 14 days), a coloured
 /// bar for each block (at most <see cref="MaxBars"/>), a red dot under a day with a deadline.
 /// <see cref="OnGrey"/> is set where it sits in a grey bubble, so its cells are white there.
 /// </summary>
@@ -414,6 +429,9 @@ public sealed class PlanThumb
 
     public IReadOnlyList<PlanThumbDay> Days { get; }
 
+    /// <summary>The days in rows of seven.</summary>
+    public IReadOnlyList<PlanThumbWeek> Weeks => Days.Chunk(7).Select(week => new PlanThumbWeek(week, OnGrey)).ToList();
+
     public bool OnGrey { get; }
 
     public bool OnWhite => !OnGrey;
@@ -431,14 +449,14 @@ public sealed class PlanThumb
                 .Select(b => "PlanHue" + plan.HueOf(b.TaskKey).ToString(CultureInfo.InvariantCulture))
                 .ToList();
             var deadline = plan.Tasks.Any(t => t.Due.Date == date && t.DaysLate is null);
-            days.Add(new PlanThumbDay(StudyPlanText.WeekdayShort(date), date == plan.Now.Date, bars, deadline));
+            days.Add(new PlanThumbDay(StudyPlanText.WeekdayShort(date), date == plan.Now.Date, bars, deadline) { ShowWeekday = i < 7 });
         }
 
         return new PlanThumb(days, onGrey, plan.LiveBlocks.Count);
     }
 
     /// <summary>Screen-reader name: "7 days, 8 blocks".</summary>
-    public string AccessibleName => StudyPlanText.Counted("Plan.Thumb.Name", _blocks, Days.Count, _blocks);
+    public string AccessibleName => StudyPlanText.Counted(Days.Count > 7 ? "Plan.Thumb.Weeks" : "Plan.Thumb.Name", _blocks, Days.Count, _blocks);
 }
 
 /// <summary>Design 02, F2-1: the two block problems besides a calendar overlap.</summary>

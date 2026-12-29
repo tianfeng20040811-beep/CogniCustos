@@ -30,6 +30,14 @@ public sealed record PortalScanOutcome(
     /// <summary>The pages that were not read, as values.</summary>
     public IReadOnlyList<PortalPageNote> PageNotes { get; init; } = [];
 
+    /// <summary>Pages the guard of one read left out (12-29).</summary>
+    public int PagesLeft { get; init; }
+
+    /// <summary>Courses the student asked for that the portal does not show, and the courses it does show (12-29).</summary>
+    public IReadOnlyList<string> CoursesNotFound { get; init; } = [];
+
+    public IReadOnlyList<string> CoursesSeen { get; init; } = [];
+
     /// <summary>When the read started.</summary>
     public DateTimeOffset At { get; init; }
 
@@ -52,9 +60,16 @@ public sealed record PortalScanOutcome(
             if (PagesRead > 0)
                 parts.Add(PromptLanguage.L(
                     $"读了 {PagesRead} 个页面，认出 {EventsFound} 个带日期的事件。",
-                    $"Read {PagesRead} page(s) and recognised {EventsFound} dated event(s)."));
+                    $"Read {PagesRead} page(s) and recognised {EventsFound} dated event(s).",
+                    $"{PagesRead} halaman dibaca dan {EventsFound} item bertarikh ditemui."));
 
             if (ProblemSentence() is { } problem) parts.Add(problem);
+            if (PagesLeft > 0)
+                parts.Add(PromptLanguage.L($"还有 {PagesLeft} 页没读，到了一次读取的上限。", $"{PagesLeft} more page(s) were not read: one read stops there.",
+                    $"{PagesLeft} halaman lagi tidak dibaca kerana had satu bacaan telah dicapai."));
+            if (CoursesNotFound.Count > 0)
+                parts.Add(PromptLanguage.L($"门户上没有找到：{string.Join("、", CoursesNotFound)}。", $"Not found on the portal: {string.Join(", ", CoursesNotFound)}.",
+                    $"Tidak ditemui di portal: {string.Join(", ", CoursesNotFound)}."));
 
             if (PagesRead > 0 && Problem != PortalReadProblem.Cancelled)
             {
@@ -63,10 +78,16 @@ public sealed record PortalScanOutcome(
                     ? PromptLanguage.L("没有新的待确认。", "Nothing new to confirm.")
                     : PromptLanguage.L(
                         $"新的截止 {c.NewDeadlines} 条、新的日程 {c.NewEvents} 条、时间变了 {c.TimeChanged} 条、课件 {c.Files} 份、门户上不见了 {c.Gone} 条，都在待确认里。",
-                        $"{c.NewDeadlines} new deadline(s), {c.NewEvents} new calendar entr(ies), {c.TimeChanged} time change(s), {c.Files} course file(s) and {c.Gone} gone from the portal wait in To confirm."));
+                        $"{c.NewDeadlines} new deadline(s), {c.NewEvents} new calendar entr(ies), {c.TimeChanged} time change(s), {c.Files} course file(s) and {c.Gone} gone from the portal wait in To confirm.",
+                        $"{c.NewDeadlines} tarikh akhir baharu, {c.NewEvents} entri kalendar baharu, {c.TimeChanged} perubahan masa, {c.Files} fail kursus dan {c.Gone} item yang tiada lagi di portal sedang menunggu di Pengesahan."));
+                if (c.Submitted > 0)
+                    parts.Add(PromptLanguage.L($"另有 {c.Submitted} 条门户上已经提交，问要不要标成做完。",
+                        $"{c.Submitted} already submitted on the portal: the card asks whether to mark the task as done.",
+                    $"{c.Submitted} item sudah dihantar di portal: kadnya bertanya sama ada tugas itu hendak ditandakan selesai."));
                 parts.Add(PromptLanguage.L(
                     $"没变 {c.Unchanged} 条，已在待确认 {c.AlreadyPending} 条，没有日期 {c.Undated} 条。",
-                    $"{c.Unchanged} unchanged, {c.AlreadyPending} already waiting, {c.Undated} without a date."));
+                    $"{c.Unchanged} unchanged, {c.AlreadyPending} already waiting, {c.Undated} without a date.",
+                    $"{c.Unchanged} item tidak berubah, {c.AlreadyPending} item sudah menunggu, {c.Undated} item tanpa tarikh."));
             }
 
             if (parts.Count == 0) parts.Add(PromptLanguage.L("这次没有读取。", "Nothing was read."));
@@ -88,7 +109,8 @@ public sealed record PortalScanOutcome(
             "Pages were read, but no dated event was recognised: the portal's pages may have changed."),
         PortalReadProblem.Partial => PromptLanguage.L(
             $"有 {PageNotes.Count} 个页面没读到，结果可能不全。",
-            $"{PageNotes.Count} page(s) could not be read; the result may be incomplete."),
+            $"{PageNotes.Count} page(s) could not be read; the result may be incomplete.",
+            $"{PageNotes.Count} halaman tidak dapat dibaca; hasilnya mungkin tidak lengkap."),
         PortalReadProblem.Busy => PromptLanguage.L("已经在读取了，等这一次读完。", "A read is already running; wait for it to finish."),
         PortalReadProblem.Cancelled => PromptLanguage.L("已取消，这次没有加入新的待确认。", "Cancelled; nothing new was added to To confirm."),
         PortalReadProblem.Failed => PromptLanguage.L("这次读取没有成功。", "The read did not succeed."),
@@ -220,7 +242,7 @@ public sealed partial class PortalService
     public const string IncomingFolder = ".incoming";
 
     private async Task<PortalFlowResult> RunFlowAsync(Uri seed, long readId, DateTimeOffset at, PortalExtraction read, bool metLogin,
-        IReadOnlyList<(string Course, PortalActivity Document)> documents)
+        IReadOnlyList<(string Course, PortalActivity Document)> documents, Func<string?, bool>? elsewhere)
     {
         if (_store is null || _ledger is null) return new PortalFlowResult([], PortalReadCounts.Zero);
         var siteId = _store.EnsureSite(seed.ToString());
@@ -230,7 +252,7 @@ public sealed partial class PortalService
         try
         {
             return new PortalFlow(_gate, _ledger, _knowledge).Run(new PortalFlowInput(siteId, readId, at, read, metLogin, documents,
-                seed.Host, tasks, blocks));
+                seed.Host, tasks, blocks) { Elsewhere = elsewhere });
         }
         finally
         {
@@ -311,6 +333,10 @@ public sealed partial class PortalService
                     _ledger.Decide(eventId, "kept", null, null, now);
                     _ledger.SetState(proposalId, "kept", null, now);
                     break;
+                case PortalStagedKind.Submitted:
+                    // design 48, 4-7: "not yet" is about this card only; the event was asked about, so it is not asked again
+                    _ledger.SetState(proposalId, "kept", null, now);
+                    break;
                 case PortalStagedKind.File:
                     _ledger.Decide(eventId, "declined", null, null, now);
                     _ledger.SetState(proposalId, "declined", "student", now);
@@ -318,6 +344,23 @@ public sealed partial class PortalService
             }
 
             return new(true, PortalDecisionProblem.None, result.Content);
+        }
+        finally
+        {
+            _flowLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Design 48, 4-3: a confirmed portal card taken back, never while a read is comparing (the gate notes the decision on the event in
+    /// the same transaction, <see cref="PortalWrites.Undone"/>).
+    /// </summary>
+    public UndoOutcome Undo(string proposalId, IReadOnlyCollection<int>? alsoThese = null)
+    {
+        _flowLock.Wait();
+        try
+        {
+            return _gate.Undo(proposalId, alsoThese);
         }
         finally
         {
@@ -456,7 +499,7 @@ public sealed partial class PortalService
     /// <summary>
     /// One read with a structured outcome; never throws. Order: busy guard, seed check, sign-in state, read
     /// row, a reader scoped to the seed host sharing <see cref="Throttle"/> and writing <see cref="Log"/>,
-    /// the crawl (at most 24 pages and 60 requests). A cancel returns Cancelled before anything is extracted,
+    /// the crawl (at most 96 pages and 240 requests). A cancel returns Cancelled before anything is extracted,
     /// written or staged. Staging runs without the token, so a late cancel never leaves half a batch.
     /// </summary>
     public async Task<PortalScanOutcome> ScanAsync(string seedUrl, PortalScanOptions options, CancellationToken ct = default)
@@ -472,6 +515,51 @@ public sealed partial class PortalService
         try
         {
             return await ReadOnceAsync(seedUrl, options, at, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            Volatile.Write(ref _busy, 0);
+        }
+    }
+
+    /// <summary>The courses a read showed: their names for the folders (real portal check, 12-06), and which of them the portal has now.</summary>
+    private Dictionary<string, string> TakeCourses(PortalScan crawl)
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            names = crawl.Pages.Where(p => PortalCrawler.KindOf(p.Url) == PortalPageKind.Course)
+                .Select(p => Moodle.Course(p.Html, p.Url)).Where(c => c is not null)
+                .GroupBy(c => c!.ShortName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First()!.Title, StringComparer.OrdinalIgnoreCase);
+            if (names.Count > 0) CoursesSeen?.Invoke(names);
+            if (names.Count > 0 && crawl.EveryCourse) CoursesNow?.Invoke(names.Keys.ToList());
+        }
+        catch (Exception) { /* folder names are a convenience; the read goes on */ }
+
+        return names;
+    }
+
+    /// <summary>
+    /// Which courses the portal has now (the student's own wish, 12-29: at every sign-in, not only when something is read): the start page
+    /// and each course page, no calendar, no card. The codes, or null when another read runs, nobody is signed in or a page did not open.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> FindCoursesAsync(string seedUrl, CancellationToken ct = default)
+    {
+        if (!Uri.TryCreate(seedUrl?.Trim(), UriKind.Absolute, out var seed) || (seed.Scheme != Uri.UriSchemeHttp && seed.Scheme != Uri.UriSchemeHttps)
+            || LoginStatus(seed.Host).State == PortalSessionState.SignedOut) return null;
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return null;
+        try
+        {
+            var crawl = await new PortalCrawler(ScanReader(seed.Host, 0), PortalCrawler.DefaultMaxPages, coursesOnly: true)
+                .ScanAsync(seed.ToString(), ct).ConfigureAwait(false);
+            if (crawl.MetLogin || crawl.PageNotes.Any(n => n.Problem == PortalFetchProblem.NeedsLogin)) MarkExpired();
+            var names = TakeCourses(crawl);
+            return crawl.EveryCourse && names.Count > 0 ? names.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList() : null;
+        }
+        catch (Exception)
+        {
+            return null; // the next read finds them as well
         }
         finally
         {
@@ -505,14 +593,17 @@ public sealed partial class PortalService
         PortalReader? reader = null;
         try
         {
-            readId = Log?.BeginRead(seed.Host, at, seed.ToString(), options.Auto ? "auto" : "manual") ?? 0;
+            readId = Log?.BeginRead(seed.Host, at, seed.ToString(), options.Trigger) ?? 0;
             reader = ScanReader(seed.Host, readId);
             var maxPages = Math.Clamp(options.MaxPages, 1, PortalCrawler.DefaultMaxPages);
+            // the courses the student chose (12-29); none chosen: every course
+            var only = Folders?.Invoke().Only ?? [];
 
             PortalScan crawl;
             try
             {
-                crawl = await new PortalCrawler(reader, maxPages, options.Progress)
+                crawl = await new PortalCrawler(reader, maxPages, options.Progress,
+                        follow: only.Count == 0 ? null : c => PortalCourses.Wants(only, c.ShortName, c.Title))
                     .ScanAsync(seed.ToString(), ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -548,22 +639,14 @@ public sealed partial class PortalService
             if (!neededLogin) ClearExpired();
 
             var read = ExtractRead(crawl);
-            // the courses this read showed, so their folders can be named "code name" (real portal check, 12-06)
-            try
-            {
-                var names = crawl.Pages.Where(p => PortalCrawler.KindOf(p.Url) == PortalPageKind.Course)
-                    .Select(p => Moodle.Course(p.Html, p.Url)).Where(c => c is not null)
-                    .GroupBy(c => c!.ShortName, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First()!.Title, StringComparer.OrdinalIgnoreCase);
-                if (names.Count > 0) CoursesSeen?.Invoke(names);
-            }
-            catch (Exception) { /* folder names are a convenience; the read goes on */ }
+            var names = TakeCourses(crawl);
             var events = read.Events.ToList();
             var documents = ExtractDocuments(crawl);
             KeepRaw(crawl, readId, at);
 
             // design 03: each event by its identity, the student's decisions remembered, "gone" only when it is gone
-            var flow = await RunFlowAsync(seed, readId, at, read, crawl.MetLogin || neededLogin, documents).ConfigureAwait(false);
+            var flow = await RunFlowAsync(seed, readId, at, read, crawl.MetLogin || neededLogin, documents,
+                only.Count == 0 ? null : c => !string.IsNullOrWhiteSpace(c) && !PortalCourses.Wants(only, c, names.GetValueOrDefault(c))).ConfigureAwait(false);
             var staged = flow.Staged.ToList();
             var counts = flow.Counts;
             if (readId > 0) Log?.SaveCards(staged.Select(s => PortalDisplay.Facts(s, readId, at)));
@@ -587,7 +670,9 @@ public sealed partial class PortalService
                 plan, counts.Files, counts.Gone, crawl.Notes)
             {
                 ReadId = readId, Problem = readProblem, Counts = counts, Requests = reader.RequestsSent,
-                PageNotes = crawl.PageNotes, At = at,
+                PageNotes = crawl.PageNotes, At = at, PagesLeft = crawl.Left,
+                CoursesNotFound = names.Count == 0 ? [] : PortalCourses.NotFound(only, names),
+                CoursesSeen = names.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList(),
                 DatesFrom = dates.Count == 0 ? null : dates.Min(), DatesTo = dates.Count == 0 ? null : dates.Max(),
             });
             LastSummary = outcome.Summary;
@@ -899,6 +984,9 @@ public sealed partial class PortalService
     /// <summary>Told the courses a read showed (code → "code name"), so their folders can carry the name.</summary>
     public Action<IReadOnlyDictionary<string, string>>? CoursesSeen { get; set; }
 
+    /// <summary>The codes of the courses the portal has now, after a read that saw every one of them (12-29): the list follows the portal.</summary>
+    public Action<IReadOnlyCollection<string>>? CoursesNow { get; set; }
+
     /// <summary>The folder course files are saved under now.</summary>
     public string FilesRoot => Folders?.Invoke().Root is { Length: > 0 } root ? root : _filesDir ?? string.Empty;
 
@@ -1073,6 +1161,7 @@ public sealed partial class PortalService
         var grids = new List<PortalMonthGrid>();
         var statuses = new Dictionary<string, (string? Date, string? Time, string? Status)>(StringComparer.Ordinal);
         var quizzes = new HashSet<string>(StringComparer.Ordinal); // user test 12-06 (#21)
+        var pageNames = new Dictionary<string, (string Course, string Title)>(StringComparer.Ordinal); // what an activity's own page says (12-29)
 
         foreach (var page in crawl.Pages)
         {
@@ -1096,7 +1185,12 @@ public sealed partial class PortalService
                 case PortalPageKind.Assignments when page.Url.Contains("/mod/assign/view.php", StringComparison.OrdinalIgnoreCase):
                     // an assignment page carries the exact due time and the submission status
                     var assignmentId = ActivityId(page.Url);
-                    if (assignmentId is not null) statuses[assignmentId] = Moodle.AssignmentStatus(page.Html);
+                    if (assignmentId is not null)
+                    {
+                        statuses[assignmentId] = Moodle.AssignmentStatus(page.Html);
+                        if (Moodle.ActivityPage(page.Html) is { } named) pageNames[assignmentId] = named;
+                    }
+
                     break;
 
                 case PortalPageKind.Quiz when page.Url.Contains("/mod/quiz/view.php", StringComparison.OrdinalIgnoreCase):
@@ -1105,6 +1199,7 @@ public sealed partial class PortalService
                     if (quizId is not null)
                     {
                         statuses[quizId] = Moodle.QuizStatus(page.Html);
+                        if (Moodle.ActivityPage(page.Html) is { } named) pageNames[quizId] = named;
                         quizzes.Add(quizId);
                     }
 
@@ -1117,6 +1212,16 @@ public sealed partial class PortalService
             .GroupBy(x => x.Id)
             .ToDictionary(g => g.Key, g => g.First());
 
+        // whose activity it is: the course page that lists it, else the activity's own page (12-29). The second has no course number, so
+        // nothing found that way is ever called gone from its course page
+        (string Course, string? Ref, string Title)? Owner(string id)
+        {
+            if (courseByActivity.TryGetValue(id, out var listed)) return (listed.Course, listed.Ref, listed.Title);
+            if (!pageNames.TryGetValue(id, out var own)) return null;
+            return (courses.Select(c => c.Course.ShortName).FirstOrDefault(s => PortalCourses.Same(s, own.Course)) ?? PortalCourses.Short(own.Course),
+                null, own.Title);
+        }
+
         // upcoming items the month calendar did not show are events too (GN-1)
         var keys = events.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
         foreach (var u in upcoming)
@@ -1128,7 +1233,7 @@ public sealed partial class PortalService
             var id = PortalIdentity.ActivityIdOf(e.Url);
             var updated = e;
 
-            if (id is not null && courseByActivity.TryGetValue(id, out var owner))
+            if (id is not null && Owner(id) is { } owner)
             {
                 if (string.IsNullOrWhiteSpace(updated.Course)) updated = updated with { Course = owner.Course };
                 updated = updated with { CourseRef = owner.Ref };
@@ -1162,7 +1267,7 @@ public sealed partial class PortalService
         var seenIds = enriched.Select(e => PortalIdentity.ActivityIdOf(e.Url)).Where(x => x is not null).ToHashSet(StringComparer.Ordinal);
         foreach (var (assignment, status) in statuses)
         {
-            if (seenIds.Contains(assignment) || status.Date is null || !courseByActivity.TryGetValue(assignment, out var owner)) continue;
+            if (seenIds.Contains(assignment) || status.Date is null || Owner(assignment) is not { } owner) continue;
             var url = crawl.Pages.Select(p => p.Url).FirstOrDefault(u => PortalIdentity.ActivityIdOf(u) == assignment);
             var isQuiz = quizzes.Contains(assignment);
             enriched.Add(new PortalEvent(owner.Course, isQuiz ? PortalEventKind.Test : PortalEventKind.Assignment, Moodle.CleanTitle(owner.Title), status.Date, status.Date,
@@ -1227,7 +1332,7 @@ public sealed partial class PortalService
         catch (Exception ex)
         {
             return ToolResult.Fail(PromptLanguage.L(
-                "下载课件时出错：" + ex.Message, "The material could not be downloaded: " + ex.Message));
+                "下载课件时出错：" + PlainErrors.Say(ex), "The material could not be downloaded: " + PlainErrors.Say(ex), "Bahan tidak dapat dimuat turun: " + PlainErrors.Say(ex)));
         }
     }
 
@@ -1245,15 +1350,14 @@ public sealed partial class PortalService
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var fetched = await FetchFileAsync(file, null, timeout.Token).ConfigureAwait(false);
         if (fetched.Path is null)
-            return ToolResult.Fail(PromptLanguage.L("下载失败：" + fetched.Detail, "Download failed: " + fetched.Detail));
+            return ToolResult.Fail(PromptLanguage.L("下载失败：" + fetched.Detail, "Download failed: " + fetched.Detail, "Muat turun gagal: " + fetched.Detail));
 
         var material = MaterialReader.Read(fetched.Path, _filesDir);
         if (!material.Ok)
         {
             TryDelete(fetched.Path);
             return ToolResult.Fail(PromptLanguage.L(
-                $"读不了这个文件（{material.Problem}）：{material.Detail}",
-                $"The file could not be read ({material.Problem}): {material.Detail}"));
+                "读不了这个文件：" + Unread(material.Problem), "The file could not be read: " + Unread(material.Problem), "Fail tidak dapat dibaca: " + Unread(material.Problem)));
         }
 
         string moved;
@@ -1264,7 +1368,7 @@ public sealed partial class PortalService
         catch (Exception ex)
         {
             TryDelete(fetched.Path);
-            return ToolResult.Fail(PromptLanguage.L("保存课件时出错：" + ex.Message, "The material could not be saved: " + ex.Message));
+            return ToolResult.Fail(PromptLanguage.L("保存课件时出错：" + PlainErrors.Say(ex), "The material could not be saved: " + PlainErrors.Say(ex), "Bahan tidak dapat disimpan: " + PlainErrors.Say(ex)));
         }
 
         var direct = new PreparedFile(moved, file.Title, file.Url, material);
@@ -1273,21 +1377,33 @@ public sealed partial class PortalService
         return result;
     }
 
+    private static string Unread(MaterialProblem problem) => problem switch
+    {
+        MaterialProblem.NoText => PromptLanguage.L("里面没有能读的字，可能是扫描件。", "it has no text to read; it may be a scan."),
+        MaterialProblem.Unsupported => PromptLanguage.L("这种文件程序还不认识。", "this kind of file is not supported."),
+        MaterialProblem.TooLarge => PromptLanguage.L("文件太大了。", "the file is too large."),
+        MaterialProblem.NotFound => PromptLanguage.L("文件不在了。", "the file is not there any more."),
+        _ => PromptLanguage.L("文件可能坏了，或者加了密码。", "it may be damaged or protected by a password."),
+    };
+
     private ToolResult Import(PreparedFile prepared)
     {
         try
         {
+            // design 46, 2-3 R1: the downloaded file's size and SHA-256, so a later look can tell when it changed
+            var stamp = KnowledgeFiles.Stamp(prepared.Path);
             var imported = _knowledge!.Import(new MaterialImport(
-                prepared.Title, "material", prepared.Path, prepared.Material.Pages, SourceRef: prepared.Url,
-                Representation: "original"));
+                PortalDisplay.CleanDocumentTitle(prepared.Title), "material", prepared.Path, prepared.Material.Pages, SourceRef: prepared.Url,
+                Representation: "original") { Bytes = stamp?.Bytes, Sha256 = stamp?.Sha256 });
             prepared.Imported = imported;
             return ToolResult.Ok0(PromptLanguage.L(
                 $"已收进知识库：{imported.Name}（{imported.Pages} 页，{imported.Passages} 段）",
-                $"Added to the knowledge base: {imported.Name} ({imported.Pages} page(s), {imported.Passages} passage(s))"));
+                $"Added to the knowledge base: {imported.Name} ({imported.Pages} page(s), {imported.Passages} passage(s))",
+                $"Ditambah ke pangkalan pengetahuan: {imported.Name} ({imported.Pages} halaman, {imported.Passages} petikan)"));
         }
         catch (Exception ex)
         {
-            return ToolResult.Fail(PromptLanguage.L("知识库写入失败：" + ex.Message, "The knowledge base write failed: " + ex.Message));
+            return ToolResult.Fail(PromptLanguage.L("知识库写入失败：" + PlainErrors.Say(ex), "The knowledge base write failed: " + PlainErrors.Say(ex), "Penulisan ke pangkalan pengetahuan gagal: " + PlainErrors.Say(ex)));
         }
     }
 

@@ -15,14 +15,16 @@ namespace CogniCustos.Sample;
 /// </summary>
 public sealed partial class RuntimeShellDataSource
 {
-    private const int PlanDays = StudyPlanner.PlanDays;
     private readonly object _planSettingsLock = new();
+
+    /// <summary>The time a plan is made, read and confirmed at; a check sets it (--check-en-cards makes plans at fixed times of the day).</summary>
+    internal Func<DateTime> PlanClock { get; set; } = () => DateTime.Now;
 
     // ---------- the draft ----------
 
     public StudyPlanSnapshot? StudyPlanDraft()
     {
-        var review = _rt.ReviewStudyPlanAsync(DateTime.Now).GetAwaiter().GetResult();
+        var review = _rt.ReviewStudyPlanAsync(PlanClock()).GetAwaiter().GetResult();
         return review is null ? null : SnapshotOf(review);
     }
 
@@ -30,7 +32,7 @@ public sealed partial class RuntimeShellDataSource
     {
         try
         {
-            var answer = _rt.PlanStudyAsync(DateTime.Now).GetAwaiter().GetResult();
+            var answer = _rt.PlanStudyAsync(PlanClock()).GetAwaiter().GetResult();
             var plan = SnapshotOf(answer);
             if (plan is null) return (null, Localizer.Get("Plan.Gone"));
             // the entry button says a top-up or a kept draft in the page's notice line; a withdrawn draft first
@@ -51,10 +53,31 @@ public sealed partial class RuntimeShellDataSource
         if (_rt.PendingStudyPlan() is not { } proposal) return (null, Localizer.Get("Plan.Gone"));
         try
         {
-            var answer = _rt.ReplanStudyAsync(proposal.Id, DateTime.Now, moveRemoved: keep is not null).GetAwaiter().GetResult();
+            var answer = _rt.ReplanStudyAsync(proposal.Id, PlanClock(), moveRemoved: keep is not null).GetAwaiter().GetResult();
             var plan = SnapshotOf(answer);
             if (plan is null) return (null, Localizer.Get("Plan.Gone"));
             return (answer.Outcome == PlanOutcome.Kept ? plan with { Notice = answer.Sentence } : plan, null);
+        }
+        catch (Exception ex)
+        {
+            Note("plan", ex.GetType().Name);
+            return (null, Localizer.Get("Plan.Error.Unsupported"));
+        }
+    }
+
+    /// <summary>Design 47, 3-4 R1: 7 or 14 days. A waiting draft is planned again in full; what came out is remembered for later plans.</summary>
+    public (StudyPlanSnapshot? Plan, string? Failure) PlanStudyFor(int days)
+    {
+        try
+        {
+            var answer = _rt.PendingStudyPlan() is { } proposal
+                ? _rt.ReplanStudyAsync(proposal.Id, DateTime.Now, moveRemoved: false, days: days).GetAwaiter().GetResult()
+                : _rt.PlanStudyAsync(DateTime.Now, days: days).GetAwaiter().GetResult();
+            var plan = SnapshotOf(answer);
+            if (plan is null) return (null, Localizer.Get("Plan.Gone"));
+            if (answer.Outcome == PlanOutcome.Kept) return (plan with { Notice = answer.Sentence }, null);
+            if (SaveSettings(s => s with { StudyPlanDays = days }) is { } unsaved) Note("plan", unsaved);
+            return (answer.ExpiredNote is { } note ? plan with { Notice = note } : plan, null);
         }
         catch (Exception ex)
         {
@@ -81,7 +104,7 @@ public sealed partial class RuntimeShellDataSource
         if (_rt.PendingStudyPlan() is not { } proposal) return ([], Localizer.Get("Plan.Gone"));
         var keys = KeysOf(proposal);
         var only = Changes(proposal, chosen);
-        var (result, written) = _rt.ConfirmStudyPlanAsync(proposal.Id, DateTime.Now, only).GetAwaiter().GetResult();
+        var (result, written) = _rt.ConfirmStudyPlanAsync(proposal.Id, PlanClock(), only).GetAwaiter().GetResult();
         if (!result.Ok) return ([], result.Content);
         return (written.Where(keys.ContainsKey).Select(i => keys[i]).ToList(), null);
     }
@@ -104,17 +127,21 @@ public sealed partial class RuntimeShellDataSource
             ? Localizer.Get("Plan.Error.Unsupported")
             : SaveSettings(s => s with { StudyPlanLook = look });
 
+    // line 1294: a subject kept as the guess for a title like 「考试：Quiz 2」 holds the program's fixed words; it is shown like
+    // the titles it is matched against, or the colour would be lost when the language is switched
     public IReadOnlyList<SubjectColor> SubjectColors() =>
         (Settings().StudyPlanColors ?? [])
             .Where(c => !string.IsNullOrWhiteSpace(c.Subject) && c.Hue is >= 1 and <= PlanColors.Count)
-            .Select(c => new SubjectColor(c.Subject.Trim(), c.Hue))
+            .Select(c => new SubjectColor(StoredTitles.Show(c.Subject.Trim()), c.Hue))
             .ToList();
 
     public string? SetSubjectColor(string subject, int? hue, string? previous = null)
     {
         var name = subject.Trim();
         if (name.Length == 0 || hue is < 1 or > PlanColors.Count) return Localizer.Get("Plan.Color.NoSubject");
-        bool Same(string a, string? b) => b is not null && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+        // compared as shown (line 1294): 「考试：Quiz 2」 saved in Chinese is the same subject as "Exam: Quiz 2" in English
+        bool Same(string a, string? b) =>
+            b is not null && string.Equals(StoredTitles.Show(a.Trim()), StoredTitles.Show(b.Trim()), StringComparison.OrdinalIgnoreCase);
 
         return SaveSettings(s =>
         {
@@ -156,13 +183,17 @@ public sealed partial class RuntimeShellDataSource
         var tasks = review.Work.Select(TaskOf).ToList();
         var known = tasks.Select(t => t.Key).ToHashSet(StringComparer.Ordinal);
         var blocks = review.Blocks
-            .Where(b => known.Contains(TaskKey(b.Block.TaskId)))
+            .Where(b => b.Issue == BlockIssue.Off || known.Contains(TaskKey(b.Block.TaskId)))
             .Select(b => new PlanBlock(KeyOf(b.Block), TaskKey(b.Block.TaskId), ToDate(b.Block.Date), b.Block.Start, b.Block.End,
-                b.Issue == BlockIssue.Calendar ? b.IssueText ?? string.Empty : null, !b.LeftOut,
+                b.Issue == BlockIssue.Calendar ? b.IssueText ?? string.Empty : null, !b.LeftOut && b.Issue != BlockIssue.Off,
                 // design 02, F2-1: against the guidance or after the deadline, as the review found now
-                b.Issue == BlockIssue.Guidance ? PlanIssues.Guidance : b.Issue == BlockIssue.AfterDue ? PlanIssues.AfterDue : null))
+                b.Issue == BlockIssue.Guidance ? PlanIssues.Guidance : b.Issue == BlockIssue.AfterDue ? PlanIssues.AfterDue : null)
+            {
+                Off = b.Issue == BlockIssue.Off, // design 47, 3-4 R7
+                Title = StudyPlanner.TaskNameIn(b.Block.Title),
+            })
             .ToList();
-        return WithMaterials(Picture(review.Now, review.Preferences, tasks, blocks, review.Busy, review.Unplaced, review.ProposalId) with
+        return WithMaterials(Picture(review.Now, review.Days, review.Preferences, tasks, blocks, review.Busy, review.Unplaced, review.ProposalId) with
         {
             DraftedOn = ToDate(review.Drafted),
             Passed = review.Passed,
@@ -175,8 +206,8 @@ public sealed partial class RuntimeShellDataSource
     /// <summary>A week that was not staged (no task, already planned, not one block fitted).</summary>
     private StudyPlanSnapshot SnapshotOf(StudyPlanDraft draft, PlanOutcome outcome)
     {
-        var now = DateTime.Now;
-        var picture = Picture(now, draft.Preferences, draft.Work.Select(TaskOf).ToList(), [], draft.Busy, draft.Unplaced, null) with
+        var now = PlanClock();
+        var picture = Picture(now, draft.Days, draft.Preferences, draft.Work.Select(TaskOf).ToList(), [], draft.Busy, draft.Unplaced, null) with
         {
             PastExams = draft.PastExams.Select(t => t.Title).ToList(),
             TooLate = draft.TooLate,
@@ -212,14 +243,30 @@ public sealed partial class RuntimeShellDataSource
     /// <summary>Every picture of a plan passes here (TaskOf and Picture are static): each task gets its suggestions (R18–R21).</summary>
     private StudyPlanSnapshot WithMaterials(StudyPlanSnapshot plan)
     {
-        if (plan.Tasks.Count == 0) return plan;
+        if (plan.Tasks.Count == 0) return Shown(plan);
         var (materials, asked) = MaterialsNow();
-        if (materials.Count == 0) return plan;
-        return plan with
+        if (materials.Count == 0) return Shown(plan);
+        // the suggestions are found from the stored titles; Shown changes only what the page shows
+        return Shown(plan with
         {
             Tasks = plan.Tasks.Select(t => t with { Materials = StudyMaterials.For(t.Title, materials, asked).Select(PlanMaterialOf).ToList() }).ToList(),
-        };
+        });
     }
+
+    /// <summary>
+    /// Fable 12-19 (pending list line 1294): the titles on the plan page as the window shows them now (the tasks, the calendar
+    /// behind the week and the entry a block overlaps, what did not fit, past exams, what is already covered); the stored titles
+    /// are not changed.
+    /// </summary>
+    private static StudyPlanSnapshot Shown(StudyPlanSnapshot plan) => plan with
+    {
+        Tasks = plan.Tasks.Select(t => t with { Title = StoredTitles.Show(t.Title) }).ToList(),
+        Blocks = plan.Blocks.Select(b => b.ConflictWith is { } crossed ? b with { ConflictWith = StoredTitles.Show(crossed) } : b).ToList(),
+        Busy = plan.Busy.Select(b => b with { Title = StoredTitles.Show(b.Title) }).ToList(),
+        Unplaced = plan.Unplaced.Select(u => u with { Title = StoredTitles.Show(u.Title) }).ToList(),
+        PastExams = plan.PastExams?.Select(StoredTitles.Show).ToList(),
+        Covered = plan.Covered is { } covered ? covered with { Tasks = covered.Tasks.Select(StoredTitles.Show).ToList() } : null,
+    };
 
     /// <summary>R23: that day's study-plan blocks in the calendar and their suggestions, keyed entry:{id}; no plan block, no read.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<PlanMaterial>> StudyMaterialsFor(DateTime day)
@@ -246,7 +293,7 @@ public sealed partial class RuntimeShellDataSource
         return found;
     }
 
-    private static StudyPlanSnapshot Picture(DateTime now, PlanPreferences preferences, IReadOnlyList<PlanTask> tasks,
+    private static StudyPlanSnapshot Picture(DateTime now, int days, PlanPreferences preferences, IReadOnlyList<PlanTask> tasks,
         IReadOnlyList<PlanBlock> blocks, IReadOnlyList<ScheduleBlock> calendar, IReadOnlyList<UnplacedWork> unplaced, string? reference)
     {
         var today = now.Date;
@@ -255,14 +302,14 @@ public sealed partial class RuntimeShellDataSource
         foreach (var entry in calendar)
         {
             if (!DateOnly.TryParseExact(entry.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                || day < first || day > first.AddDays(PlanDays - 1)) continue;
+                || day < first || day > first.AddDays(days - 1)) continue;
             // an entry with no clock time (the portal's all-day deadline) takes no time and is not drawn
             if (ParseClock(entry.Start) is not { } start || ParseClock(entry.End) is not { } end || end <= start) continue;
             busy.Add(new PlanBusy(ToDate(day), start, end, entry.Title) { Waiting = entry.Id == 0 }); // R35: id 0 = still waiting
         }
 
         var excluded = new List<PlanExcluded>();
-        for (var i = 0; i < PlanDays; i++)
+        for (var i = 0; i < days; i++)
         {
             var date = today.AddDays(i);
             excluded.AddRange(preferences.Excluded.Where(x => x.Day == date.DayOfWeek)
@@ -270,7 +317,7 @@ public sealed partial class RuntimeShellDataSource
         }
 
         var shortfalls = unplaced.Select(u => new PlanShortfall(TaskKey(u.TaskId), u.Title, ToDate(u.Due), u.MinutesLeft) { Reason = u.Reason, Line = u.Line }).ToList();
-        return new StudyPlanSnapshot(today, PlanDays, now, preferences.Earliest, preferences.Latest, tasks,
+        return new StudyPlanSnapshot(today, days, now, preferences.Earliest, preferences.Latest, tasks,
             blocks.OrderBy(b => b.Date).ThenBy(b => b.Start).ToList(), busy, excluded, shortfalls,
             preferences.AppliedLines, preferences.Unread, reference, null)
         {
@@ -341,7 +388,7 @@ public sealed partial class RuntimeShellDataSource
         }
         catch (Exception ex)
         {
-            return ex.Message;
+            return PlainErrors.Say(ex);
         }
     }
 }

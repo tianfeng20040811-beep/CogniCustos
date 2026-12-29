@@ -21,6 +21,9 @@ public sealed class CardItem
     /// <summary>Design 06, F10: the kept piece this card came from (its text can be added to the knowledge base).</summary>
     public string? RawId { get; set; }
 
+    /// <summary>Design 48, 4-6 e: the kept text is a web page, so the card is one of the web page read.</summary>
+    public bool FromWeb { get; set; }
+
     /// <summary>A short chip in front of the title: "重要邮件".</summary>
     public string? Tag { get; set; }
 
@@ -104,6 +107,12 @@ public sealed class CardItem
     /// by rule, for the basis line of its card in the conversation. Null for every other row (a picture's basis is <see cref="Origin"/>).
     /// </summary>
     public CardSaid? Said { get; set; }
+
+    /// <summary>Design 50, B5: when the entry was before a change made in the chat, as the calendar writes it; null for a new entry.</summary>
+    public string? Was { get; set; }
+
+    /// <summary>The day the entry will be on after that change, for 去日历 on its card in the conversation.</summary>
+    public DateTime? ChangedTo { get; set; }
 
     /// <summary>The one-line form used in dialogs and tooltips.</summary>
     public string Summary => HasWhen ? $"{When} · {Title}" : Title;

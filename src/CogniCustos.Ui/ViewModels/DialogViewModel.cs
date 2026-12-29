@@ -42,6 +42,18 @@ public enum DialogKind
 
     /// <summary>Design 39, Z3: 清除读到的邮件和网页原文, the second step.</summary>
     ReadTextClear,
+
+    /// <summary>删除 a mail account: asked once, because its app password is deleted too and cannot be shown again.</summary>
+    MailAccountRemove,
+
+    /// <summary>Design 32, R32: 清空对话记录, the second step.</summary>
+    ConversationsClear,
+
+    /// <summary>An entry of the next seven days, pressed: the whole of it, to change or delete (user, 12-24).</summary>
+    EntryEdit,
+
+    /// <summary>It was deleted, and it was one thing with a task: whether the task goes too.</summary>
+    EntryPairedTask,
 }
 
 /// <summary>One button in the dialog footer. A danger button (it cannot be undone) is red, not the accent.</summary>
@@ -69,6 +81,12 @@ public sealed class DialogViewModel : ObservableObject
     private PendingEditViewModel? _form;
     private string _rememberText = string.Empty;
     private bool _remember;
+    private string _editorError = string.Empty;
+    private Kept? _under;
+
+    /// <summary>A dialog as it was, with what was typed in it.</summary>
+    private sealed record Kept(DialogKind Kind, string Title, string Body, IReadOnlyList<DialogButton> Buttons, bool Composer, bool Editor,
+        string EditorText, string ComposerText, InboxEntry? Entry, PendingEditViewModel? Form, bool BodyWithEntry, bool Stays, string RememberText, bool Remember);
 
     public DialogViewModel()
     {
@@ -145,6 +163,44 @@ public sealed class DialogViewModel : ObservableObject
         set => Set(ref _composerText, value);
     }
 
+    /// <summary>Why the text in the editor was not stored; empty: nothing went wrong.</summary>
+    public string EditorError
+    {
+        get => _editorError;
+        set
+        {
+            if (Set(ref _editorError, value)) OnPropertyChanged(nameof(HasEditorError));
+        }
+    }
+
+    public bool HasEditorError => _editorError.Length > 0;
+
+    /// <summary>What is typed in this dialog's editor, on top or under a question asked over it; null when it is not open.</summary>
+    public string? TypedIn(DialogKind kind) =>
+        _kind == kind && _showEditor ? _editorText : _under is { Editor: true } under && under.Kind == kind ? under.EditorText : null;
+
+    /// <summary>
+    /// A question asked over the open dialog (closing the window while a note is being written): <see cref="BackToUnder"/>
+    /// brings that one back as it was. Asked twice, the first dialog is still the one underneath.
+    /// </summary>
+    public void OpenOver(DialogKind kind, string title, string body, IEnumerable<DialogButton> buttons)
+    {
+        var under = _kind == kind ? _under
+            : IsOpen ? new Kept(_kind, _title, _body, Buttons.ToList(), _showComposer, _showEditor, _editorText, _composerText, _entry, _form, _bodyWithEntry, _stays, _rememberText, _remember)
+            : null;
+        Open(kind, title, body, buttons);
+        _under = under;
+    }
+
+    /// <summary>Back to the dialog a question was asked over; false when there is none.</summary>
+    public bool BackToUnder()
+    {
+        if (_under is not { } was) return false;
+        Open(was.Kind, was.Title, was.Body, was.Buttons, was.Composer, was.Editor, was.EditorText, was.ComposerText, was.Entry, was.Form, was.BodyWithEntry, was.Stays, was.RememberText);
+        Remember = was.Remember;
+        return true;
+    }
+
     /// <summary>Design 26, R18: a tick box under the body ("don't ask again for this site"); empty: none.</summary>
     public string RememberText => _rememberText;
 
@@ -162,6 +218,8 @@ public sealed class DialogViewModel : ObservableObject
         bool bodyWithEntry = false, bool stays = false, string remember = "")
     {
         _kind = kind;
+        _under = null;
+        EditorError = string.Empty;
         _rememberText = remember;
         Remember = false;
         _stays = stays;
@@ -194,6 +252,8 @@ public sealed class DialogViewModel : ObservableObject
     public void Close()
     {
         _kind = DialogKind.None;
+        _under = null;
+        EditorError = string.Empty;
         _rememberText = string.Empty;
         Remember = false;
         OnPropertyChanged(nameof(RememberText));
@@ -217,6 +277,9 @@ public sealed class DialogViewModel : ObservableObject
     }
 
     /// <summary>Language switch: re-read the button labels the dialog was opened with.</summary>
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid() => EditorError = string.Empty;
+
     public void RefreshText(Func<DialogKind, IEnumerable<DialogButton>> rebuild)
     {
         if (!IsOpen) return;

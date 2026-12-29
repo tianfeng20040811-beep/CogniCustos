@@ -14,18 +14,24 @@ public sealed record StoredRequest(DateTimeOffset At, string Question, string Mo
 {
     /// <summary>Design 21, X12: the student marked the answer as not right (kept, shown as such, never given to a model).</summary>
     public bool Wrong { get; init; }
+
+    /// <summary>Design 46, 2-2: the record's group (its rows' source), which a search result names to open it.</summary>
+    public string Group { get; init; } = string.Empty;
 }
 
 /// <summary>
 /// The sandbox partition (docs/PARTITION-MODEL.md §1.2): a text-only workspace the AI
 /// may write freely, never executable.
 ///
+/// <summary>sandbox.write left lines of the student's in the section: how many, and in which section.</summary>
+public sealed record StudentLinesKept(int Lines, string Section);
+
 /// Storage is itemised: every write is a row in <c>sandbox_entries</c> with a timestamp
 /// and an optional source, so an earlier judgement is never silently overwritten
 /// (§6.7). <c>SANDBOX.md</c> is still written, but only as a **rendered view** of the
 /// latest entry per section — it is an export, not the source of truth.
 /// </summary>
-public sealed class SandboxStore : ISandbox
+public sealed partial class SandboxStore : ISandbox
 {
     private static readonly string[] Sections = { "brief", "notes", "proposals", "output" };
 
@@ -72,25 +78,34 @@ public sealed class SandboxStore : ISandbox
         try
         {
             var line = $"- [{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {text.Replace("\r", " ").Replace("\n", " ")}\n";
-            await File.AppendAllTextAsync(ThoughtsPath, line, Encoding.UTF8, ct).ConfigureAwait(false);
             Record("thoughts", "thought", text, null);
+            await CopyToFileAsync(() => File.AppendAllTextAsync(ThoughtsPath, line, Encoding.UTF8, ct)).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
     }
 
     /// <summary>
     /// A section write is one entry (kind = section) that becomes the section's current
-    /// text. Earlier entries stay in the table.
+    /// text. Earlier entries stay in the table. What the student wrote in the section stays in it.
     /// </summary>
-    public async Task WriteSectionAsync(string section, string content, CancellationToken ct = default)
+    public Task WriteSectionAsync(string section, string content, CancellationToken ct = default) => WriteKeepingAsync(section, content, ct);
+
+    /// <summary>
+    /// The same; returns how many lines of the student's the new text left out and that were kept above it. Every page shows
+    /// only the latest entry, so without this a note of theirs was on no page any more (review 12-23, 4 and 8).
+    /// </summary>
+    public async Task<int> WriteKeepingAsync(string section, string content, CancellationToken ct = default)
     {
         section = Normalise(section);
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            Record(section, "section", content ?? string.Empty, null, "unverified");
+            var (text, kept) = WithStudentLines(Latest(section)?.Text, StudentLines(section), content ?? string.Empty);
+            Record(section, "section", text, null, "unverified");
+            PruneAfterWrite(section); // design 47, 3-5 R5
             await ExportAsync(ct).ConfigureAwait(false);
+            return kept;
         }
         finally { _gate.Release(); }
     }
@@ -113,9 +128,39 @@ public sealed class SandboxStore : ISandbox
             if (previous is not null && previous.Text == content) return;
             var wasUnchecked = previous is not null
                                && (previous.Status == "unverified" || (previous.Kind != "user-edit" && previous.Status != "verified"));
-            var keptAi = wasUnchecked && Lines(content).Intersect(AiLines(section)).Any();
+            var ai = wasUnchecked ? Authors(section).Ai : [];
+            var keptAi = wasUnchecked && Lines(content).Any(line => ai.Contains(Digest(line)));
             Record(section, "user-edit", content, "user", keptAi ? "unverified" : "verified");
+            PruneAfterWrite(section); // design 47, 3-5 R5
             await ExportAsync(ct).ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// W15 (12-24): a note the student asks to have written down, at the end of the notes and as a line of their own: a later AI
+    /// write keeps it. An empty line inside it would make two notes of it (as in NoteText.AsOne). False when it is there already.
+    /// </summary>
+    public async Task<bool> AddStudentNoteAsync(string note, CancellationToken ct = default)
+    {
+        const string section = "notes";
+        note = string.Join('\n', (note ?? string.Empty).Replace("\r\n", "\n").Trim().Split('\n').Select(line => line.Trim().Length == 0 ? " " : line.TrimEnd()));
+        if (note.Trim().Length == 0) return false;
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var previous = Latest(section);
+            var now = (previous?.Text ?? string.Empty).Replace("\r\n", "\n").Trim();
+            var there = now.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (there.Contains(note, StringComparer.Ordinal)) return false;
+            // what the AI wrote there and nobody checked stays unchecked
+            var keptAi = previous is not null && now.Length > 0
+                         && (previous.Status == "unverified" || (previous.Kind != "user-edit" && previous.Status != "verified"));
+            Record(section, "user-edit", now.Length == 0 ? note : now + "\n\n" + note, "user", keptAi ? "unverified" : "verified");
+            PruneAfterWrite(section); // design 47, 3-5 R5
+            await ExportAsync(ct).ConfigureAwait(false);
+            return true;
         }
         finally { _gate.Release(); }
     }
@@ -125,44 +170,95 @@ public sealed class SandboxStore : ISandbox
     /// there (line by line, so a line added inside an AI list does not adopt the list). Saving the AI's
     /// text again does not make it the student's, and a later AI write does not take theirs away.
     /// </summary>
-    public IReadOnlyList<string> StudentLines(string section)
-    {
-        if (_connectionString is null) return [];
+    public IReadOnlyList<string> StudentLines(string section) => Authors(section).Student;
 
-        string? text = null;
-        var id = 0;
-        using (var conn = Open())
+    /// <summary>
+    /// Whose each line is, from the section's entries in their order: the one who wrote it first. An AI text that repeats a line
+    /// of the student's (it holds their notes, or copied one) does not make that line the AI's.
+    /// </summary>
+    private (IReadOnlyList<string> Student, HashSet<string> Ai) Authors(string section)
+    {
+        if (_connectionString is null) return ([], new HashSet<string>(StringComparer.Ordinal));
+        using var conn = Open();
+        return Authors(conn, null, section);
+    }
+
+    /// <summary>
+    /// The same, inside a transaction. The AI's lines are given as digests (<see cref="Digest"/>): of its rows still there, and
+    /// (design 47, 3-5 R6) those kept of its rows deleted since, each at its row's place in the order.
+    /// </summary>
+    private static (IReadOnlyList<string> Student, HashSet<string> Ai) Authors(SqliteConnection conn, SqliteTransaction? tx, string section)
+    {
+        var steps = new List<(int Id, string Kind, string Text)>();
+        using (var cmd = conn.CreateCommand())
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT id, text FROM sandbox_entries WHERE section = $s AND kind = 'user-edit' ORDER BY id DESC LIMIT 1;";
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT id, kind, text FROM sandbox_entries WHERE section = $s AND kind IN ('section', 'user-edit');";
             cmd.Parameters.AddWithValue("$s", section);
             using var reader = cmd.ExecuteReader();
-            if (reader.Read())
+            while (reader.Read()) steps.Add((reader.GetInt32(0), reader.GetString(1), reader.GetString(2)));
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT text FROM sandbox_entries WHERE section = $kept AND source_ref = $s;";
+            cmd.Parameters.AddWithValue("$kept", AiLinesSection);
+            cmd.Parameters.AddWithValue("$s", section);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                id = reader.GetInt32(0);
-                text = reader.GetString(1);
+                foreach (var row in Lines(reader.GetString(0)))
+                {
+                    // "<row number> <digest>"
+                    var space = row.IndexOf(' ');
+                    if (space > 0 && int.TryParse(row[..space], out var number)) steps.Add((number, "digest", row[(space + 1)..]));
+                }
             }
         }
 
-        if (text is null) return [];
-        var ai = AiLines(section, before: id);
-        return Lines(text).Where(line => !ai.Contains(line)).ToList();
+        IReadOnlyList<string> student = [];
+        var ai = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (_, kind, text) in steps.OrderBy(s => s.Id))
+        {
+            if (kind == "user-edit") student = Lines(text).Where(line => !ai.Contains(Digest(line))).ToList();
+            else if (kind == "digest") ai.Add(text);
+            else ai.UnionWith(Lines(text).Except(student).Select(Digest));
+        }
+
+        return (student, ai);
     }
 
-    private HashSet<string> AiLines(string section, int before = int.MaxValue)
+    /// <summary>
+    /// The AI's new text of a section with the student's lines it left out put above it, in the paragraphs they stand in now (a
+    /// note of two lines stays one note). A line it copied with a bullet in front, or without the student's, is still that line.
+    /// </summary>
+    internal static (string Text, int Kept) WithStudentLines(string? now, IReadOnlyList<string> student, string content)
     {
-        var found = new HashSet<string>(StringComparer.Ordinal);
-        if (_connectionString is null) return found;
+        if (student.Count == 0) return (content, 0);
+        var own = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in student) own.TryAdd(Bare(line), line);
+        content = string.Join('\n', content.Replace("\r\n", "\n").Split('\n').Select(line => own.GetValueOrDefault(Bare(line), line)));
+        var missing = student.Except(Lines(content)).ToHashSet(StringComparer.Ordinal);
+        if (missing.Count == 0) return (content, 0);
 
-        using var conn = Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT text FROM sandbox_entries WHERE section = $s AND kind = 'section' AND id < $before;";
-        cmd.Parameters.AddWithValue("$s", section);
-        cmd.Parameters.AddWithValue("$before", before);
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read()) found.UnionWith(Lines(reader.GetString(0)));
-        return found;
+        var above = new List<string>();
+        foreach (var paragraph in (now ?? string.Empty).Replace("\r\n", "\n").Split("\n\n"))
+        {
+            var kept = paragraph.Split('\n').Where(line => line.Trim().Length == 0 || missing.Contains(line.Trim())).ToList();
+            if (kept.Any(line => line.Trim().Length > 0)) above.Add(string.Join('\n', kept).Trim());
+        }
+
+        // lines an earlier version of the program let an AI text replace: the student never took them out
+        var gone = missing.Except(Lines(now)).ToList();
+        if (gone.Count > 0) above.Insert(0, string.Join('\n', student.Where(gone.Contains)));
+        if (content.Trim().Length > 0) above.Add(content.Trim());
+        return (string.Join("\n\n", above), missing.Count);
     }
+
+    // a list mark in front; "12.25 考试" and "-5 度" have none
+    private static string Bare(string line) =>
+        System.Text.RegularExpressions.Regex.Replace(line.Trim(), @"^(?:[-*]\s+|[•·]\s*|\d{1,2}[.)、](?!\d)\s*)", string.Empty) is { Length: > 0 } bare ? bare : line.Trim();
 
     private static IEnumerable<string> Lines(string? text) =>
         (text ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -174,6 +270,7 @@ public sealed class SandboxStore : ISandbox
         try
         {
             Record(GuidanceSection, "user-edit", (text ?? string.Empty).Trim(), "user", "verified");
+            PruneAfterWrite(GuidanceSection); // design 47, 3-5 R5
         }
         finally { _gate.Release(); }
     }
@@ -271,7 +368,8 @@ public sealed class SandboxStore : ISandbox
                 DateTimeOffset.TryParse(g.First().At, out var at);
                 var route = g.FirstOrDefault(r => r.Kind == "route").Text;
                 return new StoredRequest(at, One("request"), One("model"), All("retrieved"), All("plan"),
-                    One("answer"), answer.Id, answer.Status == "verified", string.IsNullOrEmpty(route) ? null : route) { Wrong = answer.Status == "wrong" };
+                    One("answer"), answer.Id, answer.Status == "verified", string.IsNullOrEmpty(route) ? null : route)
+                    { Wrong = answer.Status == "wrong", Group = g.Key };
             })
             .ToList();
     }
@@ -538,7 +636,23 @@ public sealed class SandboxStore : ISandbox
             }
         }
 
-        await File.WriteAllTextAsync(DocumentPath, Render(sections), Encoding.UTF8, ct).ConfigureAwait(false);
+        await CopyToFileAsync(() => File.WriteAllTextAsync(DocumentPath, Render(sections), Encoding.UTF8, ct)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// SANDBOX.md and THOUGHTS.md are copies to read; what counts is in the database, already saved when they are written. One that
+    /// cannot be written (read-only, held by another program, a full disk) fails nothing (12-23: it closed the program, with the
+    /// change in fact saved); SANDBOX.md is written whole at the next change. Without a database the files are the store: the failure is told.
+    /// </summary>
+    private async Task CopyToFileAsync(Func<Task> write)
+    {
+        try
+        {
+            await write().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsItemised && ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private SqliteConnection Open()

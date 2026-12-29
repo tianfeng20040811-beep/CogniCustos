@@ -90,7 +90,6 @@ public static partial class MarkdownText
     private static void RenderHighlighted(SelectableTextBlock block)
     {
         var brush = block.GetValue(HighlightBrushProperty) ?? new SolidColorBrush(Color.Parse(ReaderHighlights.HexOf(null)));
-        var ink = new SolidColorBrush(Color.Parse(ReaderHighlights.Ink));
         var inlines = new InlineCollection();
         foreach (var (piece, highlighted) in ParseHighlighted(block.GetValue(HighlightSourceProperty), block.GetValue(ShowHighlightsProperty)))
         {
@@ -107,7 +106,7 @@ public static partial class MarkdownText
             if (highlighted)
             {
                 run.Background = brush;
-                run.Foreground = ink;
+                run[!TextElement.ForegroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ReaderHighlightInk");
             }
 
             inlines.Add(run);

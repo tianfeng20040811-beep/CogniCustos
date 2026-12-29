@@ -9,12 +9,23 @@ namespace CogniCustos.Core;
 public sealed class ModelRouter : IModelRouter
 {
     private readonly List<IModelProvider> _providers = new();
-    private readonly StandbyModelProvider _standby = new(NoModelCatalog.Text);
+    private readonly StandbyModelProvider _standby;
     private readonly Dictionary<string, DateTimeOffset> _resting = new(StringComparer.Ordinal);
     private readonly object _sync = new();
 
     /// <summary>After a failed call the cloud model is skipped for this long, then tried again.</summary>
     public static readonly TimeSpan CloudRetryAfter = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Pre-push review ② (12-17): whether the built-in text reader can read pictures now; the runtime sets it. The standby's
+    /// list says a scanned PDF is read only when this is true (unset: false).
+    /// </summary>
+    public Func<bool>? PicturesReadable { get; set; }
+
+    public ModelRouter()
+    {
+        _standby = new StandbyModelProvider(() => NoModelCatalog.Text(PicturesReadable?.Invoke() == true));
+    }
 
     /// <summary>Replaceable so the retry window can be tested without waiting.</summary>
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;

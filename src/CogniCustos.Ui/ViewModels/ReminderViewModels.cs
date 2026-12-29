@@ -18,15 +18,23 @@ namespace CogniCustos.Ui.ViewModels;
 /// <param name="Priority">Card order, smaller first.</param>
 /// <param name="OverdueDays">Today minus the due day; 0 when not overdue.</param>
 /// <param name="Link">Design 26: a calendar entry's class link; null for a task, a waiting item or an entry without one.</param>
+/// <param name="Notified">Design 45, 1-3 R6: this key already went out as a Windows notification (also before a restart).</param>
+/// <param name="Exam">An exam, a test or a quiz (ReminderRules.IsExam).</param>
 public sealed record ReminderNotice(
     string Key, string Kind, string Title, DateTime At, DateTime? End,
     string Phase = "", string ItemRef = "", bool Reminding = true, bool? Timed = null,
-    int Priority = 0, int OverdueDays = 0, string? ProposalId = null, LinkView? Link = null)
+    int Priority = 0, int OverdueDays = 0, string? ProposalId = null, LinkView? Link = null, bool Notified = false, bool Exam = false)
 {
     public const string Later = "later", Soon = "soon", Started = "started", AllDayToday = "allday-today", Before = "before",
         DueTomorrow = "due-tomorrow", DueToday = "due-today", Overdue = "overdue";
 
     public bool IsOverdue => Phase == Overdue;
+
+    /// <summary>
+    /// User, 12-24: what waits for the student's answer: overdue, due today, a timed entry that starts soon or has started, an exam or
+    /// a quiz. Something due tomorrow, an all-day entry and what waits in To confirm are not. An empty phase reads as <see cref="Phase"/> says.
+    /// </summary>
+    public bool IsImportant => Kind != ReminderCard.WaitingKind && (Exam || Phase is Overdue or DueToday or Soon or Started or "");
 }
 
 /// <summary>
@@ -47,8 +55,9 @@ public sealed class ReminderCard : ObservableObject
     private readonly bool _canComplete;
 
     public ReminderCard(ReminderNotice notice, Action<ReminderCard> dismiss, Action<ReminderCard> open, Func<DateTime>? today = null,
-        Action<ReminderCard>? complete = null, Action<ReminderCard>? join = null)
+        Action<ReminderCard>? complete = null, Action<ReminderCard>? join = null, Action? fold = null)
     {
+        FoldCommand = new RelayCommand(() => fold?.Invoke());
         _canJoin = join is not null;
         JoinCommand = new RelayCommand(() => join?.Invoke(this));
         Notice = notice;
@@ -86,8 +95,40 @@ public sealed class ReminderCard : ObservableObject
     public bool IsOut
     {
         get => _isOut;
-        set => Set(ref _isOut, value);
+        set
+        {
+            if (Set(ref _isOut, value)) OnPropertyChanged(nameof(IsShown));
+        }
     }
+
+    /// <summary>User, 12-24: the small arrow on the card; it puts the cards that are out into the "N 条提醒" button, and answers none of them.</summary>
+    public RelayCommand FoldCommand { get; }
+
+    private bool _isBehind;
+
+    /// <summary>Above the 7 days the cards take one row; this one did not fit in, and the link under them counts it.</summary>
+    public bool IsBehind
+    {
+        get => _isBehind;
+        set
+        {
+            if (Set(ref _isBehind, value)) OnPropertyChanged(nameof(IsShown));
+        }
+    }
+
+    public bool IsShown => _isOut && !_isBehind;
+
+    private bool _isNarrow;
+
+    /// <summary>Two or three cards side by side: the buttons are a little narrower, so that they stay in one line.</summary>
+    public bool IsNarrow
+    {
+        get => _isNarrow;
+        set => Set(ref _isNarrow, value);
+    }
+
+    /// <summary>The student folded this card with the arrow: it does not come out by itself again on the next page.</summary>
+    public bool FoldedByHand { get; set; }
 
     public string Key => Notice.Key;
 

@@ -77,13 +77,11 @@ public sealed class BuiltInModelInstaller
 
         try
         {
-            using var http = _handler is null ? new HttpClient() : new HttpClient(_handler, disposeHandler: false);
+            using var http = new HttpClient(NetworkContacts.Counting(NetworkContacts.Download, _handler), disposeHandler: _handler is null); // design 45, 1-7 C
             http.Timeout = Timeout.InfiniteTimeSpan;
             using var response = await http.GetAsync(_choice.Url, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return (false, PromptLanguage.L($"下载失败：HTTP {(int)response.StatusCode}",
-                    $"Download failed: HTTP {(int)response.StatusCode}"));
+            if (!response.IsSuccessStatusCode) return (false, DownloadTrouble.Status((int)response.StatusCode)); // design 60, 7.6
 
             var total = response.Content.Headers.ContentLength ?? (_choice.Bytes > 0 ? _choice.Bytes : 0);
             // room for the file and a little more before anything is written
@@ -91,7 +89,8 @@ public sealed class BuiltInModelInstaller
             var free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(Folder))!).AvailableFreeSpace;
             if (free < need)
                 return (false, PromptLanguage.L($"磁盘空间不够：要 {need / 1048576} MB，只剩 {free / 1048576} MB",
-                    $"Not enough disk space: {need / 1048576} MB needed, {free / 1048576} MB free"));
+                    $"Not enough disk space: {need / 1048576} MB needed, {free / 1048576} MB free",
+                    $"Ruang cakera tidak mencukupi: {need / 1048576} MB diperlukan, {free / 1048576} MB kosong"));
 
             long written = 0;
             await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
@@ -110,7 +109,7 @@ public sealed class BuiltInModelInstaller
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
                         throw new TimeoutException(PromptLanguage.L($"{(int)StallLimit.TotalSeconds} 秒没有收到数据，下载停了",
-                            $"No data for {(int)StallLimit.TotalSeconds} s; the download stopped"));
+                            $"No data for {(int)StallLimit.TotalSeconds} s; the download stopped", $"Tiada data diterima selama {(int)StallLimit.TotalSeconds} saat; muat turun dihentikan"));
                     }
 
                     if (read == 0) break;
@@ -124,27 +123,30 @@ public sealed class BuiltInModelInstaller
             {
                 File.Delete(temp);
                 return (false, PromptLanguage.L($"校验失败：大小不符（收到 {written} B，应为 {total} B），已删除",
-                    $"Check failed: wrong size ({written} B received, {total} B expected); deleted"));
+                    $"Check failed: wrong size ({written} B received, {total} B expected); deleted",
+                    $"Semakan gagal: saiz tidak betul ({written} B diterima, {total} B dijangka); fail telah dipadam"));
             }
 
-            var hash = Sha256Of(temp);
+            // design 50, C6: the check of a gigabyte takes seconds; 「取消下载」 stops it too, and after it nothing can be cancelled any more
+            var hash = await Sha256OfAsync(temp, ct).ConfigureAwait(false);
             if (_choice.Sha256 is { Length: > 0 } expected && !string.Equals(hash, expected, StringComparison.OrdinalIgnoreCase))
             {
                 File.Delete(temp);
                 return (false, PromptLanguage.L("校验失败：SHA-256 不符，已删除", "Check failed: the SHA-256 does not match; deleted"));
             }
 
+            ct.ThrowIfCancellationRequested();
             File.Move(temp, ModelPath, overwrite: true);
             var verified = _choice.Sha256 is { Length: > 0 };
             await File.WriteAllTextAsync(Path.Combine(Folder, "model.json"),
-                $$"""{"name":"{{_choice.FileName}}","sha256":"{{hash}}","bytes":{{written}},"verified":{{(verified ? "true" : "false")}}}""", ct).ConfigureAwait(false);
+                $$"""{"name":"{{_choice.FileName}}","sha256":"{{hash}}","bytes":{{written}},"verified":{{(verified ? "true" : "false")}}}""", CancellationToken.None).ConfigureAwait(false);
 
             var mb = Math.Round(written / 1024d / 1024d, 1);
             var check = verified
                 ? PromptLanguage.L("大小和校验值都相符", "size and checksum match")
                 : PromptLanguage.L("大小相符，这个文件没有可核对的校验值", "the size matches; this file has no checksum to compare");
             return (true, PromptLanguage.L($"已安装本机模型 {_choice.Name}（{mb} MB，{check}）",
-                $"Local model {_choice.Name} installed ({mb} MB; {check})"));
+                $"Local model {_choice.Name} installed ({mb} MB; {check})", $"Model tempatan {_choice.Name} dipasang ({mb} MB; {check})"));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -154,8 +156,16 @@ public sealed class BuiltInModelInstaller
         catch (Exception ex)
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best effort */ }
-            return (false, PromptLanguage.L($"下载失败：{ex.Message}", $"Download failed: {ex.Message}"));
+            // design 60, 7.6: the student's words; .NET's own goes to the log in the models folder
+            DownloadTrouble.Note(_modelsRoot, _choice.Name, ex);
+            return (false, DownloadTrouble.Say(ex));
         }
+    }
+
+    private static async Task<string> Sha256OfAsync(string path, CancellationToken ct)
+    {
+        await using var stream = File.OpenRead(path);
+        return Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false)).ToLowerInvariant();
     }
 
     public static string Sha256Of(string path)

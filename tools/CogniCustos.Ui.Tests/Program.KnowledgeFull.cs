@@ -44,6 +44,19 @@ internal static partial class Program
             Check(w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "KnowledgeResultsCard").IsEffectivelyVisible
                   && !w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "KnowledgeListCard").IsEffectivelyVisible,
                 "the results do not take the list's place");
+            // 12-24: another interface language: the results on screen are read again, not left in the old one
+            var (was, before) = (Localizer.Current, k.Results[0]);
+            try
+            {
+                vm.ApplyLanguage(was.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "zh-CN" : "en-US");
+                PumpUntil(() => k.Results.Count > 0 && !ReferenceEquals(k.Results[0], before), "the results in the new language");
+            }
+            finally
+            {
+                vm.ApplyLanguage(was);
+                PumpUntil(() => k.Results.Count > 0, "the results again");
+            }
+
             Check(k.ResultsTitle == string.Format(Localizer.Get("Knowledge.Search.Count"), k.Results.Count), $"title: {k.ResultsTitle}");
             var first = k.Results.First(r => r.Row.Page is not null);
             Check(first.Heading.Contains(string.Format(Localizer.Get("Knowledge.Preview.Page"), first.Row.Page)), $"heading: {first.Heading}");

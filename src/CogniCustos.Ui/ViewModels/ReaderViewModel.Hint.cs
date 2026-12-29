@@ -20,9 +20,10 @@ public sealed partial class ReaderViewModel
         _selectionText.Trim().Length, Math.Min(9, QuickButtons.Count));
 
     /// <summary>R60: the old "框选内容：…" line, now the tip.</summary>
-    public string? SelectionTip => _hasSelection && SelectionHasText
-        ? Localizer.Get("Reader.Selection") + "：" + Clip(_selectionText, 90)
-        : null;
+    public string? SelectionTip => _hasSelection && SelectionHasText ? SelectionWords : null;
+
+    private string SelectionWords =>
+        Localizer.Get("Reader.Selection") + (Localizer.Current == Localizer.Chinese ? "：" : ": ") + Clip(_selectionText, 90);
 
     /// <summary>R61: this box has had no result yet.</summary>
     public bool AskRowArmed => _hasSelection && (SelectionHasText || CanReadBoxPicture) && !_selectionAnswered;

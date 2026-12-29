@@ -40,7 +40,7 @@ internal static partial class Program
             var overlay = w.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "MailReportOverlay");
             Check(overlay.IsEffectivelyVisible, "the overlay is not shown");
 
-            // today's read: five new mails, newest first, with their verdicts, and one read before
+            // today's read: five new mails, newest first (the one the sender marked first), with their verdicts, and one read before
             _ = vm.ReadMailCoreAsync();
             PumpUntil(() => !vm.MailReading, "the read");
             vm.OpenMailReportCommand.Execute(null);
@@ -49,8 +49,10 @@ internal static partial class Program
             var verdicts = vm.MailReport.Rows.Concat(vm.MailReport.AdRows).Select(r => r.Item.Verdict).ToList();
             Check(verdicts.Count == 5 && verdicts.Count(v => v == MailVerdict.Card) == 3 && verdicts.Contains(MailVerdict.Promo) && verdicts.Contains(MailVerdict.Routine),
                 $"verdicts {string.Join(",", verdicts)}");
-            var sent = vm.MailReport.Rows.Select(r => r.Item.SentAt ?? DateTime.MinValue).ToList();
-            Check(sent.SequenceEqual(sent.OrderByDescending(s => s)), "the rows are not newest first");
+            // design 55, R19 (line E's ruling ㉙ of 12-17): the mails the sender marked important come first, then newest first
+            var sent = vm.MailReport.Rows.Select(r => (Flagged: r.IsFlagged, At: r.Item.SentAt ?? DateTime.MinValue)).ToList();
+            Check(sent.Count(s => s.Flagged) == 1 && sent.SequenceEqual(sent.OrderByDescending(s => s.Flagged).ThenByDescending(s => s.At)),
+                "the rows are not the sender's marked first, then newest first");
             Check(vm.MailReport.HasSkipped && vm.MailReport.SkippedText == string.Format(Localizer.Get("Mail.Report.Skipped"), 1), vm.MailReport.SkippedText);
 
             vm.MailReport.Rows[0].OpenCommand.Execute(null);

@@ -7,7 +7,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="System.Speech" Version="8.0.0" />
+    <PackageVersion Include="System.Speech" Version="10.0.16" />
     <PackageVersion Include="Avalonia" Version="12.1.6" />
     <PackageVersion Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.6" />
@@ -22,9 +22,8 @@
     <PackageVersion Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageVersion Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
     <PackageVersion Include="NAudio.WinMM" Version="2.2.1" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="8.0.34" />
-    <!-- comes in through LLamaSharp and ModelContextProtocol; 10.0.13 has two known high-severity problems -->
-    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
+    <PackageVersion Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <!-- PDF raster + text layer for the point-read reader. Docnet wraps PDFium and hands
          back raw BGRA (no SkiaSharp), so Avalonia's own SkiaSharp 3.119 stays uncontested;
          PdfPig is pure managed and gives word boxes for region hits. -->
@@ -33,11 +32,13 @@
     <!-- WebView2 hosts the one-time portal login (Windows only). Core never references it. -->
     <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <!-- DPAPI: the portal session is kept between runs, but only this Windows user can read it. -->
-    <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
     <!-- Design F1 (F-A): tools are listed and called through MCP, in-process pipes only (no port). -->
     <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
     <!-- design 22a, 8.4: the text reader that ships with the program (PP-OCR on ONNX Runtime, MIT); SkiaSharp is Avalonia's own -->
     <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageVersion Include="SkiaSharp" Version="3.119.4" />
+    <!-- design 44, step A: mail accounts over IMAP without Thunderbird (MIT) -->
+    <PackageVersion Include="MailKit" Version="5.2.0" />
   </ItemGroup>
 </Project>

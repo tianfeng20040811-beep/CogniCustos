@@ -72,7 +72,9 @@ public sealed partial class ShellViewModel
         {
             _isCompact = compact;
             OnPropertyChanged(nameof(IsCompact));
-            OnPropertyChanged(nameof(ReminderLayerMargin));
+            OnPropertyChanged(nameof(ShowPanelToast));
+            RaiseCards();
+            OnPropertyChanged(nameof(ReminderDrawerMargin));
         }
 
         if (navCompact != _isNavCompact)
@@ -86,8 +88,9 @@ public sealed partial class ShellViewModel
     /// Y2: the reminder cards start below the page header (84) and line up with it on the right (40), so the
     /// reminder count and the search box stay clickable. R2d: in the compact layout the open assistant panel lies
     /// over the page, so the cards move 360 to the left of it.
-    /// 12-10 ruling (second): on the today page the cards sit beside the next 7 days and scroll with the page.
+    /// 12-10 ruling (second): on the today page the cards sit beside the next 7 days and scroll with the page. 12-24: the same where they
+    /// lie above the 7 days (<see cref="TodayCardsAbove"/>). The folded button's own row under the header is the button's.
     /// </summary>
     public Avalonia.Thickness ReminderLayerMargin =>
-        new(0, 84 - (TodayMakesRoom ? _todayScrollY : 0), 40 + (_isCompact && _assistantOpen ? 360 : 0) + RightShift, 0);
+        new(0, 84 + _foldRow + (TodayCardsAbove ? 10 : 0) - (TodayMakesRoom || TodayCardsAbove ? _todayScrollY : 0), 40 + (_isCompact && _assistantOpen ? 360 : 0) + RightShift, 0);
 }

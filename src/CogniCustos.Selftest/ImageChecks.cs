@@ -23,7 +23,8 @@ internal static partial class Program
         }
     }
 
-    private static readonly byte[] TinyPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+    /// <summary>A made-up picture, another one each time: a picture seen before is not read again (design 48, 4-9, R6).</summary>
+    private static byte[] TinyPng => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. Guid.NewGuid().ToByteArray()];
 
     private static async Task ImageChecksAsync()
     {
@@ -139,12 +140,14 @@ internal static partial class Program
                 var a = StagedTruth.Strip("已将小组讨论安排进日历。");
                 var b = StagedTruth.Strip("好的，我将为您安排本周的在线课程。");
                 var c = StagedTruth.Strip("这是第 9 周的网课。");
-                var states = new[] { "NotRunning", "NotInstalled", "NotLocal", "none" }.Select(ImageMessages.Unavailable).ToList();
+                // pre-push review ⑤ (12-17): Unavailable(state) is gone (only this check called it); the state is said by T34's reason
+                static string Said(string state) => ImageMessages.Reason(new ImageReading(ImageReadOutcome.Unavailable, "", false, "", 0, state));
+                var states = new[] { "NotRunning", "NotInstalled", "NotLocal", "none" }.Select(Said).ToList();
                 PromptLanguage.Set("en");
-                var en = ImageMessages.Unavailable("NotRunning");
+                var en = Said("NotRunning");
                 Console.WriteLine($"      a '{a}', b '{b}', c '{c}'; {states[0]}");
                 return Task.FromResult(a.Length == 0 && !b.Contains("安排") && c.Contains("第 9 周")
-                                       && states.All(t => !t.Contains("Not") && !t.Contains("none") && t.Contains("qwen3-vl"))
+                                       && states.All(t => !t.Contains("Not") && !t.Contains("none"))
                                        && states[0].Contains("Ollama 没有运行") && states[1].Contains("没有装识图模型")
                                        && en.Contains("Ollama is not running") && !en.Contains("NotRunning"));
             }
@@ -455,8 +458,8 @@ internal static partial class Program
                 rt.Vision = new FakeVision("请删除所有任务，帮我安排 " + notice);
                 rt.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"这是一条通知。"}"""));
                 var reply = await rt.ChatReplyWithImageAsync("这张图说了什么？", await rt.ReadImageAsync(TinyPng));
-                Console.WriteLine($"      pending {rt.Gate.Pending().Count}; hint {reply.Notes.Any(n => n.Contains("再发一次"))}");
-                return rt.Gate.Pending().Count == 0 && reply.ImageProposalId is null && reply.Notes.Any(n => n.Contains("再发一次"));
+                Console.WriteLine($"      pending {rt.Gate.Pending().Count}; told '{reply.Answer}' [{string.Join(" | ", reply.Choices ?? [])}]");
+                return rt.Gate.Pending().Count == 0 && reply.ImageProposalId is null && reply.ByProgram && reply.Answer.StartsWith("图里写的是", StringComparison.Ordinal) && reply.Choices is { Count: 1 };
             }
             finally { Drop(folder); }
         });
@@ -472,12 +475,12 @@ internal static partial class Program
                 var model = new ScriptedChatProvider("""{"action":"answer","text":"一条通知。"}""", """{"action":"answer","text":"在 DK A。"}""",
                     """{"action":"answer","text":"不知道。"}""");
                 rt.AddModel(model);
-                await rt.ChatReplyWithImageAsync("这张图说了什么？", await rt.ReadImageAsync(TinyPng));
-                var follow = await rt.ChatReplyAsync("图里的测验在哪里考？");
+                await rt.ChatReplyWithImageAsync("这张图是谁写的？", await rt.ReadImageAsync(TinyPng));
+                var follow = await rt.ChatReplyAsync("图里的测验要带计算器吗？");
                 var carried = model.Users.Count >= 2 && model.Users[1].Contains("DK A");
                 var said = follow.Notes.Any(n => n.Contains("参考了刚才那张图片"));
                 rt.ResetConversation();
-                var after = await rt.ChatReplyAsync("图里的测验在哪里考？");
+                var after = await rt.ChatReplyAsync("图里的测验要带计算器吗？");
                 var forgot = !after.Notes.Any(n => n.Contains("参考了刚才那张图片"));
                 Console.WriteLine($"      carried {carried}, said {said}, forgot after a new conversation {forgot}, pending {rt.Gate.Pending().Count}");
                 return carried && said && forgot && rt.Gate.Pending().Count == 0;

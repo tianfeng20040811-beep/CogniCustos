@@ -186,6 +186,8 @@ public static class WebView2PortalLogin
             Name = "portal-login",
         };
         thread.SetApartmentState(ApartmentState.STA);
+        NetworkContacts.Touch(NetworkContacts.SignIn); // design 45, 1-7 C: the window opens on the sign-in page
+        ConnectionLog.Begin(NetworkContacts.SignIn, start.Host)?.End(true, counted: false); // the pages are the window's own: only that it opened
         thread.Start();
         return tcs.Task;
     }

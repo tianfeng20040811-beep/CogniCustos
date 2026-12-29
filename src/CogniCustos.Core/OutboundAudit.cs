@@ -118,7 +118,7 @@ public sealed class CloudGateway
         }
         catch (Exception ex)
         {
-            return new CloudSendResult(false, "", check, PromptLanguage.L("云端模型这次出错了：", "The cloud model failed this time: ") + ex.Message);
+            return new CloudSendResult(false, "", check, PromptLanguage.L("云端模型这次出错了：", "The cloud model failed this time: ") + PlainErrors.Say(ex));
         }
     }
 }

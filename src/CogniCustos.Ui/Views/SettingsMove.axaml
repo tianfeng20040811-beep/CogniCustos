@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.SettingsMove"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 49, 5-4 R1–R4: 搬到另一台电脑, below 数据目录与更新. Choose a place; what goes along and where; then one filled button. The files
+       that cannot be found are named in a box of their own that scrolls, so many of them do not push the button off the page. -->
+  <StackPanel Spacing="18">
+    <Border Height="1" Background="{DynamicResource Hairline}" />
+    <StackPanel Name="MovePanel" Spacing="8" DataContext="{Binding Settings.Storage.Move}" x:DataType="vm:DataMoveViewModel">
+      <TextBlock Name="MoveHeader" Text="{Binding Header}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+      <TextBlock Text="{Binding Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+      <Button Name="MovePick" Classes="mini" HorizontalAlignment="Left" Content="{Binding PickLabel}" Command="{Binding PickCommand}" />
+
+      <Border Name="MovePlan" IsVisible="{Binding ShowsPlan}" Padding="12,10" CornerRadius="8" BorderThickness="1"
+              BorderBrush="{DynamicResource Hairline}">
+        <StackPanel Spacing="8">
+          <TextBlock Name="MoveTo" Text="{Binding ToText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
+                     Foreground="{DynamicResource Text1}" />
+          <TextBlock Text="{Binding DataText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+          <CheckBox Name="MoveMaterials" IsVisible="{Binding HasMaterials}" IsEnabled="{Binding IsReady}" IsChecked="{Binding WithMaterials, Mode=TwoWay}">
+            <TextBlock Text="{Binding MaterialsText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+          </CheckBox>
+          <TextBlock Text="{Binding LeavesMaterialsText}" IsVisible="{Binding LeavesMaterials}" FontSize="12" TextWrapping="Wrap"
+                     Foreground="{DynamicResource Text2}" />
+          <StackPanel Spacing="4" IsVisible="{Binding HasMissing}">
+            <TextBlock Text="{Binding MissingText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+            <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto">
+              <ItemsControl Name="MoveMissing" ItemsSource="{Binding Missing}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" Margin="0,0,14,2" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
+          <TextBlock Text="{Binding NotTakenText}" FontSize="12.5" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+          <TextBlock Name="MoveRoom" Text="{Binding RoomText}" IsVisible="{Binding HasRoomText}" FontSize="13" TextWrapping="Wrap"
+                     Foreground="{DynamicResource PendingInk}" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Name="MoveStart" Classes="mini filled" Content="{Binding StartLabel}" Command="{Binding StartCommand}"
+                    IsVisible="{Binding IsReady}" />
+            <Button Name="MoveCancel" Classes="mini" Content="{Binding CancelLabel}" Command="{Binding CancelCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <TextBlock Name="MoveBusy" Text="{Binding BusyText}" IsVisible="{Binding IsBusy}" FontSize="13" Foreground="{DynamicResource Text1}" />
+      <TextBlock Name="MoveFailed" Text="{Binding ResultText}" IsVisible="{Binding ResultFailed}" FontSize="13" TextWrapping="Wrap"
+                 Foreground="{DynamicResource PendingInk}" />
+      <TextBlock Name="MoveDone" Text="{Binding ResultText}" IsVisible="{Binding ResultDone}" FontSize="13" TextWrapping="Wrap"
+                 Foreground="{DynamicResource Text1}" />
+      <StackPanel Spacing="4" IsVisible="{Binding HasNotCopied}">
+        <TextBlock Text="{Binding NotCopiedText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+        <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto">
+          <ItemsControl Name="MoveNotCopied" ItemsSource="{Binding NotCopied}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Text="{Binding}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" Margin="0,0,14,2" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </StackPanel>
+      <Button Name="MoveOpen" Classes="mini" HorizontalAlignment="Left" Content="{Binding OpenLabel}" Command="{Binding OpenCommand}"
+              IsVisible="{Binding CanOpen}" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>

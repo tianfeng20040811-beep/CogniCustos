@@ -139,6 +139,13 @@ public sealed class ApprovalGate : IApprovalGate
 
     // ---------- deciding ----------
 
+    /// <summary>12-23: a card that changes an entry or a task which was deleted since: said in the student's words, not "no active block #3".</summary>
+    public static string? Gone(string? problem) => GoneThing.Match(problem ?? string.Empty) is not { Success: true } m ? null
+        : m.Groups["what"].Value == "block" ? PromptLanguage.L("这条安排已经不在日历里了，日历没有变。这张卡可以忽略。", "This entry is no longer in your calendar, so nothing was changed. You can ignore this card.")
+        : PromptLanguage.L("这个任务已经不在了，什么都没有变。这张卡可以忽略。", "This task is no longer there, so nothing was changed. You can ignore this card.");
+
+    private static readonly System.Text.RegularExpressions.Regex GoneThing = new(@"\bno (?:active )?(?<what>task|block) #\d+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     public ToolResult Approve(string id)
     {
         lock (_sync)
@@ -166,6 +173,7 @@ public sealed class ApprovalGate : IApprovalGate
 
             using var conn = Open();
             using var tx = conn.BeginTransaction();
+            var results = new List<ToolResult>();
             try
             {
                 foreach (var change in proposal.Changes)
@@ -179,12 +187,16 @@ public sealed class ApprovalGate : IApprovalGate
                         tx.Rollback();
                         return ToolResult.Fail($"change '{change.Target}' failed: {result.Content}; nothing was written");
                     }
+
+                    results.Add(result);
                 }
+
+                ProposalUndo.Record(conn, tx, id, results); // design 48, 4-3 R2: what was written, in the same transaction
 
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.Transaction = tx;
-                    cmd.CommandText = "UPDATE proposals SET status = 'Approved', decided_at = $d WHERE id = $id;";
+                    cmd.CommandText = "UPDATE proposals SET status = 'Approved', decided_at = $d, undone_at = NULL WHERE id = $id;";
                     cmd.Parameters.AddWithValue("$d", DateTimeOffset.Now.ToString("O"));
                     cmd.Parameters.AddWithValue("$id", id);
                     cmd.ExecuteNonQuery();
@@ -270,6 +282,92 @@ public sealed class ApprovalGate : IApprovalGate
         }
     }
 
+    // ---------- taking a confirmed group back (design 48, 4-3) ----------
+
+    private readonly List<Action<SqliteConnection, SqliteTransaction, Proposal, DateTimeOffset>> _undone = [];
+
+    /// <summary>
+    /// R6: what else has to be noted when a group was taken back as a whole, inside the undo's transaction (the portal's events and cards).
+    /// </summary>
+    public void OnUndone(Action<SqliteConnection, SqliteTransaction, Proposal, DateTimeOffset> note)
+    {
+        lock (_sync) _undone.Add(note);
+    }
+
+    public UndoPreview PreviewUndo(string id)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            return Query(conn, null, id) is [var proposal] ? ProposalUndo.Preview(conn, null, proposal) : UndoPreview.None;
+        }
+    }
+
+    public UndoOutcome Undo(string id, IReadOnlyCollection<int>? alsoThese = null)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            if (Query(conn, null, id) is not [var proposal]) return new UndoOutcome(false, 0, 0, $"no proposal '{id}'");
+            if (proposal.UndoneAt is not null) return new UndoOutcome(false, 0, 0, $"proposal '{id}' was undone already");
+            if (proposal.Status != ProposalStatus.Approved) return new UndoOutcome(false, 0, 0, $"proposal '{id}' is {proposal.Status}, not approved");
+
+            var now = DateTimeOffset.Now;
+            int undone, left;
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                (undone, left) = ProposalUndo.Run(conn, tx, id, alsoThese ?? [], now);
+                if (undone == 0)
+                {
+                    tx.Rollback();
+                    return new UndoOutcome(false, 0, left, "nothing to take back");
+                }
+
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    // all of it taken back: it stands like a card that was ignored; something was left: it is still confirmed
+                    cmd.CommandText = "UPDATE proposals SET undone_at = $at, status = $s WHERE id = $id;";
+                    cmd.Parameters.AddWithValue("$at", now.ToString("O"));
+                    cmd.Parameters.AddWithValue("$s", (left == 0 ? ProposalStatus.Rejected : ProposalStatus.Approved).ToString());
+                    cmd.Parameters.AddWithValue("$id", id);
+                    cmd.ExecuteNonQuery();
+                }
+
+                if (left == 0)
+                    foreach (var note in _undone) note(conn, tx, proposal, now);
+                tx.Commit();
+            }
+            catch (Exception ex)
+            {
+                try { tx.Rollback(); } catch { /* already rolled back */ }
+                return new UndoOutcome(false, 0, 0, $"undo failed: {ex.Message}; nothing was changed");
+            }
+
+            Export();
+            return new UndoOutcome(true, undone, left, $"undone {id} ({undone} taken back, {left} left)");
+        }
+    }
+
+    public IReadOnlyList<Proposal> Confirmed(int most)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            var ids = new List<string>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT id FROM proposals WHERE status = 'Approved' OR undone_at IS NOT NULL ORDER BY decided_at DESC LIMIT $n;";
+                cmd.Parameters.AddWithValue("$n", most);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) ids.Add(reader.GetString(0));
+            }
+
+            return ids.SelectMany(id => Query(conn, null, id)).ToList();
+        }
+    }
+
     /// <summary>
     /// A rejected proposal waits again, under the same id (design 03: a set-aside portal card comes back when the portal
     /// changes). Not part of <see cref="IApprovalGate"/>: only the portal flow uses it.
@@ -286,7 +384,7 @@ public sealed class ApprovalGate : IApprovalGate
             using var conn = Open();
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "UPDATE proposals SET status = 'Pending', decided_at = NULL WHERE id = $id;";
+                cmd.CommandText = "UPDATE proposals SET status = 'Pending', decided_at = NULL, undone_at = NULL WHERE id = $id;";
                 cmd.Parameters.AddWithValue("$id", id);
                 cmd.ExecuteNonQuery();
             }
@@ -318,7 +416,7 @@ public sealed class ApprovalGate : IApprovalGate
             {
                 using var cmd = conn.CreateCommand();
                 cmd.Transaction = tx;
-                cmd.CommandText = "DELETE FROM proposal_changes WHERE proposal_id = $id; DELETE FROM proposals WHERE id = $id;";
+                cmd.CommandText = "DELETE FROM proposal_changes WHERE proposal_id = $id; DELETE FROM proposal_writes WHERE proposal_id = $id; DELETE FROM proposals WHERE id = $id;";
                 cmd.Parameters.AddWithValue("$id", id);
                 deleted += cmd.ExecuteNonQuery() > 0 ? 1 : 0;
             }
@@ -379,7 +477,17 @@ public sealed class ApprovalGate : IApprovalGate
     /// Only the student calls this, from the edit form: it is their correction, not a model write.
     /// Only database targets can be revised (they can be dry-run and rolled back).
     /// </summary>
-    public ToolResult Revise(string id, IReadOnlyList<Change> changes, string? title = null, string? note = null)
+    public ToolResult Revise(string id, IReadOnlyList<Change> changes, string? title = null, string? note = null) =>
+        Rewrite(id, changes, title, note, replaceSummary: false);
+
+    /// <summary>
+    /// Fable 12-19 (pending list line 1294): the sample card the program made follows the interface language. As
+    /// <see cref="Revise"/>, but the summary is replaced, not added to: it is not the student's edit, so no note is kept.
+    /// </summary>
+    public ToolResult Relabel(string id, IReadOnlyList<Change> changes, string title, string summary) =>
+        Rewrite(id, changes, title, summary, replaceSummary: true);
+
+    private ToolResult Rewrite(string id, IReadOnlyList<Change> changes, string? title, string? note, bool replaceSummary)
     {
         if (changes.Count == 0) return ToolResult.Fail("a proposal needs at least one change");
 
@@ -424,7 +532,8 @@ public sealed class ApprovalGate : IApprovalGate
                     cmd.Transaction = tx;
                     cmd.CommandText = "UPDATE proposals SET title = $t, summary = $s WHERE id = $id;";
                     cmd.Parameters.AddWithValue("$t", string.IsNullOrWhiteSpace(title) ? proposal.Title : title.Trim());
-                    cmd.Parameters.AddWithValue("$s", string.IsNullOrWhiteSpace(note) ? proposal.Summary : proposal.Summary + "\n" + note);
+                    cmd.Parameters.AddWithValue("$s", replaceSummary ? note ?? string.Empty
+                        : string.IsNullOrWhiteSpace(note) ? proposal.Summary : proposal.Summary + "\n" + note);
                     cmd.Parameters.AddWithValue("$id", id);
                     cmd.ExecuteNonQuery();
                 }
@@ -494,7 +603,8 @@ public sealed class ApprovalGate : IApprovalGate
             if (proposal.Changes.Any(c => !_dbAppliers.ContainsKey(c.Target)))
                 return new ProposalPreview(true, narratives, PromptLanguage.L(
                     "文件型目标：无法预演（确认时会直接执行）",
-                    "File target: no dry run possible (it is carried out directly when you confirm)"));
+                    "File target: no dry run possible (it is carried out directly when you confirm)",
+                    "Sasaran fail: tidak boleh dicuba dahulu (dilaksanakan terus apabila anda mengesahkannya)"));
 
             using var conn = Open();
             using var tx = conn.BeginTransaction();
@@ -503,9 +613,10 @@ public sealed class ApprovalGate : IApprovalGate
                 foreach (var change in proposal.Changes)
                 {
                     var result = _dbAppliers[change.Target](conn, tx, change.Payload);
+                    if (!result.Ok && Gone(result.Content) is { } gone) return new ProposalPreview(false, narratives, gone);
                     if (!result.Ok)
                         return new ProposalPreview(false, narratives,
-                            PromptLanguage.L($"预演失败：{result.Content}", $"Dry run failed: {result.Content}"));
+                            PromptLanguage.L($"预演失败：{result.Content}", $"Dry run failed: {result.Content}", $"Cubaan gagal: {result.Content}"));
                 }
 
                 return new ProposalPreview(true, narratives, null);
@@ -513,7 +624,7 @@ public sealed class ApprovalGate : IApprovalGate
             catch (Exception ex)
             {
                 return new ProposalPreview(false, narratives,
-                    PromptLanguage.L($"预演异常：{ex.Message}", $"Dry run error: {ex.Message}"));
+                    PromptLanguage.L($"预演异常：{ex.Message}", $"Dry run error: {ex.Message}", $"Ralat semasa cubaan: {ex.Message}"));
             }
             finally
             {
@@ -539,7 +650,7 @@ public sealed class ApprovalGate : IApprovalGate
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
-                SELECT id, title, summary, status, created_at, tag FROM proposals
+                SELECT id, title, summary, status, created_at, tag, decided_at, undone_at FROM proposals
                 WHERE ($s IS NULL OR status = $s) AND ($id IS NULL OR id = $id)
                 ORDER BY created_at DESC;
                 """;
@@ -557,7 +668,10 @@ public sealed class ApprovalGate : IApprovalGate
                     [],
                     Enum.TryParse<ProposalStatus>(reader.GetString(3), out var parsed) ? parsed : ProposalStatus.Pending,
                     DateTimeOffset.TryParse(reader.GetString(4), out var at) ? at : DateTimeOffset.MinValue,
-                    reader.IsDBNull(5) ? null : reader.GetString(5)));
+                    reader.IsDBNull(5) ? null : reader.GetString(5))
+                {
+                    DecidedAt = When(reader, 6), UndoneAt = When(reader, 7),
+                });
                 changesByProposal[pid] = [];
             }
         }
@@ -589,6 +703,9 @@ public sealed class ApprovalGate : IApprovalGate
             .ToList();
     }
 
+    private static DateTimeOffset? When(SqliteDataReader reader, int column) =>
+        !reader.IsDBNull(column) && DateTimeOffset.TryParse(reader.GetString(column), out var at) ? at : null;
+
     /// <summary>Human-readable export; never read back.</summary>
     private void Export()
     {
@@ -599,7 +716,18 @@ public sealed class ApprovalGate : IApprovalGate
                 WriteIndented = true,
                 DefaultIgnoreCondition = JsonIgnoreCondition.Never,
             });
-            File.WriteAllText(_exportPath, json);
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.WriteAllText(_exportPath, json);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 4)
+                {
+                    Thread.Sleep(50); // another program reads it for a moment; the old text must not stay in it after a clear
+                }
+            }
         }
         catch
         {

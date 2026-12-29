@@ -19,12 +19,12 @@ namespace CogniCustos.Sample;
 /// frame call prints the built-in model's path (cached, prefix built, uncached).
 ///
 /// Design 56: with --route-only every line is a conversation of its own and only its sorting is wanted: the real model reads the intent
-/// frame and the guide questions, and nothing writes an answer.
+/// frame and the guide questions, and nothing writes an answer. A "⏎" inside a line is a line break, as in a text pasted from a notice.
 /// </summary>
 public static partial class AskSeq
 {
     /// <summary>The program's steps shown under each sentence: what each small question was answered, and how long it took (designs 56, 57).</summary>
-    private static readonly string[] Steps = ["intent frame", "guide pick", "where it goes", "the job", "about the app", "which kind", "agent: asked once more"];
+    private static readonly string[] Steps = ["intent frame", "guide pick", "where it goes", "who does it", "whose line", "the job", "about the app", "about the guide answer", "about the picture", "which kind", "work now", "agent: asked once more", "answer language"];
 
     /// <summary>Design 56, --route-only: the constrained calls go to the real model; a free answer is not written.</summary>
     private sealed class SortOnly(IConstrainedModelProvider inner) : IConstrainedModelProvider
@@ -88,7 +88,7 @@ public static partial class AskSeq
         var at = Array.IndexOf(args, "--ask-seq");
         if (at < 0 || at + 1 >= args.Length || !File.Exists(args[at + 1]))
         {
-            Console.WriteLine("usage: --ask-seq <file> [--frame-only | --route-only] | --ask-seq <cases file> --cases [--only R01,S02] [--fixture-text]");
+            Console.WriteLine("usage: --ask-seq <file> [--frame-only | --route-only] [--log] | --ask-seq <cases file> --cases [--only R01,S02] [--fixture-text]");
             return 1;
         }
 
@@ -99,8 +99,10 @@ public static partial class AskSeq
         var frameLines = new List<string>();
         var kbLines = new List<string>();
         var mailLines = new List<string>();
+        var all = args.Contains("--log");
         runtime.Log += line =>
         {
+            if (all) Console.WriteLine("  log: " + line.ReplaceLineEndings(" / "));
             if (Steps.Any(step => line.StartsWith(step, StringComparison.Ordinal)))
                 lock (frameLines) frameLines.Add(line);
             if (line.StartsWith("mail ask: ", StringComparison.Ordinal)) lock (mailLines) mailLines.Add(line["mail ask: ".Length..]);   // design 41, acceptance 7
@@ -189,7 +191,7 @@ public static partial class AskSeq
                 reply = runtime.ChatReplyWithImageAsync(image.Words, new ImageReading(ImageReadOutcome.Read, image.Text, false, "imagetext", 0))
                     .GetAwaiter().GetResult();
             }
-            else reply = runtime.ChatReplyAsync(line, new ChatTurn()).GetAwaiter().GetResult();
+            else reply = runtime.ChatReplyAsync(line.Replace("⏎", "\n"), new ChatTurn()).GetAwaiter().GetResult();
 
             times.Add(clock.ElapsedMilliseconds);
             last = reply;
@@ -211,7 +213,7 @@ public static partial class AskSeq
             foreach (var p in runtime.Gate.All().Where(p => p.Status == CogniCustos.Contracts.ProposalStatus.Pending
                                                            && p.Target is PlannerTools.TargetScheduleAdd or BuiltinTools.TargetTasksAdd && !stagedBefore.Contains(p.Id)))
                 Console.WriteLine($"staged   : {(p.Target == BuiltinTools.TargetTasksAdd ? TaskPayload(p.Payload) : Payload(p.Payload))}");   // C17: a task too
-            if (reply.Route is { } route) Console.WriteLine($"sorted   : {route.Kind} {route.Basis}");
+            if (reply.Route is { } route) Console.WriteLine($"sorted   : {route.Kind} {route.Basis}{(route.FollowUp is { } on ? " followup=" + on : "")}");
             if (reply.Route?.Guide is { Count: > 0 } guide) Console.WriteLine($"guide    : {string.Join("、", guide.Select(g => $"{g.Id}《{g.Title}》"))}"); // design 36, 5.4
             Console.WriteLine($"ms       : {clock.ElapsedMilliseconds}");
         }

@@ -27,6 +27,9 @@ param(
     [string]$RedistDir,
     # design 08, F-R4 / user test 12-06 (#24): the built-in model put into models\builtin, so the package answers with nothing else installed
     [string]$ModelFile,
+    # 12-27: the small reading files (LoRA adapters, "<model file name without .gguf>.reader"): the one for the built-in model and the one for the bigger model
+    # Settings offers. The program looks for them beside the model and in models\builtin. "<model>.talk" beside it is the small file for a word back and a short explanation
+    [string[]]$ReaderFiles = @(),
     # design 39, Z8 R3: a package without the built-in model only on purpose (such a package is not given to anyone)
     [switch]$NoModel,
     # 22a G7 (12-10 ruling): the folder with the two PP-OCRv3 .onnx files for offline OCR, copied to models\ocr\
@@ -35,20 +38,31 @@ param(
     [switch]$NoOcr,
     # design 29, step 6: the local speech model (ggml-small-q5_1.bin, size and SHA-256 checked), copied to models\speech\
     [string]$SpeechModelFile,
-    # a package without the local speech model only on purpose (the microphones then use Windows speech recognition)
+    # design 60 (12-17): without -SpeechModelFile the package has no speech model (Settings downloads it); this switch says the same
     [switch]$NoSpeechModel,
+    # design 49, 5-2: a package whose Malay texts are not all proofread only on purpose. The interface then says under the choice of Malay
+    # that no person has proofread them (Lang.Malay.Note); the group decided on 12-25 to hand in such a package. Without it the script stops and counts them
+    [switch]$MalayDraft,
+    # design 49, 5-2 (12-24): the Malay interface stays out of the menus of this package until it is proofread; such a package may be given to others
+    [switch]$WithoutMalay,
+    # run only that check and say how many texts are left
+    [switch]$MalayCheckOnly,
     # #24: the guide for classmates (UTF-8 text), written as README-run.txt instead of the short one
     [string]$ReadmeFile,
     # design 24, 7.1: run only the privacy check on a folder (exit 1 when it finds something), to test the check itself
     [string]$PrivacyCheckOnly,
-    # 12-14: .NET 8 support ended on 2026-11-10 (Microsoft's support policy page); the package carries the last patch. Passed
+    # P01 (12-17): .NET 10, LTS until 2028-11-14 (Microsoft's support policy page); .NET 8 support ended on 2026-11-10. Passed
     # as -p:RuntimeFrameworkVersion; the runtime packs come from the local feed (-ExtraSource). After publishing, both runtimes
     # and the apphost must be this version, else the run stops (no silent fall back to the SDK's default patch).
-    [string]$RuntimeVersion = "8.0.34",
+    [string]$RuntimeVersion = "10.0.16",
     # 12-14 review: the word list the push scans use (scan_words.py, kept outside the repository; a file or its folder). Read
     # only: every file of the package is searched for the user's name, real name and e-mail, and only the file and the kind of
     # word are printed. Without it the release check says "not checked".
-    [string]$PrivacyWords
+    [string]$PrivacyWords,
+    # design 08, F-R6: also run the self-test and the interface tests on the source being packed (about 25 minutes more; the
+    # interface tests need a signed-in desktop). release-check.txt gets one line each, passed/total, and the whole output is in
+    # release-check.selftest.log and release-check.ui-tests.log. A failing test is counted there and does not fail the package.
+    [switch]$RunTests
 )
 
 # design 24, R1a: the one program in the package. The project keeps its name; the script renames the exe.
@@ -63,7 +77,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Say([string]$step, [string]$text) { Write-Host ("[{0}] {1}" -f $step, $text) }
 function Fail([string]$text) { Write-Host ("FAILED: " + $text); exit 1 }
 
-# The .NET runtime the program folder carries (12-14: .NET 8 support ended on 2026-11-10, the package carries its last patch).
+# The .NET runtime the program folder carries (P01: .NET 10, LTS until 2028-11-14).
 # Eight places, each must be the version asked for: the two runtimes in runtimeconfig.json and deps.json, three files' own
 # version (hostfxr.dll, System.Private.CoreLib.dll, System.Windows.Forms.dll) and the version the apphost (the .exe) carries.
 function Get-RuntimeVersions([string]$dir, [string]$exeFile, [string]$builtName) {
@@ -76,9 +90,11 @@ function Get-RuntimeVersions([string]$dir, [string]$exeFile, [string]$builtName)
     if (Test-Path -LiteralPath $deps) {
         foreach ($m in [regex]::Matches([IO.File]::ReadAllText($deps), '"runtimepack\.(Microsoft\.[A-Za-z]+\.App)\.Runtime\.win-x64"\s*:\s*"([^"]+)"')) { $found["deps " + $m.Groups[1].Value] = $m.Groups[2].Value }
     }
+    # P01 (12-17): .NET 10's System.Private.CoreLib.dll says "10.0.16-servicing.26569.110+<commit>" where the other files say
+    # "10.0.16+<commit>" (same commit, same file version); only that label is dropped, so a preview runtime still fails
     foreach ($file in @("hostfxr.dll", "System.Private.CoreLib.dll", "System.Windows.Forms.dll")) {
         $path = Join-Path $dir $file
-        if (Test-Path -LiteralPath $path) { $found[$file] = ([string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion) -replace '[ +].*$', '' }
+        if (Test-Path -LiteralPath $path) { $found[$file] = ([string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion) -replace '-servicing\.[0-9.]+', '' -replace '[ +].*$', '' }
     }
     # the apphost keeps "<version> @Commit: <hash>" as UTF-16 text; its version resource is the program's own
     $exePath = Join-Path $dir $exeFile
@@ -112,13 +128,30 @@ function Run-Git([string[]]$gitArgs) {
 
 # ---------------------------------------------------------------- version and name (R1)
 
+# the program's own version is written once, in Directory.Build.props; the update check compares it with the newest release tag
+function Get-PropsVersion {
+    $props = Join-Path $repo "Directory.Build.props"
+    if (-not (Test-Path -LiteralPath $props)) { return "" }
+    if ([IO.File]::ReadAllText($props) -match '<Version>\s*(\d+\.\d+\.\d+)\s*</Version>') { return $Matches[1] }
+    return ""
+}
+
 function Get-Release {
     $commit = Run-Git @("rev-parse", "--short", "HEAD")
     $tag = Run-Git @("describe", "--tags", "--match", "ver*", "--abbrev=0")
+    $own = Get-PropsVersion
     if ($Version) {
         if ($Version -notmatch '^\d+\.\d+\.\d+$') { Fail "-Version takes three numbers, for example 1.0.14" }
         $number = $Version
         $label = if ($tag -and $tag -match ('^ver' + [regex]::Escape($Version) + '(_|$)')) { $tag } else { "ver" + $Version }
+    }
+    elseif ($own) {
+        # a tag of the same number keeps its full name (ver1.0.23_261224); a tag that says more than the code stops the run
+        $number = $own
+        $label = if ($tag -and $tag -match ('^ver' + [regex]::Escape($own) + '(_|$)')) { $tag } else { "ver" + $own }
+        if ($tag -and $tag -match '^ver(\d+\.\d+\.\d+)' -and [version]$Matches[1] -gt [version]$own) {
+            Fail ("the code says version " + $own + " in Directory.Build.props, but the newest tag is " + $tag + "; raise the version there")
+        }
     }
     else {
         if (-not $tag) { Fail "no ver* tag found and no -Version given; the version belongs to the repository owner, so give -Version or fetch the tags" }
@@ -149,7 +182,7 @@ function Write-Extras([string]$folder, [string]$label) {
     # the Chinese lines are kept as base64 of their UTF-8 text, so this script file stays ASCII (PowerShell 5.1 reads it right);
     # {0} in them is the program's file name
     $startZh = if ($FrameworkDependent) { "5ZCv5Yqo77ya5Y+M5Ye7IHswfeOAgumcgOimgeWFiOijhSAuTkVUIDgg5qGM6Z2i6L+Q6KGM5pe244CC" } else { "5ZCv5Yqo77ya5Y+M5Ye7IHswfeOAguS4jeeUqOWuieijhe+8jOS4jemcgOimgeWPpuijhSAuTkVU44CC" }
-    $startEn = if ($FrameworkDependent) { "Start: double-click " + $ExeName + ". It needs the .NET 8 Desktop Runtime." } else { "Start: double-click " + $ExeName + ". Nothing to install; .NET is included." }
+    $startEn = if ($FrameworkDependent) { "Start: double-click " + $ExeName + ". It needs the .NET 10 Desktop Runtime." } else { "Start: double-click " + $ExeName + ". Nothing to install; .NET is included." }
     $lines = @(
         ("CogniCustos " + $label),
         "",
@@ -366,6 +399,63 @@ function Save-Output([string]$logDir, [string]$name, $run) {
     }
 }
 
+# ---------------------------------------------------------------- the source's own tests (-RunTests, design 08, F-R6)
+
+# what the tests print, without this computer: the repository, temp and user folders, any other drive, the user's and computer's name
+function Remove-MachineNames([string]$text) {
+    foreach ($pair in @(@($repo, "<repo>"), @([IO.Path]::GetTempPath().TrimEnd('\'), "<temp>"), @($env:USERPROFILE, "<user folder>"))) {
+        if (-not $pair[0]) { continue }
+        foreach ($form in @($pair[0], $pair[0].Replace('\', '/'), $pair[0].Replace('\', '\\'))) {
+            $text = [Text.RegularExpressions.Regex]::Replace($text, [Text.RegularExpressions.Regex]::Escape($form), $pair[1], 'IgnoreCase')
+        }
+    }
+    $text = [Text.RegularExpressions.Regex]::Replace($text, '(?<![A-Za-z0-9])[A-Za-z]:(?=[\\/])', '<drive>')
+    $text = [Text.RegularExpressions.Regex]::Replace($text, '([\\/])Users(?=[\\/])', '$1<users>', 'IgnoreCase')
+    foreach ($name in @($env:USERNAME, $env:COMPUTERNAME)) {
+        if ($name) { $text = [Text.RegularExpressions.Regex]::Replace($text, '(?<![A-Za-z0-9])' + [Text.RegularExpressions.Regex]::Escape($name) + '(?![A-Za-z0-9])', '<name>', 'IgnoreCase') }
+    }
+    return $text
+}
+
+# one test program on the source in the repository: "<passed>/<total> passed", or why there is no count
+function Invoke-SourceTests([string]$project, [string]$name, [string]$logDir) {
+    Say "tests" ($name + ": dotnet run --project " + $project)
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = "dotnet"
+    $info.Arguments = "run --project " + $project
+    $info.WorkingDirectory = $repo
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    # dotnet sets its console to UTF-8, and the test program it starts writes in that console
+    $encoding = New-Object Text.UTF8Encoding($false)
+    $info.StandardOutputEncoding = $encoding
+    $info.StandardErrorEncoding = $encoding
+    $info.CreateNoWindow = $true
+    # all of the tests, whatever part or name this window was last set to; and no package from the internet, as for the publish
+    foreach ($key in @($info.EnvironmentVariables.Keys)) { if ($key -like "CC_*") { $info.EnvironmentVariables.Remove($key) } }
+    if (-not $AllowRuntimeDownload) {
+        $info.EnvironmentVariables["RestoreSources"] = ((& dotnet nuget locals global-packages -l) -replace '^global-packages:\s*', '').Trim().TrimEnd('\')
+    }
+    $p = [Diagnostics.Process]::Start($info)
+    $stdout = $p.StandardOutput.ReadToEndAsync()
+    $stderr = $p.StandardError.ReadToEndAsync()
+    # two hours; the process tree is stopped after it (dotnet run starts the test program as a child), and what it wrote is kept
+    $late = -not $p.WaitForExit(7200000)
+    if ($late) { & taskkill /PID $p.Id /T /F | Out-Null }
+    $p.WaitForExit()
+    $text = Remove-MachineNames ($stdout.Result + $stderr.Result)
+    [IO.File]::WriteAllText((Join-Path $logDir ("release-check." + $name + ".log")), "exit " + $p.ExitCode + "`r`n" + $text, (New-Object Text.UTF8Encoding($false)))
+    # the self-test ends with "passed=N failed=M", the interface tests with "ALL PASS" or "N FAILURE(S)"; without that line the run broke off
+    $passed = [Text.RegularExpressions.Regex]::Matches($text, '(?m)^\s*PASS\s').Count
+    $failed = [Text.RegularExpressions.Regex]::Matches($text, '(?m)^\s*FAIL\s').Count
+    $ended = $text -match '(?m)^(ALL PASS|\d+ FAILURE\(S\))\s*$'
+    if ($text -match '(?m)^passed=(\d+) failed=(\d+)\s*$') { $passed = [int]$Matches[1]; $failed = [int]$Matches[2]; $ended = $true }
+    $line = $passed.ToString() + "/" + ($passed + $failed) + " passed" + $(if ($ended) { "" } else { ", then stopped (" + $(if ($late) { "two hours" } else { "exit " + $p.ExitCode }) + ")" })
+    Say "tests" ($name + ": " + $line)
+    return $line
+}
+
 function Test-Zip([string]$zip) {
     $logDir = Split-Path -Parent $zip
     Get-ChildItem -LiteralPath $logDir -Filter "release-check.*.log" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -389,12 +479,14 @@ function Test-Zip([string]$zip) {
         $privacyFound = @(Test-Privacy $exe.DirectoryName)
         $results["privacy"] = if ($privacyFound.Count -eq 0) { "PASS (" + (Get-PrivacyLine) + ")" } else { "FAIL (" + ($privacyFound -join "; ") + ")" }
         $results["guide"] = if (Test-Path (Join-Path $exe.DirectoryName "guide")) { "present" } else { "missing" }
-        # design 29, step 6: the speech model and the four whisper libraries (a -NoSpeechModel package says so, not a failure)
+        # design 29, step 6 and design 60: the four whisper libraries and runtimes\vulkan\win-x64 must be there; no speech model in the
+        # package is the 12-17 decision (Settings downloads it), and a model given with -SpeechModelFile is named
         $speechFile = Join-Path $exe.DirectoryName "models\speech\ggml-small-q5_1.bin"
         $whisperCount = @(Get-ChildItem -LiteralPath $exe.DirectoryName -Recurse -File -Filter "*whisper.dll" -ErrorAction SilentlyContinue).Count
-        $results["speech"] = if ((Test-Path -LiteralPath $speechFile) -and $whisperCount -ge 4) { "PASS (models\speech\ggml-small-q5_1.bin, " + $whisperCount + " whisper libraries)" }
-            elseif ($whisperCount -ge 4) { "no speech model in this package (Windows speech recognition only)" }
-            else { "FAIL (" + $whisperCount + " whisper libraries)" }
+        $vulkanThere = Test-Path -LiteralPath (Join-Path $exe.DirectoryName "runtimes\vulkan\win-x64")
+        $results["speech"] = if ($whisperCount -lt 4 -or -not $vulkanThere) { "FAIL (" + $whisperCount + " whisper libraries, runtimes\vulkan\win-x64 " + $(if ($vulkanThere) { "there" } else { "missing" }) + ")" }
+            elseif (Test-Path -LiteralPath $speechFile) { "PASS (models\speech\ggml-small-q5_1.bin, " + $whisperCount + " whisper libraries)" }
+            else { "PASS (no speech model in the package, as decided 12-17; " + $whisperCount + " whisper libraries)" }
         # design 39, Z7 R4: the notices file is in the package; its last line is "(<n> entries)"
         $noticesFile = Join-Path $exe.DirectoryName "THIRD-PARTY-NOTICES.txt"
         # @( ) around the whole if: assigning an if's output unrolls a one-item array into a string
@@ -424,7 +516,7 @@ function Test-Zip([string]$zip) {
         $envRun = Invoke-Exe $exe.FullName @("--env-check", "--lang", "en", "--out", $envOut) $work $homeDir $fd
         Save-Output $logDir "env-check" $envRun
         $envText = if (Test-Path -LiteralPath $envOut) { [IO.File]::ReadAllText($envOut) } else { "" }
-        $rows = @($envText -split "`r?`n" | Where-Object { $_ -match '^\[(Passed|Failed)\] ' }).Count
+        $rows = @($envText -split "`r?`n" | Where-Object { $_ -match '^\[(Passed|Failed|Optional)\] ' }).Count
         $leak = $envText.Contains(":\Users\") -or ($env:USERNAME -and $envText.Contains($env:USERNAME)) -or ($env:COMPUTERNAME -and $envText.Contains($env:COMPUTERNAME))
         $results["env-check"] = if (($envRun.Code -eq 0 -or $envRun.Code -eq 2) -and $rows -eq 14 -and -not $leak) { "PASS (exit " + $envRun.Code + ", 14 rows, no user or computer name)" } else { "FAIL (exit " + $envRun.Code + ", " + $rows + " rows" + $(if ($leak) { ", names a user folder, user or computer" } else { "" }) + ")" }
         Say "verify" ("--env-check exit " + $envRun.Code)
@@ -436,6 +528,12 @@ function Test-Zip([string]$zip) {
         Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
     }
     return $results
+}
+
+# design 49, 5-2: the assembly metadata Directory.Build.props writes for -WithoutMalay: the key and "true", each after its length
+function Test-OffersMalay([string]$uiDll) {
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($uiDll))
+    return $text.IndexOf("WithoutMalay" + [char]4 + "true", [StringComparison]::Ordinal) -lt 0
 }
 
 function Write-Report([string]$path, $release, [string]$zip, [int]$files, $results, [string]$command) {
@@ -452,9 +550,16 @@ function Write-Report([string]$path, $release, [string]$zip, [int]$files, $resul
         ("files: " + $files),
         ("exe: " + $ExeName)
     )
+    if ($null -ne $offersMalay) { $lines += ("malay interface: " + $(if (-not $offersMalay) { "not in this package (-WithoutMalay)" } elseif ($malayUnread.Count -gt 0) { "in this package, " + $malayUnread.Count + " texts not proofread (-MalayDraft)" } else { "in this package, proofread" })) }
     foreach ($k in $results.Keys) { $lines += ($k + ": " + $results[$k]) }
     $lines += ("command: " + $command)
     [IO.File]::WriteAllText($path, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding($false)))
+}
+
+# design 60, section 7: "Qwen2.5 1.5B" from qwen2.5-1.5b-instruct-q4_k_m.gguf; another model file is named by its file name
+function Get-ModelLabel([string]$fileName) {
+    if ($fileName -match '^(?i)qwen(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)b') { return "Qwen" + $Matches[1] + " " + $Matches[2] + "B" }
+    return [IO.Path]::GetFileNameWithoutExtension($fileName)
 }
 
 function Test-AllPassed($results) {
@@ -472,7 +577,9 @@ $out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $repo 
 New-Item -ItemType Directory -Force $out | Out-Null
 $commandLine = "scripts\publish-release.ps1" + ($(if ($Version) { " -Version " + $Version } else { "" })) + ($(if ($Flat) { " -Flat" } else { "" })) +
     ($(if ($FrameworkDependent) { " -FrameworkDependent" } else { "" })) + ($(if ($AllowRuntimeDownload) { " -AllowRuntimeDownload" } else { "" })) +
-    ($(if ($ExtraSource.Count -gt 0) { " -ExtraSource <local feed>" } else { "" })) + ($(if (-not $FrameworkDependent) { " -RuntimeVersion " + $RuntimeVersion } else { "" })) + ($(if ($PrivacyWords) { " -PrivacyWords <push word list>" } else { "" }))
+    ($(if ($ExtraSource.Count -gt 0) { " -ExtraSource <local feed>" } else { "" })) + ($(if (-not $FrameworkDependent) { " -RuntimeVersion " + $RuntimeVersion } else { "" })) + ($(if ($PrivacyWords) { " -PrivacyWords <push word list>" } else { "" })) +
+    ($(if ($WithoutMalay) { " -WithoutMalay" } else { "" })) + ($(if ($MalayDraft) { " -MalayDraft" } else { "" })) +
+    ($(if ($RunTests) { " -RunTests" } else { "" }))
 
 if ($PrivacyCheckOnly) {
     $found = @(Test-Privacy ((Resolve-Path -LiteralPath $PrivacyCheckOnly).Path))
@@ -482,6 +589,7 @@ if ($PrivacyCheckOnly) {
 }
 
 if ($VerifyOnly) {
+    if ($RunTests) { Fail "-RunTests tests the source being packed; -VerifyOnly packs nothing" }
     if (-not (Test-Path -LiteralPath $VerifyOnly)) { Fail "the zip given to -VerifyOnly does not exist" }
     $zipPath = (Resolve-Path -LiteralPath $VerifyOnly).Path
     $results = Test-Zip $zipPath
@@ -492,6 +600,37 @@ if ($VerifyOnly) {
     exit 0
 }
 
+# design 49, 5-2: docs\malay-read.tsv has one line per interface text a person has read: the key, a tab, and the first 12
+# characters of the SHA-256 of the Malay text as it was read (UTF-8, as written in the file, lines ending in LF). A text changed afterwards has another
+# number, so it counts as not read. The sentences the program puts together are not in this file; they are read in the same table.
+function Get-MalayUnread {
+    $lang = Join-Path $repo "src\CogniCustos.Ui\Resources\Lang.ms.axaml"
+    if (-not (Test-Path -LiteralPath $lang)) { return @() }
+    $read = @{}
+    $list = Join-Path $repo "docs\malay-read.tsv"
+    if (Test-Path -LiteralPath $list) {
+        foreach ($line in [IO.File]::ReadAllLines($list)) { $two = $line.Split("`t"); if ($two.Count -ge 2) { $read[$two[0]] = $two[1].Trim() } }
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $left = New-Object Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches([IO.File]::ReadAllText($lang).Replace("`r`n", "`n"), '<x:String x:Key="([^"]+)"[^>]*>([^<]*)</x:String>')) {
+        $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($m.Groups[2].Value))).Replace("-", "").Substring(0, 12).ToLowerInvariant()
+        if ($read[$m.Groups[1].Value] -ne $hash) { $left.Add($m.Groups[1].Value) }
+    }
+    return $left.ToArray()
+}
+if ($WithoutMalay -and $MalayDraft) { Fail "-WithoutMalay leaves the Malay interface out and -MalayDraft packs it unread: give only one of them" }
+$malayUnread = @(Get-MalayUnread)
+if ($WithoutMalay) {
+    Say "malay" ("the interface is offered in Chinese and English only (-WithoutMalay); " + $malayUnread.Count + " Malay texts wait for a proofreader")
+}
+elseif ($malayUnread.Count -gt 0) {
+    $first = ($malayUnread | Select-Object -First 5) -join ", "
+    if (-not $MalayDraft) { Fail ("" + $malayUnread.Count + " Malay texts are not proofread (docs\malay-read.tsv), the first: " + $first + ". -WithoutMalay packs without the Malay interface; -MalayDraft packs them anyway; the interface says that no person has proofread them") }
+    Say "malay" ("" + $malayUnread.Count + " texts are not proofread; packed on purpose (-MalayDraft)")
+}
+if ($MalayCheckOnly) { Write-Host "OK every Malay text of the interface is proofread, packed on purpose, or left out of the package"; exit 0 }
+
 # design 39, Z8 R1-R4: every input checked before dotnet publish, so a missing file stops the run in seconds
 $redistFiles = @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")
 if (-not $RedistDir -or @($redistFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $RedistDir $_)) }).Count -gt 0) {
@@ -499,6 +638,12 @@ if (-not $RedistDir -or @($redistFiles | Where-Object { -not (Test-Path -Literal
 }
 if (-not $ModelFile -and -not $NoModel) { Fail "give -ModelFile, or -NoModel for a package without the built-in model" }
 if ($ModelFile -and -not (Test-Path -LiteralPath $ModelFile)) { Fail ("the model file does not exist: " + $ModelFile) }
+# "powershell -File" hands a list over as one string with commas
+$ReaderFiles = @($ReaderFiles | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($reader in $ReaderFiles) {
+    if (-not (Test-Path -LiteralPath $reader)) { Fail ("the reading file does not exist: " + $reader) }
+    if ([IO.Path]::GetExtension($reader) -notin @(".reader", ".talk")) { Fail ("a small file must be named <model>.reader or <model>.talk: " + $reader) }
+}
 # 22a G7: both OCR models or a stop that names the missing one
 $OcrFiles = @("ch_PP-OCRv3_det_infer.onnx", "ch_PP-OCRv3_rec_infer.onnx")
 if (-not $OcrDir -and -not $NoOcr) { Fail "give -OcrDir (the folder with the two PP-OCRv3 .onnx files), or -NoOcr for a package without offline OCR" }
@@ -510,7 +655,8 @@ if ($OcrDir) {
 $speechName = "ggml-small-q5_1.bin"
 $speechBytes = 190085487
 $speechSha = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
-if (-not $SpeechModelFile -and -not $NoSpeechModel) { Fail ("give -SpeechModelFile (" + $speechName + "), or -NoSpeechModel for a package without the local speech model") }
+# design 60 (12-17): no -SpeechModelFile means no speech model in the package, not a failure (-NoSpeechModel says the same)
+if ($SpeechModelFile -and $NoSpeechModel) { Fail "give -SpeechModelFile or -NoSpeechModel, not both" }
 if ($SpeechModelFile) {
     if (-not (Test-Path -LiteralPath $SpeechModelFile)) { Fail ("the speech model file does not exist: " + $SpeechModelFile) }
     if ((Split-Path -Leaf $SpeechModelFile) -ne $speechName) { Fail ("the speech model must be named " + $speechName + ": " + $SpeechModelFile) }
@@ -531,6 +677,9 @@ try {
         ("-p:Version=" + $release.Number), "-o", $appDir, "-nologo", "-v", "q",
         # design 24, R1d: no .pdb files and no pdb path (which holds the packing computer's user folder) in the binaries
         "-p:DebugType=none", "-p:DebugSymbols=false")
+    # design 45, 1-7 B: the day of packing, which Settings > App details shows (Directory.Build.props makes it assembly metadata)
+    $publishArgs += ("-p:CogniCustosPackDate=" + (Get-Date -Format "yyyy-MM-dd"))
+    if ($WithoutMalay) { $publishArgs += "-p:CogniCustosWithoutMalay=true" }
     if (-not $FrameworkDependent) { $publishArgs += ("-p:RuntimeFrameworkVersion=" + $RuntimeVersion) }
     if (-not $AllowRuntimeDownload) {
         $cache = ((& dotnet nuget locals global-packages -l) -replace '^global-packages:\s*', '').Trim().TrimEnd('\')   # a trailing backslash would escape the quote PowerShell 5.1 adds
@@ -544,10 +693,15 @@ try {
     if ($publishCode -ne 0) {
         $publishOut | ForEach-Object { Write-Host $_ }
         if (-not $AllowRuntimeDownload -and -not $FrameworkDependent) {
-            Write-Host "self-contained publish needs the .NET 8 runtime packs from nuget.org; ask first, then run again with -AllowRuntimeDownload"
+            Write-Host "self-contained publish needs the .NET 10 runtime packs from nuget.org; ask first, then run again with -AllowRuntimeDownload"
         }
         Fail "dotnet publish failed"
     }
+
+    # read back from the published file, so a build that was not made again cannot say otherwise than the switch
+    $offersMalay = Test-OffersMalay (Join-Path $appDir "CogniCustos.Ui.dll")
+    if ($WithoutMalay -eq $offersMalay) { Fail ("the published program " + $(if ($offersMalay) { "still offers" } else { "does not offer" }) + " the Malay interface; delete samples\CogniCustos.Sample\obj and src\CogniCustos.Ui\obj and run again") }
+    Say "malay" $(if ($offersMalay) { "the program offers the Malay interface" } else { "the program does not offer the Malay interface" })
 
     # design 24, R1: one program in the package. CogniCustos.Sample.exe becomes $ExeName (the launcher finds
     # CogniCustos.Sample.dll by the name built into it, so its two json files keep their names); the UI sample's
@@ -612,6 +766,14 @@ try {
         New-Item -ItemType Directory -Force -Path $builtin | Out-Null
         Copy-Item -LiteralPath $ModelFile -Destination (Join-Path $builtin (Split-Path -Leaf $ModelFile)) -Force
         Say "model" ((Split-Path -Leaf $ModelFile) + ", " + [math]::Round((Get-Item -LiteralPath $ModelFile).Length / 1MB) + " MB")
+        foreach ($reader in $ReaderFiles) {
+            Copy-Item -LiteralPath $reader -Destination (Join-Path $builtin (Split-Path -Leaf $reader)) -Force
+            Say "reader" ((Split-Path -Leaf $reader) + ", " + [math]::Round((Get-Item -LiteralPath $reader).Length / 1MB) + " MB")
+        }
+        foreach ($ending in @(".reader", ".talk")) {
+            $own = [IO.Path]::GetFileNameWithoutExtension($ModelFile) + $ending
+            if ((Split-Path -Leaf $ModelFile) -like "Qwen3.5-*" -and -not (Test-Path -LiteralPath (Join-Path $builtin $own))) { Fail ("the built-in model needs its small file: give " + $own + " with -ReaderFiles") }
+        }
     }
 
     # design 29, step 6: the four whisper libraries must be in the package, or the local speech model cannot load
@@ -650,8 +812,15 @@ try {
     $unpackedText = ([math]::Ceiling($unpackedBytes / 1GB * 10) / 10).ToString("0.0", [Globalization.CultureInfo]::InvariantCulture) + " GB"
     $freeText = ([math]::Ceiling(($unpackedBytes + $modelBytes) / 1GB * 2) / 2).ToString("0.0", [Globalization.CultureInfo]::InvariantCulture) + " GB"
     $text = $text.Replace("{unpacked}", $unpackedText).Replace("{free}", $freeText)
+    # design 60, section 7: {bundled.zh} and {bundled.en} say which models this package really carries. The sentences are in
+    # docs\release\bundled-lines.json (UTF-8), so this script stays plain ASCII for Windows PowerShell 5.1
+    $bundledLines = [IO.File]::ReadAllText((Join-Path $repo "docs\release\bundled-lines.json"), [Text.Encoding]::UTF8) | ConvertFrom-Json
+    $bundledKind = if ($ModelFile -and $OcrDir) { "both" } elseif ($ModelFile) { "model" } elseif ($OcrDir) { "ocr" } else { "none" }
+    $modelLabel = if ($ModelFile) { Get-ModelLabel (Split-Path -Leaf $ModelFile) } else { "" }
+    $text = $text.Replace("{bundled.zh}", $bundledLines.$bundledKind.zh.Replace("{model}", $modelLabel)).Replace("{bundled.en}", $bundledLines.$bundledKind.en.Replace("{model}", $modelLabel))
+    if ($text -match '\{(bundled|unpacked|free)') { Fail ("README-run still has a placeholder after filling it: " + $Matches[0]) }
     [IO.File]::WriteAllText((Join-Path $appDir "README-run.txt"), $text, (New-Object Text.UTF8Encoding($true)))
-    Say "readme" ("README-run.txt: unpacked " + $unpackedText + ", free " + $freeText)
+    Say "readme" ("README-run.txt: unpacked " + $unpackedText + ", free " + $freeText + ", models in the package: " + $bundledKind)
     $files = @(Get-ChildItem -LiteralPath $appDir -Recurse -File).Count
     Say "stage" ($files.ToString() + " files")
 
@@ -669,5 +838,9 @@ finally {
 }
 
 $results = Test-Zip $zip
+if ($RunTests) {
+    $results["selftest"] = Invoke-SourceTests "src/CogniCustos.Selftest" "selftest" $out
+    $results["ui-tests"] = Invoke-SourceTests "tools/CogniCustos.Ui.Tests" "ui-tests" $out
+}
 Write-Report (Join-Path $out "release-check.txt") $release $zip $files $results $commandLine
 if (Test-AllPassed $results) { Write-Host ("OK " + (Split-Path -Leaf $zip)) } else { Fail "a check in the new folder did not pass; see release-check.txt" }

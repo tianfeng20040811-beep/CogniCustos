@@ -34,7 +34,8 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
         _model = model;
         Temperature = temperature;
         NumPredict = numPredict;
-        _http = handler is null ? new HttpClient() : new HttpClient(handler);
+        // design 45, 1-7 C: every request stamps the time for Settings > Offline and network
+        _http = new HttpClient(CogniCustos.Core.NetworkContacts.Counting(CogniCustos.Core.NetworkContacts.Ollama, handler));
         _http.BaseAddress = new Uri(BaseUrl + "/");
         _http.Timeout = TimeSpan.FromSeconds(120);
     }
@@ -117,6 +118,12 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
     public Task<string> CompleteConstrainedAsync(string system, string user, ConstrainedOutput output, CancellationToken ct = default) =>
         PostAsync(ChatBody(_model, system, user, 0, output.MaxTokens, output.JsonSchema), ct);
 
+    /// <summary>
+    /// Room for the instruction, the examples and the talk: 4,096, which is what Ollama gives by itself, was too little for them, and the call was refused (12-26).
+    /// The same for every call: with another number the model would be loaded anew.
+    /// </summary>
+    public const int Context = 6144;
+
     /// <summary>The non-streamed <c>api/chat</c> body; <paramref name="jsonSchema"/> becomes <c>format</c> when given (design 22, R2).</summary>
     public static Dictionary<string, object> ChatBody(string model, string system, string user, double temperature, int numPredict, string? jsonSchema)
     {
@@ -128,7 +135,9 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
             ["model"] = model,
             ["stream"] = false,
             ["messages"] = messages,
-            ["options"] = new { temperature, num_predict = numPredict },
+            ["think"] = false,   // a model that can think aloud (Qwen3.5) answers at once; one that cannot takes no notice
+            // qwen3.5 comes from Ollama with a presence penalty of 1.5: names and days that stand in the prompt are then avoided, 83 % of 170 sentences understood instead of 88 % (12-26)
+            ["options"] = new { temperature, num_predict = numPredict, presence_penalty = 0, num_ctx = Context },
         };
         if (jsonSchema is not null)
         {
@@ -160,13 +169,13 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
         if (!resp.IsSuccessStatusCode)
         {
             _available = null;
-            throw new InvalidOperationException($"Ollama HTTP {(int)resp.StatusCode}: {Trim(text)}");
+            throw CogniCustos.Core.PlainErrors.Ollama((int)resp.StatusCode, Trim(text));
         }
 
         using var doc = JsonDocument.Parse(text);
         if (doc.RootElement.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content))
             return content.GetString() ?? "";
-        throw new InvalidOperationException("Ollama response carried no message.content");
+        throw CogniCustos.Core.PlainErrors.Ollama((int)resp.StatusCode, "no message.content");
     }
 
     /// <summary>
@@ -185,7 +194,8 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
             model = _model,
             stream = true,
             messages,
-            options = new { temperature = Temperature, num_predict = NumPredict }
+            think = false,
+            options = new { temperature = Temperature, num_predict = NumPredict, presence_penalty = 0, num_ctx = Context }
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "api/chat") { Content = JsonContent.Create(body) };
@@ -205,7 +215,7 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
         {
             _available = null;
             var error = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            throw new InvalidOperationException($"Ollama HTTP {(int)resp.StatusCode}: {Trim(error)}");
+            throw CogniCustos.Core.PlainErrors.Ollama((int)resp.StatusCode, Trim(error));
         }
 
         var answer = new StringBuilder();
@@ -216,7 +226,7 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
             if (line.Length == 0) continue;
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
-            if (root.TryGetProperty("error", out var err)) throw new InvalidOperationException("Ollama: " + Trim(err.ToString()));
+            if (root.TryGetProperty("error", out var err)) throw CogniCustos.Core.PlainErrors.Ollama(0, Trim(err.ToString()));
             if (root.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content)
                 && content.GetString() is { Length: > 0 } piece)
             {
@@ -230,6 +240,8 @@ public sealed class OllamaModelProvider : IStreamingModelProvider, IConstrainedM
                 static int Count(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
                 LastRun = new ModelRunStats(Ms(root, "load_duration"), Count(root, "prompt_eval_count"), Ms(root, "prompt_eval_duration"),
                     Count(root, "eval_count"), Ms(root, "eval_duration"));
+                // review 12-23, 6: it stopped at num_predict, not at its end
+                if (root.TryGetProperty("done_reason", out var reason) && reason.GetString() == "length" && AnswerMarks.Current is { } marks && answer.Length > 0) marks.Stopped.Add(answer.ToString());
                 break;
             }
         }

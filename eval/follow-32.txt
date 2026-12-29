@@ -1,0 +1,35 @@
+# Design 50, A: the two sets of 16 sentences the yes/no question is measured on (none of them was used to write the prompts).
+# UTF-8. Made-up inputs only. CogniCustos.Sample.exe --eval-follow eval\follow-32.txt
+# kind | what came before | the student's sentence | does it follow on
+guide | 到点提醒 | 能提前一天吗 | yes
+guide | 到点提醒 | 怎么关掉 | yes
+guide | 到点提醒 | 手机上会响吗 | yes
+guide | 到点提醒 | 一次最多出几张 | yes
+guide | 到点提醒 | 关了程序还会提醒吗 | yes
+guide | 到点提醒 | 为什么昨天那个没提醒我 | yes
+guide | 到点提醒 | can I change the time | yes
+guide | 到点提醒 | 那逾期的呢 | yes
+guide | 到点提醒 | 牛顿迭代法怎么收敛 | no
+guide | 到点提醒 | 明天几点上课 | no
+guide | 到点提醒 | 好，明白了 | no
+guide | 到点提醒 | 你觉得我该先复习哪一章 | no
+guide | 到点提醒 | 昨天那份讲义讲到哪了 | no
+guide | 到点提醒 | 外面下雨了吗 | no
+guide | 到点提醒 | 操作系统里的中断是什么 | no
+guide | 到点提醒 | how many credits is this course | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 主讲人叫什么 | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 有没有吃的 | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 最晚什么时候报名 | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 在哪个厅 | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 讲多久 | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | is registration needed | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 那天是星期几 | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 上面写了几点结束 | yes
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 食堂今天开到几点 | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 归并排序的复杂度是多少 | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 我这周交了几份作业 | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 帮我想个自我介绍的开头 | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 谢啦 | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 明早会不会降温 | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | 老师最近有没有发邮件 | no
+picture | Career Talk by Ms Lee. Thursday, 14 January 2027, 3:00 pm to 4:30 pm. Dewan Kuliah A. Register by 10 January. Light refreshments provided. | what is a primary key | no

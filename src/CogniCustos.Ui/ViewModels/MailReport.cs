@@ -5,11 +5,14 @@ using CogniCustos.Ui.Mvvm;
 namespace CogniCustos.Ui.ViewModels;
 
 /// <summary>Design 11, F10: one row of "这次读到的邮件": subject, sender and time, and what became of it.</summary>
-public sealed class MailReportRow
+public sealed class MailReportRow : ObservableObject
 {
+    private MailListedInfo? _listed;
+
     public MailReportRow(MailReadItem item, Action<string> open)
     {
         Item = item;
+        _listed = item.Listed;
         OpenCommand = new RelayCommand(() => open(item.Key));
     }
 
@@ -17,7 +20,8 @@ public sealed class MailReportRow
     public string Subject => Item.Subject;
     public string FromLine => MailText.Sender(Item.SenderName, Item.SenderAddress) + " · "
                               + (Item.SentAt is { } at ? MailText.When(at, DateTime.Now) : Localizer.Get("Mail.Sent.Unknown"))
-                              + (Item.Attachments > 0 ? " · " + string.Format(Localizer.Get("Mail.Report.Attach"), Item.Attachments) : string.Empty);
+                              + (Item.Attachments > 0 && Files is null ? " · " + string.Format(Localizer.Get("Mail.Report.Attach"), Item.Attachments) : string.Empty)
+                              + (Item.AdWord is { } word ? " · " + string.Format(Localizer.Get("Mail.AdWords.Because"), word) : string.Empty); // design 48, 4-6 c
     public string Verdict => Localizer.Get("Mail.Report.Verdict." + Item.Verdict);
     public bool IsCard => Item.Verdict == MailVerdict.Card;
     public bool IsNotCard => !IsCard;
@@ -26,42 +30,74 @@ public sealed class MailReportRow
     // design 28, R25: a mail from an important sender has a small tag and two more lines
     public bool IsListed => Item.Listed is not null;
     public string ListedTag => Localizer.Get("Mail.Tag.Listed");
-    public string TopicLine => Item.Listed is { } l ? MailListedText.TopicLine(l) : string.Empty;
+
+    // design 55, R19: the sender's own mark (never on advertising, ruling ㉗); these rows come first (ruling ㉙)
+    public bool IsFlagged => Item.SenderFlagged && Item.Verdict != MailVerdict.Promo;
+    public string FlagText => Localizer.Get("Mail.Flag");
+    public string TopicLine => _listed is { } l ? MailListedText.TopicLine(l) : string.Empty;
     public string FactsLine => Item.Listed is { } l ? MailListedText.FactsLine(l) : string.Empty;
+
+    // design 49, 5-2 R9: a summary in another language than the interface's can be written again
+    public MailSummaryRewrite? Rewrite { get; private set; }
+
+    public void UseRewrite(Func<string, Task<MailListedInfo?>>? rewrite)
+    {
+        if (rewrite is null || _listed is null) return;
+        Rewrite = new MailSummaryRewrite(Item.Key, _listed, rewrite, now =>
+        {
+            _listed = now;
+            OnPropertyChanged(nameof(TopicLine));
+        });
+    }
+
+    // design 48, 4-6 d: the tag on a mail from an unknown sender, under the row, with 「不是」 beside it
+    public bool HasDoubt => Item.Doubt != MailDoubt.None;
+    public bool DoubtIsCareful => Item.Doubt == MailDoubt.Suspicious;
+    public string DoubtText => MailText.Doubt(Item.Doubt);
+    public string DoubtWhy => MailText.DoubtWhy(Item.Doubt);
+    public RelayCommand? NotDoubtCommand { get; init; }
 
     // design 28, ruling 3: a mail that needs a reply can become one task proposal
     public bool IsReply => Item.Listed?.Topic == MailTopic.Reply;
     public MailReplyTask? ReplyTask { get; init; }
+
+    // design 55, step 4: the mail's files under its row, folded to one line at first (its head counts them, so the line above
+    // does not); open stays open through a language switch
+    public MailFilesViewModel? Files { get; init; }
+    public bool HasFiles => Files is not null;
+    public bool FilesOpen { get; set; }
 }
 
 /// <summary>Design 28, ruling 3: 「记成任务」 on one mail; after a click it says where the proposal went, or why it did not.</summary>
 public sealed class MailReplyTask : ObservableObject
 {
     private readonly Func<string, string, string?> _propose;
-    private string _state = string.Empty;
+    private string? _error;
+    private bool _made;
 
     public MailReplyTask(string key, string subject, Func<string, string, string?> propose)
     {
         Key = key;
         Subject = subject;
         _propose = propose;
-        Command = new RelayCommand(Make, () => _state.Length == 0);
+        Command = new RelayCommand(Make, () => CanMake);
     }
 
     public string Key { get; }
     public string Subject { get; }
     public RelayCommand Command { get; }
     public string Text => Localizer.Get("Mail.Reply.MakeTask");
-    public string State => _state;
-    public bool HasState => _state.Length > 0;
-    public bool CanMake => _state.Length == 0;
+    public string State => _error ?? (_made ? Localizer.Get("Mail.Reply.Done") : string.Empty);
+    public bool HasState => State.Length > 0;
+    public bool CanMake => !HasState;
 
     public event Action? Made;
 
     private void Make()
     {
         var error = _propose(Key, string.Format(Localizer.Get("Mail.Reply.TaskTitle"), Subject));
-        _state = error ?? Localizer.Get("Mail.Reply.Done");
+        _error = error;
+        _made = error is null;
         foreach (var name in new[] { nameof(State), nameof(HasState), nameof(CanMake) }) OnPropertyChanged(name);
         Command.RaiseCanExecuteChanged();
         if (error is null) Made?.Invoke();
@@ -69,22 +105,42 @@ public sealed class MailReplyTask : ObservableObject
 }
 
 /// <summary>Design 28, R26: one mail under its entry in 「按发件人看」.</summary>
-public sealed class MailSenderMailRow
+public sealed class MailSenderMailRow : ObservableObject
 {
+    private MailListedInfo _listed;
+
     public MailSenderMailRow(MailSenderMail mail, Action<string> open)
     {
         Mail = mail;
+        _listed = mail.Listed;
         OpenCommand = new RelayCommand(() => open(mail.Key));
     }
 
     public MailSenderMail Mail { get; }
     public string Subject => Mail.Subject;
     public string FromLine => Mail.SenderAddress + " · " + (Mail.SentAt is { } at ? MailText.When(at, DateTime.Now) : Localizer.Get("Mail.Sent.Unknown"));
-    public string TopicLine => MailListedText.TopicLine(Mail.Listed);
+    public string TopicLine => MailListedText.TopicLine(_listed);
     public string FactsLine => MailListedText.FactsLine(Mail.Listed);
     public string State => MailListedText.CardState(Mail.Listed.Card, Mail.Verdict);
     public RelayCommand OpenCommand { get; }
     public string OpenText => Localizer.Get("Mail.Report.Open");
+
+    // design 55, R19: the sender's own mark (never on advertising, ruling ㉗); these mails come first under their sender (ruling ㉙)
+    public bool IsFlagged => Mail.SenderFlagged && Mail.Verdict != MailVerdict.Promo;
+    public string FlagText => Localizer.Get("Mail.Flag");
+    /// <summary>Design 49, 5-2 R9: as in <see cref="MailReportRow"/>.</summary>
+    public MailSummaryRewrite? Rewrite { get; private set; }
+
+    public void UseRewrite(Func<string, Task<MailListedInfo?>>? rewrite)
+    {
+        if (rewrite is null) return;
+        Rewrite = new MailSummaryRewrite(Mail.Key, _listed, rewrite, now =>
+        {
+            _listed = now;
+            OnPropertyChanged(nameof(TopicLine));
+        });
+    }
+
     public bool IsReply => Mail.Listed.Topic == MailTopic.Reply;
     public MailReplyTask? ReplyTask { get; init; }
 }
@@ -94,11 +150,14 @@ public sealed class MailSenderGroupRow : ObservableObject
 {
     private bool _expanded;
 
-    public MailSenderGroupRow(MailSenderGroup group, Action<string> open, Func<string, string, MailReplyTask?>? reply = null)
+    public MailSenderGroupRow(MailSenderGroup group, Action<string> open, Func<string, string, MailReplyTask?>? reply = null,
+        Func<string, Task<MailListedInfo?>>? rewrite = null)
     {
         Group = group;
-        Mails = group.Mails.Select(m => new MailSenderMailRow(m, open)
+        Mails = group.Mails.OrderByDescending(m => m.SenderFlagged && m.Verdict != MailVerdict.Promo) // design 55, R19 (ruling ㉙)
+            .Select(m => new MailSenderMailRow(m, open)
             { ReplyTask = m.Listed.Topic == MailTopic.Reply ? reply?.Invoke(m.Key, m.Subject) : null }).ToList();
+        foreach (var mail in Mails) mail.UseRewrite(rewrite);
         ToggleCommand = new RelayCommand(() => Expanded = !Expanded);
     }
 
@@ -198,15 +257,24 @@ public sealed class MailReportViewModel : ObservableObject
     /// <summary>Design 28, ruling 3: how a reply task is proposed (the shell sets it); none means no button.</summary>
     public Func<string, string, string?>? ProposeReply { get; set; }
 
+    /// <summary>Design 49, 5-2 R9: how one kept summary is written again (the shell sets it); none means no button.</summary>
+    public Func<string, Task<MailListedInfo?>>? RewriteSummary { get; set; }
+
+    /// <summary>Design 48, 4-6 d: 「不是」 on a row (the shell sets it); the address of its sender.</summary>
+    public Action<string>? TrustSender { get; set; }
+
     /// <summary>A reply task was proposed: the shell reloads To confirm.</summary>
     public event Action? ReplyMade;
+
+    private readonly Dictionary<string, MailReplyTask> _replies = new(StringComparer.Ordinal);
 
     private MailReplyTask? ReplyFor(string key, string subject)
     {
         if (ProposeReply is null) return null;
+        if (_replies.TryGetValue(key, out var made)) return made;   // the row is new, what the student did with the mail is not
         var task = new MailReplyTask(key, subject, ProposeReply);
         task.Made += () => ReplyMade?.Invoke();
-        return task;
+        return _replies[key] = task;
     }
 
     /// <summary>Design 28, R26: where the by-sender groups come from (the shell sets it).</summary>
@@ -220,6 +288,7 @@ public sealed class MailReportViewModel : ObservableObject
 
     private void LoadGroups()
     {
+        var opened = Groups.Where(g => g.Expanded).Select(g => g.Group.Entry).ToHashSet(StringComparer.Ordinal);
         Groups.Clear();
         IReadOnlyList<MailSenderGroup> groups;
         try
@@ -231,7 +300,8 @@ public sealed class MailReportViewModel : ObservableObject
             groups = [];
         }
 
-        foreach (var group in groups) Groups.Add(new MailSenderGroupRow(group, _openMail ?? (_ => { }), ReplyFor));
+        foreach (var group in groups)
+            Groups.Add(new MailSenderGroupRow(group, _openMail ?? (_ => { }), ReplyFor, RewriteSummary) { Expanded = opened.Contains(group.Entry) });
     }
 
     public bool IsOpen
@@ -258,20 +328,40 @@ public sealed class MailReportViewModel : ObservableObject
 
     public RelayCommand CloseCommand { get; }
 
-    public void Open(MailReadResult read, IReadOnlyList<MailReadItem> items, Action<string> openMail)
+    /// <param name="filesOf">Design 55: the files of a mail, or null when it has none listed (old mails, a source without files).</param>
+    public void Open(MailReadResult read, IReadOnlyList<MailReadItem> items, Action<string> openMail, Func<string, MailFilesViewModel?>? filesOf = null)
     {
+        // the sorting round that ends in the background fills this page again while the student reads it (design 28, R25): what they
+        // opened stays open (review 12-24: the folded ads and the senders closed by themselves)
+        var again = IsOpen && _read?.ReadId == read.ReadId;
+        if (!again)
+        {
+            _replies.Clear();
+            Groups.Clear();
+            AdsOpen = false;
+        }
+
         _read = read;
         _openMail = openMail;
-        var ordered = items.OrderBy(i => i.SentAt is null).ThenByDescending(i => i.SentAt).ToList();
+        // design 55, R19 (ruling ㉙): the ones the sender marked important first, then newest first; advertising is never moved
+        var ordered = items.OrderByDescending(i => i.SenderFlagged && i.Verdict != MailVerdict.Promo)
+            .ThenBy(i => i.SentAt is null).ThenByDescending(i => i.SentAt).ToList();
         _more = Math.Max(0, ordered.Count - MaxRows);
         Rows.Clear();
         AdRows.Clear();
         foreach (var item in ordered.Take(MaxRows))
-            (item.Verdict == MailVerdict.Promo ? AdRows : Rows).Add(new MailReportRow(item, openMail)
-                { ReplyTask = item.Listed?.Topic == MailTopic.Reply ? ReplyFor(item.Key, item.Subject) : null });
-        AdsOpen = false;
+        {
+            var row = new MailReportRow(item, openMail)
+            {
+                ReplyTask = item.Listed?.Topic == MailTopic.Reply ? ReplyFor(item.Key, item.Subject) : null,
+                NotDoubtCommand = item.Doubt == MailDoubt.None ? null : new RelayCommand(() => TrustSender?.Invoke(item.SenderAddress)),
+                // design 55, R26: a mail with cloud-drive links and no files has the section as well
+                Files = item.Verdict != MailVerdict.Promo && (item.Attachments > 0 || item.CloudLinks > 0) ? filesOf?.Invoke(item.Key) : null,
+            };
+            row.UseRewrite(RewriteSummary);
+            (item.Verdict == MailVerdict.Promo ? AdRows : Rows).Add(row);
+        }
         IsOpen = true;
-        if (_bySender) LoadGroups();
         RefreshText();
     }
 
@@ -287,7 +377,7 @@ public sealed class MailReportViewModel : ObservableObject
         {
             var rows = list.ToList();
             list.Clear();
-            foreach (var row in rows) list.Add(row);
+            foreach (var row in rows) list.Add(row); // a row added again reads its words, its files' too, in the new language
         }
 
         if (_bySender) LoadGroups();

@@ -26,6 +26,9 @@ public sealed class ImageAttachment
     public byte[]? Png { get; private set; }
     public string SizeText => $"{Width}×{Height}";
 
+    /// <summary>Design 48, 4-9, R3: the picture itself was on the clipboard (a screenshot just taken), not a file.</summary>
+    public bool Pasted { get; init; }
+
     /// <summary>The bytes are dropped once the turn ends (R3).</summary>
     public void Release() => Png = null;
 }
@@ -39,6 +42,13 @@ public sealed partial class ShellViewModel
     /// </summary>
     public void OpenFromAnswer(string? open)
     {
+        // design 50, A7: "去设置" under an answer about mail or the portal; 12-24: under one about how early a reminder comes
+        if (open is "set:mail" or "set:portal" or "set:reminders")
+        {
+            OpenSettingsSection(open == "set:mail" ? "Section.EmailRetrieval" : open == "set:portal" ? "Section.Portal" : "Section.Notifications");
+            return;
+        }
+
         const string day = "cal:day:";
         if (open is null || !open.StartsWith(day, StringComparison.Ordinal)
             || !DateTime.TryParseExact(open[day.Length..], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
@@ -55,6 +65,17 @@ public sealed partial class ShellViewModel
     private bool _readingImage;
     private ImageInputInfo _imageInfo = ImageInputInfo.Unsupported;
     private CancellationTokenSource? _imageCancel;
+
+    /// <summary>A picture was read in this run, so the model is loaded: "第一次要加载模型" would no longer be true.</summary>
+    private bool _imageWasRead;
+
+    /// <summary>Real window 12-23, item 37: past half a minute it no longer says "可能要半分钟", and only the first picture says "第一次".</summary>
+    public string ImageWaitNote(int seconds) => seconds switch
+    {
+        >= 30 => " " + Localizer.Get("Assistant.Image.StillReading"),
+        >= 5 when !_imageWasRead => " " + Localizer.Get("Assistant.Image.FirstLoad"),
+        _ => string.Empty,
+    };
     private RelayCommand? _removeImage;
     private RelayCommand? _cancelImage;
 
@@ -159,11 +180,12 @@ public sealed partial class ShellViewModel
         ImageNotice = _imageInfo.State switch
         {
             ImageInputState.NotRunning => Localizer.Get("Composer.Image.NotRunning"),
+            ImageInputState.NotFound => Localizer.Get("Composer.Image.NotFound"),
             ImageInputState.NotInstalled => string.Format(Localizer.Get("Composer.Image.NotInstalled"), _imageInfo.Model.Length > 0 ? _imageInfo.Model : "qwen3-vl:2b"),
             ImageInputState.NotLocal => string.Format(Localizer.Get("Composer.Image.NotLocal"), _imageInfo.Address),
             _ => Localizer.Get("Composer.Image.Unsupported"),
         };
-        ImageNoticeHasSettings = _imageInfo.State is ImageInputState.NotRunning or ImageInputState.NotInstalled or ImageInputState.NotLocal;
+        ImageNoticeHasSettings = _imageInfo.State is ImageInputState.NotRunning or ImageInputState.NotFound or ImageInputState.NotInstalled or ImageInputState.NotLocal;
         return false;
     }
 
@@ -200,14 +222,14 @@ public sealed partial class ShellViewModel
             Picture = image.Thumbnail,
             // user test 12-07: a press on the small picture shows it large; the copy lives in memory only (R3, changed)
             PictureBytes = png,
+            PictureName = image.Name,
+            OnlyPicture = text.Length == 0,
         };
-        Chat.Add(question);
         var pending = new ChatMessage(ChatRole.Assistant, string.Format(Localizer.Get("Assistant.Image.Reading"), 0), isPending: true)
         {
             CanCancelImage = true,
         };
-        Chat.Add(pending);
-        OnPropertyChanged(nameof(ChatIsEmpty));
+        AddTurn(question, pending);
 
         IsReadingImage = true;
         var cancel = _imageCancel = new CancellationTokenSource();
@@ -222,7 +244,7 @@ public sealed partial class ShellViewModel
                 var seconds = (int)(DateTime.Now - started).TotalSeconds;
                 pending.Text = string.Format(Localizer.Get("Assistant.Image.Reading"), seconds)
                                // design 22a, G8: past 5 seconds it says why it may take a while
-                               + (seconds >= 5 ? " " + Localizer.Get("Assistant.Image.FirstLoad") : string.Empty);
+                               + ImageWaitNote(seconds);
             };
             timer.Start();
         }
@@ -231,22 +253,37 @@ public sealed partial class ShellViewModel
         var progress = new Progress<ImageAskProgress>(p =>
         {
             if (p.Stage != ImageAskStage.Read) return;
+            _imageWasRead = true;
             question.PictureText = p.Text;
             question.PictureTruncated = p.Truncated;
             // a report posted after the answer arrived must not cover it
             if (!pending.IsPending) return;
             pending.CanCancelImage = false;
-            pending.Text = Localizer.Get("Assistant.Thinking");
+            pending.Text = TurnText(pending);
+            // read: from here on 「停下」 stops the answer, where 「取消识别」 stopped the reading (12-23)
+            ArmStop(pending, cancel);
+            TickWaiting(DateTime.Now);
         });
 
+        var before = BeforeTurn(pending);
         AssistantReply? reply;
         try
         {
-            reply = await _source.AskWithImageAsync(text, png, progress, cancel.Token).ConfigureAwait(true);
+            reply = await _source.AskWithImageAsync(text, png, progress, cancel.Token, image.Name, image.Pasted).ConfigureAwait(true);
+            if (pending.IsStopping && !DoneAnyway(reply))
+            {
+                ShowStopped(pending, text, before);
+                return;
+            }
+        }
+        catch (Exception) when (pending.IsStopping)
+        {
+            ShowStopped(pending, text, before);
+            return;
         }
         catch (Exception ex)
         {
-            reply = new AssistantReply(ex.Message, []);
+            reply = new AssistantReply(Localizer.Reason(ex), []);
         }
         finally
         {
@@ -258,11 +295,12 @@ public sealed partial class ShellViewModel
 
         pending.CanCancelImage = false;
         pending.InboxLink = reply?.PendingReference is not null;
-        pending.SetChoices(ChoicesBesideCards(reply), Ask); // #19: the picture's date and the student's differ; [C12] 40, 3-2
+        pending.SetChoices(ChoicesBesideCards(reply), PressChoice); // #19: the picture's date and the student's differ; [C12] 40, 3-2
         pending.SetTranslate(reply?.TranslateTo, TranslatorFor(reply)); // design 23, R19
         pending.ClashLine = reply?.ClashLine; // design 31, R12: under the answer, not in it
         ShowAnswer(pending, reply?.Answer ?? Localizer.Get("Assistant.NoAnswer"),
             reply is null || reply.Notes.Count == 0 ? null : string.Join("\n", reply.Notes));
         ShowCards(pending, reply); // [C12] design 22, 4.1: the card the picture put under To confirm (read again just above)
+        TurnArrived(pending, reply, answered: !string.IsNullOrWhiteSpace(reply?.Answer)); // design 32, R5
     }
 }

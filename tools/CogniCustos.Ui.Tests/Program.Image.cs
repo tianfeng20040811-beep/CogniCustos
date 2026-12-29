@@ -64,6 +64,39 @@ internal static partial class Program
                 $"answer '{answer.Text}' link {answer.InboxLink} attached {shell.HasAttachment} reading {shell.IsReadingImage}");
         });
 
+        Test("a_pasted_picture_is_sent_as_pasted_and_its_card_says_what_day_tomorrow_was_counted_from", (_, _) =>
+        {
+            // design 48, 4-9, R3: the picture's own kind goes with it, one by one
+            var source = new DemoShellDataSource();
+            var shell = new ShellViewModel(source);
+            foreach (var pasted in new[] { true, false })
+            {
+                var picture = MadeUpPicture();
+                shell.AttachImage(new ImageAttachment(picture.Name, picture.Width, picture.Height, picture.Png!) { Pasted = pasted });
+                shell.SubmitInputCommand.Execute(null);
+                PumpUntil(() => shell.Chat.LastOrDefault(m => m.IsAssistant) is { IsPending: false } && !shell.IsReadingImage);
+                Check(source.DemoImagePasted == pasted, $"sent as pasted: {source.DemoImagePasted}, attached as pasted: {pasted}");
+            }
+
+            // the card's line: the message's own date, the day the student gave, or today for a pasted picture that shows none
+            var was = Localizer.Current;
+            try
+            {
+                foreach (var language in new[] { Localizer.Chinese, Localizer.English })
+                {
+                    Localizer.SetLanguage(language);
+                    var (sent, day) = (DateTime.Today.AddDays(-1), DateTime.Today);
+                    foreach (var (basis, key) in new[] { ("row", "Inbox.Caution.SentRow"), ("told", "Inbox.Caution.SentTold"), ("pasted", "Inbox.Caution.SentPasted") })
+                    {
+                        var lines = ImageCautions.Of(new CardOrigin("明天", basis, sent, day, "15:00", false, false, false, false, false));
+                        Check(lines is [var line] && line == string.Format(Localizer.Get(key), "明天", WhenText.Date(sent), WhenText.Date(day)) && line.Contains(WhenText.Date(sent), StringComparison.Ordinal)
+                              && line.Contains(WhenText.Date(day), StringComparison.Ordinal), $"{language} {basis}: {string.Join(" | ", lines)}");
+                    }
+                }
+            }
+            finally { Localizer.SetLanguage(was); }
+        });
+
         Test("slash_command_with_a_picture_is_not_sent", (vm, _) =>
         {
             vm.AttachImage(MadeUpPicture());

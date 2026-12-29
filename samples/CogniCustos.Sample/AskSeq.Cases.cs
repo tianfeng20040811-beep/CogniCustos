@@ -45,6 +45,9 @@ public static partial class AskSeq
         var home = AppRuntime.Home();
         var (runtime, vision) = AppRuntime.Build(home);
         var models = runtime.Models.All.Where(m => m.Role == ModelRole.Reasoning && OnDevice.Is(m)).ToList();
+        var gold = Environment.GetEnvironmentVariable("CC_CASE_GOLD") is { Length: > 0 } readings ? new GoldModel(readings) : null;
+        if (gold is not null) models = [gold];
+        else if (Environment.GetEnvironmentVariable("CC_CASE_CACHE") is { Length: > 0 } kept) models = [.. models.Select(m => (IModelProvider)new CachedModel(m, kept))];
         // design 34, 5.5 and FB-21: the same first lines as the other evaluation commands
         Console.WriteLine($"build : {Measure.BuildId()}");
         Console.WriteLine($"model : {string.Join(", ", models.Select(m => m.Id))}; {(fixtureText ? "pictures from the fixtures, no vision model" : "vision " + vision.ActiveModel)}");
@@ -71,6 +74,7 @@ public static partial class AskSeq
         }
 
         using var stand = new StandInOllama();
+        var warmed = false;
         var passed = 0;
         var run = 0;
         foreach (var c in cases.Where(c => (only is null || only.Contains(c.Id)) && !scripted.Contains(c.Id)))
@@ -80,13 +84,28 @@ public static partial class AskSeq
             try { if (Directory.Exists(own)) Directory.Delete(own, true); } catch { /* reused */ }
             var rt = CogniCustosRuntime.Create(own);
             foreach (var m in models) rt.AddModel(m);
+            if (Environment.GetEnvironmentVariable("CC_CASE_BESIDE") is { Length: > 0 } beside) rt.ReadsBeside = beside == "1";
+            if (int.TryParse(Environment.GetEnvironmentVariable("CC_CASE_EXAMPLES"), out var examples)) rt.Examples = examples;
+            if (double.TryParse(Environment.GetEnvironmentVariable("CC_CASE_UNDERSTANDS"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var from)) rt.UnderstandsFrom = from;   // trying a smaller model with the first step
+            if (double.TryParse(Environment.GetEnvironmentVariable("CC_CASE_LIMIT"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var seconds)) rt.MeaningLimit = rt.GuidePickLimit = rt.GuidePickFirstLimit = TimeSpan.FromSeconds(seconds);   // how good it is, however slow the computer
+            if (!warmed && models.Any(m => m.Id.StartsWith("builtin:", StringComparison.Ordinal)))
+            {
+                // the window does this when the cursor first enters the box
+                warmed = true;
+                var ready = System.Diagnostics.Stopwatch.StartNew();
+                rt.WarmUpAllowed = true;
+                rt.WarmUpFrameAsync().GetAwaiter().GetResult();
+                rt.WarmUpAllowed = false;
+                Console.WriteLine($"ready : the instruction in {ready.ElapsedMilliseconds} ms ({LlamaModelProvider.LastFramePath})");
+            }
+
             rt.Ocr = runtime.Ocr;   // design 22a, G7.1: one built-in reader for the run (a case's "ocr off" turns it off)
             var clock = CalendarCases.DefaultToday;
             rt.FrameClock = () => clock;
             rt.Log += line =>
             {
-                if (line.StartsWith("intent frame", StringComparison.Ordinal) || line.StartsWith("tool ", StringComparison.Ordinal)
-                    || line.StartsWith("agent:", StringComparison.Ordinal))
+                if (Environment.GetEnvironmentVariable("CC_CASE_LOG") == "all" || line.StartsWith("intent frame", StringComparison.Ordinal) || line.StartsWith("meaning", StringComparison.Ordinal) || line.StartsWith("several things", StringComparison.Ordinal) || line.StartsWith("tool ", StringComparison.Ordinal)
+                    || line.StartsWith("agent:", StringComparison.Ordinal) || line.StartsWith("own answer", StringComparison.Ordinal) || line.StartsWith("a text:", StringComparison.Ordinal) || line.StartsWith("guide page", StringComparison.Ordinal))
                     Console.WriteLine("    log    : " + line.Replace('\n', ' '));
             };
             Console.WriteLine($"=== {c.Id} {c.Title}");
@@ -94,11 +113,13 @@ public static partial class AskSeq
             var problems = CalendarCases.RunAsync(c, rt, fixtures,
                 turn =>
                 {
+                    Cool();
                     clock = turn.Today ?? clock;
+                    if (gold is not null) gold.Now = $"{c.Id}.{c.Turns.IndexOf(turn) + 1}";
                     rt.Ocr = turn.Ocr == "off" ? null : runtime.Ocr;
                     rt.Vision = turn.Vision switch
                     {
-                        "off" => new OllamaVisionModel("http://127.0.0.1:9"),
+                        "off" => new OllamaVisionModel("http://127.0.0.1:9") { Installed = () => true }, // the same words on a PC with no Ollama
                         "none" => new OllamaVisionModel(stand.Url("none")),
                         "empty" => new OllamaVisionModel(stand.Url("empty")),
                         _ => vision,
@@ -126,6 +147,7 @@ public static partial class AskSeq
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         }
 
+        foreach (var m in models.OfType<CachedModel>()) Console.WriteLine($"kept     : {m.Id} asked {m.Asked}, known before {m.Known}");
         Console.WriteLine($"cases    : {passed}/{run} passed");
         return passed == run ? 0 : 1;
     }

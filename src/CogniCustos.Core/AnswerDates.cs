@@ -23,7 +23,9 @@ public static class AnswerDates
     /// <summary>R10: "12月18日 周五" / "Fri 18 Dec", counted from the turn's today.</summary>
     public static string Day(DateTime day) => Day(day, TurnClock.Today);
 
-    public static string Day(DateTime day, DateTime today, string? code = null) => En(code)
+    public static string Day(DateTime day, DateTime today, string? code = null) => Ms(code)
+        ? MalayDates.Day(day, NeedsYear(day, today))
+        : En(code)
         ? $"{day.ToString("ddd", Invariant)} {Date(day, today, "en")}"
         : $"{Date(day, today, "zh")} {RelativeDates.ZhWeekdays[(int)day.DayOfWeek]}";
 
@@ -31,7 +33,9 @@ public static class AnswerDates
     public static string Date(DateTime day, DateTime today, string? code = null) => Date(day, today, code, false);
 
     /// <summary>C02, T30: <paramref name="withYear"/> writes the year whatever R11 says, when the year is the question.</summary>
-    public static string Date(DateTime day, DateTime today, string? code, bool withYear) => En(code)
+    public static string Date(DateTime day, DateTime today, string? code, bool withYear) => Ms(code)
+        ? MalayDates.Date(day, withYear || NeedsYear(day, today))
+        : En(code)
         ? day.ToString(withYear || NeedsYear(day, today) ? "d MMM yyyy" : "d MMM", Invariant)
         : (withYear || NeedsYear(day, today) ? $"{day.Year}年" : "") + $"{day.Month}月{day.Day}日";
 
@@ -47,13 +51,16 @@ public static class AnswerDates
     public static string When(DateTime day, string? start, string? end, bool allDay, DateTime? today = null, string? code = null)
     {
         var en = En(code);
-        var time = allDay || string.IsNullOrEmpty(start) ? (en ? "all day" : "全天") : Range(start, end);
+        var time = allDay || string.IsNullOrEmpty(start) ? (Ms(code) ? "sepanjang hari" : en ? "all day" : "全天") : Range(start, end);
         return Day(day, today ?? TurnClock.Today, code) + (en ? ", " : " ") + time;
     }
 
     /// <summary>R11: when something happened, without a weekday: "12月18日 14:05" / "18 Dec, 14:05".</summary>
     public static string Stamp(DateTime at, DateTime? today = null, string? code = null) =>
         Date(at, today ?? TurnClock.Today, code) + (En(code) ? ", " : " ") + Clock(at);
+
+    // design 49, 5-2 R5: "en" is also what a Malay turn counts as (PromptLanguage.Code), so an "en" passed along is Malay in one
+    private static bool Ms(string? code) => En(code) && PromptLanguage.AnswerMalay;
 
     private static bool En(string? code) => (code ?? PromptLanguage.AnswerCode) == "en";
 }

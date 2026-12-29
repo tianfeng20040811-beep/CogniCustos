@@ -49,7 +49,7 @@ internal static partial class SelfCheck
             var day = today.AddDays(6).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             var blocks = runtime.Schedule.ListRangeAsync(day, day).GetAwaiter().GetResult();
             var tasksAfter = runtime.Tasks.ListAsync().GetAwaiter().GetResult().Count;
-            var confirmOk = confirmed && blocks.Any(b => b is { Start: "09:00", End: "11:00" } && b.Title.Contains("DK A")) && tasksAfter == tasksBefore + 1;
+            var confirmOk = confirmed && blocks.Any(b => b is { Start: "09:00", End: "11:00" } && PlannerTools.Shown(b).Contains("DK A")) && tasksAfter == tasksBefore + 1;
 
             // 7. nothing new the second time
             var again = source.MailReadAsync().GetAwaiter().GetResult();

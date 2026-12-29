@@ -1,9 +1,10 @@
 ﻿<#
   Design 33, 5.3 c: checks a .docx the reader exported (N3), without downloading or installing anything.
 
-  - 结构: the package opens; exactly the five parts of R31 in that order; every part is XML; word/document.xml has the
-    WordprocessingML root; every Override and both relationships point to a part in the package.
-  - Word: when App Paths\Winword.exe is registered, opens the file read-only through COM, reads the paragraph count, closes.
+  - 结构: the package opens; exactly the five parts of R31 and the settings part in that order; every part is XML;
+    word/document.xml has the WordprocessingML root; every Override and every relationship points to a part in the package.
+  - Word: when App Paths\Winword.exe is registered, opens the file read-only through COM, reads the paragraph count and
+    the compatibility mode (under 15 Word shows 「兼容性模式」), closes.
   - LibreOffice: when soffice.exe is found, converts it to PDF (headless) in a temporary folder and checks the PDF is over 1 KB.
 
   Prints one line: 结构 / Word / LibreOffice：通过、没过、没装 (each with a short reason). Exit code 0 only when the
@@ -16,7 +17,7 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $path = (Resolve-Path -LiteralPath $File).Path
-$parts = @("[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels")
+$parts = @("[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels", "word/settings.xml")
 $wordNs = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 function Test-Structure([string]$docx) {
@@ -37,8 +38,10 @@ function Test-Structure([string]$docx) {
             if ($o.LocalName -eq "Override" -and -not ($names -contains $o.GetAttribute("PartName").TrimStart("/"))) { return "没过（Override 指向不存在的部件）" }
         }
         $top = $xml["_rels/.rels"].DocumentElement.FirstChild.GetAttribute("Target")
-        $styles = "word/" + $xml["word/_rels/document.xml.rels"].DocumentElement.FirstChild.GetAttribute("Target")
-        if (-not ($names -contains $top) -or -not ($names -contains $styles)) { return "没过（关系指向不存在的部件）" }
+        if (-not ($names -contains $top)) { return "没过（关系指向不存在的部件）" }
+        foreach ($r in $xml["word/_rels/document.xml.rels"].DocumentElement.ChildNodes) {
+            if (-not ($names -contains ("word/" + $r.GetAttribute("Target")))) { return "没过（关系指向不存在的部件）" }
+        }
         return "通过"
     }
     finally { $zip.Dispose() }
@@ -58,7 +61,9 @@ function Test-Word([string]$docx) {
         # FileName, ConfirmConversions, ReadOnly, AddToRecentFiles
         $doc = $word.Documents.Open($docx, $false, $true, $false)
         $count = $doc.Paragraphs.Count
+        $mode = $doc.CompatibilityMode
         $doc.Close(0)
+        if ($mode -lt 15) { return "没过（兼容性模式 " + $mode + "）" }
         return "通过（" + $count + " 段）"
     }
     catch { return "没过（" + $_.Exception.Message + "）" }

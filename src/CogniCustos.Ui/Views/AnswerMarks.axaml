@@ -1,0 +1,23 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.AnswerMarks"
+             x:DataType="vm:ChatMessage">
+  <!-- design 32, section 4: right of the stamp; only under an answer that was saved (R5) -->
+  <StackPanel Orientation="Horizontal" IsVisible="{Binding CanMark}">
+    <Button Name="AnswerStar" Classes="icon" Width="32" Height="32" CommandParameter="{Binding}"
+            Command="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).StarCommand}"
+            ToolTip.Tip="{Binding StarTip}" AutomationProperties.Name="{Binding StarTip}">
+      <Panel>
+        <TextBlock Classes="glyph" Text="&#xE734;" FontSize="14" Foreground="{DynamicResource Text2}" IsVisible="{Binding !Starred}" />
+        <TextBlock Name="AnswerStarred" Classes="glyph" FontFamily="{DynamicResource IconFontFilled}" Text="&#xE735;" FontSize="14" Foreground="{DynamicResource Accent}" IsVisible="{Binding Starred}" />
+      </Panel>
+    </Button>
+    <Button Name="AnswerNoteButton" Classes="icon" Width="32" Height="32" CommandParameter="{Binding}"
+            Command="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).EditNoteCommand}"
+            ToolTip.Tip="{Binding UserNoteTip}" AutomationProperties.Name="{Binding UserNoteTip}">
+      <TextBlock Classes="glyph" Text="&#xE70F;" FontSize="14" Foreground="{DynamicResource Text2}" />
+    </Button>
+  </StackPanel>
+</UserControl>

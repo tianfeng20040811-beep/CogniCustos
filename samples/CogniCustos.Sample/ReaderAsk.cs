@@ -103,13 +103,19 @@ public static class ReaderAsk
         if (actionId is not null) return RunAction(reader, runtime, page, rect, actionId);
 
         var sw = Stopwatch.StartNew();
-        var answer = reader.AskAsync(page, rect[0], rect[1], rect[2], rect[3], question)
+        var answered = reader.AskCheckedAsync(page, rect[0], rect[1], rect[2], rect[3], question)
+            .ContinueWith(t => t.Exception?.InnerException is CogniCustos.Ui.ViewModels.ReaderAskFailedException none
+                ? new CogniCustos.Ui.ViewModels.ReaderAnswer($"({none.Status}) {none.Message}") : t.GetAwaiter().GetResult(), TaskScheduler.Default)
             .GetAwaiter().GetResult();
+        var answer = answered.Text;
 
         var trace = reader.LastAskTrace;
         Console.WriteLine($"trace: regionChars={trace.RegionChars} hadBox={trace.HadBox} regionPngBytes={trace.RegionPngBytes}");
         Console.WriteLine($"answer ({sw.ElapsedMilliseconds} ms, {answer.Length} chars):");
         Console.WriteLine(answer);
+        // design 23, R19 (S10): T4 under the answer and the language its button translates into
+        Console.WriteLine($"note   : {answered.Note}");
+        Console.WriteLine($"translate to: {(answered.TranslateTo.Length > 0 ? answered.TranslateTo : "-")}");
 
         // what "add to review sheet" would keep: the model's one-line key point, or the cut-out
         // fallback when no model writes one
@@ -142,6 +148,16 @@ public static class ReaderAsk
         Console.WriteLine(result.Text);
 
         var form = ReaderActionRules.Find(SettingsStore.Load(runtime.SettingsPath).Reader, actionId)?.Form;
+        // design 50, C12: what the reader does next with a text result that has no usable highlight marks
+        if (result.IsOk && form == ReaderActionCatalog.FormText && result.TranslateTo is null && actionId is not (ReaderActionCatalog.Quiz or ReaderActionCatalog.Translate))
+        {
+            var kept = CogniCustos.Ui.ViewModels.ReaderHighlights.Clean(result.Text);
+            var own = CogniCustos.Ui.ViewModels.ReaderHighlights.HasMarks(kept);
+            sw.Restart();
+            var marked = own || result.Cloud ? null : reader.MarkHighlightsAsync(kept, result.ModelId).GetAwaiter().GetResult();
+            var words = CogniCustos.Ui.ViewModels.ReaderHighlights.Find(marked ?? kept).Select(m => m.Words).ToList();
+            Console.WriteLine($"marks  : {(own ? "the model's own" : marked is not null ? "asked once more" : "none")}, {sw.ElapsedMilliseconds} ms, switch shown {reader.MarksHighlights || words.Count > 0}: {string.Join(" | ", words)}");
+        }
         // design 33, 7.3 (N2): how many steps the interface reads and how many numbers were hidden
         if (result.IsOk && form == ReaderActionCatalog.FormFlow)
         {

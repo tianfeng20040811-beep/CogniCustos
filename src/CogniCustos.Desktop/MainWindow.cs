@@ -292,15 +292,8 @@ public sealed class MainWindow : Window
 
         var save = MakeButton("保存并重连", () =>
         {
-            _settings = _settings with
-            {
-                OllamaBaseUrl = url.Text?.Trim() ?? _settings.OllamaBaseUrl,
-                OllamaModel = model.Text?.Trim() ?? _settings.OllamaModel,
-                PortalSidecarUrl = string.IsNullOrWhiteSpace(sidecar.Text) ? null : sidecar.Text!.Trim(),
-                CloudBaseUrl = string.IsNullOrWhiteSpace(cloudBase.Text) ? null : cloudBase.Text!.Trim(),
-                CloudModel = string.IsNullOrWhiteSpace(cloudModel.Text) ? null : cloudModel.Text!.Trim(),
-                CloudApiKey = string.IsNullOrWhiteSpace(cloudKey.Text) ? null : cloudKey.Text!.Trim()
-            };
+            // design 50, C13: a new address drops the file's old key text (39 Z2 R5)
+            _settings = OldHostSettings.Apply(_settings, url.Text, model.Text, sidecar.Text, cloudBase.Text, cloudModel.Text, cloudKey.Text);
             SettingsStore.Save(_settingsPath, _settings);
             Reconnect();
         });

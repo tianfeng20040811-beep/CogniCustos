@@ -76,6 +76,44 @@ internal static partial class Program
             }
         });
 
+        await Check("builtin: a Qwen3.5 file is found before the older 1.5B, the 4B before the 2B; the model the settings name stays first", () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "builtin-" + Guid.NewGuid().ToString("N")[..6]);
+            var bundled = Path.Combine(root, "app", "models");
+            Directory.CreateDirectory(Path.Combine(bundled, "builtin"));
+            var settings = Path.Combine(root, "state", "settings.json");
+            try
+            {
+                var local = new LocalModelService(new ModelRouter(), settings, Path.Combine(root, "data", "models"), bundledModelsRoot: bundled);
+                var found = new List<string?>();
+                foreach (var id in new[] { "qwen2.5-1.5b", "qwen3.5-2b", "qwen3.5-4b" })
+                {
+                    File.WriteAllText(Path.Combine(bundled, "builtin", LocalModelCatalog.ById(id)!.FileName), id);
+                    found.Add(local.FindBuiltIn()?.Choice.Id);
+                }
+
+                var (ok, _) = local.ChooseBuiltIn("qwen2.5-1.5b");
+                found.Add(local.FindBuiltIn()?.Choice.Id);
+                Console.WriteLine("      " + string.Join(", ", found));
+                return Task.FromResult(ok && found.SequenceEqual(["qwen2.5-1.5b", "qwen3.5-2b", "qwen3.5-4b", "qwen2.5-1.5b"]));
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        await Check("builtin: Qwen3.5 answers after a closed thinking part, Qwen2.5 as before; its rows are pinned to a commit with size and SHA-256", () =>
+        {
+            var old = ChatTemplates.For(Path.Combine("x", LocalModelCatalog.ById("qwen2.5-1.5b")!.FileName));
+            var rows = LocalModelCatalog.All.Where(c => c.Id.StartsWith("qwen3.5-", StringComparison.Ordinal)).ToList();
+            return Task.FromResult(old == ChatTemplates.QwenInstruct && rows.Count == 2
+                && rows.All(c => ChatTemplates.For(Path.Combine("x", c.FileName)) == old + "<think>\n\n</think>\n\n"
+                                 && System.Text.RegularExpressions.Regex.IsMatch(c.Url, "/resolve/[0-9a-f]{40}/" + System.Text.RegularExpressions.Regex.Escape(c.FileName) + "$")
+                                 && c.Bytes > 1_000_000_000 && c.Sha256 is { Length: 64 } && c.License == "Apache-2.0"
+                                 && Math.Abs(c.SizeGb - c.Bytes / 1024d / 1024 / 1024) < 0.06));
+        });
+
         await Check("builtin: found in the data folder first, then beside the program; an older 0.5B file still counts; deleting removes only the downloaded copy", () =>
         {
             var root = Path.Combine(AppContext.BaseDirectory, "builtin-" + Guid.NewGuid().ToString("N")[..6]);
@@ -99,7 +137,7 @@ internal static partial class Program
                                        && preferDefault is { Choice.Id: "qwen2.5-1.5b", Bundled: true }
                                        && deleted && !File.Exists(Path.Combine(data, "builtin", "qwen2.5-0.5b-instruct-q4_k_m.gguf"))
                                        && File.Exists(Path.Combine(bundled, "builtin", "qwen2.5-0.5b-instruct-q4_k_m.gguf")) && after is { Bundled: true }
-                                       && LocalModelCatalog.Default.Id == "qwen2.5-1.5b");
+                                       && LocalModelCatalog.Default.Id == "qwen3.5-2b");
             }
             finally
             {
@@ -120,13 +158,76 @@ internal static partial class Program
                 var (stallOk, stallMessage) = await new BuiltInModelInstaller(root, choice, TimeSpan.FromMilliseconds(300), stalled).InstallAsync();
                 using var cancel = new CancellationTokenSource(200);
                 var (cancelOk, _) = await new BuiltInModelInstaller(root, choice, TimeSpan.FromSeconds(30), new StubDownload(100, 10, true)).InstallAsync(null, cancel.Token);
+                // 12-24: pressed when every byte is there and its checksum is being worked out: "cancelled" was said and the file stayed
+                using var late = new CancellationTokenSource();
+                var (lateOk, _) = await new BuiltInModelInstaller(root, choice, handler: new StubDownload(100, 100, false, late.Cancel)).InstallAsync(null, late.Token);
                 var left = Directory.EnumerateFiles(Path.Combine(root, "builtin")).Any();
                 var good = await new BuiltInModelInstaller(root, choice, handler: new StubDownload(100, 100, false)).InstallAsync();
                 Console.WriteLine($"      stall: {stallMessage}");
-                return !shortOk && !leftAfterShort && !stallOk && !cancelOk && !left && good.Ok && File.Exists(Path.Combine(root, "builtin", choice.FileName));
+                return !shortOk && !leftAfterShort && !stallOk && !cancelOk && !lateOk && !left && good.Ok && File.Exists(Path.Combine(root, "builtin", choice.FileName));
             }
             finally
             {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        // design 60, section 7 item 6 (line B): the seven kinds of failure in both languages, never .NET's words; the built-in model
+        // (and so the speech models, the same installer) and the text reader say them, and the exception itself goes to the log
+        await Check("design 60, 7.6: a failed download says why in the student's words in both languages, never .NET's; the exception goes to download-errors.log", async () =>
+        {
+            var was = PromptLanguage.Code;
+            var root = Path.Combine(Scratch.Root, "dl-trouble-" + Guid.NewGuid().ToString("N")[..6]);
+            var problems = new List<string>();
+            try
+            {
+                const string Reach = "连不上下载的网站，请看看网络";
+                const string ReachEn = "The download site cannot be reached; check the network";
+                var kinds = new (Exception Ex, string Zh, string En)[]
+                {
+                    (new HttpRequestException("No such host is known."), Reach, ReachEn),
+                    (new System.Net.Sockets.SocketException(10051), Reach, ReachEn),
+                    (new HttpRequestException("Response status code does not indicate success: 404 (Not Found).", null, System.Net.HttpStatusCode.NotFound),
+                        "下载的网站没有给出文件（404）", "The download site did not give the file (404)"),
+                    (new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."), "等了太久没有回应", "No answer for too long"),
+                    (new IOException("There is not enough space on the disk.", unchecked((int)0x80070070)), "磁盘空间不够", "Not enough disk space"),
+                    (new UnauthorizedAccessException("Access to the path is denied."), "写不进数据文件夹", "The data folder cannot be written"),
+                    (new InvalidDataException("End of Central Directory record could not be found."), "下载的文件是坏的，已经删掉，可以再下一次",
+                        "The downloaded file is damaged and was deleted; try again"),
+                    (new InvalidOperationException("Something .NET says in English."), "没有下载成功", "The download did not finish"),
+                };
+                foreach (var (ex, zh, en) in kinds)
+                {
+                    PromptLanguage.Set("zh");
+                    var saidZh = DownloadTrouble.Say(ex);
+                    PromptLanguage.Set("en");
+                    var saidEn = DownloadTrouble.Say(ex);
+                    if (saidZh != "下载失败：" + zh) problems.Add($"{ex.GetType().Name} zh: {saidZh}");
+                    if (saidEn != "Download failed: " + en) problems.Add($"{ex.GetType().Name} en: {saidEn}");
+                }
+
+                PromptLanguage.Set("zh");
+                var choice = LocalModelCatalog.All[0] with { SizeGb = 0.000001 };
+                var (builtOk, builtSaid) = await new BuiltInModelInstaller(root, choice,
+                    handler: new ThrowingHandler(new HttpRequestException("No such host is known. (huggingface.co:443)"))).InstallAsync();
+                var (statusOk, statusSaid) = await new BuiltInModelInstaller(root, choice,
+                    handler: new StubWebHandler("", status: System.Net.HttpStatusCode.NotFound)).InstallAsync();
+                var (ocrOk, ocrSaid) = await new OcrModelInstaller(root, handler: new ThrowingHandler(new System.Net.Sockets.SocketException(10051))).InstallAsync();
+                if (builtOk || builtSaid != "下载失败：" + Reach) problems.Add("built-in model: " + builtSaid);
+                if (statusOk || statusSaid != "下载失败：下载的网站没有给出文件（404）") problems.Add("status: " + statusSaid);
+                if (ocrOk || ocrSaid != "下载失败：" + Reach) problems.Add("text reader: " + ocrSaid);
+                var log = Path.Combine(root, "download-errors.log");
+                var lines = File.Exists(log) ? File.ReadAllLines(log) : [];
+                if (lines.Length != 2 || !lines[0].Contains("System.Net.Http.HttpRequestException: No such host is known.", StringComparison.Ordinal)
+                    || !lines[1].Contains("System.Net.Sockets.SocketException", StringComparison.Ordinal))
+                    problems.Add("log: " + string.Join(" / ", lines));
+
+                Console.WriteLine($"      {kinds.Length} kinds x 2 languages; built-in: {builtSaid}; status: {statusSaid}; text reader: {ocrSaid}; log lines {lines.Length}; problems: {string.Join(" | ", problems)}");
+                return problems.Count == 0;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
                 try { Directory.Delete(root, true); } catch { }
             }
         });
@@ -212,6 +313,77 @@ internal static partial class Program
                        && stopped[0].State == ModelState.NotRunning && reasoning.State == ModelState.Ready && reasoning.Basis == "tags"
                        && reasoning.Options.All(o => !o.Name.Contains("embed")) && started[1] is { State: ModelState.NotInstalled, InUse: false }
                        && started[3].State == ModelState.NotInstalled && reasoning.Cloud is { Configured: true, State: ModelState.Untested } && cloudTests == 0;
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        await Check("design 60, R2: without Whisper small the speech row chooses Windows and greys the local model; a missing model is no fallback", async () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "roles-s-" + Guid.NewGuid().ToString("N")[..6]);
+            var settings = Path.Combine(root, "state", "settings.json");
+            try
+            {
+                SettingsStore.Save(settings, new AppSettings());
+                var router = new ModelRouter();
+                var local = new LocalModelService(router, settings, Path.Combine(root, "models"), (u, m) => new LocalStub("x", "ollama:" + m), Path.Combine(root, "app"));
+                var roles = new ModelRoleService(router, local, new CloudModelService(router, settings), settings);
+                var here = false;
+                var wants = true;
+                var answering = "system";
+                var small = new RoleInstallOffer("speech:whisper-small", "Whisper small", 0.19, "huggingface.co", "file");
+                roles.SpeechModelHere = () => here;
+                roles.SpeechWantsModel = () => wants;
+                roles.SpeechStatus = () => new SpeechInfo(true, answering, "words");
+                roles.SpeechInstallOffer = () => here ? null : small;
+                async Task<ModelRoleStatus> Row() => (await roles.SnapshotAsync(probe: true))[2];
+                var missing = await Row();
+                wants = false;
+                var missingWindows = await Row();
+                here = true;
+                wants = true;
+                answering = "model:whisper-small";
+                var chosen = await Row();
+                wants = false;
+                answering = "system";
+                var windows = await Row();
+                wants = true; // small is here but did not load: Windows answers instead (29 R5, T9)
+                var failed = await Row();
+                // 12-29: the line of the row is a sentence of the source; it follows a switch of the language without a new look for the models
+                var was = PromptLanguage.Code;
+                var lines = new List<string>();
+                try
+                {
+                    roles.SpeechStatus = () => new SpeechInfo(true, "system", SpeechMessages.NotDownloaded);
+                    PromptLanguage.Set("en");
+                    await Row();
+                    foreach (var code in new[] { "en", "ms", "zh" })
+                    {
+                        PromptLanguage.Set(code);
+                        lines.Add((await roles.SnapshotAsync(probe: false))[2].Detail);
+                    }
+                }
+                finally
+                {
+                    PromptLanguage.Set(was);
+                }
+
+                if (lines is not [var inEnglish, var inMalay, var inChinese] || !inEnglish.StartsWith("Windows speech", StringComparison.Ordinal) || !inMalay.StartsWith("Pengecaman", StringComparison.Ordinal) || !inChinese.StartsWith("现在", StringComparison.Ordinal))
+                {
+                    Console.WriteLine("      the line of the speech row: " + string.Join(" | ", lines));
+                    return false;
+                }
+
+                bool BothOpen(ModelRoleStatus r) => r.Options.Count == 2 && r.Options.All(o => o.Enabled && o.DisabledWhy is null);
+                return missing.Role == ModelRole.SpeechToText
+                       && missing is { SelectedKey: "windows", AnsweringInstead: null } && missing.Install == small
+                       && missing.Options[0] is { Key: "speech-model", Enabled: false, DisabledWhy: "not-installed" } && missing.Options[1].Enabled
+                       && missingWindows is { SelectedKey: "windows", AnsweringInstead: null } && missingWindows.Install == small
+                       && chosen is { SelectedKey: "speech-model", AnsweringInstead: null, Install: null } && BothOpen(chosen)
+                       && windows is { SelectedKey: "windows", AnsweringInstead: null } && BothOpen(windows)
+                       && failed is { SelectedKey: "speech-model", AnsweringInstead: "windows" } && BothOpen(failed);
             }
             finally
             {
@@ -332,16 +504,25 @@ internal static partial class Program
             var problems = new List<string>();
             try
             {
+                // pre-push review ② (12-17): the scanned-PDF clause only while the built-in text reader can read now: none attached,
+                // one attached but not downloaded, one that reads
+                foreach (var (reader, readable) in new (IVisionModel?, bool)[] { (null, false), (new FakeReader(null, VisionAvailability.NotInstalled), false), (new FakeReader("x"), true) })
                 foreach (var (language, said, head) in new[] { ("zh", "你好", "不用模型也能做的事："), ("en", "Hello there", "What works without a model:") })
                 {
+                    runtime.Ocr = reader;
                     PromptLanguage.Set(language);
+                    runtime.ResetConversation();   // the letter answers the first greeting of a conversation; a later one is greeted back (12-25)
                     var reply = await runtime.ChatReplyAsync(said);
-                    if (reply.ServedBy != "standby") problems.Add($"{language}: answered by {reply.ServedBy}");
-                    if (reply.Answer.Contains("unavailable", StringComparison.OrdinalIgnoreCase)) problems.Add($"{language}: says unavailable");
-                    if (!reply.Answer.Contains(head, StringComparison.Ordinal)) problems.Add($"{language}: no '{head}'");
-                    problems.AddRange(NoModelCatalog.Items.Select(i => "- " + (language == "zh" ? i.Zh : i.En))
-                        .Where(line => !reply.Answer.Contains(line, StringComparison.Ordinal)).Select(line => $"{language}: no line '{line}'"));
+                    var state = $"{language}, reader {(reader is null ? "none" : readable ? "ready" : "not installed")}";
+                    if (reply.ServedBy != "standby") problems.Add($"{state}: answered by {reply.ServedBy}");
+                    if (reply.Answer.Contains("unavailable", StringComparison.OrdinalIgnoreCase)) problems.Add($"{state}: says unavailable");
+                    if (!reply.Answer.Contains(head, StringComparison.Ordinal)) problems.Add($"{state}: no '{head}'");
+                    problems.AddRange(NoModelCatalog.Items.Select(i => "- " + i.Line(language, readable))
+                        .Where(line => !reply.Answer.Contains(line, StringComparison.Ordinal)).Select(line => $"{state}: no line '{line}'"));
+                    var claim = language == "zh" ? "扫描版的 PDF 照样认字" : "a scanned PDF is still read";
+                    if (reply.Answer.Contains(claim, StringComparison.Ordinal) != readable) problems.Add($"{state}: '{claim}' said {!readable}");
                 }
+                runtime.Ocr = null;
 
                 // ① a standby given no list says its first sentence only
                 PromptLanguage.Set("zh");
@@ -371,20 +552,29 @@ internal static partial class Program
                 try { Directory.Delete(own, true); } catch { }
             }
         });
+
+        await PrefixChecksAsync();
     }
 
     /// <summary>A download: declares a length, sends some bytes, then ends or hangs.</summary>
-    private sealed class StubDownload(long declared, int sent, bool stall) : HttpMessageHandler
+    private sealed class StubDownload(long declared, int sent, bool stall, Action? atEnd = null) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            var content = new StreamContent(new StubStream(sent, stall));
+            var content = new StreamContent(new StubStream(sent, stall, atEnd));
             content.Headers.ContentLength = declared;
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
         }
     }
 
-    private sealed class StubStream(int bytes, bool stall) : Stream
+    /// <summary>A download whose connection fails with <paramref name="failure"/> (design 60, 7.6).</summary>
+    private sealed class ThrowingHandler(Exception failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromException<HttpResponseMessage>(failure);
+    }
+
+    private sealed class StubStream(int bytes, bool stall, Action? atEnd = null) : Stream
     {
         private int _left = bytes;
         public override bool CanRead => true;
@@ -409,6 +599,7 @@ internal static partial class Program
             }
 
             if (stall) await Task.Delay(Timeout.Infinite, ct);
+            atEnd?.Invoke();
             return 0;
         }
     }

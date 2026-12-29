@@ -21,6 +21,15 @@ public sealed partial class ReaderExchange
     public string KnowledgeSavedNote => _kbName is null ? string.Empty : string.Format(Localizer.Get("Reader.Kb.SavedNote"), _kbName);
     public RelayCommand? SaveToKnowledgeCommand { get; internal set; }
 
+    internal string KnowledgeName => _kbName ?? string.Empty;
+
+    /// <summary>It was removed from the knowledge base: the button is there again.</summary>
+    internal void LeftKnowledge()
+    {
+        _kbName = null;
+        SetKnowledge(false, null);
+    }
+
     internal void SetKnowledge(bool saving, string? name)
     {
         _kbSaving = saving;
@@ -37,7 +46,11 @@ public sealed partial class ReaderExchange
     {
         var bare = Path.GetFileNameWithoutExtension(documentTitle);
         if (bare.Length > 30) bare = bare[..30];
-        return string.Format(Localizer.Get("Reader.Kb.Name"), bare, Page, Question);
+        // a typed question can be long or have line breaks; a name holds its first 40 characters
+        var asked = string.Join(' ', Question.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (asked.Length == 0) asked = Localizer.Get("Reader.DefaultQuestion");
+        if (Typed && asked.Length > 40) asked = asked[..40] + "…";
+        return string.Format(Localizer.Get("Reader.Kb.Name"), bare, Page, asked);
     }
 
     /// <summary>R43: S3; S5 and the box (300 characters); the result without marks; the sources found; the label.</summary>
@@ -48,8 +61,8 @@ public sealed partial class ReaderExchange
         var box = Excerpt.Replace("\r", "").Trim();
         if (box.Length > 0) text.AppendLine(Localizer.Get("Reader.Kb.Boxed") + (box.Length > 300 ? box[..300] + "…" : box));
         text.AppendLine().AppendLine(ReaderItems.Unmarked(Answer).Trim()).AppendLine();
-        foreach (var row in EvidenceRows.Where(r => r.IsFound))
-            text.AppendLine(string.Format(Localizer.Get("Reader.Evidence.Source"), row.Quote));
+        foreach (var line in EvidenceRows.Select(r => r.SentenceLine).OfType<string>()) text.AppendLine(line);
+        if (HiddenNote.Length > 0) text.AppendLine(HiddenNote);
         return text.Append(EvidenceLabel).ToString();
     }
 }
@@ -82,7 +95,7 @@ public sealed partial class ReaderViewModel
         }
         catch (Exception ex)
         {
-            saved = new ReaderNoteSaved(null, ex.Message);
+            saved = new ReaderNoteSaved(null, Localizer.Reason(ex));
         }
 
         exchange.SetKnowledge(false, saved.Name);

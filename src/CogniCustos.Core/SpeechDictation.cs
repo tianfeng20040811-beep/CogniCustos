@@ -165,32 +165,50 @@ public static class SpeechMessages
 
     public static string CannotOpen(string reason) => PromptLanguage.L(
         $"打不开麦克风：{reason}。请在 Windows 设置 › 隐私和安全性 › 麦克风里允许桌面应用使用麦克风。",
-        $"The microphone could not be opened: {reason}. Allow desktop apps to use it in Windows Settings › Privacy & security › Microphone.");
+        $"The microphone could not be opened: {reason}. Allow desktop apps to use it in Windows Settings › Privacy & security › Microphone.",
+        $"Mikrofon tidak dapat dibuka: {reason}. Benarkan aplikasi desktop menggunakannya di Tetapan Windows › Privasi & keselamatan › Mikrofon.");
 
     public static string TooSlow => PromptLanguage.L(
         "这台电脑识别得太慢，已停止。可以在设置的语音一行改用 Windows 语音识别。",
         "Recognition is too slow on this computer, so it stopped. You can switch to Windows speech recognition in the speech row in Settings.");
 
-    public static string Ready => PromptLanguage.L("Whisper small，内置，在处理器上运行，不联网。",
-        "Whisper small, built-in, running on the processor, offline.");
+    /// <summary>Design 60, V4 (was T5): the model is no longer built in.</summary>
+    public static string Ready => PromptLanguage.L("Whisper small，在处理器上运行，不联网。",
+        "Whisper small, running on the processor, offline.");
 
+    /// <summary>Design 60, V1 (was T8): Whisper small is not downloaded; Windows listens.</summary>
+    public static string NotDownloaded => PromptLanguage.L("现在用的是 Windows 语音识别。想认得更准，下载本机语音模型，中文英文都认。",
+        "Windows speech recognition is in use. For better accuracy, download the local speech model; it handles Chinese and English.");
+
+    /// <summary>T8, kept for a model file named on purpose (a test or --voice-file) that is not there.</summary>
     public static string NotFound(string path) => PromptLanguage.L($"没有找到语音模型文件 {path}，现在用的是 Windows 语音识别。",
-        $"The speech model file {path} was not found, so Windows speech recognition is used.");
+        $"The speech model file {path} was not found, so Windows speech recognition is used.",
+        $"Fail model pertuturan {path} tidak ditemui, jadi pengecaman pertuturan Windows digunakan.");
 
     public static string CannotLoad(string reason) => PromptLanguage.L($"语音模型加载不了（{reason}），现在用的是 Windows 语音识别。",
-        $"The speech model could not be loaded ({reason}), so Windows speech recognition is used.");
+        $"The speech model could not be loaded ({reason}), so Windows speech recognition is used.",
+        $"Model pertuturan tidak dapat dimuatkan ({reason}), jadi pengecaman pertuturan Windows digunakan.");
 
     /// <summary>T6 (P2).</summary>
     public static string OnGpu(string gpu) => PromptLanguage.L($"Whisper large-v3-turbo，在独立显卡（{gpu}）上运行，不联网。",
-        $"Whisper large-v3-turbo, running on the discrete GPU ({gpu}), offline.");
+        $"Whisper large-v3-turbo, running on the discrete GPU ({gpu}), offline.",
+        $"Whisper large-v3-turbo, berjalan pada GPU berasingan ({gpu}), luar talian.");
 
     /// <summary>T7 (P2).</summary>
     public static string TurboIdle => PromptLanguage.L("large-v3-turbo 已下载；现在没有启用独立显卡，用的是 small。",
         "large-v3-turbo is downloaded; no discrete GPU is in use, so small is used.");
 
+    /// <summary>T143 (design 50, C5): turbo is here and a discrete GPU is in use, but the library of this run is the processor's.</summary>
+    public static string TurboNextStart => PromptLanguage.L("large-v3-turbo 已下载，重开程序以后用上；现在用的是 small。",
+        "large-v3-turbo is downloaded and will be used after you restart the program; small is used for now.");
+
+    /// <summary>T144 (design 50, C5): one sentence of a dictation failed; the model itself still works.</summary>
+    public static string NotRecognised => PromptLanguage.L("这一句没能认出来，请再说一次。", "That sentence could not be recognised. Say it again.");
+
     /// <summary>R21: turbo failed on the GPU; small on the processor answers.</summary>
     public static string GpuFailed(string reason) => PromptLanguage.L($"large-v3-turbo 在显卡上运行不了（{reason}），用的是处理器上的 small。",
-        $"large-v3-turbo could not run on the GPU ({reason}), so small runs on the processor.");
+        $"large-v3-turbo could not run on the GPU ({reason}), so small runs on the processor.",
+        $"large-v3-turbo tidak dapat berjalan pada GPU ({reason}), jadi model small berjalan pada pemproses.");
 
     /// <summary>12-10 ruling (check 1): turbo asked for the GPU but the GPU speech library did not load.</summary>
     public static string NoGpuLibrary => PromptLanguage.L("显卡用的语音运行库没有载入", "the GPU speech library did not load");
@@ -198,7 +216,8 @@ public static class SpeechMessages
     /// <summary>12-10 ruling (guard): a sentence took too long on the GPU, so the GPU is treated as not in use.</summary>
     public static string GpuSlow(double seconds, double audio) => PromptLanguage.L(
         $"一句 {audio:0.0} 秒的话识别用了 {seconds:0.0} 秒，显卡像是没用上",
-        $"a {audio:0.0}-second sentence took {seconds:0.0} seconds, so the GPU seems not to be in use");
+        $"a {audio:0.0}-second sentence took {seconds:0.0} seconds, so the GPU seems not to be in use",
+        $"ayat sepanjang {audio:0.0} saat mengambil masa {seconds:0.0} saat, jadi GPU nampaknya tidak digunakan");
 
     public static string WindowsChosen => PromptLanguage.L("按你的选择，用的是 Windows 语音识别。", "Windows speech recognition is used, as you chose.");
 }

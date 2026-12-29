@@ -18,6 +18,8 @@ public sealed partial class ShellView : UserControl
     public ShellView()
     {
         AvaloniaXamlLoader.Load(this);
+        // 53 #11: the second press of a double click presses nothing but what the first press pressed (Fable 12-17 06:20)
+        SecondPress.Watch(this);
 
         // Enter sends and Shift+Enter starts a new line (A3). The boxes accept returns, so on Enter the
         // text box itself would insert a line break; this handler runs first (tunnel) and sends instead.
@@ -71,16 +73,22 @@ public sealed partial class ShellView : UserControl
         if (_vm is not null)
         {
             _vm.Chat.CollectionChanged -= OnChatChanged;
+            foreach (var message in _vm.Chat) message.PropertyChanged -= OnChatMessageChanged;
+            _vm.ChatScrollRequested -= OnChatScrollRequested;
             _vm.InputFocusRequested -= OnInputFocusRequested;
         }
 
+        var old = _vm;
         _vm = DataContext as ShellViewModel;
         if (_vm is not null)
         {
             _vm.Chat.CollectionChanged += OnChatChanged;
+            foreach (var message in _vm.Chat) message.PropertyChanged += OnChatMessageChanged; // design 32, R14: there before the view
+            _vm.ChatScrollRequested += OnChatScrollRequested;
             _vm.InputFocusRequested += OnInputFocusRequested;
         }
 
+        HookReveal(old, _vm);
         base.OnDataContextChanged(e);
     }
 
@@ -97,15 +105,73 @@ public sealed partial class ShellView : UserControl
 
     private void OnChatChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
-        if (e.NewItems is not null)
+        // the pending line grows when its answer arrives: follow it too
+        foreach (var message in e.OldItems?.OfType<ChatMessage>() ?? []) message.PropertyChanged -= OnChatMessageChanged;
+        foreach (var message in e.NewItems?.OfType<ChatMessage>() ?? [])
         {
-            // the pending line grows when its answer arrives: follow it too
-            foreach (var message in e.NewItems.OfType<ChatMessage>())
-                message.PropertyChanged += (_, _) => FollowChat(message);
+            message.PropertyChanged -= OnChatMessageChanged; // put back by opening its conversation again
+            message.PropertyChanged += OnChatMessageChanged;
+        }
+
+        // design 32, R15: earlier messages go in above; what is being looked at stays where it is
+        if (e is { Action: System.Collections.Specialized.NotifyCollectionChangedAction.Add, NewItems.Count: > 0 }
+            && _vm is not null && e.NewStartingIndex + e.NewItems.Count < _vm.Chat.Count)
+        {
+            KeepChatPlace();
+            return;
         }
 
         ScrollChatToEnd();
     }
+
+    private bool _keepingChatPlace;
+
+    /// <summary>The distance to the end stays the same while lines are put in above.</summary>
+    private void KeepChatPlace()
+    {
+        if (_keepingChatPlace || this.FindControl<ScrollViewer>("ChatScroll") is not { } scroll) return;
+        _keepingChatPlace = true;
+        var below = scroll.Extent.Height - scroll.Offset.Y;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _keepingChatPlace = false;
+            scroll.Offset = scroll.Offset.WithY(Math.Max(0, scroll.Extent.Height - below));
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// Design 32, R30: only an answer that arrives or grows is followed. A star, a note, a card's state or a translation button
+    /// under an older answer does not move the conversation.
+    /// </summary>
+    private void OnChatMessageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(ChatMessage.Text) or nameof(ChatMessage.IsPending)) || sender is not ChatMessage message) return;
+        // an answer that arrives in a conversation the student has left moves nothing here
+        if (_vm?.Chat.Contains(message) == true) FollowChat(message);
+    }
+
+    /// <summary>Design 32, R19, R25, R27: to the end, or this message's top to the top (or as far as the end allows).</summary>
+    private void OnChatScrollRequested(ChatMessage? message)
+    {
+        if (message is null)
+        {
+            ScrollChatToEnd();
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (this.FindControl<ScrollViewer>("ChatScroll") is not { } scroll || ChatTop(message) is not { } top) return;
+            scroll.Offset = scroll.Offset.WithY(Math.Clamp(top, 0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>Where a message begins in what the panel scrolls.</summary>
+    private double? ChatTop(ChatMessage message) =>
+        this.FindControl<ScrollViewer>("ChatScroll")?.Content is Control content
+        && this.FindControl<ItemsControl>("ChatList")?.ContainerFromItem(message) is { } item
+            ? item.TranslatePoint(default, content)?.Y
+            : null;
 
     private void ScrollChatToEnd() =>
         Dispatcher.UIThread.Post(() => this.FindControl<ScrollViewer>("ChatScroll")?.ScrollToEnd(),
@@ -114,16 +180,16 @@ public sealed partial class ShellView : UserControl
     /// <summary>
     /// Follow a message that changes, such as the pending line turning into its answer. A short
     /// answer is followed to the end; one taller than the panel is shown from its first line, so
-    /// the note above it and its beginning are what the student sees first.
+    /// the note above it and its beginning are what the student sees first. Only the newest message is followed (real window 12-23,
+    /// item 28): a press on one of an older answer's buttons takes those buttons away, and the panel went back to that older answer.
     /// </summary>
     private void FollowChat(ChatMessage message) =>
         Dispatcher.UIThread.Post(() =>
         {
-            if (this.FindControl<ScrollViewer>("ChatScroll") is not { Content: ItemsControl list } scroll) return;
+            if (!ReferenceEquals(_vm?.Chat.LastOrDefault(), message)) return;
+            if (this.FindControl<ScrollViewer>("ChatScroll") is not { } scroll) return;
             var end = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
-            var top = message is { IsAssistant: true, IsPending: false } && list.ContainerFromItem(message) is { } item
-                ? item.TranslatePoint(default, list)?.Y
-                : null;
+            var top = message is { IsAssistant: true, IsPending: false } ? ChatTop(message) : null;
             scroll.Offset = scroll.Offset.WithY(top is { } y ? Math.Min(y, end) : end);
         }, DispatcherPriority.Background);
 
@@ -157,6 +223,19 @@ public sealed partial class ShellView : UserControl
         if (DataContext is ShellViewModel { Dialog: { ClosesOnBackdrop: true } dialog }) dialog.CancelCommand.Execute(null);
     }
 
+    /// <summary>A date typed in the edit form of a pending item: "12月25日" is read; what cannot be read is said (the box puts the old date back).</summary>
+    private void OnReviseDateError(object? sender, CalendarDatePickerDateValidationErrorEventArgs e)
+    {
+        // "12月25日", "25 Dec": read here, the box itself only knows its own format (12-23)
+        if (sender is CalendarDatePicker { } box && DateWords.Read(e.Text, DateTime.Today) is { } day)
+        {
+            box.SelectedDate = day;
+            return;
+        }
+
+        if ((sender as Control)?.DataContext is PendingEditViewModel form) form.ReportBadDate(e.Text);
+    }
+
     /// <summary>User test 12-07: the window that says where a saved file went closes on a press outside it too.</summary>
     private void OnSavedBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -168,6 +247,36 @@ public sealed partial class ShellView : UserControl
     {
         if (DataContext is ShellViewModel vm) vm.MailReport.Close();
         e.Handled = true;
+    }
+
+    private void OnMailFilesBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is ShellViewModel vm) vm.MailFilesList.Close();
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// Design 55, R21: 「全部另存为…」 — Windows' own folder picker, starting in Downloads; the files shown are copied there, a name
+    /// already taken getting "(2)".
+    /// </summary>
+    private async void OnMailFilesSaveAllClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ShellViewModel vm || TopLevel.GetTopLevel(this)?.StorageProvider is not { CanPickFolder: true } storage) return;
+        try
+        {
+            var downloads = await storage.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads);
+            var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = vm.MailFilesList.SaveAllTitle,
+                SuggestedStartLocation = downloads,
+                AllowMultiple = false,
+            });
+            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } folder) vm.MailFilesList.SaveAllTo(folder);
+        }
+        catch (Exception)
+        {
+            // the picker could not open: nothing was copied, and the list stays as it was
+        }
     }
 
     /// <summary>Click outside the help panel or the reminder list closes it.</summary>
@@ -199,7 +308,7 @@ public sealed partial class ShellView : UserControl
                 FileTypeChoices =
                 [
                     new Avalonia.Platform.Storage.FilePickerFileType("Markdown") { Patterns = ["*.md"] },
-                    new Avalonia.Platform.Storage.FilePickerFileType("Text") { Patterns = ["*.txt"] },
+                    new Avalonia.Platform.Storage.FilePickerFileType(CogniCustos.Ui.Localization.Localizer.Get("Reader.Export.Txt")) { Patterns = ["*.txt"] },
                 ],
             });
             if (file is null) return;
@@ -214,8 +323,15 @@ public sealed partial class ShellView : UserControl
         }
         catch (Exception ex)
         {
-            review.SayExportFailed(ex.Message);
+            review.SayExportFailed(CogniCustos.Ui.Localization.Localizer.Reason(ex));
         }
+    }
+
+    /// <summary>Review 12-23, item 20: the passage an answer cites, or a search found, comes into view.</summary>
+    private void OnPassageLoaded(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: KnowledgePassageInfo { Highlight: true } } passage)
+            Avalonia.Threading.Dispatcher.UIThread.Post(passage.BringIntoView, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private void OnReadFileClicked(object? sender, RoutedEventArgs e)
@@ -295,7 +411,7 @@ public sealed partial class ShellView : UserControl
 
         if (bitmap is not null)
         {
-            using (bitmap) vm.AttachImage(ImagePicker.FromBitmap(bitmap, CogniCustos.Ui.Localization.Localizer.Get("Composer.Image.Pasted")));
+            using (bitmap) vm.AttachImage(ImagePicker.FromBitmap(bitmap, CogniCustos.Ui.Localization.Localizer.Get("Composer.Image.Pasted"), pasted: true));
             return;
         }
 

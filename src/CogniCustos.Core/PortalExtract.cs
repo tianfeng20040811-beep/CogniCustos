@@ -253,6 +253,18 @@ public static partial class Moodle
     }
 
     /// <summary>
+    /// The page of an assignment or a quiz names its course and itself: "CPT316-261-000: Assignment 2 | site" (12-29). Null when it does not.
+    /// </summary>
+    public static (string Course, string Title)? ActivityPage(string html)
+    {
+        var title = Title(html);
+        var pipe = title.LastIndexOf('|');
+        if (pipe > 0) title = title[..pipe].Trim();
+        var colon = title.IndexOf(':');
+        return colon is > 0 and <= 60 && colon < title.Length - 1 ? (title[..colon].Trim(), title[(colon + 1)..].Trim()) : null;
+    }
+
+    /// <summary>
     /// User test 12-06 (#21): a quiz page: when it closes (Moodle 4 activity dates "Closes:" or "Due:"; "Opens:"/"Opened:" is not a
     /// deadline) and whether an attempt is finished. Older themes print "This quiz will close on …".
     /// </summary>
@@ -304,8 +316,13 @@ public static partial class Moodle
         return match.Success ? match.Groups["t"].Value : string.Empty;
     }
 
+    /// <summary>
+    /// The name ends with its own span. Moodle prints the type behind it in a span of its own ("Essay 1 <span>Assignment</span>"), but
+    /// not when the name has that word already ("Assignment 2"): such a row took the next one's name along, and the next row was lost
+    /// with its course and its deadline (second check on the real portal, 12-29).
+    /// </summary>
     private static readonly Regex Activity = new(
-        @"<a\b[^>]*href=""(?<url>[^""]*/mod/(?<kind>[a-z]+)/view\.php\?id=(?<id>\d+))""[^>]*>[\s\S]{0,400}?class=""instancename""[^>]*>(?<title>[\s\S]*?)</span>\s*</span>",
+        @"<a\b[^>]*href=""(?<url>[^""]*/mod/(?<kind>[a-z]+)/view\.php\?id=(?<id>\d+))""[^>]*>(?:(?!<a\b)[\s\S]){0,400}?class=""instancename""[^>]*>(?<title>(?:(?!</?span\b)[\s\S])*(?:<span\b[^>]*>(?:(?!</?span\b)[\s\S])*</span>(?:(?!</?span\b)[\s\S])*)*)</span>",
         RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>

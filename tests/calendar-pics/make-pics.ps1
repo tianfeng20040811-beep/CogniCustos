@@ -238,4 +238,64 @@ New-Pic 'pv62_month_first.png' 760 80 '#ffffff' {
     Text $g 'ABC123 Tutorial 5: Thu 12/10/2026, 2:00pm-3:00pm, DK3' 30 25 22
 }
 
+# design 48, 4-9: screenshots of chats on a phone. A row: @('t', time in the middle), @('n', a name), @('b', a bubble), @('m', the student's own bubble);
+# a bubble's third part is the clock in its corner. The words are fixture pm1 to pm14's
+function New-Chat([string]$name, [string]$title, [object[]]$rows, [string]$phone = '10:21') {
+    $h = 190
+    foreach ($r in $rows) { $h += @{ t = 62; n = 34; b = 92; m = 92 }[$r[0]] }
+    New-Pic $name 720 $h '#ededed' {
+        param($g)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $font = 'Microsoft YaHei'
+        Text $g $phone 40 14 22 '#111111' $font
+        Text $g '5G' 600 14 20 '#111111' $font
+        $wide = $g.MeasureString($title, (New-Object System.Drawing.Font $font, 26, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel))).Width
+        Text $g $title ((720 - $wide) / 2) 66 26 '#111111' $font -bold
+        $y = 130
+        foreach ($r in $rows) {
+            $f = New-Object System.Drawing.Font $font, 26, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
+            $small = New-Object System.Drawing.Font $font, 19, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
+            switch ($r[0]) {
+                't' { Text $g $r[1] ((720 - $g.MeasureString($r[1], $small).Width) / 2) ($y + 16) 19 '#8a8a8a' $font; $y += 62 }
+                'n' { Text $g $r[1] 100 ($y + 6) 19 '#8a8a8a' $font; $y += 34 }
+                default {
+                    $mine = $r[0] -eq 'm'
+                    $w = $g.MeasureString($r[1], $f).Width + 40
+                    if ($r.Count -gt 2) { $w += 110 }
+                    $x = 96; $face = '#7aa7d9'; $fill = '#ffffff'; $at = 24
+                    if ($mine) { $x = 624 - $w; $face = '#d9a77a'; $fill = '#95ec69'; $at = 636 }
+                    $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.ColorTranslator]::FromHtml($face))
+                    $g.FillRectangle($brush, $at, ($y + 6), 60, 60)
+                    $brush.Dispose()
+                    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+                    $path.AddArc($x, ($y + 4), 16, 16, 180, 90); $path.AddArc(($x + $w - 16), ($y + 4), 16, 16, 270, 90)
+                    $path.AddArc(($x + $w - 16), ($y + 56), 16, 16, 0, 90); $path.AddArc($x, ($y + 56), 16, 16, 90, 90); $path.CloseFigure()
+                    $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.ColorTranslator]::FromHtml($fill))
+                    $g.FillPath($brush, $path)
+                    $brush.Dispose(); $path.Dispose()
+                    Text $g $r[1] ($x + 18) ($y + 20) 26 '#111111' $font
+                    if ($r.Count -gt 2) { Text $g $r[2] ($x + $w - 106) ($y + 42) 17 '#8a8a8a' $font }
+                    $y += 92
+                }
+            }
+            $f.Dispose(); $small.Dispose()
+        }
+    }
+}
+
+New-Chat 'pm1_dated_zh.png' 'ABC123 课程群' @(@('t', '12月9日 14:32'), @('n', '陈老师'), @('b', '同学们，明天下午3点在 DK2 补课，请带电脑。'), @('m', '收到'))
+New-Chat 'pm2_dated_en.png' 'ABC205 Project Team' @(@('t', 'Tue, Dec 8 at 2:31 PM'), @('n', 'Dr Lim'), @('b', 'The lab on Friday is 4pm-6pm in Lab 3.'), @('m', 'OK, thanks'))
+New-Chat 'pm3_two_days_zh.png' '软件工程小组' @(@('t', '12月3日 21:14'), @('n', '阿明'), @('b', '周五下午2点小组讨论，DK1'), @('m', '好的'), @('t', '12月10日 08:22'), @('n', '小雨'), @('b', '后天上午10点组会，线上开'), @('m', '收到'))
+New-Chat 'pm4_dated_long_en.png' 'XYZ110 Tutorial Group' @(@('t', '8 December 2026, 9:41 PM'), @('n', 'Tutor'), @('b', 'Reminder: quiz the day after tomorrow,'), @('b', '2pm-3pm, BT2'))
+New-Chat 'pm5_yesterday_zh.png' '学习小组' @(@('t', '昨天 14:30'), @('n', '阿明'), @('b', '明天下午3点小组讨论，图书馆二楼'), @('m', '可以'))
+New-Chat 'pm6_weekday_zh.png' 'ABC221 通知群' @(@('t', '星期二 09:10'), @('n', '助教'), @('b', '后天上午10点到11点答疑，DK3'))
+New-Chat 'pm7_yesterday_en.png' 'ABC205 Project Team' @(@('t', 'Yesterday'), @('b', 'Submit the draft tomorrow at 5pm', '2:31 PM'), @('m', 'Will do', '2:33 PM'))
+New-Chat 'pm8_no_time_zh.png' '陈老师' @(@('b', '明天上午9点实验课，地点 Lab 3'), @('m', '收到'))
+New-Chat 'pm9_no_time_en.png' 'Dr Tan' @(@('b', 'Class test this Friday 10am-11am, DK1'), @('m', 'Thank you!'))
+New-Chat 'pm10_no_time_two_zh.png' '小雨' @(@('b', '小组展示后天下午2点到4点，DK2'), @('b', '记得带U盘'))
+New-Chat 'pm11_day_and_weekday_zh.png' 'ABC123 课程群' @(@('t', '12月8日 14:32'), @('n', '陈老师'), @('b', '明天（周五）下午3点补课，DK2'))
+New-Chat 'pm12_row_clash_zh.png' 'ABC123 课程群' @(@('t', '12月8日 星期四 14:32'), @('n', '陈老师'), @('b', '明天下午3点补课，DK2'))
+New-Chat 'pm13_two_rows_zh.png' '学习小组' @(@('t', '昨天 14:30'), @('n', '阿明'), @('b', '明天下午3点小组讨论，图书馆二楼'), @('t', '09:12'), @('n', '小雨'), @('b', '周六上午10点去实验室'))
+New-Chat 'pm14_own_date_zh.png' 'ABC123 课程群' @(@('t', '12月9日 14:32'), @('n', '陈老师'), @('b', '12月18日下午3点补课，DK2'))
+
 "done: $Out"

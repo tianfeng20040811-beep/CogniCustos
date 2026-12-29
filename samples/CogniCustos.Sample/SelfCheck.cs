@@ -54,6 +54,7 @@ internal static partial class SelfCheck
         }
 
         Console.WriteLine("secrets  : DPAPI round trip ok");
+        if (Environment.GetEnvironmentVariable("CC_CHECK_ONLY") is { Length: > 0 } only) return RunOnly(root, only); // SelfCheck.Only.cs
 
         try
         {
@@ -139,7 +140,17 @@ internal static partial class SelfCheck
             // a "## " line in the AI's notes must not cut the today page's note apart
             runtime.Sandbox.WriteSectionAsync("notes", "first line\n## a heading\nlast line").GetAwaiter().GetResult();
             var wholeNote = source.NoteCard().Items.Any(item => item.Title.Contains("last line"));
-            var sandboxOk = written.Unchecked && sectionMarked && guided && briefBefore is { Text: "written by the AI", EditedByUser: false }
+            // review 12-23, 1, 4, 7, 8, 12: a note written with the plus is stored, stays one with an empty line in it, and stays when
+            // the AI writes; a second source is the program opened again
+            var added = source.NoteEdited(null, "bring the lab coat\r\n\r\nand the form");
+            runtime.Tools.Find("sandbox.write")!.InvokeAsync(new Dictionary<string, string> { ["section"] = "notes", ["content"] = "written later by the AI" }).GetAwaiter().GetResult();
+            source.NoteCard();
+            var plusNote = source.NoteCard().Items.SingleOrDefault(item => item.Title.StartsWith("bring", StringComparison.Ordinal));
+            var changedNote = plusNote is not null && plusNote.Title.EndsWith("and the form", StringComparison.Ordinal) && source.NoteEdited(plusNote, "bring the coat") is null;
+            var reopened = new RuntimeShellDataSource(runtime).NoteCard().Items.Select(item => item.Title).ToList();
+            var plusOk = added is null && changedNote && reopened.SequenceEqual(["bring the coat", "written later by the AI"]);
+            Console.WriteLine($"notes    : {string.Join(" | ", reopened)}, ok {plusOk}");
+            var sandboxOk = plusOk && written.Unchecked && sectionMarked && guided && briefBefore is { Text: "written by the AI", EditedByUser: false }
                             && editFailure is null && briefAfter is { Text: "edited by the user", EditedByUser: true } && wholeNote;
             Console.WriteLine($"sandbox  : mark {sectionMarked}, guidance {guided}, edit {editFailure is null && briefAfter.EditedByUser}, whole note {wholeNote}");
 
@@ -246,7 +257,7 @@ internal static partial class SelfCheck
             var reviseOk = draft is { HasEvent: true, HasTask: true, Title: "Report due" } && draft.Due == new DateTime(2027, 3, 2)
                            && refusedRevision is not null && revision is null
                            && shownAfter.Any(line => line.Contains("14:00") && line.Contains("Report due (moved)"))
-                           && movedBlocks.Count == 1 && movedBlocks[0] is { Start: "14:00", End: "15:30" } && movedBlocks[0].Title.Contains("Room 2")
+                           && movedBlocks.Count == 1 && movedBlocks[0] is { Start: "14:00", End: "15:30" } && PlannerTools.Shown(movedBlocks[0]).Contains("Room 2")
                            && movedTask is { Due: "2027-03-09", Level: "mid" } && oldDay.Count == 0
                            && (runtime.Gate.Get(mailLike.Id)?.Summary.Contains("Report due") ?? false);
             Console.WriteLine($"revise   : refused bad time {refusedRevision is not null}, saved {revision is null}, ok {reviseOk}{(revision is null ? "" : ": " + revision)}");
@@ -285,15 +296,21 @@ internal static partial class SelfCheck
             // panel used to get only the first line, so a note in front of an answer hid the answer)
             var answerRuntime = CogniCustosRuntime.Create(Path.Combine(root, "answer"));
             answerRuntime.AddModel(new FixedAnswerModel());
-            answerRuntime.Raw.Put("calendar", "portal.example", "期中考试：2027-03-02，第三讲堂。", "2027 期中考试（未确认）");
+            // how to revise is the model's to answer; where the exam is, the program says itself (F20, 12-24)
+            const string asked = "期中考试怎么复习";
+            answerRuntime.Raw.Put("calendar", "portal.example", "期中考试复习：第一章到第五章，2027-03-02，第三讲堂。", "2027 期中考试复习（未确认）");
             IShellDataSource answerSource = new RuntimeShellDataSource(answerRuntime); // through the seam the panel uses
-            var answered = answerSource.AskReplyAsync("期中考试在哪里").GetAwaiter().GetResult();
+            var answered = answerSource.AskReplyAsync(asked).GetAwaiter().GetResult();
             var record = answerSource.SandboxRequests(10).FirstOrDefault();
             var answerOk = answered is not null && answered.Answer == FixedAnswerModel.Answer
                            && answered.Notes.Count == 1 && answered.Notes[0].Contains('#')
                            && !answered.Answer.Contains(answered.Notes[0])
-                           && record is { Question: "期中考试在哪里", Model: "check:fixed", Checked: false } && record.Answer == FixedAnswerModel.Answer;
-            Console.WriteLine($"answer   : {answered?.Answer.Length ?? 0} characters on {answered?.Answer.Split('\n').Length ?? 0} lines, notes {answered?.Notes.Count ?? 0}, ok {answerOk}");
+                           && record is { Question: asked, Model: "check:fixed", Checked: false } && record.Answer == FixedAnswerModel.Answer;
+            Console.WriteLine($"answer   : {answered?.Answer.Length ?? 0} characters on {answered?.Answer.Split('\n').Length ?? 0} lines, notes {answered?.Notes.Count ?? 0}, ok {answerOk}" + (answerOk ? string.Empty : " | " + string.Join(" | ", answered?.Notes ?? [])));
+            // design 46, 2-2: the search result for that question names the record the AI notes page shows
+            var noteHit = answerSource.Search(asked).FirstOrDefault(h => h.Kind == SearchGroupKind.Notes);
+            var noteRefOk = record is { Group.Length: > 0 } && noteHit?.Ref == "requests:" + record.Group;
+            Console.WriteLine($"note ref : {noteHit?.Ref ?? "none"} for group {record?.Group ?? "none"}, ok {noteRefOk}");
 
             // plan A4: a student who uses the app in English from the start sees English. A second data
             // folder is made after the switch, so its first-run items and every text the program writes
@@ -309,7 +326,7 @@ internal static partial class SelfCheck
                 english.Add(card.Empty);
                 english.AddRange(card.Items.SelectMany(i => new[] { i.Title, i.When, i.Tag ?? "", i.Source ?? "", i.Heading ?? "", i.EventTime ?? "" }));
             }
-            english.Add(englishSource.TestEmailAccount("nobody@example.com").Message);
+            english.Add(EmailAccountsService.MicrosoftNote());
             english.Add(englishSource.SetWebCookie("not-allowed.example", "a=b") ?? "");
             english.Add(englishSource.LocalModelStatus());
             var chinese = english.Where(t => t.Any(c => c >= '\u4e00' && c <= '\u9fff')).Distinct().ToList();
@@ -378,11 +395,27 @@ internal static partial class SelfCheck
             var picturesOk = PicturePdfChecks(root); // 12-07: picture-only PDFs
             var ocrOk = ReaderOcrChecks(root); // design 27, 10.8: picture text kept per file
             var pagesOk = PagePictureChecks(root); // 12-16 ruling: picture pages read without Ollama
+            var filesOk = ReaderFileChecks(root); // review 12-23: a file that cannot be opened, a write that failed
             var materialsOk = MaterialChecks(root); // design 31, part B (C20): material suggestions for the study plan
             var clashOk = ClashChecks(root); // design 31, part A (C19): what a waiting entry overlaps, through the data source
             var askTodayOk = AskTodayChecks(root); // 12-17 ruling (待定 item 4): --ask --today, SelfCheck.Today.cs
             var chatCardsOk = ChatCardChecks(root); // [C12] design 22 4.1, design 40 section 3: the cards in the conversation, SelfCheck.ChatCards.cs
             var marksOk = ReaderMarksChecks(root); // design 27, R7: page names and flags
+            var injectOk = ReaderInjectChecks(root); // design 50, C10: a lecture page that hides an instruction
+            var reimportOk = ReimportChecks(root); // design 46, 2-3: a changed file imported again
+            var lecturesOk = LectureChecks(root); // design 47, 3-7: a recording into text
+            var quickCardsOk = QuickCardBridgeChecks(root); // design 47, 3-3
+            var mailFilesOk = MailFileBridgeChecks(root); // design 55, step 4: files from mail through the bridge
+            var mailFilesListOk = MailFileListBridgeChecks(root); // design 55, step 5: the list, the knowledge base, clearing
+            var mailDatesOk = MailDateBridgeChecks(root); // design 55, step 6: dates from an invitation and an attachment
+            var mailMarksOk = MailMarkBridgeChecks(root); // design 55, step 6c: what the sender marked, and the sender's own mark
+            var mailCloudOk = MailCloudLinkBridgeChecks(root); // design 55, step 7: cloud-drive links
+            var undoOk = UndoGroupChecks(root); // design 48, 4-3: a confirmed group taken back, SelfCheck.Undo.cs
+            var noticeOk = NoticeChecks(root); // design 48, 4-4: a notice moves or takes out the entry it is about, SelfCheck.Notice.cs
+            var versionsOk = NoteVersionChecks(root); // design 47, 3-5 and 53 #18: SelfCheck.NoteVersions.cs
+            var planDaysOk = PlanDaysChecks(root); // design 47, 3-4: SelfCheck.PlanDays.cs
+            var moveOk = DataMoveChecks(root); // design 49, 5-4: the data on another computer, SelfCheck.DataMove.cs
+            var icsOk = CalendarExportChecks(root); // design 49, 6.4: the calendar as an .ics file for a phone, SelfCheck.CalendarExport.cs
             var readerOk = ReaderActionChecks(root); // design 14, 8.3
             var evidenceOk = EvidenceChecks(); // design 27, 7.1
             var notesOk = ReaderNotesChecks(root); // design 27, 7.1 item 9
@@ -391,9 +424,18 @@ internal static partial class SelfCheck
             var sampleLanguageOk = SampleLanguageChecks(root); // design 39, Z4
             var settingsKeptOk = RestartChecks(root); // user test 12-06, round 2: settings survive a restart
             var linksOk = LinkChecks(root); // design 26
+            var notifyOk = NotifyChecks(root); // design 45, 1-3
+            var networkOk = NetworkChecks(root); // design 45, 1-7 C
+            var storageOk = StorageChecks(root); // design 45, 1-7 A
+            var accountsOk = CloudAccountChecks(root); // design 45, 1-4
+            var talksOk = ConversationChecks(root); // design 32, 1-5
             var headerOk = EvalOutputChecks(); // design 34, 5.5 and 10.1: evaluation output starts with build, model, time and has no path
+            var updatesOk = UpdateStateChecks(); // line Q, 12-23
             var secretNoteOk = SecretNoteChecks(); // 12-14 review: the mail page says "stored encrypted" only when it can be
             var startNoticeOk = StartNoticeChecks(); // 12-14 ruling (R35): the start notice does not mention mail passwords
+            var regionOk = RegionChecks(); // 12-24: dates and numbers as text on another region's Windows (SelfCheck.Region.cs)
+            var enCardsOk = EnglishCardChecks(root); // 12-19, the user's report: every card that pops up, with the interface in English (SelfCheck.EnglishCards.cs)
+            var keySearchOk = KeySearchChecks(); // design 50, C14: a saved cloud key is nowhere in the data folder or in what is printed
             // design 08, 8.3: the measuring pipeline with a made-up streaming model and a small corpus
             var measureOk = Measure.DryRun(Path.Combine(root, "measure"), out var measureSummary);
             Console.WriteLine($"measure  : {measureSummary}, ok {measureOk}");
@@ -423,8 +465,16 @@ internal static partial class SelfCheck
             var (pathRowOk, pathRowSummary) = EnvCheck.PathRowTest();
             Console.WriteLine($"envcheck : path row {pathRowSummary}, ok {pathRowOk}");
             envOk &= pathRowOk;
+            // review 12-17 ④: the speech row and --voice-file find Whisper small where Settings downloads it
+            var (speechRowOk, speechRowSummary) = EnvCheck.SpeechRowTest();
+            Console.WriteLine($"envcheck : speech row {speechRowSummary}, ok {speechRowOk}");
+            envOk &= speechRowOk;
+            // design 60, R1 and R4: the speech download offered, and the model used at once after it
+            var (speechSetupOk, speechSetupSummary) = SpeechSetup.SelfTest().GetAwaiter().GetResult();
+            Console.WriteLine($"speech   : {speechSetupSummary}, ok {speechSetupOk}");
+            envOk &= speechSetupOk;
 
-            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && typedTaskOk && deleteOk && measureOk && captureOk && readerOk && settingsKeptOk && envOk && picturesOk && marksOk && evidenceOk && notesOk && readerLanguageOk && modelListOk && sampleLanguageOk && ocrOk && linksOk && headerOk && secretNoteOk && startNoticeOk && pagesOk && materialsOk && clashOk && askTodayOk && chatCardsOk;
+            var ok = after == before + 1 && stillPending == 0 && multiOk && studyOk && sandboxOk && privacyOk && reminderOk && answerOk && noteRefOk && tasksOk && englishOk && reviseOk && headingOk && badgeOk && seedOk && planOk && portalOk && mailOk && modelsOk && routesOk && knowledgeOk && imageOk && typedTaskOk && deleteOk && measureOk && captureOk && readerOk && settingsKeptOk && envOk && picturesOk && marksOk && evidenceOk && notesOk && readerLanguageOk && modelListOk && sampleLanguageOk && ocrOk && linksOk && notifyOk && networkOk && storageOk && headerOk && secretNoteOk && startNoticeOk && reimportOk && lecturesOk && pagesOk && materialsOk && clashOk && askTodayOk && chatCardsOk && mailFilesOk && mailFilesListOk && mailDatesOk && mailMarksOk && mailCloudOk && icsOk && enCardsOk && keySearchOk && injectOk && moveOk && updatesOk && filesOk && regionOk && accountsOk && talksOk && versionsOk && planDaysOk && quickCardsOk && undoOk && noticeOk;
             Console.WriteLine(ok ? "OK: confirm wrote through the approval gate" : "CHECK FAIL");
             return ok ? 0 : 1;
         }

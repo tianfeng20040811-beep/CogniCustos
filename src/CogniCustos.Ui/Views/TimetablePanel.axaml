@@ -1,0 +1,123 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.TimetablePanel"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 48, 4-2: the week as it was read, to be put right before anything is written -->
+  <Border Classes="surface" Padding="22,18" BoxShadow="0 12 34 0 #24000000">
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+        <TextBlock Classes="sectionTitle" Text="{DynamicResource Timetable.Title}" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Name="TimetableClose" Classes="icon" Width="36" Height="36" Margin="8,-8,-10,-8" VerticalAlignment="Top"
+                Command="{Binding Timetable.CloseCommand}"
+                ToolTip.Tip="{DynamicResource Tip.Close}" AutomationProperties.Name="{DynamicResource Tip.Close}">
+          <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="12" />
+        </Button>
+      </Grid>
+
+      <StackPanel Grid.Row="1" Spacing="10" Margin="0,8,0,0">
+        <StackPanel Spacing="8" IsVisible="{Binding Timetable.IsReading}">
+          <TextBlock Name="TimetableReading" Text="{Binding Timetable.ReadingText}" FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+          <ProgressBar IsIndeterminate="{Binding Timetable.IsReading}" Height="4" />
+        </StackPanel>
+        <TextBlock Name="TimetableFound" Text="{Binding Timetable.FoundText}" IsVisible="{Binding Timetable.ShowsList}" FontSize="13" TextWrapping="Wrap"
+                   Foreground="{DynamicResource Text2}" />
+        <Button Name="TimetablePicture" Classes="mini" HorizontalAlignment="Left" IsVisible="{Binding Timetable.HasPicture}" Content="{Binding Timetable.PictureText}" Command="{Binding Timetable.PictureCommand}" />
+        <Border Name="TimetablePictureFrame" CornerRadius="8" ClipToBounds="True" MaxHeight="200" HorizontalAlignment="Left" BorderThickness="1" BorderBrush="{DynamicResource Hairline}" IsVisible="{Binding Timetable.ShowsPicture}">
+          <ScrollViewer Name="TimetablePictureScroll" HorizontalScrollBarVisibility="Disabled">
+            <Image Name="TimetableImage" Source="{Binding Timetable.Picture}" Stretch="Uniform" StretchDirection="DownOnly" AutomationProperties.Name="{DynamicResource Timetable.Title}" />
+          </ScrollViewer>
+        </Border>
+        <TextBlock Name="TimetableMessage" Text="{Binding Timetable.Message}" IsVisible="{Binding Timetable.HasMessage}" FontSize="14" TextWrapping="Wrap" />
+        <Button Name="TimetablePick" Classes="mini filled" HorizontalAlignment="Left" IsVisible="{Binding Timetable.ShowsPick}" Content="{DynamicResource Timetable.PickAgain}"
+                Click="OnPickClicked" />
+        <Button Name="TimetableCalendar" Classes="mini filled" HorizontalAlignment="Left" IsVisible="{Binding Timetable.IsDone}" Content="{DynamicResource CoursePlan.ShowCalendar}"
+                Command="{Binding Timetable.CalendarCommand}" />
+      </StackPanel>
+
+      <ScrollViewer Grid.Row="2" Name="TimetableScroll" Margin="0,12,-8,0" Padding="0,0,8,0" IsVisible="{Binding Timetable.ShowsList}">
+        <StackPanel Spacing="14">
+          <StackPanel>
+          <Grid Name="TimetableHead" ColumnDefinitions="130,64,17,64,*,116,108,38">
+            <TextBlock Grid.Column="0" Text="{DynamicResource Timetable.Col.Day}" FontSize="12" Foreground="{DynamicResource Text2}" />
+            <TextBlock Grid.Column="1" Text="{DynamicResource Timetable.Col.Start}" FontSize="12" Foreground="{DynamicResource Text2}" />
+            <TextBlock Grid.Column="3" Text="{DynamicResource Timetable.Col.End}" FontSize="12" Foreground="{DynamicResource Text2}" />
+            <TextBlock Grid.Column="4" Text="{DynamicResource Timetable.Col.Title}" Margin="6,0,0,0" FontSize="12" Foreground="{DynamicResource Text2}" />
+            <TextBlock Grid.Column="5" Text="{DynamicResource Timetable.Col.Place}" Margin="6,0,0,0" FontSize="12" Foreground="{DynamicResource Text2}" />
+            <TextBlock Grid.Column="6" Text="{DynamicResource Timetable.Head.Weeks}" Margin="6,0,0,0" FontSize="12" Foreground="{DynamicResource Text2}" />
+          </Grid>
+          <ItemsControl Name="TimetableRows" ItemsSource="{Binding Timetable.Rows}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:TimetableRow">
+                <StackPanel Spacing="2" Margin="0,5">
+                  <Grid ColumnDefinitions="130,64,17,64,*,116,108,38">
+                    <ComboBox Grid.Column="0" ItemsSource="{Binding Days}" SelectedIndex="{Binding DayIndex}" HorizontalAlignment="Stretch" Margin="0,0,6,0"
+                              AutomationProperties.Name="{DynamicResource Timetable.Col.Day}" ToolTip.Tip="{DynamicResource Timetable.Col.Day}" />
+                    <TextBox Grid.Column="1" Classes="field" Text="{Binding Start}" MaxLength="5" MinWidth="0" AutomationProperties.Name="{DynamicResource Timetable.Col.Start}"
+                             PlaceholderText="09:00" ToolTip.Tip="{DynamicResource Timetable.Col.Start}" />
+                    <TextBlock Grid.Column="2" Text="–" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    <TextBox Grid.Column="3" Classes="field" Text="{Binding End}" MaxLength="5" MinWidth="0" AutomationProperties.Name="{DynamicResource Timetable.Col.End}"
+                             PlaceholderText="11:00" ToolTip.Tip="{DynamicResource Timetable.Col.End}" />
+                    <TextBox Grid.Column="4" Classes="field" Text="{Binding Title}" MaxLength="120" MinWidth="0" Margin="6,0,0,0" AutomationProperties.Name="{DynamicResource Timetable.Col.Title}"
+                             PlaceholderText="{DynamicResource Timetable.Col.Title}" ToolTip.Tip="{Binding Title}" />
+                    <TextBox Grid.Column="5" Classes="field" Text="{Binding Place}" MaxLength="80" MinWidth="0" Margin="6,0,0,0" AutomationProperties.Name="{DynamicResource Timetable.Col.Place}"
+                             PlaceholderText="{DynamicResource Timetable.Col.Place}" ToolTip.Tip="{DynamicResource Timetable.Col.Place}" />
+                    <TextBox Grid.Column="6" Classes="field" Text="{Binding Weeks}" MaxLength="40" MinWidth="0" Margin="6,0,0,0" AutomationProperties.Name="{DynamicResource Timetable.Col.Weeks}"
+                             PlaceholderText="{DynamicResource Timetable.EveryWeek}" ToolTip.Tip="{DynamicResource Timetable.Col.Weeks}" />
+                    <Button Grid.Column="7" Classes="icon" Width="32" Height="32" Margin="6,0,0,0" Command="{Binding RemoveCommand}"
+                            ToolTip.Tip="{DynamicResource Timetable.Remove}" AutomationProperties.Name="{Binding RemoveName}">
+                      <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="11" />
+                    </Button>
+                  </Grid>
+                  <Panel IsVisible="{Binding HasNote}">
+                    <TextBlock Text="{Binding NoteText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" IsVisible="{Binding NoteIsProblem}" />
+                    <TextBlock Text="{Binding NoteText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" IsVisible="{Binding !NoteIsProblem}" />
+                  </Panel>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          </StackPanel>
+          <Button Name="TimetableAddRow" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Timetable.AddRow}" Command="{Binding Timetable.AddRowCommand}" />
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="{DynamicResource Timetable.Range}" FontSize="14" FontWeight="SemiBold" />
+            <WrapPanel>
+              <CalendarDatePicker Name="TimetableFrom" DateValidationError="OnDateTyped" Width="180" Margin="0,0,8,4" SelectedDate="{Binding Timetable.From}" PlaceholderText="{DynamicResource Timetable.From}"
+                                  AutomationProperties.Name="{DynamicResource Timetable.From}" />
+              <CalendarDatePicker Name="TimetableTo" DateValidationError="OnDateTyped" Width="180" Margin="0,0,8,4" SelectedDate="{Binding Timetable.To}" PlaceholderText="{DynamicResource Timetable.To}"
+                                  AutomationProperties.Name="{DynamicResource Timetable.To}" />
+            </WrapPanel>
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="{DynamicResource Timetable.Off}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <ItemsControl Name="TimetableOffList" ItemsSource="{Binding Timetable.Off}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:TimetableOff">
+                  <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2">
+                    <CalendarDatePicker Width="180" DateValidationError="OnDateTyped" SelectedDate="{Binding From}" PlaceholderText="{DynamicResource Timetable.Off.From}" AutomationProperties.Name="{DynamicResource Timetable.Off.From}" />
+                    <CalendarDatePicker Width="180" DateValidationError="OnDateTyped" SelectedDate="{Binding To}" PlaceholderText="{DynamicResource Timetable.Off.To}" AutomationProperties.Name="{DynamicResource Timetable.Off.To}" />
+                    <Button Classes="icon" Width="32" Height="32" Command="{Binding RemoveCommand}" ToolTip.Tip="{DynamicResource Timetable.Remove}" AutomationProperties.Name="{DynamicResource Timetable.Remove}">
+                      <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="11" />
+                    </Button>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Name="TimetableAddOff" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Timetable.AddOff}" Command="{Binding Timetable.AddOffCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+
+      <StackPanel Grid.Row="3" Spacing="6" Margin="0,12,0,0" IsVisible="{Binding Timetable.ShowsList}">
+        <TextBlock Name="TimetableWhyNot" Text="{Binding Timetable.WhyNot}" IsVisible="{Binding Timetable.HasWhyNot}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+        <TextBlock Name="TimetableLeave" Text="{Binding Timetable.LeaveText}" IsVisible="{Binding Timetable.HasLeaveText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Name="TimetableCancel" Classes="mini" MinWidth="72" HorizontalContentAlignment="Center" Content="{DynamicResource Dialog.Cancel}" Command="{Binding Timetable.CloseCommand}" />
+          <Button Name="TimetableWrite" Classes="mini filled" MinWidth="120" HorizontalContentAlignment="Center" Content="{Binding Timetable.WriteText}" Command="{Binding Timetable.WriteCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>

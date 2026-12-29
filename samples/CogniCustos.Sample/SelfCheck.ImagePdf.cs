@@ -48,6 +48,38 @@ internal static partial class SelfCheck
         }
     }
 
+    /// <summary>
+    /// Where a stored passage comes out: with the English interface each place has the English mark and no Chinese one, with the
+    /// Chinese interface the mark as it is stored.
+    /// </summary>
+    private static List<(string Where, bool English, bool Chinese)> MarkAsShown(RuntimeShellDataSource source, string document, string question)
+    {
+        var was = PromptLanguage.Code;
+        List<(string Where, string Text)> Read(string language)
+        {
+            PromptLanguage.Set(language);
+            var asked = source.AskReplyAsync(question, new AskProgress()).GetAwaiter().GetResult();
+            return
+            [
+                ("passages", string.Join("\n", source.KnowledgePassages(document).Passages.Select(p => p.Text))),
+                ("search in the knowledge base", string.Join("\n", source.KnowledgeSearchAsync("参与者").GetAwaiter().GetResult().Select(r => r.Snippet))),
+                ("search box", string.Join("\n", source.Search("系统外部").Where(r => r.Kind == SearchGroupKind.Material).Select(r => r.Detail))),
+                ("answer", asked?.Answer ?? string.Empty),
+                ("request record", string.Join("\n", source.SandboxRequests(1).SelectMany(r => r.Retrieved.Append(r.Answer)))),
+                ("/search", source.AskReplyAsync("/search 参与者", new AskProgress()).GetAwaiter().GetResult()?.Answer ?? string.Empty),
+            ];
+        }
+
+        try
+        {
+            var (english, chinese) = (Read("en-US"), Read("zh-CN"));
+            return english.Zip(chinese, (e, c) => (e.Where,
+                e.Text.Contains(ImagePageText.EnglishMark, StringComparison.Ordinal) && !e.Text.Contains(ImagePageText.Mark, StringComparison.Ordinal),
+                c.Text.Contains(ImagePageText.Mark, StringComparison.Ordinal) && !c.Text.Contains(ImagePageText.EnglishMark, StringComparison.Ordinal))).ToList();
+        }
+        finally { PromptLanguage.Set(was); }
+    }
+
     private static bool PicturePdfChecks(string root)
     {
         try
@@ -61,7 +93,8 @@ internal static partial class SelfCheck
             // with a vision model: read, marked, cited
             var runtime = CogniCustosRuntime.Create(Path.Combine(folder, "with"));
             runtime.ClassifyByModel = false;
-            runtime.AddModel(new ScriptModel((_, _) => """{"action":"answer","text":"参与者是系统外部的角色。"}"""));
+            var said = "参与者是系统外部的角色。";
+            runtime.AddModel(new ScriptModel((_, _) => "{\"action\":\"answer\",\"text\":\"" + said + "\"}"));
             runtime.Vision = new MadeUpVision(PictureWords);
             var source = new RuntimeShellDataSource(runtime);
             var steps = new List<KnowledgeReadProgress>();
@@ -74,6 +107,11 @@ internal static partial class SelfCheck
                          && passages.Any(p => ImagePageText.IsMarked(p.Text));
             var asked = source.AskReplyAsync("用例图里的参与者是什么？", new AskProgress()).GetAwaiter().GetResult();
             var cited = asked?.Sources.Any(s => s.Name == "mock-exam-pictures.pdf" && s.Page is >= 1 and <= 3) == true;
+            // 12-24: the stored mark is Chinese; outside the Chinese interface the student reads it in English, everywhere it comes out
+            said = ImagePageText.Mark + " 参与者是系统外部的角色。"; // a model copies the mark now and then
+            var words = MarkAsShown(source, imported.Imported.Single().DocumentId, "用例图里的参与者是什么？");
+            var markShown = words.Count == 6 && words.All(w => w.English && w.Chinese);
+            if (!markShown) Console.WriteLine("  pictures problem: the mark, English / Chinese interface: " + string.Join(", ", words.Select(w => $"{w.Where} {w.English}/{w.Chinese}")));
             var progressed = steps.Any(s => s.FromPictures && s.Pages == 3);
 
             // without a vision model: not added, and it says a vision model would read it
@@ -90,7 +128,7 @@ internal static partial class SelfCheck
             var opened = reader.Open(pdf) is null;
             _ = reader.OutlineAsync().GetAwaiter().GetResult();
             var pageRead = ImagePageText.IsMarked(reader.PageText(2));
-            _ = reader.AskAsync(1, 0.1, 0.1, 0.8, 0.5, "这一题问什么？").GetAwaiter().GetResult();
+            _ = reader.AskTextAsync(1, 0.1, 0.1, 0.8, 0.5, "这一题问什么？").GetAwaiter().GetResult();
             var boxRead = reader.LastAskTrace is { RegionChars: > 0, RegionPngBytes: 0 };
             reader.Close();
 
@@ -131,11 +169,11 @@ internal static partial class SelfCheck
 
             var ok = layer.Problem == MaterialProblem.NoText && layer.Pages.Count == 3
                      && item.Problem == KnowledgeImportProblem.None && item.ImagePages == "1–3" && item.ImageSkipped == 0 && item.EmptyPages.Count == 0
-                     && marked && cited && progressed
+                     && marked && cited && markShown && progressed
                      && noVision is { Problem: KnowledgeImportProblem.NoText, NoVision: true }
                      && over.Problem == KnowledgeImportProblem.None && over.ImageSkipped == 2 && over.ImagePages == $"1–{ImagePageText.MaxPages}"
                      && opened && pageRead && boxRead && resumed && probed && everyPage;
-            Console.WriteLine($"pictures : text layer {layer.Problem}/{layer.Pages.Count} pages, preview {item.Problem} pages '{item.ImagePages}', marked {marked}, cited {cited}, progress {progressed}, "
+            Console.WriteLine($"pictures : text layer {layer.Problem}/{layer.Pages.Count} pages, preview {item.Problem} pages '{item.ImagePages}', marked {marked}, cited {cited}, mark reads in the interface language {markShown}, progress {progressed}, "
                               + $"no vision {noVision.Problem}/{noVision.NoVision}, over the limit '{over.ImagePages}' skipped {over.ImageSkipped}, reader page {pageRead} box {boxRead}, cancel kept {kept} and regenerate went on {resumed}, can read boxes {probed}, opening read {opening.Item1} left {opening.Item2} then every page {everyPage}, ok {ok}");
             return ok;
         }

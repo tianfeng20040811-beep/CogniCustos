@@ -1,0 +1,176 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- design 49, 5-1: the dark colours; what each is for stands in Light.axaml -->
+  <SolidColorBrush x:Key="AppBg" Color="#15171F" />
+  <SolidColorBrush x:Key="Surface" Color="#1E212B" />
+  <SolidColorBrush x:Key="SidebarBg" Color="#1A1D26" />
+  <SolidColorBrush x:Key="RailBg" Color="#1A1D26" />
+  <SolidColorBrush x:Key="DrawerBg" Color="#1E212B" />
+  <SolidColorBrush x:Key="CardCalendar" Color="#272B37" />
+  <SolidColorBrush x:Key="CardPink" Color="#46222B" />
+  <SolidColorBrush x:Key="CardOlive" Color="#2E2A1C" />
+  <SolidColorBrush x:Key="ChipBrush" Color="#343948" />
+  <SolidColorBrush x:Key="CalendarBg" Color="#1E212B" />
+  <SolidColorBrush x:Key="CalendarHead" Color="#33415C" />
+  <SolidColorBrush x:Key="CalendarCell" Color="#232B38" />
+  <SolidColorBrush x:Key="CalendarAgenda" Color="#26332A" />
+  <SolidColorBrush x:Key="CalendarLine" Color="#5B6276" />
+  <SolidColorBrush x:Key="CalendarInk" Color="#E9EBF3" />
+  <SolidColorBrush x:Key="CalendarInkFaint" Color="#A3A9BD" />
+  <SolidColorBrush x:Key="CalendarToday" Color="#2F4668" />
+  <SolidColorBrush x:Key="ReminderDrawerBackground" Color="#1E212B" /> <!-- design 08, U19: opaque; at 95% the page showed through (screenshot today-list-long, 12-06) -->
+  <SolidColorBrush x:Key="Ink" Color="#E9EBF3" />
+  <SolidColorBrush x:Key="InkSoft" Color="#B4B9CB" />
+  <SolidColorBrush x:Key="InkFaint" Color="#A3A9BD" />
+  <SolidColorBrush x:Key="Line" Color="#343948" />
+  <SolidColorBrush x:Key="Accent" Color="#97A4FF" />
+  <SolidColorBrush x:Key="AccentSoft" Color="#2A3158" />
+  <SolidColorBrush x:Key="AccentDisabled" Color="#454C75" />
+  <SolidColorBrush x:Key="AccentSoftHover" Color="#313A66" />
+  <SolidColorBrush x:Key="SelectionBg" Color="#3D4880" />
+  <SolidColorBrush x:Key="ButtonOffBg" Color="#272B37" />
+  <SolidColorBrush x:Key="ButtonOffInk" Color="#A3A9BD" />
+  <SolidColorBrush x:Key="ButtonOffLine" Color="#343948" />
+  <SolidColorBrush x:Key="NoticeBg" Color="#3C425A" />
+  <SolidColorBrush x:Key="NoticeInk" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="BadgeRed" Color="#F47C80" />
+  <SolidColorBrush x:Key="LocalBadge" Color="#1F3A2C" />
+  <SolidColorBrush x:Key="LocalBadgeInk" Color="#8FDCB1" />
+  <SolidColorBrush x:Key="CloudBadge" Color="#43321B" />
+  <SolidColorBrush x:Key="CloudBadgeInk" Color="#F3BE7C" />
+  <SolidColorBrush x:Key="Bg" Color="#15171F" />
+  <SolidColorBrush x:Key="Card" Color="#1E212B" />
+  <SolidColorBrush x:Key="CardAlt" Color="#272B37" />
+  <SolidColorBrush x:Key="Hairline" Color="#343948" />
+  <SolidColorBrush x:Key="HairlineStrong" Color="#4C5267" />
+  <SolidColorBrush x:Key="Text1" Color="#E9EBF3" />
+  <SolidColorBrush x:Key="Text2" Color="#B4B9CB" />
+  <SolidColorBrush x:Key="Text3" Color="#A3A9BD" />
+  <SolidColorBrush x:Key="NavBg" Color="#1A1D26" />
+  <SolidColorBrush x:Key="TodayTint" Color="#222741" />
+  <SolidColorBrush x:Key="TodayChip" Color="#333C6B" />
+  <SolidColorBrush x:Key="PendingInk" Color="#FF8E9E" />
+  <SolidColorBrush x:Key="NoteBg" Color="#2E2A1C" />
+  <SolidColorBrush x:Key="NoteInk" Color="#E6D59A" />
+  <SolidColorBrush x:Key="OnAccent" Color="#10121B" />
+  <SolidColorBrush x:Key="OkInk" Color="#7FCB86" />
+  <SolidColorBrush x:Key="AlertSoft" Color="#46222B" />
+  <SolidColorBrush x:Key="ClashBg" Color="#4A3312" />
+  <SolidColorBrush x:Key="ClashInk" Color="#FFCF8A" />
+  <SolidColorBrush x:Key="ClashEdge" Color="#E8973A" />
+  <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="Text2" />
+  <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="HairlineStrong" />
+  <SolidColorBrush x:Key="PlanHue1" Color="#8591E0" />
+  <SolidColorBrush x:Key="PlanHue2" Color="#85DFE0" />
+  <SolidColorBrush x:Key="PlanHue3" Color="#E0BB85" />
+  <SolidColorBrush x:Key="PlanHue4" Color="#B58BDA" />
+  <SolidColorBrush x:Key="PlanHue5" Color="#90D5AC" />
+  <SolidColorBrush x:Key="PlanHue6" Color="#85BBE0" />
+  <SolidColorBrush x:Key="PlanHue7" Color="#CCAD99" />
+  <SolidColorBrush x:Key="PlanHue8" Color="#D2DE87" />
+  <SolidColorBrush x:Key="PlanHue9" Color="#E0AA85" />
+  <SolidColorBrush x:Key="PlanHue10" Color="#D98CB4" />
+  <SolidColorBrush x:Key="PlanHue11" Color="#AEE085" />
+  <SolidColorBrush x:Key="PlanHue12" Color="#D58ED7" />
+  <SolidColorBrush x:Key="PlanTint1" Color="#222644" />
+  <SolidColorBrush x:Key="PlanTint2" Color="#224444" />
+  <SolidColorBrush x:Key="PlanTint3" Color="#443622" />
+  <SolidColorBrush x:Key="PlanTint4" Color="#342244" />
+  <SolidColorBrush x:Key="PlanTint5" Color="#224430" />
+  <SolidColorBrush x:Key="PlanTint6" Color="#223644" />
+  <SolidColorBrush x:Key="PlanTint7" Color="#442F22" />
+  <SolidColorBrush x:Key="PlanTint8" Color="#404422" />
+  <SolidColorBrush x:Key="PlanTint9" Color="#443022" />
+  <SolidColorBrush x:Key="PlanTint10" Color="#442234" />
+  <SolidColorBrush x:Key="PlanTint11" Color="#314422" />
+  <SolidColorBrush x:Key="PlanTint12" Color="#432244" />
+  <SolidColorBrush x:Key="PlanBusyGreyFill" Color="#2D3140" />
+  <SolidColorBrush x:Key="PlanBusyGreyLine" Color="#4C5267" />
+  <SolidColorBrush x:Key="PlanBusyGreyBar" Color="#8D93AA" />
+  <SolidColorBrush x:Key="PlanBusyGreyInk" Color="#DCDFEA" />
+  <SolidColorBrush x:Key="PlanBusyGreyTime" Color="#B4B9CB" />
+  <SolidColorBrush x:Key="PlanRemovedLine" Color="#7C8298" />
+  <SolidColorBrush x:Key="PlanWashLabelBg" Color="#1E212B" />
+  <SolidColorBrush x:Key="PlanBusyNavyFill" Color="#3E4970" />
+  <SolidColorBrush x:Key="PlanBusyNavyInk" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="PlanBusyNavyTime" Color="#C8CFE6" />
+  <SolidColorBrush x:Key="PlanWashLine" Color="#4C5267" />
+  <DrawingBrush x:Key="PlanWash" TileMode="Tile" Stretch="None" SourceRect="0,0,6,6" DestinationRect="0,0,6,6">
+    <DrawingBrush.Drawing>
+      <GeometryDrawing Brush="{StaticResource PlanWashLine}"
+                       Geometry="M0,5.2929 L5.2929,0 L6,0 L6,0.7071 L0.7071,6 L0,6 Z M0,0 L0.7071,0 L0,0.7071 Z M6,6 L5.2929,6 L6,5.2929 Z" />
+    </DrawingBrush.Drawing>
+  </DrawingBrush>
+  <SolidColorBrush x:Key="PlanClash" Color="#3A2228" />
+  <SolidColorBrush x:Key="PlanLine" Color="#2A2E3B" />
+  <SolidColorBrush x:Key="PlanLineMajor" Color="#393E4E" />
+  <SolidColorBrush x:Key="AlertInk" Color="#FFB3BE" />
+  <SolidColorBrush x:Key="TileHover" Color="#14FFFFFF" />
+  <SolidColorBrush x:Key="PillEdge" Color="#80869B" />
+  <SolidColorBrush x:Key="PlainButtonBg" Color="#272B37" />
+  <SolidColorBrush x:Key="ChipEdge" Color="#4C5267" />
+  <SolidColorBrush x:Key="PlainButtonInk" Color="#E9EBF3" />
+  <SolidColorBrush x:Key="ChipHover" Color="#313646" />
+  <SolidColorBrush x:Key="DangerBg" Color="#F08A84" />
+  <SolidColorBrush x:Key="OnDanger" Color="#200C0B" />
+  <SolidColorBrush x:Key="OnBadge" Color="#1C0D0E" />
+  <SolidColorBrush x:Key="DangerHover" Color="#F6A19C" />
+  <SolidColorBrush x:Key="WideActionEdge" Color="#4C5267" />
+  <SolidColorBrush x:Key="WideActionHover" Color="#2C3040" />
+  <SolidColorBrush x:Key="UrgentInk" Color="#FFA3A3" />
+  <SolidColorBrush x:Key="DialogButtonBg" Color="#2D3140" />
+  <SolidColorBrush x:Key="DialogButtonHover" Color="#383D4F" />
+  <SolidColorBrush x:Key="DialogMainBg" Color="#E3E5EE" />
+  <SolidColorBrush x:Key="OnDialogMain" Color="#1B1D27" />
+  <SolidColorBrush x:Key="DialogMainHover" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="PreviewBg" Color="#232732" />
+  <SolidColorBrush x:Key="PreviewEdge" Color="#3B4152" />
+  <SolidColorBrush x:Key="PreviewInk" Color="#CDD2DF" />
+  <SolidColorBrush x:Key="PreviewHover" Color="#2C3140" />
+  <SolidColorBrush x:Key="CaptionInk" Color="#D3D7E4" />
+  <SolidColorBrush x:Key="AccentHover" Color="#ABB6FF" />
+  <SolidColorBrush x:Key="SecondaryEdge" Color="#4C5267" />
+  <SolidColorBrush x:Key="SecondaryHover" Color="#2C3040" />
+  <SolidColorBrush x:Key="MiniDangerHover" Color="#FFA9B5" />
+  <SolidColorBrush x:Key="FailInk" Color="#FF9B93" />
+  <SolidColorBrush x:Key="SelectionBandBg" Color="#2E4C5FD5" />
+  <SolidColorBrush x:Key="SelectionBandEdge" Color="#CC4C5FD5" />
+  <SolidColorBrush x:Key="ScrimLight" Color="#66000000" />
+  <SolidColorBrush x:Key="WarnSoft" Color="#45341F" />
+  <SolidColorBrush x:Key="WarnInk" Color="#F0BF86" />
+  <SolidColorBrush x:Key="DoneSoft" Color="#203A32" />
+  <SolidColorBrush x:Key="DoneInk" Color="#93D6C1" />
+  <SolidColorBrush x:Key="BellInk" Color="#F0B75A" />
+  <SolidColorBrush x:Key="Scrim" Color="#8A000000" />
+  <SolidColorBrush x:Key="NoteHover" Color="#3A3524" />
+  <SolidColorBrush x:Key="MicOnBg" Color="#F08682" />
+  <SolidColorBrush x:Key="QuietInk" Color="#98A09F" />
+  <SolidColorBrush x:Key="NoFill" Color="#00FFFFFF" />
+  <SolidColorBrush x:Key="Wash06" Color="#08FFFFFF" />
+  <SolidColorBrush x:Key="Wash08" Color="#0BFFFFFF" />
+  <SolidColorBrush x:Key="Wash0A" Color="#0EFFFFFF" />
+  <SolidColorBrush x:Key="Wash0C" Color="#11FFFFFF" />
+  <SolidColorBrush x:Key="Wash0D" Color="#12FFFFFF" />
+  <SolidColorBrush x:Key="Wash10" Color="#16FFFFFF" />
+  <SolidColorBrush x:Key="Wash12" Color="#19FFFFFF" />
+  <SolidColorBrush x:Key="Wash14" Color="#1CFFFFFF" />
+  <SolidColorBrush x:Key="Wash1F" Color="#2BFFFFFF" />
+  <SolidColorBrush x:Key="Wash22" Color="#30FFFFFF" />
+  <BoxShadows x:Key="ShadowCalendar">0 14 40 0 #58000000</BoxShadows>
+  <BoxShadows x:Key="ShadowMenu">0 10 30 0 #43000000</BoxShadows>
+  <BoxShadows x:Key="ShadowPanel">0 12 34 0 #5D000000</BoxShadows>
+  <BoxShadows x:Key="ShadowCard">0 12 34 0 #50000000</BoxShadows>
+  <BoxShadows x:Key="ShadowSettings">0 18 44 0 #84000000</BoxShadows>
+  <BoxShadows x:Key="ShadowBar">0 6 20 0 #34000000</BoxShadows>
+  <BoxShadows x:Key="ShadowDialog">0 24 60 0 #84000000</BoxShadows>
+  <BoxShadows x:Key="ShadowDrawer">-10 0 28 0 #50000000</BoxShadows>
+  <SolidColorBrush x:Key="HighlightYellow" Color="#6B5A12" />
+  <SolidColorBrush x:Key="HighlightGreen" Color="#24593A" />
+  <SolidColorBrush x:Key="HighlightBlue" Color="#234F7D" />
+  <SolidColorBrush x:Key="HighlightPink" Color="#6E2F4A" />
+  <SolidColorBrush x:Key="HighlightOrange" Color="#714216" />
+  <SolidColorBrush x:Key="ReaderHighlight" Color="#6B5A12" />
+  <SolidColorBrush x:Key="ReaderHighlightInk" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="HighlightSwatchEdge" Color="#4DFFFFFF" />
+</ResourceDictionary>

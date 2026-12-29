@@ -20,6 +20,18 @@ public sealed partial class CogniCustosRuntime
         return line is null ? reply : reply with { Answer = reply.Answer.TrimEnd() + "\n" + line };
     }
 
+    /// <summary>
+    /// Design 50, C16 (T140), after R28: a date written with another day's weekday. An answer R28 already corrected is left as it is.
+    /// </summary>
+    private ChatReply CheckWrittenDates(string message, ChatReply reply)
+    {
+        // not checked: a guide answer (its dates are the guide's examples) or a translated text (design 57)
+        if (reply.ByProgram || !reply.DatesChecked || string.IsNullOrWhiteSpace(reply.Answer)) return reply;
+        var today = FrameClock().Date;
+        if (RelativeDateLine(message, reply.Answer, today) is not null || AnswerDateCheck.WrongWeekday(reply.Answer, today) is not { } wrong) return reply;
+        return reply with { Answer = reply.Answer.TrimEnd() + "\n" + AnswerDateCheck.T140(wrong.Date, wrong.Said, today) };
+    }
+
     /// <summary>R28: T24 when a sentence of <paramref name="answer"/> holds the relative date words and reads another date; else null.</summary>
     internal static string? RelativeDateLine(string message, string answer, DateTime today)
     {

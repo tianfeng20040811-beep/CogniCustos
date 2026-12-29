@@ -75,8 +75,8 @@ internal static partial class Program
             var cell = shell.Calendar.Weeks.SelectMany(w => w.Days).First(d => d.Date.Date == day);
             Check(cell.EntryCount == 2 && cell.Chips[0].IsDeadline && cell.Chips[0].Tip == string.Format(Localizer.Get("Calendar.Chip.Deadline"), "SDLC report"),
                 "the month cell's first strip must be the red deadline");
-            Check(shell.Strip[2].Count == 2 && shell.Strip[2].EntryCount == 1 && shell.Strip[2].Entries[0].IsDeadline,
-                "the 7-day strip does not show the deadline first");
+            Check(shell.Strip[2].Count == 2 && shell.Strip[2].EntryCount == 1 && !shell.Strip[2].Entries[0].IsDeadline && shell.Strip[2].Entries[1].IsDeadline,
+                "the 7-day strip does not show both, the deadline without an hour last (design 62, R4)");
 
             rows[0].DoneCommand!.Execute(null);
             Check(source.TaskList.Single().Done && shell.Calendar.DayRows.Count == 1 && shell.Calendar.Message == Localizer.Get("Calendar.Done.Task"),
@@ -178,14 +178,14 @@ internal static partial class Program
                 ReminderNotice.Later, "entry:9", Reminding: false));
             shell.CheckReminders(now);
             Check(shell.DueReminders.Select(c => c.Title).SequenceEqual(["task 0", "task 1", "task 2"]) && shell.ReminderOverflow == 2
-                  && shell.ReminderOverflowText == string.Format(Localizer.Get("Reminder.More"), 2), "five reminders must be three cards and \"2 more\"");
+                  && shell.ReminderOverflowText == string.Format(Localizer.Get("Reminder.More"), 3), "three cards and \"3 more\" must make the six rows of the list");
             foreach (var card in shell.DueReminders)
                 Check(shell.Today.Items.Any(i => i.Notice?.Key == card.Key && i.Text == card.Title && i.When == card.When),
                     $"the card {card.Title} is not word for word a row of the list");
             Check(shell.Today.Items.Count == 6 && shell.RemindersText.Contains("6", StringComparison.Ordinal), "the button does not count the list's rows");
             shell.DueReminders[0].DismissCommand.Execute(null);
-            Check(shell.DueReminders.Count == 3 && shell.DueReminders[2].Title == "task 3" && shell.ReminderOverflowText == Localizer.Get("Reminder.More.One"),
-                "the next reminder did not move up");
+            Check(shell.DueReminders.Count == 3 && shell.DueReminders[2].Title == "task 3" && shell.ReminderOverflow == 1
+                  && shell.ReminderOverflowText == string.Format(Localizer.Get("Reminder.More"), 3), "the next reminder did not move up, or the cards and what is behind them are not the six rows");
             shell.OpenReminderListCommand.Execute(null);
             Check(shell.IsTodayPage && shell.Today.IsListOpen, "\"more\" did not open the Today list");
             shell.Today.Items.First(i => i.Text == "Later today").OpenCommand!.Execute(null);

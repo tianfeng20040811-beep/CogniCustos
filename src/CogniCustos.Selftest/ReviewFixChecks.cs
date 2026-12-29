@@ -22,7 +22,7 @@ internal static partial class Program
             return Task.FromResult(typed is null && clock is null && pasted is { Words: "帮我加进日历：" } && oneLine is { Words: "帮我加一个日程" });
         });
 
-        await Check("review C1: a 'move' request with a notice is not staged as a new entry; two timed items say only the first was staged", async () =>
+        await Check("review C1: a 'move' request with a notice is not staged as a new entry; two timed items are listed with a button each, and nothing is staged until one is pressed (22a P3)", async () =>
         {
             var folder = Path.Combine(AppContext.BaseDirectory, "review-c1-" + Guid.NewGuid().ToString("N")[..6]);
             try
@@ -36,7 +36,7 @@ internal static partial class Program
                 var move = await rt.ChatReplyAsync($"把它挪到周五：\nCAT304W lecture\n19 December {year}, 10:00-12:00");
                 var afterMove = rt.Gate.Pending().Count;
                 Console.WriteLine($"      two '{staged.Answer}' pending {afterTwo}; move by program {move.ByProgram}, pending {afterMove}");
-                return staged.ByProgram && afterTwo == 1 && staged.Answer.Contains("一共认出 2 处") && staged.Answer.Contains("\n\n")
+                return staged.ByProgram && afterTwo == 0 && staged.Answer.Contains("认出 2 条安排") && staged.Choices is { Count: 4 } && staged.Choices[2].Contains("都加") && staged.Choices[3].Contains("不加")
                        && !(move.ByProgram && afterMove > afterTwo);
             }
             finally
@@ -83,6 +83,63 @@ internal static partial class Program
                                    && en.Contains("into the calendar only after you confirm"));
         });
 
+        // 12-24 (line N): "Thursday" under a title longer than the lines near it was taken for the rest of its sentence: two items, one a week early
+        await Check("review C6 (12-24): a weekday on a line of its own never makes an item beside a written date, read as a picture and as pasted text", () =>
+        {
+            (string Text, string Want)[] cases =
+            [
+                ("CAT304W Week 9 online class / Thursday / 17 December 2026 / 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("CAT304W Week 9 online class / 17 December 2026 / Thursday / 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("CAT304W Week 9 online class / Thursday / / 17 December 2026 / / 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("Week 9 online class / Thursday / 17 December / 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("Week 9 online class / Thursday / 17/12/2026 / 5.30pm - 7pm", "12-17 17:30-19:00"),
+                ("Week 9 online class / Thursday / 5.30pm to 7pm / 17 December 2026", "12-17 17:30-19:00"),
+                ("Week 9 online class / Thursday, / 17 December 2026, 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("Thursday / 17 December 2026 / 5.30pm to 7pm / Week 9 online class", "12-17 17:30-19:00"),
+                ("第九周网课 / 星期四 / 12月17日 / 下午5点半到7点", "12-17 17:30-19:00"),
+                ("第九周网课 / 12月17日 / 星期四 / 下午5点半到7点", "12-17 17:30-19:00"),
+                ("第九周网课 / 星期四 / / 12月17日 / / 下午5点半到7点", "12-17 17:30-19:00"),
+                ("第九周网课 / 星期四 / 2026年12月17日 / 17:30-19:00", "12-17 17:30-19:00"),
+                ("第九周网课 / 周四 / 12月17日 17:30-19:00", "12-17 17:30-19:00"),
+                ("第九周网课 / 12月17日 / 下午5点半到7点 / 星期四", "12-17 17:30-19:00"),
+                ("小组讨论 / （周四） / 12月17日 / 下午3点", "12-17 15:00-16:00"),
+                ("Kelas ganti / Khamis / 17 Disember 2026 / 5.30 petang", "12-17 17:30-18:30"),
+                ("明天 15:00 小组讨论 / 12月20日 9:00 期末考试", "12-07 15:00-16:00 + 12-20 09:00-10:00"),
+                ("Thursday / Quiz 3pm / 18 December 2026 / Lab 10am", "12-10 15:00-16:00 + 12-18 10:00-11:00"),
+                ("CAT304W Week 9 online class with the whole group / Thursday / 5.30pm to 7pm / 17 December 2026", "12-17 17:30-19:00"),
+                ("CAT304W Week 9 online class with the whole group / 17 December 2026 / 5.30pm to 7pm / Thursday", "12-17 17:30-19:00"),
+                ("CAT304W Week 9 online class with the whole group of this year / Thursday / 17 December 2026 / 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("Final presentation of the CAT304W project groups / Date: 17 December 2026 / Day: Thursday / Time: 5.30pm - 7pm / Venue: DK4", "12-17 17:30-19:00"),
+                ("Final presentation of the CAT304W project groups / Day: Thursday / Date: 17 December 2026 / Time: 5.30pm - 7pm", "12-17 17:30-19:00"),
+                ("Kelas ganti CAT304W minggu kesembilan / Khamis / 17 Disember 2026 / 5.30 petang", "12-17 17:30-18:30"),
+                ("关于第九周数据结构课改为网课的通知 / 星期四 / 12月17日 / 下午5点半到7点", "12-17 17:30-19:00"),
+                ("关于第九周数据结构课改为网课的通知 / 日期：12月17日 / 星期：四 / 时间：17:30-19:00", "12-17 17:30-19:00"),
+                ("关于第九周数据结构课改为网课的通知 / 星期四 / 2026年12月17日 17:30-19:00", "12-17 17:30-19:00"),
+                ("CAT304W Week 9 online class / THURSDAY / 17 DECEMBER 2026 / 5.30PM TO 7PM", "12-17 17:30-19:00"),
+                ("CAT304W Week 9 online class / Thu / 17 Dec / 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("CAT304W Week 9 online class / Thursday / 5.30pm to 7pm", "12-10 17:30-19:00"),
+                ("第九周数据结构网课调到线上进行 / 星期四 / 下午5点半到7点", "12-10 17:30-19:00"),
+                ("Thursday / 17 December 2026 / 9am Quiz / Friday / 18 December 2026 / 2pm Lab", "12-17 09:00-10:00 + 12-18 14:00-15:00"),
+                ("12月17日 / 周四 / 15:00 小测 / 12月18日 / 周五 / 16:00 实验课", "12-17 15:00-16:00 + 12-18 16:00-17:00"),
+                ("周四 / 12月17日 / 15:00 小测 / 周五 / 12月18日 / 16:00 实验课", "12-17 15:00-16:00 + 12-18 16:00-17:00"),
+                ("12月17日 15:00 小测 / 周五 / 16:00 实验课", "12-17 15:00-16:00 + 12-11 16:00-17:00"),
+                ("CAT304W Week 9 online class / Friday / 17 December 2026 / 5.30pm to 7pm", "12-17 17:30-19:00"),
+                ("第九周网课 / 星期五 / 12月17日 / 下午5点半到7点", "12-17 17:30-19:00"),
+                ("第九周网课 / 12月17日 / 星期五 / 下午5点半到7点", "12-17 17:30-19:00"),
+            ];
+            var wrong = new List<string>();
+            foreach (var (text, want) in cases)
+                foreach (var kind in new[] { "image", "text" })
+                {
+                    var scan = ImageEvents.Find(text.Replace(" / / ", "\n\n").Replace(" / ", "\n"), new DateTime(2026, 12, 6), kind);
+                    var got = string.Join(" + ", scan.All.Concat(scan.Undated).Select(c => $"{c.Date:MM-dd} {c.Start}-{c.End}").Distinct());
+                    if (got != want) wrong.Add($"{kind}: {text} -> [{got}], want [{want}]");
+                }
+
+            foreach (var w in wrong) Console.WriteLine("      " + w);
+            return Task.FromResult(wrong.Count == 0);
+        });
+
         await Check("review C5/C6: an all-caps date and a weekday on the line above a written date both give the written date", () =>
         {
             var year = DateTime.Today.Year + 1;
@@ -102,10 +159,11 @@ internal static partial class Program
             var today = new DateTime(2026, 12, 6); // a Sunday
             var two = ImageEvents.Find("帮我加进日历\n明天下午3点到5点 小组讨论\n12月20日上午9点到11点 期末考试", today, "text");
             var mismatch = ImageEvents.Find("Thursday\n18 December 2026\n5pm-6pm", today);
-            Console.WriteLine($"      two: first {two.First?.Date:MM-dd} {two.First?.Start} '{two.First?.Title}', timed {two.Timed}; mismatch {mismatch.First?.Date:MM-dd}");
+            var asked = mismatch.First is { } odd ? IntentFrame.PictureClash(odd.SourceLine, odd.Words, odd.Date) : null;
+            Console.WriteLine($"      two: first {two.First?.Date:MM-dd} {two.First?.Start} '{two.First?.Title}', timed {two.Timed}; mismatch {mismatch.First?.Date:MM-dd} of {mismatch.All.Count}, asked {asked is not null}");
             return Task.FromResult(two.First?.Date == new DateTime(2026, 12, 7) && two.First.Start == "15:00" && two.Timed == 2
-                                   // 18 December 2026 is a Friday: "Thursday" does not take it
-                                   && mismatch.First?.Date != new DateTime(2026, 12, 18) || mismatch.First is null && two.Timed == 2);
+                                   // 18 December 2026 is a Friday: one item, and the student is asked which of the two counts (12-24; before, "Thursday" was an item of its own)
+                                   && mismatch.All.Count == 1 && asked is not null);
         });
 
         await Check("review T10: an item from pasted text with no title words is not called 'from a picture'", () =>
@@ -135,6 +193,27 @@ internal static partial class Program
                 return Task.FromResult(all == "avx2" && noAvx2 == "avx" && none == "noavx");
             }
             finally { try { Directory.Delete(native, true); } catch { } }
+        });
+
+        await Check("review S1b: in a folder that cannot be written to, the set is loaded where it lies: the C++ runtime first, then base, cpu, vulkan, ggml; an older file beside the exe is passed by", () =>
+        {
+            var app = Path.Combine(AppContext.BaseDirectory, "review-s1b-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                foreach (var file in new[] { "msvcp140.dll", "vcruntime140.dll", "ggml-vulkan.dll", "ggml.dll" })
+                {
+                    Directory.CreateDirectory(app);
+                    File.WriteAllText(Path.Combine(app, file), "x");
+                }
+
+                var cpu = LlamaModelProvider.InPlaceOrder(app, [@"C:\n\avx2\ggml.dll", @"C:\n\avx2\llama.dll", @"C:\n\avx2\ggml-cpu.dll", @"C:\n\avx2\ggml-base.dll"]);
+                var gpu = LlamaModelProvider.InPlaceOrder(app, [@"C:\n\vulkan\ggml.dll", @"C:\n\vulkan\ggml-vulkan.dll", @"C:\n\vulkan\ggml-base.dll", @"C:\n\avx2\ggml-cpu.dll"]);
+                string Names(IReadOnlyList<string> files) => string.Join(" ", files.Select(f => Path.GetFileName(Path.GetDirectoryName(f)) + "/" + Path.GetFileName(f))).Replace(Path.GetFileName(app), "app");
+                Console.WriteLine($"      {Names(cpu)}\n      {Names(gpu)}");
+                return Task.FromResult(Names(cpu) == "app/vcruntime140.dll app/msvcp140.dll avx2/ggml-base.dll avx2/ggml-cpu.dll avx2/ggml.dll"
+                                       && Names(gpu) == "app/vcruntime140.dll app/msvcp140.dll vulkan/ggml-base.dll avx2/ggml-cpu.dll vulkan/ggml-vulkan.dll vulkan/ggml.dll");
+            }
+            finally { try { Directory.Delete(app, true); } catch { } }
         });
 
         await Check("review T7: a malformed call naming a registered tool is not shown as raw JSON", () =>
@@ -295,7 +374,8 @@ internal static partial class Program
                 var saveEn = t.GetField("SaveAsEn", flags)?.GetValue(null) as string ?? string.Empty;
                 Console.WriteLine($"      en: {en}; zh: {zh}");
                 return Task.FromResult(en.StartsWith("File not found", StringComparison.Ordinal) && zh.StartsWith("文件不存在", StringComparison.Ordinal)
-                                       && saveZh.Contains("资料精读") && !saveZh.Contains("点读") && saveEn.Contains("Intensive reading"));
+                                       && saveZh.Contains("资料精读") && !saveZh.Contains("点读") && saveEn.Contains("Intensive reading")
+                                       && !saveEn.Contains("Please", StringComparison.OrdinalIgnoreCase)); // 待定 item 26: no "Please"
             }
             finally { PromptLanguage.Set(was); }
         });
@@ -323,6 +403,35 @@ internal static partial class Program
                             && ImagePageText.IsMarked(ImagePageText.Mark + " 第 2 页") && !ImagePageText.IsMarked("第 2 页")
                             && ImagePageText.Unmarked(ImagePageText.Mark + " 第 2 页") == "第 2 页" && ImagePageText.Unmarked("plain") == "plain"
                             && ImagePageText.IsMarked(ImagePageText.OldMark + " 第 2 页") && ImagePageText.Unmarked(ImagePageText.OldMark + " 第 2 页") == "第 2 页"));
+
+        await Check("picture pages (12-24): the mark reads in English outside the Chinese interface, the old one too; what is stored and recognised stays; a snippet never cuts it", async () =>
+        {
+            var was = PromptLanguage.Code;
+            var root = Path.Combine(Path.GetTempPath(), "cc-mark-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var (stored, old) = (ImagePageText.Mark + " heap", ImagePageText.OldMark + " heap");
+                PromptLanguage.Set("zh-CN");
+                var chinese = ImagePageText.Shown(stored) == stored && ImagePageText.Shown(old) == old && ImagePageText.ShownWithin("a.pdf 第 2 页: " + stored) == "a.pdf 第 2 页: " + stored;
+                PromptLanguage.Set("en-US");
+                var english = ImagePageText.Shown(stored) == "[read from a picture] heap" && ImagePageText.Shown(old) == "[read from a picture] heap"
+                              && ImagePageText.ShownWithin("a.pdf p.2: " + stored + " / " + old) == "a.pdf p.2: [read from a picture] heap / [read from a picture] heap"
+                              && ImagePageText.Shown("a heap, not " + ImagePageText.Mark) == "a heap, not " + ImagePageText.Mark
+                              && ImagePageText.Shown(null) == "" && ImagePageText.ShownWithin("plain") == "plain";
+                // the word stands 43 characters in: the snippet used to begin inside the mark ("…图] ")
+                var runtime = CogniCustosRuntime.Create(root);
+                var text = ImagePageText.Mark + " " + new string('x', 36) + " zebra crossing";
+                runtime.KnowledgeStore!.Import(new MaterialImport("scan.pdf", "material", null, [text]));
+                var hit = (await runtime.Knowledge.SearchAsync("zebra", 3)).Single();
+                var whole = hit.Snippet.StartsWith(ImagePageText.Mark, StringComparison.Ordinal) && hit.Text == text;
+                return chinese && english && whole;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                try { Directory.Delete(root, true); } catch (Exception) { }
+            }
+        });
 
         await Check("review C9/S7: Intel's integrated 'Arc(TM) Graphics' is not taken for a discrete card; an Arc A770 still is", () =>
         {

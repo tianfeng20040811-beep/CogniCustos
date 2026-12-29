@@ -66,6 +66,11 @@ public sealed partial class DemoShellDataSource
     /// <summary>A download waits on its fourth page until it is cancelled (the download screenshot).</summary>
     internal bool PortalHoldDownload { get; set; }
 
+    /// <summary>45's 1-2: the screenshots of a computer without the WebView2 Runtime.</summary>
+    internal bool PortalNoWebView2 { get; set; }
+
+    public bool WebView2Installed() => !PortalNoWebView2;
+
     // ---------- hooks for the screenshot states and the tests ----------
 
     /// <summary>The demo's own start: the address saved, signed out after a restart (the browser folder is still there), read yesterday.</summary>
@@ -112,6 +117,7 @@ public sealed partial class DemoShellDataSource
         _portalBusy = false;
         PortalHoldAtPage = 0;
         PortalHoldDownload = false;
+        PortalNoWebView2 = false;
         PortalNextRead = PortalDemoRead.News;
         PortalPageDelay = TimeSpan.Zero;
     }
@@ -295,17 +301,26 @@ public sealed partial class DemoShellDataSource
         return true;
     }
 
-    // design 39, Z3: made-up stored texts (3 mails, 1 web page) for the two steps
+    // design 39, Z3: made-up stored texts (3 mails, 1 web page) for the two steps; design 55 tests add files (R29)
     private ReadTextInfo _readText = new(3, 1);
 
-    public ReadTextInfo ReadTextStored() => _readText;
+    /// <summary>What the stored texts come to; a test may set files from mail too.</summary>
+    public ReadTextInfo StoredReadText
+    {
+        get => _readText;
+        set => _readText = value;
+    }
+
+    public ReadTextInfo ReadTextStored() => _readText with { Copies = UpgradeCopy is null ? 0 : 1 };
 
     public ReadTextClearResult ClearReadText(string marker)
     {
         var cleared = _readText;
-        _readText = new ReadTextInfo(0, 0);
+        _readText = new ReadTextInfo(0, 0, FilesKept: cleared.FilesKept);
         _portalLog.Add(new PortalAccessRow(DateTime.Now, "clear-read", "", "", cleared.Total.ToString(System.Globalization.CultureInfo.InvariantCulture), "ok"));
-        return new ReadTextClearResult(true, false, cleared.Mails, cleared.Pages);
+        var copies = UpgradeCopy is null ? 0 : 1;
+        var left = copies == 1 && DeleteUpgradeCopy() is not null ? 1 : 0;
+        return new ReadTextClearResult(true, false, cleared.Mails, cleared.Pages, cleared.Files, cleared.FileBytes, cleared.FilesKept, Copies: copies - left, CopiesLeft: left);
     }
 
     // ---------- the cards ----------

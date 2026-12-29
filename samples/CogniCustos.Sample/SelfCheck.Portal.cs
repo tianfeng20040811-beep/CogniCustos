@@ -205,13 +205,15 @@ internal static partial class SelfCheck
             var afterRead = shell.PortalStatus();
             var reports = pages.Items;
             Check("read with progress",
-                first is { Problem: PortalProblem.None, Next: PortalNextStep.None, NewDeadlines: 2, TimeChanged: 0, Files: 1, Gone: 0, PagesMissed: 0, EventsFound: 3, MaxPages: 24 }
+                first is { Problem: PortalProblem.None, Next: PortalNextStep.None, NewDeadlines: 2, TimeChanged: 0, Files: 1, Gone: 0, PagesMissed: 0, EventsFound: 3, MaxPages: 96, PagesLeft: 0 }
                 && first.ReadId.Length > 0 && first.PagesRead >= 5
                 && reports.Count > first.PagesRead && reports[^1].PagesRead == first.PagesRead
-                && reports.Zip(reports.Skip(1)).All(p => p.Second.PagesRead >= p.First.PagesRead) && reports.All(p => p.MaxPages == 24)
+                && reports.Zip(reports.Skip(1)).All(p => p.Second.PagesRead >= p.First.PagesRead)
+                // first the most one read takes, then how many pages there are, to the last one (12-29)
+                && reports.All(p => p.Known ? p.MaxPages >= p.PagesRead : p.MaxPages == 96) && !reports[0].Known && reports[^1].Known && reports[^1].MaxPages == first.PagesRead
                 && afterRead.LastReadAt is not null && afterRead.LastReadPages == first.PagesRead
                 && asked.Count > 0 && asked.All(r => r.Host.StartsWith("127.0.0.1:", StringComparison.Ordinal) && r.SignedIn),
-                $"pages {first.PagesRead}, reports {reports.Count}, requests {asked.Count}, cards {first.NewDeadlines}/{first.TimeChanged}/{first.Files}/{first.Gone}");
+                $"pages {first.PagesRead}, reports {string.Join(" ", reports.Select(r => $"{r.PagesRead}/{(r.Known ? "" : "up to ")}{r.MaxPages}"))}, requests {asked.Count}, cards {first.NewDeadlines}/{first.TimeChanged}/{first.Files}/{first.Gone}");
 
             // 4. the cards: facts on each row, the tag in the interface language, no internal words, one read together
             var rows = shell.PendingCard().Items;
@@ -322,6 +324,23 @@ internal static partial class SelfCheck
                 busyStatus.Busy && meanwhile is { Problem: PortalProblem.Busy, Next: PortalNextStep.None }
                 && third is { Problem: PortalProblem.None, Cards: 0 },
                 $"third read cards {third.Cards}, waiting {third.AlreadyPending}");
+
+            // 9b. design 48, 4-8: a read the student asks for in the chat (the assistant's portal.read) is the same read,
+            // and its rows say 「对话」 in the record (R1, R2); nothing of what the student said is kept. The whole way: the
+            // student's sentence, a scripted model that calls the tool once, the read, the record
+            const string said = "帮我重新读一下学校门户，看看有没有新的截止日期";
+            var calls = 0;
+            rt.AddModel(new ScriptModel((system, user) => system.Contains("请求分类器") ? "chat"
+                : system.Contains("意图表") ? CogniCustos.Testing.CalendarCases.FrameJson("chat")
+                : system.Contains(PortalTools.ReadName) && calls++ == 0 ? """{"action":"tool","tool":"portal.read","args":{}}"""
+                : """{"action":"answer","text":"读完了。"}"""));
+            var chatRead = rt.ChatReplyAsync(said).GetAwaiter().GetResult();
+            var chatLog = shell.PortalAccessLog(50);
+            var chatRows = chatLog.TakeWhile(r => r.Chat).ToList();
+            Check("a read asked for in the chat is marked so in the record",
+                calls > 0 && !chatLog.Any(r => (r.Path + r.FileName).Contains("截止日期")) && chatRows.Count > 0 && chatRows.All(r => !r.Auto) && chatRows.Any(r => r.Action == "read")
+                && chatLog.Count(r => r.Chat) == chatRows.Count && chatLog.Skip(chatRows.Count).Any(r => r.Action == "read"),
+                $"{chatRows.Count} chat rows of {chatLog.Count}, the model asked {calls} time(s): {chatRead.Answer.Split('\n')[0]}");
 
             // 10. a card that cannot be confirmed any more (its task is gone) says so, and confirming it changes nothing
             if (task is not null) rt.Tasks.DeleteAsync(task.Id).GetAwaiter().GetResult();

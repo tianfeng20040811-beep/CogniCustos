@@ -46,10 +46,13 @@ public static partial class MarkdownText
         block.Inlines = inlines;
     }
 
+    /// <summary>The same words for a line that shows no formatting (the record of requests, the starred answers): the marks stood there as stars (12-29).</summary>
+    public static string Plain(string? text) => string.Concat(Parse(text).Select(p => p.Text));
+
     public static IReadOnlyList<MarkdownPiece> Parse(string? text)
     {
         var pieces = new List<MarkdownPiece>();
-        var lines = (text ?? string.Empty).Replace("\r\n", "\n").Split('\n');
+        var lines = MathText.Plain(text).Replace("\r\n", "\n").Split('\n');
         var inCode = false;
         var first = true;
         foreach (var line in lines)

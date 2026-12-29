@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CogniCustos.Contracts;
 
 namespace CogniCustos.Core;
@@ -11,11 +12,11 @@ public sealed record JudgeVerdict(string ArtifactId, string Title, bool Relevant
 /// </summary>
 public interface IJudge
 {
-    IReadOnlyList<JudgeVerdict> Find(string question, IReadOnlyList<RawArtifact> candidates, double threshold = 0.2);
+    IReadOnlyList<JudgeVerdict> Find(string question, IReadOnlyList<RawArtifact> candidates, double threshold = KeywordJudge.Half);
 }
 
 /// <summary>
-/// Deterministic v1: token overlap between the question and the artifact's title +
+/// Deterministic v1: how many of the question's own words are in the artifact's title +
 /// summary, with a few category buckets. No model, so it runs offline and its answers
 /// are reproducible; swapping in a model means another <see cref="IJudge"/>.
 /// </summary>
@@ -30,20 +31,24 @@ public sealed class KeywordJudge : IJudge
     ];
 
     public IReadOnlyList<JudgeVerdict> Find(string question, IReadOnlyList<RawArtifact> candidates,
-        double threshold = 0.2)
+        double threshold = KeywordJudge.Half)
     {
-        var asked = Tokens(question);
+        // 12-24 (real window): the little words counted here, "is" and "for", 时 and 会, so once a mail had been read every question about a
+        // lecture carried "unconfirmed material that may be relevant" with mails about something else. Only words that say something count now
+        var asked = SearchTerms.ForQuery(question);
         if (asked.Count == 0) return [];
 
         var verdicts = new List<JudgeVerdict>();
         foreach (var artifact in candidates)
         {
             // the judge reads the summary only: R1 is all it is allowed to see
-            var material = Tokens(artifact.Title + " " + artifact.Summary);
+            var said = artifact.Title + " " + artifact.Summary;
+            var material = SearchTerms.ForIndex(said).ToHashSet(StringComparer.Ordinal);
             if (material.Count == 0) continue;
 
-            var overlap = asked.Count(t => material.Contains(t));
-            var score = (double)overlap / asked.Count;
+            var score = (double)asked.Count(material.Contains) / asked.Count;
+            if (OtherCourse(question, said)) score = 0;
+            else if (score < Half && SameArrangement(question, said)) score = Half;
             verdicts.Add(new JudgeVerdict(artifact.Id, artifact.Title, score >= threshold, Categorize(artifact), score));
         }
 
@@ -63,39 +68,36 @@ public sealed class KeywordJudge : IJudge
         return PromptLanguage.L("其他", "other");
     }
 
-    /// <summary>Latin words as words, CJK characters as single tokens (same as the KB).</summary>
-    private static HashSet<string> Tokens(string text)
-    {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(text)) return set;
+    /// <summary>Half of the words that say something: enough for a mail to be about the same thing.</summary>
+    public const double Half = 0.5;
 
-        var buffer = new System.Text.StringBuilder();
-        void Flush()
-        {
-            if (buffer.Length > 1) set.Add(buffer.ToString());
-            buffer.Clear();
-        }
+    private const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-        foreach (var ch in text)
-        {
-            if (ch >= 0x4E00 && ch <= 0x9FFF)
-            {
-                Flush();
-                set.Add(ch.ToString());
-            }
-            else if (char.IsLetterOrDigit(ch))
-            {
-                buffer.Append(ch);
-            }
-            else
-            {
-                Flush();
-            }
-        }
+    /// <summary>The question is about when, where or by when, not about the subject of a lecture.</summary>
+    private static readonly Regex AsksWhen = new(
+        @"什么时候|啥时候|几点|几号|哪天|哪一天|哪里|在哪|时间|地点|截止|要交|改到|改期|\b(?:when|where|what\s+(?:time|day|date)|venue|due|deadline|moved|postponed)\b", NoCase);
 
-        Flush();
-        return set;
-    }
+    /// <summary>The same thing in both languages: a Chinese question about an English mail, and the other way round.</summary>
+    private static readonly Regex[] Alike =
+    [
+        new(@"考试|测验|小测|期中|期末|\b(?:exam(?:ination)?s?|quiz(?:zes)?|tests?|midterms?|finals?)\b", NoCase),
+        new(@"作业|报告|\b(?:assignments?|homework|coursework|reports?|submissions?)\b", NoCase),
+        new(@"调课|停课|补课|上课|讲座|辅导课|实验课|\b(?:class(?:es)?|lectures?|tutorials?|labs?)\b", NoCase),
+        new(@"选课|注册|报名|\b(?:registration|register|enrolment|enrollment)\b", NoCase),
+    ];
+
+    private static readonly Regex CourseCode = new(@"(?<![A-Za-z])[A-Za-z]{2,4}\s?\d{3}(?!\d)", RegexOptions.CultureInvariant);
+
+    private static HashSet<string> Codes(string text) =>
+        CourseCode.Matches(text).Select(m => m.Value.Replace(" ", string.Empty).ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Each names a course, and they are not the same one.</summary>
+    private static bool OtherCourse(string question, string material) =>
+        Codes(question) is { Count: > 0 } asked && Codes(material) is { Count: > 0 } said && !asked.Overlaps(said);
+
+    /// <summary>Both are about the same kind of arrangement ("ABC101 期中考试在哪里考" and "ABC101 Midterm Exam: venue and time").</summary>
+    private static bool SameArrangement(string question, string material) =>
+        AsksWhen.IsMatch(question) && Alike.Any(a => a.IsMatch(question) && a.IsMatch(material));
 }
 
 /// <summary>
@@ -121,7 +123,7 @@ public sealed class ModelJudge : IJudge
     }
 
     public IReadOnlyList<JudgeVerdict> Find(string question, IReadOnlyList<RawArtifact> candidates,
-        double threshold = 0.2)
+        double threshold = KeywordJudge.Half)
     {
         // the deterministic pass always runs: it is free, and it is the answer if the
         // model is unavailable or answers something unparsable

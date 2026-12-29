@@ -23,18 +23,35 @@ internal static class AppRuntime
     /// </summary>
     public static List<string> StartupNotices { get; } = [];
 
-    public static string Home(string? overrideRoot = null)
+    // design 50, C9: what the student chose at this start, so the window that opens next does not ask again
+    private static bool? _bringOver;
+
+    /// <summary>
+    /// The data folder of this start. An explicit folder (argument or COGNICUSTOS_HOME) is never copied into: it is the home.
+    /// Design 50, C9: old data is copied only with <paramref name="bringOver"/> true, which the start-up window passes on. A
+    /// command cannot ask, so before the window has it works in a folder of its own and the window still asks.
+    /// </summary>
+    public static string Home(string? overrideRoot = null, bool? bringOver = null, IProgress<double>? progress = null)
     {
-        // an explicit folder (argument or COGNICUSTOS_HOME) is never migrated into: it is the home
-        var explicitHome = !string.IsNullOrWhiteSpace(overrideRoot)
-                           || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataHome.RootVariable));
-
+        if (bringOver is not null) _bringOver = bringOver;
         var root = DataHome.Resolve(overrideRoot);
+        var (step, legacy) = OldData(overrideRoot, _bringOver);
+        if (step == OldDataStep.Ask)
+        {
+            Console.WriteLine($"[data] data of an earlier copy is at {legacy}; the window asks whether to bring it over. This command leaves it alone.");
+            var own = Path.Combine(root, DataHome.NotAskedFolderName);
+            Directory.CreateDirectory(own);
+            return own;
+        }
 
-        // the pre-1.0.5 layout kept the data next to the exe; copy it over on first start, and also
-        // look in a sibling folder of an earlier version (a new release is unzipped elsewhere)
-        var legacy = explicitHome ? null : DataHome.FindLegacyData(AppContext.BaseDirectory, root);
-        var prepared = DataHome.Prepare(root, legacy, message => Console.WriteLine("[data] " + message));
+        var prepared = DataHome.Prepare(root, step == OldDataStep.BringOver ? legacy : null, message => Console.WriteLine("[data] " + message), progress);
+
+        if (prepared.Warning is not null && bringOver == true)
+        {
+            // the start-up window says it and lets the student try again; nothing was written into the new folder
+            Console.Error.WriteLine(prepared.Warning);
+            throw new IOException(prepared.Warning);
+        }
 
         if (prepared.Warning is not null)
         {
@@ -46,6 +63,46 @@ internal static class AppRuntime
         if (prepared.Notice is not null) StartupNotices.Add(prepared.Notice); // design 39, Z13b
 
         return prepared.Root;
+    }
+
+    /// <summary>
+    /// Data of an earlier copy and what this start does about it. The pre-1.0.5 layout kept the data next to the exe; a
+    /// sibling folder of an earlier version is looked in too (a new release is unzipped elsewhere).
+    /// </summary>
+    public static (OldDataStep Step, string? Folder) OldData(string? overrideRoot = null, bool? bringOver = null)
+    {
+        var explicitHome = !string.IsNullOrWhiteSpace(overrideRoot)
+                           || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataHome.RootVariable));
+        if (explicitHome) return (OldDataStep.None, null);
+
+        var root = DataHome.Resolve();
+        var found = DataHome.FindLegacyData(AppContext.BaseDirectory, root);
+        return (DataHome.NextStep(false, DataHome.IsEmptyData(root), found, bringOver), found);
+    }
+
+    /// <summary>
+    /// The language of the question about old data: the one its settings name, else Windows'. The file is only read (the
+    /// settings store may rewrite an older file, and the old copy stays as it is).
+    /// </summary>
+    public static string OldDataLanguage(string folder)
+    {
+        string? saved = null;
+        try
+        {
+            var file = new[] { Path.Combine(folder, "state", "settings.json"), Path.Combine(folder, "settings.json") }.FirstOrDefault(File.Exists);
+            if (file is not null)
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+                if (json.RootElement.TryGetProperty(nameof(AppSettings.UiLanguage), out var value)) saved = value.GetString();
+            }
+        }
+        catch (Exception)
+        {
+            // an unreadable settings file: Windows' language
+        }
+
+        return CogniCustos.Ui.Localization.Localizer.Match(Environment.GetEnvironmentVariable("COGNI_LANG"))
+               ?? CogniCustos.Ui.Localization.Localizer.StartChoice(saved, System.Globalization.CultureInfo.CurrentUICulture);
     }
 
     /// <summary>Runtime + the vision adapter the reader uses for boxes without a text layer.</summary>
@@ -73,8 +130,9 @@ internal static class AppRuntime
 
         // the desktop app injects the real HTTP and llama.cpp adapters after construction
         runtime.CloudModels.SetFactory((url, model, key) => new OpenAiCompatibleProvider(url, model, key));
+        NativeModelLog.Sink = runtime.Note; // design 50, C2: the model library's errors, without paths
         runtime.LocalModels.BuiltInFactory = (path, gpu) =>
-            new LlamaModelProvider(path, gpuLayers: gpu ? 99 : 0, preferVulkan: gpu);
+            new LlamaModelProvider(path, gpuLayers: gpu ? 99 : 0, preferVulkan: gpu) { PrefixFolder = Path.Combine(Path.GetDirectoryName(runtime.LocalModels.BuiltInPath.TrimEnd(Path.DirectorySeparatorChar)) ?? root, "prepared") };
         runtime.LocalModels.OllamaFactory = (url, model) => new OllamaModelProvider(url, model);
 
         // the local model named in the settings is registered behind any cloud model, so it can
@@ -85,25 +143,35 @@ internal static class AppRuntime
         // the language is part of the settings: opening the app again keeps the one chosen last time.
         // COGNI_LANG still wins, so the CLI checks can exercise the other language without a window
         // with nothing saved, the first window start follows Windows' language and remembers it (user test 12-06, round 2)
+        CogniCustos.Ui.Mvvm.AppThemes.Apply(SettingsStore.Load(runtime.SettingsPath).Theme); // design 49, R6: before the window shows
         var language = StartLanguage(runtime.SettingsPath, remember: Avalonia.Application.Current is not null);
         // without a window (--ask, --model-status ...) there is no Avalonia application to load the
         // interface dictionary from; only the prompt language applies then
         if (Avalonia.Application.Current is not null) CogniCustos.Ui.Localization.Localizer.SetLanguage(language);
         PromptCatalog.ConfigureLanguage(language);
 
+        // design 44, step A: the mail accounts are read from here on; connecting waits for the daily read or a press
+        runtime.UseMailAccounts(new CogniCustos.Adapters.MailKitImapConnector());
+
+        // review item 9 (12-23): a settings file that could not be read is never passed over in silence
+        if (SettingsNotice(SettingsStore.Trouble(settingsPath), Path.GetDirectoryName(settingsPath)!) is { } unread) StartupNotices.Add(unread);
+
         if (missingDataRoot is not null)
             StartupNotices.Add(PromptLanguage.L(
                 $"设置里的数据文件夹现在找不到（{missingDataRoot}），这次先用默认的数据文件夹（{runtime.Root}）。接上那个盘后重新打开程序，就会用回它。",
-                $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again."));
+                $"The data folder in the settings cannot be found right now ({missingDataRoot}), so this time the app uses the default one ({runtime.Root}). Plug that drive in and open the app again to use it again.",
+                $"Folder data dalam tetapan tidak ditemui sekarang ({missingDataRoot}), jadi kali ini aplikasi menggunakan folder data lalai ({runtime.Root}). Sambungkan pemacu itu dan buka semula aplikasi untuk menggunakannya lagi."));
 
-        // design 39, Z2 (R5): a saved cloud key this computer cannot open is said once at start.
-        // 12-14 ruling: the mail app passwords are not mentioned. R35 hides the block where they are entered, and the app
-        // does not read mail with these accounts, so a password it cannot open changes nothing and the student would have
-        // nowhere to enter it again. Put the mail half back when that block is shown again.
+        // design 39, Z2 (R5): a saved cloud key or a mail app password this computer cannot open is said once at start; the mail
+        // half is back with the accounts' block (design 44, R9; the 12-14 ruling had taken it out while nothing read with them)
         if (runtime.CloudModels.KeyUnreadable)
             StartupNotices.Add(PromptLanguage.L(
                 "这台电脑读不出保存的云端模型密钥，请在设置里重新填写。",
                 "The saved cloud model key cannot be read on this computer. Enter it again in Settings."));
+        if (runtime.MailAccounts.Readable().Any(a => runtime.EmailAccounts.SecretUnreadable(a.Address)))
+            StartupNotices.Add(PromptLanguage.L(
+                "这台电脑读不出保存的邮箱应用专用密码，请在设置的「邮件读取」里重新填写。",
+                "A saved mail app password cannot be read on this computer. Enter it again in Settings, under Mail reading."));
 
         // review S8 (12-07): the built-in model will be copied to a plain-English folder before its first answer: said now, before the copy
         if (runtime.LocalModels.Settings.LocalModelSource == "builtin"
@@ -126,6 +194,26 @@ internal static class AppRuntime
 
         return (runtime, vision);
     }
+
+    /// <summary>What the student is told when the settings file could not be read: what is in use now, and where the file went.</summary>
+    internal static string? SettingsNotice(SettingsTrouble? trouble, string folder) => trouble switch
+    {
+        null => null,
+        { FromCopy: true, Kept: null } => PromptLanguage.L(
+            "设置文件正被别的程序占着，这次用的是上次打开程序时的设置。关掉这个程序，过一会儿再打开，就会用回最新的。",
+            "Another program is holding the settings file, so this time the app uses the settings from the last time it was opened. Close the app and open it again in a while to use the latest ones."),
+        { FromCopy: false, Kept: null } => PromptLanguage.L(
+            "设置文件正被别的程序占着，这次先用默认设置。先不要改设置：关掉这个程序，过一会儿再打开，就会用回你的设置。",
+            "Another program is holding the settings file, so this time the app uses the default settings. Do not change settings now: close the app and open it again in a while to use yours."),
+        { FromCopy: true } => PromptLanguage.L(
+            $"设置文件坏了，读不出来，这次用的是上次打开程序时的设置；那以后改过的设置要重新改。坏的那份留着，叫 {trouble.Kept}，在 {folder}。",
+            $"The settings file is damaged and could not be read, so the app uses the settings from the last time it was opened. Change again what you changed after that. The damaged file is kept as {trouble.Kept} in {folder}.",
+            $"Fail tetapan rosak dan tidak dapat dibaca, jadi aplikasi menggunakan tetapan daripada kali terakhir aplikasi dibuka. Ubah semula tetapan yang anda ubah selepas itu. Fail yang rosak disimpan sebagai {trouble.Kept} dalam {folder}."),
+        _ => PromptLanguage.L(
+            $"设置文件坏了，读不出来，这次用的是默认设置：语言、模型、邮件和门户地址要重新设置。换过数据文件夹的话，也到设置 › 隐私设置里选回原来的，日程和资料都还在那里。坏的那份留着，叫 {trouble.Kept}，在 {folder}。",
+            $"The settings file is damaged and could not be read, so the app uses the default settings: set the language, the model, mail and the portal address again. If you had moved the data folder, choose it again in Settings › Privacy settings; your calendar and documents are still there. The damaged file is kept as {trouble.Kept} in {folder}.",
+            $"Fail tetapan rosak dan tidak dapat dibaca, jadi aplikasi menggunakan tetapan lalai: tetapkan bahasa, model, e-mel dan alamat portal sekali lagi. Jika anda pernah mengalihkan folder data, pilih semula folder itu di Tetapan › Tetapan privasi; kalendar dan dokumen anda masih ada di sana. Fail yang rosak disimpan sebagai {trouble.Kept} dalam {folder}."),
+    };
 
     /// <summary>
     /// The language this start uses: COGNI_LANG (the CLI checks), else the one saved last time ("zh-CN" counts as
@@ -182,6 +270,7 @@ internal static class AppRuntime
         roles.SpeechWantsModel = () => voice.WantsModel;
         roles.SpeechChoose = model => SpeechSetup.Choose(runtime, model);
         roles.SpeechInstallOffer = () => SpeechSetup.Offer(runtime, voice);
+        roles.SpeechModelHere = () => SpeechSetup.SmallHere(voice); // design 60, R2
         roles.SpeechInstall = (choice, progress, ct) => SpeechSetup.InstallAsync(runtime, choice, progress, ct);
         // design 04, G14: the vision model is pulled only through the Ollama on this computer; review 3 #16b: the same address
         // the picture path uses (the settings' one), and nothing when that address is another machine

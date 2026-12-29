@@ -25,14 +25,33 @@ public sealed partial class TasksPage : UserControl
 
     private void Hook()
     {
-        if (_tasks is not null) _tasks.FocusRequested -= OnFocusRequested;
+        if (_tasks is not null)
+        {
+            _tasks.FocusRequested -= OnFocusRequested;
+            _tasks.RevealRequested -= OnRevealRequested;
+        }
+
         _tasks = (DataContext as ShellViewModel)?.Tasks;
-        if (_tasks is not null) _tasks.FocusRequested += OnFocusRequested;
+        if (_tasks is not null)
+        {
+            _tasks.FocusRequested += OnFocusRequested;
+            _tasks.RevealRequested += OnRevealRequested;
+        }
     }
+
+    /// <summary>Design 46, 2-2: a search result (or 去任务页) scrolls to the row and outlines it for two seconds.</summary>
+    private void OnRevealRequested(TaskRow row) => RevealFrame.Show(this, "TaskRevealRoot", row);
 
     /// <summary>Date pickers (the add bar's and the editor's) raise this when their text is not a date.</summary>
     private void OnDateError(object? sender, CalendarDatePickerDateValidationErrorEventArgs e)
     {
+        // "12月25日", "25 Dec": read here, the box itself only knows its own format (12-23)
+        if (sender is CalendarDatePicker { } box && DateWords.Read(e.Text, DateTime.Today) is { } day)
+        {
+            box.SelectedDate = day;
+            return;
+        }
+
         if (sender is not CalendarDatePicker picker) return;
         if (picker.DataContext is TaskRow row) row.ReportBadDate(e.Text);
         else _tasks?.ReportBadNewDate(e.Text);

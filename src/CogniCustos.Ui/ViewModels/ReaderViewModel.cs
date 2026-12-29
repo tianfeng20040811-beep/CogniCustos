@@ -34,7 +34,7 @@ public sealed partial class ReaderExchange : ObservableObject
     /// <summary>The text that was boxed when the question was asked (empty for a whole-page question).</summary>
     public string Excerpt { get; }
 
-    public string PageTag => "#" + Page;
+    public string PageTag => string.Format(Localizer.Get("Reader.PageTag"), Page);
 
     /// <summary>A key point is being written and the item saved.</summary>
     public bool IsSaving
@@ -140,11 +140,14 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         Exchanges.CollectionChanged += OnExchangesChanged; // design 27, R61 and R62
         WireMapLanguage(); // design 27, R80
         WireHighlights(); // design 27, R72
+        WireQuizzes(); // design 47, 3-2 R5
+        Exchanges.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowLogEmpty));
         // design 33, N1: a node card asks the open file's service; 「看原文」 goes to the page as 27's source lines do
+        MapView.NodeLanguage = () => CardLanguage;
         MapView.NodeRunner = (request, limit, ct) => _service is { } service
             ? service.NodePointsAsync(request, limit, ct)
             : Task.FromResult<ReaderNodeResult?>(null);
-        MapView.ShowSource = (page, _) => JumpToSource(page);
+        MapView.ShowSource = JumpToSource;
 
         CloseCommand = new RelayCommand(Close);
         NextPageCommand = new RelayCommand(() => GoToPage(_currentPage + 1), () => _currentPage < _pageCount);
@@ -248,7 +251,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             }
             catch (Exception ex)
             {
-                failure = ex.Message;
+                failure = Localizer.Reason(ex);
             }
         }
 
@@ -329,6 +332,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             OnPropertyChanged(nameof(AskLabel));
             QuickStateChanged();
             OnPropertyChanged(nameof(CanSwitchMapLanguage)); // design 27, R81
+            StopStateChanged();
         }
     }
 
@@ -392,7 +396,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     /// <summary>G01: "The summary was written in Chinese." The language's name comes from the interface's own file.</summary>
     public string SummaryLanguageText => _summaryLanguage is { } written
         ? string.Format(Localizer.Get("Reader.SummaryLanguage"),
-            Localizer.Get(Family(written) == Localizer.Chinese ? "Reader.SummaryLanguage.Zh" : "Reader.SummaryLanguage.En"))
+            Localizer.Get(Family(written) switch { "zh" => "Reader.SummaryLanguage.Zh", "ms" => "Reader.SummaryLanguage.Ms", _ => "Reader.SummaryLanguage.En" }))
         : string.Empty;
 
     public RelayCommand RegenerateOutlineCommand => _regenerate ??= new RelayCommand(() => _ = RegenerateOutlineAsync());
@@ -494,7 +498,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             if (!_hasSelection) return Localizer.Get("Reader.NoSelection");
             return string.IsNullOrWhiteSpace(_selectionText)
                 ? PictureSelectionLabel
-                : SelectionIsHint ? SelectionHintText : Localizer.Get("Reader.Selection") + "：" + Clip(_selectionText, 90);
+                : SelectionIsHint ? SelectionHintText : SelectionWords;
         }
     }
 
@@ -514,18 +518,25 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     /// could not be opened (the caller shows it; the window stays closed).
     /// </summary>
     /// <param name="startPage">The page to show first; the study page passes the page the user left off on.</param>
-    public async Task<string?> OpenAsync(string path, int startPage = 1)
+    /// <param name="beforeShown">Called once, right before the reader appears (review 12-23, item 21: the panels over it close then,
+    /// not when the summary is done).</param>
+    public async Task<string?> OpenAsync(string path, int startPage = 1, Action? beforeShown = null)
     {
-        if (OpenCore(path, startPage) is { } failure) return failure;
+        var (stop, reason) = await ConvertFirstAsync(path).ConfigureAwait(true); // 12-24: a Word or PowerPoint file, ReaderViewModel.Convert.cs
+        if (stop) return reason;
+        if (OpenCore(path, startPage, beforeShown) is { } failure) return failure;
         await ReadOutlineAsync().ConfigureAwait(true);
         return null;
     }
+
+    /// <summary>The file a kept question was typed for (see <see cref="Close"/>).</summary>
+    private string _questionFor = string.Empty;
 
     /// <summary>
     /// Everything that must happen before the window appears: open, first page, clear the
     /// previous document's state. Shared by the async path and the fixture path.
     /// </summary>
-    private string? OpenCore(string path, int startPage = 1)
+    private string? OpenCore(string path, int startPage = 1, Action? beforeShown = null)
     {
         _service ??= _factory();
 
@@ -536,7 +547,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null)
@@ -546,7 +557,9 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         }
 
         _session++;
+        ClearBookTerms(); // design 46, 2-4
         StopEvidence(); // design 27, R28
+        PutAway(); // design 53, rows 10 and 14
         // review U12: a quick action still running for the old file and its map panel go, as on Close
         MapView.Close();
         _actionCts?.Cancel();
@@ -555,8 +568,9 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         IsAsking = false;
         BusyText = string.Empty;
         foreach (var button in QuickButtons) button.IsRunning = false;
-        // review U9: words dictated for the old file do not carry over
-        Question = string.Empty;
+        // review U9: words dictated for the old file do not carry over; review 12-23, item 23: what was typed for this very file does
+        if (!string.Equals(_questionFor, path, StringComparison.OrdinalIgnoreCase)) Question = string.Empty;
+        _questionFor = string.Empty;
         VoiceHint = string.Empty;
         ManageArmed = false;
         Notice = string.Empty;
@@ -571,10 +585,12 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         Status = string.Empty;
         Exchanges.Clear();
         OnPropertyChanged(nameof(HasExchanges));
+        TakeBack(path);
         BuildPageRows(path); // design 27, R1: a row per page; names and flags come from the store
         ClearSelection();
         if (!string.Equals(DocumentPath, path, StringComparison.OrdinalIgnoreCase)) ResetZoom(); // #4: another file starts from "fit"
         DocumentPath = path;
+        beforeShown?.Invoke();
         IsOpen = true;
 
         ShowPage(first);
@@ -630,7 +646,8 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         }
         catch (Exception ex)
         {
-            Status = Localizer.Get("Reader.OutlineFailed") + " " + ex.Message;
+            Console.Error.WriteLine("[reader] outline: " + ex.Message);
+            Status = Localizer.Get("Reader.OutlineFailed") + " " + Localizer.Reason(ex);
         }
         finally
         {
@@ -705,6 +722,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
             return;
         }
 
+        SourceAreas = [];
         _selection = (left, top, right, bottom);
         ManageArmed = false;
         HasSelection = true;
@@ -724,6 +742,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
 
     public void ClearSelection()
     {
+        SourceAreas = [];
         _selection = default;
         SelectionText = string.Empty;
         HasSelection = false;
@@ -735,17 +754,24 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         if (_service is null || !IsOpen || IsAsking) return;
 
         ManageArmed = false;
+        Status = string.Empty;
+        Notice = string.Empty;
         IsAsking = true;
+        BusyText = Localizer.Get("Reader.Thinking");
         var page = _currentPage;
         var question = Question.Trim();
         var (x0, y0, x1, y1) = _selection;
         var excerpt = SelectionText;
         // review B3 (12-07): the file this question was asked in; another file opened meanwhile drops the answer
         var session = _session;
+        _hintCts?.Cancel(); // design 47, 3-2: the question goes first
 
         try
         {
-            var answer = await _service.AskAsync(page, x0, y0, x1, y1, question).ConfigureAwait(true);
+            var service = _service;
+            // review 12-23, item 22: closing the reader, or opening another file, stops the model as it does for a quick action
+            var answered = await UntilStoppedAsync(ct => service.AskCheckedAsync(page, x0, y0, x1, y1, question, ct)).ConfigureAwait(true);
+            var answer = answered.Text;
             if (session != _session) return;
             // design 27, 10.3: like a custom instruction: labelled 「AI 归纳，还没对照原文」 with 对照原文, never looked up by itself
             var exchange = new ReaderExchange(page, question, answer, excerpt)
@@ -754,21 +780,44 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
                 DocumentTitle = Title,
                 Box = (x0, y0, x1, y1),
                 Points = ReaderItems.Split(answer, string.Empty, ReaderActionForms.Text),
+                // design 23, S10: T4 and the translate button, as under a quick action's result
+                InitialNotes = answered.Note.Length > 0 ? [answered.Note] : [],
+                TranslateToInit = answered.TranslateTo.Length > 0 ? answered.TranslateTo : null,
+                ModelId = answered.ModelId,
+                Cloud = answered.Cloud,
             };
+            WireTranslate(exchange);
             exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
             Exchanges.Add(exchange);
             WireEvidence(exchange);
+            WireNote(exchange);   // review 12-23, item 19: the button is there, so it must work
             OnPropertyChanged(nameof(HasExchanges));
-            Question = string.Empty;
+            if (Question.Trim() == question) Question = string.Empty; // 12-23: the next question, typed while this one was answered, stays
+            ExchangeAdded?.Invoke(this, exchange);   // item 18: its first line comes into view
             QuestionAnswered?.Invoke(this, exchange);
+        }
+        catch (OperationCanceledException) when (session != _session || _stopping)
+        {
+            SayStopped(session);
+        }
+        catch (ReaderAskFailedException ex)
+        {
+            // nothing is added and nothing counted; the question stays in its box
+            if (session == _session)
+                Status = Localizer.Get("Reader.AskFailed") + " " + (ex.Message.Length > 0 ? ex.Message : Localizer.Get("Reader.Quick.Status." + ex.Status));
         }
         catch (Exception ex)
         {
-            if (session == _session) Status = Localizer.Get("Reader.AskFailed") + " " + ex.Message;
+            Console.Error.WriteLine("[reader] question: " + ex.Message);   // the cause is for the log
+            if (session == _session) Status = Localizer.Get("Reader.AskFailed") + " " + WhyNot(ex);
         }
         finally
         {
-            if (session == _session) IsAsking = false;
+            if (session == _session)
+            {
+                IsAsking = false;
+                BusyText = string.Empty;
+            }
         }
     }
 
@@ -777,6 +826,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
     public void Close()
     {
         StopEvidence(); // design 27, R28
+        PutAway(); // design 53, rows 10 and 14
         _outlineCts?.Cancel();
         _outlineCts?.Dispose();
         _outlineCts = null;
@@ -784,6 +834,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         // design 14, R3: closing gives up a quick action in progress; its result is dropped
         MapView.Close();
         _session++;
+        ClearBookTerms();
         _actionCts?.Cancel();
         _actionCts?.Dispose();
         _actionCts = null;
@@ -795,6 +846,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         _service?.Close();
         _service = null;
 
+        if (_isOpen) _questionFor = Question.Length > 0 ? DocumentPath : string.Empty;
         DocumentPath = string.Empty;
         IsOpen = false;
         Title = string.Empty;
@@ -809,10 +861,20 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         PageCount = 0;
         CurrentPage = 1;
         Status = string.Empty;
-        Question = string.Empty;
+        // review 12-23, item 23: a half-typed question comes back when the same file is opened again
         IsReading = false;
         IsAsking = false;
         ClearSelection();
+    }
+
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        Status = string.Empty;
+        Notice = string.Empty;
+        QuickHint = string.Empty;
+        VoiceHint = string.Empty;
+        MapView.ForgetSaid();
     }
 
     public void RefreshText()
@@ -824,6 +886,7 @@ public sealed partial class ReaderViewModel : ObservableObject, ILocalizedViewMo
         RefreshContentsText(); // design 27
         if (_isOpen) ReloadQuickActions(); // built-in names follow the language
         MapView.RefreshText();
+        FillHints(); // design 47, 3-2
         foreach (var exchange in Exchanges) exchange.RefreshText();
         OnAllPropertiesChanged();
     }

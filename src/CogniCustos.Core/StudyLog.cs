@@ -33,7 +33,9 @@ public sealed record ReviewItemRecord(
     string KeyPointKind,
     string Excerpt,
     string Answer,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    int? WasPage = null,
+    bool NotFound = false);
 
 /// <summary>Who wrote a review key point. Stored as text; anything else is refused, not guessed.</summary>
 public static class KeyPointKinds
@@ -47,7 +49,10 @@ public static class KeyPointKinds
     /// <summary>The user rewrote it.</summary>
     public const string User = "user";
 
-    public static bool IsKnown(string? kind) => kind is Model or Fallback or User;
+    /// <summary>A sentence of the material itself, kept from a practice question answered wrong (design 47, 3-1).</summary>
+    public const string Source = "source";
+
+    public static bool IsKnown(string? kind) => kind is Model or Fallback or User or Source;
 }
 
 /// <summary>
@@ -73,10 +78,13 @@ public sealed class SqliteStudyLog
     private readonly SqliteKnowledgeBase? _knowledge;
 
     /// <param name="knowledge">When given, each review point is mirrored into the knowledge base in the same transaction (design 06, R10).</param>
+    /// <summary>The database file, for the stores that keep theirs beside the reading record.</summary>
+    public string DbPath { get; }
+
     public SqliteStudyLog(string dbPath, SqliteKnowledgeBase? knowledge = null)
     {
         _knowledge = knowledge;
-        var path = System.IO.Path.GetFullPath(dbPath);
+        var path = DbPath = System.IO.Path.GetFullPath(dbPath);
         var dir = System.IO.Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = path }.ToString();
@@ -235,6 +243,8 @@ public sealed class SqliteStudyLog
             removed = document.ExecuteNonQuery();
         }
 
+        PracticeStore.Forget(conn, tx, path); // design 47, 3-1: its practice goes with it
+        CardStore.Forget(conn, tx, path); // 3-3: and its quick cards
         tx.Commit();
         return removed > 0;
     }
@@ -271,7 +281,7 @@ public sealed class SqliteStudyLog
         if (page < 1) throw new ArgumentOutOfRangeException(nameof(page), page, "page must be 1 or more");
         if (string.IsNullOrWhiteSpace(keyPoint)) throw new ArgumentException("a review item needs a key point", nameof(keyPoint));
         if (!KeyPointKinds.IsKnown(keyPointKind))
-            throw new ArgumentException($"unknown key point kind '{keyPointKind}' (expected model | fallback | user)", nameof(keyPointKind));
+            throw new ArgumentException($"unknown key point kind '{keyPointKind}' (expected model | fallback | user | source)", nameof(keyPointKind));
 
         var cleanQuestion = Clip(question ?? string.Empty, MaxQuestionChars);
         var cleanAnswer = Clip(answer ?? string.Empty, MaxAnswerChars);
@@ -361,6 +371,71 @@ public sealed class SqliteStudyLog
         return true;
     }
 
+    /// <summary>
+    /// Design 46, 2-3 R4: the material at <paramref name="path"/> was imported again with these pages. A point whose excerpt
+    /// the new version still has on its page keeps its page (a "not found" mark from an earlier version goes); one found on
+    /// another page moves to the nearest such page and keeps the page it was on; one not found is marked, never removed. A
+    /// point without an excerpt is left as it is. One transaction; the knowledge base's copy of a moved point follows (R10).
+    /// Returns how many points moved and how many the new version does not have.
+    /// </summary>
+    public (int Moved, int NotFound) ReviewFollowNewVersion(string path, IReadOnlyList<string> pages)
+    {
+        RequirePath(path);
+        var texts = pages.Select(ReaderEvidence.Normalize).ToList();
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        List<ReviewItemRecord> items;
+        using (var find = conn.CreateCommand())
+        {
+            find.Transaction = tx;
+            find.CommandText = $"{SelectReview} WHERE path = $p COLLATE NOCASE;";
+            find.Parameters.AddWithValue("$p", System.IO.Path.GetFullPath(path));
+            items = ReadReview(find).ToList();
+        }
+
+        var moved = 0;
+        var missing = 0;
+        foreach (var item in items)
+        {
+            var excerpt = ReaderEvidence.Normalize(item.Excerpt);
+            if (excerpt.Length == 0) continue;
+            bool On(int page) => page >= 1 && page <= texts.Count && texts[page - 1].Contains(excerpt, StringComparison.Ordinal);
+
+            using var update = conn.CreateCommand();
+            update.Transaction = tx;
+            update.Parameters.AddWithValue("$id", item.Id);
+            if (On(item.Page))
+            {
+                if (!item.NotFound) continue;
+                update.CommandText = "UPDATE review_items SET not_found = 0 WHERE id = $id;";
+                update.ExecuteNonQuery();
+                continue;
+            }
+
+            var found = Enumerable.Range(1, texts.Count).Where(On).OrderBy(p => Math.Abs(p - item.Page)).ThenBy(p => p).ToList();
+            if (found.Count == 0)
+            {
+                missing++;
+                if (item.NotFound) continue;
+                update.CommandText = "UPDATE review_items SET not_found = 1 WHERE id = $id;";
+                update.ExecuteNonQuery();
+                continue;
+            }
+
+            moved++;
+            var page = found[0];
+            update.CommandText = "UPDATE review_items SET page = $page, was_page = $was, not_found = 0, source_ref = $ref WHERE id = $id;";
+            update.Parameters.AddWithValue("$page", page);
+            update.Parameters.AddWithValue("$was", item.Page);
+            update.Parameters.AddWithValue("$ref", $"reader:{item.Path}#p{page}");
+            update.ExecuteNonQuery();
+            _knowledge?.MirrorReviewItem(conn, tx, item with { Page = page, WasPage = item.Page, NotFound = false });
+        }
+
+        tx.Commit();
+        return (moved, missing);
+    }
+
     public bool ReviewRemove(long id)
     {
         using var conn = Open();
@@ -378,7 +453,7 @@ public sealed class SqliteStudyLog
     // ---------- helpers ----------
 
     private const string SelectReview = """
-        SELECT id, path, doc_title, page, question, key_point, key_point_kind, excerpt, answer, created_at
+        SELECT id, path, doc_title, page, question, key_point, key_point_kind, excerpt, answer, created_at, was_page, not_found
         FROM review_items
         """;
 
@@ -390,7 +465,8 @@ public sealed class SqliteStudyLog
         {
             list.Add(new ReviewItemRecord(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
                 reader.GetInt32(3), reader.GetString(4), reader.GetString(5), reader.GetString(6),
-                reader.GetString(7), reader.GetString(8), ParseTime(reader.GetString(9))));
+                reader.GetString(7), reader.GetString(8), ParseTime(reader.GetString(9)),
+                reader.IsDBNull(10) ? null : reader.GetInt32(10), reader.GetInt64(11) != 0));
         }
 
         return list;

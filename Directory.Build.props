@@ -1,8 +1,24 @@
 <Project>
+  <PropertyGroup>
+    <!-- The one place the program's own version is written. The update check compares it with the newest release tag, the
+         settings page shows it, and scripts\publish-release.ps1 names the package after it. Raise it before a release:
+         a package older than the newest release offers the student an "update" to other code. -->
+    <Version>1.1.2</Version>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <!-- A release package does not need debug symbols: they were ~100 MB of the old zip and expose
          internal structure. Debug builds keep them. -->
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
+  <!-- design 45, 1-7 B: scripts\publish-release.ps1 passes the day it packs (-p:CogniCustosPackDate=yyyy-MM-dd) and
+       Settings > App details shows it. Other builds carry none and say they are a development version. -->
+  <ItemGroup Condition="'$(CogniCustosPackDate)' != ''">
+    <AssemblyMetadata Include="PackDate" Value="$(CogniCustosPackDate)" />
+  </ItemGroup>
+  <!-- design 49, 5-2 (12-24): scripts\publish-release.ps1 -WithoutMalay passes -p:CogniCustosWithoutMalay=true for a package without the
+       Malay interface; the program then offers Chinese and English only (Localizer.Languages). Other builds have all three. -->
+  <ItemGroup Condition="'$(CogniCustosWithoutMalay)' == 'true'">
+    <AssemblyMetadata Include="WithoutMalay" Value="true" />
+  </ItemGroup>
 </Project>

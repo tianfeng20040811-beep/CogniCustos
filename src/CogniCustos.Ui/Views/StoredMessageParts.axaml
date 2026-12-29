@@ -1,0 +1,41 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sys="using:System"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.StoredMessageParts"
+             x:DataType="vm:ChatMessage">
+  <!-- design 32, R16: what a message of an earlier session shows in the place of its cards and buttons -->
+  <StackPanel Spacing="4">
+    <TextBlock Name="StoredPicture" Text="{Binding PictureNameText}" IsVisible="{Binding HasPictureName}" FontSize="12" TextWrapping="Wrap"
+               Foreground="{DynamicResource Text2}" />
+    <TextBlock Name="StoredCut" Text="{DynamicResource Chat.Hist.Cut}" IsVisible="{Binding WasCut}" FontSize="12" TextWrapping="Wrap"
+               Foreground="{DynamicResource Text2}" />
+    <ItemsControl Name="StoredCards" ItemsSource="{Binding CardStates}" IsVisible="{Binding HasCardStates}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:CardStateLine">
+          <WrapPanel Orientation="Horizontal">
+            <TextBlock Name="StoredCardState" Text="{Binding Text}" FontSize="13" TextWrapping="Wrap" Margin="0,4,8,4" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Text2}" />
+            <Button Name="StoredCardInbox" Classes="link" FontSize="13" Padding="0,4" IsVisible="{Binding IsWaiting}"
+                    Content="{DynamicResource Assistant.Image.ViewPending}"
+                    Command="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).OpenInboxCommand}" />
+          </WrapPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <ItemsControl Name="StoredButtons" ItemsSource="{Binding OldButtons}" IsVisible="{Binding HasOldButtons}">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="sys:String">
+          <Button Classes="mini" Margin="0,0,8,4" IsEnabled="False" ToolTip.ShowOnDisabled="True" ToolTip.Tip="{DynamicResource Chat.Hist.OldButton}"
+                  AutomationProperties.Name="{Binding}" AutomationProperties.HelpText="{DynamicResource Chat.Hist.OldButton}">
+            <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,6" />
+          </Button>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </StackPanel>
+</UserControl>

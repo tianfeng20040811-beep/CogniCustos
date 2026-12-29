@@ -35,8 +35,7 @@ public sealed record PortalResponse(
         get
         {
             if (Bytes.Length == 0) return string.Empty;
-            var encoding = EncodingOf(ContentType);
-            return encoding.GetString(Bytes);
+            return TextBytes.Decode(Bytes, CharsetOf(ContentType));
         }
     }
 
@@ -45,16 +44,10 @@ public sealed record PortalResponse(
     public string Preview(int max = 160) =>
         Text.Length <= max ? Text : Text[..Math.Max(0, max)] + "…";
 
-    private static Encoding EncodingOf(string contentType)
+    private static string? CharsetOf(string contentType)
     {
         var marker = contentType.IndexOf("charset=", StringComparison.OrdinalIgnoreCase);
-        if (marker >= 0)
-        {
-            var name = contentType[(marker + "charset=".Length)..].Trim().Trim('"', '\'', ';', ' ');
-            try { return Encoding.GetEncoding(name); } catch { /* unknown charset: fall through */ }
-        }
-
-        return Encoding.UTF8;
+        return marker < 0 ? null : contentType[(marker + "charset=".Length)..].Split(';')[0];
     }
 }
 
@@ -84,8 +77,8 @@ public sealed class PortalFetcher
         // no automatic redirects and no cookie jar: the only cookie sent is the one this hop was
         // given, and a redirect is reported rather than silently followed to another host
         using var http = _handler is null
-            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-            : new HttpClient(_handler, disposeHandler: false);
+            ? new HttpClient(NetworkContacts.Counting(NetworkContacts.Portal, new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }))
+            : new HttpClient(NetworkContacts.Counting(NetworkContacts.Portal, _handler), disposeHandler: false);
         http.Timeout = _timeout;
         http.DefaultRequestHeaders.UserAgent.ParseAdd("CogniCustos/1.0 (read-only; +https://example.invalid)");
 
@@ -108,21 +101,22 @@ public sealed class PortalFetcher
                 var target = location.IsAbsoluteUri ? location : new Uri(finalUrl, location);
                 return new PortalResponse(finalUrl.ToString(), finalUrl.Host, status, mediaType, null, [],
                     WebVerdict.Redirect,
-                    PromptLanguage.L("转到 " + target, "Redirects to " + target), target.ToString());
+                    PromptLanguage.L("转到 " + target, "Redirects to " + target, "Dialihkan ke " + target), target.ToString());
             }
 
             if (status is 401 or 403)
                 return new PortalResponse(finalUrl.ToString(), finalUrl.Host, status, mediaType, null, [],
                     WebVerdict.NeedsLogin,
                     PromptLanguage.L("服务器拒绝访问（HTTP " + status + "）：登录可能已经过期。",
-                        "Access refused (HTTP " + status + "): the session may have expired."))
+                        "Access refused (HTTP " + status + "): the session may have expired.", "Akses ditolak (HTTP " + status + "): sesi log masuk mungkin telah tamat tempoh."))
                 { Problem = PortalFetchProblem.NeedsLogin };
 
             if (!response.IsSuccessStatusCode)
                 return new PortalResponse(finalUrl.ToString(), finalUrl.Host, status, mediaType, null, [],
                     WebVerdict.HttpError,
                     PromptLanguage.L("服务器返回 HTTP " + status + "（" + response.ReasonPhrase + "）",
-                        "The server returned HTTP " + status + " (" + response.ReasonPhrase + ")"))
+                        "The server returned HTTP " + status + " (" + response.ReasonPhrase + ")",
+                        "Pelayan membalas HTTP " + status + " (" + response.ReasonPhrase + ")"))
                 { Problem = status is 404 or 410 ? PortalFetchProblem.NotFound : PortalFetchProblem.HttpError };
 
             var declared = response.Content.Headers.ContentLength;
@@ -130,7 +124,8 @@ public sealed class PortalFetcher
                 return new PortalResponse(finalUrl.ToString(), finalUrl.Host, status, mediaType, null, [],
                     WebVerdict.Failed,
                     PromptLanguage.L($"响应太大（{length} 字节），上限 {maxBytes} 字节。",
-                        $"The response is too large ({length} bytes); the limit is {maxBytes} bytes."))
+                        $"The response is too large ({length} bytes); the limit is {maxBytes} bytes.",
+                        $"Respons terlalu besar ({length} bait); hadnya {maxBytes} bait."))
                 { Problem = PortalFetchProblem.TooLarge };
 
             var bytes = await ReadCappedAsync(response, maxBytes, ct, received).ConfigureAwait(false);
@@ -138,7 +133,8 @@ public sealed class PortalFetcher
                 return new PortalResponse(finalUrl.ToString(), finalUrl.Host, status, mediaType, null, [],
                     WebVerdict.Failed,
                     PromptLanguage.L($"响应超过上限（{maxBytes} 字节），已停止读取。",
-                        $"The response went past the limit ({maxBytes} bytes); reading stopped."))
+                        $"The response went past the limit ({maxBytes} bytes); reading stopped.",
+                        $"Respons melebihi had ({maxBytes} bait); bacaan dihentikan."))
                 { Problem = PortalFetchProblem.TooLarge };
 
             var fileName = FileNameOf(response);
@@ -151,7 +147,8 @@ public sealed class PortalFetcher
                 return new PortalResponse(finalUrl.ToString(), finalUrl.Host, status, mediaType, null, [],
                     WebVerdict.NeedsLogin,
                     PromptLanguage.L("这一页是登录页（" + finalUrl.Host + "）：登录可能已经过期。",
-                        "This is a sign-in page (" + finalUrl.Host + "): the session may have expired."))
+                        "This is a sign-in page (" + finalUrl.Host + "): the session may have expired.",
+                        "Ini ialah halaman log masuk (" + finalUrl.Host + "): sesi log masuk mungkin telah tamat tempoh."))
                 { Problem = PortalFetchProblem.NeedsLogin };
             }
 
@@ -281,7 +278,8 @@ public sealed class PortalReader
         if (!IsAllowed(url))
             return Refused(url, uri, PortalFetchProblem.NotAllowed, "not-allowed", PromptLanguage.L(
                 "域名 " + uri.Host + " 还没有被允许读取：先在设置里允许这个门户站点。",
-                "The domain " + uri.Host + " is not allowed yet: allow the portal site in Settings first."));
+                "The domain " + uri.Host + " is not allowed yet: allow the portal site in Settings first.",
+                "Domain " + uri.Host + " belum dibenarkan: benarkan laman portal dalam Tetapan dahulu."));
 
         var current = uri;
         for (var hop = 0; ; hop++)
@@ -289,7 +287,8 @@ public sealed class PortalReader
             if (RequestLimit is { } limit && RequestsSent >= limit)
                 return Refused(current.ToString(), current, PortalFetchProblem.RequestLimit, "not-allowed", PromptLanguage.L(
                     $"这次读取已经发了 {RequestsSent} 个请求，到了上限，停止读取。",
-                    $"This read has sent {RequestsSent} requests, its ceiling; stopped reading."));
+                    $"This read has sent {RequestsSent} requests, its ceiling; stopped reading.",
+                    $"Bacaan ini telah menghantar {RequestsSent} permintaan, iaitu had maksimum; bacaan dihentikan."));
 
             var page = await SendAsync(current, maxBytes, ct, received).ConfigureAwait(false);
             if (page.Verdict != WebVerdict.Redirect) return page;
@@ -298,7 +297,7 @@ public sealed class PortalReader
 
             if (hop >= MaxRedirects)
                 return Refused(current.ToString(), parsed ? next : current, PortalFetchProblem.TooManyRedirects, "failed",
-                    PromptLanguage.L($"重定向超过 {MaxRedirects} 次，停止读取。", $"More than {MaxRedirects} redirects; stopped reading."));
+                    PromptLanguage.L($"重定向超过 {MaxRedirects} 次，停止读取。", $"More than {MaxRedirects} redirects; stopped reading.", $"Lebih daripada {MaxRedirects} pengalihan; bacaan dihentikan."));
 
             if (!parsed || next is null || (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps))
                 return Refused(current.ToString(), parsed ? next : null, PortalFetchProblem.BadAddress, "failed", PromptLanguage.L(
@@ -321,7 +320,8 @@ public sealed class PortalReader
 
                 return Refused(next.ToString(), next, PortalFetchProblem.NotAllowed, "not-allowed", PromptLanguage.L(
                     "这一页转到了没有允许的网站 " + next.Host + "：没有继续读，也没有把会话发过去。",
-                    "This page redirects to " + next.Host + ", which is not allowed: it was not read, and the session was not sent there."));
+                    "This page redirects to " + next.Host + ", which is not allowed: it was not read, and the session was not sent there.",
+                    "Halaman ini dialihkan ke " + next.Host + ", yang tidak dibenarkan: laman itu tidak dibaca, dan sesi log masuk tidak dihantar ke sana."));
             }
 
             current = next;

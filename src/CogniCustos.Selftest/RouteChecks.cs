@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
 
@@ -65,6 +66,13 @@ internal static partial class Program
         rt.Knowledge.Import(new MaterialImport("SAD notes.txt", "material", null,
             ["用例图描述参与者和系统之间的交互。include 是基础用例一定执行的子流程，extend 只在满足条件时插入。"]));
 
+        // Fable, 待定 1110 item 21 (line A 12-17 find: "Hello there" was stamped as a general request)
+        await Check("route: a greeting or thanks with one common tail (there, everyone, all, a lot, so much; 呀 啊 啦 哦) is small talk, and a request after it is not", () =>
+        {
+            string[] talk = ["Hello there", "hi everyone", "thanks all", "thanks a lot!", "Thank you so much.", "你好呀", "谢谢啦", "谢谢啊～", "好的哦", "晚安啦"];
+            string[] not = ["Hello there, add a meeting tomorrow at 3", "thanks a lot for the notes, now summarise chapter 2", "你好呀，明天下午三点开会", "hellothere", "thanks alot more"];
+            return Task.FromResult(talk.All(RequestClassifier.IsSmallTalk) && !not.Any(RequestClassifier.IsSmallTalk));
+        });
         await Check("route: twenty fixed sentences are sorted by the rules, and no model is asked", async () =>
         {
             (string Text, RequestRoute Route, string Basis)[] table =
@@ -304,6 +312,16 @@ internal static partial class Program
                 ("怎么检查这台电脑", "check-computer"), ("How do I copy the computer check result?", "check-computer"),
                 ("换电脑以后数据怎么搬", "move-computer"), ("How do I move my data to a new computer?", "move-computer"),
                 ("窗口怎么保持在最前", "window"), ("How do I keep the window on top?", "window"),
+                ("怎么做速记卡", "quick-cards"), ("How do I make flashcards?", "quick-cards"), // 3-3
+                ("提醒卡怎么不自动收起来", "reminders"), ("提醒多久收起可以改吗", "reminders"), ("Can the cards stay until I click?", "reminders"), // user, 12-24
+                ("关了窗口还会提醒吗", "reminder-settings"), ("How do I turn off Windows notifications?", "reminder-settings"), // design 45, 1-3
+                // design 44: the accounts have a page of their own, and the questions about reading mail stay with the page they had
+                ("没有 Thunderbird 怎么连邮箱", "mail-account"), ("应用专用密码是什么", "mail-account"), ("What is an app password?", "mail-account"),
+                ("How do I connect my mailbox without Thunderbird?", "mail-account"), ("怎么读邮件", "mail"), ("How do I read mail?", "mail"),
+                ("Thunderbird 怎么设置", "mail"), ("How do I set up Thunderbird?", "mail"), ("怎么下载邮件附件", "mail"),
+                // design 48, 4-6: what to leave out of mail
+                ("怎么不读某个人的邮件", "mail-rules"), ("How do I stop reading a sender?", "mail-rules"), ("怎么把促销邮件算成广告", "mail-rules"),
+                ("新邮件一到就读怎么开", "mail-rules"), ("How do I read new mail as soon as it arrives?", "mail-rules"),
             ];
             var misses = found.Where(f => rt.Manual.SearchGuide(f.Q).FirstOrDefault()?.Id != f.Id)
                 .Select(f => $"{f.Q} -> {rt.Manual.SearchGuide(f.Q).FirstOrDefault()?.Id ?? "none"}").ToList();
@@ -321,6 +339,77 @@ internal static partial class Program
             var asked = Route("帮我把图片里的通知加进日历");
             Console.WriteLine($"      how {how}, with a time {timed}, a request {asked}");
             return Task.FromResult(how == RequestRoute.HowTo && timed == RequestRoute.Planner && asked == RequestRoute.Planner);
+        });
+
+        await Check("guide: the practice page, which is not offered (ruling of 12-24), is named on no page of the guide", () =>
+        {
+            var layout = SelfDocsLayout.Resolve(AppContext.BaseDirectory);
+            var named = Directory.EnumerateFiles(layout.GuideRoot!, "*.md", SearchOption.AllDirectories)
+                .Where(f => Regex.IsMatch(File.ReadAllText(f), "练薄弱页|练这一页|practi[cs]e weak pages", RegexOptions.IgnoreCase)).Select(Path.GetFileName).ToList();
+            foreach (var q in new[] { "怎么练薄弱页", "How do I practise my weak pages?" }) Console.WriteLine($"      {q} -> {rt.Manual.SearchGuide(q).FirstOrDefault()?.Id ?? "none"}");
+            if (named.Count > 0) Console.WriteLine("      named in: " + string.Join(", ", named));
+            return Task.FromResult(named.Count == 0);
+        });
+
+        await Check("guide: asked whether a timetable, a course plan or a picture can go on the calendar, its page opens without a model; an event, a date or a request stays a change (12-24, built-in 1.5B)", () =>
+        {
+            RouteDecision? Route(string q) => RequestClassifier.ByRules(q, s => rt.Manual.SearchGuide(s));
+            (string Said, string Topic)[] asked =
+            [
+                ("课程表能放进日历吗", "timetable-picture"), ("课表可以导入日历吗？", "timetable-picture"), ("请问我的课表能不能加进日历", "timetable-picture"), ("教学计划能写进日历吗", "course-plan"),
+                ("Can my class timetable go on the calendar?", "timetable-picture"), ("Can I import my timetable into the calendar?", "timetable-picture"),
+            ];
+            string[] changes = ["明天的会能放进日历吗", "课表能不能帮我放进日历", "课表明天能放进日历吗", "能把课表里周一的课放进日历吗，帮我加一下", "把课程表放进日历", "数据结构课能放进日历吗"];
+            var wrong = asked.Where(a => Route(a.Said) is not { Route: RequestRoute.HowTo } r || r.Guide.FirstOrDefault()?.Id.EndsWith(a.Topic, StringComparison.Ordinal) != true)
+                .Select(a => $"{a.Said} -> {Route(a.Said)?.Route} {Route(a.Said)?.Basis} {Route(a.Said)?.Guide.FirstOrDefault()?.Id} {Route(a.Said)?.Guide.FirstOrDefault()?.Score:0.00} {Route(a.Said)?.Guide.FirstOrDefault()?.TitleHits}")
+                .Concat(changes.Where(c => Route(c)?.Route == RequestRoute.HowTo).Select(c => $"{c} -> HowTo")).ToList();
+            if (wrong.Count > 0) Console.WriteLine("      wrong: " + string.Join(" | ", wrong));
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("guide: asked what it can do or what it is, in whatever words, the first topic is the overview (12-24, a new student's first sentence)", async () =>
+        {
+            var asked = new[]
+            {
+                "你好，你能帮我做什么？", "你能做什么", "你可以帮我干什么呀", "你会什么", "你都能做些什么？", "能帮我做什么", "你有什么功能", "这个软件是干什么用的", "你是谁？", "你好，你是谁",
+                "你是做什么的", "助手能干啥", "这个助手有什么用", "Hi, what can you do for me?", "what can you do", "What can you help me with?", "How can you help me?", "who are you",
+                "Hello! What does this app do?", "What can this app do?", "What is this app for?",
+            };
+            var other = new[]
+            {
+                "你能帮我做什么菜的菜谱", "你能帮我把明天的会改到后天吗", "这个系统的用例有哪些", "死锁是什么", "你是什么意思", "what does it do", "What can I do to pass the exam?", "What do you think of this plan?",
+                "这个算法能做什么", "who are you talking about", "What is this app's competitor analysis about?", "周五我要做什么", "How can you prove it?",
+            };
+            // 12-24: one's things on a new computer. What names something else, or asks nothing, is not that question
+            var moving = new[]
+            {
+                "新买的电脑怎么把原来的数据搬过来", "换了新笔记本，之前的东西怎么弄过去", "换电脑了，新电脑上怎么把日程和笔记转过去？", "可以把任务复制到另一台电脑吗", "I got a new laptop, how do I move my stuff to it",
+                "How can I transfer all my data to a new computer?", "can I copy my calendar and tasks to another laptop",
+            };
+            var notMoving = new[]
+            {
+                "换了新电脑，帮我把周五的会改到周六", "怎么把照片搬到新电脑", "周六把新电脑搬到宿舍", "新电脑放在哪里比较好", "How do I get a new laptop for this course?", "how do I move my photos to a new laptop",
+                "buy a new laptop on Friday at 3pm", "怎么把新的笔记本里的内容整理一下", "how do I copy the notes of another chapter",
+            };
+            var folder = Path.Combine(AppContext.BaseDirectory, "overview-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var fresh = CogniCustosRuntime.Create(folder);
+                var wrong = other.Concat(notMoving).Where(q => RequestClassifier.OwnTopic(q) is not null).Select(q => $"{q} is taken for it").ToList();
+                foreach (var q in asked.Concat(moving))
+                {
+                    var (reply, title) = (await fresh.ChatReplyAsync(q), moving.Contains(q) ? q.Any(c => c > 0x2E7F) ? "换到另一台电脑" : "Move to another computer" : q.Any(c => c > 0x2E7F) ? "这个程序能做什么" : "What this app does");
+                    if (!reply.Answer.Contains(title, StringComparison.Ordinal)) wrong.Add($"{q} -> {reply.Answer.Replace("\n", " ")[..Math.Min(60, reply.Answer.Length)]}");
+                }
+
+                Console.WriteLine($"      wrong: {string.Join(" | ", wrong)}");
+                return wrong.Count == 0;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(folder, true); } catch { /* left for the next clean */ }
+            }
         });
 
         await Check("design 42 (5.4, X1): a how question about deadlines goes to the guide by the rules; deadlines asked about or set do not", () =>
@@ -451,6 +540,35 @@ internal static partial class Program
             return Task.FromResult(problems.Count == 0);
         });
 
+        // 12-29: the pages in Malay stand beside the English ones, step by step, and name what the Malay screen shows; every page of the three languages says where to click first
+        await Check("guide (12-29): the Malay pages hold the same topics, order and steps as the English ones, every page says where it is found, and every name in bold is one of the screen's own words", () =>
+        {
+            if (RepoRoot() is not { } repo) return Task.FromResult(true); // outside a repository: nothing to read
+            var problems = new List<string>();
+            Dictionary<string, (string Head, string Body)> Pages(string language) => Directory.GetFiles(Path.Combine(repo, "docs", "user-guide", language), "*.md").ToDictionary(f => Path.GetFileNameWithoutExtension(f)!, f =>
+                File.ReadAllText(f).Replace("\r\n", "\n").Split("---\n", 3) is [_, var head, var body] ? (head, body.Trim()) : (string.Empty, string.Empty));
+            static int Steps(string body) => body.Split('\n').Count(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\d+\. "));
+            static string Of(string head, string key) => head.Split('\n').FirstOrDefault(l => l.StartsWith(key + ": ", StringComparison.Ordinal))?[(key.Length + 2)..].Trim() ?? string.Empty;
+            var (en, ms) = (Pages("en"), Pages("ms"));
+            if (!en.Keys.Order().SequenceEqual(ms.Keys.Order())) problems.Add("names differ: " + string.Join(",", en.Keys.Except(ms.Keys).Concat(ms.Keys.Except(en.Keys))));
+            foreach (var (id, page) in ms)
+                if (en.TryGetValue(id, out var its) && (Of(page.Head, "order") != Of(its.Head, "order") || Steps(page.Body) != Steps(its.Body) || page.Body.Split('\n').Length != its.Body.Split('\n').Length || Of(page.Head, "title").Length == 0 || Of(page.Head, "asks").Length == 0)) problems.Add($"ms/{id}: not like en/{id}");
+            foreach (var language in new[] { "zh", "en", "ms" })
+            {
+                var words = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(repo, "src", "CogniCustos.Ui", "Resources", $"Lang.{language}.axaml")), ">([^<>]+)<").Select(m => System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).TrimEnd('.', '…', ':', '：', ' ')).ToHashSet(StringComparer.Ordinal);
+                foreach (var (id, page) in Pages(language))
+                {
+                    if (Of(page.Head, "where").Length == 0) problems.Add($"{language}/{id}: does not say where");
+                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(page.Body, @"\*\*([^*]+)\*\*"))
+                        if (!words.Contains(m.Groups[1].Value.TrimEnd('.', '…', ':', '：', ' '))) problems.Add($"{language}/{id}: \"{m.Groups[1].Value}\" is on no button");
+                }
+            }
+
+            foreach (var topic in rt.Manual.Topics("ms")) if (topic.Language != "ms" || topic.Where.Length == 0) problems.Add($"{topic.Id}: read in {topic.Language}");
+            if (problems.Count > 0) Console.WriteLine("      " + string.Join(" | ", problems.Take(12)));
+            return Task.FromResult(problems.Count == 0);
+        });
+
         await Check("guide: a packaged folder needs no source tree; fs.read stays inside guide, source and README", async () =>
         {
             var folder = Own("package");
@@ -571,7 +689,16 @@ internal static partial class Program
                          && GuideAnswers.Page([first, near with { TitleHits = 0 }]) == "使用说明《添加日程》里写着：\n\n1. 点「日历」。"
                          && GuideAnswers.Page([new GuideHit("a", "en", "Add an entry", "1. Click **Calendar**.", 1.0, 2), near with { Language = "en", Title = "Change an entry" }])
                             == "From the guide topic \"Add an entry\":\n\n1. Click **Calendar**.\n\nSee also \"Change an entry\"."
-                         && GuideAnswers.ScreenLanguageLine("zh", "zh") is null && GuideAnswers.ScreenLanguageLine("en", "en") is null;
+                         // Fable 12-17 (待定 1110 起第 19 条): a topic the first one's own text already points to is not named again
+                         && GuideAnswers.Page([first with { Body = "1. 点「日历」。改已有的，见《修改日程》。" }, near])
+                            == "使用说明《添加日程》里写着：\n\n1. 点「日历」。改已有的，见《修改日程》。"
+                         && GuideAnswers.Page([new GuideHit("a", "en", "Add an entry", "1. Click **Calendar**. To change one, see \"Change an entry\".", 1.0, 2),
+                                near with { Language = "en", Title = "Change an entry" }])
+                            == "From the guide topic \"Add an entry\":\n\n1. Click **Calendar**. To change one, see \"Change an entry\"."
+                         && GuideAnswers.ScreenLanguageLine("zh", "zh") is null && GuideAnswers.ScreenLanguageLine("en", "en") is null && GuideAnswers.ScreenLanguageLine("ms", "ms") is null
+                         // 12-29: Malay has its own pages and its own screen
+                         && GuideAnswers.ScreenLanguageLine("ms", "zh")?.Contains("skrin anda dalam bahasa Cina", StringComparison.Ordinal) == true && GuideAnswers.ScreenLanguageLine("ms", "en")?.Contains("bahasa Inggeris", StringComparison.Ordinal) == true
+                         && GuideAnswers.ScreenLanguageLine("en", "ms")?.Contains("your screen is in Malay", StringComparison.Ordinal) == true && GuideAnswers.ScreenLanguageLine("zh", "ms")?.Contains("马来文界面", StringComparison.Ordinal) == true;
 
                 var builtin = new GuideSizeModel("builtin:test-1.5b");
                 var runtime = CogniCustosRuntime.Create(folder);
@@ -586,8 +713,8 @@ internal static partial class Program
                 var verbatim = await bare.ChatReplyAsync("怎么添加日程？");
                 var none = await bare.ChatReplyAsync("这个软件支持蓝牙耳机吗？");
                 PromptLanguage.Set(was);
-                const string ZhLine = "上面的按钮名是中文界面的叫法，你现在用的是英文界面；点左下角的语言按钮（中 / EN）可以换。";
-                const string EnLine = "The button names above are the English ones; your screen is in Chinese. Use the language button at the bottom left (中 / EN) to change it.";
+                const string ZhLine = "上面的按钮名是中文界面的叫法，你现在用的是英文界面；点左下角的语言按钮（中 / EN / BM）可以换。";
+                const string EnLine = "The button names above are the English ones; your screen is in Chinese. Use the language button at the bottom left (中 / EN / BM) to change it.";
                 Console.WriteLine($"      R3 {r3}; same {same.Route?.Did}; en on zh {enOnZh.Route?.Did}; zh on en {zhOnEn.Route?.Did}; no model {verbatim.Route?.Did}; none {none.Route?.Did}");
                 return r3 && same.Route?.Did == "guide-page" && !same.Answer.Contains("中 / EN")
                        && enOnZh.Route?.Did == "guide-page" && enOnZh.Answer.StartsWith("From the guide topic", StringComparison.Ordinal) && enOnZh.Answer.EndsWith("\n\n" + EnLine, StringComparison.Ordinal)
@@ -633,7 +760,7 @@ internal static partial class Program
             {
                 PromptLanguage.Set("zh");
                 var madeUp = await Ask("提醒怎么设置？", "1. 打开日历，点 **Add reminder** 按钮，选好提醒的时间。");
-                var gotIt = await Ask("提醒卡怎么关掉？", "点「知道了」就关掉了。");
+                var gotIt = await Ask("提醒卡怎么收起来？", "点「知道了」就关掉了。");   // "怎么关掉" has the program's own answer since 12-24
                 var plain = await Ask("提醒怎么设置？", "不用设置，给日程写上时间就行。");
                 PromptLanguage.Set("en");
                 var madeUpEn = await Ask("How do I set a reminder?", "1. Open the **Reminders** section.\n2. Tap **New Reminder**.");
@@ -660,7 +787,7 @@ internal static partial class Program
                 runtime.AddModel(model);
                 var reply = await runtime.ChatReplyAsync("这个软件支持蓝牙耳机吗？");
                 Console.WriteLine($"      {reply.Route?.Kind}/{reply.Route?.Did}; asked the model {model.Users.Count} time(s)");
-                return reply.Route is { Kind: "how-to", Did: "guide-none" } && reply.Answer.Contains("使用说明里没有找到") && !reply.Answer.Contains("made-up");
+                return reply.Route is { Kind: "how-to", Did: "guide-none" } && reply.Answer.Contains("使用说明里没有一篇正好写") && reply.Answer.Contains("不编步骤") && !reply.Answer.Contains("made-up") && model.Users.Count == 0;
             }
             finally { Drop(folder); }
         });

@@ -164,7 +164,9 @@ internal static partial class Program
                 foreach (var q in notToRead)
                     if (IsMail(await rt.ChatReplyAsync(q))) taken.Add(q);
                 var asked = model.KindAsked.Where(a => a != "邮箱怎么设置").ToList();
-                var wantAsked = new[] { "老师发给我的邮件写了什么", "帮我写一封邮件给老师请假", "电子邮件用的是什么协议", "What is email spoofing?" };
+                // 12-24: the letter to a teacher asking for leave (F9) is written by the program, so no model is asked what the sentence is about
+                // 12-25: "What is email spoofing?" is read as a question about the course before mail is thought of, so nobody is asked about it either
+                var wantAsked = new[] { "老师发给我的邮件写了什么", "电子邮件用的是什么协议" };
                 Console.WriteLine($"      read {read.Count}/{toRead.Length} (bases {string.Join(",", bases)}); missed [{string.Join(" / ", missed)}]; taken [{string.Join(" / ", taken)}]");
                 Console.WriteLine($"      the model was asked (R4): [{string.Join(" / ", model.KindAsked)}]");
                 return missed.Count == 0 && taken.Count == 0 && asked.OrderBy(a => a).SequenceEqual(wantAsked.OrderBy(a => a))
@@ -216,7 +218,7 @@ internal static partial class Program
                 Console.WriteLine($"      line {zh.Route?.Did} {zh.Route?.Count}; cloud calls during the mail turns {sentBefore}; records [{string.Join(" | ", records.Select(r => r.Answer))}] [{string.Join(",", records.FirstOrDefault()?.Retrieved ?? [])}]; leaked to a model [{string.Join(" / ", leaked)}], to the record [{string.Join(" / ", recordLeak)}]");
                 return zh.Answer == wantZh.Replace("\r\n", "\n") && zh.Route is { Did: "mail", Count: 4 }
                        && en.Answer.StartsWith("4 emails were read in the last 7 days:\n1. 15 Dec, 20:00 · Ahmad Faiz · Group meeting on Thursday\n   Opening: ")
-                       && en.Answer.Contains("   Extracted by the program: Fri 18 Dec, 10:00 · DK B") && en.Answer.Contains("still under To confirm")
+                       && en.Answer.Contains("   Extracted by the app: Fri 18 Dec, 10:00 · DK B") && en.Answer.Contains("still under To confirm")
                        && en.Answer.Contains("1 that looks like an ad is left out. See them all under") && en.Answer.EndsWith("the mailbox was not checked just now.")
                        && sentBefore == 0 && records.Count == 2 && records.All(r => r.Answer is "（邮件：列了 4 封）" or "(mail: 4 listed)")
                        && records.All(r => r.Retrieved.SequenceEqual(["mail.ledger"])) && leaked.Count == 0 && recordLeak.Count == 0;
@@ -328,6 +330,92 @@ internal static partial class Program
                        && weekWord.Route?.Kind != "mail" && lastWeek == "上周没有读到 Dr Lim Wei Hong 的邮件。\n以上是 12月16日 08:00 读到的，这台电脑没有现在去查邮箱。";
             }
             finally { Drop(own); }
+        });
+
+        // Fable 12-17 (closing table 52, 1.1 item 6; pending list line 744): right after the list, "how do I change my email password" was taken
+        // as a question about the mail "ABC123 Quiz 2 venue change" (R8, by the word "change"). A sentence that asks how, why or about the
+        // mailbox's password, login or settings points at no listed mail; 怎么说, 怎么写 and 怎么讲 ask what a mail says and still do.
+        // Fable 12-19 (pending list line 1251) let a how or why question through when it names one mail: see the next two checks
+        await Check("[41] design 41, R8 (pending list line 744): right after the list, a how, why or password question points at no mail; 怎么说, 怎么写 and 怎么讲 still do", async () =>
+        {
+            var own = Own("mailhow");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => wednesday;
+                rt.AddModel(new MailModel(kinds));
+                FillLedger(rt, At(12, 16, 8));
+                await rt.ChatReplyAsync("最近的邮件说了什么");
+                var password = await rt.ChatReplyAsync("how do I change my email password");
+                var said = await rt.ChatReplyAsync("Dr Lim 那封信怎么说的");
+                var portal = await rt.ChatReplyAsync("教务处那封邮件说的门户密码怎么改");
+                var told = await rt.ChatReplyAsync("教务处那封怎么讲");
+                var written = await rt.ChatReplyAsync("Lab 5 那封里怎么写的");
+                foreach (var (name, r) in new[] { ("password", password), ("said", said), ("portal", portal), ("told", told), ("written", written) })
+                    Console.WriteLine($"      {name}: {r.Route?.Kind}/{r.Route?.Basis} {r.Answer.Split('\n')[0]}");
+                return password.Route?.Kind != "mail" && portal.Route?.Kind != "mail"
+                       && IsMail(said) && said.Answer.StartsWith("2. 12月15日 09:10 · Dr Lim Wei Hong · ABC123 Quiz 2 venue change", StringComparison.Ordinal)
+                       && IsMail(told) && told.Answer.StartsWith("3. 12月14日 16:00 · 教务处 · 期末考试安排已公布", StringComparison.Ordinal)
+                       && IsMail(written) && written.Answer.StartsWith("4. 12月13日 11:00 · Ms Tan Mei Ling · Lab 5 report reminder", StringComparison.Ordinal);
+            }
+            finally { Drop(own); }
+        });
+
+        // Fable 12-19 (pending list line 1251): right after the list, a how or why question that names one mail ("那封", "信里", "in that email")
+        // is about that mail and opens it; one that names none does not; the password, login and settings words never do, and a question how to
+        // reply to one ("这封信怎么回") asks for a reply, not for the mail
+        await Check("[41] design 41, R8 (pending list line 1251): right after the list, a how or why question that names one mail opens it; password words and how to reply do not", async () =>
+        {
+            var own = Own("mailnamed");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.FrameClock = () => wednesday;
+                rt.AddModel(new MailModel(kinds));
+                FillLedger(rt, At(12, 16, 8));
+                await rt.ChatReplyAsync("最近的邮件说了什么");
+                var why = await rt.ChatReplyAsync("why did the venue change in that email");
+                var hand = await rt.ChatReplyAsync("Lab 5 那封里说怎么交");
+                var others = new List<(string Name, ChatReply Reply)>();
+                foreach (var sentence in new[] { "为什么收不到邮件", "怎么改邮箱密码", "邮件怎么设置", "那封邮件的密码是多少", "Dr Lim 那封信怎么回" })
+                    others.Add((sentence, await rt.ChatReplyAsync(sentence)));
+                foreach (var (name, r) in new[] { ("why", why), ("hand", hand) }.Concat(others))
+                    Console.WriteLine($"      {name}: {r.Route?.Kind}/{r.Route?.Basis} {r.Answer.Split('\n')[0]}");
+                return IsMail(why) && why.Answer.StartsWith("2. 15 Dec, 09:10 · Dr Lim Wei Hong · ABC123 Quiz 2 venue change", StringComparison.Ordinal)
+                       && IsMail(hand) && hand.Answer.StartsWith("4. 12月13日 11:00 · Ms Tan Mei Ling · Lab 5 report reminder", StringComparison.Ordinal)
+                       && others.All(o => o.Reply.Route?.Kind != "mail");
+            }
+            finally { Drop(own); }
+        });
+
+        // the same rule on MailQuestion.Pointed alone, with every sentence of line 1251 and a mail whose subject is Chinese
+        await Check("[41] design 41, R8 (pending list line 1251): which listed mail a how, why, password or reply sentence points at", () =>
+        {
+            var sent = At(12, 15, 9);
+            MailFacts[] listed =
+            [
+                Fact("p1", 0, "ABC123 Quiz 2 venue change", "Dr Lim Wei Hong", "lim.wh@example.edu", sent, "Quiz 2 moves to DK B."),
+                Fact("p2", 0, "Lab 5 report reminder", "Ms Tan Mei Ling", "tan.ml@example.edu", sent, "Please submit your Lab 5 report by Sunday."),
+                Fact("p3", 0, "ABC123 测验地点更改", "教务处", "registry@example.edu", sent, "测验改在 DK B。"),
+                Fact("p4", 0, "门户密码重置通知", "IT Help Desk", "it.help@example.edu", sent, "门户密码将在周五重置。"),
+            ];
+            var cases = new (string Sentence, int[] Expected)[]
+            {
+                ("Lab 5 那封里说怎么交", [2]), ("why did the venue change in that email", [1]), ("那封信里为什么要改地点", [3]),
+                ("Dr Lim 那封信是怎么回事", [1]), ("Dr Lim 那封信怎么说的", [1]),
+                ("how do I change my email password", []), ("怎么改邮箱密码", []), ("为什么收不到邮件", []), ("邮件怎么设置", []),
+                ("那封邮件的密码是多少", []), ("why did the venue change", []), ("Dr Lim 那封信怎么回", []), ("how should I reply to that email from Dr Lim", []),
+            };
+            var ok = true;
+            foreach (var (sentence, expected) in cases)
+            {
+                var got = MailQuestion.Pointed(sentence, listed);
+                var same = got.SequenceEqual(expected);
+                ok &= same;
+                Console.WriteLine($"      {(same ? "ok" : "WRONG")} {sentence}: [{string.Join(",", got)}] (wanted [{string.Join(",", expected)}])");
+            }
+
+            return Task.FromResult(ok);
         });
 
         // design 41, R8 (read 12-17): an open question of the intent frame comes first for a bare "第二个"

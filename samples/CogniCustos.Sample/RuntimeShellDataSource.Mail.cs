@@ -32,7 +32,7 @@ public sealed partial class RuntimeShellDataSource
                 : MailProblem.None;
             return new MailStatusInfo(true, setup.FolderPath, setup.FolderName, setup.FolderFiles, folderProblem,
                 setup.ThunderbirdOn, setup.ThunderbirdFound, setup.ThunderbirdSelected, setup.Busy,
-                last is null ? null : ToResult(last), waiting);
+                last is null ? null : ToResult(last), waiting) { Accounts = setup.Accounts };
         }
         catch (Exception)
         {
@@ -40,15 +40,15 @@ public sealed partial class RuntimeShellDataSource
         }
     }
 
-    public async Task<MailReadResult> MailRecheckAsync(CancellationToken ct = default)
-    {
-        var outcome = await Task.Run(() => _rt.RunMailReadAsync(ct, recheckRecent: true), ct).ConfigureAwait(false);
-        return ToResult(outcome);
-    }
+    public Task<MailReadResult> MailRecheckAsync(CancellationToken ct = default) => ReadMailAsync(true, null, ct);
 
-    public async Task<MailReadResult> MailReadAsync(CancellationToken ct = default)
+    public Task<MailReadResult> MailReadAsync(CancellationToken ct = default) => ReadMailAsync(false, null, ct);
+
+    public Task<MailReadResult> MailReadAsync(bool recheck, IProgress<(int Done, int Total)> progress, CancellationToken ct = default) => ReadMailAsync(recheck, progress, ct);
+
+    private async Task<MailReadResult> ReadMailAsync(bool recheck, IProgress<(int Done, int Total)>? progress, CancellationToken ct)
     {
-        var outcome = await Task.Run(() => _rt.RunMailReadAsync(ct), ct).ConfigureAwait(false);
+        var outcome = await Task.Run(() => _rt.RunMailReadAsync(ct, recheckRecent: recheck, progress), ct).ConfigureAwait(false);
         return ToResult(outcome);
     }
 
@@ -63,9 +63,36 @@ public sealed partial class RuntimeShellDataSource
     public IReadOnlyList<MailReadItem> MailReadItems(string readId, int limit)
     {
         if (!readId.StartsWith('m') || !long.TryParse(readId[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)) return [];
+        var adWords = _rt.AdWordList; // design 48, 4-6 c
+        var (trusted, important) = (_rt.TrustedMailSenders, _rt.ImportantSenderList);
         return _rt.Mail.OfRead(id, limit)
             .Select(f => new MailReadItem(f.Key, f.Subject, f.SenderName, f.SenderAddress, f.SentAt?.LocalDateTime, VerdictOf(f), f.Attachments.Count)
-                { Listed = ListedOf(f) })
+                { Listed = ListedOf(f), SenderFlagged = FlagShown(f), CloudLinks = CloudLinksShown(f).Count,
+                    AdWord = f.Label == "promo" ? Core.AdWords.Match(adWords, f.Subject, f.SenderName) : null, Doubt = DoubtOf(f, trusted, important) })
+            .ToList();
+    }
+
+    /// <summary>Design 55, R19 (line E's ruling ㉗ of 12-17): the sender's mark shows, except on advertising.</summary>
+    private static bool FlagShown(MailFacts f) => f.SenderFlag == "high" && f.Label != "promo";
+
+    /// <summary>Design 55, R18 (ruling ㉗): what the sender marked, except on advertising.</summary>
+    private static IReadOnlyList<string> MarkedShown(MailFacts f) => f.Label == "promo" ? [] : f.Marked;
+
+    /// <summary>
+    /// Design 55, R26 (line E's rulings ㉞, ㉟ of 12-17): the stored cloud-drive links still a drive's share when checked again,
+    /// except on advertising, which shows no files either.
+    /// </summary>
+    private static IReadOnlyList<(Uri Uri, string Drive, string? Name)> CloudLinksShown(MailFacts f) => f.Label == "promo"
+        ? []
+        : f.CloudLinks.Select(l => MeetingLinks.Valid(l.Url) is { } u && MailCloudLinks.DriveOf(u) is { } drive ? (u, drive, l.Name) : default)
+            .Where(l => l.u is not null).Select(l => (l.u, l.drive, l.Name)).ToList();
+
+    /// <summary>R26: a mail's cloud-drive links for the files section; a site the student trusted opens at once (design 26, R18).</summary>
+    public IReadOnlyList<MailCloudLinkInfo> MailCloudLinksOf(string mailKey)
+    {
+        if (_rt.Mail.ByKey(mailKey) is not { } facts) return [];
+        var trusted = TrustedHosts();
+        return CloudLinksShown(facts).Select(l => new MailCloudLinkInfo(l.Uri.AbsoluteUri, l.Uri.IdnHost, l.Drive, l.Name, MeetingLinks.Ask(l.Uri, trusted)))
             .ToList();
     }
 
@@ -75,6 +102,8 @@ public sealed partial class RuntimeShellDataSource
         "old" => MailVerdict.Old,
         "past" => MailVerdict.Past,
         "before" => MailVerdict.Before,
+        "same" => MailVerdict.Same, // design 48, 4-4
+        "changed" => MailVerdict.Changed,
         _ when f.ProposalId is not null => MailVerdict.Card,
         _ when f.Label == "promo" => MailVerdict.Promo,
         _ => MailVerdict.Routine,
@@ -98,19 +127,23 @@ public sealed partial class RuntimeShellDataSource
             : _rt.MailDigestModel is null ? MailSummaryState.NoModel
             : f.DigestTries >= 2 ? MailSummaryState.None
             : MailSummaryState.Waiting;
-        var card = f.ProposalId is { Length: > 0 } id && f.SkipReason is null or "duplicate"
-            ? _rt.Gate.Get(id)?.Status switch
+        var card = f.ProposalId is { Length: > 0 } id && f.SkipReason is null or "duplicate" or "changed"
+            ? _rt.Gate.Get(id) switch
             {
-                ProposalStatus.Pending => MailCardState.Waiting,
-                ProposalStatus.Approved => MailCardState.Confirmed,
-                ProposalStatus.Rejected => MailCardState.Dismissed,
+                { Status: ProposalStatus.Pending } => MailCardState.Waiting,
+                { Status: ProposalStatus.Approved } => MailCardState.Confirmed,
+                { Status: ProposalStatus.Rejected, UndoneAt: not null } => MailCardState.Undone, // design 48, 4-3
+                { Status: ProposalStatus.Rejected } => MailCardState.Dismissed,
                 _ => MailCardState.None,
             }
             : MailCardState.None;
         var time = f.FoundClock is { } clock ? clock + (f.FoundEnd is { } end ? "–" + end : string.Empty) : null;
         return new MailListedInfo(entry, topic, f.TopicBy == "model", f.Summary, state, f.FoundDate, time, f.FoundPlace, f.LinkHosts, f.Attachments, card,
-            AiOrderOf(f));
+            AiOrderOf(f)) { SummaryLanguage = f.SummaryLang };
     }
+
+    public async Task<MailListedInfo?> RewriteMailSummaryAsync(string mailKey, CancellationToken ct = default) =>
+        await _rt.RewriteMailSummaryAsync(mailKey, ct).ConfigureAwait(false) && _rt.Mail.ByKey(mailKey) is { } f ? ListedOf(f) : null;
 
     private readonly Dictionary<string, bool> _aiOrder = new(StringComparer.Ordinal);
 
@@ -134,10 +167,72 @@ public sealed partial class RuntimeShellDataSource
         ImportantSenderAdd.Added => ImportantAddResult.Added,
         ImportantSenderAdd.Full => ImportantAddResult.Full,
         ImportantSenderAdd.Same => ImportantAddResult.Same,
+        ImportantSenderAdd.NotRead => ImportantAddResult.NotRead,
         _ => ImportantAddResult.Bad,
     };
 
     public bool RemoveImportantSender(string entry) => _rt.RemoveImportantSender(entry);
+
+    // design 48, 4-6 a
+    public bool MailWatch() => _rt.MailWatchOn;
+
+    public void SetMailWatch(bool on) => _rt.SetMailWatch(on);
+
+    public Task<bool> MailArrivedAsync(DateTime now, CancellationToken ct = default) => Task.Run(() => _rt.MailArrived(now), ct);
+
+    public async Task<MailReadResult> MailReadArrivedAsync(IProgress<(int Done, int Total)> progress, CancellationToken ct = default) =>
+        ToResult(await Task.Run(() => _rt.RunArrivedMailReadAsync(progress, ct), ct).ConfigureAwait(false));
+
+    // design 48, 4-6 b
+    public IReadOnlyList<string> NotReadSenders() => _rt.NotReadSenderList;
+
+    public NotReadAddResult AddNotReadSender(string raw) => _rt.AddNotReadSender(raw) switch
+    {
+        NotReadAdd.Added => NotReadAddResult.Added,
+        NotReadAdd.Full => NotReadAddResult.Full,
+        NotReadAdd.Same => NotReadAddResult.Same,
+        NotReadAdd.Important => NotReadAddResult.Important,
+        _ => NotReadAddResult.Bad,
+    };
+
+    public bool RemoveNotReadSender(string entry) => _rt.RemoveNotReadSender(entry);
+
+    // design 48, 4-6 c
+    public IReadOnlyList<string> AdWords() => _rt.AdWordList;
+
+    public AdWordAddResult AddAdWord(string raw) => _rt.AddAdWord(raw) switch
+    {
+        AdWordAdd.Added => AdWordAddResult.Added,
+        AdWordAdd.Full => AdWordAddResult.Full,
+        AdWordAdd.Same => AdWordAddResult.Same,
+        _ => AdWordAddResult.Bad,
+    };
+
+    public bool RemoveAdWord(string word) => _rt.RemoveAdWord(word);
+
+    // design 48, 4-6 d
+    private static MailDoubt DoubtOf(MailFacts facts, IReadOnlyList<string> trusted, IReadOnlyList<string> important) => MailGuess.Shown(facts, trusted, important) switch
+    {
+        MailGuess.Ad => MailDoubt.Ad,
+        MailGuess.Suspicious => MailDoubt.Suspicious,
+        _ => MailDoubt.None,
+    };
+
+    public async Task<int> MailGuessAsync(CancellationToken ct = default) => (await _rt.GuessNewMailAsync(ct).ConfigureAwait(false))?.Tagged ?? 0;
+
+    public IReadOnlyList<string> TrustedMailSenders() => _rt.TrustedMailSenders;
+
+    public bool TrustMailSender(string address) => _rt.TrustMailSender(address);
+
+    public bool ForgetTrustedMailSender(string address) => _rt.ForgetTrustedMailSender(address);
+
+    public IReadOnlyList<bool> CanStopReading(IReadOnlyList<(string Name, string Address)> senders)
+    {
+        var (blocked, important) = (_rt.NotReadSenderList, _rt.ImportantSenderList);
+        return senders.Select(s => Core.ImportantSenders.Normalize(s.Address) is { Kind: ImportantSenderKind.Address }
+            && !Core.NotReadSenders.Blocks(blocked, important, s.Name, s.Address)
+            && Core.ImportantSenders.Match(important, s.Name, s.Address) is null).ToList();
+    }
 
     public bool SetImportantSince(DateTime date) => _rt.SetImportantSince(date);
 
@@ -153,9 +248,9 @@ public sealed partial class RuntimeShellDataSource
     public string? ProposeReplyTask(string mailKey, string title)
     {
         if (_rt.Mail.ByKey(mailKey) is null) return CogniCustos.Ui.Localization.Localizer.Get("Mail.Reply.Gone");
-        var name = SensitiveContentChecker.ClipSafely(title.Trim(), 60);
-        // one proposal per mail: a second click while the first waits adds nothing
-        if (_rt.Gate.Pending().Any(p => p.Title == name)) return null;
+        var name = StoredTitles.Clipped(title.Trim(), 55, SensitiveContentChecker.ClipSafely);
+        // one proposal per mail: a second click while the first waits adds nothing, also after the language was switched (12-23)
+        if (_rt.Gate.Pending().Any(p => StoredTitles.Show(p.Title) == StoredTitles.Show(name))) return null;
         _rt.Gate.Propose(name, name, BuiltinTools.TargetTasksAdd,
             JsonSerializer.Serialize(new { title = name, due = (string?)null, level = "mid", note = (string?)null }));
         return null;
@@ -171,7 +266,10 @@ public sealed partial class RuntimeShellDataSource
         {
             // grouped by the first entry of the current list the sender matches; a mail no entry matches any more is not shown
             var mine = rows.Where(f => Core.ImportantSenders.Match(list, f.SenderName, f.SenderAddress) == entry).ToList();
-            var mails = mine.Take(30).Select(f => new MailSenderMail(f.Key, f.Subject, f.SentAt?.LocalDateTime, f.SenderAddress, VerdictOf(f), ListedOf(f)!)).ToList();
+            // design 55, R19 (ruling ㉙): the ones the sender marked important first, so they are not the ones left out
+            var mails = mine.OrderByDescending(FlagShown).Take(30)
+                .Select(f => new MailSenderMail(f.Key, f.Subject, f.SentAt?.LocalDateTime, f.SenderAddress, VerdictOf(f), ListedOf(f)!) { SenderFlagged = FlagShown(f) })
+                .ToList();
             return new MailSenderGroup(entry, since, mails, Math.Max(0, mine.Count - 30));
         }).ToList();
     }
@@ -190,9 +288,17 @@ public sealed partial class RuntimeShellDataSource
         }
 
         return new MailOriginal(facts.Key, facts.Subject, facts.SenderName, facts.SenderAddress, facts.SentAt?.LocalDateTime,
-            facts.SourceKind == "thunderbird" ? MailSourceKind.Thunderbird : MailSourceKind.Folder, facts.Mailbox, facts.Folder,
-            facts.Attachments, body, facts.WasHtml, facts.Truncated);
+            SourceKindOf(facts), facts.Mailbox, facts.Folder,
+            facts.Attachments, body, facts.WasHtml, facts.Truncated)
+            { SenderFlagged = FlagShown(facts), Marked = MarkedShown(facts), CloudLinks = CloudLinksShown(facts).Count };
     }
+
+    private static MailSourceKind SourceKindOf(MailFacts facts) => facts.SourceKind switch
+    {
+        "thunderbird" => MailSourceKind.Thunderbird,
+        "imap" => MailSourceKind.Account,
+        _ => MailSourceKind.Folder,
+    };
 
     private MailReadResult ToResult(MailReadOutcome o)
     {
@@ -210,9 +316,16 @@ public sealed partial class RuntimeShellDataSource
             offline = false;
         }
 
-        return new MailReadResult(o.ReadId > 0 ? "m" + o.ReadId.ToString(CultureInfo.InvariantCulture) : "", o.At.LocalDateTime, o.Trigger == "daily",
-            o.NewMails, o.AlreadyRead, o.Cards, o.Routine, o.Promo, o.Unreadable, o.LeftOut, offline, problem, other,
-            MailReadResult.NextFor(problem != MailProblem.None ? problem : other)) { Rechecked = o.Rechecked, Listed = o.Listed };
+        return new MailReadResult(o.ReadId > 0 ? "m" + o.ReadId.ToString(CultureInfo.InvariantCulture) : "", o.At.LocalDateTime, o.Trigger is "daily" or "watch",
+            o.NewMails, o.AlreadyRead, o.Cards, o.Routine, o.Promo, o.Unreadable, o.LeftOut - o.Sources.Where(s => s.Kind == "imap").Sum(s => s.LeftOut),
+            offline, problem, other, MailReadResult.NextFor(problem != MailProblem.None ? problem : other))
+        {
+            Rechecked = o.Rechecked, Listed = o.Listed, NotRead = o.Sources.Sum(s => s.NotRead),
+            // design 44: an account is named by the part of its address after the @
+            Problems = o.Sources.Where(s => s.Trouble != MailTrouble.None && (problem != MailProblem.None || s.Trouble != MailTrouble.FolderEmpty))
+                .Select(s => new MailPlaceProblem(Problem(s.Trouble), s.Kind == "imap" ? s.Label : string.Empty)).ToList(),
+            Unfinished = o.Sources.Where(s => s.Kind == "imap" && s.LeftOut > 0).Select(s => (s.Label, s.LeftOut)).ToList(),
+        };
     }
 
     private static MailProblem Problem(MailTrouble trouble) => trouble switch
@@ -226,6 +339,10 @@ public sealed partial class RuntimeShellDataSource
         MailTrouble.Busy => MailProblem.Busy,
         MailTrouble.BadFolder => MailProblem.BadFolder,
         MailTrouble.OwnFolder => MailProblem.OwnFolder,
+        MailTrouble.SignInFailed => MailProblem.SignInFailed,
+        MailTrouble.ServerUnreachable => MailProblem.ServerUnreachable,
+        MailTrouble.CertificateBad => MailProblem.CertificateBad,
+        MailTrouble.PasswordMissing => MailProblem.PasswordMissing,
         _ => MailProblem.Failed,
     };
 
@@ -249,7 +366,7 @@ public sealed partial class RuntimeShellDataSource
         for (var i = 0; i < preview.Changes.Count; i++)
         {
             var change = preview.Changes[i];
-            var row = new CardItem(change.Line, string.Empty, change.Label, null, tag: proposal.Tag)
+            var row = new CardItem(change.Line, string.Empty, change.Label, null, tag: StoredTitles.Tag(proposal.Tag))
             {
                 Ref = proposal.Id,
                 Mail = info,
@@ -286,13 +403,57 @@ public sealed partial class RuntimeShellDataSource
                      || (block is null && task is not null && due != facts.ProposedDate);
         var readAt = _rt.Mail.ReadAt(facts.ReadId);
         return new MailCardInfo(facts.Key, facts.Subject, facts.SenderName, facts.SenderAddress, facts.SentAt?.LocalDateTime,
-            facts.SourceKind == "thunderbird" ? MailSourceKind.Thunderbird : MailSourceKind.Folder, facts.Mailbox, facts.Folder,
+            SourceKindOf(facts), facts.Mailbox, facts.Folder,
             facts.Preview, facts.Attachments, CategoryOf(facts.Category), facts.Category is "exam" or "assignment",
             block is not null, Day(date), start, end, string.IsNullOrWhiteSpace(place) ? null : place, Day(due),
             facts.TimeKind switch { "range" => MailTimeKind.Range, "start" => MailTimeKind.Start, "deadline" => MailTimeKind.Deadline, _ => MailTimeKind.None },
             facts.FoundClock, facts.Evidence, edited, "m" + facts.ReadId.ToString(CultureInfo.InvariantCulture), readAt?.LocalDateTime,
-            _rt.Mail.TriggerOf(facts.ReadId) == "daily", preview.Ok) { Listed = ListedOf(facts) };
+            _rt.Mail.TriggerOf(facts.ReadId) is "daily" or "watch", preview.Ok)
+        {
+            Listed = ListedOf(facts), DateFrom = DateFromOf(facts.DateFrom), Change = ChangeOf(proposal),
+            SenderFlagged = FlagShown(facts), Marked = MarkedShown(facts), // design 55, R18, R19
+            Doubt = DoubtOf(facts, _rt.TrustedMailSenders, _rt.ImportantSenderList),
+        };
     }
+
+    /// <summary>Design 48, 4-4: what the mail's notice does and, when several entries come close, the entries as buttons (those that are still there).</summary>
+    private MailChangeInfo? ChangeOf(Proposal proposal)
+    {
+        if (NoticeChanges.ToldBy(proposal) is not { } told) return null;
+        var kind = told.Kind switch
+        {
+            ChangeNoticeKind.Cancelled => MailChangeKind.CalledOff,
+            ChangeNoticeKind.PutOff => MailChangeKind.PutOff,
+            ChangeNoticeKind.Link => MailChangeKind.Link,
+            _ => MailChangeKind.Moved,
+        };
+        var choices = _rt.Notices.AskedAsync(told, DateTime.Today).GetAwaiter().GetResult()
+            .Select(t => new MailChangeChoice(t.Key, t.Title, t.Date, t.Start, t.End, t.Key == told.Picked)).ToList();
+        // none of them: a new time is something new to add, and what is called off or has another link is only told
+        if (choices.Count > 0) choices.Add(new MailChangeChoice(NoticeChanges.New, string.Empty, null, string.Empty, string.Empty, told.Picked == NoticeChanges.New));
+        var entry = told.Entry is { } e ? new MailChangeEntry(e.Title, e.WasDate, e.WasStart, e.WasEnd, e.Date, e.Start, e.End) : null;
+        return new MailChangeInfo(kind, entry, choices);
+    }
+
+    /// <summary>R5: 「改的是哪一条？」 answered on the card. Null when the card holds it now; else what went wrong.</summary>
+    public string? PickMailChange(CardItem item, string key)
+    {
+        if (StillPending(item) is not { } proposal) return PromptLanguage.L("这一条已经处理过了。", "This item has already been decided.");
+        return _rt.Notices.PickAsync(proposal.Id, key, DateTime.Today).GetAwaiter().GetResult()
+            ? null : CogniCustos.Ui.Localization.Localizer.Get("Mail.Change.EntryGone");
+    }
+
+    /// <summary>Design 55, R15, R16: the ledger's note of the file the date came from, for the card's line.</summary>
+    internal static MailDateFromInfo? DateFromOf(string? stored) => MailFileDate.FromJson(stored) is { } kept
+        ? new MailDateFromInfo(kept.Source switch
+        {
+            MailDateSource.Invite => MailDateFromKind.Invite,
+            MailDateSource.InviteCancelled => MailDateFromKind.InviteCancelled,
+            MailDateSource.InviteMany => MailDateFromKind.InviteMany,
+            MailDateSource.File => MailDateFromKind.File,
+            _ => MailDateFromKind.FileMany,
+        }, kept.File, kept.Count, kept.Page, kept.Files, kept.Repeats, kept.ZoneUnknown) { Next = kept.Next, Until = kept.Until }
+        : null;
 
     private static MailCategory CategoryOf(string category) => category switch
     {

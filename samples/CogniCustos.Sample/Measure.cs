@@ -15,7 +15,7 @@ namespace CogniCustos.Sample;
 /// whole answer) and the knowledge-base search, and writes a results folder for chapter 6 of the report:
 ///
 ///   CogniCustos.Sample.exe --measure [--model ollama:&lt;name&gt; | builtin] [--runs N]
-///                          [--only machine|model|retrieval|storage|round2] [--out &lt;folder&gt;] [--label &lt;label&gt;]
+///                          [--only machine|model|retrieval|storage|round2|evidence-cross] [--out &lt;folder&gt;] [--label &lt;label&gt;]
 ///                          [--lang zh|en] [--summarise &lt;results folder&gt;]
 ///
 /// Everything asked and searched is made up here; the real settings are only read (M9). The results
@@ -115,9 +115,9 @@ internal static partial class Measure
         if (Arg("--kbfind-try") is { } tries) return KbFindTry(tries.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
         var only = Arg("--only");
-        if (only is not null && only is not ("machine" or "model" or "retrieval" or "storage" or "round2"))
+        if (only is not null && only is not ("machine" or "model" or "retrieval" or "storage" or "round2" or "evidence-cross"))
         {
-            Console.Error.WriteLine("--only takes machine, model, retrieval, storage or round2");
+            Console.Error.WriteLine("--only takes machine, model, retrieval, storage, round2 or evidence-cross");
             return 2;
         }
 
@@ -170,7 +170,8 @@ internal static partial class Measure
                 foreach (var passages in new[] { 200, 2000 }) MeasureRetrieval(session, work, passages, runs);
 
             if (only is null or "storage") WriteStorage(folder, configRoot, dataRoot);
-            if (only is null or "round2") MeasureRound2(session.Log, folder, settings, Arg("--model"), language, work);   // design 34, 5.3
+            if (only is null or "round2" or "evidence-cross")
+                MeasureRound2(session.Log, folder, settings, Arg("--model"), language, work, crossOnly: only == "evidence-cross");   // design 34, 5.3; design 43, 7.5
 
             DeleteWork(work);
             Summarise(folder);

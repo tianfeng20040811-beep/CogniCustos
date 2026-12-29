@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.LectureRowsView"
+             x:DataType="vm:LecturesViewModel">
+  <!-- design 47, 3-7: how far each recording is; one is worked on at a time -->
+  <ScrollViewer MaxHeight="154" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <ItemsControl Name="LectureRows" ItemsSource="{Binding Rows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:LectureRow">
+          <Border Classes="surface" Padding="16,10" Margin="0,8,0,0">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+              <TextBlock Classes="glyph" Text="&#xE720;" FontSize="16" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+              <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"
+                           Foreground="{DynamicResource Text1}" />
+                <TextBlock Name="LectureRowState" Text="{Binding State}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+                <ProgressBar Minimum="0" Maximum="100" Value="{Binding Progress}" Height="4" IsVisible="{Binding ShowsProgress}"
+                             AutomationProperties.Name="{Binding State}" />
+                <TextBlock Name="LectureRowFailure" Text="{Binding Failure}" IsVisible="{Binding HasFailure}" FontSize="13" TextWrapping="Wrap"
+                           Foreground="{DynamicResource PendingInk}" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Name="LectureStop" Classes="mini" Content="{DynamicResource Lecture.Stop}" IsVisible="{Binding CanStop}" Command="{Binding StopCommand}" />
+                <Button Name="LectureResume" Classes="mini filled" Content="{DynamicResource Lecture.Resume}" IsVisible="{Binding CanResume}" Command="{Binding ResumeCommand}" />
+                <Button Name="LectureOpen" Classes="mini filled" Content="{DynamicResource Lecture.Open}" IsVisible="{Binding CanOpen}" Command="{Binding OpenCommand}" />
+                <Button Name="LectureDiscard" Classes="mini" Classes.danger="{Binding Armed}" Content="{Binding DiscardText}" Command="{Binding DiscardCommand}" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </ScrollViewer>
+</UserControl>

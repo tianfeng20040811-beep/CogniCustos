@@ -1,7 +1,7 @@
 namespace CogniCustos.Ui.ViewModels;
 
 /// <summary>
-/// The roles table in the sample (design 04, 6.4): made-up rows. Reasoning: Ollama qwen2.5:3b ready, the built-in Qwen2.5 1.5B
+/// The roles table in the sample (design 04, 6.4): made-up rows. Reasoning: Ollama qwen2.5:3b ready, the built-in Qwen3.5 2B
 /// behind it, a cloud line saved but not tried; embedding locked; speech ready; vision not installed. Choices, the cloud tick,
 /// tests and installs only change this memory.
 /// </summary>
@@ -15,22 +15,22 @@ public sealed partial class DemoShellDataSource
     public Task<IReadOnlyList<ModelRoleRow>> ModelRolesAsync(bool probe = true)
     {
         var ollama = _demoReasoning.StartsWith("ollama:", StringComparison.Ordinal);
-        var name = ollama ? "qwen2.5:3b" : "Qwen2.5 1.5B";
+        var name = ollama ? "qwen2.5:3b" : "Qwen3.5 2B";
         var state = ollama && DemoOllamaStopped ? "not-running" : "ready";
         var basis = ollama ? "tags" : "file";
         DateTime? at = DateTime.Now;
-        var detail = ollama ? string.Empty : "qwen2.5-1.5b-instruct-q4_k_m.gguf";
+        var detail = ollama ? string.Empty : "Qwen3.5-2B-Q4_K_M.gguf";
         if (_demoEvidence.TryGetValue(_demoReasoning, out var e) && state == "ready")
             (state, basis, at, detail) = e.Ok ? ("ready", "tested", e.At, (e.Ms / 1000.0).ToString("0.#")) : ("failed", "tested", e.At, e.Detail);
         var choices = new List<ModelChoice>
         {
             new("ollama:qwen2.5:3b", "ollama", "qwen2.5:3b", true, null),
-            new("builtin:qwen2.5-1.5b", "builtin", "Qwen2.5 1.5B", true, null),
+            new("builtin:qwen3.5-2b", "builtin", "Qwen3.5 2B", true, null),
         };
         var cloudState = _demoEvidence.TryGetValue("cloud", out var c) ? (c.Ok ? "ready" : "failed") : "untested";
         var reasoning = new ModelRoleRow("reasoning", _demoReasoning, ollama ? "ollama" : "builtin", name, state, basis, at, detail, choices,
             ollama ? [Builtin15] : [], state == "not-running" ? Builtin15 : null, false, true, null,
-            new ModelCloudLine(true, _demoCloudOn, "demo-model", "api.example.com", cloudState, c.Ok ? "tested" : "none", c.Ok ? c.At : null,
+            new ModelCloudLine(DemoAccount is not null, CloudAccounts()!.On, DemoAccount?.Model ?? string.Empty, DemoAccount?.Host ?? string.Empty, DemoAccount is null ? "not-configured" : cloudState, c.Ok ? "tested" : "none", c.Ok ? c.At : null,
                 c.Ok ? (c.Ms / 1000.0).ToString("0.#") : string.Empty, 0));
         IReadOnlyList<ModelRoleRow> rows =
         [
@@ -68,5 +68,5 @@ public sealed partial class DemoShellDataSource
 
     public string OllamaAddress() => "http://127.0.0.1:11434";
 
-    private static string Builtin15 => string.Format(CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Engine.builtin"), "Qwen2.5 1.5B");
+    private static string Builtin15 => string.Format(CogniCustos.Ui.Localization.Localizer.Get("Settings.Roles.Engine.builtin"), "Qwen3.5 2B");
 }

@@ -8,6 +8,7 @@ internal static partial class Program
 {
     private static void A2Tests()
     {
+        UnusedKeyTests(); // before the language group, whose last test writes the pending list
         LanguageFileTests();
         Test("x4_a_cloud_vision_model_chosen_earlier_is_named_and_replaced", (_, _) =>
         {
@@ -38,6 +39,9 @@ internal static partial class Program
             Pump();
             var first = vm.Sandbox.Requests[0];
             Check(first.Unchecked && !first.Wrong, "the first record should start unchecked");
+            // 12-29: an answer from the guide names buttons in bold; the record shows the words, not the stars
+            var guide = new SandboxRequestRow(first.Request with { Answer = "- Click **Confirm** on **To confirm**." }, vm.Sandbox).Answer;
+            Check(guide == "• Click Confirm on To confirm.", $"the record reads '{guide}'");
             first.WrongCommand.Execute(null);
             Pump();
             Check(vm.Sandbox.Requests[0] is { Wrong: true, Unchecked: false, Checked: false }, "marking it not right did not show");

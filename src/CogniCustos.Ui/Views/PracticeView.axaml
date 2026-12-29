@@ -1,0 +1,161 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.PracticeView"
+             x:DataType="vm:ShellViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="PracticeLineRow" x:DataType="vm:PracticeLine">
+      <Grid ColumnDefinitions="Auto,*" Margin="0,3">
+        <TextBlock Grid.Column="0" MinWidth="96" Margin="0,0,16,0" FontSize="14" FontWeight="SemiBold" Text="{Binding Page}" Foreground="{DynamicResource Text1}" />
+        <StackPanel Grid.Column="1" Spacing="1">
+          <TextBlock FontSize="14" TextWrapping="Wrap" Text="{Binding Rounds}" Foreground="{DynamicResource Text1}" />
+          <TextBlock Classes="caption" FontSize="12" TextWrapping="Wrap" Text="{Binding Own}" IsVisible="{Binding HasOwn}" />
+        </StackPanel>
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock#PracticeVerdict.right"><Setter Property="Foreground" Value="{DynamicResource OkInk}" /></Style>
+    <Style Selector="TextBlock#PracticeVerdict.wrong"><Setter Property="Foreground" Value="{DynamicResource PendingInk}" /></Style>
+  </UserControl.Styles>
+
+  <!-- design 47, 3-1: practising weak pages, over the study page's documents -->
+  <Grid RowDefinitions="Auto,*">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,12">
+      <Button Grid.Column="0" Name="PracticeBack" Classes="mini" VerticalAlignment="Top" Margin="0,0,14,0"
+              Content="{DynamicResource Practice.Back}" Command="{Binding Study.Practice.CloseCommand}" />
+      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+        <TextBlock Name="PracticeTitle" Classes="sectionTitle" Text="{Binding Study.Practice.Title}" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding Study.Practice.Title}" />
+        <TextBlock Name="PracticeMessage" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}"
+                   Text="{Binding Study.Practice.Message}" IsVisible="{Binding Study.Practice.HasMessage}" />
+      </StackPanel>
+      <Button Grid.Column="2" Name="PracticeStop" Classes="mini" VerticalAlignment="Top" Margin="14,0,0,0"
+              Content="{DynamicResource Practice.Stop}" Command="{Binding Study.Practice.StopCommand}" IsVisible="{Binding Study.Practice.CanStop}" />
+    </Grid>
+
+    <Border Grid.Row="1" Name="PracticeCard" Classes="surface" Padding="0" VerticalAlignment="Top">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="28,22,28,24" MaxWidth="820" HorizontalAlignment="Stretch">
+
+          <!-- which pages -->
+          <StackPanel Name="PracticeChoosing" Spacing="14" IsVisible="{Binding Study.Practice.IsChoosing}">
+            <TextBlock Classes="body" TextWrapping="Wrap" Text="{DynamicResource Practice.About}" />
+            <StackPanel Spacing="4">
+              <RadioButton Name="PracticePickWeak" GroupName="PracticePages" IsChecked="{Binding Study.Practice.PickWeak, Mode=TwoWay}"
+                           IsEnabled="{Binding Study.Practice.CanPickWeak}">
+                <TextBlock Text="{Binding Study.Practice.WeakText}" TextWrapping="Wrap" />
+              </RadioButton>
+              <RadioButton Name="PracticePickFlagged" GroupName="PracticePages" IsChecked="{Binding Study.Practice.PickFlagged, Mode=TwoWay}"
+                           IsEnabled="{Binding Study.Practice.CanPickFlagged}">
+                <TextBlock Text="{Binding Study.Practice.FlaggedText}" TextWrapping="Wrap" />
+              </RadioButton>
+              <RadioButton Name="PracticePickOwn" GroupName="PracticePages" IsChecked="{Binding Study.Practice.PickOwn, Mode=TwoWay}"
+                           Content="{DynamicResource Practice.Pick.Own}" />
+              <TextBox Name="PracticeOwnPages" Classes="field" Width="260" HorizontalAlignment="Left" Margin="28,2,0,0" MaxLength="80"
+                       Text="{Binding Study.Practice.OwnPages}" PlaceholderText="{DynamicResource Practice.Pick.Own.Example}"
+                       AutomationProperties.Name="{DynamicResource Practice.Pick.Own}" IsVisible="{Binding Study.Practice.PickOwn}" />
+            </StackPanel>
+            <Button Name="PracticeStart" Classes="mini filled" HorizontalAlignment="Left" Content="{DynamicResource Practice.Start}"
+                    Command="{Binding Study.Practice.StartCommand}" />
+            <StackPanel Name="PracticeEarlier" Spacing="8" Margin="0,10,0,0" IsVisible="{Binding Study.Practice.HasEarlier}">
+              <TextBlock Classes="sectionTitle" FontSize="15" Text="{DynamicResource Practice.Earlier}" />
+              <ItemsControl ItemsSource="{Binding Study.Practice.Earlier}" ItemTemplate="{StaticResource PracticeLineRow}" />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- reading the pages, writing the next question -->
+          <StackPanel Name="PracticePreparing" Spacing="12" IsVisible="{Binding Study.Practice.IsPreparing}">
+            <TextBlock Name="PracticePreparingText" Classes="body" TextWrapping="Wrap" Text="{Binding Study.Practice.PreparingText}"
+                       AutomationProperties.LiveSetting="Polite" />
+            <ProgressBar IsIndeterminate="{Binding Study.Practice.IsPreparing}" Height="4" MaxWidth="360" HorizontalAlignment="Left" Width="360" />
+          </StackPanel>
+
+          <!-- one question -->
+          <StackPanel Name="PracticeAsking" Spacing="14" IsVisible="{Binding Study.Practice.ShowQuestion}">
+            <StackPanel Spacing="2">
+              <TextBlock Name="PracticeCount" Classes="caption" FontSize="13" Text="{Binding Study.Practice.CountText}" />
+              <TextBlock Name="PracticeThin" Classes="caption" FontSize="13" TextWrapping="Wrap" Text="{Binding Study.Practice.ThinText}"
+                         IsVisible="{Binding Study.Practice.HasThinText}" />
+            </StackPanel>
+            <SelectableTextBlock Name="PracticeQuestion" FontSize="17" LineHeight="27" TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
+                                 Text="{Binding Study.Practice.Question}" />
+
+            <TextBox Name="PracticeGiven" Classes="field" MaxWidth="420" HorizontalAlignment="Left" Width="420" MaxLength="120"
+                     Text="{Binding Study.Practice.Given}" PlaceholderText="{DynamicResource Practice.Fill}" IsReadOnly="{Binding Study.Practice.IsAnswered}"
+                     AutomationProperties.Name="{DynamicResource Practice.Fill}" IsVisible="{Binding Study.Practice.IsFillIn}" />
+
+            <StackPanel Spacing="6" IsVisible="{Binding Study.Practice.IsChoice}">
+              <ItemsControl Name="PracticeOptions" ItemsSource="{Binding Study.Practice.Options}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PracticeOption">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                      <RadioButton GroupName="PracticeOption" IsChecked="{Binding IsPicked, Mode=TwoWay}" IsHitTestVisible="{Binding CanPick}"
+                                   Focusable="{Binding CanPick}">
+                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" MaxWidth="560" />
+                      </RadioButton>
+                      <TextBlock Text="{DynamicResource Practice.ThisOne}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource OkInk}" IsVisible="{Binding IsAnswer}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Name="PracticeByModel" Classes="caption" FontSize="12" TextWrapping="Wrap" Text="{DynamicResource Practice.ByModel}"
+                         IsVisible="{Binding Study.Practice.ByModel}" />
+            </StackPanel>
+
+            <Button Name="PracticeShowAnswer" Classes="mini filled" HorizontalAlignment="Left" Content="{DynamicResource Practice.Show}"
+                    Command="{Binding Study.Practice.ShowAnswerCommand}" IsVisible="{Binding Study.Practice.IsAsking}" />
+
+            <!-- the result: said in words, not only in colour -->
+            <StackPanel Name="PracticeResult" Spacing="10" IsVisible="{Binding Study.Practice.IsAnswered}">
+              <Border Height="1" Background="{DynamicResource Hairline}" />
+              <TextBlock Name="PracticeVerdict" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding Study.Practice.Verdict}"
+                         Foreground="{DynamicResource Text1}" Classes.right="{Binding Study.Practice.IsRight}" Classes.wrong="{Binding Study.Practice.IsWrong}"
+                         AutomationProperties.LiveSetting="Assertive" />
+              <SelectableTextBlock Name="PracticeAnswer" Classes="body" TextWrapping="Wrap" Text="{Binding Study.Practice.AnswerText}" />
+              <Border BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Padding="12,2,0,2">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="caption" FontSize="12" Text="{DynamicResource Practice.Quote}" />
+                  <SelectableTextBlock Name="PracticeQuote" FontSize="14" LineHeight="21" TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
+                                       Text="{Binding Study.Practice.Quote}" />
+                </StackPanel>
+              </Border>
+              <WrapPanel Orientation="Horizontal">
+                <Button Name="PracticeOpenPage" Classes="mini" Margin="0,0,8,8" Content="{Binding Study.Practice.OpenPageText}"
+                        Command="{Binding Study.Practice.OpenPageCommand}" />
+                <Button Name="PracticeOwnCall" Classes="mini" Margin="0,0,8,8" Content="{Binding Study.Practice.OwnCallText}"
+                        Command="{Binding Study.Practice.OwnCallCommand}" IsVisible="{Binding Study.Practice.CanCallRight}" />
+                <Button Name="PracticeBad" Classes="mini" Margin="0,0,8,8" Content="{Binding Study.Practice.BadText}"
+                        ToolTip.Tip="{DynamicResource Practice.Bad.Tip}" Command="{Binding Study.Practice.BadCommand}" />
+              </WrapPanel>
+              <Button Name="PracticeNext" Classes="mini filled" HorizontalAlignment="Left" Content="{Binding Study.Practice.NextText}"
+                      Command="{Binding Study.Practice.NextCommand}" />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- the round's numbers -->
+          <StackPanel Name="PracticeDone" Spacing="14" IsVisible="{Binding Study.Practice.IsDone}">
+            <TextBlock Name="PracticeDoneText" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
+                       Text="{Binding Study.Practice.DoneText}" />
+            <StackPanel Spacing="6">
+              <ItemsControl Name="PracticeResults" ItemsSource="{Binding Study.Practice.Results}" ItemTemplate="{StaticResource PracticeLineRow}" />
+              <TextBlock Name="PracticeNotSame" Classes="caption" FontSize="12" TextWrapping="Wrap" Text="{DynamicResource Practice.NotSame}"
+                         IsVisible="{Binding Study.Practice.ShowNotSame}" />
+            </StackPanel>
+            <WrapPanel Orientation="Horizontal">
+              <Button Name="PracticeAgain" Classes="mini filled" Margin="0,0,8,8" Content="{DynamicResource Practice.Again}"
+                      Command="{Binding Study.Practice.AgainCommand}" />
+              <Button Name="PracticeToReview" Classes="mini" Margin="0,0,8,8" Content="{Binding Study.Practice.ReviewText}"
+                      Command="{Binding Study.Practice.AddToReviewCommand}" IsVisible="{Binding Study.Practice.HasWrong}"
+                      IsEnabled="{Binding Study.Practice.CanAddToReview}" />
+              <Button Name="PracticeOtherPages" Classes="mini" Margin="0,0,8,8" Content="{DynamicResource Practice.OtherPages}"
+                      Command="{Binding Study.Practice.ChooseCommand}" />
+            </WrapPanel>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </Grid>
+</UserControl>

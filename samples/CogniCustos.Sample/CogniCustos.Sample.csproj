@@ -9,13 +9,18 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <!-- windows TFM: the portal login window is WebView2 (Win32), and the sample is the host that
-         can open it. Core/Ui/Tests stay on net8.0. -->
-    <TargetFramework>net8.0-windows</TargetFramework>
+         can open it. Core/Ui/Tests stay on net10.0. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <RootNamespace>CogniCustos.Sample</RootNamespace>
     <AssemblyName>CogniCustos.Sample</AssemblyName>
+    <!-- design 45, 1-3: Windows heads the program's notifications with this (and lists it so in its notification settings);
+         without it the file's name "CogniCustos.Sample" shows there (design 08, U8: no "Sample" where the student sees it) -->
+    <AssemblyTitle>CogniCustos</AssemblyTitle>
+    <Product>CogniCustos</Product>
+    <Company>CogniCustos</Company>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- the app icon, shared with the UI project (window icon + exe icon) -->
     <ApplicationIcon>..\..\src\CogniCustos.Ui\Assets\app.ico</ApplicationIcon>
@@ -42,6 +47,7 @@
        Core and Ui source text and the README, so "how do I" and doc.search work without a checkout -->
   <ItemGroup>
     <None Include="..\..\docs\user-guide\**\*.md" Link="guide\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\docs\user-guide\modules.tsv" Link="guide\modules.tsv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\src\CogniCustos.Core\**\*.cs" Exclude="..\..\src\CogniCustos.Core\bin\**;..\..\src\CogniCustos.Core\obj\**"
           Link="source\src\CogniCustos.Core\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\src\CogniCustos.Ui\**\*.cs" Exclude="..\..\src\CogniCustos.Ui\bin\**;..\..\src\CogniCustos.Ui\obj\**"

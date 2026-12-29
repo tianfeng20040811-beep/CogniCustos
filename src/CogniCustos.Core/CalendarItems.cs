@@ -11,9 +11,11 @@ namespace CogniCustos.Core;
 /// <param name="RawTime">For an unclear block, its stored "start–end"; otherwise empty.</param>
 /// <param name="PairedTaskId">A timed block that is one thing with a task of the same name (R3): that task.</param>
 /// <param name="Link">Design 26: a block's class link; deadlines have none.</param>
+/// <param name="Place">Design 48, 4-10: a block's place, in its own field; deadlines have none.</param>
+/// <param name="Category">Design 48, 4-4 R9: a block's <see cref="ScheduleCategory"/>; a deadline has the one of the all-day block it speaks for.</param>
 public sealed record CalendarItem(
     string Kind, int Id, DateOnly Day, string Clock, TimeOnly? Start, TimeOnly? End, string Title, string RawTime, int? PairedTaskId,
-    string? Link = null)
+    string? Link = null, string? Place = null, string? Category = null)
 {
     public const string Entry = "entry", Deadline = "deadline";
     public const string Timed = "timed", AllDay = "allday", Unclear = "unclear";
@@ -45,6 +47,7 @@ public static class CalendarItems
 
         var items = new List<CalendarItem>();
         var hiddenDeadlines = new HashSet<int>();
+        var spokenFor = new Dictionary<int, string>();   // design 48, 4-4: an all-day test the page also gave as a task is still a test
 
         foreach (var block in blocks)
         {
@@ -60,7 +63,11 @@ public static class CalendarItems
             TimeOnly? usableEnd = clock == CalendarItem.Timed && end is { } e && e > start!.Value ? e : null;
 
             // (a) an all-day block linked to a task that is still there
-            if (clock == CalendarItem.AllDay && block.TaskId is { } linked && taskIds.Contains(linked)) continue;
+            if (clock == CalendarItem.AllDay && block.TaskId is { } linked && taskIds.Contains(linked))
+            {
+                if (block.Category is { } of) spokenFor[linked] = of;
+                continue;
+            }
 
             int? paired = null;
             if (!StudyPlanner.IsStudyTitle(block.Title ?? ""))
@@ -69,7 +76,13 @@ public static class CalendarItems
                 if (name.Length > 0)
                 {
                     var sameDay = dated.Where(d => d.Day == day && Key(d.Task.Title) == name).OrderBy(d => d.Task.Id).ToList();
-                    if (clock == CalendarItem.AllDay && sameDay.Count > 0) continue; // (b), all day: the deadline speaks
+                    if (clock == CalendarItem.AllDay && sameDay.Count > 0)   // (b), all day: the deadline speaks
+                    {
+                        if (block.Category is { } of)
+                            foreach (var d in sameDay) spokenFor[d.Task.Id] = of;
+                        continue;
+                    }
+
                     if (clock == CalendarItem.Timed && sameDay.FirstOrDefault(d => !d.Task.Done) is { Task: { } open })
                     {
                         paired = open.Id;
@@ -80,14 +93,14 @@ public static class CalendarItems
 
             items.Add(new CalendarItem(CalendarItem.Entry, block.Id, day, clock,
                 clock == CalendarItem.Timed ? start : null, usableEnd, block.Title ?? "",
-                clock == CalendarItem.Unclear ? $"{block.Start}–{block.End}" : "", paired, block.Link));
+                clock == CalendarItem.Unclear ? $"{block.Start}–{block.End}" : "", paired, block.Link, block.Place, block.Category));
         }
 
         foreach (var (task, day, time) in dated)
         {
             if (task.Done || day < from || day > to || hiddenDeadlines.Contains(task.Id)) continue;
             items.Add(new CalendarItem(CalendarItem.Deadline, task.Id, day, time is null ? CalendarItem.AllDay : CalendarItem.Timed,
-                time, null, task.Title, "", null));
+                time, null, task.Title, "", null, Category: spokenFor.GetValueOrDefault(task.Id)));
         }
 
         return items.OrderBy(i => i.Day).ThenBy(Rank).ThenBy(i => i.Start ?? TimeOnly.MinValue)

@@ -36,6 +36,9 @@ public sealed class SqliteRawStore : IRawStore
 
     public string Root => Path.Combine(_stateDir, "raw");
 
+    /// <summary>The database these rows are in; the copies kept from before an upgrade lie beside it.</summary>
+    public string DatabaseFile => Path.Combine(_stateDir, DatabaseBackups.DatabaseName);
+
     /// <summary>
     /// Optional model summary. When set (and it answers), the R1 row is written with
     /// <c>summary_kind = model</c>; when absent or failing, the deterministic fallback is
@@ -199,6 +202,16 @@ public sealed class SqliteRawStore : IRawStore
         return cmd.ExecuteScalar() is not null;
     }
 
+    /// <summary>Takes a mark back (<see cref="MarkIngested"/>): the message is handled again next time.</summary>
+    public void ForgetIngested(string key)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM ingested_messages WHERE key = $k;";
+        cmd.Parameters.AddWithValue("$k", key);
+        cmd.ExecuteNonQuery();
+    }
+
     public void MarkIngested(string key, string source)
     {
         using var conn = Open();
@@ -307,7 +320,7 @@ public sealed class SqliteRawStore : IRawStore
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, kind, proposal_id FROM raw_artifacts WHERE kind IN ('email', 'web') AND status <> 'accepted' ORDER BY id;";
+        cmd.CommandText = $"SELECT id, kind, proposal_id FROM raw_artifacts WHERE {ReadTextWhere} ORDER BY id;";
         using var reader = cmd.ExecuteReader();
         var rows = new List<(string, string, string?)>();
         while (reader.Read())
@@ -316,27 +329,95 @@ public sealed class SqliteRawStore : IRawStore
         return rows;
     }
 
-    /// <summary>Deletes the row and its text file, with secure_delete on (design 03, RB-5).</summary>
+    /// <summary>The rows <see cref="ReadTextRows"/> returns, so the count and the size are of the same texts.</summary>
+    private const string ReadTextWhere = "kind IN ('email', 'web') AND status <> 'accepted'";
+
+    /// <summary>
+    /// Design 45, 1-7 A: the space the texts of <see cref="ReadTextRows"/> take, their files under state\raw. One clear deletes
+    /// exactly these, so the row in Settings › 存储与数据 goes to zero after it. A file that is gone or cannot be read counts as nothing.
+    /// </summary>
+    public long ReadTextBytes()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT bytes_path FROM raw_artifacts WHERE {ReadTextWhere} AND bytes_path IS NOT NULL;";
+        using var reader = cmd.ExecuteReader();
+        long total = 0;
+        while (reader.Read())
+        {
+            try
+            {
+                var file = new FileInfo(Path.Combine(_stateDir, reader.GetString(0)));
+                if (file.Exists) total += file.Length;
+            }
+            catch (Exception)
+            {
+                // an odd path or a file that cannot be read is not counted
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// Deletes the text file and its row, with secure_delete on (design 03, RB-5). The file goes first: the row is the only thing
+    /// that says where it is, so a file another program holds keeps its row, is still counted, and goes with the next clear.
+    /// False when nothing was deleted.
+    /// </summary>
     public bool Delete(string id)
     {
         if (!int.TryParse(id, out var key)) return false;
         var artifact = Get(id);
         if (artifact is null) return false;
+        if (artifact.BytesPath is { } relative && !DeleteFile(Path.Combine(_stateDir, relative))) return false;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA secure_delete = ON; DELETE FROM raw_artifacts WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", key);
+        cmd.ExecuteNonQuery();
+        return true;
+    }
+
+    /// <summary>A virus scanner or the search index holds a file for a moment only: a few tries. True when the file is not there afterwards.</summary>
+    internal static bool DeleteFile(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(path)) return true;
+                if ((File.GetAttributes(path) & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 4) return false;
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Text files no row speaks of any more: their rows went, but another program held the file at that moment. A file younger than
+    /// ten minutes is left alone (its row may be on its way). Returns how many went.
+    /// </summary>
+    public int RemoveOrphans()
+    {
+        if (!Directory.Exists(Root)) return 0;
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using (var conn = Open())
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "PRAGMA secure_delete = ON; DELETE FROM raw_artifacts WHERE id = $id;";
-            cmd.Parameters.AddWithValue("$id", key);
-            cmd.ExecuteNonQuery();
+            cmd.CommandText = "SELECT bytes_path FROM raw_artifacts WHERE bytes_path IS NOT NULL;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read()) known.Add(Path.GetFullPath(Path.Combine(_stateDir, reader.GetString(0))));
         }
 
-        if (artifact.BytesPath is { } relative)
-        {
-            var path = Path.Combine(_stateDir, relative);
-            try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-
-        return true;
+        var gone = 0;
+        foreach (var file in Directory.EnumerateFiles(Root, "*.txt", SearchOption.AllDirectories).ToList())
+            if (!known.Contains(Path.GetFullPath(file)) && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > TimeSpan.FromMinutes(10) && DeleteFile(file)) gone++;
+        return gone;
     }
 
     /// <summary>The bytes are readable by the application only, never by a retrieval tool.</summary>

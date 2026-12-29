@@ -31,4 +31,4 @@ public sealed record PortalTickInfo(bool AutoReadDue, bool SignInReminderDue, Po
     public static PortalTickInfo Nothing { get; } = new(false, false, null, false);
 }
 
-public sealed record PortalActionResult(bool Ok, PortalProblem Problem, int Items = 0);
+public sealed record PortalActionResult(bool Ok, PortalProblem Problem, int Items = 0, int FilesLeft = 0);

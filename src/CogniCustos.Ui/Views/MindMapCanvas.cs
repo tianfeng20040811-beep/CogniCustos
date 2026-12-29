@@ -31,6 +31,11 @@ public sealed class MindMapCanvas : Control, ICustomHitTest
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
+    /// <summary>Design 49, 5-1: drawn for a saved picture on white: the light colours, whatever the window has.</summary>
+    public bool OnPaper { get; init; }
+
+    public MindMapCanvas() => ActualThemeVariantChanged += (_, _) => InvalidateVisual(); // the colours are looked up while drawing
+
     private MindMapPicture? _picture;
 
     static MindMapCanvas()
@@ -152,9 +157,9 @@ public sealed class MindMapCanvas : Control, ICustomHitTest
 
     private IBrush? Lookup(string key)
     {
-        if (this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush) return brush;
+        if (!OnPaper && this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush) return brush;
         var app = Application.Current;
-        return app is not null && app.TryFindResource(key, app.ActualThemeVariant, out var shared) && shared is IBrush appBrush
+        return app is not null && app.TryFindResource(key, OnPaper ? Avalonia.Styling.ThemeVariant.Light : app.ActualThemeVariant, out var shared) && shared is IBrush appBrush
             ? appBrush
             : null;
     }

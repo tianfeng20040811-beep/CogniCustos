@@ -18,14 +18,9 @@ public static class DocumentPicker
         var path = await PickAsync(top);
         if (path is null) return;
 
-        if (await shell.Reader.OpenAsync(path) is { } failure)
-        {
-            shell.Notify(failure);
-            return;
-        }
-
-        // the reader is a full page: get the drawer and the settings page out of its way
-        shell.ClosePanels();
+        // the reader is a full page: the drawer and the settings page get out of its way as it appears, and only then: what the
+        // student opens while the summary is still being written stays open (review 12-23, item 21)
+        if (await shell.Reader.OpenAsync(path, 1, shell.ClosePanels) is { } failure) shell.Notify(failure);
     }
 
     /// <summary>
@@ -44,7 +39,7 @@ public static class DocumentPicker
             [
                 new FilePickerFileType(Localizer.Get("Import.FileTypes"))
                 {
-                    Patterns = ["*.pdf", "*.txt", "*.md", "*.doc", "*.docx", "*.ppt", "*.pptx"],
+                    Patterns = ["*.pdf", "*.txt", "*.md", "*.doc", "*.docx", "*.ppt", "*.pptx", "*.wav", "*.mp3", "*.m4a"],
                 },
             ],
         });
@@ -62,7 +57,7 @@ public static class DocumentPicker
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("Documents")
+                new FilePickerFileType(Localizer.Get("Reader.FileTypes"))
                 {
                     Patterns = ["*.pdf", "*.doc", "*.docx", "*.ppt", "*.pptx"],
                     MimeTypes = ["application/pdf"],

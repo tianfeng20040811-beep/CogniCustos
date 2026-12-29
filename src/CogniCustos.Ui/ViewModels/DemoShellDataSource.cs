@@ -368,25 +368,28 @@ public sealed partial class DemoShellDataSource : IShellDataSource
             .Select(e => _entryLinks.TryGetValue(e.Id, out var url) ? e with { Link = DemoLink(url) } : e)
             .ToList();
 
-    public string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null)
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null, string? place = null, string? category = null)
     {
         var clean = link?.Trim() ?? string.Empty;
         var valid = LinkView.Valid(clean);
         if (clean.Length > 0 && valid is null) return Localizer.Get("Link.Invalid");
         var id = (_nextEntryId++).ToString();
-        _entries.Add(new CalendarEntry(id, date.Date, start, end, title));
+        _entries.Add(new CalendarEntry(id, date.Date, start, end, title, Place: string.IsNullOrWhiteSpace(place) ? null : place.Trim(),
+            Category: string.IsNullOrEmpty(category) ? null : category));
         if (valid is not null) _entryLinks[id] = valid.AbsoluteUri;
         return null;
     }
 
-    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null)
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null, string? place = null, string? category = null)
     {
         var index = _entries.FindIndex(e => e.Id == id);
         if (index < 0) return Localizer.Get("Calendar.Error.Missing");
         var clean = link?.Trim();
         var valid = LinkView.Valid(clean);
         if (clean is { Length: > 0 } && valid is null) return Localizer.Get("Link.Invalid");
-        _entries[index] = new CalendarEntry(id, date.Date, start, end, title);
+        // design 48, 4-10: null leaves the place as it is, empty removes it
+        var kept = place is null ? _entries[index].Place : string.IsNullOrWhiteSpace(place) ? null : place.Trim();
+        _entries[index] = new CalendarEntry(id, date.Date, start, end, title, Place: kept, Category: category is null ? _entries[index].Category : category.Length == 0 ? null : category);
         // R15: null leaves the link, empty removes it
         if (clean is null) return null;
         if (valid is null) _entryLinks.Remove(id);
@@ -526,6 +529,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
                 [], Localizer.Get("Demo.Sandbox.A1"), 11, _checked.Contains(11))
             {
                 Wrong = _wrong.Contains(11),
+                Group = "demo-q1",
                 Stamp = new AnswerStamp("ollama", "qwen2.5:3b", false),
                 Route = new AnswerRoute("chat", "", Basis: "question"),
             },
@@ -533,6 +537,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
                 [Localizer.Get("Demo.Sandbox.R1")], [$"{plus2} 14:00–16:00 {Localizer.Get("Demo.Strip3")}", Localizer.Get("Demo.Sandbox.T1")],
                 Localizer.Get("Demo.Sandbox.A2"), 12, true)
             {
+                Group = "demo-q2",
                 Stamp = new AnswerStamp("ollama", "qwen2.5:3b", false),
                 Route = new AnswerRoute("planner", "proposals", 2, Basis: "change-request"),
             },
@@ -558,15 +563,18 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public string? SandboxSetGuidance(string text)
     {
-        _guidance = text;
+        SaveDemoVersion("guidance", text, () => _guidance = text); // design 47, 3-5
         return null;
     }
 
     public string? SandboxEdit(string section, string text)
     {
         if (!SandboxViewModel.SectionKeys.Contains(section)) return Localizer.Get("Sandbox.Error.Unknown");
-        if (section == "notes") _notes = text;
-        else _sandboxEdits[section] = (text, DateTime.Now, true);
+        SaveDemoVersion(section, text, () => // design 47, 3-5
+        {
+            if (section == "notes") _notes = text;
+            else _sandboxEdits[section] = (text, DateTime.Now, true);
+        });
         return null;
     }
 
@@ -582,6 +590,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
             _entries.Add(new CalendarEntry((_nextEntryId++).ToString(), (draft.Date ?? DateTime.Today).Date, draft.Start, draft.End, draft.Title));
             _demoDecided.Add(sample);
             _demoConfirmed.Add(sample);
+            DemoWrote(sample, [_entries[^1]]); // design 48, 4-3
             return null;
         }
 
@@ -602,12 +611,10 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         return item.Ref == PlanReference ? DiscardStudyPlan() : PortalDecided(item, confirmed: false);
     }
 
-    public void NoteEdited(CardItem item, string text)
+    public string? NoteEdited(CardItem? item, string text)
     {
-        // the edited paragraph replaces its place in the one notes text
-        var paragraphs = NotesText().Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-        if (int.TryParse(item.Ref, out var index) && index >= 0 && index < paragraphs.Count) paragraphs[index] = text;
-        _notes = string.Join("\n\n", paragraphs);
+        _notes = NoteText.Change(NotesText(), item?.Title, int.TryParse(item?.Ref, out var index) ? index : -1, text);
+        return null;
     }
 
     public Task<string?> AskAsync(string instruction) => Task.FromResult<string?>(null);
@@ -663,7 +670,13 @@ public sealed partial class DemoShellDataSource : IShellDataSource
     }
 
     public IReadOnlyList<EmailAccountInfo> EmailAccounts() =>
-        [new EmailAccountInfo("student@student.example.edu", "outlook.office365.com", 993, 7, true)];
+        [new EmailAccountInfo("student@student.example.edu", "imap.example.edu", 993, 7, false)];
+
+    public IReadOnlyList<MailProviderInfo> MailProviders() =>
+    [
+        new("Gmail", "imap.gmail.com", 993, "gmail.com"),
+        new(Localizer.Current.StartsWith("zh", StringComparison.Ordinal) ? "QQ 邮箱" : "QQ Mail", "imap.qq.com", 993, "qq.com"),
+    ];
 
     public string? AddEmailAccount(string address, string host, int port, string secret, int lookbackDays,
         bool unreadOnly) => null;
@@ -672,8 +685,7 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public string ImportEmailAccounts() => Localizer.Get("Demo.Thunderbird.Import");
 
-    public (bool Ok, string Message) TestEmailAccount(string address) =>
-        (true, Localizer.Get("Demo.EmailTest"));
+    public Task<MailAccountTest> TestEmailAccountAsync(string address) => Task.FromResult(new MailAccountTest(MailProblem.None, 12));
 
     public IReadOnlyList<string> WebSources() => ["https://elearning.usm.my/notices"];
 
@@ -721,20 +733,19 @@ public sealed partial class DemoShellDataSource : IShellDataSource
         return null;
     }
 
-    private bool _cloudRemoved;
-
+    // design 45, 1-4: the three fields show the made-up account in use (DemoShellDataSource.CloudAccounts.cs)
     public (string Model, string Url, bool Configured) CloudSettings() =>
-        _cloudRemoved ? (string.Empty, string.Empty, false) : ("deepseek-flash", "https://api.deepseek.com", true);
+        DemoAccount is { } a ? (a.Model, a.Url, true) : (string.Empty, string.Empty, false);
 
     public string? SaveCloud(string model, string url, string apiKey)
     {
-        _cloudRemoved = false;
-        return null;
+        var result = DemoAccount is { } a ? ChangeCloudAccount(a.Id, a.OwnName, model, url, apiKey) : AddCloudAccount(string.Empty, model, url, apiKey);
+        return result.Ok ? null : result.Message;
     }
 
     public string? RemoveCloud()
     {
-        _cloudRemoved = true;
+        _demoAccounts.RemoveAll(a => a.Current);
         return null;
     }
 
@@ -742,7 +753,10 @@ public sealed partial class DemoShellDataSource : IShellDataSource
 
     public string? SetGpu(bool enabled) => null;
 
-    public IReaderService CreateReader() => new DemoReaderService(KnownDocument)
+    /// <summary>Tests (review 12-23, item 17): this reader instead of the demo's.</summary>
+    public IReaderService? ReaderOverride { get; set; }
+
+    public IReaderService CreateReader() => ReaderOverride ?? new DemoReaderService(KnownDocument)
         { FormOf = ReaderFormOf, OutlineOverride = ReaderOutlineOverride, AskOverride = ReaderAskOverride };
 
     /// <summary>Tests (review B3/B7, 12-07): passed to every reader made from now on.</summary>

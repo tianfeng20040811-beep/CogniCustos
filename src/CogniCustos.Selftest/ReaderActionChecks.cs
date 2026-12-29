@@ -113,7 +113,8 @@ internal static partial class Program
                 Console.WriteLine($"      {list.Count} actions, first '{list[0].Name}', prefs {prefs}; files {Directory.GetFiles(dir).Length}");
                 return Task.FromResult(back.OllamaModel == "qwen2.5:3b" && list.Count == ReaderActionCatalog.BuiltIns.Count + 1 && list[0].Name == "讲人话"
                                        && list.Any(a => a.Id == "c-3f9a2b10" && a.CustomInstruction == "列出考点")
-                                       && prefs == new ReadingPrefs("en", "brief", false) && Directory.GetFiles(dir).Length == 1);
+                                       && prefs == new ReadingPrefs("en", "brief", false)
+                                       && Directory.GetFiles(dir).Count(f => Path.GetFileName(f) != SettingsStore.LastGoodName) == 1); // 12-23: the last start's copy is not a place of its own
             }
             finally { try { Directory.Delete(dir, true); } catch { } }
         });
@@ -131,7 +132,7 @@ internal static partial class Program
                 var order = new[]
                 {
                     At("材料：SAD Lecture 5.pdf，当前第 12 页。"), At("这一页的文字"), At("学弟/学妹用方框选中的内容："), At("--- 学生的偏好"),
-                    At("要做的事：把选中的内容讲明白"), At("篇幅：只写三句话以内。"), At("专业术语不要翻译"), At("（请用简体中文回答。）"),
+                    At("要做的事：把选中的内容讲明白"), At("篇幅：只写三句话以内。"), At("专业术语不要翻译"), At("直接从内容讲起：不要打招呼，不要夸人"), At("（请用简体中文回答。）"),
                 };
                 Console.WriteLine($"      positions {string.Join(",", order)}; status {result.Status}");
                 return result.Status == DocActionStatus.Ok && order.All(i => i >= 0) && order.Zip(order.Skip(1)).All(p => p.First < p.Second)
@@ -184,6 +185,66 @@ internal static partial class Program
             return !users[0].Contains("（请用简体中文回答。）") && !users[0].Contains("(Answer in English.)")
                    && last[1] == "译成：简体中文。" && last[2] == "Translate into: English."
                    && last[3] == "(Answer in English.)" && last[4] == "（请用简体中文回答。）" && last[5] == "(Answer in English.)";
+        });
+
+        await Check("reader action: a translation that only goes on in English is asked for once more and never shown", async () =>
+        {
+            const string Boxed = "the rules had", GoesOn = "the rules had to do with the following tasks:", Right = "规则已经";
+            async Task<(int Calls, string System, string Last, DocActionResult Result)> Run(string passage, params string[] replies)
+            {
+                var model = new RepliesModel(replies);
+                var router = new ModelRouter();
+                router.Add(model);
+                var result = await new DocLecture(router).RunActionAsync(Req("translate", passage));
+                return (model.Users.Count, model.Systems[^1], model.Users[^1], result);
+            }
+
+            PromptLanguage.Set("zh");
+            try
+            {
+                var (once, again, never) = (await Run(Boxed, Right), await Run(Boxed, GoesOn, Right), await Run(Boxed, GoesOn, GoesOn));
+                // the 1.5B on the single word "Elicitation": the task said back, alone or before the translation
+                const string Task = "把选中的内容翻译出来。只给译文，不要解释，不要加开场白。";
+                var (said, before) = (await Run("Elicitation", Task, Task), await Run("Elicitation", Task + "\n需求获取"));
+                var echo = said is { Calls: 2, Result: { Status: DocActionStatus.Failed, Text: "" } } && before is { Calls: 1, Result: { Status: DocActionStatus.Ok, Text: "需求获取" } };
+                // so are the prompt it is asked with now and "不确定。", which the 1.5B gave to a single word (12-24)
+                var role = PromptCatalog.Segment(PromptKeys.AnswerTranslate, "zh");
+                var (saidRole, unsure) = (await Run("Elicitation", role[role.IndexOf("把学生", StringComparison.Ordinal)..] + "\n需求获取"), await Run("Elicitation", "不确定。", "需求获取"));
+                echo &= saidRole is { Calls: 1, Result.Text: "需求获取" } && unsure is { Calls: 2, Result.Text: "需求获取" };
+                // as a translator with the box alone, not as the tutor who answers in the student's language; an instruction of the student's own keeps the tutor
+                var asked = once.System == role && once.Last == Boxed + "\n\n译成：简体中文。" && again.System == WorkNow.TranslateSystem("中文") && again.Last == Boxed
+                            && DocLecture.BuildActionPrompt(Req("translate", Boxed, custom: "译成英文再译回来"), Boxed, "") is { } own && own.System == DocLecture.Persona;
+                echo &= asked;
+                var name = await Run("PostgreSQL", "PostgreSQL");
+                var intoEnglish = await Run("需求分为功能需求和非功能需求两类。", "需求分为功能需求和非功能需求两类。", "Requirements are functional or non-functional.");
+                Console.WriteLine($"      calls {once.Calls} {again.Calls} {never.Calls} {name.Calls} {intoEnglish.Calls}; not translated -> {never.Result.Status} '{never.Result.Message}'; the task said back is no translation {echo}");
+                return echo && (once.Calls, again.Calls, never.Calls, name.Calls, intoEnglish.Calls) == (1, 2, 2, 1, 2)
+                       && once.Result is { Status: DocActionStatus.Ok, Text: Right, TranslateTo: null } && again.Result is { Status: DocActionStatus.Ok, Text: Right }
+                       && never.Result is { Status: DocActionStatus.Failed, Text: "" } && never.Result.Message.Contains("没有译出来", StringComparison.Ordinal)
+                       && name.Result.Text == "PostgreSQL" && intoEnglish.Result.Text.StartsWith("Requirements", StringComparison.Ordinal);
+            }
+            finally { PromptLanguage.Set("en"); }
+        });
+
+        await Check("reader action: what counts as a translation", () =>
+        {
+            (string Passage, string Answer, string Into, bool Missing)[] cases =
+            [
+                ("Elicitation", "Elicitation is the process of gathering information.", "zh", true), ("Elicitation", "需求获取", "zh", false), ("Elicitation", "需求获取（Elicitation）", "zh", false),
+                ("elicitation", "elicitation", "zh", true), ("Java", "Java", "zh", false), ("Dr Lim Wei", "Dr Lim Wei", "zh", false), ("git commit -m", "git commit -m", "zh", false),
+                ("a stack is a list", "a stack is a list", "zh", true), ("x = 3 + y", "x = 3 + y", "zh", false), ("42", "42", "zh", false),
+                ("Push adds an item to the top", "push 把一个元素放到栈顶", "zh", false), ("the rules had", "规则 had to do with the following tasks of the team", "zh", true),
+                ("需求", "需求", "en", true), ("需求", "requirements", "en", false), ("小组讨论", "小组讨论 (group discussion)", "en", false), ("第3章", "Chapter 3", "en", false),
+                // the built-in model, 12-24
+                ("Notes for 15.564\nprocessors convert data into signals\nsignals are transported through channels", "Notes for 15.564 processors convert data into signals signals are transported through channels", "zh", true),
+                ("for i in range(3): print(i); total = total + i", "for i in range(3): print(i); total = total + i", "zh", false),
+                ("Elicitation", "不确定。", "zh", true), ("需求获取", "I'm not sure.", "en", true), ("我不确定。", "I'm not sure.", "en", false),
+                ("ABC123 第5讲：进程调度\n本讲介绍三种调度算法。", "The passage the student boxed: ABC123 第5讲：进程调度\n本讲介绍三种调度算法。", "en", true),
+                ("先来先服务\n平均等待时间是 17 毫秒，周转时间更长。", "First come, first served\nThe average waiting time is 17 milliseconds, the 周转 time is longer.", "en", false),
+            ];
+            var wrong = cases.Where(c => AnswerLanguage.NotTranslated(c.Answer, c.Passage, c.Into) != c.Missing).ToList();
+            foreach (var c in wrong) Console.WriteLine($"      '{c.Passage}' -> '{c.Answer}' ({c.Into}) should be {(c.Missing ? "missing" : "a translation")}");
+            return Task.FromResult(wrong.Count == 0);
         });
 
         await Check("reader action: depth and terms lines appear where the rules say", async () =>
@@ -307,6 +368,138 @@ internal static partial class Program
                                    && kinds["format-en"] == PromptSegmentKind.Locked && !spec.WantsLanguage);
         });
 
+        await Check("reader action: an answer in German is not an English one, an instruction in Malay may get Malay (12-16 ruling, FB-22)", async () =>
+        {
+            const string German = "Die Generalisierung ist eine Beziehung zwischen dem Anwendungsfall und der Oberklasse.";
+            const string Right = "Generalization is when one use case takes over the steps of another.";
+            const string Malay = "Petikan ini adalah tentang kes guna yang mewarisi langkah dari kes guna induk.";
+            const string Chinese = "泛化就是一个用例继承另一个用例的行为，再加上自己的步骤。";
+            const string OwnMalay = "Terangkan petikan ini untuk pelajar.";
+
+            async Task<(int Calls, string LastUser, DocActionResult Result)> Run(DocActionRequest request, params string[] replies)
+            {
+                var model = new RepliesModel(replies);
+                var router = new ModelRouter();
+                router.Add(model);
+                var result = await new DocLecture(router).RunActionAsync(request);
+                return (model.Users.Count, model.Users[^1], result);
+            }
+
+            // pressing an action asks in English: German gets the one more try, and says so when it stays German
+            var again = await Run(Req("explain", English), German, Right);
+            var stays = await Run(Req("explain", English), German);
+            // the student's own instruction in English, and one in Malay with "English" as the reading language
+            var own = await Run(Req("c-abcdef01", English, custom: "Explain the passage to me."), German, Right);
+            var chosen = await Run(Req("c-abcdef01", English, custom: OwnMalay, prefs: new ReadingPrefs("en", "standard", true)), Malay, Right);
+            // an instruction in Malay: Malay stands; Chinese is asked again, and not pushed into English
+            var malay = await Run(Req("c-abcdef01", English, custom: OwnMalay), Malay);
+            var malayAgain = await Run(Req("c-abcdef01", English, custom: OwnMalay), Chinese, Malay);
+            // English about a German passage keeps the passage's words
+            var quoted = await Run(Req("explain", "Die Klasse ist der Bauplan für ein Objekt und die Vorlage."), "The class (die Klasse) is the plan of an object: der Bauplan.");
+            var marks = $"{again.Calls} {stays.Calls} {own.Calls} {chosen.Calls} {malay.Calls} {malayAgain.Calls} {quoted.Calls}";
+            Console.WriteLine($"      calls {marks}; stays -> '{stays.Result.Note}'");
+            return marks == "2 2 2 2 1 2 1"
+                   && again.Result.Text == Right && again.Result.TranslateTo is null && again.LastUser.EndsWith(AnswerLanguage.StrongLine("en"), StringComparison.Ordinal)
+                   && stays.Result.TranslateTo == "en" && stays.Result.Note.Contains("did not answer in English", StringComparison.Ordinal)
+                   && own.Result.Text == Right && chosen.Result.Text == Right
+                   && malay.Result is { TranslateTo: null, Note: "" }
+                   && malayAgain.Result.Text == Malay && malayAgain.LastUser.Contains("in the language of the question above", StringComparison.Ordinal)
+                   // the map drawn again in English, and the points on a node's card
+                   && ReaderPromptRules.MapLanguageOff("- Klassen\n  - Der Bauplan ist die Vorlage", "en", English)
+                   && !ReaderPromptRules.MapLanguageOff("- Use cases\n  - The parent and the child", "en", English)
+                   && ReaderPromptRules.MapLanguageOff("- Use cases\n  - The parent and the child", "both", English)
+                   && !ReaderPromptRules.MapLanguageOff("- 用例（Use Case）\n  - 父用例和子用例", "both", English);
+        });
+
+        await Check("node points: points in German are not in English (12-16 ruling, FB-22)", async () =>
+        {
+            var lecture = new DocLecture(new ModelRouter());
+            const string German = "{\"points\":[{\"text\":\"Das neue Element ist oben und die anderen sind unten\",\"quote\":\"Push adds an item to the top.\"}]}";
+            const string Right = "{\"points\":[{\"text\":\"A new item goes on the top\",\"quote\":\"Push adds an item to the top.\"}]}";
+            var model = new RepliesModel(German, Right);
+            var run = await lecture.NodePointsAsync("a.pdf", 2, "Stacks", NodePage, "", model, TimeSpan.FromSeconds(30));
+            var stays = await lecture.NodePointsAsync("a.pdf", 2, "Stacks", NodePage, "", new RepliesModel(German), TimeSpan.FromSeconds(30));
+            return model.Users.Count == 2 && run is { LanguageOff: false, Points: [{ Text: "A new item goes on the top" }] } && stays.LanguageOff;
+        });
+
+        await Check("reader: which language a typed question asks for (12-24)", () =>
+        {
+            var cases = new (string Question, string Want)[]
+            {
+                ("把这段翻译成英文", "英文/en"), ("翻成中文", "中文/zh"), ("把这段中文译成英语。", "英语/en"), ("翻译一下这段成中文", "中文/zh"), ("把这段翻译英文", "英文/en"),
+                ("用英文解释这一段", "英文/en"), ("用中文说说这段", "中文/zh"), ("翻译成马来文", "马来文/"), ("翻译成中文，术语保留英文", "中文/zh"),
+                ("Translate this page to Chinese", "Chinese/zh"), ("Explain this passage in simple english", "English/en"), ("write in Malay", "Malay/"),
+                ("Terjemahkan petikan ini ke bahasa Inggeris", "Inggeris/en"),
+                ("这段英文在讲什么？", "-"), ("栈用英文怎么说？", "-"), ("用英文写的那一句是什么意思", "-"), ("这段英文翻译一下", "-"), ("用中文问可以吗", "-"),
+                ("What does this page say?", "-"), ("How do you say stack in Chinese?", "-"), ("Why is the title written in English?", "-"), ("", "-"), ("为什么要转成二进制", "-"),
+            };
+            var wrong = cases.Select(c => (c.Question, c.Want, Got: AnswerLanguage.Target(c.Question) is { } t ? t.Name + "/" + t.Code : "-")).Where(c => c.Got != c.Want).ToList();
+            foreach (var w in wrong) Console.WriteLine($"      '{w.Question}': {w.Got}, not {w.Want}");
+
+            // 「翻译一下」 with no language: by what is boxed
+            const string Zh = "栈是后进先出的数据结构。";
+            const string En = "A stack is a last-in, first-out structure.";
+            const string Ms = "Tindanan ialah struktur data yang masuk akhir dan keluar dahulu untuk pelajar.";
+            var alone = new (string Question, string Material, string Want)[]
+            {
+                ("翻译一下", En, "中文/zh"), ("把这段翻译一下", Zh, "英文/en"), ("Translate this paragraph", En, "Chinese/zh"), ("Translate this paragraph", Zh, "English/en"),
+                ("translate it", Ms, "English/en"), ("翻译这一段。", Ms, "中文/zh"), ("把这段翻译成中文", Zh, "中文/zh"), ("能帮我翻译一下吗？", En, "中文/zh"), ("Can you translate this?", Zh, "English/en"),
+                ("这个词怎么翻译", En, "-"), ("这样翻译对吗", En, "-"), ("翻译一下", "", "-"), ("这一段在讲什么", En, "-"),
+            };
+            var off = alone.Select(c => (c.Question, c.Material, c.Want, Got: AnswerLanguage.Target(c.Question, c.Material) is { } t ? t.Name + "/" + t.Code : "-")).Where(c => c.Got != c.Want).ToList();
+            foreach (var w in off) Console.WriteLine($"      '{w.Question}' over '{w.Material}': {w.Got}, not {w.Want}");
+            return Task.FromResult(wrong.Count == 0 && off.Count == 0);
+        });
+
+        await Check("reader: a typed question ends with the language it asks for, and a wrong one is asked again once (12-24)", async () =>
+        {
+            const string EnglishAnswer = "A stack gives back the newest item first, so the last plate put down is the first one taken.";
+            const string ChineseAnswer = "栈总是先把最新放进去的那一个还给你，所以最后放下的盘子最先被拿走。";
+            const string GermanAnswer = "Der Stapel ist eine Struktur und das neue Element wird von oben genommen.";
+
+            async Task<(int Calls, string First, string Last, string Text, string Note, string? To)> Ask(string question, params string[] replies)
+            {
+                var model = new RepliesModel(replies);
+                var router = new ModelRouter();
+                router.Add(model);
+                var answer = await new DocLecture(router).AskCheckedAsync(new DocQuestion("f.pdf", 1, "PAGE", "boxed words", question, true), null);
+                return (model.Users.Count, model.Users[0], model.Users[^1], answer.Text, answer.Note, answer.TranslateTo);
+            }
+
+            // the interface is English here
+            var toEnglish = await Ask("把这段翻译成英文", EnglishAnswer);
+            var toChinese = await Ask("Translate this into Chinese", ChineseAnswer);
+            var toMalay = await Ask("翻译成马来文", "Petikan ini adalah tentang susunan yang dibaca dari atas ke bawah.");
+            var again = await Ask("这段在讲什么？", EnglishAnswer, ChineseAnswer);
+            var german = await Ask("What is this passage about?", GermanAnswer, EnglishAnswer);
+            var stays = await Ask("这段在讲什么？", EnglishAnswer);
+            var malay = await Ask("Apakah maksud petikan ini?", "Petikan ini adalah tentang susunan yang dibaca dari atas ke bawah.");
+            var none = await Ask("", EnglishAnswer);
+            var examples = await Ask("列三个英文例句", EnglishAnswer); // names a language, does not ask for the answer in it: not checked
+            var about = await Ask("这段英文在讲什么？", EnglishAnswer, ChineseAnswer); // names the material's language: an ordinary question
+            var shorter = await Ask("把这段英文改短一点", EnglishAnswer);
+            var asEnglish = await Ask("用英文解释这一段", ChineseAnswer); // still not in the language asked for: the button translates into that one
+            // a real 3B put the prompt's last line into Chinese and said it (12-24); a bracket of the student's own stays
+            var echoed = await Ask("Translate this into Chinese", "问题：翻译成中文\n（学生要求全部用中文写）。\n\n" + ChineseAnswer, "不该再问");
+            var own = await Ask("这段在讲什么？", ChineseAnswer + "（这门课的学生用英文交作业，也可以用中文写。）");
+            var failing = await Ask("这段在讲什么？", EnglishAnswer, "!boom"); // the second try fails: the first answer is kept
+            Console.WriteLine($"      calls {toEnglish.Calls} {toChinese.Calls} {toMalay.Calls} {again.Calls} {german.Calls} {stays.Calls} {malay.Calls} {none.Calls}; '{stays.Text.Split('\n')[0]}'");
+            return toEnglish is { Calls: 1, Text: EnglishAnswer } && toEnglish.First.EndsWith("（学生要的是英文，整段用英文写。）", StringComparison.Ordinal)
+                   && !toEnglish.First.Contains("请整段用简体中文回答", StringComparison.Ordinal) && !toEnglish.First.Contains("（请用简体中文回答。）", StringComparison.Ordinal)
+                   && toChinese is { Calls: 1, Text: ChineseAnswer } && toChinese.First.EndsWith("(The student asked for Chinese: write it all in Chinese.)", StringComparison.Ordinal)
+                   && echoed is { Calls: 1, Text: ChineseAnswer } && own.Text.EndsWith("也可以用中文写。）", StringComparison.Ordinal)
+                   && toMalay.Calls == 1 && toMalay.First.EndsWith("（学生要的是马来文，整段用马来文写。）", StringComparison.Ordinal)
+                   && again is { Calls: 2, Text: ChineseAnswer } && again.First.EndsWith("（请用简体中文回答。）", StringComparison.Ordinal) && again.Last.EndsWith(AnswerLanguage.StrongLine("zh"), StringComparison.Ordinal)
+                   && german is { Calls: 2, Text: EnglishAnswer } && german.First.EndsWith("(Answer in English.)", StringComparison.Ordinal)
+                   && stays is { Calls: 2, Text: EnglishAnswer, Note: "The model did not answer in Chinese this time.", To: "zh" } && again is { Note: "", To: null }
+                   && asEnglish is { Calls: 2, Text: ChineseAnswer, To: "en" } && asEnglish.Last.EndsWith(AnswerLanguage.StrongLine("en"), StringComparison.Ordinal)
+                   && about is { Calls: 2, Text: ChineseAnswer } && about.First.EndsWith("（请用简体中文回答。）", StringComparison.Ordinal)
+                   && shorter.Calls == 1 && !shorter.First.Contains("简体中文", StringComparison.Ordinal)
+                   && malay.Calls == 1 && malay.First.EndsWith("(Answer in the language of the question above.)", StringComparison.Ordinal)
+                   && examples is { Calls: 1, Text: EnglishAnswer, To: null } && !examples.First.Contains("简体中文", StringComparison.Ordinal) && failing is { Calls: 2, Text: EnglishAnswer, To: "zh" }
+                   && none.Calls == 1 && none.First.EndsWith("(Answer in English.)", StringComparison.Ordinal);
+        });
+
         await Check("reader action: a typed question is unchanged", async () =>
         {
             var (lecture, _, users) = Recording();
@@ -316,10 +509,30 @@ internal static partial class Program
         });
     }
 
-    /// <summary>Records the prompts and answers "ok" (under 8 letters: the language check of design 23 does not judge it).</summary>
-    private sealed class ShortReplyRecorder(List<string> systems, List<string> users) : IModelProvider
+    /// <summary>One reply a call, the last one again when they run out; keeps the prompts.</summary>
+    private sealed class RepliesModel(params string[] replies) : IModelProvider
     {
-        public string Id => "test:recording";
+        public List<string> Systems { get; } = [];
+        public List<string> Users { get; } = [];
+        public string Id => "builtin:replies";
+        public ModelRole Role => ModelRole.Reasoning;
+        public bool IsAvailable => true;
+
+        public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
+        {
+            Systems.Add(system);
+            Users.Add(user);
+            var reply = replies[Math.Min(Users.Count, replies.Length) - 1];
+            return reply.StartsWith('!') ? Task.FromException<string>(new InvalidOperationException(reply[1..])) : Task.FromResult(reply);
+        }
+
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default) => Task.FromResult(Array.Empty<float>());
+    }
+
+    /// <summary>Records the prompts and answers "ok" (under 8 letters: the language check of design 23 does not judge it).</summary>
+    private sealed class ShortReplyRecorder(List<string> systems, List<string> users, string id = "test:recording") : IModelProvider
+    {
+        public string Id => id;
         public ModelRole Role => ModelRole.Reasoning;
         public bool IsAvailable => true;
 

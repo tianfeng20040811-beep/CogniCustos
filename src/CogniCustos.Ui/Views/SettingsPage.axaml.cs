@@ -72,6 +72,7 @@ public sealed partial class SettingsPage : UserControl
         {
             _settings.PortalLogRequested -= OnPortalLogRequested;
             _settings.Model.ScrollRequested -= OnModelScrollRequested;
+            _settings.EmailRetrieval.AccountsScrollRequested -= OnMailAccountsScrollRequested;
             _settings.EnvCheck.CopyRequested -= OnEnvCheckCopy;
         }
         _settings = settings;
@@ -81,6 +82,7 @@ public sealed partial class SettingsPage : UserControl
             _settings.EmailRetrieval.PickFolder = PickFolderAsync; // design 28, R28
             _settings.PortalLogRequested += OnPortalLogRequested;
             _settings.Model.ScrollRequested += OnModelScrollRequested;
+            _settings.EmailRetrieval.AccountsScrollRequested += OnMailAccountsScrollRequested;
             _settings.EnvCheck.CopyRequested += OnEnvCheckCopy;
         }
     }
@@ -100,11 +102,34 @@ public sealed partial class SettingsPage : UserControl
         }
     }
 
-    /// <summary>"添加自定义模型与服务" brings the roles table into view; "配置云端…" the cloud form (design 04, 5.2).</summary>
+    /// <summary>
+    /// "添加自定义模型与服务" brings the roles table into view; "配置云端…" the cloud form (design 04, 5.2); the links of 离线与网络 both
+    /// (design 45, 1-7 C). The top of the target goes to the top of the section, as the portal record below does: BringIntoView left
+    /// the roles table where it was once any part of it showed (it is taller than a small window), and put the cloud header at the
+    /// bottom edge. Laid out first, because a link opens this section in the same step.
+    /// </summary>
     private void OnModelScrollRequested(string target) => Dispatcher.UIThread.Post(() =>
     {
         var control = this.FindControl<Control>(target == "cloud" ? "ModelCloudHeader" : "ModelRolesTable");
-        control?.BringIntoView();
+        var scroll = this.FindControl<ScrollViewer>("ModelSectionScroll");
+        if (control is null || scroll is not { IsEffectivelyVisible: true } || scroll.Content is not Visual content) return;
+
+        scroll.UpdateLayout();
+        if (control.TranslatePoint(new Point(0, 0), content) is not { } at) return;
+        var last = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+        scroll.Offset = new Vector(scroll.Offset.X, Math.Clamp(at.Y, 0, last));
+    });
+
+    /// <summary>Design 44, R14: 离线与网络's link to the mail accounts, the same way.</summary>
+    private void OnMailAccountsScrollRequested() => Dispatcher.UIThread.Post(() =>
+    {
+        var control = this.FindControl<Control>("MailAccountsFold");
+        var scroll = control?.FindAncestorOfType<ScrollViewer>();
+        if (control is null || scroll is not { IsEffectivelyVisible: true } || scroll.Content is not Visual content) return;
+
+        scroll.UpdateLayout();
+        if (control.TranslatePoint(new Point(0, 0), content) is not { } at) return;
+        scroll.Offset = new Vector(scroll.Offset.X, Math.Clamp(at.Y, 0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));
     });
 
     /// <summary>

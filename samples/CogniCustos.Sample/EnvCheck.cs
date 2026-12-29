@@ -16,8 +16,14 @@ namespace CogniCustos.Sample;
 /// </summary>
 internal static class EnvCheck
 {
-    /// <summary>One row: passed, required, the name, what was found, and the sentence when it did not pass.</summary>
-    internal sealed record Row(bool Ok, bool Required, string Name, string Value, string? Note);
+    /// <summary>
+    /// One row: passed, required, the name, what was found, and the sentence when it did not pass. 12-24 (line J): something the
+    /// program does without (no Thunderbird, no Ollama, no graphics card) is neither passed nor failed, it says [可选] [Optional];
+    /// <paramref name="Fault"/> keeps [没通过] for one of those that the student chose and that does not work, or that could not be checked.
+    /// </summary>
+    internal sealed record Row(bool Ok, bool Required, string Name, string Value, string? Note, bool Fault = false);
+
+    private static string Mark(Row r) => r.Ok ? L("[通过] ", "[Passed] ") : r.Required || r.Fault ? L("[没通过] ", "[Failed] ") : L("[可选] ", "[Optional] ");
 
     /// <summary>R4e ④: the CPU load of the built-in model is given this long.</summary>
     private const int ModelSeconds = 60;
@@ -98,7 +104,8 @@ internal static class EnvCheck
             Safe(false, L("显卡和 Vulkan", "Graphics card and Vulkan"), GpuRow),
             Safe(true, L("VC++ 运行库", "VC++ runtime files"), VcRow),
             Safe(true, L("内置模型", "Built-in model"), name => ModelRow(name, runtime, buildFailed, fromApp)),
-            Safe(false, L("语音", "Speech"), SpeechRow),
+            Safe(false, L("语音", "Speech"), (name, required) => SpeechRow(name, required, AppRuntime.Home(), CogniCustos.Adapters.MicrophoneCapture.HasDevice,
+                () => new SystemSpeechRecognizer().IsAvailable)),
             Safe(false, "WebView2", WebView2Row),
             Safe(false, L("Ollama 和识图模型", "Ollama and a vision model"), name => OllamaRow(name, vision, buildFailed, LocalOcrReady(), ChosenOllama(runtime), ChosenVision(runtime))),
             Safe(false, "Thunderbird", ThunderbirdRow),
@@ -121,7 +128,7 @@ internal static class EnvCheck
         var sb = new StringBuilder();
         foreach (var r in rows)
         {
-            sb.Append(r.Ok ? L("[通过] ", "[Passed] ") : L("[没通过] ", "[Failed] "));
+            sb.Append(Mark(r));
             sb.Append(r.Name).Append(L("：", ": ")).Append(r.Value);
             if (!string.IsNullOrEmpty(r.Note)) sb.Append(L("。", ". ")).Append(r.Note);
             sb.Append("\r\n");
@@ -217,7 +224,7 @@ internal static class EnvCheck
         }
         catch (Exception ex)
         {
-            return new Row(false, required, name, ex.GetType().Name, null);
+            return new Row(false, required, name, ex.GetType().Name, null, Fault: true);
         }
     }
 
@@ -272,7 +279,7 @@ internal static class EnvCheck
         if (runtime is null) return new Row(false, true, name, buildFailed?.GetType().Name ?? "no runtime", RuntimeNote());
         if (runtime.LocalModels.FindBuiltIn() is not { } file)
             return new Row(true, true, name, L("未安装（可选：在 设置 › 模型配置 下载本机模型，或改用 Ollama / 云端模型）",
-                "not installed (optional: download a local model in Settings › Model settings, or use Ollama / a cloud model)"), null);
+                "not installed (optional: download a local model in Settings › Model configuration, or use Ollama / a cloud model)"), null);
 
         var label = Path.GetFileName(file.Path);
         if (LlamaInUse()) return new Row(true, true, name, label + L("，程序正在使用", ", in use by the app"), null);
@@ -323,24 +330,32 @@ internal static class EnvCheck
         }
     }
 
-    /// <summary>Design 29 is not done yet: this version carries no speech model (B 待定: shown as passed, see 待定_第二轮).</summary>
-    /// <summary>Design 29, section 7 (for design 24): the local model, Windows with the reason, or no microphone. No path is shown.</summary>
-    private static Row SpeechRow(string name, bool required)
+    /// <summary>
+    /// Design 29, section 7 (for design 24): the local model, Windows with the reason, or no microphone. No path is shown.
+    /// Review 12-17 ④: Whisper small is looked for where Settings downloads it (the data folder's models\speech), then
+    /// beside the program. Design 60, R6: without it the row passes while Windows speech recognition can listen, and says V9
+    /// when it cannot (the row is not required, so the exit code stays).
+    /// </summary>
+    internal static Row SpeechRow(string name, bool required, string home, bool microphone, Func<bool> windowsSpeech)
     {
-        if (!CogniCustos.Adapters.MicrophoneCapture.HasDevice)
+        if (!microphone)
             return new Row(false, required, name, L("没有麦克风", "no microphone"), null);
-        var model = SpeechModelCatalog.Locate(SpeechModelCatalog.Small, null, AppContext.BaseDirectory, out _);
-        return model is not null
-            ? new Row(true, required, name, L("本机模型 small，可用", "local model small, ready"), null)
-            : new Row(true, required, name, L("用 Windows 语音识别（本机语音模型未下载，可在 设置 › 模型配置 下载）",
-            "Windows speech recognition (the local speech model is not downloaded; download it in Settings › Model settings)"), null);
+        var model = SpeechModelCatalog.Locate(SpeechModelCatalog.Small, SpeechSetup.ModelsRoot(home), AppContext.BaseDirectory, out _);
+        if (model is not null) return new Row(true, required, name, L("本机模型 small，可用", "local model small, ready"), null);
+        return windowsSpeech()
+            ? new Row(true, required, name, L("用 Windows 语音识别（本机语音模型未下载，可在 设置 › 模型配置 下载）",
+                "Windows speech recognition (the local speech model is not downloaded; download it in Settings › Model configuration)"), null)
+            : new Row(false, required, name, L("Windows 没有语音识别；可以在设置里下载本机模型",
+                "Windows has no speech recognition; a local model can be downloaded in Settings"), null);
     }
 
+    /// <summary>45's 1-2: the next step is the button on the portal card, which opens Microsoft's page (53, row 32).</summary>
     private static Row WebView2Row(string name, bool required)
     {
         var ok = WebView2PortalLogin.RuntimeInstalled();
         return new Row(ok, required, name, ok ? L("已装", "installed") : L("没装", "not installed"),
-            ok ? null : L("登录不了学校门户，装法见使用说明", "You cannot sign in to the school portal; see the read-me"));
+            ok ? null : L("登录不了学校门户；到设置里的「学校门户」点「去微软官网安装 WebView2」",
+                "You cannot sign in to the school portal; in Settings, School portal, click \"Get WebView2 from Microsoft\""));
     }
 
     /// <summary>The picture reader (PP-OCRv3), in the data folder (also a moved one), the settings folder or beside the program.</summary>
@@ -365,22 +380,22 @@ internal static class EnvCheck
         var note = localOcr
             ? L("内置模型照常用，图片里的字本机也能读；想换更大的模型再装", "The built-in model works as usual and text in pictures is read on this computer; install it only for a larger model")
             : L("读不了图片里的字；可在 设置 › 模型配置 下载识字模型（PP-OCRv3），或装 Ollama 和一个识图模型",
-                "Text in pictures cannot be read; download the reader (PP-OCRv3) in Settings › Model settings, or install Ollama and a vision model");
-        if (vision is null) return new Row(localOcr, false, name, buildFailed?.GetType().Name ?? "no runtime", note);
+                "Text in pictures cannot be read; download the reader (PP-OCRv3) in Settings › Model configuration, or install Ollama and a vision model");
+        if (vision is null) return new Row(false, false, name, buildFailed?.GetType().Name ?? "no runtime", note, Fault: true);
         return vision.Probe() switch
         {
             VisionAvailability.Ready => new Row(true, false, name, vision.Model, null),
-            VisionAvailability.NotLocal => new Row(localOcr, false, name, L("Ollama 不在本机，没检查", "Ollama is not on this computer; not checked"), note),
+            VisionAvailability.NotLocal => new Row(false, false, name, L("Ollama 不在本机，没检查", "Ollama is not on this computer; not checked"), note),
             // 12-11 ruling (coordinator): a role the student set to an Ollama model is not in use, so the row fails and says who stands in
-            VisionAvailability.NotRunning when chosen is not null => new Row(false, false, name,
+            VisionAvailability.NotRunning or VisionAvailability.NotFound when chosen is not null => new Row(false, false, name,
                 string.Format(L("没连上 Ollama：你在设置里选的 {0} 现在用不了，暂时由内置模型代替；打开 Ollama 后会自动换回。",
                     "Ollama is not reachable: {0}, which you chose in Settings, can't be used now, so the built-in model is standing in; it switches back once Ollama is running."), chosen)
                 + (chosenVision is null ? string.Empty : L("", " ") + VisionLost(chosenVision, localOcr, false)),
-                null),
+                null, Fault: true),
             // 12-11 ruling (coordinator, 03:36): a vision model chosen in Settings is not in use either
-            VisionAvailability.NotRunning when chosenVision is not null => new Row(false, false, name, VisionLost(chosenVision, localOcr, true), null),
-            VisionAvailability.NotRunning => new Row(localOcr, false, name, L("没连上 Ollama", "Ollama is not reachable"), note),
-            _ => new Row(localOcr, false, name, L("没有识图模型 ", "no vision model ") + vision.ConfiguredModel, note),
+            VisionAvailability.NotRunning or VisionAvailability.NotFound when chosenVision is not null => new Row(false, false, name, VisionLost(chosenVision, localOcr, true), null, Fault: true),
+            VisionAvailability.NotRunning or VisionAvailability.NotFound => new Row(false, false, name, L("没连上 Ollama", "Ollama is not reachable"), note),
+            _ => new Row(false, false, name, L("没有识图模型 ", "no vision model ") + vision.ConfiguredModel, note),
         };
     }
 
@@ -410,6 +425,11 @@ internal static class EnvCheck
             ? local.OllamaModel
             : null;
 
+    /// <summary>For the tests: the row says it failed, or (12-24) that it is optional.</summary>
+    private static bool Marked(string text, bool failed) =>
+        failed ? text.StartsWith("[没通过]", StringComparison.Ordinal) || text.StartsWith("[Failed]", StringComparison.Ordinal)
+            : text.StartsWith("[可选]", StringComparison.Ordinal) || text.StartsWith("[Optional]", StringComparison.Ordinal);
+
     /// <summary>12-11 ruling, test: a role set to an Ollama model, Ollama on a closed port, the built-in model here: 没通过 with the stand-in line.</summary>
     internal static (bool Ok, string Summary) OllamaChosenRowTest()
     {
@@ -417,7 +437,7 @@ internal static class EnvCheck
         var row = OllamaRow("Ollama", closed, null, true, "qwen2.5:7b");
         var text = Format([row]);
         var ok = !row.Ok && (text.Contains("暂时由内置模型代替", StringComparison.Ordinal) || text.Contains("standing in", StringComparison.Ordinal))
-                 && text.Contains("qwen2.5:7b", StringComparison.Ordinal) && OllamaRow("Ollama", closed, null, true).Ok;
+                 && text.Contains("qwen2.5:7b", StringComparison.Ordinal) && Marked(text, true) && Marked(Format([OllamaRow("Ollama", closed, null, true)]), false);
         return (ok, $"chosen qwen2.5:7b on a closed port: \"{text.Trim()}\"");
     }
 
@@ -429,11 +449,15 @@ internal static class EnvCheck
         var text = Format([row]);
         var ok = !row.Ok && text.Contains("qwen3-vl:4b-instruct", StringComparison.Ordinal)
                  && (text.Contains("图片里的字本机照样能读", StringComparison.Ordinal) || text.Contains("text in pictures is still read", StringComparison.Ordinal))
-                 && OllamaRow("Ollama", closed, null, true).Ok;
+                 && Marked(text, true) && Marked(Format([OllamaRow("Ollama", closed, null, true)]), false);
         return (ok, $"vision qwen3-vl:4b-instruct chosen on a closed port: \"{text.Trim()}\"");
     }
 
-    /// <summary>FB-31 (2), test: row 13 adds the copy sentence only when MirrorPlan says a copy will be made.</summary>
+    /// <summary>
+    /// FB-31 (2), test: row 13 adds the copy sentence only when MirrorPlan says a copy will be made. Design 60 §7.3: without a
+    /// built-in model file (none in the package, or the file gone) it says "有，不影响", and with nowhere to copy it is an optional
+    /// row that says to move the folder; never the copy sentence.
+    /// </summary>
     internal static (bool Ok, string Summary) PathRowTest()
     {
         var folder = Path.Combine(Scratch.Root, "cognicustos-path-" + Guid.NewGuid().ToString("N")[..8]);
@@ -447,19 +471,79 @@ internal static class EnvCheck
             var copied = PathRow("path", true, chinese, model, _ => "a copy is planned", () => @"C:\mirror");
             var nowhere = PathRow("path", true, chinese, model, _ => "a copy is planned", () => null);
             var noModel = PathRow("path", true, chinese, null, _ => null, () => @"C:\mirror");
+            var noModelNowhere = PathRow("path", true, chinese, null, _ => "a copy is planned", () => null);
+            var goneModel = PathRow("path", true, chinese, Path.Combine(folder, "not-there.gguf"), _ => "a copy is planned", () => null);
             var english = PathRow("path", true, @"D:\CogniCustos\", model, _ => "a copy is planned", () => null);
             bool Copies(Row r) => r.Note is { } n && (n.Contains("复制一份模型", StringComparison.Ordinal) || n.Contains("copied once", StringComparison.Ordinal));
+            bool NoEffect(Row r) => r.Ok && r.Required && r.Note is null && r.Value is "有，不影响" or "yes, no effect";
+            bool MoveLater(Row r) => !r.Ok && !r.Required && !Copies(r) && r.Note is { } n
+                                     && (n.Contains("以后要用内置模型", StringComparison.Ordinal) || n.Contains("built-in model later", StringComparison.Ordinal));
             var ok = direct.Ok && direct.Note is null && direct.Value is "有，能直接读" or "yes, read directly"
                      && copied.Ok && Copies(copied)
-                     && !nowhere.Ok && !Copies(nowhere)
-                     && noModel.Ok && Copies(noModel)
+                     && !nowhere.Ok && nowhere.Required && !Copies(nowhere)
+                     && NoEffect(noModel) && MoveLater(noModelNowhere) && MoveLater(goneModel)
                      && english.Ok && english.Note is null;
             return (ok, $"read directly \"{Format([direct]).Trim()}\"; to be copied \"{Format([copied]).Trim()}\"; nowhere to copy passes {nowhere.Ok}; "
-                        + $"no model file copies {Copies(noModel)}; English path \"{Format([english]).Trim()}\"");
+                        + $"no model file \"{Format([noModel]).Trim()}\"; no model and nowhere to copy \"{Format([noModelNowhere]).Trim()}\" required {noModelNowhere.Required}; "
+                        + $"file gone required {goneModel.Required}; English path \"{Format([english]).Trim()}\"");
         }
         finally
         {
             try { Directory.Delete(folder, true); } catch (Exception) { }
+        }
+    }
+
+    /// <summary>
+    /// Review 12-17 ④, test: Whisper small downloaded in Settings (the data folder's models\speech) is found by the speech row
+    /// and by --voice-file, also in a data folder moved in Settings. Fails when either looks only beside the program.
+    /// </summary>
+    internal static (bool Ok, string Summary) SpeechRowTest()
+    {
+        var folder = Path.Combine(Scratch.Root, "cognicustos-speech-" + Guid.NewGuid().ToString("N")[..8]);
+        var variable = Environment.GetEnvironmentVariable(SpeechModelCatalog.PathVariable);
+        try
+        {
+            // a model named in COGNI_ASR_MODEL would be found first
+            Environment.SetEnvironmentVariable(SpeechModelCatalog.PathVariable, null);
+            var home = Path.Combine(folder, "home");
+            Directory.CreateDirectory(Path.Combine(home, "state"));
+            var besideProgram = SpeechModelCatalog.Locate(SpeechModelCatalog.Small, null, AppContext.BaseDirectory, out _) is not null;
+            bool Small(Row r) => r.Ok && r.Value.Contains("small", StringComparison.Ordinal);
+            bool Heard(string file) => string.Equals(VoiceCheck.Recognizer(home, null, null).ModelPath, file, StringComparison.OrdinalIgnoreCase);
+
+            var before = SpeechRow("speech", false, home, microphone: true, () => true);
+            var neither = SpeechRow("speech", false, home, microphone: true, () => false);
+            var file = Path.Combine(home, "models", SpeechModelCatalog.FolderName, SpeechModelCatalog.Small.FileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, [0]);
+            var after = SpeechRow("speech", false, home, microphone: true, () => false);
+            var heard = Heard(file);
+
+            // a data folder moved in Settings (it holds the database): the model downloaded into it is found first
+            var moved = Path.Combine(folder, "moved");
+            Directory.CreateDirectory(Path.Combine(moved, "state"));
+            File.WriteAllBytes(Path.Combine(moved, "state", "cognicustos.db"), [0]);
+            var settings = Path.Combine(home, "state", "settings.json");
+            SettingsStore.Save(settings, SettingsStore.Load(settings) with { DataRoot = moved });
+            var movedFile = Path.Combine(moved, "models", SpeechModelCatalog.FolderName, SpeechModelCatalog.Small.FileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(movedFile)!);
+            File.WriteAllBytes(movedFile, [0]);
+            var movedHeard = Heard(movedFile);
+            var noMicrophone = SpeechRow("speech", false, home, microphone: false, () => true);
+
+            // design 60, R6: no local model and no Windows recogniser is not passed and says so (V9); Windows alone passes
+            bool Windows(Row r) => r.Ok && r.Value.Contains("Windows", StringComparison.Ordinal) && !r.Value.Contains("没有语音识别", StringComparison.Ordinal);
+            bool NoSpeech(Row r) => !r.Ok && (r.Value.Contains("Windows 没有语音识别", StringComparison.Ordinal) || r.Value.Contains("Windows has no speech recognition", StringComparison.Ordinal));
+            var ok = Small(before) == besideProgram && (besideProgram || (Windows(before) && NoSpeech(neither)))
+                     && Small(after) && heard && movedHeard && !noMicrophone.Ok;
+            return (ok, $"before the download \"{Format([before]).Trim()}\"; after \"{Format([after]).Trim()}\"; --voice-file finds it {heard}, "
+                        + $"in a moved data folder {movedHeard}; one beside the program {besideProgram}; no Windows recogniser either \"{Format([neither]).Trim()}\"; "
+                        + $"no microphone passes {noMicrophone.Ok}");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(SpeechModelCatalog.PathVariable, variable);
+            try { Directory.Delete(folder, true); } catch (IOException) { }
         }
     }
 
@@ -477,7 +561,7 @@ internal static class EnvCheck
             var with = Format([OllamaRow("Ollama", closed, null, ocr)]);
             var without = Format([OllamaRow("Ollama", closed, null, false)]);
             bool Says(string t) => t.Contains("读不了图片里的字", StringComparison.Ordinal) || t.Contains("cannot be read", StringComparison.Ordinal);
-            var ok = ocr && !Says(with) && Says(without);
+            var ok = ocr && !Says(with) && Says(without) && Marked(with, false) && Marked(without, false);
             return (ok, $"reader found {ocr}; closed port with the reader: \"{with.Trim()}\"; without it says pictures cannot be read {Says(without)}");
         }
         finally
@@ -504,7 +588,7 @@ internal static class EnvCheck
         var failedToday = false;
         try
         {
-            var probe = Path.Combine(dataRoot, "reader", "office-bridge.txt");
+            var probe = Path.Combine(dataRoot, "reader", CogniCustos.Documents.OfficePdfConverter.ProbeName);
             failedToday = File.Exists(probe)
                           && File.ReadAllText(probe).StartsWith("FAIL " + DateTime.Now.ToString("yyyy-MM-dd"), StringComparison.Ordinal);
         }
@@ -519,15 +603,19 @@ internal static class EnvCheck
         var value = $"Word {Have(word)}, PowerPoint {Have(powerPoint)}"
                     + (failedToday ? L("；今天转换失败过", "; a conversion failed today") : string.Empty);
         var ok = word && powerPoint && !failedToday;
-        return new Row(ok, false, name, value,
-            ok ? null : L("打不开 Word 和 PowerPoint 课件；请先另存为 PDF 再打开", "Word and PowerPoint files cannot be opened; save them as PDF first"));
+        // both are here and one failed today: that is a fault (it says to try again); without them it is only optional
+        var note = ok ? null
+            : word && powerPoint ? L("再打开一次那个文件试试；还是不行，就先另存为 PDF 再打开", "Open that file again; if it still fails, save it as PDF first")
+            : word || powerPoint ? L($"{(word ? "PowerPoint" : "Word")} 课件打不开；请先另存为 PDF 再打开", $"{(word ? "PowerPoint" : "Word")} files cannot be opened; save them as PDF first")
+            : L("打不开 Word 和 PowerPoint 课件；请先另存为 PDF 再打开", "Word and PowerPoint files cannot be opened; save them as PDF first");
+        return new Row(ok, false, name, value, note, Fault: word && powerPoint && failedToday);
     }
 
     private static Row ThunderbirdRow(string name, bool required)
     {
         var count = ThunderbirdMail.DiscoverProfiles().Count;
         return new Row(count > 0, required, name, L($"{count} 个配置", $"{count} profile(s)"),
-            count > 0 ? null : L("读不了邮件。先装 Thunderbird 并登录学校邮箱", "Mail cannot be read. Set up Thunderbird with your university mailbox first"));
+            count > 0 ? null : L("读不了 Thunderbird 里的邮件。先装它并登录学校邮箱；别家的邮箱也可以在「邮件读取」里直接连", "Mail in Thunderbird cannot be read. Set it up with your university mailbox first; other mailboxes can also be connected directly under Mail reading"));
     }
 
     [DllImport("winmm.dll")]
@@ -562,13 +650,20 @@ internal static class EnvCheck
     /// <summary>
     /// Row 13 (design 24, 4.2). FB-31 (2), 12-16: the sentence about a copy only when the built-in model will really be copied
     /// (<see cref="LlamaModelProvider.MirrorPlan"/>); a model this computer reads as it is (an English short path, an English
-    /// data folder, or the copy already made) passes as "有，能直接读". Without the model file it asks where a copy could go, as before.
+    /// data folder, or the copy already made) passes as "有，能直接读". Design 60 §7.3 (review 12-17 ③): without a built-in model
+    /// file nothing beside the program is copied: "有，不影响" while a copy could go somewhere; with nowhere to put one the row is
+    /// not required (the exit code stays) and says to move the folder before using a built-in model later.
     /// </summary>
     internal static Row PathRow(string name, bool required, string appDir, string? modelPath, Func<string, string?> mirrorPlan,
         Func<string?> probeMirror)
     {
         if (appDir.All(c => c < 128)) return new Row(true, required, name, L("没有", "none"), null);
-        if (modelPath is not null && File.Exists(modelPath) && mirrorPlan(modelPath) is null)
+        if (modelPath is null || !File.Exists(modelPath))
+            return probeMirror() is not null
+                ? new Row(true, required, name, L("有，不影响", "yes, no effect"), null)
+                : new Row(false, false, name, L("有", "yes"),
+                    L("以后要用内置模型的话，把文件夹移到只有英文字母的路径", "To use a built-in model later, move the folder to a path with English letters only"));
+        if (mirrorPlan(modelPath) is null)
             return new Row(true, required, name, L("有，能直接读", "yes, read directly"), null);
         return probeMirror() is not null
             ? new Row(true, required, name, L("有", "yes"), L("第一次用内置模型前要复制一份模型", "The built-in model is copied once before its first use"))

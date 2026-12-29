@@ -24,7 +24,7 @@ public sealed partial class CogniCustosRuntime
             var model = MailDigestModel;
             if (model is null || rows.Count == 0) return new MailDigestResult(rows.Count, 0, 0, 0, model?.Id, false);
 
-            var lang = PromptLanguage.Code == "en" ? "en" : "zh";
+            var lang = DigestLanguage;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             int done = 0, summaries = 0, topics = 0;
             var stopped = false;
@@ -54,6 +54,33 @@ public sealed partial class CogniCustosRuntime
             progress?.Report((done, rows.Count));
             Console.Error.WriteLine($"mail digest: {done}/{rows.Count}, summaries {summaries}, model topics {topics}, {clock.ElapsedMilliseconds} ms, {model.Id}");
             return new MailDigestResult(rows.Count, done, summaries, topics, model.Id, stopped);
+        }
+        finally
+        {
+            _digestGate.Release();
+        }
+    }
+
+    /// <summary>The language summaries are written in: the interface's.</summary>
+    private static string DigestLanguage => PromptLanguage.Code != "en" ? "zh" : PromptLanguage.Malay ? "ms" : "en";
+
+    /// <summary>
+    /// Design 49, 5-2 R9: one kept summary written again in the interface language, because the student asked for it. The old one
+    /// stays unless the new one passes the same checks; false when nothing was written (no model, the mail is gone, no good reply).
+    /// Waits for a sorting round that is running.
+    /// </summary>
+    public async Task<bool> RewriteMailSummaryAsync(string key, CancellationToken ct = default)
+    {
+        await _digestGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (MailDigestModel is not { } model || Mail.ByKey(key) is not { } row) return false;
+            var lang = DigestLanguage;
+            var body = row.ArtifactId is { } id ? Raw.ReadText(id) ?? row.Preview : row.Preview;
+            var (summary, _) = await MailDigest.ModelSummaryRoundAsync(model, row.Subject, body, lang, ct).ConfigureAwait(false);
+            if (summary is null) return false;
+            Mail.SetDigest(key, null, summary, lang, model.Id);
+            return true;
         }
         finally
         {

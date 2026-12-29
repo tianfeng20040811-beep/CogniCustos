@@ -67,13 +67,35 @@ internal sealed partial class PortalLedger
         }
     }
 
+    /// <summary>Waiting "handed in, is it done?" cards whose task was ticked or removed in the meantime (design 48, 4-7): nothing is left to ask.</summary>
+    public IReadOnlyList<string> AnsweredSubmitted()
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT c.proposal_id FROM portal_cards c
+                LEFT JOIN portal_events e ON e.id = c.event_id
+                LEFT JOIN tasks t ON t.id = e.task_id
+                WHERE c.kind = 'submitted' AND c.state = 'waiting' AND (t.id IS NULL OR t.done = 1 OR t.archived_at IS NOT NULL);
+                """;
+            using var r = cmd.ExecuteReader();
+            var list = new List<string>();
+            while (r.Read()) list.Add(r.GetString(0));
+            return list;
+        }
+    }
+
     /// <summary>RT-1: only the time it went into the bin is written.</summary>
     public void BinCard(string proposalId, DateTimeOffset at) =>
         Exec("UPDATE portal_cards SET binned_at = $at WHERE proposal_id = $p AND binned_at IS NULL;", ("$at", Iso(at)), ("$p", proposalId));
 
     /// <summary>CS-3: the card waits again; the event's remembered decision is cleared, and a note says when it is no longer on the portal.</summary>
-    public void PutBack(string proposalId, long? eventId, string? note)
+    public void PutBack(string proposalId, long? eventId, string? note, (string Due, string? Time)? now = null)
     {
+        if (now is { } value)
+            Exec("UPDATE portal_cards SET due = $d, due_time = $t WHERE proposal_id = $p;", ("$d", value.Due), ("$t", (object?)value.Time ?? DBNull.Value), ("$p", proposalId));
         Exec("""
             UPDATE portal_cards SET state = 'waiting', reason = NULL, decided_at = NULL, binned_at = NULL, note = $n WHERE proposal_id = $p;
             """, ("$n", (object?)note ?? DBNull.Value), ("$p", proposalId));

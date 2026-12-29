@@ -139,7 +139,7 @@ public static partial class MailDigest
     /// </summary>
     public static async Task<(string? Summary, bool Answered)> ModelSummaryRoundAsync(IModelProvider model, string title, string body, string lang, CancellationToken ct)
     {
-        var system = PromptCatalog.Segment(PromptKeys.MailDigestSummary, lang == "en" ? "en" : "zh");
+        var system = Segment(lang == "zh" ? "zh" : "en", lang);
         var user = PromptCatalog.Segment(PromptKeys.MailDigestSummary, "mail") + "\n" + Mail(title, Clip(body, SummaryChars));
         var answered = true;
         for (var attempt = 0; attempt < 2; attempt++)
@@ -149,7 +149,7 @@ public static partial class MailDigest
             if (CheckSummary(reply, title, body, lang) is { } line) return (line, true);
             if (FirstLine(reply) is { Length: > 0 } first && WrongLanguage(first, lang))
             {
-                var redo = PromptCatalog.Segment(PromptKeys.MailDigestSummary, lang == "en" ? "redo-en" : "redo-zh") + "\n" + first;
+                var redo = Segment(lang == "zh" ? "redo-zh" : "redo-en", lang) + "\n" + first;
                 var again = await Ask(model, system, redo, ct).ConfigureAwait(false);
                 if (again is null) answered = false;
                 return (CheckSummary(again, title, body, lang), answered);
@@ -157,6 +157,16 @@ public static partial class MailDigest
         }
 
         return (null, answered);
+    }
+
+    /// <summary>
+    /// Design 49, 5-2 (rule 3): the prompt itself is not translated. For a Malay summary the English one names Malay where it
+    /// named English, so the two languages never stand in one prompt.
+    /// </summary>
+    private static string Segment(string name, string lang)
+    {
+        var text = PromptCatalog.Segment(PromptKeys.MailDigestSummary, name);
+        return lang == "ms" ? text.Replace("English", "Malay (Bahasa Melayu)", StringComparison.Ordinal) : text;
     }
 
     private static string? FirstLine(string? reply) =>

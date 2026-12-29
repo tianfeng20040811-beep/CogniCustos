@@ -56,6 +56,87 @@ internal static partial class Program
             Check(again.MapLanguageEn, "the kept choice was not read back");
         });
 
+        Test("map_language_chosen_back_shows_the_map_that_was_there_and_asks_nothing", (_, _) =>
+        {
+            Localizer.SetLanguage(Localizer.Chinese);
+            foreach (var translates in new[] { true, false })
+            {
+                var stub = new QuickReader();
+                var vm = QuickReaderVm(stub);
+                var prefs = new ReadingPreferences("auto", "standard", true);
+                vm.LoadReadingPreferences = () => prefs;
+                vm.SaveMapLanguage = l => { prefs = prefs with { MapLanguage = l }; return null; };
+                var held = new TaskCompletionSource<AnswerTranslation?>();
+                var asked = 0;
+                if (translates) vm.TranslateAnswer = (_, _, _) => { asked++; return held.Task; };
+                void Choose(string language)
+                {
+                    vm.ChooseMapLanguageCommand.Execute(language);
+                    Pump();
+                }
+
+                // the first map is drawn by itself, in English although the interface is Chinese
+                vm.SelectRectangle(0.1, 0.2, 0.6, 0.5);
+                stub.Results.Enqueue(MapResult(Outline("Queue", "Enqueue", "Dequeue", "Order")));
+                vm.RunQuickAsync(vm.QuickButtons.First(b => b.Id == ReaderActionIds.MindMap)).GetAwaiter().GetResult();
+                var first = vm.Exchanges.Single();
+                Check(vm.MapLanguageEn, "the English map does not light English");
+
+                stub.Results.Enqueue(MapResult(Outline("队列", "入队", "出队", "顺序")));
+                Choose("zh");
+                if (translates)
+                {
+                    Choose("both"); // while the Chinese one is being made: not two at once
+                    Check(asked == 1, $"{asked} translations at once");
+                    var nodes = MindMapTranslation.Nodes(first.Answer).Count;
+                    held.SetResult(new AnswerTranslation(string.Join("\n", Enumerable.Range(1, nodes).Select(i => $"{i}. 节{i}")), string.Empty));
+                    Pump();
+                }
+
+                var chinese = vm.Exchanges.Single();
+                Check(!ReferenceEquals(first, chinese) && vm.MapLanguageZh, $"no Chinese map (translates {translates})");
+                var before = (stub.MapLanguages.Count, asked);
+
+                Choose("en");
+                Check(ReferenceEquals(vm.Exchanges.Single(), first) && ReferenceEquals(vm.MapView.Exchange, first) && vm.MapLanguageEn && prefs.MapLanguage == "en",
+                    $"not the first map again (translates {translates}, {vm.MapLanguage}, kept {prefs.MapLanguage})");
+                chinese.InReview = true;
+                Choose("zh");
+                Check(ReferenceEquals(vm.Exchanges.Single(), chinese) && vm.MapLanguageZh && prefs.MapLanguage == "zh", "not the Chinese map again");
+                Choose("en");
+                Check(first.InReview, "one result, on the review sheet once");
+                Check((stub.MapLanguages.Count, asked) == before, "a map that was there was asked for again");
+            }
+        });
+
+        Test("map_language_goes_back_to_the_first_map_after_the_translate_button_too", (_, _) =>
+        {
+            Localizer.SetLanguage(Localizer.Chinese);
+            var stub = new QuickReader();
+            var vm = QuickReaderVm(stub);
+            var asked = 0;
+            vm.TranslateAnswer = (numbered, _, _) =>
+            {
+                asked++;
+                return Task.FromResult<AnswerTranslation?>(new AnswerTranslation(string.Join("\n", numbered.Split('\n').Select((_, i) => $"{i + 1}. 节{i + 1}")), string.Empty));
+            };
+            vm.SelectRectangle(0.1, 0.2, 0.6, 0.5);
+            stub.Results.Enqueue(MapResult(Outline("Queue", "Enqueue", "Dequeue", "Order")) with { TranslateTo = "zh" }); // asked for in Chinese, came in English
+            vm.RunQuickAsync(vm.QuickButtons.First(b => b.Id == ReaderActionIds.MindMap)).GetAwaiter().GetResult();
+            var first = vm.Exchanges.Single();
+            vm.TranslateAsync(first).GetAwaiter().GetResult();
+            Pump();
+            var chinese = vm.Exchanges.Single();
+            Check(!ReferenceEquals(first, chinese) && vm.MapLanguageZh && asked == 1, $"the button did not translate the map ({vm.MapLanguage}, asked {asked})");
+            var drawn = stub.MapLanguages.Count;
+            vm.ChooseMapLanguageCommand.Execute("en");
+            Pump();
+            Check(ReferenceEquals(vm.Exchanges.Single(), first) && ReferenceEquals(vm.MapView.Exchange, first) && vm.MapLanguageEn, "English is not the first map again");
+            vm.ChooseMapLanguageCommand.Execute("zh");
+            Pump();
+            Check(ReferenceEquals(vm.Exchanges.Single(), chinese) && asked == 1 && stub.MapLanguages.Count == drawn, "a map that was there was asked for again");
+        });
+
         Test("map_language_default_follows_the_answer_language_then_the_interface", (_, _) =>
         {
             var vm = QuickReaderVm(new QuickReader());

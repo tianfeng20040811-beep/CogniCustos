@@ -57,6 +57,15 @@ public static class BuiltinTools
             $"和待确认里的提议 {existing.Id} 完全一样，没有再生成一条。",
             $"Identical to proposal {existing.Id}, which is already waiting in To confirm; not staged again."));
 
+    /// <summary>What kb.search hands the model: each passage with its source and page. Also used when passages are left out for a
+    /// cloud model (design 55, R23).</summary>
+    public static ToolResult KbSearchResult(IReadOnlyList<KnowledgeHit> hits)
+    {
+        if (hits.Count == 0) return ToolResult.Ok0("(no matches)");
+        var text = string.Join("\n\n", hits.Select(h => $"[{h.Source}{PageWords.ForModel(h)}] score={h.Score:0.00}\n{h.Snippet}"));
+        return ToolResult.Ok0(text, hits);
+    }
+
     public static IEnumerable<ITool> Create(
         ISandbox sandbox,
         IApprovalGate gate,
@@ -102,8 +111,8 @@ public static class BuiltinTools
                 return ToolResult.Fail($"unknown level '{rawLevel}' (expected long | mid | short)");
                 var payload = JsonSerializer.Serialize(new { title, due, level });
                 if (WaitingAlready(gate, TargetTasksAdd, payload) is { } same) return NotStagedAgain(same);
-                var p = gate.Propose(PromptLanguage.L($"新增任务：{title}", $"Add task: {title}"),
-                    PromptLanguage.L($"截止：{(string.IsNullOrWhiteSpace(due) ? "（无）" : due)}", $"Due: {(string.IsNullOrWhiteSpace(due) ? "(none)" : due)}"),
+                var p = gate.Propose(PromptLanguage.L($"新增任务：{title}", $"Add task: {title}", $"Tambah tugas: {title}"),
+                    PromptLanguage.L($"截止：{(string.IsNullOrWhiteSpace(due) ? "（无）" : due)}", $"Due: {(string.IsNullOrWhiteSpace(due) ? "(none)" : due)}", $"Tarikh akhir: {(string.IsNullOrWhiteSpace(due) ? "(tiada)" : due)}"),
                     TargetTasksAdd, payload);
                 await sandbox.WriteSectionAsync("proposals", $"- [{p.CreatedAt:HH:mm:ss}] {p.Title}  ({p.Id})\n", CancellationToken.None).ConfigureAwait(false);
                 await sandbox.AppendThoughtAsync($"proposed task '{title}' -> {p.Id}", CancellationToken.None).ConfigureAwait(false);
@@ -121,7 +130,7 @@ public static class BuiltinTools
                 var target = items.FirstOrDefault(t => t.Id == id);
                 if (target is null) return ToolResult.Fail($"no task #{id}");
                 var payload = JsonSerializer.Serialize(new { id });
-                var p = gate.Propose(PromptLanguage.L($"完成任务 #{id}：{target.Title}", $"Complete task #{id}: {target.Title}"),
+                var p = gate.Propose(PromptLanguage.L($"完成任务 #{id}：{target.Title}", $"Complete task #{id}: {target.Title}", $"Siapkan tugas #{id}: {target.Title}"),
                     PromptLanguage.L("标记为完成", "Mark as done"), TargetTasksComplete, payload);
                 await sandbox.AppendThoughtAsync($"proposed completing #{id} -> {p.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.", p);
@@ -139,8 +148,13 @@ public static class BuiltinTools
                 args.TryGetValue("section", out var section);
                 args.TryGetValue("content", out var content);
                 if (string.IsNullOrWhiteSpace(section)) return ToolResult.Fail("section is required");
-                await sandbox.WriteSectionAsync(section!, content ?? "", ct).ConfigureAwait(false);
-                return ToolResult.Ok0($"wrote section '{section}' ({content?.Length ?? 0} chars) to {sandbox.DocumentPath}");
+                var kept = 0;
+                if (sandbox is SandboxStore store) kept = await store.WriteKeepingAsync(section!, content ?? "", ct).ConfigureAwait(false);
+                else await sandbox.WriteSectionAsync(section!, content ?? "", ct).ConfigureAwait(false);
+                // said to the model, so that it does not tell the student their own line was changed or taken out
+                return ToolResult.Ok0($"wrote section '{section}' ({content?.Length ?? 0} chars) to {sandbox.DocumentPath}"
+                    + (kept > 0 ? $"; {kept} line(s) the student wrote there are still in it, only the student can change or remove them" : string.Empty),
+                    kept > 0 ? new StudentLinesKept(kept, section!) : null);
             });
 
         yield return new DelegateTool(
@@ -166,9 +180,7 @@ public static class BuiltinTools
                 if (string.IsNullOrWhiteSpace(query)) return ToolResult.Fail("query is required");
                 var topK = args.TryGetValue("topk", out var k) && int.TryParse(k, out var n) ? n : 5;
                 var hits = await kb.SearchAsync(query!, topK, ct).ConfigureAwait(false);
-                if (hits.Count == 0) return ToolResult.Ok0("(no matches)");
-                var text = string.Join("\n\n", hits.Select(h => $"[{h.Source}{(h.Page is { } page ? PromptLanguage.L($" 第 {page} 页", $" p.{page}") : "")}] score={h.Score:0.00}\n{h.Snippet}"));
-                return ToolResult.Ok0(text, hits);
+                return KbSearchResult(hits);
             });
 
         yield return new DelegateTool(
@@ -185,8 +197,8 @@ public static class BuiltinTools
                 if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(text))
                     return ToolResult.Fail("source and text are required");
                 var payload = JsonSerializer.Serialize(new { source, text });
-                var p = gate.Propose(PromptLanguage.L($"收进知识库：{source}", $"Add to the knowledge base: {source}"),
-                    PromptLanguage.L($"{text!.Length} 字", $"{text!.Length} chars"), TargetKbIndex, payload);
+                var p = gate.Propose(PromptLanguage.L($"收进知识库：{source}", $"Add to the knowledge base: {source}", $"Tambah ke pangkalan pengetahuan: {source}"),
+                    PromptLanguage.L($"{text!.Length} 字", $"{text!.Length} chars", $"{text!.Length} aksara"), TargetKbIndex, payload);
                 await sandbox.AppendThoughtAsync($"proposed indexing '{source}' -> {p.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {p.Id}. Waiting for confirmation.", p);
             });

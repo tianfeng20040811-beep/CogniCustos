@@ -76,7 +76,7 @@ public static class ReaderCheck
         Console.WriteLine($"region: {region.Length} chars under the box: {Clip(region, 120)}");
 
         sw.Restart();
-        var answer = reader.AskAsync(1, 0.04, 0.12, 0.96, 0.42, "这块内容在讲什么？我该怎么用它？")
+        var answer = reader.AskTextAsync(1, 0.04, 0.12, 0.96, 0.42, "这块内容在讲什么？我该怎么用它？")
             .GetAwaiter().GetResult();
         Console.WriteLine($"answer ({sw.ElapsedMilliseconds} ms):");
         Console.WriteLine("  " + Clip(answer.Replace("\n", "\n  "), 900));

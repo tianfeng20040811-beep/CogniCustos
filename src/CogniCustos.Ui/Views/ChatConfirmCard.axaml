@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sys="using:System"
              xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
              x:Class="CogniCustos.Ui.Views.ChatConfirmCard"
              x:DataType="vm:ChatMessage">
   <!-- [C12] design 22, 4.1: under the answer, one card for each proposal it put under To confirm (at most five), then T17.
@@ -50,7 +51,27 @@
                            TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
                 <Button Name="ChatCardGoCalendar" Classes="mini ghost" Margin="0,0,0,4" Content="{DynamicResource Chat.Card.GoCalendar}"
                         Command="{Binding GoCalendarCommand}" />
+                <!-- design 48, 4-3 R7 -->
+                <Button Name="ChatCardUndo" Classes="mini ghost" Margin="0,0,0,4" Content="{DynamicResource Undo.Ask}"
+                        IsVisible="{Binding Undo.ShowAsk, FallbackValue=False}" Command="{Binding Undo.AskCommand}" />
               </WrapPanel>
+              <WrapPanel Name="ChatCardTaskWritten" Orientation="Horizontal" Margin="0,4,0,0" IsVisible="{Binding IsTaskWritten}">
+                <TextBlock Text="{DynamicResource Chat.Card.Written.Task}" FontSize="13" Margin="0,0,8,4" VerticalAlignment="Center"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+                <Button Name="ChatCardGoTasks" Classes="mini ghost" Margin="0,0,0,4" Content="{DynamicResource Chat.Card.GoTasks}"
+                        Command="{Binding GoTasksCommand}" />
+                <Button Name="ChatCardTaskUndo" Classes="mini ghost" Margin="0,0,0,4" Content="{DynamicResource Undo.Ask}"
+                        IsVisible="{Binding Undo.ShowAsk, FallbackValue=False}" Command="{Binding Undo.AskCommand}" />
+              </WrapPanel>
+              <ContentControl Name="ChatCardUndoQuestion" Content="{Binding Undo}" IsVisible="{Binding HasUndo}" HorizontalContentAlignment="Stretch">
+                <ContentControl.ContentTemplate>
+                  <DataTemplate x:DataType="vm:UndoGroupViewModel">
+                    <views:UndoGroupView />
+                  </DataTemplate>
+                </ContentControl.ContentTemplate>
+              </ContentControl>
+              <TextBlock Name="ChatCardUndone" Text="{DynamicResource Chat.Card.Undone}" IsVisible="{Binding IsUndone}" FontSize="13"
+                         Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
               <TextBlock Name="ChatCardIgnored" Text="{DynamicResource Chat.Card.Ignored}" IsVisible="{Binding IsIgnored}" FontSize="13"
                          Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
               <TextBlock Name="ChatCardGone" Text="{DynamicResource Chat.Card.Gone}" IsVisible="{Binding IsGone}" FontSize="13"

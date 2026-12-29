@@ -75,12 +75,13 @@ public sealed partial class ReaderViewModel
 
     public bool HasFooter => FooterText.Length > 0;
 
-    /// <summary>R41: the gear's first press when results would be lost.</summary>
+    /// <summary>R41: the gear's first press while an answer is being written: leaving stops it.</summary>
     public bool ManageArmed
     {
         get => _manageArmed;
         private set
         {
+            if (!value) _leaveArmed = false;
             if (!Set(ref _manageArmed, value)) return;
             OnPropertyChanged(nameof(ManageNotArmed));
         }
@@ -92,10 +93,30 @@ public sealed partial class ReaderViewModel
 
     public string ManageArmedText => Localizer.Get("Reader.Quick.Manage.Armed");
 
+    private bool _leaveArmed;
+
+    /// <summary>What lies open beside the page (the course plan's list) and would close with it: false when it asks first, in its own words.</summary>
+    public Func<bool>? BesideReady { get; set; }
+
+    /// <summary>A request is running. Finished results come back with the file (ReaderViewModel.Kept.cs), so leaving loses none.</summary>
+    private bool WouldLose => _isAsking;
+
+    /// <summary>
+    /// Review 12-23, item 23: the gear's question for every other way out (Esc, the navigation, the top bar, another file). The first
+    /// time it says what would be lost and returns false; pressed again, or with nothing to lose, true.
+    /// </summary>
+    public bool ReadyToLeave()
+    {
+        if (_isOpen && BesideReady?.Invoke() == false) return false;
+        if (!_isOpen || !WouldLose || _leaveArmed) return true;
+        _leaveArmed = true;
+        Status = Localizer.Get("Reader.Leave.Warn");
+        return false;
+    }
+
     public RelayCommand ManageQuickCommand => _manageQuick ??= new RelayCommand(() =>
     {
-        var wouldLose = _isAsking || Exchanges.Any(e => !e.InReview);
-        if (wouldLose && !_manageArmed)
+        if (WouldLose && !_manageArmed)
         {
             ManageArmed = true;
             Status = Localizer.Get("Reader.Quick.Manage.Warn");
@@ -196,11 +217,13 @@ public sealed partial class ReaderViewModel
         button.IsRunning = true;
         BusyText = string.Format(Localizer.Get("Reader.Quick.Running"), button.FullName);
 
-        _actionCts?.Dispose();
-        _actionCts = new CancellationTokenSource();
+        StopMarking(); // the new question goes first
+        _hintCts?.Cancel();
+        LookInBooks(button.Id, excerpt); // design 46, 2-4 R7
         try
         {
-            var result = await _service.RunActionAsync(page, x0, y0, x1, y1, button.Id, _actionCts.Token).ConfigureAwait(true);
+            var service = _service;
+            var result = await UntilStoppedAsync(ct => service.RunActionAsync(page, x0, y0, x1, y1, button.Id, ct)).ConfigureAwait(true);
             if (session != _session) return; // closed, or another file: drop it
 
             if (!result.IsOk)
@@ -212,8 +235,9 @@ public sealed partial class ReaderViewModel
 
             var exchange = BuildQuickExchange(page, title, button, result, excerpt, (x0, y0, x1, y1));
             exchange.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(exchange));
+            HandBookTerms(exchange);
             Exchanges.Add(exchange);
-            WireEvidence(exchange); // design 27, R20 and R28
+            var lookUp = WireEvidence(exchange); // design 27, R20 and R28
             WireNote(exchange); // design 27, R40
             WireTranslate(exchange); // design 23, S10
             OnPropertyChanged(nameof(HasExchanges));
@@ -221,14 +245,15 @@ public sealed partial class ReaderViewModel
             if (exchange.IsMap) MapView.Open(exchange);
             ExchangeAdded?.Invoke(this, exchange);
             QuestionAnswered?.Invoke(this, exchange); // the shell records StudyAsked(path, page, name)
+            _ = MarkAsync(exchange, HintAsync(exchange, lookUp)); // design 47, 3-2, then design 50, C12: one question at a time
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (session != _session || _stopping)
         {
-            // the reader was closed while the model was working
+            SayStopped(session);
         }
         catch (Exception ex)
         {
-            if (session == _session) Status = Localizer.Get("Reader.Quick.Failed") + " " + ex.Message;
+            if (session == _session) Status = Localizer.Get("Reader.Quick.Failed") + " " + WhyNot(ex);
         }
         finally
         {
@@ -293,6 +318,7 @@ public sealed partial class ReaderViewModel
             DocumentTitle = title,
             Map = map,
             IsFlow = isFlow,
+            HiddenNumbers = result.HiddenNumbers,
             InitialNotes = notes,
             TranslateToInit = result.TranslateTo.Length > 0 ? result.TranslateTo : null,
             Box = box,

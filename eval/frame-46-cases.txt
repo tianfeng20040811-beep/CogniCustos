@@ -176,9 +176,11 @@ today 2026-12-17 10:00
 = not-says 没定可以先记成全天
 = not-says 这件事叫什么
 
-## F21 21 | ask 或 chat → 转；有小条，点后问 T3 或提 1（小条等 C09 再查；周四跑，不问 T9）
+## F21 21 | 带钟点的截止 → 一条任务，截止带钟点，不放日程卡（12-24 协调裁定，待定 1941 行；以前的期望是不放卡、给小条，三档都放了一张 14:00–15:00 的日程）
 today 2026-12-17 10:00
 > 老师说周五下午两点交报告
+= task 交报告 | 2026-12-18 14:00
+= tasks 1
 = staged 0
 = not-says 没定可以先记成全天
 = not-says 这件事叫什么
@@ -229,7 +231,7 @@ today 2026-12-17 10:00
 picture B
 > 加进日历
 = code T7
-= buttons Quiz 2 | Group presentation | 都加（2）
+= buttons Quiz 2 | Group presentation | 都加（2） | 不加
 = staged 0
 
 ## F29 29 | pick → 提 1：Group presentation 12-25 14:00–16:00
@@ -309,7 +311,7 @@ today 2026-12-17 10:00
 picture C
 > 加进日历
 = code T7
-= buttons Quiz 2 | Group presentation | 已过去 | 都加（2）
+= buttons Quiz 2 | Group presentation | 已过去 | 都加（2） | 不加
 = staged 0
 
 ## F38 38a | 不问模型 → 问 T9；38b | 不问模型 → 提 1：Lab test 11-26 09:00–10:00（「仍按…加」的按钮是 pastpick:3）
@@ -339,7 +341,7 @@ picture A
 picture B
 > 还有这个
 = code T7
-= buttons Quiz 2 | Group presentation | 都加（2）
+= buttons Quiz 2 | Group presentation | 都加（2） | 不加
 = no-card 2026-12-22
 
 ## F41 41 | add → 提 1：12-24 20:00–21:00

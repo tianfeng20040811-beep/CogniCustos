@@ -67,8 +67,8 @@ internal static partial class Program
             {
                 var rt = CogniCustosRuntime.Create(own);
                 rt.FrameClock = () => CalendarCases.DefaultToday;
-                rt.AddModel(new FrameModel(J("add", date: "明天", time: "3点", title: "开会")));
-                var ask = await rt.ChatReplyAsync("明天3点开会");
+                rt.AddModel(new FrameModel(J("add", date: "明天", time: "8点", title: "开会")));
+                var ask = await rt.ChatReplyAsync("明天8点开会");
                 var pm = ask.Actions?.FirstOrDefault(a => a.Id.EndsWith("ampm:pm", StringComparison.Ordinal));
                 var pressed = pm is null ? null : await rt.ChatChoiceAsync(pm.Id, pm.Label);
                 var waiting = Waiting(rt);
@@ -98,6 +98,41 @@ internal static partial class Program
                 var waiting = Waiting(rt);
                 Console.WriteLine($"      picture: {reply.Answer.Replace("\n", " / ")} | cards {Ids(reply.Cards)} | staged {reply.ImageProposalId ?? "null"} | waiting {Ids(waiting)}");
                 return reply.ImageProposalId is { } staged && reply.Cards is [var card] && card == staged && waiting is [var id] && id == staged;
+            }
+            finally
+            {
+                PromptLanguage.Set(was);
+                Drop(own);
+            }
+        });
+
+        await Check("chat cards (12-17 ruling, P09): a task gets a card like a calendar entry; a proposal that writes two things gets none", async () =>
+        {
+            var own = Own("cards-task");
+            var was = PromptLanguage.Code;
+            PromptLanguage.Set("en");
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                rt.ClassifyByModel = false;
+                var model = new ScriptedChatProvider(
+                    """{"action":"tool","tool":"task.add","args":{"title":"CST334 essay","due":"2027-03-05","level":"short"}}""",
+                    """{"action":"answer","text":"It waits under To confirm."}""", """{"action":"answer","text":"ok"}""");
+                rt.AddModel(model);
+                var reply = await rt.ChatReplyAsync("add a task: CST334 essay, due 5 March");
+                var task = reply.Cards is [var id] && rt.Gate.Get(id)?.Target == BuiltinTools.TargetTasksAdd;
+                // a turn during which one proposal of two writes is put there
+                model.OnCall = () =>
+                {
+                    model.OnCall = null;
+                    rt.Gate.ProposeSet("two", "", [new Change(BuiltinTools.TargetTasksAdd, """{"title":"a","due":null,"level":"short"}"""),
+                        new Change(PlannerTools.TargetScheduleAdd, """{"date":"2027-03-05","start":"09:00","end":"10:00","title":"b"}""")]);
+                };
+                var before = rt.Gate.Pending().Count;
+                var two = await rt.ChatReplyAsync("explain what a stack is");
+                var none = two.Cards is null && rt.Gate.Pending().Count == before + 1;
+                Console.WriteLine($"      task card {task}: {Ids(reply.Cards)} | two writes in one, no card {none}: {Ids(two.Cards)}, waiting {before} -> {string.Join(" ; ", rt.Gate.Pending().Select(p => p.Title + "/" + p.Changes.Count))}");
+                return task && none;
             }
             finally
             {

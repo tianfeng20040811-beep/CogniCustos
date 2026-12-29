@@ -63,7 +63,7 @@ internal static partial class SelfCheck
             _ = reader.OutlineAsync().GetAwaiter().GetResult();
             var pages = reader.PicturePagesRead;
             var pageRead = ImagePageText.IsMarked(reader.PageText(2));
-            _ = reader.AskAsync(1, 0.1, 0.1, 0.8, 0.5, "这一题问什么？").GetAwaiter().GetResult();
+            _ = reader.AskTextAsync(1, 0.1, 0.1, 0.8, 0.5, "这一题问什么？").GetAwaiter().GetResult();
             var boxRead = reader.LastAskTrace is { RegionChars: > 0, RegionPngBytes: 0 };
             var reread = reader.RereadPictureAsync(2).GetAwaiter().GetResult();
             reader.Close();
@@ -78,7 +78,7 @@ internal static partial class SelfCheck
                      && item is { Problem: KnowledgeImportProblem.None, NoVision: false, ImagePages: "1–3" };
             Console.WriteLine($"pages    : Ollama off, built-in reader: can read {canRead}, pages read {pages}, marked {pageRead}, box {boxRead}, read again {reread}, "
                               + $"Ollama asked {off.Calls}, built-in reads {ocr.Calls}, kept by '{string.Join(",", keptBy)}', import {item.Problem} pages '{item.ImagePages}', ok {ok}");
-            return ok;
+            return BoxOnPictureLookedUp(folder) && ok;
         }
         catch (Exception ex)
         {

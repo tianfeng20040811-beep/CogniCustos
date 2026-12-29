@@ -5,7 +5,7 @@
              x:DataType="vm:ShellViewModel">
   <!-- design 31, section 4: where the suggestions come from first, then each task with its links; a link closes the
        panel and opens the material in Close reading at the page asked about most -->
-  <Border Classes="surface" Padding="16,14" BoxShadow="0 12 34 0 #24000000">
+  <Border Classes="surface" Padding="16,14" BoxShadow="{DynamicResource ShadowPanel}">
     <StackPanel Spacing="10">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Grid.Column="0" Name="PlanMaterialsSource" Text="{DynamicResource Plan.Material.Source}" FontSize="13"

@@ -53,7 +53,8 @@ public static partial class GuideNames
     /// <summary>R7: the answer that replaces one with a name of the model's own, in the topic's language.</summary>
     public static string Mismatch(GuideHit top) =>
         (top.Language == "en"
-            ? $"The model's steps did not match the guide, so here is the topic \"{top.Title}\" as written:"
+            ? PromptLanguage.AnswerMalay ? $"Langkah yang ditulis model tidak sepadan dengan panduan, jadi berikut ialah teks asal topik \"{top.Title}\" (dalam bahasa Inggeris):"
+            : $"The model's steps did not match the guide, so here is the topic \"{top.Title}\" as written:"
             : $"模型写的步骤和说明对不上，下面是使用说明《{top.Title}》的原文：")
         + "\n\n" + top.Body.Trim();
 

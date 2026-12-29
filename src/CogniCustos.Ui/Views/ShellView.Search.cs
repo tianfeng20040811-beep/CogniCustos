@@ -17,7 +17,12 @@ public sealed partial class ShellView
     {
         if (this.FindControl<TextBox>("SearchBox") is not { } box) return;
         box.AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
-        box.GotFocus += (_, _) => { if (_vm is not null) _vm.Search.Focused = true; };
+        box.GotFocus += (_, _) =>
+        {
+            if (_vm is null) return;
+            _vm.Search.Focused = true;
+            if (_vm.CurrentPage == NavPage.Today && this.FindControl<ScrollViewer>("TodayScroll") is { Offset.Y: > 0 } scroll) scroll.Offset = default; // it is scrolled away with the title
+        };
         // clicking a row moves the focus into the panel: only a focus outside the search layer closes it
         box.LostFocus += (_, _) => Dispatcher.UIThread.Post(CloseSearchIfOutside);
         if (this.FindControl<Panel>("SearchLayer") is { } layer)

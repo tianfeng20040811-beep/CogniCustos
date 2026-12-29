@@ -9,35 +9,113 @@ namespace CogniCustos.Core;
 /// two of three runs. Only a time that says which half of the day it is in is converted ("下午",
 /// "pm", or an hour from 13 up): "两点" alone could be 02:00 or 14:00, so it stays as the student said it.
 /// </summary>
-public static class SpokenTimes
+public static partial class SpokenTimes
 {
-    private const string Period = "凌晨|早上|早晨|上午|中午|下午|傍晚|晚上";
-    private const string Hour = @"\d{1,2}|[零一二两三四五六七八九十]{1,3}";
-    private const string Minute = @"半|一刻|三刻|\d{1,2}(?:\s*分)?|[零一二三四五六七八九十]{1,3}\s*分";
+    /// <summary>
+    /// The half of the day in Chinese. 12-17: 今晚, 明晚, 明早 and a bare 晚 or 早 right before the hour ("今晚八点", "周五晚七点", "12月22日晚8点") are how
+    /// students say it; not "晚一点" (a little later), "最晚9点", "提早10点".
+    /// </summary>
+    internal const string Period = "凌晨|早上|早晨|上午|中午|下午|傍晚|晚上|[今明昨当]晚上?|[今明]早上?|(?<![最不])晚(?=\\s*(?:1[0-2]|[5-9]|[五六七八九十]))|(?<![最提趁尽])早(?=\\s*(?:1[01]|[5-9]|[五六七八九十]))";
+
+    /// <summary>"今晚", "晚" as 晚上, "明早", "早" as 早上; the rest as it is.</summary>
+    internal static string? PlainPeriod(string? period) =>
+        period is null or "" ? null : period.Contains('晚') && period != "傍晚" ? "晚上" : period.Contains('早') && period != "早晨" ? "早上" : period;
+    /// <summary>12-24: the 一时 of 同一时间 is not one o'clock ("把周二的测验改到周三同一时间" went to 13:00).</summary>
+    internal const string HourMark = "(?:点|时(?![间刻候段期差区]))";
+    // 12-24: 「周二十点」 is ten o'clock on Tuesday: the day's own numeral is no part of the hour (it was read as Tuesday, and as 20:00 as well)
+    private const string Hour = @"\d{1,2}|(?:(?<=(?:周|星期|礼拜)[一二三四五六])|(?<!周|星期|礼拜))[零一二两三四五六七八九十]{1,3}";
+    private const string Minute = @"半(?!导体|程马|成品|自动)|一刻|三刻|\d{1,2}(?!\d|\s*月)(?:\s*分)?|[零一二三四五六七八九十]{1,3}\s*分|" + MinuteWords;
+
+    /// <summary>
+    /// Real window, 12-24: the minutes in Chinese numerals without 分 ("七点四十的火车", "十一点五十九", "八点零五"), which were dropped, so that 07:40 became 07:00.
+    /// Not a number of something else ("三点十个人", "三点二十号楼") and not the next hour ("九点十点都行").
+    /// </summary>
+    internal const string MinuteWords = @"(?>(?:[二三四五]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九])(?:分(?![钟之数米重有满必需想清明困感高好难开的享享组成类]))?)(?!\s*(?:[个名位元块份页题次岁楼层号月点分米圈篇遍条]|公[里斤]|组(?![会织])|人(?![文工机体])|日(?![语文本])|时(?!间)|佳|大[歌杰优佳]|字绣))";   // 「七点十佳歌手大赛」, 「十点半导体物理」 (12-25)
 
     private static readonly Regex Zh = new(
-        $@"(?<p1>{Period})?\s*(?<h1>{Hour})\s*[点时](?<m1>{Minute})?"
-        + $@"(?:\s*(?:到|至|-|~|～|—|－)\s*(?<p2>{Period})?\s*(?<h2>{Hour})\s*[点时](?<m2>{Minute})?)?",
+        $@"(?<!同)(?<p1>{Period})?\s*(?<h1>{Hour})\s*{HourMark}(?<m1>{Minute})?"
+        + $@"(?:\s*(?:到|至|-|~|～|—|－)\s*(?<p2>{Period})?\s*(?<h2>{Hour})\s*{HourMark}(?<m2>{Minute})?)?",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex En = new(
-        @"(?<![\d:])(?:(?<h1>\d{1,2})(?::(?<m1>\d{2}))?\s*(?<a1>[ap]\.?m\.?)?\s*(?:-|–|~|to)\s*(?<h2>\d{1,2})(?::(?<m2>\d{2}))?\s*(?<a2>[ap]\.?m\.?)"
-        + @"|(?<h3>\d{1,2})(?::(?<m3>\d{2}))?\s*(?<a3>[ap]\.?m\.?))(?![A-Za-z])",
+        // 12-24 (line Q): "9.10 am" was read as 10 am: the minutes may stand behind a dot too, and what follows "9." is no hour of its own
+        @"(?<![\d:])(?<!\d\.)(?:(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*(?<a1>[ap]\.?m\.?)?\s*(?:-|–|~|to)\s*(?<h2>\d{1,2})(?:[.:](?<m2>\d{2}))?\s*(?<a2>[ap]\.?m\.?)"
+        + @"|(?<h3>\d{1,2})(?:[.:](?<m3>\d{2}))?\s*(?<a3>[ap]\.?m\.?))(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Malay notices ("10 pagi", "2.30 petang", "8.00 - 10.00 malam", "9 pagi hingga 12 tengah hari"); design 21 gave the Malay days and months.
+    /// Design 49, 5-2 R4: "pukul 3 petang", the word before the hour goes with it.</summary>
+    private const string MalayHalf = "pagi|tengah\\s?hari|petang|malam";
+
+    private static readonly Regex Ms = new(
+        $@"(?<![\d:.])(?:\b(?:pukul|jam)\s+)?(?<![\d:.])(?<h1>\d{{1,2}})(?:[.:](?<m1>\d{{2}}))?\s*(?<a1>{MalayHalf})?\s*(?:-|–|—|~|hingga|sehingga|sampai)\s*(?<h2>\d{{1,2}})(?:[.:](?<m2>\d{{2}}))?\s*(?<a2>{MalayHalf})\b"
+        + $@"|(?<![\d:.])(?:\b(?:pukul|jam)\s+)?(?<![\d:.])(?<h3>\d{{1,2}})(?:[.:](?<m3>\d{{2}}))?\s*(?<a3>{MalayHalf})\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"12 noon", and what it ends ("11 am to 12 noon").</summary>
+    private static readonly Regex Noon = new(
+        @"(?<![\d:.])(?:(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*(?:a\.?m\.?)?\s*(?:-|–|~|to)\s*)?12(?:[.:]00)?\s*(?:noon|nn)\b"
+        // 12-24: "hotpot at noon tomorrow", "by midday"
+        + @"|(?<=\b(?:at|by|before|from|around|tomorrow|today|\w+day)\s+)(?:noon|midday)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>12-17: the half of the day said in words: "tonight at 8", "tomorrow morning at 9:30", "Friday evening from 7 to 9", "at 8 in the evening".</summary>
+    private static readonly Regex EnWords = new(
+        @"\b(?:(?<p>tonight)|(?<p>morning|afternoon|evening|night))\s*,?\s*(?:(?:at|by|from|around|about)\s+(?<h1>\d{1,2})(?:[:.](?<m1>\d{2}))?|(?<h1>\d{1,2})[:.](?<m1>\d{2}))(?:\s*(?:-|–|to|until)\s*(?<h2>\d{1,2})(?:[:.](?<m2>\d{2}))?)?(?![\d:/]|\s*(?:[ap]\.?m\b|st\b|nd\b|rd\b|th\b))"
+        + @"|\b(?:at|by|from|around|about)\s+(?<h1>\d{1,2})(?:[:.](?<m1>\d{2}))?(?:\s*(?:-|–|to|until)\s*(?<h2>\d{1,2})(?:[:.](?<m2>\d{2}))?)?\s*(?:o'?clock\s*)?(?:(?:in\s+the|this|tomorrow|on\s+\w+day)\s+(?<p>morning|afternoon|evening|night)|at\s+(?<p>night)|(?<p>tonight))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static bool TryReadWords(Match m, out string start, out string? end)
+    {
+        (start, end) = (string.Empty, null);
+        var half = m.Groups["p"].Value.ToLowerInvariant();
+        int? On24(string hour) => int.Parse(hour, CultureInfo.InvariantCulture) is var h && half switch
+        {
+            "morning" => h is >= 1 and <= 11 ? h : (int?)null,
+            "afternoon" => h == 12 ? 12 : h is >= 1 and <= 6 ? h + 12 : null,
+            _ => h is >= 5 and <= 11 ? h + 12 : null,
+        } is { } read ? read : null;
+        var m1 = m.Groups["m1"].Success ? int.Parse(m.Groups["m1"].Value, CultureInfo.InvariantCulture) : 0;
+        if (m1 > 59 || On24(m.Groups["h1"].Value) is not { } s) return false;
+        start = Clock(s, m1);
+        if (!m.Groups["h2"].Success) return true;
+        var m2 = m.Groups["m2"].Success ? int.Parse(m.Groups["m2"].Value, CultureInfo.InvariantCulture) : 0;
+        if (m2 > 59 || On24(m.Groups["h2"].Value) is not { } e || e * 60 + m2 <= s * 60 + m1) return false;
+        end = Clock(e, m2);
+        return true;
+    }
 
     /// <summary>Every time, or time span, in the text that can be converted, in order.</summary>
     public static IReadOnlyList<(string Text, string Start, string? End)> FindAll(string? text)
     {
         var found = new List<(int Index, string Text, string Start, string? End)>();
         if (string.IsNullOrWhiteSpace(text)) return [];
+        text = NameNumber.Hidden(text);
         foreach (Match m in Zh.Matches(text))
         {
             if (TryReadZh(m, out var start, out var end)) found.Add((m.Index, m.Value.Trim(), start, end));
         }
 
+        foreach (Match m in Ms.Matches(text))
+        {
+            if (TryReadMs(m, out var start, out var end)) found.Add((m.Index, m.Value.Trim(), start, end));
+        }
+
+        foreach (Match m in Noon.Matches(text))
+        {
+            if (!m.Groups["h1"].Success) found.Add((m.Index, m.Value.Trim(), "12:00", null));
+            else if (Half(m.Groups["h1"].Value, m.Groups["m1"], "am", out var h, out var min)) found.Add((m.Index, m.Value.Trim(), Clock(h, min), "12:00"));
+        }
+
         foreach (Match m in En.Matches(text))
         {
-            if (TryReadEn(m, out var start, out var end)) found.Add((m.Index, m.Value.Trim(), start, end));
+            // "11 am to 12 noon" is one span, read above
+            if (TryReadEn(m, out var start, out var end) && !found.Any(f => m.Index >= f.Index && m.Index < f.Index + f.Text.Length)) found.Add((m.Index, m.Value.Trim(), start, end));
+        }
+
+        foreach (Match m in EnWords.Matches(text))
+        {
+            if (TryReadWords(m, out var start, out var end)) found.Add((m.Index, m.Value.Trim(), start, end));
         }
 
         return found.OrderBy(f => f.Index).Select(f => (f.Text, f.Start, f.End)).ToList();
@@ -83,6 +161,47 @@ public static class SpokenTimes
         return true;
     }
 
+    private static bool TryReadMs(Match m, out string start, out string? end)
+    {
+        start = string.Empty;
+        end = null;
+        if (m.Groups["h3"].Success)
+        {
+            if (Malay(m.Groups["h3"].Value, m.Groups["m3"], m.Groups["a3"].Value) is not { } one) return false;
+            start = Clock(one.Hour, one.Minute);
+            return true;
+        }
+
+        var endHalf = m.Groups["a2"].Value;
+        if (Malay(m.Groups["h2"].Value, m.Groups["m2"], endHalf) is not { } e) return false;
+        if (Malay(m.Groups["h1"].Value, m.Groups["m1"], m.Groups["a1"].Success ? m.Groups["a1"].Value : endHalf) is not { } s)
+        {
+            // "11 - 1 petang", "10 - 12 tengah hari": a start with no word of its own that does not fit the end's is in the morning
+            if (m.Groups["a1"].Success || Malay(m.Groups["h1"].Value, m.Groups["m1"], "pagi") is not { } early) return false;
+            s = early;
+        }
+
+        if (!m.Groups["a1"].Success && s.Hour * 60 + s.Minute >= e.Hour * 60 + e.Minute) s = s with { Hour = s.Hour - 12 };
+        if (s.Hour < 0 || s.Hour * 60 + s.Minute >= e.Hour * 60 + e.Minute) return false;
+        (start, end) = (Clock(s.Hour, s.Minute), Clock(e.Hour, e.Minute));
+        return true;
+    }
+
+    /// <summary>The hour a Malay word puts on the 24-hour clock; null when it does not fit, and for "12 malam", which may be either end of a day.</summary>
+    private static (int Hour, int Minute)? Malay(string hourText, Group minuteGroup, string half)
+    {
+        var minute = minuteGroup.Success ? int.Parse(minuteGroup.Value, CultureInfo.InvariantCulture) : 0;
+        if (!int.TryParse(hourText, NumberStyles.None, CultureInfo.InvariantCulture, out var h) || h is < 1 or > 12 || minute > 59) return null;
+        int? hour = char.ToLowerInvariant(half[0]) switch
+        {
+            'p' when half.StartsWith("pa", StringComparison.OrdinalIgnoreCase) => h == 12 ? 0 : h,
+            'p' => h <= 7 ? h + 12 : null,          // petang
+            't' => h is 12 ? 12 : h <= 2 ? h + 12 : null,   // tengah hari
+            _ => h is >= 6 and <= 11 ? h + 12 : null,       // malam
+        };
+        return hour is { } v ? (v, minute) : null;
+    }
+
     private static bool TryReadEn(Match m, out string start, out string? end)
     {
         start = string.Empty;
@@ -118,17 +237,20 @@ public static class SpokenTimes
 
     /// <summary>
     /// The hour on a 24-hour clock, or null when it cannot be told: no period word and an hour below
-    /// 13 ("两点"), or an hour that does not fit the period ("晚上十二点", "上午十五点").
+    /// 13 ("两点"), or an hour that does not fit the period ("晚上十二点", "上午十五点"). 12-24: "凌晨十二点" is 0:00 and
+    /// "下午十二点半" 12:30, as the readers of "凌晨12:30" and "下午12:30" have them.
     /// </summary>
     private static int? Hour24(string? period, int h)
     {
         if (h > 23) return null;
-        return period switch
+        return PlainPeriod(period) switch
         {
             null => h >= 13 ? h : null,
+            "凌晨" => h == 12 ? 0 : h < 12 ? h : null,
+            "下午" when h == 12 => 12,
             "下午" or "傍晚" or "晚上" => h is >= 1 and <= 11 ? h + 12 : (h >= 13 ? h : null),
-            "中午" => h == 12 ? 12 : (h is >= 1 and <= 2 ? h + 12 : null),
-            _ => h <= 12 ? h : null, // 凌晨 / 早上 / 早晨 / 上午
+            "中午" => h is 11 or 12 ? h : (h is >= 1 and <= 2 ? h + 12 : null), // 「中午十一点半」 (12-25)
+            _ => h <= 12 ? h : null, // 早上 / 早晨 / 上午
         };
     }
 
@@ -136,11 +258,13 @@ public static class SpokenTimes
     {
         if (!g.Success) return 0;
         var v = g.Value.Replace("分", string.Empty).Trim();
-        int? minutes = v switch { "半" => 30, "一刻" => 15, "三刻" => 45, _ => Number(v) };
+        int? minutes = v switch { "半" => 30, "一刻" => 15, "三刻" => 45, _ => Number(v.Length == 2 ? v.TrimStart('零', '〇') : v) };
         return minutes is >= 0 and <= 59 ? minutes : null;
     }
 
     /// <summary>"14", "两", "十一", "二十三" as a number; null when it is not one.</summary>
+    internal static int? NumberIn(string text) => Number(text);
+
     private static int? Number(string text)
     {
         var s = text.Trim();
@@ -164,12 +288,12 @@ public static class SpokenTimes
         RegexOptions.CultureInvariant);
 
     private static readonly Regex CrossEn = new(
-        @"(?<![\d:])(?<h1>\d{1,2})(?::(?<m1>\d{2}))?\s*(?<a1>[ap]\.?m\.?)\s*(?:-|–|~|to|until)\s*(?<nd>the next day\s*)?(?<h2>\d{1,2})(?::(?<m2>\d{2}))?\s*(?<a2>[ap]\.?m\.?)(?![A-Za-z])",
+        @"(?<![\d:])(?<!\d\.)(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*(?<a1>[ap]\.?m\.?)\s*(?:-|–|~|to|until)\s*(?<nd>the next day\s*)?(?<h2>\d{1,2})(?:[.:](?<m2>\d{2}))?\s*(?<a2>[ap]\.?m\.?)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // 40 R10: "9pm to 12", "10pm-2"; not an end with am or pm (CrossEn reads those) and not a length ("10pm to 2 hours")
     private static readonly Regex CrossEnBare = new(
-        @"(?<![\d:])(?<h1>\d{1,2})(?::(?<m1>\d{2}))?\s*p\.?m\.?\s*(?:-|–|~|to|until|till)\s*(?<h2>\d{1,2})(?::(?<m2>\d{2}))?(?![\d:])"
+        @"(?<![\d:])(?<!\d\.)(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*p\.?m\.?\s*(?:-|–|~|to|until|till)\s*(?<h2>\d{1,2})(?:[.:](?<m2>\d{2}))?(?!\d|:|\.\d)"
         + @"(?!\s*(?:[ap]\.?m(?![A-Za-z])|hours?\b|hrs?\b|h\b|mins?\b|minutes?\b))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -197,11 +321,12 @@ public static class SpokenTimes
             var nd = m.Groups["nd"].Success;
             var p2 = m.Groups["p2"].Success ? m.Groups["p2"].Value : null;
             if (p2 is null && !nd && EveningToNight(s, h2)) return (m.Value.Trim(), Clock(s, m1), Clock(h2 % 12, m2), true);   // 40 R10
+            if (h2 == 12 && s >= 12 && PlainPeriod(p2) is "晚上" or "夜里" or "半夜" or "深夜" or "午夜") return (m.Value.Trim(), Clock(s, m1), Clock(0, m2), true);   // 「晚上八点到晚上十二点」 (12-25: the end was lost)
             int? e = p2 is not null ? Hour24(p2, h2) : nd ? (h2 <= 23 ? h2 : null) : Hour24(p1, h2);
             if (e is not { } end) continue;
             if (p2 is null && !nd && end * 60 + m2 <= s * 60 + m1 && end + 12 < 24) end += 12;   // "上午十一点到一点"
             if (end * 60 + m2 > s * 60 + m1) continue;
-            return (m.Value.Trim(), Clock(s, m1), Clock(end, m2), nd || p2 == "凌晨");
+            return (m.Value.Trim(), Clock(s, m1), Clock(end, m2), nd || p2 is "凌晨" or "明早" or "明早上");
         }
 
         foreach (Match m in CrossEn.Matches(text))

@@ -76,7 +76,7 @@ internal static partial class Program
             return Task.FromResult(missed.Count == 0 && wrong.Count == 0 && stripped == "这是ABC123的Quiz 2。建议提前复习。");
         });
 
-        await Check("image round 3: a pure add with a staged item is the staged sentence alone, no model call; a picture alone still asks the model", async () =>
+        await Check("image round 3: a pure add with a staged item is the staged sentence alone, no model call; a picture alone with more in it than its items still asks the model", async () =>
         {
             var folder = Own("r3pure");
             var was = PromptLanguage.Code;
@@ -96,13 +96,17 @@ internal static partial class Program
                 var expected = StagedTruth.Sentence(item.Date, item.Start, item.End, item.Title, item.EndAssumed);
                 var record = ((SandboxStore)rt.Sandbox).Requests(1).First();
                 rt.Vision = new FakeVision(notice.Replace("14:00-16:00", "09:00-10:00"));
+                // 12-29: hardly more than its item: the program tells it
+                var alone = await rt.ChatReplyWithImageAsync("", await rt.ReadImageAsync(TinyPng));
+                var plain = model.Users.Count;
+                rt.Vision = new FakeVision(notice.Replace("14:00-16:00", "11:00-12:00") + "\n考试范围：第 1 到第 6 章。\n请带学生证。\n不能带计算器。");
                 await rt.ChatReplyWithImageAsync("", await rt.ReadImageAsync(TinyPng));
-                Console.WriteLine($"      '{reply.Answer}' calls {calls} model '{record.Model}'; picture alone calls {model.Users.Count}");
+                Console.WriteLine($"      '{reply.Answer}' calls {calls} model '{record.Model}'; picture alone '{alone.Answer.Replace("\n", " / ")}' calls {plain}, with more in it {model.Users.Count}");
                 // design 22a: the picture's one item goes through the program's frame ("program:frame"; before "program:image");
                 // G5: the title is the thing that happens, not the sentence ("ABC123 期中测验")
                 return reply.ByProgram && reply.Answer.StartsWith("已放进待确认") && reply.Answer.Contains("ABC123 期中测验") && !reply.Answer.Contains("各位同学")
                        && calls == 0 && rt.Gate.Pending().Count >= 1 && item.Title == "ABC123 期中测验"
-                       && record.Model.StartsWith("program:", StringComparison.Ordinal) && model.Users.Count == 1;
+                       && record.Model.StartsWith("program:", StringComparison.Ordinal) && plain == 0 && alone.Answer.Contains("ABC123 期中测验") && alone.Answer.Contains("09:00") && model.Users.Count == 1;
             }
             finally
             {
@@ -171,7 +175,8 @@ internal static partial class Program
                        && followPayload.Contains("Group presentation") && followPayload.Contains($"\"date\":\"{d2:yyyy-MM-dd}\"")
                        && afterAgain == 2 && again.ByProgram && again.Answer.StartsWith("已放进待确认")
                        // user test 12-07: the model's "已为你添加12/18的日程" in plain chat goes; the program says nothing was written
-                       && !thanks.Answer.Contains("已为你添加") && thanks.Answer.Contains("什么都没有写入") && afterThanks == 2
+                       // (12-27: both of them are there already, and the program says so)
+                       && !thanks.Answer.Contains("已为你添加") && (thanks.Answer.Contains("什么都没有写入") || thanks.Answer.Contains("已经在待确认里")) && afterThanks == 2
                        && text.Contains("再发一次") && text.Contains($"把 {d2.Month} 月 {d2.Day} 号那个加进日历");
             }
             finally
@@ -416,7 +421,7 @@ internal static partial class Program
             try
             {
                 PromptLanguage.Set("zh");
-                var school = await Ask("学校已经为你们安排了期末考试：12月20日 9:00–11:00。", "期末考试是什么时候？");
+                var school = await Ask("学校已经为你们安排了期末考试：12月20日 9:00–11:00。", "12月20日 9:00–11:00 的期末考试怎么复习？"); // not "when is it": the program answers that itself (F20)
                 var english = await Ask("好的，已经帮你改成英文：I am a student.", "帮我把“我是学生”翻译成英文");
                 var process = await Ask("创建成功后，进程会进入就绪状态。", "进程创建以后处于什么状态？");
                 var quoted = await Ask("老师的通知里写着「已为你安排好座位」，到了直接坐。", "座位的事老师怎么说的？");
@@ -436,7 +441,7 @@ internal static partial class Program
                     ("创建成功后，进程会进入就绪状态。", false), ("好的，已经帮你改成英文：I am a student.", false),
                     ("I've added a few linking words to it.", false), ("> 已为你添加周四的日程。", false), ("通知写着“已为你安排好周四的座位”。", false),
                     ("记得提醒你，大后天（2026-12-27）去槟城国际机场的行程已经添加到日程。", true), ("已将周五18号14:00-15:00的小组汇报添加到待确认列表。", true),
-                    ("已记录第12周在线课程的信息。", true), ("提醒已设置好了。", true), ("已添加到日历。", true), ("好的，已保存。", true),
+                    ("已记录第12周在线课程的信息。", true), ("提醒已设置好了。", true), ("已添加到日历。", true), ("好的，已保存。", true), ("好的，已经记住了12月25日放假一天。", true), ("记住：先备份再删除。", false),
                     ("It has been added to your calendar.", true),
                     ("期末考试已经安排在12月20日上午9点。", false), ("原定的会议已经取消。", false), ("The exam has been scheduled for 20 December.", false),
                     ("你已经把它加到日历了吗？", false), ("这个安排已经过去了。", false),
@@ -472,8 +477,12 @@ internal static partial class Program
                 PromptLanguage.Set("zh");
                 string[] all = ["两个都要", "都加上吧", "没问题，都要", "全部加进日历", "两个都添加到日历", "这两个都加进去", "两个都要，谢谢", "both", "add them all", "Yes, both please",
                     "两个我都要", "我两个都想要", "这俩都帮我加一下", "都给我加上", "I want both", "I'd like both of them", "go ahead and add both",
-                    "这些都加上", "都可以", "add them", "two of them", "两个"];
+                    "这些都加上", "都可以", "add them", "two of them", "两个",
+                    // real window 12-24: four items were read, and these were asked "which one"
+                    "里面的活动帮我都加进日历", "图里的都加", "把图里的安排都加进日历", "上面的事情都记到日历里", "把这张截图里的内容全部加进日历", "活动都要", "海报上的活动全加上吧",
+                    "add all the events in the picture", "put everything in this screenshot on my calendar", "Can you add all the activities for me?", "add every one of them"];
                 string[] notAll = ["12/15 和 12/20 的都要", "第一个和第三个都要", "all right, thanks", "ok that's all", "all good", "都记住了", "那天都排满了",
+                    "把考试都加进日历", "上午的活动都加上", "里面的考试都要", "图里都写了什么", "add all the exams", "add all but one", "活动都取消了", "事情都办完了",
                     "全部都是网课吗", "提醒我明天把作业全部交了", "我都要考试了", "不都要", "都不要", "not both", "都排上午", "两点的都要", "第二个"];
                 // the number said must be the number listed: after three items, "三个都要" is all of them and "两个都要" is not
                 (string Text, int Listed, bool All)[] counted = [("三个都要", 3, true), ("3个都加上", 3, true), ("都要", 3, true), ("all three", 3, true),

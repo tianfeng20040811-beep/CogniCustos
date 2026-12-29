@@ -1,13 +1,16 @@
 ---
 title: Confirm, edit or ignore a proposal
-asks: how do I confirm a proposal; can I edit a proposal; what is to confirm; how do I ignore a proposal; how do I reject a proposal; how do I confirm a proposal in the chat
+asks: how do I confirm a proposal; can I edit a proposal; what is to confirm; how do I ignore a proposal; how do I reject a proposal; how do I confirm a proposal in the chat; how do I undo what I confirmed; how do I take back a study plan I just confirmed; where does it go after I confirm
 order: 50
-about: handling the assistant's proposals: where they are, confirm, change, ignore
+about: handling the assistant's proposals: where they are, confirm, change, ignore, undo after confirming
+where: To confirm (left) → click one → Confirm
+also: why do I have to confirm; how do I undo; how do I undo something; how do I undo a change; what if I confirm something by mistake; I confirmed something by mistake; what if I clicked confirm by mistake
 ---
-The assistant and the automatic reads (mail, web pages, the portal) can only propose; they never change your calendar or tasks directly.
+What the assistant adds and what is read automatically waits for you. A move you ask for is made at once.
 
-1. Proposals are in two places: the card under an answer in the chat, or the **To confirm** page on the left (Today lists the waiting ones too).
-2. On **To confirm**, click one to see the details.
-3. If it is right, click **Confirm**; it is written to the calendar or tasks at once. A card that says it overlaps something is only a reminder; you can still confirm it.
-4. If the time or title is wrong, click **Edit**, correct it, then confirm.
-5. If you do not want it, click **Ignore** and it goes away.
+1. A proposal is a card under an answer, or on the **To confirm** page (Today lists them too).
+2. On **To confirm**, click one for the details.
+3. If it is right, click **Confirm**; it is written at once, even if the card says it overlaps something.
+4. If something is wrong, click **Edit**, correct it, then confirm.
+5. Not wanted: click **Ignore**.
+6. To take it back, click **Undo** beside it, then **Undo now**: what it added goes, what it moved goes back; what you changed since stays unless ticked. Later, use **Undo this group** in the "Recently confirmed" list on **To confirm**.

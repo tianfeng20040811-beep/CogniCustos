@@ -24,7 +24,7 @@ public sealed partial class RuntimeShellDataSource
         }
         catch (Exception ex)
         {
-            return new ReaderNoteSaved(null, ex.Message);
+            return new ReaderNoteSaved(null, PlainErrors.Say(ex));
         }
     }
 }

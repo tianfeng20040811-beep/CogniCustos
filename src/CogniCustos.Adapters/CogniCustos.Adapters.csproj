@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -19,7 +19,10 @@
     <PackageReference Include="Whisper.net.Runtime" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" />
     <PackageReference Include="NAudio.WinMM" />
+    <!-- design 47, 3-7: mp3 and m4a recordings, through the decoders of Windows -->
+    <PackageReference Include="NAudio.Wasapi" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" />
     <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="MailKit" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,16 @@
 {
-  "_about": "Design 39, Z7 R1: third-party components that are not described by a NuGet .nuspec (native libraries copied by build targets, the VC++ runtime, the built-in model). scripts\\third-party-notices.ps1 reads this file. 'files' are paths in the package (forward slashes, * allowed); 'inside' names the NuGet package(s) the files come from, empty when none; 'licenceFile' is a licence text inside that package, copied to licenses\\. Licence names are read from the source page or file, never from memory; see 最新\\实测记录_2026-12-10\\许可核对.txt.",
+  "_about": "Design 39, Z7 R1: third-party components that are not described by a NuGet .nuspec (native libraries copied by build targets, the VC++ runtime, the built-in model). scripts\\third-party-notices.ps1 reads this file. 'files' are paths in the package (forward slashes, * allowed); 'inside' names the NuGet package(s) the files come from, empty when none; 'licenceFile' is a licence text inside that package, copied to licenses\\; 'licenceText' is one kept beside this file. Licence names are read from the source page or file, never from memory; see 最新\\实测记录_2026-12-10\\许可核对.txt.",
   "items": [
+    {
+      "name": "Fluent UI System Icons (Microsoft)",
+      "version": "main branch of 2026-12-24; only the icons in use, put together by scripts/icons/iconfont.py",
+      "files": [],
+      "inside": [],
+      "licenceText": "licences/fluent-system-icons-mit.txt",
+      "licence": "MIT",
+      "source": "https://github.com/microsoft/fluentui-system-icons (Copyright (c) 2020 Microsoft Corporation)",
+      "checked": "2026-12-24"
+    },
     {
       "name": "llama.cpp (ggml, llama, mtmd)",
       "version": "as built for LLamaSharp 0.30.0",
@@ -84,13 +94,40 @@
       "checked": "2026-12-10"
     },
     {
-      "name": "Qwen2.5-1.5B-Instruct-GGUF (q4_k_m), the built-in model",
+      "name": "Qwen2.5-1.5B-Instruct-GGUF (q4_k_m), a model the app downloads",
       "version": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
       "files": [ "models/builtin/qwen2.5-1.5b-instruct-q4_k_m.gguf" ],
       "inside": [],
       "licence": "Apache-2.0",
       "source": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF",
       "checked": "2026-12-10"
+    },
+    {
+      "name": "Small files for Qwen3.5-2B and Qwen3.5-4B (LoRA adapters trained for CogniCustos)",
+      "version": "2026-12",
+      "files": [ "models/builtin/Qwen3.5-2B-Q4_K_M.reader", "models/builtin/Qwen3.5-4B-Q4_K_M.reader", "models/builtin/Qwen3.5-2B-Q4_K_M.talk", "models/builtin/Qwen3.5-4B-Q4_K_M.talk" ],
+      "inside": [],
+      "licence": "Apache-2.0",
+      "source": "https://huggingface.co/Qwen/Qwen3.5-2B",
+      "checked": "2026-12-27"
+    },
+    {
+      "name": "Qwen3.5-2B (Q4_K_M, converted to GGUF by unsloth), the built-in model",
+      "version": "Qwen3.5-2B-Q4_K_M.gguf",
+      "files": [ "models/builtin/Qwen3.5-2B-Q4_K_M.gguf" ],
+      "inside": [],
+      "licence": "Apache-2.0",
+      "source": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF (from https://huggingface.co/Qwen/Qwen3.5-2B)",
+      "checked": "2026-12-26"
+    },
+    {
+      "name": "Qwen3.5-4B (Q4_K_M, converted to GGUF by unsloth), a model the app downloads or carries",
+      "version": "Qwen3.5-4B-Q4_K_M.gguf",
+      "files": [ "models/builtin/Qwen3.5-4B-Q4_K_M.gguf" ],
+      "inside": [],
+      "licence": "Apache-2.0",
+      "source": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF (from https://huggingface.co/Qwen/Qwen3.5-4B)",
+      "checked": "2026-12-26"
     },
     {
       "name": "ONNX Runtime (offline OCR)",
@@ -150,6 +187,16 @@
       "source": "https://huggingface.co/ggerganov/whisper.cpp (weights from https://github.com/openai/whisper, MIT)",
       "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
       "checked": "2026-12-10"
+    },
+    {
+      "name": "Unicode readings of Chinese characters (Unihan, CLDR)",
+      "version": "as in ICU 72.1 of Windows, written by scripts/make-sound-table.py",
+      "files": [],
+      "inside": [],
+      "licenceText": "licences/unicode-license-v3.txt",
+      "licence": "Unicode License V3",
+      "source": "https://www.unicode.org/license.txt",
+      "checked": "2026-12-24"
     }
   ]
 }

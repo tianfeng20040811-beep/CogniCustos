@@ -27,12 +27,15 @@ public sealed class SourceChip : ObservableObject
 
     public string Label => Source.Name;
 
-    public string PageText => Source.Page is { } page ? "· " + string.Format(Localizer.Get("Source.Page"), page) : string.Empty;
+    private bool IsRecording => Source.Origin == KnowledgeOrigin.Recording;
+
+    /// <summary>A recording's text is shown by the minute and says that nobody checked it (design 47, 3-7).</summary>
+    public string PageText => Source.Page is { } page ? "· " + string.Format(Localizer.Get(IsRecording ? "Source.Minute" : "Source.Page"), page) : string.Empty;
 
     public bool HasPage => Source.Page is not null;
 
     public string Tip => _gone ? Localizer.Get("Source.Gone")
-        : Localizer.Get(Source.Page is null ? "Source.Tip.View" : "Source.Tip.Open")
+        : Localizer.Get(IsRecording ? "Source.Tip.Recording" : Source.Page is null ? "Source.Tip.View" : "Source.Tip.Open")
           + (Source.ByMeaning ? "\n" + Localizer.Get("Source.Tip.Meaning") : string.Empty);
 
     public bool IsGone

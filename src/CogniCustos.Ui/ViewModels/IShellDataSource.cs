@@ -7,17 +7,39 @@ namespace CogniCustos.Ui.ViewModels;
 /// </summary>
 /// <summary>One email account as the settings page sees it (address, server, scope).</summary>
 /// <summary>Design 39, Z3: the read texts still stored: mail and web pages.</summary>
-public sealed record ReadTextInfo(int Mails, int Pages)
+/// <param name="Files">Design 55, R29: the files from mail that go with the text, each content once, and their size.</param>
+/// <param name="FilesKept">R29: the files from mail that stay because they are in the knowledge base (M19).</param>
+/// <param name="Copies">12-19 (pending line 1565): copies of the data from before an upgrade; they hold what was read by then and go with it.</param>
+public sealed record ReadTextInfo(int Mails, int Pages, int Files = 0, long FileBytes = 0, int FilesKept = 0, int Copies = 0)
 {
-    public int Total => Mails + Pages;
+    public int Total => Mails + Pages + Files;
+
+    /// <summary>Something would be deleted: a text, a file, or a copy that still holds texts cleared or deleted since.</summary>
+    public bool Any => Total > 0 || Copies > 0;
 }
 
 /// <summary>Design 39, Z3: what a clear did (Busy: a read was running and nothing was done).</summary>
-public sealed record ReadTextClearResult(bool Ok, bool Busy, int Mails, int Pages);
+/// <param name="Copies">The copies from before an upgrade that went too; <paramref name="CopiesLeft"/>: those that could not (a file in use).</param>
+public sealed record ReadTextClearResult(bool Ok, bool Busy, int Mails, int Pages, int Files = 0, long FileBytes = 0, int FilesKept = 0,
+    int Left = 0, int Copies = 0, int CopiesLeft = 0);
 
 /// <param name="SecretUnreadable">Design 39, Z2 (R5): a password is saved for this account but cannot be opened on this computer.</param>
 public sealed record EmailAccountInfo(string Address, string Host, int Port, int LookbackDays, bool UnreadOnly,
-    bool SecretUnreadable = false);
+    bool SecretUnreadable = false)
+{
+    /// <summary>Design 44, R10: a Microsoft account from before; it takes no app password and is not tried.</summary>
+    public bool Microsoft { get; init; }
+
+    /// <summary>Design 44, R3: the server refused the password today; the daily read does not try it again before tomorrow.</summary>
+    public bool SignInFailed { get; init; }
+}
+
+/// <summary>Design 44, R10: a mail provider to pick instead of typing its server.</summary>
+/// <param name="Domain">Addresses ending in this are its own.</param>
+public sealed record MailProviderInfo(string Name, string Host, int Port, string Domain);
+
+/// <summary>Design 44, R12: what signing in to an account came to: None with the mails in the inbox, or why not (4.3).</summary>
+public sealed record MailAccountTest(MailProblem Problem, int Count = 0);
 
 /// <summary>One mailbox folder as the settings page shows it.</summary>
 public sealed record MailFolderInfo(string Account, string Folder, string Mailbox, string Server,
@@ -34,8 +56,17 @@ public sealed record LocalModelOption(string Id, string Title, string Detail, bo
     public bool HasLicenceNote => LicenceNote.Length > 0;
 }
 
-/// <summary>What one update check produced: versions, where the program folder is, and the message.</summary>
-public sealed record UpdateOutcome(bool HasUpdate, string Current, string Latest, string? Folder, string Message);
+/// <summary>How an update check or download ended (the same names as CogniCustos.Core.UpdateState; a check compares the two).</summary>
+public enum UpdateStep
+{
+    UpToDate, Newer, Ready, NoPackage, Offline, TooMany, NoAnswer, NoSpace, Damaged, CannotWrite, Cancelled,
+}
+
+/// <summary>What an update check or download produced. The page words it, so the line follows the interface language.</summary>
+/// <param name="Latest">The newer version, empty when there is none or it is not known.</param>
+/// <param name="Mb">The package's size.</param>
+/// <param name="Program">The new version's program file, once it is there.</param>
+public sealed record UpdateOutcome(UpdateStep Step, string Latest = "", long Mb = 0, string? Program = null, long NeedMb = 0, long FreeMb = 0);
 
 /// <summary>
 /// An assistant answer and the notes that go with it but are not part of it. A request for a
@@ -55,8 +86,17 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
     /// <summary>How the request was sorted and what was done (design 05, L1); null: the stamp alone.</summary>
     public AnswerRoute? Route { get; init; }
 
+    /// <summary>Design 61: the files from mail shown under the answer, by mail; null for none.</summary>
+    public IReadOnlyList<MailFileGroupInfo>? MailFiles { get; init; }
+
+    /// <summary>Design 61, R3 (T133): materials of the same name in the knowledge base, each with its own 打开 into Close reading.</summary>
+    public IReadOnlyList<AnswerSourceInfo>? MailFileMaterials { get; init; }
+
     /// <summary>The card a picture turn staged (design 07); the answer then offers 「去待确认」.</summary>
     public string? PendingReference { get; init; }
+
+    /// <summary>The one of <see cref="Notes"/> that says the cards are not written yet; it goes once every card is decided. Null for none.</summary>
+    public string? WaitingNote { get; init; }
 
     /// <summary>User test 12-06 (#19): buttons under the answer; pressing one sends its label as the student's next message.</summary>
     public IReadOnlyList<string>? Choices { get; init; }
@@ -93,6 +133,14 @@ public sealed record AssistantReply(string Answer, IReadOnlyList<string> Notes, 
     /// the panel leaves out the buttons whose id ends ":ok" or ":drop" (the card has them). Null: no ids known.
     /// </summary>
     public IReadOnlyList<string?>? ChoiceIds { get; init; }
+
+    /// <summary>Design 32, R4: the saved answer and the saved question; null when the turn was not saved.</summary>
+    public long? ConversationId { get; init; }
+    public long? MessageId { get; init; }
+    public long? QuestionId { get; init; }
+
+    /// <summary>Design 32, R5: conversations are saved, but this turn could not be, and why; null otherwise.</summary>
+    public string? NotSaved { get; init; }
 }
 
 /// <summary>[C09] Design 22, R20: a chip's label and its action id (chip:N).</summary>
@@ -114,12 +162,13 @@ public partial interface IShellDataSource
 
     /// <summary>Add an entry. Null on success, else the reason it was refused. <paramref name="link"/>: design 26, R15; null or
     /// empty, no link.</summary>
-    string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null) =>
+    string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null, string? place = null, string? category = null) =>
         CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
 
     /// <summary>Change an entry. Null on success, else the reason it was refused. <paramref name="link"/> (design 26, R15): null
     /// leaves the entry's link as it is, empty removes it.</summary>
-    string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null) =>
+    /// <remarks>The place and the type (design 48, 4-10 and 4-4 R9) go the same way.</remarks>
+    string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null, string? place = null, string? category = null) =>
         CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Unsupported");
 
     /// <summary>Design 26, R19: open a class link in the default browser, after the window asked when it had to (R18). Null on
@@ -167,6 +216,9 @@ public partial interface IShellDataSource
     /// <summary>The fields of a pending item the student may correct before confirming, or null when there are none.</summary>
     PendingDraft? PendingDraftOf(CardItem item) => null;
 
+    /// <summary>Design 48, 4-4 R5: the entry a mail's notice is about, picked on its card by the choice's key. The card stays and holds that change. Null on success.</summary>
+    string? PickMailChange(CardItem item, string key) => CogniCustos.Ui.Localization.Localizer.Get("Revise.Unsupported");
+
     /// <summary>Write the student's corrections into the proposal; it stays pending. Null on success.</summary>
     string? RevisePending(CardItem item, PendingDraft draft) => CogniCustos.Ui.Localization.Localizer.Get("Revise.Unsupported");
 
@@ -177,7 +229,14 @@ public partial interface IShellDataSource
     ChatCardState ChatCardStateOf(string reference) =>
         PendingCard().Items.Any(i => i.Ref == reference) ? ChatCardState.Waiting : ChatCardState.Gone;
 
-    void NoteEdited(CardItem item, string text);
+    /// <summary>The user's rule of 12-24: a change the student asked for is written at once, so its card never stood under To confirm; it is drawn from this. Null for any other.</summary>
+    ChatCardFacts? WrittenCardOf(string reference) => null;
+
+    /// <summary>
+    /// Keep a note of the today page: <paramref name="item"/> with its new text (its title is still the old one), or a new note
+    /// when it is null. Null when it is stored; else the sentence that says why not, and nothing was changed.
+    /// </summary>
+    string? NoteEdited(CardItem? item, string text);
 
     /// <summary>Free-text question from the input box; the whole answer, notes first, as one text.</summary>
     Task<string?> AskAsync(string instruction);
@@ -190,14 +249,20 @@ public partial interface IShellDataSource
     /// <summary>Design 23, R19: the answer alone translated into "zh" or "en"; null when it failed (the original stays).</summary>
     Task<AnswerTranslation?> TranslateAnswerAsync(string answer, string to, string? model) => Task.FromResult<AnswerTranslation?>(null);
 
-    /// <summary>Design 29: the saved speech language ("auto", "zh", "en").</summary>
+    /// <summary>Design 29: the saved speech language ("auto", "zh", "en", "ms").</summary>
     string SpeechLanguage() => "auto";
 
     /// <summary>Design 29: the speech language chosen in Settings; used from the next dictation.</summary>
     void SetSpeechLanguage(string language) { }
 
+    /// <summary>Design 60, R5: Whisper small is downloaded. While it is not, Windows listens and a miss says where to get it.</summary>
+    bool SpeechModelHere() => true;
+
     /// <summary>Design 29, R15 ①: the words for the next dictation's prompt: the reader's title and page (null elsewhere).</summary>
     void SetVoiceTerms(string? documentTitle, string? pageText) { }
+
+    /// <summary>Design 47, 3-6: what dictation heard, with the known words that sound the same put right (狂选 → 框选).</summary>
+    VoiceFix FixHeard(string heard) => new(heard, []);
 
     async Task<AssistantReply?> AskReplyAsync(string instruction)
     {
@@ -257,7 +322,8 @@ public partial interface IShellDataSource
     string? RecommendedLocalModelId() => null;
 
     /// <summary>Download one chosen model. Null on success, else the reason.</summary>
-    string? InstallLocalModel(string id, IProgress<double> progress) => InstallBuiltIn(progress);
+    /// <param name="ct">Design 50, C6: the student pressed 「取消下载」; nothing is left behind.</param>
+    string? InstallLocalModel(string id, IProgress<double> progress, CancellationToken ct = default) => InstallBuiltIn(progress);
 
     /// <summary>
     /// Whether the built-in picture-text reader (PP-OCRv3) is installed. It is not bundled with
@@ -291,9 +357,13 @@ public partial interface IShellDataSource
     /// <summary>The running build's version, as "major.minor.build".</summary>
     string AppVersion() => string.Empty;
 
-    /// <summary>Checks the project's releases and downloads a newer build.</summary>
-    Task<UpdateOutcome> CheckForUpdatesAsync() =>
-        Task.FromResult(new UpdateOutcome(false, string.Empty, string.Empty, null, string.Empty));
+    /// <summary>Asks the project's releases page for a newer version; downloads nothing.</summary>
+    Task<UpdateOutcome> CheckForUpdatesAsync(CancellationToken ct = default) =>
+        Task.FromResult(new UpdateOutcome(UpdateStep.UpToDate));
+
+    /// <summary>Downloads and unpacks the version the last check found (0..1; 1 while it is being checked and unpacked).</summary>
+    Task<UpdateOutcome> DownloadUpdateAsync(IProgress<double>? progress = null, CancellationToken ct = default) =>
+        Task.FromResult(new UpdateOutcome(UpdateStep.UpToDate));
 
     /// <summary>Delete the bundled model's files. Null on success, else the reason.</summary>
     string? DeleteBuiltIn(out string message);
@@ -367,8 +437,18 @@ public partial interface IShellDataSource
     /// <summary>Import accounts Thunderbird already knows. Returns a status line.</summary>
     string ImportEmailAccounts();
 
-    /// <summary>Really connect to the IMAP server; returns a status line.</summary>
-    (bool Ok, string Message) TestEmailAccount(string address);
+    /// <summary>Design 44, R12: signs in with the saved password and out again; reads no mail.</summary>
+    Task<MailAccountTest> TestEmailAccountAsync(string address) => Task.FromResult(new MailAccountTest(MailProblem.NotAvailable));
+
+    /// <summary>Design 44, R10: the providers to pick from; one can always type a server.</summary>
+    IReadOnlyList<MailProviderInfo> MailProviders() => [];
+
+    /// <summary>Design 44, R5: accounts saved before the app read mail with them are read now, with "unread only" turned off; said until 知道了.</summary>
+    bool MailAccountsNote() => false;
+
+    void DismissMailAccountsNote()
+    {
+    }
 
     IReadOnlyList<string> WebSources();
 
@@ -379,6 +459,9 @@ public partial interface IShellDataSource
     string FetchWebNow();
 
     string? AddWebSource(string url);
+
+    /// <summary>After an address was added: one sentence about it (its domain is not allowed yet); null for the plain "added".</summary>
+    string? WebSourceNote => null;
 
     bool RemoveWebSource(string url);
 
@@ -452,8 +535,10 @@ public partial interface IShellDataSource
     Task<ImageInputInfo> ImageInputStatusAsync() => Task.FromResult(ImageInputInfo.Unsupported);
 
     /// <summary>One message with a picture (PNG bytes, already scaled): read on this computer first, then answered.</summary>
+    /// <param name="pictureName">Design 32, R6: the picture's file name, saved with the message.</param>
+    /// <param name="pasted">Design 48, 4-9, R3: it came from the clipboard, a screenshot just taken, so 明天 in it counts from today when it shows no time.</param>
     Task<AssistantReply?> AskWithImageAsync(string instruction, byte[] png,
-        IProgress<ImageAskProgress>? progress = null, CancellationToken ct = default) =>
+        IProgress<ImageAskProgress>? progress = null, CancellationToken ct = default, string? pictureName = null, bool pasted = false) =>
         Task.FromResult<AssistantReply?>(new AssistantReply(CogniCustos.Ui.Localization.Localizer.Get("Composer.Image.Unsupported"), []));
 
     // ---------- where portal course files are saved (real portal check, 12-06) ----------
@@ -464,6 +549,12 @@ public partial interface IShellDataSource
     string? SetPortalFilesRoot(string? folder) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Unsupported");
 
     string? SetPortalCourseFolder(string code, string? folder) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Unsupported");
+
+    /// <summary>Which courses the portal has now (right after a sign-in, 12-29); null when that could not be seen.</summary>
+    Task<IReadOnlyList<string>?> PortalFindCoursesAsync() => Task.FromResult<IReadOnlyList<string>?>(null);
+
+    /// <summary>The courses to read, codes with commas between them (12-29); empty is every course. Null on success, else why not.</summary>
+    string? SetPortalCoursesRead(string typed) => CogniCustos.Ui.Localization.Localizer.Get("Portal.Files.Unsupported");
 
     /// <summary>Opens a folder in the file manager, with one file selected when given.</summary>
     void OpenFolder(string folder, string? selectFile) { }
@@ -484,6 +575,20 @@ public partial interface IShellDataSource
     /// <summary>The student pressed confirm: everything this preview read successfully goes into the knowledge base.</summary>
     Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, CancellationToken ct = default) =>
         Task.FromResult(new KnowledgeImportResult([], [], CogniCustos.Ui.Localization.Localizer.Get("Knowledge.Error.Unsupported")));
+
+    /// <summary>
+    /// Design 55, R22: as <see cref="KnowledgeImportAsync(string, CancellationToken)"/>, with the student's answer to 「云端模型也可以看」
+    /// for the files that came with a mail; the others keep the default.
+    /// </summary>
+    Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, bool cloudForMail, CancellationToken ct = default) =>
+        KnowledgeImportAsync(previewId, ct);
+
+    /// <summary>
+    /// Design 46, 2-4 R1: with the ticks 「这是教材」. <paramref name="textbooks"/>: the paths of the files that are textbooks; the other files of
+    /// this preview are not. <paramref name="cloudForMail"/>: null when no file came with a mail.
+    /// </summary>
+    Task<KnowledgeImportResult> KnowledgeImportAsync(string previewId, bool? cloudForMail, IReadOnlySet<string> textbooks, CancellationToken ct = default) =>
+        cloudForMail is { } cloud ? KnowledgeImportAsync(previewId, cloud, ct) : KnowledgeImportAsync(previewId, ct);
 
     void KnowledgeDiscard(string previewId) { }
 
@@ -723,7 +828,7 @@ public partial interface IShellDataSource
 
     /// <summary>
     /// Read the portal once and stage the cards, off the UI thread: only the portal's own site, at most
-    /// 24 pages and 60 requests. A portal problem is in the result, never thrown; a cancelled read
+    /// 96 pages and 240 requests. A portal problem is in the result, never thrown; a cancelled read
     /// stages nothing.
     /// </summary>
     Task<PortalReadResult> PortalReadAsync(IProgress<PortalReadProgress>? progress = null,
@@ -742,6 +847,9 @@ public partial interface IShellDataSource
 
     /// <summary>Design 39, Z3 (R1): how many read mail (N) and web pages (M) still have their text stored.</summary>
     ReadTextInfo ReadTextStored() => new(0, 0);
+
+    /// <summary>A copy of the data from before an upgrade is kept; clearing read text or portal content removes it too, and says so first.</summary>
+    bool HasUpgradeBackup => false;
 
     /// <summary>
     /// Design 39, Z3 (R2, R5): delete that text for good; the cards keep their head and end with <paramref name="marker"/>.
@@ -844,6 +952,10 @@ public partial interface IShellDataSource
 
     Task<MailReadResult> MailReadAsync(CancellationToken ct = default) => Task.FromResult(MailReadResult.NotWired);
 
+    /// <summary>Design 48, 4-6 e: the same two reads, saying which mail is being read and how many there are.</summary>
+    Task<MailReadResult> MailReadAsync(bool recheck, IProgress<(int Done, int Total)> progress, CancellationToken ct = default) =>
+        recheck ? MailRecheckAsync(ct) : MailReadAsync(ct);
+
     /// <summary>Saves (or clears, with null) the mail folder; None: saved. Does not read.</summary>
     MailProblem SetMailFolder(string? path) => MailProblem.NotAvailable;
 
@@ -857,6 +969,36 @@ public partial interface IShellDataSource
     ImportantAddResult AddImportantSender(string raw) => ImportantAddResult.NotAvailable;
     bool RemoveImportantSender(string entry) => false;
 
+    // design 48, 4-6 a: mail files on this computer are read when mail arrives
+    bool MailWatch() => false;
+    void SetMailWatch(bool on) { }
+
+    /// <summary>Called from a timer; looks once a minute. True: new mail was written and its file has been still for a minute.</summary>
+    Task<bool> MailArrivedAsync(DateTime now, CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>Reads the mail files on this computer, no account.</summary>
+    Task<MailReadResult> MailReadArrivedAsync(IProgress<(int Done, int Total)> progress, CancellationToken ct = default) => MailReadAsync(false, progress, ct);
+
+    // design 48, 4-6 b: senders whose mails are not read (addresses and @domains; the list is only in the settings file)
+    IReadOnlyList<string> NotReadSenders() => [];
+    NotReadAddResult AddNotReadSender(string raw) => NotReadAddResult.NotAvailable;
+    bool RemoveNotReadSender(string entry) => false;
+
+    // design 48, 4-6 c: the student's own words for advertising (subject and sender's name only)
+    IReadOnlyList<string> AdWords() => [];
+    AdWordAddResult AddAdWord(string raw) => AdWordAddResult.NotAvailable;
+    bool RemoveAdWord(string word) => false;
+
+    // design 48, 4-6 d: tags on mail from unknown senders, by a rule and the model on this computer
+    /// <summary>After a read, in the background: how many mails got a tag.</summary>
+    Task<int> MailGuessAsync(CancellationToken ct = default) => Task.FromResult(0);
+    IReadOnlyList<string> TrustedMailSenders() => [];
+    bool TrustMailSender(string address) => false;
+    bool ForgetTrustedMailSender(string address) => false;
+
+    /// <summary>For each sender, whether a mail card may offer 「以后不读这个发件人」: an address, on neither list.</summary>
+    IReadOnlyList<bool> CanStopReading(IReadOnlyList<(string Name, string Address)> senders) => senders.Select(_ => false).ToList();
+
     /// <summary>R6: 180 days ago to today; false when refused.</summary>
     bool SetImportantSince(DateTime date) => false;
 
@@ -866,6 +1008,12 @@ public partial interface IShellDataSource
     /// <summary>R14–R19: one sorting round on the model on this computer; null when one is already running or nothing is wired.</summary>
     Task<MailDigestInfo?> MailDigestAsync(IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default) =>
         Task.FromResult<MailDigestInfo?>(null);
+
+    /// <summary>
+    /// Design 49, 5-2 R9: writes one kept summary again in the interface language; the mail as it is now, or null when nothing was
+    /// written (the old summary stays).
+    /// </summary>
+    Task<MailListedInfo?> RewriteMailSummaryAsync(string mailKey, CancellationToken ct = default) => Task.FromResult<MailListedInfo?>(null);
 
     /// <summary>R26: the list's entries with their mails since the start date.</summary>
     IReadOnlyList<MailSenderGroup> MailBySender() => [];

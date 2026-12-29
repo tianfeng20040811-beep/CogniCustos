@@ -6,12 +6,15 @@ namespace CogniCustos.Core;
 /// The database was written by a newer build than this one: it is left untouched, and the app says so in
 /// one sentence instead of failing at start-up (01 section 6).
 /// </summary>
-public sealed class DatabaseTooNewException(int found, int supported)
+public sealed class DatabaseTooNewException(int found, int supported, string? file = null)
     : InvalidOperationException($"database schema v{found} is newer than this build (v{supported})")
 {
     public int Found { get; } = found;
 
     public int Supported { get; } = supported;
+
+    /// <summary>The database file, so the app can say whether a copy from before the upgrade is kept beside it.</summary>
+    public string? DatabaseFile { get; } = file;
 }
 
 /// <summary>
@@ -26,15 +29,44 @@ public sealed class DatabaseTooNewException(int found, int supported)
 public static class SqliteSchema
 {
     /// <summary>Bump this and add a step below; never edit a released step.</summary>
-    public const int Version = 20;
+    public const int Version = 31;
 
     public static void EnsureUpgraded(SqliteConnection conn)
     {
         var version = UserVersion(conn);
-        if (version > Version) throw new DatabaseTooNewException(version, Version);
+        if (version > Version) throw new DatabaseTooNewException(version, Version, conn.DataSource);
 
         if (version == Version) return;
 
+        var kept = DatabaseBackups.BeforeUpgrade(conn, version) ? DatabaseBackups.List(conn.DataSource).FirstOrDefault(b => b.Version == version)?.Path : null;
+        try
+        {
+            RunSteps(conn, version);
+        }
+        catch (Exception) when (kept is not null)
+        {
+            // the transaction has taken every step back and the number is the old one; this makes sure, and the caller still hears
+            // of the failure, so the app does not open on half an upgrade (it says that the data was not changed)
+            PutBackIfChanged(conn, version, kept);
+            throw;
+        }
+    }
+
+    /// <summary>The ruling of 12-19 (pending line 1565): after an upgrade that failed the database is as it was, at its old number.</summary>
+    private static void PutBackIfChanged(SqliteConnection conn, int version, string kept)
+    {
+        try
+        {
+            if (UserVersion(conn) != version || version < 27 && Columns(conn, "schedule_blocks").Contains("place")) UpgradeBackup.PutBack(conn, kept);
+        }
+        catch (Exception)
+        {
+            // the file cannot be read or written at all: the copy stays beside it
+        }
+    }
+
+    private static void RunSteps(SqliteConnection conn, int version)
+    {
         using var tx = conn.BeginTransaction();
 
         if (version < 1) Step1Baseline(conn);
@@ -57,6 +89,18 @@ public static class SqliteSchema
         if (version < 18) Step18SearchHistory(conn);
         if (version < 19) Step19ImportantSenders(conn);
         if (version < 20) Step20ScheduleLink(conn);
+        // design 52, section 4: each post-course item has its number; a number whose line is not merged yet is an empty step
+        if (version < 21) Step21Conversations(conn);
+        if (version < 22) Step22ReminderNotified(conn);
+        if (version < 23) Step23Spare(conn);
+        if (version < 24) Step24FindBetter(conn);
+        if (version < 25) Step25Practice(conn);
+        if (version < 26) Step26Cards(conn);
+        if (version < 27) Step27SchedulePlace(conn);
+        if (version < 28) Step28ProposalWrites(conn);
+        if (version < 29) Step29KeptFor49(conn);
+        if (version < 30) Step30MailTagAndLinks(conn);
+        if (version < 31) Step31ScheduleCategory(conn);
 
         Exec(conn, $"PRAGMA user_version = {Version};");
         tx.Commit();
@@ -527,6 +571,315 @@ public static class SqliteSchema
     private static void Step20ScheduleLink(SqliteConnection conn)
     {
         if (!Columns(conn, "schedule_blocks").Contains("link")) Exec(conn, "ALTER TABLE schedule_blocks ADD COLUMN link TEXT NULL;");
+    }
+
+    /// <summary>
+    /// Design 32 (1-5): the saved conversations with the assistant, one row per conversation and one per message. A log of this
+    /// computer like search_history, so no provenance columns: the role says who wrote a row. Nothing here is cited or indexed.
+    /// </summary>
+    private static void Step21Conversations(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS conversations (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                title       TEXT NOT NULL,
+                title_by    TEXT NOT NULL,
+                created_at  TEXT NOT NULL,
+                updated_at  TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at);
+            CREATE TABLE IF NOT EXISTS conversation_messages (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id  INTEGER NOT NULL,
+                seq              INTEGER NOT NULL,
+                role             TEXT NOT NULL,
+                text             TEXT NOT NULL,
+                extra            TEXT NULL,
+                created_at       TEXT NOT NULL,
+                starred          INTEGER NOT NULL DEFAULT 0,
+                note             TEXT NULL,
+                note_at          TEXT NULL,
+                UNIQUE (conversation_id, seq)
+            );
+            CREATE INDEX IF NOT EXISTS idx_conversation_messages_starred ON conversation_messages(id) WHERE starred = 1;
+            """);
+    }
+
+    /// <summary>
+    /// A test data folder made while step 21 was still empty (design 52, section 4) is past 21 without the two tables; they are made
+    /// once here. A file with the tables is only read, so this also works on a file that cannot be written.
+    /// </summary>
+    internal static void EnsureConversations(SqliteConnection conn)
+    {
+        if (Columns(conn, "conversation_messages").Count > 0) return;
+        Step21Conversations(conn);
+    }
+
+    /// <summary>
+    /// Design 45, 1-3 R6: a reminder sent as a Windows notification is kept by key, so a restart does not send it again. A key
+    /// can now be sent and not dismissed, so the table is built again with both times optional; the dismissals are copied over.
+    /// </summary>
+    private static void Step22ReminderNotified(SqliteConnection conn)
+    {
+        var columns = Columns(conn, "reminder_log");
+        if (columns.Contains("notified_at")) return;
+        if (columns.Count == 0)
+        {
+            Exec(conn, """
+                CREATE TABLE IF NOT EXISTS reminder_log (
+                    key           TEXT PRIMARY KEY,
+                    dismissed_at  TEXT NULL,
+                    notified_at   TEXT NULL
+                );
+                """);
+            return;
+        }
+
+        Exec(conn, """
+            CREATE TABLE reminder_log_v22 (
+                key           TEXT PRIMARY KEY,
+                dismissed_at  TEXT NULL,
+                notified_at   TEXT NULL
+            );
+            INSERT INTO reminder_log_v22 (key, dismissed_at) SELECT key, dismissed_at FROM reminder_log;
+            DROP TABLE reminder_log;
+            ALTER TABLE reminder_log_v22 RENAME TO reminder_log;
+            """);
+    }
+
+    /// <summary>Design 52, section 4: spare. Stays empty if nobody needs it; numbers are never taken back.</summary>
+    private static void Step23Spare(SqliteConnection conn)
+    {
+    }
+
+    /// <summary>
+    /// Post-course stage 2 (design 46; 2-1, 2-3, 2-4 and design 55 share this number, design 52 section 4). Until the stage is
+    /// merged its tables may still grow here, so a test data folder made before a merge is made again after it.
+    /// 2-3 R1: a material's file size and SHA-256 when it was read; older rows stay NULL until the file is first seen.
+    /// 2-3 R4: a review point the new version has on another page keeps the page it was on (was_page); one the new version
+    /// does not have is marked (not_found), never removed.
+    /// </summary>
+    private static void Step24FindBetter(SqliteConnection conn)
+    {
+        var have = Columns(conn, "kb_documents");
+        if (!have.Contains("bytes")) Exec(conn, "ALTER TABLE kb_documents ADD COLUMN bytes INTEGER NULL;");
+        if (!have.Contains("sha256")) Exec(conn, "ALTER TABLE kb_documents ADD COLUMN sha256 TEXT NULL;");
+        // design 55, R22: 0 keeps a material for the models on this computer; everything stored before may be read by a cloud model
+        if (!have.Contains("cloud")) Exec(conn, "ALTER TABLE kb_documents ADD COLUMN cloud INTEGER NOT NULL DEFAULT 1;");
+
+        var review = Columns(conn, "review_items");
+        if (!review.Contains("was_page")) Exec(conn, "ALTER TABLE review_items ADD COLUMN was_page INTEGER NULL;");
+        if (!review.Contains("not_found")) Exec(conn, "ALTER TABLE review_items ADD COLUMN not_found INTEGER NOT NULL DEFAULT 0;");
+
+        // design 55, section 4: the files of the mails, one row per file of a mail; the content, once taken, is under mail-files
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS mail_files (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                mail_key       TEXT NOT NULL,
+                ord            INTEGER NOT NULL,
+                name           TEXT NOT NULL,
+                kind           TEXT NOT NULL,
+                bytes          INTEGER NOT NULL DEFAULT 0,
+                in_text        INTEGER NOT NULL DEFAULT 0,
+                state          TEXT NOT NULL DEFAULT 'listed',
+                reason         TEXT NULL,
+                sha256         TEXT NULL,
+                path           TEXT NULL,
+                taken_at       TEXT NULL,
+                dates_found    INTEGER NULL,
+                partition      TEXT NOT NULL DEFAULT 'raw',
+                author         TEXT NOT NULL DEFAULT 'mail',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'original',
+                UNIQUE (mail_key, ord)
+            );
+            CREATE INDEX IF NOT EXISTS idx_mail_files_sha ON mail_files(sha256);
+            CREATE INDEX IF NOT EXISTS idx_mail_files_path ON mail_files(path);
+            """);
+        // design 46, 2-4 R6: the terms of the textbooks. source: 0 glossary, 1 sentence, 2 index; said_*: the translation of one, asked for once
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS terms (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                doc_id         INTEGER NOT NULL,
+                word           TEXT NOT NULL,
+                form           TEXT NOT NULL,
+                brief          TEXT NOT NULL DEFAULT '',
+                meaning        TEXT NOT NULL,
+                page           INTEGER NOT NULL,
+                source         INTEGER NOT NULL,
+                said_word      TEXT NULL,
+                said_form      TEXT NULL,
+                said_meaning   TEXT NULL,
+                said_lang      TEXT NULL,
+                said_model     TEXT NULL,
+                partition      TEXT NOT NULL DEFAULT 'kb',
+                author         TEXT NOT NULL DEFAULT 'book',
+                source_ref     TEXT NULL,
+                representation TEXT NOT NULL DEFAULT 'original'
+            );
+            CREATE INDEX IF NOT EXISTS idx_terms_form ON terms(form);
+            CREATE INDEX IF NOT EXISTS idx_terms_brief ON terms(brief);
+            CREATE INDEX IF NOT EXISTS idx_terms_doc ON terms(doc_id);
+            """);
+        if (Columns(conn, "mail_messages") is { Count: > 0 } mail)
+        {
+            if (!mail.Contains("sender_flag")) Exec(conn, "ALTER TABLE mail_messages ADD COLUMN sender_flag TEXT NULL;");
+            if (!mail.Contains("marked")) Exec(conn, "ALTER TABLE mail_messages ADD COLUMN marked TEXT NULL;");
+            // design 55, R15, R16: where the card's date came from when a file of the mail gave it (JSON, MailFileDate)
+            if (!mail.Contains("date_from")) Exec(conn, "ALTER TABLE mail_messages ADD COLUMN date_from TEXT NULL;");
+            // design 55, R26: the mail's cloud-drive links (JSON, MailCloudLink); cleared with the mail's text (ruling ㉞)
+            if (!mail.Contains("cloud_links")) Exec(conn, "ALTER TABLE mail_messages ADD COLUMN cloud_links TEXT NULL;");
+        }
+    }
+
+    /// <summary>
+    /// Design 47, 3-1: practice rounds and the questions answered in them; <c>kind</c> 'reading' (3-2, R5) for the few asked right after an
+    /// explanation, which are not a round. Also run by <see cref="PracticeStore"/> when it opens: a data
+    /// folder used with a build from before this step was filled in has passed number 25 already.
+    /// </summary>
+    internal static void Step25Practice(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS practice_rounds (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                path        TEXT NOT NULL,
+                sha256      TEXT NOT NULL DEFAULT '',
+                title       TEXT NOT NULL,
+                kind        TEXT NOT NULL DEFAULT 'round',
+                started_at  TEXT NOT NULL,
+                finished_at TEXT NULL
+            );
+            """);
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS practice_items (
+                id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                round_id INTEGER NOT NULL,
+                page     INTEGER NOT NULL,
+                kind     TEXT NOT NULL,
+                question TEXT NOT NULL,
+                options  TEXT NOT NULL DEFAULT '[]',
+                answer   TEXT NOT NULL,
+                quote    TEXT NOT NULL,
+                given    TEXT NOT NULL DEFAULT '',
+                result   TEXT NOT NULL,
+                own_call INTEGER NOT NULL DEFAULT 0,
+                bad      INTEGER NOT NULL DEFAULT 0,
+                seconds  INTEGER NOT NULL DEFAULT 0,
+                made_by  TEXT NOT NULL DEFAULT 'program'
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_practice_rounds_path ON practice_rounds(path);");
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_practice_items_round ON practice_items(round_id);");
+    }
+
+    /// <summary>
+    /// Design 47, 3-3 R8: quick cards. <c>pair_*</c> hold the second word of a comparison with its own page and sentence. Also run by
+    /// <see cref="CardStore"/> when it opens: a data folder used with a build from before this step was filled in has passed number 26 already.
+    /// </summary>
+    internal static void Step26Cards(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS cards (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                path       TEXT NOT NULL,
+                sha256     TEXT NOT NULL DEFAULT '',
+                title      TEXT NOT NULL,
+                page       INTEGER NOT NULL,
+                term       TEXT NOT NULL,
+                line       TEXT NOT NULL,
+                quote      TEXT NOT NULL,
+                hint       TEXT NOT NULL DEFAULT '',
+                pair_of    TEXT NULL,
+                pair_page  INTEGER NOT NULL DEFAULT 0,
+                pair_quote TEXT NOT NULL DEFAULT '',
+                state      TEXT NOT NULL DEFAULT 'new',
+                edited     INTEGER NOT NULL DEFAULT 0,
+                made_by    TEXT NOT NULL DEFAULT 'program',
+                created_at TEXT NOT NULL
+            );
+            """);
+        Exec(conn, "CREATE INDEX IF NOT EXISTS idx_cards_path ON cards(path);");
+    }
+
+    /// <summary>
+    /// Post-course stage 4 (design 48; 4-10, 4-4 and 4-5 share this number, design 52 section 4). Until the stage is merged its
+    /// columns may still grow here, so a test data folder made before a merge is made again after it.
+    /// 4-10 R1: a calendar entry's place in its own column. The place an older entry carries at the end of its title
+    /// ("…（地点：X）", "… (place: X)", <see cref="PlannerTools.SplitPlace"/>) is taken off into it, archived rows too; a title it
+    /// cannot split stays as it is. The step runs once (user_version), so nothing is split twice.
+    /// </summary>
+    private static void Step27SchedulePlace(SqliteConnection conn)
+    {
+        if (Columns(conn, "schedule_blocks").Contains("place")) return;
+        Exec(conn, "ALTER TABLE schedule_blocks ADD COLUMN place TEXT NULL;");
+
+        var split = new List<(long Id, string Title, string Place)>();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, title FROM schedule_blocks;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (reader.IsDBNull(1)) continue;
+                var (title, place) = PlannerTools.SplitPlace(reader.GetString(1));
+                if (place is not null && title.Length > 0) split.Add((reader.GetInt64(0), title, place));
+            }
+        }
+
+        foreach (var (id, title, place) in split)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE schedule_blocks SET title = $t, place = $p WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$t", title);
+            cmd.Parameters.AddWithValue("$p", place);
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// Post-course 4-3 (design 48, R1): the rows a confirmed proposal wrote and how each looked right after, so the group can be taken
+    /// back; and when it was. A proposal confirmed before this step has no rows here and no undo (R8).
+    /// </summary>
+    private static void Step28ProposalWrites(SqliteConnection conn)
+    {
+        Exec(conn, """
+            CREATE TABLE IF NOT EXISTS proposal_writes (
+                proposal_id TEXT NOT NULL,
+                ord         INTEGER NOT NULL,
+                table_name  TEXT NOT NULL,
+                row_id      INTEGER NOT NULL,
+                op          TEXT NOT NULL,
+                copy_id     INTEGER NULL,
+                after       TEXT NOT NULL,
+                PRIMARY KEY (proposal_id, ord)
+            );
+            """);
+        if (!Columns(conn, "proposals").Contains("undone_at")) Exec(conn, "ALTER TABLE proposals ADD COLUMN undone_at TEXT NULL;");
+    }
+
+    /// <summary>Design 52, section 4: kept for 4-9 (post-course stage 4, tf/post-s4b). Empty here; the real step takes its place when that line is merged.</summary>
+    private static void Step29KeptFor49(SqliteConnection conn)
+    {
+    }
+
+    /// <summary>
+    /// Design 48. 4-6 d: what the model or the rule took a mail from an unknown sender for (<see cref="MailGuess"/>); NULL: not looked at.
+    /// 4-5 R1: the class link a portal item and a task carry.
+    /// </summary>
+    private static void Step30MailTagAndLinks(SqliteConnection conn)
+    {
+        foreach (var (table, column) in new[] { ("mail_messages", "guess"), ("portal_events", "link"), ("tasks", "link") })
+            if (Columns(conn, table) is { Count: > 0 } have && !have.Contains(column)) Exec(conn, $"ALTER TABLE {table} ADD COLUMN {column} TEXT NULL;");
+    }
+
+    /// <summary>
+    /// Post-course 4-4 (design 48, R9): what a calendar entry is (<see cref="ScheduleCategory"/>). Old entries stay without one: nothing is
+    /// guessed from a title. Design 52 had it share step 27, but test folders are at 27 already, so it takes the first number no other line has.
+    /// </summary>
+    private static void Step31ScheduleCategory(SqliteConnection conn)
+    {
+        if (!Columns(conn, "schedule_blocks").Contains("category")) Exec(conn, "ALTER TABLE schedule_blocks ADD COLUMN category TEXT NULL;");
     }
 
     /// <summary>Global search (三层规划 十.2): the terms searched recently, on this computer only.</summary>

@@ -18,7 +18,21 @@ public sealed partial class DemoShellDataSource
         var root = _portalRoot ?? DemoPortalRoot;
         return new PortalFilesInfo(root, _portalRoot is null, DemoCourses.Select(c =>
             new PortalCourseFolder(c.Code, c.Name, _portalCourseFolders.GetValueOrDefault(c.Code) ?? System.IO.Path.Combine(root, c.Name),
-                _portalCourseFolders.ContainsKey(c.Code))).ToList());
+                _portalCourseFolders.ContainsKey(c.Code)) { Read = _portalOnly.Count == 0 || _portalOnly.Any(o => Fits(o, c.Code)) }).ToList())
+        {
+            Only = string.Join(", ", _portalOnly), OnlyUnknown = _portalOnly.Where(o => !DemoCourses.Any(c => Fits(o, c.Code))).ToList(),
+        };
+    }
+
+    private List<string> _portalOnly = [];
+
+    private static bool Fits(string typed, string code) => code.StartsWith(typed, StringComparison.OrdinalIgnoreCase);
+
+    public string? SetPortalCoursesRead(string typed)
+    {
+        _portalOnly = typed.Split([',', '，', '、', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(t => t.ToUpperInvariant()).Distinct().ToList();
+        return null;
     }
 
     public string? SetPortalFilesRoot(string? folder)

@@ -96,7 +96,7 @@ public sealed class SqliteTaskStore : ITaskStore
             case "long" or "长期" or "long-term":
                 normalized = "long";
                 return true;
-            case "mid" or "中期" or "mid-term" or "medium":
+            case "mid" or "中期" or "mid-term" or "medium-term" or "medium":
                 normalized = "mid";
                 return true;
             case "short" or "短期" or "short-term":
@@ -263,22 +263,28 @@ public sealed class SqliteScheduleStore : IScheduleStore
         return conn;
     }
 
-    public Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default, string? link = null)
+    public Task<int> AddAsync(string date, string start, string end, string title, int? taskId, CancellationToken ct = default, string? link = null,
+        string? place = null, string? category = null)
     {
         using var conn = Open();
-        return Task.FromResult(Add(conn, null, date, start, end, title, taskId, link));
+        return Task.FromResult(Add(conn, null, date, start, end, title, taskId, link, place, category));
     }
 
-    /// <summary>Transactional form: joins the change set's transaction when one is given. A link that is not an address is stored as none.</summary>
+    /// <summary>
+    /// Transactional form: joins the change set's transaction when one is given. A link that is not an address is stored as none;
+    /// so is a blank place (design 48, 4-10).
+    /// </summary>
     internal int Add(Microsoft.Data.Sqlite.SqliteConnection conn, System.Data.Common.DbTransaction? tx,
-        string date, string start, string end, string title, int? taskId, string? link = null)
+        string date, string start, string end, string title, int? taskId, string? link = null, string? place = null, string? category = null)
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = (Microsoft.Data.Sqlite.SqliteTransaction?)tx;
         cmd.CommandText = """
-            INSERT INTO schedule_blocks(date, start, end, title, task_id, link) VALUES ($d, $s, $e, $t, $id, $link);
+            INSERT INTO schedule_blocks(date, start, end, title, task_id, link, place, category) VALUES ($d, $s, $e, $t, $id, $link, $place, $category);
             SELECT last_insert_rowid();
             """;
+        cmd.Parameters.AddWithValue("$place", (object?)PlaceOrNull(place) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$category", (object?)ScheduleCategory.OrNull(category) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$d", date);
         cmd.Parameters.AddWithValue("$s", start);
         cmd.Parameters.AddWithValue("$e", end);
@@ -297,7 +303,7 @@ public sealed class SqliteScheduleStore : IScheduleStore
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT id, date, start, end, title, task_id, link FROM schedule_blocks
+            SELECT id, date, start, end, title, task_id, link, place, category FROM schedule_blocks
             WHERE archived_at IS NULL AND date >= $from AND date <= $to
             ORDER BY date ASC, start ASC;
             """;
@@ -313,9 +319,36 @@ public sealed class SqliteScheduleStore : IScheduleStore
                 reader.GetString(3),
                 reader.GetString(4),
                 reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6)));
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
         }
         return Task.FromResult<IReadOnlyList<ScheduleBlock>>(list);
+    }
+
+    /// <summary>Design 48, 4-10: a place as it is stored: trimmed, and none when blank.</summary>
+    internal static string? PlaceOrNull(string? place) => string.IsNullOrWhiteSpace(place) ? null : place.Trim();
+
+    /// <summary>Design 48, 4-10 R3: sets or (null, blank) clears the place of a block that is not archived.</summary>
+    public Task<bool> SetPlaceAsync(int id, string? place, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE schedule_blocks SET place = $place WHERE id = $id AND archived_at IS NULL;";
+        cmd.Parameters.AddWithValue("$place", (object?)PlaceOrNull(place) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$id", id);
+        return Task.FromResult(cmd.ExecuteNonQuery() == 1);
+    }
+
+    /// <summary>Design 48, 4-4 R9: sets or (null, empty) clears what a block is; one that is archived stays as it was.</summary>
+    public Task<bool> SetCategoryAsync(int id, string? category, CancellationToken ct = default)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE schedule_blocks SET category = $c WHERE id = $id AND archived_at IS NULL;";
+        cmd.Parameters.AddWithValue("$c", (object?)ScheduleCategory.OrNull(category) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$id", id);
+        return Task.FromResult(cmd.ExecuteNonQuery() == 1);
     }
 
     /// <summary>Design 26, R14, R15: sets or (null, empty) clears the link of a block that is not archived.</summary>

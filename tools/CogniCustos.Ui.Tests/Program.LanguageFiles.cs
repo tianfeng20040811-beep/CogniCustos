@@ -16,7 +16,12 @@ internal static partial class Program
     private static readonly string[] PlaceholderAllowed = ["Plan.Guidance.More", "Plan.Names.More"];
     private static readonly string[] ChineseInEnglishAllowed = ["Lang.Chinese", "Lang.Code.Zh"];
     /// <summary>The same in both languages on purpose: an address, not words.</summary>
-    private static readonly string[] SameInBothAllowed = ["Settings.Portal.SeedWatermark"];
+    private static readonly string[] SameInBothAllowed =
+    [
+        "Settings.Portal.SeedWatermark",
+        // the sample practice round is on a lecture written in English: its sentences stay as they stand on the page
+        "Demo.Practice.S1", "Demo.Practice.S2", "Demo.Practice.S3", "Demo.Practice.Q2", "Demo.Practice.O2",
+    ];
 
     /// <summary>The "do not use" column of 4.1 and the words R4–R9 name, without single characters and words with other proper uses.</summary>
     private static readonly string[] BannedChinese =
@@ -248,7 +253,7 @@ internal static partial class Program
                 var path = Path.Combine(RepoRoot(), "tools", "CogniCustos.Ui.Tests", "LanguagePending.txt");
                 List<string> rows;
                 lock (FoundNow) rows = FoundNow.Concat(failing.Select(f => "T5|" + f)).Distinct().Order(StringComparer.Ordinal).ToList();
-                File.WriteAllLines(path, new[] { "# design 25, T1, T2, T5: keys that do not pass yet (the last batch of design 25 empties this down to P2)" }.Concat(rows));
+                File.WriteAllLines(path, new[] { "# design 25, T1, T2, T5, T8: keys that do not pass yet (the last batch of design 25 empties this down to P2)" }.Concat(rows));
             }
 
             Judge("T5", failing);

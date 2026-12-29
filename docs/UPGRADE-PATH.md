@@ -107,22 +107,35 @@ if (version < 2) settings = settings with { NewName = settings.OldName };
 
 设置、提示词、登录档案留在用户目录；大的东西（数据库、知识库、模型、下载的课件）可以放到任意位置：
 
-- 设置 → 隐私设置 → 「数据目录」填完整路径（例如 `D:\CogniCustos-data`），点「应用并复制」；
+- 设置 → 存储与数据 → 「数据文件夹」填完整路径（例如 `D:\CogniCustos-data`）或点「选择文件夹…」，再点「应用并复制」；
 - 它把现有数据**复制**过去，写进 `settings.json` 的 `DataRoot`；**重启后生效**；
-- 原目录保留，想换回来改回路径即可；
+- 原目录保留。想换回来，把路径填回原来的：那里已经有数据，程序会问「改用这个文件夹里的数据？」，答应以后重启就用那份；两份数据不合并（`DataHome.HoldsData` + `UseDataFolder`，12-23 加；以前会说文件夹不是空的，换不回去）；
+- `settings.json` 坏了读不出来时，用上次打开程序时留的 `settings.last-good.json`，坏的那份改名留着，开机提示说明；没有那份才用默认设置；
+- 同一个设置目录只开一个窗口：再开一次，会把开着的那个带到前面（`OneWindow`）。命令行参数不受影响，设了别的 `COGNICUSTOS_HOME` 也不受影响；
 - 没有设置 `DataRoot` 时，数据就在 root 下，与 1.0.5–1.0.9 的行为完全一致（不会突然换库）。
 
 实现：`CogniCustosRuntime.Create(root, dataRoot)` 两个根 + `DataHome.MoveData`。
 
-## 6.6 检查更新（只下载，不自动替换）
+## 6.6 检查更新（先查，点了才下载；不自动替换）
 
-设置 → 隐私设置 → 「数据目录与更新」显示当前版本，并有「检查更新」：
+设置 → 存储与数据 → 「数据文件夹与更新」显示当前版本。版本号只写在 `Directory.Build.props` 的 `<Version>` 一处。
 
-1. 读 GitHub 最新 release（`releases/latest`），把 tag（`ver1.0.10_261201`）解析成版本号比较；
-2. 有新版就下载 zip 到 `%LOCALAPPDATA%\CogniCustos\updates\<tag>\package.zip`，解压到同目录 `app\`，写 `ready.json`；
-3. **不替换**正在运行的程序——Windows 上重命名运行中的 exe、启动新进程、失败回滚，风险高，留到有代码签名后再做。
+1. 「检查更新」只读 GitHub 最新 release（`releases/latest`），把 tag（`ver1.0.22_261201`）解析成版本号比较，**什么都不下载**；
+2. 有新版才出现「下载 1.0.xx（N MB）」。下载时有进度，可以停；下完按 GitHub 给的大小和 SHA-256 核对，不一样就删掉；
+3. 解到 `%LOCALAPPDATA%\CogniCustos\updates\<tag>\CogniCustos\`，写 `ready.json`。新包里没有的模型（内置模型、图片识字）从现在的程序旁边带过去；解的时候在 `updates\.new` 里，半截的下次启动时清掉；
+4. **不替换**正在运行的程序：Windows 上重命名运行中的 exe、启动新进程、失败回滚，风险高，留到有代码签名后再做。
 
-所以现在的"更新"是：自动取回并解包，你从 `updates\<tag>\app\` 启动新版本；数据是独立的，不受影响。
+所以更新是：关掉现在的程序，打开新文件夹里的 `CogniCustos.exe`；数据是独立的，不受影响。
+
+## 6.7 升级数据库以前先留一份
+
+数据库的版本记在 `PRAGMA user_version`。程序打开的文件版本比自己低、里面又有数据时，升级以前先把它拷成
+`state\backup\cognicustos-v旧版本号-日期.db`，只留最近两份（`DatabaseBackups`）。
+
+- 拷贝用 SQLite 自己的备份，另一个窗口正在写也不会拷到一半；
+- 拷不成（磁盘满）不挡升级：升级步骤在一个事务里，失败了文件还是原样；
+- 旧程序打开新数据时照旧拒绝，不改数据；有它能打开的那种备份，就说出日期、文件名和文件夹；
+- 「清除读到的邮件和网页原文」「清除读到的门户内容」会把这几份一起删掉，点以前会说。
 
 ## 7. 已知限制
 

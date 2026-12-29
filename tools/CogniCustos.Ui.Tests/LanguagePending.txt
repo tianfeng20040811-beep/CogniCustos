@@ -1,1 +1,3 @@
-# design 25, T1, T2, T5: keys that do not pass yet (the last batch of design 25 empties this down to P2)
+# design 25, T1, T2, T5, T8: keys that do not pass yet (the last batch of design 25 empties this down to P2)
+T8|Reader.Export.Tip
+T8|Reader.Map.Export.Tip

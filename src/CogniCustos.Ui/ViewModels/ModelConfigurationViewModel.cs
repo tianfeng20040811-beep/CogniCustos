@@ -73,6 +73,13 @@ public sealed class ModelConfigurationViewModel : ObservableObject
             ModelInstallRequested?.Invoke(choice.Id);
         });
         CancelDownloadCommand = new RelayCommand(() => PendingDownload = null);
+        CancelInstallCommand = new RelayCommand(() =>
+        {
+            if (!IsDownloading) return;
+            IsDownloading = false;
+            InstallNote = Localizer.Get("Settings.Model.Cancelling");
+            InstallCancelRequested?.Invoke();
+        });
         CloseModelPickerCommand = new RelayCommand(CloseModelPicker);
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke());
         AddCommand = new RelayCommand(() => AddRequested?.Invoke());
@@ -80,6 +87,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         {
             if (CanInstallOcr) OcrInstallRequested?.Invoke();
         });
+        CancelOcrInstallCommand = new RelayCommand(() => OcrInstallCancelRequested?.Invoke());
 
         // connection test: what is in the fields right now, not what was last saved
         TestCommand = new RelayCommand(
@@ -127,7 +135,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public bool HasSaveStatus => _saveStatus.Length > 0;
 
-    public string SaveStatusBrush => _saveFailed ? "#FF8E1B1B" : "#FF2E6B5A";
+    public string SaveStatusBrush => _saveFailed ? "UrgentInk" : "DoneInk";
 
     // ---------- removing the saved model ----------
 
@@ -259,7 +267,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
     public bool HasTestStatus => _testResult is not null || IsTesting;
 
     /// <summary>Green when the round trip worked, red when it did not.</summary>
-    public string TestStatusBrush => _testResult is { Ok: true } ? "#FF2E6B5A" : "#FF8E1B1B";
+    public string TestStatusBrush => _testResult is { Ok: true } ? "DoneInk" : "UrgentInk";
 
     public ModelField ModelName { get; }
     public ModelField Url { get; }
@@ -321,12 +329,16 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         {
             if (!Set(ref _gpuOn, value)) return;
             OnPropertyChanged(nameof(GpuStateLabel));
+            OnPropertyChanged(nameof(GpuName));
         OnPropertyChanged(nameof(GpuNoteText));
             OnPropertyChanged(nameof(GpuNoteText));
         }
     }
 
     public string GpuLabel => Localizer.Get("Settings.Model.GpuLabel");
+
+    /// <summary>What a screen reader says for the switch: what it is, then on or off.</summary>
+    public string GpuName => GpuLabel + ": " + GpuStateLabel;
 
     public string GpuStateLabel => GpuOn
         ? Localizer.Get("Settings.Model.GpuOn")
@@ -583,21 +595,63 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public bool IsIdle => !_busy;
 
-    public void BeginInstall()
+    /// <summary>Design 50, C6: 「取消下载」 by the progress, as in the roles table; pressed once, it goes and the line says it is stopping.</summary>
+    public RelayCommand CancelInstallCommand { get; }
+
+    public string CancelInstallText => Localizer.Get("Settings.Roles.Install.Cancel");
+
+    public event Action? InstallCancelRequested;
+
+    private bool _downloading;
+    private double _fraction;
+    private LocalModelOption? _installing;
+
+    /// <summary>A file is being fetched and can still be cancelled (switching to a file already here cannot).</summary>
+    public bool IsDownloading
+    {
+        get => _downloading;
+        private set => Set(ref _downloading, value);
+    }
+
+    public void BeginInstall(string? id = null)
     {
         IsBusy = true;
+        _installing = ModelChoices.FirstOrDefault(choice => choice.Id == id);
+        _fraction = 0;
+        IsDownloading = _installing is not { OnDisk: true };
         InstallNote = Localizer.Get("Settings.Model.Installing");
     }
+
+    /// <summary>"正在下载 Qwen2.5 3B：40%（819 / 2048 MB）", the roles table's words; without a known size the percentage alone.</summary>
+    private string DownloadLine() => _installing is { SizeGb: > 0 } model
+        ? string.Format(Localizer.Get("Settings.Roles.Install.Progress"), model.Title, (int)(_fraction * 100),
+            Math.Round(_fraction * model.SizeGb * 1024), Math.Round(model.SizeGb * 1024))
+        : $"{Localizer.Get("Settings.Model.Downloading")} {_fraction * 100:0}%";
 
     public void ReportInstallProgress(double fraction)
     {
         // progress callbacks can arrive after the install finished (they are posted);
         // do not resurrect the note once the row is idle again
-        if (!IsBusy) return;
-        InstallNote = $"{Localizer.Get("Settings.Model.Downloading")} {fraction * 100:0}%";
+        if (!IsBusy || !IsDownloading) return;
+        _fraction = Math.Clamp(fraction, 0, 1);
+        InstallNote = DownloadLine();
     }
 
-    public void EndInstall() => InstallNote = string.Empty;
+    public void EndInstall()
+    {
+        IsDownloading = false;
+        InstallNote = string.Empty;
+    }
+
+    /// <summary>
+    /// The download did not finish. The reason stays under the row: a download takes minutes, and by then the student may be
+    /// on another page, where a passing message is missed.
+    /// </summary>
+    public void FailInstall(string why)
+    {
+        IsBusy = false;
+        InstallNote = why;
+    }
 
     public void EndInstallBusy() => IsBusy = false;
 
@@ -614,6 +668,15 @@ public sealed class ModelConfigurationViewModel : ObservableObject
     public event Action? OcrInstallRequested;
 
     public RelayCommand InstallOcrCommand { get; }
+
+    /// <summary>Design 60, section 7 item 6: the reader's download can be cancelled, like the other models'.</summary>
+    public event Action? OcrInstallCancelRequested;
+
+    public RelayCommand CancelOcrInstallCommand { get; }
+
+    public bool OcrInstalling => _ocrBusy;
+
+    public string CancelOcrInstallText => Localizer.Get("Settings.Roles.Install.Cancel");
 
     /// <summary>Whether the two model files are on this computer.</summary>
     public bool OcrInstalled
@@ -662,6 +725,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         _ocrBusy = true;
         OcrProgress = Localizer.Get("Settings.Model.OcrDownloading");
         OnPropertyChanged(nameof(CanInstallOcr));
+        OnPropertyChanged(nameof(OcrInstalling));
     }
 
     public void ReportOcrProgress(double fraction)
@@ -675,6 +739,7 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         _ocrBusy = false;
         OcrProgress = message;
         OnPropertyChanged(nameof(CanInstallOcr));
+        OnPropertyChanged(nameof(OcrInstalling));
     }
 
     private string OcrProgress
@@ -699,6 +764,17 @@ public sealed class ModelConfigurationViewModel : ObservableObject
 
     public void RemoveLocalModel() => LocalModelName = Localizer.Get("Settings.Model.LocalModelNone");
 
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        _saveFailed = false;
+        _saveStatus = string.Empty;
+        NotifySave();
+        Roles.ForgetSaid();
+        if (!IsBusy) InstallNote = string.Empty; // while it installs, the text below says so again
+        OcrProgress = _ocrBusy ? Localizer.Get("Settings.Model.OcrDownloading") : string.Empty;
+    }
+
     public void RefreshText()
     {
         foreach (var field in Fields) field.RefreshLabel();
@@ -720,9 +796,11 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(OcrStatusText));
         OnPropertyChanged(nameof(OcrNote));
         OnPropertyChanged(nameof(OcrInstallLabel));
+        OnPropertyChanged(nameof(CancelOcrInstallText));
         OnPropertyChanged(nameof(OcrProgressText));
         OnPropertyChanged(nameof(GpuLabel));
         OnPropertyChanged(nameof(GpuStateLabel));
+        OnPropertyChanged(nameof(GpuName));
         OnPropertyChanged(nameof(GpuNoteText));
         OnPropertyChanged(nameof(OllamaLabel));
         OnPropertyChanged(nameof(OllamaNote));
@@ -743,6 +821,9 @@ public sealed class ModelConfigurationViewModel : ObservableObject
         OnPropertyChanged(nameof(InstallNote));
         OnPropertyChanged(nameof(GpuLabel));
         OnPropertyChanged(nameof(GpuStateLabel));
-        if (IsBusy) InstallNote = Localizer.Get("Settings.Model.Installing");
+        OnPropertyChanged(nameof(CancelInstallText));
+        if (IsBusy && HasInstallNote)
+            InstallNote = !IsDownloading && _installing is not { OnDisk: true } ? Localizer.Get("Settings.Model.Cancelling")
+                : IsDownloading && _fraction > 0 ? DownloadLine() : Localizer.Get("Settings.Model.Installing");
     }
 }

@@ -19,7 +19,7 @@ public sealed record PortalDailyInfo(bool On, bool CanTurnOn, PortalDailyState S
 /// </summary>
 public sealed partial class ShellViewModel
 {
-    private int _promptNew, _promptChanged, _promptFiles, _promptGone;
+    private int _promptNew, _promptChanged, _promptFiles, _promptGone, _promptSubmitted;
     private bool _signInCardOpen;
     private bool _autoReading;
     private PortalDailyInfo _daily = PortalDailyInfo.NotAvailable;
@@ -28,9 +28,9 @@ public sealed partial class ShellViewModel
 
     // ---------- F12: the prompt card ----------
 
-    public bool HasPortalPrompt => _promptNew + _promptChanged + _promptFiles + _promptGone > 0;
+    public bool HasPortalPrompt => _promptNew + _promptChanged + _promptFiles + _promptGone + _promptSubmitted > 0;
 
-    public string PortalPromptTitle => string.Format(Localizer.Get("Portal.Prompt.Title"), _promptNew + _promptChanged + _promptFiles + _promptGone);
+    public string PortalPromptTitle => string.Format(Localizer.Get("Portal.Prompt.Title"), _promptNew + _promptChanged + _promptFiles + _promptGone + _promptSubmitted);
 
     /// <summary>Only numbers, never a title (PC-5): "2 new deadlines · 1 time change".</summary>
     public string PortalPromptParts
@@ -42,6 +42,7 @@ public sealed partial class ShellViewModel
             if (_promptChanged > 0) parts.Add(string.Format(Localizer.Get("Portal.Prompt.Part.Changed"), _promptChanged));
             if (_promptFiles > 0) parts.Add(string.Format(Localizer.Get("Portal.Prompt.Part.Files"), _promptFiles));
             if (_promptGone > 0) parts.Add(string.Format(Localizer.Get("Portal.Prompt.Part.Gone"), _promptGone));
+            if (_promptSubmitted > 0) parts.Add(string.Format(Localizer.Get("Portal.Prompt.Part.Submitted"), _promptSubmitted));
             return string.Join(" · ", parts);
         }
     }
@@ -59,7 +60,7 @@ public sealed partial class ShellViewModel
 
     private void ClosePortalPrompt()
     {
-        _promptNew = _promptChanged = _promptFiles = _promptGone = 0;
+        _promptNew = _promptChanged = _promptFiles = _promptGone = _promptSubmitted = 0;
         RaisePrompt();
     }
 
@@ -88,6 +89,7 @@ public sealed partial class ShellViewModel
         _promptChanged += result.TimeChanged;
         _promptFiles += result.Files;
         _promptGone += result.Gone;
+        _promptSubmitted += result.Submitted;
         RaisePrompt();
     }
 

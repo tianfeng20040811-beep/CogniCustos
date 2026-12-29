@@ -1,0 +1,90 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.SettingsOffline"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 45, 1-7 C: 离线与网络, in its own file (design 52, section 4). The one sentence, then one block per place that connects
+       out. The design's table has five columns (on now, connects to, sends, last time, where to turn it off); five columns do not fit a
+       narrow window, so each place is a block of labelled lines, the labels lined up down the page. Ollama after a line, on its own. -->
+  <UserControl.Styles>
+    <Style Selector="TextBlock.offlineName">
+      <Setter Property="FontSize" Value="14.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.offlineLabel">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+      <Setter Property="Margin" Value="0,3,20,3" />
+    </Style>
+    <Style Selector="TextBlock.offlineValue">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+      <Setter Property="Margin" Value="0,3,0,3" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </UserControl.Styles>
+
+  <UserControl.Resources>
+    <DataTemplate x:Key="OfflineRowTemplate" x:DataType="vm:NetworkPlaceRow">
+      <StackPanel Spacing="2">
+        <TextBlock Classes="offlineName" Text="{Binding Name}" />
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" SharedSizeGroup="OfflineLabel" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Grid.Row="0" Classes="offlineLabel" Text="{DynamicResource Offline.Now}" />
+          <TextBlock Grid.Row="0" Grid.Column="1" Classes="offlineValue" Text="{Binding NowText}" />
+          <TextBlock Grid.Row="1" Classes="offlineLabel" Text="{DynamicResource Offline.To}" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Classes="offlineValue" Text="{Binding ToText}" />
+          <TextBlock Grid.Row="2" Classes="offlineLabel" Text="{DynamicResource Offline.Sends}" />
+          <TextBlock Grid.Row="2" Grid.Column="1" Classes="offlineValue" Text="{Binding SendsText}" />
+          <TextBlock Grid.Row="3" Classes="offlineLabel" Text="{DynamicResource Offline.Last}" />
+          <TextBlock Grid.Row="3" Grid.Column="1" Classes="offlineValue" Text="{Binding LastText}" />
+        </Grid>
+        <Button Classes="textLink" HorizontalAlignment="Left" Content="{Binding LinkText}" Command="{Binding GoCommand}"
+                IsVisible="{Binding HasLink}" />
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <ScrollViewer Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto" DataContext="{Binding Settings.Offline}">
+    <StackPanel Spacing="18" Grid.IsSharedSizeScope="True" x:DataType="vm:OfflineViewModel">
+      <TextBlock Name="OfflineNote" Classes="caption" Text="{DynamicResource Offline.Note}" TextWrapping="Wrap" />
+
+      <ItemsControl Name="OfflineRows" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource OfflineRowTemplate}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Spacing="18" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+      </ItemsControl>
+
+      <Border Height="1" Background="{DynamicResource Hairline}" />
+
+      <ContentControl Name="OfflineOllama" Content="{Binding Ollama}" ContentTemplate="{StaticResource OfflineRowTemplate}" />
+
+      <!-- 12-24: every connection, one line each; folded away until asked for -->
+      <Border Height="1" Background="{DynamicResource Hairline}" />
+      <StackPanel Spacing="10">
+        <Button Name="OfflineListButton" Classes="textLink" HorizontalAlignment="Left" Content="{Binding ListButtonText}" Command="{Binding ToggleListCommand}" />
+        <StackPanel Name="OfflineList" Spacing="10" IsVisible="{Binding ListOpen}">
+          <TextBlock Classes="caption" Text="{DynamicResource Offline.Log.Note}" TextWrapping="Wrap" />
+          <TextBlock Classes="offlineValue" Text="{DynamicResource Offline.Log.None}" IsVisible="{Binding NoConnections}" />
+          <ItemsControl ItemsSource="{Binding Connections}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ConnectionLine">
+                <StackPanel Margin="0,0,0,10" Spacing="1">
+                  <TextBlock Classes="offlineValue" Text="{Binding Head}" Margin="0" />
+                  <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

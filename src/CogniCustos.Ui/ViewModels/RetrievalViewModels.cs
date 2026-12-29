@@ -170,26 +170,27 @@ public sealed class MailboxRow : ObservableObject
     public event Action<string>? OnlyRequested;
 }
 
-/// <summary>One account row in 邮件抓取配置.</summary>
+/// <summary>One account of 「不用 Thunderbird，直接连邮箱」.</summary>
 public sealed class EmailAccountRow : ObservableObject
 {
-    private string _status;
+    private Func<string>? _said;
+    private bool _testing;
     private readonly bool _unreadOnly;
     private readonly int _lookbackDays;
 
     public EmailAccountRow(EmailAccountInfo account)
     {
+        Account = account;
         Address = account.Address;
         Host = account.Host;
         Port = account.Port;
         _lookbackDays = account.LookbackDays;
         _unreadOnly = account.UnreadOnly;
-        // design 39, Z2 (R5): a password this computer cannot open is said under the account
-        _status = Localizer.Get(account.SecretUnreadable ? "Settings.Email.Secret.Unreadable" : "Settings.Email.Unverified");
         DeleteCommand = new RelayCommand(() => DeleteRequested?.Invoke(this));
-        TestCommand = new RelayCommand(() => TestRequested?.Invoke(this));
+        TestCommand = new RelayCommand(() => TestRequested?.Invoke(this), () => CanTest);
     }
 
+    public EmailAccountInfo Account { get; }
     public string Address { get; }
     public string Host { get; }
     public int Port { get; }
@@ -199,12 +200,43 @@ public sealed class EmailAccountRow : ObservableObject
     public string Scope => string.Format(Localizer.Get("Settings.Email.ScopeFormat"), _lookbackDays,
         Localizer.Get(_unreadOnly ? "Settings.Email.UnreadOnly" : "Settings.Email.All"));
 
-    public void RefreshText() => OnPropertyChanged(nameof(Scope));
-
-    public string Status
+    public void RefreshText()
     {
-        get => _status;
-        set => Set(ref _status, value);
+        OnPropertyChanged(nameof(Scope));
+        OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(HasStatus));
+    }
+
+    /// <summary>
+    /// What a test just came to, else what is known to be wrong: a Microsoft account (design 44, R10), a password this computer cannot
+    /// open (design 39, Z2), one the server refused today (R3). Nothing wrong: no line.
+    /// </summary>
+    public string Status => _said is { } said ? said()
+        : Account.Microsoft ? Localizer.Get("Settings.Email.Microsoft")
+        : Account.SecretUnreadable ? Localizer.Get("Settings.Email.Secret.Unreadable")
+        : Account.SignInFailed ? MailText.Problem(MailProblem.SignInFailed, Address) + " " + Localizer.Get("Settings.Email.NotToday")
+        : string.Empty;
+
+    public bool HasStatus => Status.Length > 0;
+
+    public void Say(Func<string> text)
+    {
+        _said = text;
+        RefreshText();
+    }
+
+    /// <summary>One sign-in at a time; a Microsoft account is not tried.</summary>
+    public bool CanTest => !_testing && !Account.Microsoft;
+
+    public bool Testing
+    {
+        get => _testing;
+        set
+        {
+            if (!Set(ref _testing, value)) return;
+            OnPropertyChanged(nameof(CanTest));
+            TestCommand.RaiseCanExecuteChanged();
+        }
     }
 
     public RelayCommand DeleteCommand { get; }
@@ -215,14 +247,16 @@ public sealed class EmailAccountRow : ObservableObject
 }
 
 /// <summary>
-/// 邮件抓取配置: the account list, an add form, and a real connection test. The shape
-/// follows the mail plugin: address + host + a secret that is never shown again, with a
-/// status that comes from actually reaching the server.
+/// 邮件读取: the mail folder, Thunderbird, and the accounts read without it (design 44): the list, an add form and a
+/// test. An address, a server and a secret that is never shown again, with a status that comes from really signing in.
 /// </summary>
 public sealed class EmailRetrievalViewModel : ObservableObject
 {
     /// <summary>Design 28: the important-senders card.</summary>
     public ImportantSendersViewModel Important { get; } = new();
+
+    /// <summary>Design 48, 4-6: what to leave out of mail.</summary>
+    public MailRulesViewModel Rules { get; } = new();
 
     // ---------- the mail folder, "read now" and what the page promises (design 11, 5.4, R34–R36) ----------
 
@@ -275,10 +309,20 @@ public sealed class EmailRetrievalViewModel : ObservableObject
 
     public string ReadNowLabel => Localizer.Get(_reading ? "Mail.Status.ReadingShort" : "Mail.ReadNow");
 
-    public string LastReadText => _mail.LastRead is not { } read ? Localizer.Get("Mail.NeverRead")
+    public string LastReadText => _reading && _readAt is { Total: > 0 } at ? string.Format(Localizer.Get("Mail.ReadingAt"), at.Done, at.Total)
+        : _mail.LastRead is not { } read ? Localizer.Get("Mail.NeverRead")
         : read.Problem != MailProblem.None
-            ? string.Format(Localizer.Get("Mail.LastRead.Failed"), MailText.When(read.At, DateTime.Now), MailText.Problem(read.Problem))
+            ? string.Format(Localizer.Get("Mail.LastRead.Failed"), MailText.When(read.At, DateTime.Now), MailText.Problems(read))
             : string.Format(Localizer.Get("Mail.LastRead"), MailText.When(read.At, DateTime.Now), read.NewMails, read.Cards);
+
+    private (int Done, int Total)? _readAt;
+
+    /// <summary>Design 48, 4-6 e: which mail the running read is at, on the line of the last read.</summary>
+    public void ShowProgress((int Done, int Total) at)
+    {
+        _readAt = at;
+        OnPropertyChanged(nameof(LastReadText));
+    }
 
     public bool HasSeeInbox => _mail.WaitingFromLastRead > 0;
 
@@ -287,8 +331,8 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     /// <summary>Six sentences, each true and each guarded by a test (R34).</summary>
     public IReadOnlyList<string> Claims => Enumerable.Range(1, 6).Select(i => Localizer.Get($"Mail.Can.{i}")).ToList();
 
-    /// <summary>The manual server entry is not offered: nothing reads with it (R35).</summary>
-    public bool ShowManualAccounts => false;
+    /// <summary>Design 44, R9: the accounts are read now, so their block is shown again (design 11, R35 had hidden it), folded.</summary>
+    public bool ShowManualAccounts => true;
 
     public event Action<string>? SaveFolderRequested;
     public event Action? ClearFolderRequested;
@@ -310,6 +354,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     {
         var changed = !string.Equals(_savedFolder, status.FolderPath, StringComparison.OrdinalIgnoreCase);
         _mail = status;
+        if (!reading) _readAt = null;
         _reading = reading;
         _savedFolder = status.FolderPath;
         if (changed) FolderPath = status.FolderPath;
@@ -323,7 +368,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     private string _port = "993";
     private string _secret = string.Empty;
     private string _days = "7";
-    private bool _unreadOnly = true;
+    private bool _unreadOnly; // design 44, R5
     private string _addStatus = string.Empty;
 
     public EmailRetrievalViewModel()
@@ -337,6 +382,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         ImportCommand = new RelayCommand(() => ImportRequested?.Invoke());
         RescanCommand = new RelayCommand(() => RescanRequested?.Invoke());
         ToggleAdvancedCommand = new RelayCommand(() => AdvancedOpen = !AdvancedOpen);
+        AccountsNoteCloseCommand = new RelayCommand(() => AccountsNoteCloseRequested?.Invoke());
     }
 
     public RelayCommand RescanCommand { get; }
@@ -373,6 +419,24 @@ public sealed class EmailRetrievalViewModel : ObservableObject
             OnPropertyChanged();
         }
     }
+
+    // design 48, 4-6 a: read when mail arrives
+    private bool _watchOn;
+
+    public event Action<bool>? WatchRequested;
+
+    public bool WatchOn
+    {
+        get => _watchOn;
+        set
+        {
+            if (value == _watchOn) return;
+            WatchRequested?.Invoke(value);
+            OnPropertyChanged();
+        }
+    }
+
+    public void ShowWatch(bool on) => Set(ref _watchOn, on, nameof(WatchOn));
 
     /// <summary>
     /// The line under the switch: off, the data source's sentence when nothing was found, else the counts worked out
@@ -413,7 +477,7 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         private set => Set(ref _thunderbirdAvailable, value);
     }
 
-    /// <summary>The manual IMAP form is here for unusual setups; it stays collapsed.</summary>
+    /// <summary>The accounts and their form are for students without Thunderbird; they stay folded until opened.</summary>
     public bool AdvancedOpen
     {
         get => _advancedOpen;
@@ -421,6 +485,65 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     }
 
     public string AdvancedLabel => Localizer.Get("Settings.Email.Advanced");
+
+    /// <summary>Opens the block (离线与网络's link, R14).</summary>
+    public void ShowAccounts()
+    {
+        AdvancedOpen = true;
+        AccountsScrollRequested?.Invoke();
+    }
+
+    /// <summary>The page brings the block into view: with many mail folders it is far down.</summary>
+    public event Action? AccountsScrollRequested;
+
+    private bool _accountsNote;
+
+    /// <summary>R5: once, for accounts from before the app read mail with them.</summary>
+    public bool ShowAccountsNote
+    {
+        get => _accountsNote;
+        set => Set(ref _accountsNote, value);
+    }
+
+    public RelayCommand AccountsNoteCloseCommand { get; }
+
+    public event Action? AccountsNoteCloseRequested;
+
+    // ---------- the provider (design 44, R10) ----------
+
+    private IReadOnlyList<MailProviderInfo> _providers = [];
+    private MailProviderInfo? _provider;
+    private bool _providerByAddress;
+
+    /// <summary>The providers, then 自填服务器, which is an empty one.</summary>
+    public IReadOnlyList<MailProviderInfo> Providers => _providers;
+
+    public void SetProviders(IReadOnlyList<MailProviderInfo> providers)
+    {
+        var picked = _provider is { Host.Length: > 0 } was ? was.Host : null;
+        _providers = [.. providers, new MailProviderInfo(Localizer.Get("Settings.Email.Provider.Own"), string.Empty, 993, string.Empty)];
+        _provider = _providers.FirstOrDefault(p => p.Host == picked) ?? _providers[^1];
+        OnPropertyChanged(nameof(Providers));
+        OnPropertyChanged(nameof(Provider));
+        OnPropertyChanged(nameof(OwnServer));
+    }
+
+    /// <summary>Picking one fills in its server; an address of a known provider picks it by itself, so its password never goes to another's server.</summary>
+    public MailProviderInfo? Provider
+    {
+        get => _provider;
+        set
+        {
+            if (value is null || !Set(ref _provider, value)) return;
+            _providerByAddress = false;
+            Host = value.Host;
+            Port = value.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OnPropertyChanged(nameof(OwnServer));
+        }
+    }
+
+    /// <summary>The server is typed only for one that is not in the list.</summary>
+    public bool OwnServer => _provider is not { Host.Length: > 0 };
     public string ThunderbirdHeader => Localizer.Get("Settings.Email.Thunderbird");
     public string ThunderbirdNote => Localizer.Get("Settings.Email.ThunderbirdNote");
     public string RescanLabel => Localizer.Get("Settings.Email.Rescan");
@@ -544,7 +667,17 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     public string Address
     {
         get => _address;
-        set => Set(ref _address, value);
+        set
+        {
+            if (!Set(ref _address, value ?? string.Empty)) return;
+            var domain = _address[(_address.LastIndexOf('@') + 1)..].Trim();
+            if (_providers.FirstOrDefault(p => p.Domain.Length > 0 && p.Domain.Equals(domain, StringComparison.OrdinalIgnoreCase)) is { } known)
+            {
+                Provider = known;
+                _providerByAddress = true;
+            }
+            else if (_providerByAddress) Provider = _providers[^1]; // picked for the address before, not by the student
+        }
     }
 
     public string Host
@@ -603,8 +736,10 @@ public sealed class EmailRetrievalViewModel : ObservableObject
 
     public void SetAccounts(IEnumerable<EmailAccountInfo> accounts)
     {
+        var now = accounts.ToList();
+        if (now.SequenceEqual(Accounts.Select(r => r.Account))) return; // nothing changed: what a test just said stays
         Accounts.Clear();
-        foreach (var account in accounts)
+        foreach (var account in now)
         {
             var row = new EmailAccountRow(account);
 
@@ -621,9 +756,18 @@ public sealed class EmailRetrievalViewModel : ObservableObject
     public bool HasAccounts => Accounts.Count > 0;
 
     /// <summary>Re-render every resource-derived string after a language switch.</summary>
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        AddStatus = string.Empty;
+        ShowFolderNote(string.Empty, false);
+        Important.ShowProgress(string.Empty);
+    }
+
     public void RefreshText()
     {
         Important.RefreshText();
+        Rules.RefreshText();
         OnPropertyChanged(nameof(JunkWarnText));
         OnPropertyChanged(nameof(AdvancedLabel));
         OnPropertyChanged(nameof(ThunderbirdHeader));
@@ -634,12 +778,16 @@ public sealed class EmailRetrievalViewModel : ObservableObject
         OnPropertyChanged(nameof(RescanLabel));
         OnPropertyChanged(nameof(OnlyOneHint));
         OnPropertyChanged(nameof(EmptyNote));
+        OnPropertyChanged(nameof(SecretHint));
 
         foreach (var row in Accounts) row.RefreshText();
         foreach (var mailbox in Mailboxes) mailbox.RefreshText();
     }
 
     public string EmptyNote => Localizer.Get("Settings.Email.EmptyNote");
+
+    /// <summary>R11: which password, and where it is made; the links differ by provider and change, so none is given.</summary>
+    public string SecretHint => Localizer.Get("Settings.Email.Secret.Hint");
 
     public void ClearForm()
     {
@@ -683,15 +831,18 @@ public sealed class WebSourceRow : ObservableObject
         private set
         {
             if (!Set(ref _approved, value)) return;
+            OnPropertyChanged(nameof(NotApproved));
             OnPropertyChanged(nameof(ApprovedLabel));
             OnPropertyChanged(nameof(ApprovedBrush));
             RevokeCommand.RaiseCanExecuteChanged();
         }
     }
 
+    public bool NotApproved => !_approved;
+
     public string ApprovedLabel => Localizer.Get(Approved ? "Settings.Web.Allowed" : "Settings.Web.NotAllowed");
 
-    public string ApprovedBrush => Approved ? "#FF2E6B5A" : "#FF8A5A1E";
+    public string ApprovedBrush => Approved ? "DoneInk" : "WarnInk";
 
     /// <summary>What the last read returned: read / needs login / not allowed / failed.</summary>
     public string Verdict
@@ -737,7 +888,7 @@ public sealed class WebSourceRow : ObservableObject
 
     public string CookieLabel => Localizer.Get(HasCookie ? "Settings.Web.CookieSet" : "Settings.Web.CookieUnset");
 
-    public string CookieBrush => HasCookie ? "#FF2E6B5A" : "#FF93A29F";
+    public string CookieBrush => HasCookie ? "DoneInk" : "QuietInk";
 
     public void SetCookieState(bool hasCookie) => HasCookie = hasCookie;
 
@@ -856,6 +1007,6 @@ public sealed class WebBrowsingViewModel : ObservableObject
     public void RefreshText()
     {
         OnPropertyChanged(nameof(EmptyNote));
-        OnPropertyChanged(nameof(Status));
+        Status = string.Empty; // a sentence about the last press, in the language before
     }
 }

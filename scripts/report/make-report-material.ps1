@@ -23,7 +23,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$env:DOTNET_ROLL_FORWARD = 'LatestMajor'
 
 function Fail([int]$code, [string]$message) {
     Write-Host "make-report-material: $message"
@@ -56,8 +55,8 @@ dotnet build (Join-Path $root 'tools\CogniCustos.Report\CogniCustos.Report.cspro
 if ($LASTEXITCODE -ne 0) { Fail 5 "the report tool did not build" }
 dotnet build (Join-Path $root 'tools\CogniCustos.Ui.Shots\CogniCustos.Ui.Shots.csproj') -v q -nologo | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail 5 "the screenshot tool did not build" }
-$report = Join-Path $root 'tools\CogniCustos.Report\bin\Debug\net8.0\CogniCustos.Report.exe'
-$shots = Join-Path $root 'tools\CogniCustos.Ui.Shots\bin\Debug\net8.0\CogniCustos.Ui.Shots.exe'
+$report = Join-Path $root 'tools\CogniCustos.Report\bin\Debug\net10.0\CogniCustos.Report.exe'
+$shots = Join-Path $root 'tools\CogniCustos.Ui.Shots\bin\Debug\net10.0\CogniCustos.Ui.Shots.exe'
 
 Write-Host "03: database design"
 & $report schema (Join-Path $Out '03_数据库设计.md') --source (Join-Path $root 'src\CogniCustos.Core\SqliteSchema.cs')

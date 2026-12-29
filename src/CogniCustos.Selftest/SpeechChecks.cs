@@ -177,6 +177,32 @@ internal static partial class Program
             }
         });
 
+        await Check("speech: a model put in after the recogniser was made is found without making it again (design 60, R4)", () =>
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "speech-r4-" + Guid.NewGuid().ToString("N")[..6]);
+            var models = Path.Combine(root, "data", "models");
+            var app = Path.Combine(root, "app");
+            Directory.CreateDirectory(app);
+            var variable = Environment.GetEnvironmentVariable(SpeechModelCatalog.PathVariable);
+            try
+            {
+                Environment.SetEnvironmentVariable(SpeechModelCatalog.PathVariable, null);
+                using var whisper = new WhisperSpeechRecognizer(models, app, gpu: () => null);
+                var before = whisper.ModelPath is null && !whisper.IsAvailable && whisper.Detail.Length > 0;
+                var file = Path.Combine(models, SpeechModelCatalog.FolderName, SpeechModelCatalog.Small.FileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, "x");
+                var after = whisper.ModelPath == file && whisper.IsAvailable && whisper.Detail == SpeechMessages.Ready;
+                whisper.Reload();
+                return Task.FromResult(before && after && whisper.Failure is null);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(SpeechModelCatalog.PathVariable, variable);
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
         await Check("speech: the GPU guard trips above 6 s and 1.5 x the recording, whichever is larger (12-10 ruling)", () =>
             !SpeechGpuGuard.TooSlow(TimeSpan.FromSeconds(5.9), 1) && SpeechGpuGuard.TooSlow(TimeSpan.FromSeconds(6.1), 1)
             && !SpeechGpuGuard.TooSlow(TimeSpan.FromSeconds(14), 10) && SpeechGpuGuard.TooSlow(TimeSpan.FromSeconds(15.5), 10)
@@ -213,6 +239,64 @@ internal static partial class Program
             Console.WriteLine("      heard: " + text);
             return text.Contains("revision", StringComparison.OrdinalIgnoreCase) && text.Contains("friday", StringComparison.OrdinalIgnoreCase);
         });
+    }
+
+    /// <summary>Design 47, 3-6: words heard as others of the same sound, and what must stay as it was said.</summary>
+    private static async Task HeardWordChecks()
+    {
+        var fix = new HomophoneFix(["框选", "未核对", "待确认", "资料精读", "知识库", "知识库配置", "学校门户", .. HomophoneFix.StudyTerms, "Reader", "提"], ["ABC123", "CAT 304"]);
+
+        await Check("heard words: a known word heard as another of the same sound is put right (47 3-6, R2)", () =>
+        {
+            (string Heard, string Text, int Changes)[] cases =
+            [
+                ("把取消狂选这个按钮给它去了吧", "把取消框选这个按钮给它去了吧", 1),
+                ("AI 为核对，让用户学的不是很放心", "AI 未核对，让用户学的不是很放心", 1),
+                ("资料精度的三栏可以收起来吗", "资料精读的三栏可以收起来吗", 1),
+                ("打开知识库配制和资料精度", "打开知识库配置和资料精读", 2),
+                ("把框选取消掉", "把框选取消掉", 0),
+            ];
+            var wrong = cases.Where(c => fix.Fix(c.Heard) is var r && (r.Text != c.Text || r.Changes.Count != c.Changes)).ToList();
+            foreach (var c in wrong) Console.WriteLine($"      {c.Heard} → {fix.Fix(c.Heard).Text}");
+            return Task.FromResult(wrong.Count == 0 && fix.Fix("狂选").Changes.SequenceEqual([new HeardChange("狂选", "框选")]));
+        });
+
+        await Check("heard words: ordinary sentences stay as they were said (47 3-6: rather not than wrong)", () =>
+        {
+            string[] said =
+            [
+                "我应该要早一点起床才对", "这是应该的不用跟我客气", "气球放气以后就飞走了", "帮我把明天的会议改到星期五下午三点", "这个设计看起来很简洁",
+                "下一章和上一章有什么关系", "这一段不清楚再讲一遍", "图书馆旁边那家店的咖啡很便宜", "老师今天讲得太快我没听懂", "请帮我翻译这一页",
+                "还有几个作业没有做完", "给我出三道选择题", "牛顿第二定律讲的是力和加速度的关系", "我们约在食堂门口见面", "他从来不迟到就是有时候忘了带书",
+                "下课以后我想先去买点水果", "外面下雨了你记得带伞", "我和室友商量好了轮流打扫房间", "把后天的约会往后挪半个小时", "add a revision session on Friday",
+            ];
+            var changed = said.Where(s => fix.Fix(s) is var r && (r.Changes.Count > 0 || r.Text != s)).ToList();
+            foreach (var s in changed) Console.WriteLine($"      {s} → {fix.Fix(s).Text}");
+            return Task.FromResult(changed.Count == 0);
+        });
+
+        await Check("heard words: two words of one sound change nothing, and none is needed (47 3-6, R2)", () =>
+        {
+            var two = new HomophoneFix(["精读", "精度"], []);
+            return Task.FromResult(two.Fix("资料经度").Changes.Count == 0 && HomophoneFix.None.Fix("狂选") is { Text: "狂选", Changes.Count: 0 }
+                                   && new HomophoneFix(["框选"], []).Fix("矿宣").Changes.Count == 0); // no character in common
+        });
+
+        await Check("heard words: a course code said digit by digit is written as the known code (47 3-6, R3)", () =>
+        {
+            (string Heard, string Text)[] cases =
+            [
+                ("A B C 一二三的作业什么时候交", "ABC123的作业什么时候交"), ("abc 123 quiz", "ABC123 quiz"), ("CAT三零四在哪里上课", "CAT304在哪里上课"),
+                ("ABC 123 的作业", "ABC 123 的作业"), ("ABC123", "ABC123"), ("XYZ 一二三", "XYZ 一二三"), ("we meet at 304", "we meet at 304"),
+            ];
+            var wrong = cases.Where(c => fix.Fix(c.Heard).Text != c.Text).ToList();
+            foreach (var c in wrong) Console.WriteLine($"      {c.Heard} → {fix.Fix(c.Heard).Text}");
+            return Task.FromResult(wrong.Count == 0);
+        });
+
+        await Check("heard words: Malay stays the chosen speech language; anything unknown is automatic", () => Task.FromResult(
+            SpeechLanguages.Of("ms") == "ms" && SpeechLanguages.Of("fr") == "auto"
+            && SpeechPrompt.Build(new SpeechOptions("ms", "zh-CN", ["ABC123"]), turbo: false) == "ABC123."));
     }
 
     /// <summary>16 kHz mono from an English Windows voice, or null when there is none.</summary>

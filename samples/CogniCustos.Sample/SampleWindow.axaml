@@ -7,7 +7,7 @@
         Width="1280" Height="720"
         MinWidth="884" MinHeight="510"
         WindowStartupLocation="CenterScreen"
-        Background="{StaticResource AppBg}"
+        Background="{DynamicResource AppBg}"
         FontFamily="{StaticResource UiFont}">
 
   <!-- The same shell as the sandbox, on top of the real runtime; ShellView sizes its canvas to the window (design 24, R2a). -->
@@ -20,6 +20,9 @@
     <views:AvatarLightbox />
     <!-- user test 12-07: a sent picture large, the same way (review: this, not ShellWindow, is the real window) -->
     <views:PictureLightbox />
+    <!-- design 49, 5-1: the brightness: a black layer over everything in the window; it takes no clicks -->
+    <Border Name="DimLayer" Background="#FF000000" IsHitTestVisible="False" x:CompileBindings="False"
+            Opacity="{Binding DimOpacity, FallbackValue=0}" IsVisible="{Binding IsDimmed, FallbackValue=False}" />
   </Panel>
 
 </Window>

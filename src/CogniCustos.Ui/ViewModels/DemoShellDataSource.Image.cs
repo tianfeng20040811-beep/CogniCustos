@@ -11,14 +11,23 @@ public sealed partial class DemoShellDataSource
     /// <summary>The answering model is a cloud one (tests set it).</summary>
     public bool DemoImageCloud { get; set; }
 
+    /// <summary>Whether the last picture sent came from the clipboard (tests read it).</summary>
+    public bool DemoImagePasted { get; private set; }
+
     /// <summary>Holds the reading until the test lets it go (to try 「取消识别」).</summary>
     public TaskCompletionSource? DemoImageGate { get; set; }
 
     public Task<ImageInputInfo> ImageInputStatusAsync() =>
         Task.FromResult(new ImageInputInfo(DemoImageState, "qwen3-vl:2b-instruct", "http://127.0.0.1:11434", DemoImageCloud));
 
-    public async Task<AssistantReply?> AskWithImageAsync(string instruction, byte[] png, IProgress<ImageAskProgress>? progress = null,
-        CancellationToken ct = default)
+    public Task<AssistantReply?> AskWithImageAsync(string instruction, byte[] png, IProgress<ImageAskProgress>? progress = null,
+        CancellationToken ct = default, string? pictureName = null, bool pasted = false)
+    {
+        DemoImagePasted = pasted;
+        return KeptAsync(instruction, pictureName ?? "picture.png", () => AnswerImageAsync(instruction, progress, ct));
+    }
+
+    private async Task<AssistantReply?> AnswerImageAsync(string instruction, IProgress<ImageAskProgress>? progress, CancellationToken ct)
     {
         progress?.Report(new ImageAskProgress(ImageAskStage.Reading));
         if (DemoImageGate is { } gate)
@@ -91,6 +100,7 @@ public sealed partial class DemoShellDataSource
     public ChatCardState ChatCardStateOf(string reference) =>
         PendingCard().Items.Any(i => i.Ref == reference) ? ChatCardState.Waiting
         : _demoConfirmed.Contains(reference) ? ChatCardState.Written
+        : _demoGroups.Any(g => g.Reference == reference && g.UndoneAt is not null) ? ChatCardState.Undone // design 48, 4-3
         : _demoDecided.Contains(reference) ? ChatCardState.Ignored
         : ChatCardState.Gone;
 }

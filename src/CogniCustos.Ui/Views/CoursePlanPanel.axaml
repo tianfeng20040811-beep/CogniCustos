@@ -1,0 +1,116 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.CoursePlanPanel"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 48, 4-1: beside the page, so that a line can be held against it; nothing is written before the button -->
+  <Border Classes="surface" Padding="20,16" BoxShadow="0 12 34 0 #24000000">
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+        <TextBlock Classes="sectionTitle" Text="{DynamicResource CoursePlan.Title}" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Name="CoursePlanClose" Classes="icon" Width="36" Height="36" Margin="8,-8,-10,-8" VerticalAlignment="Top"
+                Command="{Binding CoursePlan.CloseCommand}"
+                ToolTip.Tip="{DynamicResource Tip.Close}" AutomationProperties.Name="{DynamicResource Tip.Close}">
+          <TextBlock Classes="glyph" Text="{StaticResource GlyphClose}" FontSize="12" />
+        </Button>
+      </Grid>
+
+      <StackPanel Grid.Row="1" Spacing="10" Margin="0,8,0,0">
+        <StackPanel Spacing="8" IsVisible="{Binding CoursePlan.IsReading}">
+          <TextBlock Name="CoursePlanReading" Text="{Binding CoursePlan.ReadingText}" FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+          <ProgressBar IsIndeterminate="{Binding CoursePlan.IsReading}" Height="4" />
+        </StackPanel>
+
+        <StackPanel Spacing="8" IsVisible="{Binding CoursePlan.AsksYear}">
+          <TextBlock Name="CoursePlanAskYear" Text="{DynamicResource CoursePlan.AskYear}" FontSize="14" TextWrapping="Wrap" />
+          <TextBox Name="CoursePlanYear" Classes="field" Width="120" HorizontalAlignment="Left" MaxLength="4" Text="{Binding CoursePlan.YearText}"
+                   AutomationProperties.Name="{DynamicResource CoursePlan.AskYear}">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding CoursePlan.AnswerCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+        </StackPanel>
+        <StackPanel Spacing="8" IsVisible="{Binding CoursePlan.AsksWeek}">
+          <TextBlock Name="CoursePlanAskWeek" Text="{DynamicResource CoursePlan.AskWeek}" FontSize="14" TextWrapping="Wrap" />
+          <TextBlock Text="{DynamicResource CoursePlan.AskWeek.Why}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+          <CalendarDatePicker Name="CoursePlanWeek" DateValidationError="OnDateTyped" Width="200" HorizontalAlignment="Left" SelectedDate="{Binding CoursePlan.WeekPick}"
+                              AutomationProperties.Name="{DynamicResource CoursePlan.AskWeek}" />
+        </StackPanel>
+        <Button Name="CoursePlanAnswer" Classes="mini filled" MinWidth="88" HorizontalContentAlignment="Center" HorizontalAlignment="Left"
+                IsVisible="{Binding CoursePlan.Asks}" Content="{DynamicResource CoursePlan.Go}" Command="{Binding CoursePlan.AnswerCommand}" />
+
+        <TextBlock Name="CoursePlanFound" Text="{Binding CoursePlan.FoundText}" IsVisible="{Binding CoursePlan.ShowsList}" FontSize="13"
+                   TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+        <TextBlock Name="CoursePlanMessage" Text="{Binding CoursePlan.Message}" IsVisible="{Binding CoursePlan.HasMessage}" FontSize="14" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding CoursePlan.ShowsAgain}">
+          <Button Name="CoursePlanAgain" Classes="mini" Content="{DynamicResource CoursePlan.Again}" Command="{Binding CoursePlan.AgainCommand}" />
+        </StackPanel>
+        <Button Name="CoursePlanCalendar" Classes="mini filled" HorizontalAlignment="Left" IsVisible="{Binding CoursePlan.IsDone}"
+                Content="{DynamicResource CoursePlan.ShowCalendar}" Command="{Binding CoursePlan.CalendarCommand}" />
+      </StackPanel>
+
+      <ScrollViewer Grid.Row="2" Name="CoursePlanScroll" Margin="0,12,-8,0" Padding="0,0,8,0" IsVisible="{Binding CoursePlan.ShowsList}">
+        <ItemsControl Name="CoursePlanGroups" ItemsSource="{Binding CoursePlan.Groups}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Spacing="16" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:CoursePlanGroup">
+              <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding Header}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <Button Grid.Column="1" Classes="mini" Content="{Binding AllText}" Command="{Binding AllCommand}" AutomationProperties.Name="{Binding AllName}" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding Rows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CoursePlanRow">
+                      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,4">
+                        <CheckBox Grid.Column="0" IsChecked="{Binding Ticked}" MinWidth="0" Margin="0,0,8,0" VerticalAlignment="Top"
+                                  AutomationProperties.Name="{Binding TickName}" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Title}" FontSize="14" TextWrapping="Wrap" IsVisible="{Binding !IsEditing}" />
+                          <WrapPanel IsVisible="{Binding !IsEditing}">
+                            <TextBlock Text="{Binding DayText}" FontSize="13" Foreground="{DynamicResource Text2}" Margin="0,0,10,0" />
+                            <TextBlock Text="{Binding KindText}" FontSize="13" Foreground="{DynamicResource Text2}" Margin="0,0,10,0" />
+                            <TextBlock Text="{Binding NoteText}" FontSize="13" Foreground="{DynamicResource PendingInk}" IsVisible="{Binding HasNote}" TextWrapping="Wrap" />
+                          </WrapPanel>
+                          <TextBox Classes="field" Text="{Binding Title}" MaxLength="200" IsVisible="{Binding IsEditing}"
+                                   AutomationProperties.Name="{DynamicResource CoursePlan.TitleName}">
+                            <TextBox.KeyBindings>
+                              <KeyBinding Gesture="Enter" Command="{Binding EditCommand}" />
+                              <KeyBinding Gesture="Escape" Command="{Binding EditCommand}" />
+                            </TextBox.KeyBindings>
+                          </TextBox>
+                          <CalendarDatePicker DateValidationError="OnDateTyped" SelectedDate="{Binding Day}" Width="180" HorizontalAlignment="Left" IsVisible="{Binding IsEditing}" Margin="0,4,0,0"
+                                              AutomationProperties.Name="{DynamicResource CoursePlan.DayName}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="8,0,0,0" VerticalAlignment="Top">
+                          <Button Classes="mini" Content="{Binding PageText}" Command="{Binding PageCommand}" ToolTip.Tip="{DynamicResource CoursePlan.PageTip}" />
+                          <Button Classes="mini" Content="{Binding EditText}" Command="{Binding EditCommand}" AutomationProperties.Name="{Binding EditName}" />
+                        </StackPanel>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+
+      <StackPanel Grid.Row="3" Spacing="6" Margin="0,12,0,0" IsVisible="{Binding CoursePlan.ShowsList}">
+        <TextBlock Name="CoursePlanWhyNot" Text="{Binding CoursePlan.WhyNot}" IsVisible="{Binding CoursePlan.HasWhyNot}" FontSize="13" TextWrapping="Wrap"
+                   Foreground="{DynamicResource PendingInk}" />
+        <TextBlock Name="CoursePlanLeave" Text="{Binding CoursePlan.LeaveText}" IsVisible="{Binding CoursePlan.HasLeaveText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Name="CoursePlanCancel" Classes="mini" MinWidth="72" HorizontalContentAlignment="Center" Content="{DynamicResource Dialog.Cancel}"
+                  Command="{Binding CoursePlan.CloseCommand}" />
+          <Button Name="CoursePlanWrite" Classes="mini filled" MinWidth="120" HorizontalContentAlignment="Center" Content="{Binding CoursePlan.WriteText}"
+                  Command="{Binding CoursePlan.WriteCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>

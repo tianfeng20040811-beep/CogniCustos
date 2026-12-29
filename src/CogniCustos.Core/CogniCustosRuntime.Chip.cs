@@ -12,7 +12,8 @@ namespace CogniCustos.Core;
 /// </summary>
 public sealed partial class CogniCustosRuntime
 {
-    private sealed record PendingChip(int N, string Message, string DateText, string TimeText, string Title);
+    /// <param name="Asked">Put under a question about a day (22a Q1): the title is the thing it asked about or none, never the question's own words.</param>
+    private sealed record PendingChip(int N, string Message, string DateText, string TimeText, string Title, bool Asked = false);
 
     private PendingChip? _chip;
     private int _chipSeq;
@@ -20,7 +21,10 @@ public sealed partial class CogniCustosRuntime
     /// <summary>The title the last frame of this turn read (checked against the sentence), for the chip; empty when none.</summary>
     private string _frameTitle = string.Empty;
 
-    private ChatReply WithChip(string message, ChatReply reply)
+    /// <summary>Pressed while a question's chip is being turned into a card: 22a L2 takes no title from the sentence (Fable 12-19 11:17).</summary>
+    private bool _chipAsked;
+
+    private ChatReply WithChip(string message, ChatReply reply, bool asked = false)
     {
         var now = FrameClock();
         var dates = ImageEvents.DatesIn(message, now.Date).GroupBy(d => d.Date.Date).ToList();
@@ -30,7 +34,7 @@ public sealed partial class CogniCustosRuntime
         if (ImageEvents.TimeOf(message.Replace(t.Text, " ")) is not null) return reply; // two clock times: none is taken
         if (!TimeSpan.TryParseExact(t.Start, "hh\\:mm", CultureInfo.InvariantCulture, out var start)) return reply;
         if (said.Date.Date + start <= now) return reply; // only a future date and time
-        var chip = new PendingChip(++_chipSeq, message, said.Text, t.Text, _frameTitle);
+        var chip = new PendingChip(++_chipSeq, message, said.Text, t.Text, _frameTitle, asked);
         _chip = chip;
         var label = PromptLanguage.L("加进日历：", "Add to calendar: ")
                     + AnswerDates.When(said.Date.Date, t.Start, null, false, now.Date, PromptLanguage.Code);
@@ -45,7 +49,12 @@ public sealed partial class CogniCustosRuntime
         _frame = null; // a new thing, as when the student types it
         var frame = IntentFrame.Check(new IntentFrameValue("add", "event", [], false, chip.DateText, chip.TimeText, chip.Title, string.Empty),
             chip.Message, 0);
-        var reply = LeadNote(chip.Message, await TypedFlowAsync(frame, chip.Message, ct).ConfigureAwait(false));
+        // a question's thing comes from the program's own short list, and "那后天下午三点呢" carries the one asked before, which it does not say
+        if (chip.Asked && chip.Title.Length > 0) frame = frame with { TitleText = chip.Title };
+        _chipAsked = chip.Asked;
+        ChatReply reply;
+        try { reply = LeadNote(chip.Message, await TypedFlowAsync(frame, chip.Message, ct).ConfigureAwait(false)); }
+        finally { _chipAsked = false; }
         return Program(chip.Message, reply, "chip");
     }
 }

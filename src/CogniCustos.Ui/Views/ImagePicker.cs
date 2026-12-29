@@ -21,7 +21,7 @@ public static class ImagePicker
         {
             Title = Localizer.Get("Composer.Image.PickTitle"),
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif"] }],
+            FileTypeFilter = [new FilePickerFileType(Localizer.Get("Avatar.Pick.Filter")) { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif"] }],
         });
         return files.Count == 0 ? null : files[0].TryGetLocalPath();
     }
@@ -50,13 +50,23 @@ public static class ImagePicker
     }
 
     /// <summary>
+    /// 12-24, realistic pictures: a long screenshot scaled to 1600 on its long side is a strip some 400 pixels wide that nobody can read. From
+    /// 2.5 times as long as wide it keeps as many pixels as a square of 1600 has, the most any other picture gives the reader.
+    /// </summary>
+    internal static double ScaleFor(int width, int height)
+    {
+        var (narrow, longer) = ((double)Math.Min(width, height), (double)Math.Max(width, height));
+        return Math.Min(1.0, longer < 2.5 * narrow ? ImageAttachment.MaxSide / longer : ImageAttachment.MaxSide / Math.Sqrt(narrow * longer));
+    }
+
+    /// <summary>
     /// Scales the long side to 1600 first and turns afterwards, so the turn works on the smaller picture; the turned
     /// picture is only drawn and saved, never scaled again. Orientation 3, 6 or 8 turns; anything else keeps it as it is.
     /// </summary>
-    public static ImageAttachment FromBitmap(Bitmap bitmap, string name, int orientation = 1)
+    public static ImageAttachment FromBitmap(Bitmap bitmap, string name, int orientation = 1, bool pasted = false)
     {
         var size = bitmap.PixelSize;
-        var scale = Math.Min(1.0, (double)ImageAttachment.MaxSide / Math.Max(size.Width, size.Height));
+        var scale = ScaleFor(size.Width, size.Height);
         var target = new PixelSize(Math.Max(1, (int)(size.Width * scale)), Math.Max(1, (int)(size.Height * scale)));
         using var scaled = scale < 1.0 ? bitmap.CreateScaledBitmap(target) : null;
         var use = scaled ?? bitmap;
@@ -73,6 +83,6 @@ public static class ImagePicker
         }
 
         var sideways = orientation is 6 or 8;
-        return new ImageAttachment(name, sideways ? target.Height : target.Width, sideways ? target.Width : target.Height, png.ToArray(), thumb);
+        return new ImageAttachment(name, sideways ? target.Height : target.Width, sideways ? target.Width : target.Height, png.ToArray(), thumb) { Pasted = pasted };
     }
 }

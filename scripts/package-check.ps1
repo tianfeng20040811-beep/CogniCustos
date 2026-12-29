@@ -6,16 +6,18 @@
 .DESCRIPTION
   Each part gets a new, empty data folder (COGNICUSTOS_HOME under -Out) with the cloud off and Thunderbird off:
     1 package    the zip unzipped into an empty folder; one .exe; .NET -RuntimeVersion (8 places, as publish-release.ps1 checks);
-                 the built-in, speech and OCR models; source\ and README.md
+                 the built-in and OCR models, no speech model (12-17) but its libraries; source\ and README.md
                  (kept, 12-14 ruling on contradiction 1); licences for onnxruntime; no .lib
     2 env-check  14 rows, exit 0 or 2, no user folder, user or computer name (Ollama on a closed port)
     3 no-ollama  Ollama on a closed port: reading the text in pictures, a picture into To confirm, speech from audio files
+                 (with -SpeechModel, put first where Settings downloads it: the data folder's models\speech)
     4 rerun      --check, --model-status and --env-check twice in the same data folder: the second run gives the same result
     5 gpu        UseGpu on: the environment check's graphics row, and the built-in model loaded on Vulkan (device named)
     6 phrasings  the 15 everyday phrasings (the package check of 12-07: V01-V15) on each model tier, one data folder per case
     7 howto-code an implementation question ("where is the reminder implemented?"): the answer cites a file from source\,
                  and the README beside the program can be found
 
+  Every --ask run gets --today -Today (2026-12-14 unless given), so its dates read the same whatever day the check runs.
   With -LockFile, model runs take that lock file (waiting while someone else holds it; held per part or per case, released
   after; only this script's own lock is removed). Processes are stopped only by the PID this script started.
   Output under -Out: results.csv (part, item, result, detail), summary.md, logs\, phrasings\<tier>.txt and, with -Previous,
@@ -34,13 +36,19 @@ param(
     [string]$Pictures = "",
     # *_clean.wav, synthesised sentences (not in the repository); a silent file is made here
     [string]$Audio = "",
+    # design 60, section 7: ggml-small-q5_1.bin, copied into a part's data folder (models\speech) the way Settings downloads it,
+    # before the audio files run; without it the package has no speech model and the audio files are skipped
+    [string]$SpeechModel = "",
+    # 12-17 ruling (AskToday.cs; design 52 item 7): every --ask run counts its days from this day at 09:00, so the check reads
+    # the same dates whatever day it runs (the picture's 17 December stays in the future); "" runs on the real day
+    [string]$Today = "2026-12-14",
     [string]$Previous = "",
-    [string[]]$Tiers = @("builtin", "qwen2.5:3b", "qwen2.5:7b"),
+    [string[]]$Tiers = @("builtin", "qwen2.5:3b"),
     [string]$OllamaUrl = "http://127.0.0.1:11434",
     [string[]]$Parts = @("package", "env-check", "no-ollama", "rerun", "gpu", "phrasings", "howto-code"),
     [string]$LockFile = "",
-    # 12-14: the .NET runtime the package must carry (.NET 8 support ended on 2026-11-10; its last patch)
-    [string]$RuntimeVersion = "8.0.34",
+    # 12-14: the .NET runtime the package must carry (P01: .NET 10, LTS, supported until 2028-11-14)
+    [string]$RuntimeVersion = "10.0.16",
     [int]$TimeoutSeconds = 600
 )
 
@@ -53,7 +61,7 @@ $results = New-Object Collections.Generic.List[object]
 $lockTag = "package-check pid " + $PID + " " + (Get-Date -Format "MM-dd HH:mm")
 $closedPort = "http://127.0.0.1:9"
 
-# The .NET runtime the program folder carries (12-14: .NET 8 support ended on 2026-11-10, the package carries its last patch).
+# The .NET runtime the program folder carries (P01: .NET 10, LTS until 2028-11-14).
 # Eight places, each must be the version asked for: the two runtimes in runtimeconfig.json and deps.json, three files' own
 # version (hostfxr.dll, System.Private.CoreLib.dll, System.Windows.Forms.dll) and the version the apphost (the .exe) carries.
 function Get-RuntimeVersions([string]$dir, [string]$exeFile, [string]$builtName) {
@@ -66,9 +74,11 @@ function Get-RuntimeVersions([string]$dir, [string]$exeFile, [string]$builtName)
     if (Test-Path -LiteralPath $deps) {
         foreach ($m in [regex]::Matches([IO.File]::ReadAllText($deps), '"runtimepack\.(Microsoft\.[A-Za-z]+\.App)\.Runtime\.win-x64"\s*:\s*"([^"]+)"')) { $found["deps " + $m.Groups[1].Value] = $m.Groups[2].Value }
     }
+    # P01 (12-17): .NET 10's System.Private.CoreLib.dll says "10.0.16-servicing.26569.110+<commit>" where the other files say
+    # "10.0.16+<commit>" (same commit, same file version); only that label is dropped, so a preview runtime still fails
     foreach ($file in @("hostfxr.dll", "System.Private.CoreLib.dll", "System.Windows.Forms.dll")) {
         $path = Join-Path $dir $file
-        if (Test-Path -LiteralPath $path) { $found[$file] = ([string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion) -replace '[ +].*$', '' }
+        if (Test-Path -LiteralPath $path) { $found[$file] = ([string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion) -replace '-servicing\.[0-9.]+', '' -replace '[ +].*$', '' }
     }
     # the apphost keeps "<version> @Commit: <hash>" as UTF-16 text; its version resource is the program's own
     $exePath = Join-Path $dir $exeFile
@@ -132,6 +142,15 @@ function New-Home([string]$name, [hashtable]$settings) {
     return $dir
 }
 
+# design 60, section 7: the speech model where Settings downloads it (<data folder>\models\speech); false without -SpeechModel
+function Copy-SpeechModel([string]$homeDir) {
+    if (-not $SpeechModel -or -not (Test-Path -LiteralPath $SpeechModel)) { return $false }
+    $dir = Join-Path $homeDir "models\speech"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Copy-Item -LiteralPath $SpeechModel -Destination (Join-Path $dir "ggml-small-q5_1.bin") -Force
+    return $true
+}
+
 function Get-TierSettings([string]$tier) {
     if ($tier -eq "builtin") { return @{ LocalModelSource = "builtin" } }
     return @{ LocalModelSource = "ollama"; OllamaModel = $tier; OllamaBaseUrl = $OllamaUrl }
@@ -163,6 +182,7 @@ function ConvertFrom-Output([byte[]]$bytes) {
 function Invoke-Program([string]$homeDir, [string[]]$programArgs, [string]$logName) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $script:exe
+    if ($Today -and ($programArgs -contains "--ask") -and -not ($programArgs -contains "--today")) { $programArgs = @($programArgs) + @("--today", $Today) }
     $info.Arguments = ($programArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
     $info.WorkingDirectory = $script:work
     $info.UseShellExecute = $false
@@ -191,7 +211,7 @@ function Invoke-Program([string]$homeDir, [string[]]$programArgs, [string]$logNa
 
 function Get-EnvRows([string]$file) {
     if (-not (Test-Path -LiteralPath $file)) { return @() }
-    return @([IO.File]::ReadAllText($file) -split "`r?`n" | Where-Object { $_ -match '^\[(Passed|Failed)\] ' })
+    return @([IO.File]::ReadAllText($file) -split "`r?`n" | Where-Object { $_ -match '^\[(Passed|Failed|Optional)\] ' })
 }
 
 function Test-Leak([string]$text) {
@@ -226,8 +246,17 @@ if ($Parts -contains "package") {
     Add-Result "package" "one exe" $(if ($allExe.Count -eq 1) { "PASS" } else { "FAIL" }) (($allExe | ForEach-Object { $_.Name }) -join ", ")
     $gguf = @(Get-ChildItem -LiteralPath (Join-Path $program "models\builtin") -Filter *.gguf -ErrorAction SilentlyContinue)
     Add-Result "package" "built-in model" $(if ($gguf.Count -ge 1) { "PASS" } else { "FAIL" }) (($gguf | ForEach-Object { $_.Name }) -join ", ")
+    $readers = @(Get-ChildItem -LiteralPath (Join-Path $program "models\builtin") -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @(".reader", ".talk") })
+    $wanted = @($gguf | Where-Object { $_.Name -like "Qwen3.5-*" } | ForEach-Object { ($_.BaseName + ".reader"), ($_.BaseName + ".talk") })
+    $gone = @($wanted | Where-Object { $_ -notin $readers.Name })
+    Add-Result "package" "small files" $(if ($gone.Count -eq 0) { "PASS" } else { "FAIL" }) $(if ($gone.Count -eq 0) { (($readers | ForEach-Object { $_.Name + " " + [math]::Round($_.Length / 1MB) + " MB" }) -join ", ") } else { "missing: " + ($gone -join ", ") })
+    # design 60 (12-17): no speech model in the package (Settings downloads it); the four whisper libraries and
+    # runtimes\vulkan\win-x64 must be there, or a downloaded model cannot run
     $speech = Test-Path -LiteralPath (Join-Path $program "models\speech\ggml-small-q5_1.bin")
-    Add-Result "package" "speech model" $(if ($speech) { "PASS" } else { "FAIL" }) "models\speech\ggml-small-q5_1.bin"
+    Add-Result "package" "speech model" $(if ($speech) { "FAIL" } else { "PASS" }) $(if ($speech) { "models\speech\ggml-small-q5_1.bin is in the package (12-17: not bundled)" } else { "not in the package, as decided 12-17" })
+    $whisperDlls = @(Get-ChildItem -LiteralPath $program -Recurse -File -Filter "*whisper.dll" -ErrorAction SilentlyContinue)
+    $vulkanThere = Test-Path -LiteralPath (Join-Path $program "runtimes\vulkan\win-x64")
+    Add-Result "package" "speech libraries" $(if ($whisperDlls.Count -ge 4 -and $vulkanThere) { "PASS" } else { "FAIL" }) ([string]$whisperDlls.Count + " whisper libraries, runtimes\vulkan\win-x64 " + $(if ($vulkanThere) { "there" } else { "missing" }))
     $ocr = @(Get-ChildItem -LiteralPath (Join-Path $program "models\ocr") -Recurse -File -ErrorAction SilentlyContinue)
     Add-Result "package" "OCR models" $(if ($ocr.Count -ge 2) { "PASS" } else { "FAIL" }) ([string]$ocr.Count + " files in models\ocr")
     $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $program "source") -Recurse -Filter *.cs -ErrorAction SilentlyContinue)
@@ -258,7 +287,7 @@ if ($Parts -contains "env-check") {
         $text = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { "" }
         $ok = ($run.Code -eq 0 -or $run.Code -eq 2) -and $rows.Count -eq 14 -and -not (Test-Leak $text)
         Add-Result "env-check" "14 rows, no names" $(if ($ok) { "PASS" } else { "FAIL" }) ("exit " + $run.Code + ", " + $rows.Count + " rows, leak " + (Test-Leak $text))
-        foreach ($row in $rows) { Add-Result "env-check" ($row -replace '^\[(Passed|Failed)\] ([^:]+).*', '$2') "INFO" $row }
+        foreach ($row in $rows) { Add-Result "env-check" ($row -replace '^\[(Passed|Failed|Optional)\] ([^:]+).*', '$2') "INFO" $row }
     }
     finally { Exit-ModelLock }
 }
@@ -281,7 +310,7 @@ if ($Parts -contains "no-ollama") {
             $ok = $run.Code -eq 0 -and @($waiting | Where-Object { $_ -match '12/17' -and $_ -match '17:30' }).Count -ge 1
             Add-Result "no-ollama" "picture into To confirm" $(if ($ok) { "PASS" } else { "FAIL" }) ("exit " + $run.Code + ", waiting: " + ($waiting -join " | ") + ", " + $run.Seconds + " s")
         }
-        if ($Audio -and (Test-Path -LiteralPath $Audio)) {
+        if ($Audio -and (Test-Path -LiteralPath $Audio) -and (Copy-SpeechModel $homeDir)) {
             $silence = Join-Path $Out "work\silence3.wav"
             $stream = [IO.File]::Create($silence)
             $writer = New-Object IO.BinaryWriter($stream)
@@ -303,7 +332,8 @@ if ($Parts -contains "no-ollama") {
             # design 34, 5.5 (H5, 6d1f28d): the output starts with build, model and time, and names no folder
             Add-Result "no-ollama" "speech header, no paths" $(if ($unheaded.Count -eq 0 -and $withPath.Count -eq 0) { "PASS" } else { "FAIL" }) ("no header: " + ($unheaded -join ", ") + "; a path: " + ($withPath -join ", "))
         }
-        else { Add-Result "no-ollama" "speech" "SKIP" "no audio folder (-Audio)" }
+        elseif (-not $Audio -or -not (Test-Path -LiteralPath $Audio)) { Add-Result "no-ollama" "speech" "SKIP" "no audio folder (-Audio)" }
+        else { Add-Result "no-ollama" "speech" "SKIP" "no speech model in the package (12-17); give -SpeechModel to run the audio files" }
     }
     finally { Exit-ModelLock }
 }
@@ -338,13 +368,13 @@ if ($Parts -contains "gpu") {
         Add-Result "gpu" "graphics row" $(if ($row.Count -eq 1 -and $row[0].StartsWith("[Passed]")) { "PASS" } else { "INFO" }) ($row -join "")
         $gguf = @(Get-ChildItem -LiteralPath (Join-Path $program "models\builtin") -Filter *.gguf -ErrorAction SilentlyContinue | Select-Object -First 1)
         $wav = if ($Audio) { @(Get-ChildItem -LiteralPath $Audio -Filter "*_clean.wav" -ErrorAction SilentlyContinue | Select-Object -First 1) } else { @() }
-        if ($gguf.Count -eq 1 -and $wav.Count -eq 1) {
+        if ($gguf.Count -eq 1 -and $wav.Count -eq 1 -and (Copy-SpeechModel $homeDir)) {
             $run = Invoke-Program $homeDir @("--voice-file", $wav[0].FullName, "--after-llm", $gguf[0].FullName) "gpu-built-in-on-vulkan"
             $llm = @(Get-Lines $run.Out "llm     :")
             $device = if ($llm.Count -eq 1) { ($llm[0] -split ',')[0].Trim() } else { "" }
             Add-Result "gpu" "built-in model on Vulkan" $(if ($run.Code -eq 0 -and $device.Length -gt 0) { "PASS" } else { "FAIL" }) ($llm -join "")
         }
-        else { Add-Result "gpu" "built-in model on Vulkan" "SKIP" "needs the built-in model and one audio file (-Audio)" }
+        else { Add-Result "gpu" "built-in model on Vulkan" "SKIP" "needs the built-in model, one audio file (-Audio) and the speech model (-SpeechModel)" }
         $run = Invoke-Program $homeDir @("--ask", "用一句话说明什么是栈") "gpu-ask"
         Add-Result "gpu" "one answer with UseGpu" $(if ($run.Code -eq 0 -and (Get-Lines $run.Out "answer   :").Count -ge 1) { "PASS" } else { "FAIL" }) ((Get-Lines $run.Out "stamp    :") -join "" )
     }
@@ -383,6 +413,7 @@ if ($Parts -contains "phrasings") {
         $key = Get-TierKey $tier
         $record = New-Object Text.StringBuilder
         $claims = 0; $failed = 0; $withWaiting = 0
+        $notRun = New-Object Collections.Generic.List[string]
         # the lock is taken per case, so no hold is longer than one case (design rule: at most 20 minutes)
         foreach ($case in $cases) {
             Enter-ModelLock
@@ -397,7 +428,7 @@ if ($Parts -contains "phrasings") {
                         if (-not $pic[$turn[1]]) { $skip = $true } else { $programArgs.Add("--image"); $programArgs.Add($pic[$turn[1]]) }
                     }
                 }
-                if ($skip) { [void]$record.AppendLine("=== " + $case.Id); [void]$record.AppendLine("skipped: picture not given"); continue }
+                if ($skip) { [void]$record.AppendLine("=== " + $case.Id); [void]$record.AppendLine("skipped: picture not given"); $notRun.Add($case.Id); continue }
                 $homeDir = New-Home ("phrasing-" + $key + "-" + $case.Id) (Get-TierSettings $tier)
                 $run = Invoke-Program $homeDir $programArgs.ToArray() ("phrasing-" + $key + "-" + $case.Id)
                 [void]$record.AppendLine("=== " + $case.Id)
@@ -413,7 +444,7 @@ if ($Parts -contains "phrasings") {
             finally { Exit-ModelLock }
         }
         [IO.File]::WriteAllText((Join-Path $Out ("phrasings\" + $key + ".txt")), $record.ToString(), $utf8)
-        Add-Result "phrasings" $tier $(if ($failed -eq 0) { "PASS" } else { "FAIL" }) ("15 cases, exit not 0: " + $failed + ", something waits under To confirm: " + $withWaiting + ", says added with nothing new waiting: " + $claims)
+        Add-Result "phrasings" $tier $(if ($failed -gt 0) { "FAIL" } elseif ($notRun.Count -gt 0) { "PART" } else { "PASS" }) (([string]($cases.Count - $notRun.Count)) + " of " + $cases.Count + " cases ran" + $(if ($notRun.Count -gt 0) { ", not run (picture not given, -Pictures): " + ($notRun -join ", ") }) + ", exit not 0: " + $failed + ", something waits under To confirm: " + $withWaiting + ", says added with nothing new waiting: " + $claims)
     }
 }
 
@@ -424,7 +455,8 @@ if ($Parts -contains "howto-code") {
     Enter-ModelLock
     try {
         $homeDir = New-Home "howto-code" @{}
-        $hitsOf = { param($text) @(($text -split "`r?`n") | ForEach-Object { $_ -replace '^answer\s+:\s*', '' } | Where-Object { $_ -match '^\[(.+?)\] score=' } | ForEach-Object { ($_ -replace '^\[(.+?)\] score=.*', '$1') }) }
+        # two forms: a passage "[file or guide page] score=...", and, for a question about the code (1.1), a list "- `src/...cs`: what the file says of itself"
+        $hitsOf = { param($text) @(($text -split "`r?`n") | ForEach-Object { $_ -replace '^answer\s+:\s*', '' } | ForEach-Object { if ($_ -match '^\[(.+?)\] score=') { $Matches[1] } elseif ($_ -match '^-\s+`(src/[^`]+)`') { $Matches[1] } }) }
         $run = Invoke-Program $homeDir @("--ask", "/docs where is the reminder implemented") "howto-code-docs-en"
         $hits = & $hitsOf $run.Out
         $source = @($hits | Where-Object { $_ -match '^src/.+\.cs$' })
@@ -467,6 +499,11 @@ foreach ($r in $results) { [void]$summary.AppendLine("| " + $r.part + " | " + $r
 $fails = @($results | Where-Object { $_.result -eq "FAIL" }).Count
 [void]$summary.AppendLine("")
 [void]$summary.AppendLine("FAIL: " + $fails)
+# what was not run is named, so a check without its pictures, audio or models cannot be read as a full pass
+$left = @($results | Where-Object { $_.result -eq "SKIP" -or $_.result -eq "PART" })
+[void]$summary.AppendLine("")
+[void]$summary.AppendLine("Not run, or only in part: " + $left.Count)
+foreach ($r in $left) { [void]$summary.AppendLine("- " + $r.part + ", " + $r.item + ": " + $r.detail) }
 [IO.File]::WriteAllText((Join-Path $Out "summary.md"), $summary.ToString(), $utf8)
 
 function Read-Phrasings([string]$file) {
@@ -526,5 +563,5 @@ if ($Previous -and (Test-Path -LiteralPath $Previous)) {
     Say ("compare.md written against " + (Split-Path -Leaf $Previous))
 }
 
-Say ("done: " + $results.Count + " results, FAIL " + $fails + "; " + (Join-Path $Out "summary.md"))
+Say ("done: " + $results.Count + " results, FAIL " + $fails + ", not run or only in part " + $left.Count + $(if ($left.Count -gt 0) { " (" + (($left | ForEach-Object { $_.part + " " + $_.item }) -join "; ") + ")" }) + "; " + (Join-Path $Out "summary.md"))
 exit $(if ($fails -eq 0) { 0 } else { 1 })

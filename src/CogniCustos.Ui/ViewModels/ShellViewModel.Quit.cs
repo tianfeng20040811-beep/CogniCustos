@@ -21,6 +21,7 @@ public sealed partial class ShellViewModel
             if (notes.IsEditingGuidance) items.Add(Localizer.Get("Quit.Item.Guidance"));
         }
 
+        if (HasUnsavedNote) items.Add(Localizer.Get("Quit.Item.TodayNote")); // review 12-23, 13
         if (Settings.Model.HasUnsavedChanges || Settings.Reader.IsEditing || Settings.EmailRetrieval.CanSaveFolder
             || Advanced.Items.SelectMany(item => item.Rows).Any(row => row.IsDirty))
             items.Add(Localizer.Get("Quit.Item.Settings"));
@@ -30,7 +31,9 @@ public sealed partial class ShellViewModel
             || Settings.Model.IsBusy || Settings.Model.Roles.Installing)
             items.Add(Localizer.Get("Quit.Item.Download"));
         if (_import is { IsReading: true }) items.Add(Localizer.Get("Quit.Item.Import"));
-        if (Settings.Storage.Busy) items.Add(Localizer.Get("Quit.Item.Storage"));
+        if (Lectures.IsRunning) items.Add(Localizer.Get("Quit.Item.Lecture"));
+        if (Settings.Storage.IsCopying) items.Add(Localizer.Get("Quit.Item.Storage"));
+        if (Settings.Storage.IsDownloading) items.Add(Localizer.Get("Quit.Item.Update"));
         return items;
     }
 
@@ -43,7 +46,8 @@ public sealed partial class ShellViewModel
         var items = UnfinishedWork();
         if (items.Count == 0) return false;
 
-        Dialog.Open(DialogKind.QuitAsk, Localizer.Get("Quit.Title"), string.Join(Environment.NewLine, items.Select(item => "· " + item)),
+        // over whatever is being filled in: "Stay" goes back to it with what was typed
+        Dialog.OpenOver(DialogKind.QuitAsk, Localizer.Get("Quit.Title"), string.Join(Environment.NewLine, items.Select(item => "· " + item)),
         [
             new(Localizer.Get("Quit.Stay"), Dialog.CancelCommand, true),
             new(Localizer.Get("Quit.Anyway"), new RelayCommand(() =>

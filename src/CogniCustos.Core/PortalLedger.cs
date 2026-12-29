@@ -6,7 +6,11 @@ namespace CogniCustos.Core;
 /// <summary>One portal event as the ledger keeps it: identity, the portal's last value, the link, the decision (design 03, 6.1).</summary>
 internal sealed record LedgerEvent(long Id, string Key, string Course, PortalEventKind Kind, string Title, string? Due, string? DueTime,
     string? Url, string? CourseRef, bool Active, int? TaskId, int? BlockId, string? Decision, string? DecidedDue, string? DecidedTime,
-    string? MissingSince);
+    string? MissingSince)
+{
+    /// <summary>The student was asked whether the task is done, after the portal said it was handed in (design 48, 4-7, R2).</summary>
+    public bool SubmittedOffered { get; init; }
+}
 
 /// <summary>A portal card that is not finished yet (waiting or declined), by its event.</summary>
 internal sealed record LedgerCard(string ProposalId, long? EventId, PortalStagedKind Kind, string State, string? Reason);
@@ -42,7 +46,7 @@ internal sealed partial class PortalLedger
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT id, key, course, kind, title, due, due_time, url, course_ref, active, task_id, block_id,
-                       decision, decided_due, decided_time, missing_since
+                       decision, decided_due, decided_time, missing_since, submitted_offered
                 FROM portal_events WHERE site_id = $s;
                 """;
             cmd.Parameters.AddWithValue("$s", siteId);
@@ -55,7 +59,7 @@ internal sealed partial class PortalLedger
                     Enum.TryParse<PortalEventKind>(r.GetString(3), true, out var kind) ? kind : PortalEventKind.Notice,
                     r.GetString(4), S(5), S(6), S(7), S(8), r.GetInt64(9) == 1,
                     r.IsDBNull(10) ? null : r.GetInt32(10), r.IsDBNull(11) ? null : r.GetInt32(11),
-                    S(12), S(13), S(14), S(15)));
+                    S(12), S(13), S(14), S(15)) { SubmittedOffered = r.GetInt64(16) == 1 });
             }
 
             return list;
@@ -111,6 +115,10 @@ internal sealed partial class PortalLedger
         UPDATE portal_events SET decision = $d, decided_due = $due, decided_time = $time, decided_at = $at WHERE id = $id;
         """, ("$d", (object?)decision ?? DBNull.Value), ("$due", (object?)due ?? DBNull.Value), ("$time", (object?)time ?? DBNull.Value),
         ("$at", decision is null ? DBNull.Value : Iso(at)), ("$id", id));
+
+    /// <summary>Asked about once for each time the work is handed in (design 48, 4-7, R2).</summary>
+    public void SetSubmittedOffered(long id, bool offered) =>
+        Exec("UPDATE portal_events SET submitted_offered = $o WHERE id = $id;", ("$o", offered ? 1 : 0), ("$id", id));
 
     public void Missing(long id, DateTimeOffset at) =>
         Exec("UPDATE portal_events SET active = 0, missing_since = COALESCE(missing_since, $at) WHERE id = $id;", ("$at", Iso(at)), ("$id", id));

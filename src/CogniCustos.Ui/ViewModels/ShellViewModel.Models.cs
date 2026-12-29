@@ -14,8 +14,14 @@ public sealed partial class ShellViewModel
     private IReadOnlyList<ModelRoleRow>? _roles;
     private CancellationTokenSource? _install;
 
+    /// <summary>Design 50, C6: the download from the model list (the roles table's own is <see cref="_install"/>).</summary>
+    private CancellationTokenSource? _listInstall;
+
     /// <summary>The waiting bubbles show "已等 N 秒" from this long (W9) and the button after this long of a cloud wait (W4).</summary>
     public static readonly TimeSpan WaitShownAfter = TimeSpan.FromSeconds(10);
+
+    /// <summary>「停下」 shows from this long: an answer the program gives at once never flashes a button.</summary>
+    public static readonly TimeSpan StopShownAfter = TimeSpan.FromSeconds(2);
 
     private void WireModelRoles()
     {
@@ -29,11 +35,11 @@ public sealed partial class ShellViewModel
         roles.InstallRequested += (role, key) => _ = InstallRoleAsync(role, key);
         roles.InstallCancelRequested += () => _install?.Cancel();
         Settings.Model.OcrInstallRequested += () => _ = InstallOcrAsync();
+        Settings.Model.OcrInstallCancelRequested += () => _ocrInstall?.Cancel(); // design 60, 7.6
         roles.CloudEnabledRequested += enabled =>
         {
             var failure = _source.SetCloudEnabled(enabled);
-            if (failure is not null) Settings.Model.Roles.ShowRefusal("reasoning", failure);
-            _ = RefreshRolesAsync(false);
+            FollowCloudAccounts(failure); // design 45, 1-4 (R4): the drop-down follows the tick
         };
         roles.CloudConfigureRequested += () => Settings.Model.RequestScrollToCloud();
         roles.OtherSizesRequested += () =>
@@ -61,8 +67,9 @@ public sealed partial class ShellViewModel
             var rows = await Task.Run(() => _source.ModelRolesAsync(probe)).ConfigureAwait(false);
             OnUi(() =>
             {
-                _roles = rows;
-                Settings.Model.Roles.Apply(rows);
+                RefreshCloudAccounts();
+                _roles = WithCloudNow(rows); // design 45, 1-4 (R4)
+                Settings.Model.Roles.Apply(_roles);
                 Settings.Model.SetOllamaAddress(_source.OllamaAddress());
                 UpdateModelBadge();
             });
@@ -82,7 +89,7 @@ public sealed partial class ShellViewModel
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null) OnUi(() => Settings.Model.Roles.ShowRefusal(role, failure));
@@ -93,65 +100,90 @@ public sealed partial class ShellViewModel
     private async Task TestRoleAsync(string role, bool cloud)
     {
         ModelTestResult result;
+        var account = CloudAccounts.InUseId;
         try
         {
             result = await Task.Run(() => _source.TestModelRoleAsync(role, cloud)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            result = new ModelTestResult(false, 0, ex.Message);
+            result = new ModelTestResult(false, 0, Localizer.Reason(ex));
         }
 
         await RefreshRolesAsync(false).ConfigureAwait(false);
+        if (cloud && account != CloudAccounts.InUseId) return; // design 45, 1-4: another account by now; this was not its test
         OnUi(() => Settings.Model.Roles.ShowTest(role, cloud, result));
     }
 
     private async Task InstallRoleAsync(string role, string key)
     {
-        _install = new CancellationTokenSource();
-        var progress = new Progress<double>(f => Settings.Model.Roles.ShowInstall(role, Math.Clamp(f, 0, 1), null, false));
-        string? failure;
+        // design 60, section 7 item 7: a second press while a download runs starts nothing; the mark is set before the first await
+        if (_install is not null) return;
+        var install = new CancellationTokenSource();
+        _install = install;
         try
         {
-            failure = await Task.Run(() => _source.InstallRoleModelAsync(role, key, progress, _install.Token)).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            failure = ex.Message;
-        }
+            var progress = new Progress<double>(f => Settings.Model.Roles.ShowInstall(role, Math.Clamp(f, 0, 1), null, false));
+            string? failure;
+            try
+            {
+                failure = await Task.Run(() => _source.InstallRoleModelAsync(role, key, progress, install.Token)).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                failure = Localizer.Reason(ex);
+            }
 
-        var cancelled = _install.IsCancellationRequested;
-        OnUi(() => Settings.Model.Roles.ShowInstall(role, null,
-            cancelled ? Localizer.Get("Settings.Roles.Install.Cancelled") : failure ?? Localizer.Get("Settings.Roles.Install.Done"), failure is not null && !cancelled));
-        await RefreshRolesAsync(true).ConfigureAwait(false);
+            // pressed when the file was already in place: it is installed, and the row says so (design 50, C6)
+            var cancelled = install.IsCancellationRequested && failure is not null;
+            OnUi(() => Settings.Model.Roles.ShowInstall(role, null,
+                cancelled ? Localizer.Get("Settings.Roles.Install.Cancelled") : failure ?? Localizer.Get("Settings.Roles.Install.Done"), failure is not null && !cancelled));
+            await RefreshRolesAsync(true).ConfigureAwait(false);
+        }
+        finally
+        {
+            _install = null;
+        }
     }
 
     /// <summary>The picture-text reader is not bundled: the person downloads it in Settings (one download at a time).</summary>
     private async Task InstallOcrAsync()
     {
+        // design 60, section 7 item 7: a second press while it downloads starts nothing; the mark is set before the first await
+        if (_ocrInstall is not null) return;
         var key = new CancellationTokenSource();
         _ocrInstall = key;
-        OnUi(() =>
-        {
-            Settings.Model.SetOcrState(_source.OcrInstalled(), _source.OcrInstallAvailable());
-            Settings.Model.BeginOcrInstall();
-        });
-        var progress = new Progress<double>(f => OnUi(() => Settings.Model.ReportOcrProgress(Math.Clamp(f, 0, 1))));
-        string? failure;
         try
         {
-            failure = await Task.Run(() => _source.InstallOcrModelAsync(progress, key.Token)).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            failure = ex.Message;
-        }
+            OnUi(() =>
+            {
+                Settings.Model.SetOcrState(_source.OcrInstalled(), _source.OcrInstallAvailable());
+                Settings.Model.BeginOcrInstall();
+            });
+            var progress = new Progress<double>(f => OnUi(() => Settings.Model.ReportOcrProgress(Math.Clamp(f, 0, 1))));
+            string? failure;
+            try
+            {
+                failure = await Task.Run(() => _source.InstallOcrModelAsync(progress, key.Token)).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                failure = Localizer.Reason(ex);
+            }
 
-        OnUi(() =>
+            // 7.6: a cancelled download says so with the other models' words
+            var cancelled = key.IsCancellationRequested;
+            OnUi(() =>
+            {
+                Settings.Model.EndOcrInstall(failure is null && !cancelled,
+                    cancelled ? Localizer.Get("Settings.Roles.Install.Cancelled") : failure ?? Localizer.Get("Settings.Model.OcrDone"));
+                RefreshOcrState();
+            });
+        }
+        finally
         {
-            Settings.Model.EndOcrInstall(failure is null, failure ?? Localizer.Get("Settings.Model.OcrDone"));
-            RefreshOcrState();
-        });
+            _ocrInstall = null;
+        }
     }
 
     private CancellationTokenSource? _ocrInstall;
@@ -166,6 +198,7 @@ public sealed partial class ShellViewModel
     /// </summary>
     private void UpdateModelBadge()
     {
+        Reader?.RefreshHighlightSwitch(); // design 50, C12: 标重点 is not offered with a model that never marks
         var cloud = _source.CloudSettings();
         var reasoning = _roles?.FirstOrDefault(r => r.Role == "reasoning");
         var cloudFirst = cloud.Configured && reasoning?.Cloud is not { Enabled: false };
@@ -196,10 +229,12 @@ public sealed partial class ShellViewModel
     // ---------- the waiting bubble (W4, W5, W9) ----------
 
     /// <summary>The progress a question carries: the cloud wait comes back here, from any thread.</summary>
-    private AskProgress ProgressFor(ChatMessage pending)
+    private AskProgress ProgressFor(ChatMessage pending, CancellationTokenSource stop, string? action = null)
     {
         var progress = new AskProgress
         {
+            Stop = stop.Token,
+            Action = action,
             OnCloudWait = wait => OnUi(() =>
             {
                 pending.Cloud = wait;
@@ -216,14 +251,67 @@ public sealed partial class ShellViewModel
             pending.Cloud = null;
             TickWaiting(DateTime.Now);
         });
-        if (!_waitTimer.IsEnabled) _waitTimer.Start();
+        ArmStop(pending, stop);
         return progress;
     }
+
+    /// <summary>12-23 (design 53, rows 8 and 9): this question can be stopped; the button shows once the wait is long enough to see it.</summary>
+    private void ArmStop(ChatMessage pending, CancellationTokenSource stop)
+    {
+        pending.StopCommand = new RelayCommand(() =>
+        {
+            if (pending.IsStopping || !pending.IsPending) return;
+            pending.IsStopping = true;
+            pending.Text = Localizer.Get("Assistant.Wait.Stopping");
+            TickWaiting(DateTime.Now);
+            stop.Cancel();
+        });
+        if (!_waitTimer.IsEnabled) _waitTimer.Start();
+    }
+
+    /// <summary>A conversation that is not saved gives up what it still waits for when it leaves the screen (12-24): else the model works on an answer nobody can see, and the next question waits for it.</summary>
+    private void StopWaiting()
+    {
+        if (_readingImage) _imageCancel?.Cancel();
+        Stop(Chat);
+        _queued.Clear();
+        _before.Clear();
+    }
+
+    private static void Stop(IEnumerable<ChatMessage> answers)
+    {
+        foreach (var pending in answers.Where(m => m.IsPending).ToList()) pending.StopCommand?.Execute(null);
+    }
+
+    /// <summary>What waits for the student right now, to see whether a stopped question had already put something there or changed it.</summary>
+    private List<(string? Ref, string Title, string When)> WaitingNow() => Cards[1].Items.Select(i => (i.Ref, i.Title, i.When)).ToList();
+
+    /// <summary>
+    /// The question was stopped. No half answer is shown. What it had already put under To confirm stays there and the line says so:
+    /// nothing reaches the calendar or the tasks without a confirmation.
+    /// </summary>
+    private void ShowStopped(ChatMessage pending, string question, List<(string? Ref, string Title, string When)> before)
+    {
+        var language = Localizer.LanguageOf(question);
+        var unasked = _queued.Contains(pending); // stopped before its turn came: it put nothing anywhere
+        ShowAnswer(pending, Localizer.GetIn(language, "Assistant.Stopped"), null);   // reads To confirm again
+        TurnArrived(pending, null, answered: false); // design 32: a stopped question is not saved
+        if (unasked || WaitingNow().ToHashSet().SetEquals(before)) return;
+        pending.Text = Localizer.GetIn(language, "Assistant.Stopped.Waiting");
+        pending.InboxLink = true;
+    }
+
+    /// <summary>
+    /// A reply that came although Stop was pressed: shown when it says what was done (a card under To confirm, a plan, the program's own
+    /// words); a model's text is dropped, since the model may have been cut off in the middle of it.
+    /// </summary>
+    private static bool DoneAnyway(AssistantReply? reply) =>
+        reply is not null && (reply.Cards is { Count: > 0 } || reply.Plan is not null || reply.PendingReference is not null || reply.Stamp?.Engine == "program");
 
     /// <summary>Updates every waiting bubble at <paramref name="now"/> (tests call it instead of waiting 10 s).</summary>
     public void TickWaiting(DateTime now)
     {
-        var waiting = Chat.Where(m => m.IsPending).ToList();
+        var waiting = OnTheirWay().ToList();
         if (waiting.Count == 0)
         {
             _waitTimer.Stop();
@@ -232,6 +320,14 @@ public sealed partial class ShellViewModel
 
         foreach (var message in waiting)
         {
+            message.CanStop = message.StopCommand is not null && !message.IsStopping && now - message.AskedAt >= StopShownAfter;
+            if (message.IsStopping)
+            {
+                message.WaitText = string.Empty;
+                message.CanUseLocal = false;
+                continue;
+            }
+
             if (message.Cloud is { } cloud)
             {
                 var seconds = (int)(now - cloud.FirstSentAt).TotalSeconds;
@@ -240,6 +336,7 @@ public sealed partial class ShellViewModel
                 message.CanUseLocal = long_ && cloud.LocalName is not null && !message.IsSwitching;
                 message.UseLocalTip = cloud.LocalName is null ? null : string.Format(Localizer.Get("Assistant.Wait.UseLocalTip"), cloud.LocalName);
             }
+            else if (_queued.Contains(message)) message.WaitText = string.Empty; // 12-23: its seconds start when its turn comes
             else
             {
                 var seconds = (int)(now - message.AskedAt).TotalSeconds;

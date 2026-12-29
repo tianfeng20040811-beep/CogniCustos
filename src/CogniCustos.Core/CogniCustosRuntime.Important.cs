@@ -12,6 +12,8 @@ public sealed partial class CogniCustosRuntime
     public ImportantSenderAdd AddImportantSender(string? raw)
     {
         var settings = SettingsStore.Load(SettingsPath);
+        // design 48, 4-6 b: one entry is on one of the two lists
+        if (ImportantSenders.Normalize(raw) is { } entry && NotReadSenders.Has(settings.NotReadSenders, entry.Entry)) return ImportantSenderAdd.NotRead;
         var (result, list) = ImportantSenders.Add(settings.ImportantSenders, raw);
         if (result != ImportantSenderAdd.Added) return result;
         var since = settings.ImportantSince ?? DateTime.Today.AddDays(-30).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);

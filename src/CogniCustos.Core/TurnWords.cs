@@ -63,6 +63,14 @@ public static class TurnWords
     {
         if (Current.Value is not { } slot || slot.Words.Trim().Length == 0) return (date, start, end);
         var dates = ImageEvents.DatesIn(slot.Words, slot.Today).GroupBy(d => d.Date.Date).ToList();
+        // 12-24 ruling: "今晚12点" is 00:00 of the day after the one said
+        if (dates.Count == 1 && SpokenTimes.NightTwelve(slot.Words) is { Before: false } night)
+        {
+            var next = SpokenTimes.OnNight(night, dates[0].Key);
+            slot.Notes.Add(FrameMessages.T101(night.Text, next.Day, next.Time));
+            return (next.Day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), next.Time, IntentFrame.HourOn(next.Time));
+        }
+
         if (dates.Count == 1)
         {
             var said = dates[0].First();

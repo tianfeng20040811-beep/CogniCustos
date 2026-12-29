@@ -26,11 +26,13 @@ internal static partial class Program
                 .ToDictionary(m => m.Groups[1].Value, m => System.Net.WebUtility.HtmlDecode(m.Groups[2].Value));
             var zh = Values("src/CogniCustos.Ui/Resources/Lang.zh.axaml");
             var en = Values("src/CogniCustos.Ui/Resources/Lang.en.axaml");
+            var ms = Values("src/CogniCustos.Ui/Resources/Lang.ms.axaml");
             Check(CogniCustos.Ui.ViewModels.SampleTexts.All.Count == 7, "seven sample keys");
-            foreach (var (key, cn, english) in CogniCustos.Ui.ViewModels.SampleTexts.All)
+            foreach (var (key, cn, english, malay) in CogniCustos.Ui.ViewModels.SampleTexts.All)
             {
                 Check(zh.TryGetValue(key, out var z) && z == cn, $"{key} zh: file '{z}' vs '{cn}'");
                 Check(en.TryGetValue(key, out var e) && e == english, $"{key} en: file '{e}' vs '{english}'");
+                Check(ms.TryGetValue(key, out var m) && m == malay, $"{key} ms: file '{m}' vs '{malay}'");
             }
         });
     }

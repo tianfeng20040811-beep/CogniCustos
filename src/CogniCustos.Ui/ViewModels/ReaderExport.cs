@@ -44,8 +44,9 @@ public static class ReaderExport
         var text = new StringBuilder()
             .Append(Head(exchange)).Append(nl).Append(nl)
             .Append(body.Trim().Replace("\n", nl)).Append(nl).Append(nl);
-        foreach (var row in exchange.EvidenceRows.Where(r => r.IsFound))
-            text.Append(string.Format(Localizer.Get("Reader.Evidence.Source"), row.Quote)).Append(nl);
+        foreach (var line in exchange.EvidenceRows.Select(r => r.SentenceLine).OfType<string>())
+            text.Append(line).Append(nl);
+        if (exchange.HiddenNote.Length > 0) text.Append(exchange.HiddenNote).Append(nl); // design 33, R54: what ＿＿ stands for
         return text.Append(exchange.EvidenceLabel).Append(" · ").Append(exchange.DocumentTitle).Append(" · ").Append(day.ToString("yyyy-MM-dd")).Append(nl)
             .ToString();
     }
@@ -59,9 +60,30 @@ public static class ReaderExport
             .Append("# ").Append(Head(exchange)).Append(nl).Append(nl)
             .Append((exchange.ShowHighlights ? ReaderHighlights.Bold(exchange.Answer) : ReaderHighlights.Strip(exchange.Answer))
                 .Replace("\r", "").Trim().Replace("\n", nl)).Append(nl).Append(nl); // R74: shown as bold in .md
-        foreach (var row in exchange.EvidenceRows.Where(r => r.IsFound))
-            text.Append("- ").Append(string.Format(Localizer.Get("Reader.Evidence.Source"), row.Quote)).Append(nl);
+        foreach (var line in exchange.EvidenceRows.Select(r => r.SentenceLine).OfType<string>())
+            text.Append("- ").Append(line).Append(nl);
+        if (exchange.HiddenNote.Length > 0) text.Append(nl).Append("> ").Append(exchange.HiddenNote).Append(nl).Append(">"); // design 33, R54
         return text.Append(nl).Append("> ").Append(exchange.EvidenceLabel).Append(" · ").Append(day.ToString("yyyy-MM-dd")).Append(nl).ToString();
+    }
+
+    /// <summary>
+    /// 12-10 walk-through ruling: the suggested file name carries the result's own name (「答题思路_ABC123_L3_p2」), so two results
+    /// of one page do not offer the same name; a typed question, whose words may be long, keeps 「精读」. No extension.
+    /// </summary>
+    public static string FileName(ReaderExchange exchange)
+    {
+        var action = exchange.ActionId.Length > 0 && exchange.Question.Trim() is { Length: > 0 } name ? name : Localizer.Get("Reader.Export.FileName");
+        var full = action + "_" + System.IO.Path.GetFileNameWithoutExtension(exchange.DocumentTitle) + "_p" + exchange.Page.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var c in System.IO.Path.GetInvalidFileNameChars()) full = full.Replace(c, '_');
+        return full.Trim();
+    }
+
+    /// <summary>R45 and design 33, R37: the whole file for the name the student chose; .docx and .md by the extension, anything else is the .txt.</summary>
+    public static byte[] FileBytes(ReaderExchange exchange, string fileName, DateTime day)
+    {
+        if (fileName.EndsWith(".docx", StringComparison.OrdinalIgnoreCase)) return DocxWriter.Write(ReaderDocx.Blocks(exchange, exchange.ShowHighlights, day));
+        var utf8 = new UTF8Encoding(true);
+        return [.. utf8.GetPreamble(), .. utf8.GetBytes(fileName.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? Md(exchange, day) : Txt(exchange, day))];
     }
 
     private static string Head(ReaderExchange exchange) =>

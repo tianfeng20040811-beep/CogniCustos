@@ -17,6 +17,16 @@ public static partial class MailDigest
     private static readonly string[] ReplyChinese = ["请回复", "回复确认", "尽快回复"];
     private static readonly Regex DeadlineMalay = new(@"\btarikh akhir\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    // design 48, 4-4: those of them that move something; "cancelled" gives no other time
+    private static readonly Regex Moving = new(@"\b(?:postponed|rescheduled|moved|ditangguhkan|kelas ganti)\b|调课|补课|改到|改期|推迟|延期",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>Design 48, 4-4: the notice says something is at another time now.</summary>
+    internal static bool SaysChange(string text) => Moving.IsMatch(text ?? string.Empty);
+
+    /// <summary>Where that word stands in a sentence: a day before it is the old one ("The test on Friday is postponed").</summary>
+    internal static int? ChangeAt(string sentence) => Moving.Match(sentence ?? string.Empty) is { Success: true } m ? m.Index : null;
+
     /// <summary>R12: the first of change, exam, assignment, reply, notice that holds.</summary>
     public static string RuleTopic(InfoKeywords keywords, string title, string text)
     {

@@ -22,6 +22,8 @@ namespace CogniCustos.Sample;
 /// are <c>skipped</c> with the reason and the exit code stays 0. C4 adds the P2 rows:
 ///   evidence  design 27's check of four reworded points against <c>ABC123_L3</c> page 2, 15-second limit; 5.
 ///   speech    design 29's speech model on a sentence spoken by a Windows voice; skipped without a voice or model; 5.
+///   evidence-cross  design 43: points in another language than the page, on its three made-up pages; 3 each. It says how many
+///             sentences are right, so it also runs alone: <c>--only evidence-cross</c>. Every point goes to evidence_cross_points.csv.
 /// </summary>
 internal static partial class Measure
 {
@@ -34,7 +36,9 @@ internal static partial class Measure
         ("m20", "今天好累，明天再说吧"),
     ];
 
-    public const string KeysQuestion = "用例建模放在哪个星期讲？";
+    // 12-29: a week of the plan is read from its row by the program now, so the search words are timed with a question on a lecture in English
+    public const string KeysQuestion = "环形缓冲区有什么用？";
+    private const string LecturePage = "Lecture 3: Queues\nA queue serves its items in the order they came. A circular buffer keeps a queue in an array of fixed length without moving the items: the end wraps round to the start.";
     public const string FindQuestion = "ABC221 的作业什么时候交？";
     private const int FrameRuns = 2;
     private const int KbRuns = 10;
@@ -54,7 +58,8 @@ internal static partial class Measure
     /// The real run: a throwaway data folder under <paramref name="work"/> with the model the settings name (or <c>--model</c>),
     /// the cloud off. Nothing in the real data folder is read except the settings.
     /// </summary>
-    private static void MeasureRound2(Action<string> log, string folder, AppSettings settings, string? choice, string language, string work)
+    /// <param name="crossOnly">Design 43, 7.5: only <c>evidence-cross</c>.</param>
+    private static void MeasureRound2(Action<string> log, string folder, AppSettings settings, string? choice, string language, string work, bool crossOnly = false)
     {
         var home = Path.Combine(work, "round2-home");
         Directory.CreateDirectory(Path.Combine(home, "state"));
@@ -69,8 +74,15 @@ internal static partial class Measure
         var model = OnDevice.Reasoning(runtime.Models);
         var why = model is null ? "no local model is set up; use --model ollama:<name> or --model builtin" : null;
         log($"round2: {(model is null ? "no local model (" + why + ")" : model.Id)}");
+        if (crossOnly)
+        {
+            Round2EvidenceCross(log, folder, runtime, model?.Id, why);
+            return;
+        }
+
         Round2(log, folder, runtime, model?.Id, why);
         Round2Evidence(log, folder, runtime, vision, model?.Id, why);
+        Round2EvidenceCross(log, folder, runtime, model?.Id, why);
         Round2Speech(log, folder, model?.Id);
     }
 
@@ -152,6 +164,67 @@ internal static partial class Measure
             }
         }
         finally { reader.Close(); }
+    }
+
+    private const int CrossRuns = 3;
+    private const string CrossPointsFile = "evidence_cross_points.csv";
+    private static readonly string[] CrossPointsColumns = ["model_id", "page", "run", "point", "right_sentence", "state", "shown_sentence", "is_right"];
+
+    /// <summary>
+    /// evidence-cross: design 43's section 8, the reader's own look-up on each page in batches of six points, three times. One
+    /// row for a page and a run, valid when it reaches the line fixed in design 43, 7.5; one line for every point in
+    /// <c>evidence_cross_points.csv</c>. One untimed call first: in the app the model has just written the explanation.
+    /// </summary>
+    private static void Round2EvidenceCross(Action<string> log, string folder, CogniCustosRuntime runtime, string? modelId, string? skip)
+    {
+        var id = modelId ?? "none";
+        var provider = runtime.Models.All.FirstOrDefault(m => m.Id == modelId);
+        if (skip is not null || provider is null)
+        {
+            Round2Row(log, folder, id, "evidence-cross", "E, F and Z", 0, false, null, "skipped: " + (skip ?? "no such model"));
+            return;
+        }
+
+        try
+        {
+            using var warm = new CancellationTokenSource(TimeSpan.FromSeconds(SampleTimeoutSeconds));
+            provider.CompleteAsync("Answer in one word.", "Ready?", warm.Token).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) { log("round2 evidence-cross: the first call failed: " + ex.GetType().Name); }
+
+        var file = Path.Combine(folder, CrossPointsFile);
+        if (!File.Exists(file)) File.WriteAllText(file, MeasureStats.CsvLine(CrossPointsColumns) + "\r\n", CsvEncoding);
+        var lecture = new DocLecture(runtime.Models);
+        foreach (var page in new[] { EvidenceCrossPages.E, EvidenceCrossPages.F, EvidenceCrossPages.Z })
+            for (var run = 1; run <= CrossRuns; run++)
+            {
+                var asked = EvidencePick.AsksAcross(provider.Id, page == EvidenceCrossPages.Z);
+                var clock = Stopwatch.StartNew();
+                var score = new EvidenceCrossPages.Score(0, 0, 0, 0);
+                var late = 0;
+                foreach (var batch in EvidenceCrossPages.Batches(page))
+                {
+                    var result = lecture.EvidenceAsync(2, batch.Select(p => p.Text).ToList(), page.Text, "", provider, EvidenceLimit).GetAwaiter().GetResult();
+                    if (result.TimedOut) late++;
+                    score = EvidenceCrossPages.Sum(score, EvidenceCrossPages.Of(page, batch, result.Points));
+                    foreach (var (point, got) in batch.Zip(result.Points))
+                    {
+                        var shown = page.Sentences.ToList().FindIndex(s => ReaderEvidence.Normalize(s) == ReaderEvidence.Normalize(got.Quote)) + 1;
+                        var cells = new[]
+                        {
+                            id, page.Name, run.ToString(CultureInfo.InvariantCulture), point.Text, point.Right.ToString(CultureInfo.InvariantCulture), got.State.ToString(),
+                            got.Quote.Length == 0 ? "" : shown > 0 ? shown.ToString(CultureInfo.InvariantCulture) : got.Quote,
+                            got.Quote.Length == 0 ? "" : point.Right > 0 && shown == point.Right ? "1" : "0",
+                        };
+                        File.AppendAllText(file, MeasureStats.CsvLine(cells) + "\r\n", new UTF8Encoding(false));
+                    }
+                }
+
+                clock.Stop();
+                Round2Row(log, folder, id, "evidence-cross", "page " + page.Name, run, EvidenceCrossPages.Passes(page, score, asked), clock.Elapsed.TotalMilliseconds,
+                    $"{(asked ? "asked by number" : "program only")}; right {score.Right} of {page.Supported}; shown {score.Shown}; as source {score.Sources}, wrong {score.WrongSources}"
+                    + (late > 0 ? $"; first look-up out of time {late}" : ""));
+            }
     }
 
     /// <summary>
@@ -255,7 +328,8 @@ internal static partial class Measure
                 }
         }
 
-        // kbkeys: the program's own keywords-ms; the turn is stopped as soon as the retrieval line is written
+        // kbkeys: the program's own time for the search words; the turn is stopped as soon as its line is written
+        runtime.Knowledge.Import(new MaterialImport("ABC123_Lecture_3.pdf", "material", Path.Combine(runtime.Root, "ABC123_Lecture_3.pdf"), [LecturePage]));
         if (skip is not null) Row("kbkeys", "q", 0, false, null, "skipped: " + skip);
         else
             for (var run = 1; run <= KbRuns; run++)
@@ -265,8 +339,10 @@ internal static partial class Measure
                 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 void Listen(string l)
                 {
-                    if (!l.StartsWith("knowledge retrieval: ", StringComparison.Ordinal)) return;
-                    line = l;
+                    if (l.StartsWith("the question in the language of the lectures: ", StringComparison.Ordinal) && Regex.Match(l, @": (?<w>.*) in (?<ms>\d+) ms; (?<f>.*)$") is { Success: true } said)
+                        line = $"stage={(said.Groups["f"].Value.StartsWith("a lecture", StringComparison.Ordinal) ? "model" : "none")}, keywords-ms={said.Groups["ms"].Value}, model-words={said.Groups["w"].Value}";
+                    else if (l.StartsWith("knowledge retrieval: ", StringComparison.Ordinal)) line = l;
+                    else return;
                     stop.Cancel();
                 }
 
@@ -364,12 +440,13 @@ internal static partial class Measure
             runtime.AddModel(fake);
             Round2(_ => { }, folder, runtime, fake.Id, null);
             Round2Evidence(_ => { }, folder, runtime, null, fake.Id, null, searchFrom);
+            Round2EvidenceCross(_ => { }, folder, runtime, fake.Id, null);
             // speech needs a Windows voice and the speech model, so the dry run writes its skipped row only
             Round2Row(_ => { }, folder, fake.Id, "speech", "s1", 0, false, null, "skipped: dry run");
             var rows = MeasureStats.ReadCsv(Path.Combine(folder, Round2File));
             // with the material: five evidence runs; without it (the package): its one skipped row, which must say why
             var evidenceRows = lecture ? EvidenceRuns : 1;
-            var expected = FrameSentences.Length * FrameRuns + KbRuns + KbRuns + evidenceRows + 1;
+            var expected = FrameSentences.Length * FrameRuns + KbRuns + KbRuns + evidenceRows + 3 * CrossRuns + 1;
             var found = rows.Count(r => r["measure"] == "kbfind" && r["ok"] == "1");
             var evidence = rows.Count(r => r["measure"] == "evidence" && r["run"] != "0");
             var evidenceOk = lecture ? evidence == EvidenceRuns
@@ -429,6 +506,7 @@ internal static partial class Measure
         md.AppendLine("- **kbkeys**: the one model call of the second retrieval layer, which turns a Chinese question into English search words for English material. The time is the one the program records itself; the turn is stopped as soon as the search is done, so answer writing is not included. A sample is valid when the call was made and ended inside the program's own 6-second limit. Question: " + KeysQuestion + " over a made-up two-page English course plan.");
         md.AppendLine("- **kbfind**: one search of a Chinese question over English material without a model: the full-text search and then the glossary search. Question: ABC221 的作业什么时候交？ A sample is valid when at least one passage was found.");
         md.AppendLine("- **evidence**: the intensive-reading check of four points against page 2 of a made-up three-page lecture (ABC123_L3), with the program's own 15-second limit, from the call until the check is done. None of the four points is a sentence of the page, so the model is asked. Five runs; a sample is valid when it ended inside the limit, otherwise it is counted as a timeout.");
+        md.AppendLine("- **evidence-cross**: the same check with points written in another language than the page: twelve Chinese points against each of two made-up English pages (E and F, F written after the rest was finished) and six English points against a made-up Chinese page (Z), at most six points at a time, three runs of each page. The time is the whole page. A sample is valid when it reaches the line fixed before the first run: with a model that is asked by number, six of the eight points of page E with a sentence on it show that sentence and none is called a source wrongly, three of the four on page Z and none called a source; with a small model, which is not asked and leaves it to the program, two thirds of the shown sentences are right and none is called a source. `evidence_cross_points.csv` has every point.");
         md.AppendLine("- **speech**: one call of the offline speech model on the sentence \"Add a revision session on Friday at eight pm\", spoken by an English Windows voice at 16 kHz. Five runs; a sample is valid when text came back. Synthesised speech, not a person speaking.");
         md.AppendLine("- Statistics as above. `round2_samples.csv` has every sample, `round2_summary.csv` is computed from it alone.");
         md.AppendLine();

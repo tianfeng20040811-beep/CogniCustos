@@ -184,7 +184,7 @@ public static class MindMapOutline
     public static string KeyPoint(MindMapParse map)
     {
         var second = string.Join(" · ", map.Root.Children.Select(c => c.Text));
-        var line = map.RootAdded ? second : second.Length > 0 ? map.Root.Text + "：" + second : map.Root.Text;
+        var line = map.RootAdded ? second : second.Length > 0 ? map.Root.Text + (map.Root.Text.Any(ch => ch is >= '\u4e00' and <= '\u9fff') ? "：" : ": ") + second : map.Root.Text;
         return line.Length > KeyPointMaxChars ? line[..KeyPointMaxChars] + "…" : line;
     }
 

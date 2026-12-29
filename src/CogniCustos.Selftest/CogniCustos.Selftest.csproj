@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -20,5 +20,7 @@
     <Compile Include="..\..\tools\CogniCustos.Report\SchemaReport.cs" Link="Linked\SchemaReport.cs" />
     <!-- design 22a, section 5: the calendar cases, read and checked the same way as the Sample ask-seq cases run -->
     <Compile Include="..\..\samples\CogniCustos.Sample\CalendarCases.cs" Link="Linked\CalendarCases.cs" />
+    <!-- design 43, section 8: the made-up pages and the pass lines, the same ones as in the measuring run -->
+    <Compile Include="..\..\samples\CogniCustos.Sample\EvidenceCrossPages.cs" Link="Linked\EvidenceCrossPages.cs" />
   </ItemGroup>
 </Project>

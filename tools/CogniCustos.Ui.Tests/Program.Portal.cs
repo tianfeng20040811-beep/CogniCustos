@@ -289,6 +289,69 @@ internal static partial class Program
             }
         });
 
+        Test("portal_submitted_card_asks_whether_the_task_is_done", (_, _) =>
+        {
+            foreach (var lang in new[] { Localizer.Chinese, Localizer.English })
+            {
+                var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedIn) };
+                source.PortalRows.Add(PortalCard("pc-in", PortalCardKind.Submitted, "Essay 1", due: InDays(4), dueTime: "23:59", submission: PortalSubmission.Submitted, activity: "assignment"));
+                source.PortalRows.Add(PortalCard("pc-in2", PortalCardKind.Submitted, "Lab Report 3", "DEF204", due: InDays(1), submission: PortalSubmission.Submitted, activity: "assignment"));
+                var (shell, window) = PortalShell(source);
+                try
+                {
+                    shell.SetLanguageCommand.Execute(lang);
+                    shell.Navigate(NavPage.Inbox);
+                    Pump();
+                    var card = shell.Inbox.Single(e => e.Head.Ref == "pc-in");
+                    Check(card.PortalLine == Localizer.Get("Portal.Line.Submitted") && card.StatusText == Localizer.Get("Portal.Status.Submitted") && !card.HasTimeNote && !card.HasKindChip,
+                        $"{lang}: the card says '{card.PortalLine}', '{card.StatusText}', '{card.TimeNote}', '{card.KindChip}'");
+                    Check(card.PrimaryLabel == Localizer.Get("Portal.Button.Done") && card.SecondaryLabel == Localizer.Get("Portal.Button.NotDone") && card.SecondaryTip == Localizer.Get("Portal.Tip.NotDone"),
+                        $"{lang}: the buttons say '{card.PrimaryLabel}' and '{card.SecondaryLabel}'");
+                    var drawn = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && ReferenceEquals(b.DataContext, card)).Select(b => b.Content as string).ToList();
+                    Check(drawn.Contains(card.PrimaryLabel) && drawn.Contains(card.SecondaryLabel), $"{lang}: drawn: {string.Join(" | ", drawn)}");
+
+                    shell.IgnoreIncomingCommand.Execute(shell.Inbox.Single(e => e.Head.Ref == "pc-in2"));
+                    Pump();
+                    Check(!shell.Dialog.IsOpen && shell.Toast == Localizer.Get("Portal.Toast.NotDone") && source.Ignored.Any(i => i.Ref == "pc-in2") && shell.Inbox.All(e => e.Head.Ref != "pc-in2"),
+                        $"{lang}: not yet said '{shell.Toast}'");
+                    shell.ConfirmIncomingCommand.Execute(shell.Inbox.Single(e => e.Head.Ref == "pc-in"));
+                    Pump();
+                    PumpConfirmation(shell);
+                    Check(source.Confirmed.Any(i => i.Ref == "pc-in") && shell.Inbox.All(e => e.Head.Ref != "pc-in"), $"{lang}: yes did not reach the source");
+                }
+                finally
+                {
+                    window.Close();
+                    Pump();
+                }
+            }
+        });
+
+        Test("portal_result_counts_what_was_handed_in", (_, _) =>
+        {
+            var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedIn), NextRead = PortalRead(fresh: 1) with { Submitted = 2 } };
+            var (shell, window) = PortalShell(source);
+            try
+            {
+                shell.OpenSettingsSection("Section.Portal");
+                Pump();
+                _ = shell.ReadPortalAsync();
+                PumpUntil(() => !shell.PortalReading, "the read to end");
+                Check(CountBlocks(window) == "1 " + Localizer.Get("Portal.Count.New.One") + "|2 " + Localizer.Get("Portal.Count.Submitted"), $"the numbers read {CountBlocks(window)}");
+                Check((Find<Button>(window, "PortalSeeInbox").Content as string) == string.Format(Localizer.Get("Portal.SeeInbox"), 3), "the link leaves them out");
+                shell.CloseOverlays();
+                shell.Navigate(NavPage.Today);
+                _ = shell.ReadPortalAsync();
+                PumpUntil(() => !shell.PortalReading, "the second read to end");
+                Check(shell.HasPortalPrompt && shell.PortalPromptParts.Contains(string.Format(Localizer.Get("Portal.Prompt.Part.Submitted"), 2)), $"the prompt card says '{shell.PortalPromptParts}'");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
         Test("portal_errors_are_one_sentence_and_at_most_one_button", (_, _) =>
         {
             var en = ReadLanguageFile("en");
@@ -641,7 +704,7 @@ internal static partial class Program
             [
                 "在单独的窗口登录，程序看不到密码。",
                 "只读：不会提交作业，也不会改门户上的内容（门户会像平时一样记下你看过哪些页面）。",
-                "只读门户这一个网站，每次最多 24 页。",
+                "只读门户这一个网站，每次最多 96 页。",
                 "只在你点「读一次」、在对话里明确说「重新读一下门户」，或你勾选了「每天自动读取一次」（每天 8:00 以后一次）时读。", // review B8 (12-07)
                 "确认后才写进任务和日程。",
                 "每次读取都记在「隐私设置 › 读取记录」里。",
@@ -781,7 +844,7 @@ internal static partial class Program
                 var fresh = moved.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("fact") && t.IsEffectivelyVisible);
                 Check(fresh.Text == Card("pc-moved").Time && fresh.FontWeight >= FontWeight.SemiBold, "the new time is not bold after the old one");
                 Check(moved.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Classes.Contains("factArrow") && t.IsEffectivelyVisible), "no arrow between old and new");
-                Check(moved.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("kindChip")).Classes.Contains("warn"), "时间变了 is not amber");
+                Check(moved.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("kindChip") && b.IsEffectivelyVisible).Classes.Contains("warn"), "时间变了 is not amber");
                 Check(moved.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("statusChip")).Classes.Contains("ok"), "submitted is not green");
                 Check(Card("pc-moved").PortalLine == Localizer.Get("Portal.Line.Changed"), "the time change does not say what confirming does");
 
@@ -1095,7 +1158,7 @@ internal static partial class Program
             clear.Command!.Execute(null);
             Pump();
             Check(vm.Dialog.IsOpen && vm.Dialog.Kind == DialogKind.ReadTextClear, "the clear did not ask first");
-            Check(vm.Dialog.Body == string.Format(Localizer.Get("Privacy.ClearRead.Body"), 3, 1), $"the second step does not say the counts: {vm.Dialog.Body}");
+            Check(vm.Dialog.Body == string.Format(Localizer.Get("Privacy.ClearRead.Body"), 3, 1, string.Empty), $"the second step does not say the counts: {vm.Dialog.Body}");
             vm.Dialog.Buttons.Single(b => b.Text == Localizer.Get("Dialog.Cancel")).Command.Execute(null);
             Pump();
             Check(!vm.Dialog.IsOpen && privacy.HasReadText, "cancel cleared the text");
@@ -1367,6 +1430,15 @@ internal sealed partial class RecordingSource
         Portal = Portal with { SavedSeed = url };
         return null;
     }
+
+    /// <summary>What <see cref="PortalFiles"/> says, and the look for the courses after a sign-in (12-29).</summary>
+    public PortalFilesInfo Files { get; set; } = PortalFilesInfo.NotAvailable;
+
+    public TaskCompletionSource<IReadOnlyList<string>?>? FindGate { get; set; }
+
+    public PortalFilesInfo PortalFiles() => Files;
+
+    public Task<IReadOnlyList<string>?> PortalFindCoursesAsync() => FindGate?.Task ?? Task.FromResult<IReadOnlyList<string>?>(null);
 
     public Task<PortalSignInResult> PortalSignInAsync(CancellationToken ct)
     {

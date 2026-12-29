@@ -1,0 +1,21 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.ConversationSavingBlock"
+             x:DataType="vm:ConversationSavingViewModel">
+  <!-- design 32, R31: the last block of the privacy settings -->
+  <StackPanel Name="ConversationSaving" Spacing="8" Margin="0,18,0,0" IsVisible="{Binding Show}">
+    <Grid ColumnDefinitions="*,Auto">
+      <TextBlock Grid.Column="0" Text="{DynamicResource Chat.Hist.Title}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"
+                 Foreground="{DynamicResource Text1}" />
+      <Button Grid.Column="1" Name="ConversationsClear" Classes="dangerOutline" Content="{DynamicResource Chat.Hist.Clear}" Command="{Binding ClearCommand}" />
+    </Grid>
+    <CheckBox Name="ConversationsSave" IsChecked="{Binding On}">
+      <TextBlock Text="{DynamicResource Chat.Hist.Save}" FontSize="13.5" TextWrapping="Wrap" />
+    </CheckBox>
+    <TextBlock Text="{DynamicResource Chat.Hist.Save.Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+    <TextBlock Name="ConversationsStats" Text="{Binding Stats}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+    <TextBlock Name="ConversationsMessage" Text="{Binding Message}" IsVisible="{Binding HasMessage}" FontSize="13" Foreground="{DynamicResource PendingInk}"
+               TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>

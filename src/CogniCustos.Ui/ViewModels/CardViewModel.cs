@@ -16,14 +16,13 @@ public enum CardKind
 
 /// <summary>
 /// One board column. Text comes from a factory so switching language does not
-/// destroy state, and the seed rows are kept separate from the rows the user added
-/// at runtime. The card body scrolls; the two chevrons in the template page it,
-/// they do not collapse the card.
+/// destroy state. The card holds no row of its own: "+" hands over to the card's add handler, which stores
+/// what the student writes (a row made only here was gone at the next start, review 12-23, 1 and 7).
+/// The card body scrolls; it does not collapse.
 /// </summary>
 public sealed class CardViewModel : ObservableObject
 {
     private readonly Func<(string Title, string Empty, IReadOnlyList<CardItem> Items)> _source;
-    private readonly Func<string> _newRowText;
     private readonly Action? _onDateClick;
     private readonly Action<CardItem>? _onItemClick;
     private readonly Action? _onAdd;
@@ -33,7 +32,6 @@ public sealed class CardViewModel : ObservableObject
 
     public CardViewModel(CardKind kind, string glyph,
         Func<(string Title, string Empty, IReadOnlyList<CardItem> Items)> source,
-        Func<string> newRowText,
         Action? onDateClick = null,
         Action<CardItem>? onItemClick = null,
         Action? onAdd = null)
@@ -44,7 +42,6 @@ public sealed class CardViewModel : ObservableObject
         Kind = kind;
         Glyph = glyph;
         _source = source;
-        _newRowText = newRowText;
 
         AddCommand = new RelayCommand(AddRow);
 
@@ -60,9 +57,9 @@ public sealed class CardViewModel : ObservableObject
     public bool IsPink => Kind == CardKind.Pending;
     public bool IsOlive => Kind == CardKind.Note;
 
-    /// <summary>The calendar card's "+" works when it has an add handler: it opens the
-    /// calendar window on today with an empty form, instead of adding a placeholder row.</summary>
-    public bool CanAdd => Kind != CardKind.Calendar || _onAdd is not null;
+    /// <summary>"+" works when the card has an add handler: the calendar opens on today with an empty form, the notes open
+    /// an empty editor.</summary>
+    public bool CanAdd => _onAdd is not null;
 
     /// <summary>Every card carries rows now: the calendar card holds the plan.</summary>
     public bool HasRows => true;
@@ -139,18 +136,5 @@ public sealed class CardViewModel : ObservableObject
     /// <summary>Rows were edited in place (the note editor).</summary>
     public void NotifyItemsChanged() => OnPropertyChanged(nameof(IsEmpty));
 
-    private void AddRow()
-    {
-        if (!CanAdd) return;
-        if (_onAdd is not null)
-        {
-            _onAdd();
-            return;
-        }
-
-        var row = new CardItem(_newRowText(), DateTime.Now.ToString("HH:mm"));
-        row.Command = _onItemClick is null ? null : ItemCommand;
-        Items.Add(row);
-        OnPropertyChanged(nameof(IsEmpty));
-    }
+    private void AddRow() => _onAdd?.Invoke();
 }
