@@ -59,6 +59,8 @@ public static partial class ReaderHighlights
     {
         var source = text ?? string.Empty;
         source = Unwrap(source); // 12-10 ruling ①
+        // real window, 12-24: the 3B coloured "This" and nothing else; a mark round a word that says nothing goes, the others stay
+        source = Replace(source, Find(source).Where(m => SaysNothing(m.Words)).ToList(), w => w);
         var marks = Find(source);
         if (marks.Count == 0) return source;
         var good = marks.Count <= MaxMarks && marks.All(m => Fits(m.Words));
@@ -93,12 +95,15 @@ public static partial class ReaderHighlights
     public static string Brackets(string? text) => Replace(text ?? string.Empty, Find(text), w => "【" + w + "】");
 
     /// <summary>R74: .md with highlights on, **words**.</summary>
-    public static string Bold(string? text) => Replace(text ?? string.Empty, Find(text), w => "**" + w + "**");
+    public static string Bold(string? text) => Replace(text ?? string.Empty, Find(text), w => "**" + w.Replace("**", "") + "**"); // a whole sentence (design 50, C12) may hold bold words
 
     public static bool HasMarks(string? text) => Find(text).Count > 0;
 
     /// <summary>12-10 ruling ②: closing quotes and brackets at the end do not count when finding the last character.</summary>
     private const string Closers = "”’\"'」』）)】》]";
+
+    /// <summary>One small word alone ("This", "Firstly,", 「其中」); capitals are a name ("IT", process "A").</summary>
+    private static bool SaysNothing(string words) => SmallWord().IsMatch(words) && !words.All(char.IsUpper);
 
     private static bool Fits(string words)
     {
@@ -143,6 +148,10 @@ public static partial class ReaderHighlights
 
     [GeneratedRegex(@"```.*?(```|$)", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex Fence();
+
+    [GeneratedRegex(@"^[\s\p{P}]*(?:this|that|these|those|its?|they|them|their|he|she|we|you|your|i|the|an?|and|or|but|so|in|on|at|of|to|for|with|is|are|was|were|be|as|by|from|here|there|then|also|first(?:ly)?|second(?:ly)?|finally|however"
+        + "|[这那它](?:个|些|里|们)?|其中|所以|因此|因为|但是|首先|其次|最后|另外|此外)[\\s\\p{P}]*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SmallWord();
 
     [GeneratedRegex(@"`[^`\r\n]+`", RegexOptions.CultureInvariant)]
     private static partial Regex InlineCode();

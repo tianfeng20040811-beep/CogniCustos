@@ -42,7 +42,7 @@ public sealed partial class RuntimeShellDataSource
         }
         catch (Exception ex)
         {
-            return ex.Message;
+            return PlainErrors.Say(ex);
         }
     }
 
@@ -56,7 +56,7 @@ public sealed partial class RuntimeShellDataSource
         }
         catch (Exception ex)
         {
-            return ex.Message;
+            return PlainErrors.Say(ex);
         }
     }
 
@@ -120,7 +120,7 @@ public sealed partial class RuntimeShellDataSource
         }
         catch (Exception ex)
         {
-            return ex.Message;
+            return PlainErrors.Say(ex);
         }
     }
 }

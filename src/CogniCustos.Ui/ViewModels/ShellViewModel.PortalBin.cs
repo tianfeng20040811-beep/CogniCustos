@@ -91,7 +91,7 @@ public sealed partial class ShellViewModel
         _dialogCard = null;
         _dialogOrigin = DialogOrigin.None;
         Dialog.Open(DialogKind.PortalClear, Localizer.Get("Portal.Clear.Title"),
-            string.Format(Localizer.Get("Portal.Clear.Body"), stored.Waiting, stored.SetAside, stored.Bin, stored.Pages),
+            string.Format(Localizer.Get("Portal.Clear.Body"), stored.Waiting, stored.SetAside, stored.Bin, stored.Pages) + BackupGoesToo(),
             BuildDialogButtons(DialogKind.PortalClear));
     }
 
@@ -143,7 +143,7 @@ public sealed partial class ShellViewModel
         }
 
         RefreshPortalBin();
-        SetToast(result.Ok ? string.Format(Localizer.Get("Portal.Bin.Done"), result.Items) : Localizer.Get("Portal.Bin.Failed"));
+        SetToast(result.Ok ? string.Format(Localizer.Get("Portal.Bin.Done"), result.Items) + FilesLeft(result) : Localizer.Get("Portal.Bin.Failed"));
     }
 
     /// <summary>「看看有什么」: Settings, school portal, with the bin open.</summary>
@@ -154,6 +154,10 @@ public sealed partial class ShellViewModel
         RefreshPortalBin();
         PortalBin.BinOpen = true;
     }
+
+    /// <summary>Review item 10 (12-23): a page's text file another program held is still there; the next start removes it.</summary>
+    private static string FilesLeft(PortalActionResult result) =>
+        result.FilesLeft > 0 ? string.Format(Localizer.Get("Portal.Clear.Left"), result.FilesLeft) : string.Empty;
 
     private void ClearPortalContent()
     {
@@ -169,7 +173,8 @@ public sealed partial class ShellViewModel
         }
 
         ReloadBoards();
-        SetToast(result.Ok ? Localizer.Get("Portal.Clear.Done")
+        if (result.Ok) PortalBin.Copy?.Look();
+        SetToast(result.Ok ? Localizer.Get("Portal.Clear.Done") + FilesLeft(result)
             : result.Problem == PortalProblem.Busy ? PortalText.Problem(PortalProblem.Busy)
             : Localizer.Get("Portal.Bin.Failed"));
     }
@@ -180,6 +185,7 @@ public sealed partial class ShellViewModel
     /// </summary>
     public void TickPortal(DateTime now)
     {
+        RefreshDayWords(now);
         PortalTickInfo info;
         try
         {
@@ -194,5 +200,24 @@ public sealed partial class ShellViewModel
         ActOnPortalTick(info, now);
         if (info.BinAsk is { } ask && !Dialog.IsOpen && !Reader.IsOpen && ask.Ids.Count > 0)
             AskBinPurge(ask.Ids, withLook: true, ask.Oldest);
+    }
+
+    private DateTime? _wordsDay;
+
+    /// <summary>
+    /// 12-24: lines such as 「今天 22:10 读过」 and 「昨天」 are worded when they are built. In a window left open past midnight they are
+    /// built again, or last night's read would still be called today's. The calendar, the tasks and the title do this in CheckReminders.
+    /// </summary>
+    private void RefreshDayWords(DateTime now)
+    {
+        var was = _wordsDay;
+        _wordsDay = now.Date;
+        if (was is null || was == now.Date) return;
+        RefreshMailStatusText();
+        RefreshPendingPreview();
+        Settings.Portal.RefreshText();
+        PortalBin.RefreshText();
+        Study.Refresh();
+        if (_page == NavPage.Sandbox) Sandbox.Refresh();
     }
 }

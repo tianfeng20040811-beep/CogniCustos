@@ -91,6 +91,44 @@ internal static partial class Program
             }
         });
 
+        Test("chat_card_of_a_task_shows_its_due_date_and_once_written_offers_the_tasks_page", (_, _) =>
+        {
+            foreach (var language in new[] { Localizer.English, Localizer.Chinese })
+            foreach (var due in new DateTime?[] { DateTime.Today.AddDays(4), null })
+            {
+                Localizer.SetLanguage(language);
+                var source = new RecordingSource { Draft = new PendingDraft("CST334 essay", null, "", "", "", due, HasEvent: false, HasTask: true) };
+                source.ExtraRows.Add(new CardItem("CST334 essay", string.Empty, "From the chat") { Ref = "t1", Heading = "CST334 essay" });
+                source.NextReply = new AssistantReply("ok", []) { Cards = ["t1"] };
+                var (shell, window) = OpenChat(source);
+                try
+                {
+                    var card = AskAndWait(shell, "add the CST334 essay").Cards.Single();
+                    var when = due is { } d ? string.Format(Localizer.Get("Reminder.When.Task"), WhenText.Date(d)) : Localizer.Get("Tasks.Group.NoDate");
+                    Check(card.IsTask && card.When == when && Shown<TextBlock>(window, "ChatCardWhen") is [{ Text: var drawn }] && drawn == when, $"{language}: when '{card.When}'");
+                    Check(Shown<Button>(window, "ChatCardConfirm").Count == 1 && Shown<Button>(window, "ChatCardRevise").Count == 1 && Shown<Button>(window, "ChatCardIgnore").Count == 1,
+                        $"{language}: not the three buttons");
+                    Shown<Button>(window, "ChatCardConfirm").Single().Command!.Execute(null);
+                    PumpConfirmation(shell);
+                    Pump();
+                    Check(Shown<WrapPanel>(window, "ChatCardWritten").Count == 0 && Shown<WrapPanel>(window, "ChatCardTaskWritten") is [var written]
+                          && written.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == (language == Localizer.English ? "Added to Tasks" : "已记进任务")), $"{language}: a written task says it is in the calendar, or nothing");
+                    var go = Shown<Button>(window, "ChatCardGoTasks").Single();
+                    Check(go.Content as string == (language == Localizer.English ? "Go to Tasks" : "去任务"), $"{language}: '{go.Content}'");
+                    go.Command!.Execute(null);
+                    Pump();
+                    Check(shell.CurrentPage == NavPage.Tasks, $"{language}: 去任务 went to {shell.CurrentPage}");
+                }
+                finally
+                {
+                    window.Close();
+                    Pump();
+                }
+            }
+
+            Localizer.SetLanguage(Localizer.Chinese);
+        });
+
         Test("chat_card_without_a_place_or_basis_draws_no_empty_line_and_a_whole_day_says_so", (_, _) =>
         {
             var allDay = $"{WhenText.Date(DateTime.Today.AddDays(3))} {Localizer.Get("Calendar.AllDay")}";
@@ -146,6 +184,90 @@ internal static partial class Program
             }
         });
 
+        // design 50, B5: an entry changed in the chat has a card like a new one; it says when the entry was, and 去日历 goes to the new day
+        Test("chat_card_of_a_change_says_when_it_was_and_goes_to_the_new_day", (_, _) =>
+        {
+            try
+            {
+                foreach (var language in new[] { Localizer.English, Localizer.Chinese })
+                {
+                    Localizer.SetLanguage(language);
+                    var to = DateTime.Today.AddDays(4);
+                    var was = $"{WhenText.Date(DateTime.Today.AddDays(1))} 19:00–20:30";
+                    var row = ChatRow("c1", "ABC123", $"{WhenText.Date(to)} 19:00–20:30");
+                    (row.Was, row.ChangedTo) = (was, to);
+                    var source = new RecordingSource();
+                    source.ExtraRows.Add(row);
+                    source.NextReply = new AssistantReply("OK.", []) { Cards = ["c1"] };
+                    var (shell, window) = OpenChat(source);
+                    try
+                    {
+                        var card = AskAndWait(shell, "move it").Cards.Single();
+                        Check(card.Lines.SequenceEqual([string.Format(Localizer.Get("Chat.Card.Was"), was)]) && card.When == row.EventTime && card.Day == to,
+                            $"{language}: {card.When} | {string.Join(" / ", card.Lines)} | {card.Day:yyyy-MM-dd}");
+                        card.GoCalendarCommand.Execute(null);
+                        Pump();
+                        Check(shell.CurrentPage == NavPage.Calendar && shell.Calendar.SelectedDate == to, $"{language}: {shell.CurrentPage} {shell.Calendar.SelectedDate:yyyy-MM-dd}");
+                    }
+                    finally
+                    {
+                        window.Close();
+                        Pump();
+                    }
+                }
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.Chinese);
+            }
+        });
+
+        // the user's rule of 12-24: what the student moves is written at once, so its card never stood under To confirm
+        Test("chat_card_of_a_change_written_at_once_says_when_it_was_and_takes_it_back", (_, _) =>
+        {
+            try
+            {
+                foreach (var language in new[] { Localizer.English, Localizer.Chinese })
+                foreach (var task in new[] { false, true })
+                {
+                    Localizer.SetLanguage(language);
+                    var to = DateTime.Today.AddDays(4);
+                    var (was, now) = ($"{WhenText.Date(DateTime.Today.AddDays(1))} 19:00–20:30", $"{WhenText.Date(to)} 19:00–20:30");
+                    var source = new RecordingSource();
+                    source.WrittenGroups.Add("w1");
+                    source.CardStates["w1"] = ChatCardState.Written;
+                    source.WrittenCards["w1"] = new ChatCardFacts("ABC123", now, task ? null : "DK A", was, to, task);
+                    source.NextReply = new AssistantReply("OK.", []) { Cards = ["w1"] };
+                    var (shell, window) = OpenChat(source);
+                    try
+                    {
+                        var card = AskAndWait(shell, "move it").Cards.Single();
+                        Pump();
+                        string Text(string name) => string.Join("|", Shown<TextBlock>(window, name).Select(t => t.Text));
+                        var lines = Shown<ItemsControl>(window, "ChatCardLines").SelectMany(i => i.GetVisualDescendants().OfType<TextBlock>()).Select(t => t.Text).ToList();
+                        Check(card.State == ChatCardState.Written && Text("ChatCardTitle") == "ABC123" && Text("ChatCardWhen") == now && Text("ChatCardPlace") == (task ? "" : "DK A")
+                              && lines.SequenceEqual([string.Format(Localizer.Get("Chat.Card.Was"), was)]), $"{language}: '{Text("ChatCardTitle")}' '{Text("ChatCardWhen")}' '{Text("ChatCardPlace")}' {string.Join(" / ", lines)}");
+                        Check(Shown<Button>(window, "ChatCardConfirm").Count == 0 && Shown<Button>(window, "ChatCardIgnore").Count == 0 && Shown<Button>(window, task ? "ChatCardGoTasks" : "ChatCardGoCalendar").Count == 1,
+                            $"{language}: the buttons of a written card");
+                        var undo = Shown<Button>(window, task ? "ChatCardTaskUndo" : "ChatCardUndo");
+                        Check(undo is [{ Content: string said }] && said == Localizer.Get("Undo.Ask"), $"{language}: {undo.Count} button(s) that take it back");
+                        (task ? card.GoTasksCommand : card.GoCalendarCommand).Execute(null);
+                        Pump();
+                        Check(task ? shell.CurrentPage == NavPage.Tasks : shell.CurrentPage == NavPage.Calendar && shell.Calendar.SelectedDate == to, $"{language}: {shell.CurrentPage} {shell.Calendar.SelectedDate:yyyy-MM-dd}");
+                    }
+                    finally
+                    {
+                        window.Close();
+                        Pump();
+                    }
+                }
+            }
+            finally
+            {
+                Localizer.SetLanguage(Localizer.Chinese);
+            }
+        });
+
         Test("chat_card_ignore_asks_nothing_and_leaves_the_calendar_alone", (_, _) =>
         {
             var source = new RecordingSource();
@@ -197,6 +319,41 @@ internal static partial class Program
                 Check(later[1].IsGone && Shown<TextBlock>(window, "ChatCardGone") is [{ Text: var gone }] && gone == Localizer.Get("Chat.Card.Gone"),
                     $"gone: {later[1].State}");
                 Check(Shown<WrapPanel>(window, "ChatCardWritten").Count == 2, $"written lines drawn: {Shown<WrapPanel>(window, "ChatCardWritten").Count}");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("chat_card_note_that_nothing_is_written_goes_once_every_card_is_decided", (_, _) =>
+        {
+            var source = new RecordingSource();
+            foreach (var (id, title) in new[] { ("c1", "ABC123 小组讨论"), ("c2", "XYZ110 Lab") })
+                source.ExtraRows.Add(ChatRow(id, title, $"{WhenText.Date(DateTime.Today.AddDays(2))} 14:00–15:00"));
+            const string waits = "还没有写入：2 条提议在「待确认」里，确认后才生效。", other = "图里有一行没看清。";
+            source.NextReply = new AssistantReply("已放进待确认 2 条。", [other, waits]) { Cards = ["c1", "c2"], WaitingNote = waits };
+            var (shell, window) = OpenChat(source);
+            try
+            {
+                var answer = AskAndWait(shell, "把这两件加进日历");
+                Check(answer.Note == other + "\n" + waits, $"at first: {answer.Note}");
+                Shown<Button>(window, "ChatCardConfirm")[0].Command!.Execute(null);
+                PumpConfirmation(shell);
+                Pump();
+                Check(answer.Cards[0].IsWritten && answer.Note == other + "\n" + waits, $"one still waits: {answer.Cards[0].State}, {answer.Note}");
+                Shown<Button>(window, "ChatCardIgnore").Single().Command!.Execute(null);
+                Pump();
+                Check(answer.Cards[1].IsIgnored && answer.Note == other, $"all decided: {answer.Cards[1].State}, {answer.Note}");
+
+                // it was the only note: the line goes and leaves no empty one
+                source.ExtraRows.Add(ChatRow("c3", "DEF204 quiz", $"{WhenText.Date(DateTime.Today.AddDays(3))} 10:00–11:00"));
+                source.NextReply = new AssistantReply("已放进待确认。", [waits]) { Cards = ["c3"], WaitingNote = waits };
+                var alone = AskAndWait(shell, "再加一个 DEF204 quiz");
+                Shown<Button>(window, "ChatCardIgnore").Single().Command!.Execute(null);
+                Pump();
+                Check(!alone.HasNote, $"the only note stays: {alone.Note}");
             }
             finally
             {
@@ -420,9 +577,16 @@ internal sealed partial class RecordingSource
     /// <summary>[C12] Set by a test: the store refuses the write with this sentence.</summary>
     public string? RefuseConfirm { get; set; }
 
+    /// <summary>The user's rule of 12-24: the cards of changes that were written at once.</summary>
+    public Dictionary<string, ChatCardFacts> WrittenCards { get; } = new(StringComparer.Ordinal);
+
+    public ChatCardFacts? WrittenCardOf(string reference) => WrittenCards.GetValueOrDefault(reference);
+
     /// <summary>[C12] Design 40, 3-3: asked by id (not counted as a read of To confirm).</summary>
     public ChatCardState ChatCardStateOf(string reference)
     {
+        if (Undone.Contains(reference) && !KeptOf.ContainsKey(reference)) return ChatCardState.Undone; // 4-3: Program.Undo.cs
+        if (CardStates.TryGetValue(reference, out var told)) return told; // design 32, R16
         if (Confirmed.Any(c => c.Ref == reference)) return ChatCardState.Written;
         if (Ignored.Any(c => c.Ref == reference)) return ChatCardState.Ignored;
         return reference == "p1" || PortalRows.Concat(ExtraRows).Any(r => r.Ref == reference) ? ChatCardState.Waiting : ChatCardState.Gone;

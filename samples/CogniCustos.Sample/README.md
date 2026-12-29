@@ -28,7 +28,7 @@ $env:COGNICUSTOS_HOME = "D:\cogni-data"; dotnet run --project samples/CogniCusto
 ## 自检（不开窗口）
 
 ```bash
-samples/CogniCustos.Sample/bin/Debug/net8.0/CogniCustos.Sample.exe --check
+samples/CogniCustos.Sample/bin/Debug/net10.0/CogniCustos.Sample.exe --check
 ```
 
 它会在 `artifacts/sample-check/` 建一个临时运行时，读一遍界面要显示的内容，然后**走确认路径**，

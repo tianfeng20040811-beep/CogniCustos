@@ -7,12 +7,12 @@ namespace CogniCustos.Core;
 public enum PlanAskKind { None, Draft, View, Cancel }
 
 /// <summary>
-/// The kind, and for a draft what in the message the plan will not follow (R4): another period than the
-/// next 7 days ("下周"), and time wishes ("周末不要排"), both in the student's words.
+/// The kind, and for a draft what in the message the plan may not follow (R4): another period than the
+/// next 7 days ("下周"; planned when 14 days hold it, design 47, 3-4 R6), and time wishes ("周末不要排"), both in the student's words.
 /// <see cref="Scope"/> is P3 (named subjects) and stays null in P1.
 /// </summary>
 public sealed record PlanAsk(PlanAskKind Kind, string? OtherPeriod = null,
-    IReadOnlyList<string>? TimeAsks = null, IReadOnlyList<string>? Scope = null)
+    IReadOnlyList<string>? TimeAsks = null, IReadOnlyList<string>? Scope = null, IReadOnlyCollection<int>? Exams = null)
 {
     public IReadOnlyList<string> TimeAskList => TimeAsks ?? [];
 }
@@ -65,16 +65,16 @@ public static partial class StudyPlanner
 
     private static readonly Regex FirstPerson = R(@"帮我|给我|替我|我要|我想|\b(?:me|my|i need|i want)\b");
 
-    private static readonly Regex Negative = R(@"不|别|勿|\b(?:no|not|don'?t|never|jangan|tiada)\b");
+    private static readonly Regex Negative = R(@"不|别|勿|空出来|留空|空着|\b(?:no|not|don'?t|never|jangan|tiada)\b|\b(?:keep|leave|leaves|keeps|keeping|leaving)\b[^.;,!?\n]{1,30}?\b(?:free|empty|open|out|off)\b");
 
     private const string CnNum = "零一二两三四五六七八九十";
 
     private static readonly Regex ClockWord = R(
         @"\b\d{1,2}:\d{2}\b"
-        + @"|(?:\d{1,2}|[" + CnNum + @"]{1,3})\s*点(?:半|一刻|三刻|\s*\d{1,2}\s*分)?"
+        + @"|(?:\d{1,2}|[" + CnNum + @"]{1,3})\s*点(?:半|一刻|三刻|\s*\d{1,2}\s*分|" + SpokenTimes.MinuteWords + @")?"
         + @"|\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.?|p\.m\.?)(?![a-z])");
 
-    private static readonly Regex Boundary = R(@"以后|之后|以前|之前|开始|起|为止|超过|晚于|早于|\b(?:after|before|by|until|from|onwards)\b|\b(?:selepas|sebelum)\b");
+    private static readonly Regex Boundary = R(@"以后|之后|以前|之前|开始|起|为止|超过|晚于|早于|\b(?:after|before|by|until|from|onwards|starts?\s+(?:on|from|at)|starting|begins?\s+(?:on|from|at)|beginning)\b|\b(?:selepas|sebelum)\b");
 
     private static readonly Regex Repeat = R(@"每天|每晚|每日|每周|每个|每逢|天天|\b(?:every|daily|each)\b|\bsetiap\b");
 
@@ -82,7 +82,7 @@ public static partial class StudyPlanner
 
     private static readonly Regex DayWord = R(
         @"大后天|今天|今日|明天|明日|后天|今晚|明晚|今早|明早"
-        + @"|(?<![每\d])(?:这|本|下下|下)?(?:周|星期|礼拜)[" + Weekdays + @"](?![次遍回趟])"
+        + @"|(?<![每\d])(?:这|本|下下|下)?(?:周|星期|礼拜)[" + Weekdays + @"](?![次遍趟])"
         + @"|\d{4}\s*-\s*\d{1,2}\s*-\s*\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\b\d{1,2}/\d{1,2}\b"
         + @"|\b(?:today|tomorrow|tonight)\b|\b(?:(?:this|next)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
         + @"|\b(?:esok|lusa|hari ini|malam ini|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad)\b");
@@ -102,13 +102,17 @@ public static partial class StudyPlanner
         @"最多|不超过|别超过|不要超过|至多|每次|一次|每段|一天|\b(?:at most|up to|max(?:imum)?|no more than|per|a day|a week)\b|\bsehari\b");
 
     private static readonly Regex PeriodWord = R(
-        @"下下(?:个)?(?:周|星期|礼拜)(?![" + Weekdays + @"])|下(?:个)?(?:周|星期|礼拜)(?![" + Weekdays + @"])|周末|这个?月|本月|下个?月|\d{1,2}\s*月(?!\s*\d)|月底|月初|假期|考试周"
+        LongPeriod + @"|(?<!一)下下(?:个)?(?:周|星期|礼拜)(?![" + Weekdays + @"])|下(?:个)?(?:周|星期|礼拜)(?![" + Weekdays + @"])|周末|这个?月|本月|下个?月|\d{1,2}\s*月(?!\s*\d)|月底|月初|假期|考试周"
         + @"|\bnext week\b|\b(?:(?:the|this|next)\s+)?weekends?\b|\b(?:this|next) month\b|\bminggu depan\b|\bhujung minggu\b");
 
     /// <summary>Clause ends; the dot inside "8 p.m" does not end one.</summary>
     private static readonly Regex AskClauseEnds = R(@"[。！？!?；;，,、\n]|\.(?=\s|$)");
 
     private static readonly Regex Particles = R(@"[\p{P}\p{S}]|吧|呀|啊|呢|吗|嘛|哦|啦|喔");
+
+    /// <summary>12-25: "study plan for the final", "revision plan from 30 December to 7 January", 「下周的复习计划」, 「期末复习计划」: the noun with what it is for, and no verb (an entry for each of the nine days was offered).</summary>
+    private static readonly Regex NounForThat = R(@"^\s*(?:(?:a|an|my|new|another)\s+)*(?:study|revision)\s+(?:plan|schedule|timetable)\s+(?:for|from|until|till|up\s+to|before|this|next|starting)\b[^?\n]{2,60}$"
+        + @"|^\s*(?!我的|看|查|这|那|上|今[天日晚]|明[天日晚]|昨[天日晚]|后天|有|已)[^，,。？?！!\n我你他她不别没勿]{1,20}?的?(?:学习|复习)(?:计划|安排)[。！!\s]*$");
 
     // ---------- the classifier ----------
 
@@ -120,7 +124,7 @@ public static partial class StudyPlanner
     /// </summary>
     public static PlanAsk Classify(string? message)
     {
-        var text = (message ?? string.Empty).Trim();
+        var text = Regex.Replace((message ?? string.Empty).Trim(), @"(?<=[\u4e00-\u9fff])不\s*[？?。.!！]*$", string.Empty);   // 「能帮我排下周的复习计划不」 asks, and refuses nothing
         if (text.Length == 0 || text.StartsWith('/')) return new PlanAsk(PlanAskKind.None);
 
         var clauses = AskClauseEnds.Split(text).Select(c => c.Trim()).Where(c => c.Length > 0).ToList();
@@ -132,7 +136,7 @@ public static partial class StudyPlanner
         if (bare.StartsWith("我的", StringComparison.Ordinal) && IsNoun(bare[2..].Trim())) return new PlanAsk(PlanAskKind.View);
 
         // (a) the whole message is the plan noun ("学习计划", "复习计划！")
-        var triggered = IsNoun(bare) || clauses.Any(Triggers);
+        var triggered = IsNoun(bare) || NounForThat.IsMatch(text) || clauses.Any(Triggers);
         if (!triggered) return new PlanAsk(PlanAskKind.None);
 
         if (QuestionWord.IsMatch(text)) return new PlanAsk(PlanAskKind.None);
@@ -153,7 +157,7 @@ public static partial class StudyPlanner
     public static IReadOnlyList<string> ScopeOf(string text)
     {
         var rest = text;
-        foreach (var r in new[] { RequestWord, ArrangeVerb, StudyWord, PlanNoun, NounVerb, ClockWord, DayWord, PartOfDay, WholePart, Repeat, Particles, ScopeNoise })
+        foreach (var r in new[] { PeriodWord, RequestWord, ArrangeVerb, StudyWord, PlanNoun, NounVerb, ClockWord, DayWord, PartOfDay, WholePart, Repeat, Particles, ScopeNoise })
             rest = r.Replace(rest, " ");
         var parts = new List<string>();
         foreach (Match m in Regex.Matches(rest, @"[\u4e00-\u9fff]{2,}")) parts.Add(m.Value);
@@ -255,10 +259,15 @@ public static partial class StudyPlanner
             if (!Regex.IsMatch(m.Value, @"^\s*一\s*点")) return true;
             var after = clause[(m.Index + m.Length)..];
             var before = clause[..m.Index];
-            if (Regex.IsMatch(m.Value, @"点(?:半|一刻|三刻|\s*\d)")) return true;
+            if (Regex.IsMatch(m.Value, @"点(?:半|一刻|三刻|\s*\d|[二三四五]?十|[零〇])")) return true;
             return Regex.IsMatch(after, @"^\s*[钟整到至\d]") || PartOfDay.IsMatch(before.Length > 3 ? before[^3..] : before)
                    && Regex.IsMatch(before, @"(?:上午|下午|晚上|早上|早晨|中午|凌晨|傍晚)\s*$");
         });
+
+    private const string MonthEn = "(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*", DateEn = @"(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + MonthEn + @"|" + MonthEn + @"\.?\s+\d{1,2}(?:st|nd|rd|th)?)\b";
+
+    /// <summary>"from 30 December to 7 January", "until 7 January", 「12月30日到1月7日」: said to be more than the next seven days, or planned for when fourteen hold it.</summary>
+    private static readonly Regex RangeSaid = R(@"\b(?:\d{1,2}(?:st|nd|rd|th)?|" + DateEn + @")\s*(?:to|until|till|-|–|~)\s*" + DateEn + @"|\b(?:until|till|up\s+to|before|by)\s+(?:the\s+)?(?<end>" + DateEn + @")|\d{1,2}\s*月\s*\d{1,2}\s*[日号]?\s*(?:到|至|-|–|~)\s*(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[日号]");
 
     /// <summary>R4: the first other period ("下周", "next week"), else the first day, in a plain clause; null when none.</summary>
     private static string? OtherPeriodOf(IReadOnlyList<string> clauses)
@@ -266,6 +275,7 @@ public static partial class StudyPlanner
         foreach (var clause in clauses)
         {
             var plain = Blank(clause, NotRefusals);
+            if (!Negative.IsMatch(plain) && !Repeat.IsMatch(clause) && RangeSaid.Match(clause) is { Success: true } range) return (range.Groups["end"].Success ? range.Groups["end"] : range).Value.Trim();
             if (Negative.IsMatch(plain) || Repeat.IsMatch(clause) || Boundary.IsMatch(clause) || IsConcreteTime(clause)) continue;
             if (PeriodWord.Match(clause) is { Success: true } period) return period.Value.Trim();
             if (DayWord.Match(clause) is { Success: true } day) return day.Value.Trim();

@@ -32,6 +32,38 @@ public static class CalendarWaiting
         return list.OrderBy(i => i.Day).ThenBy(i => i.Start ?? TimeOnly.MaxValue).ToList();
     }
 
+    /// <summary>
+    /// User, 12-24: an entry or a deadline that waits to be moved, on the day it would move to, with the ref of what is moved ("block:12", "deadline:7"). The design marked new entries only,
+    /// and a Saturday looked free on which a meeting was about to land.
+    /// </summary>
+    public static IReadOnlyList<(WaitingItem Item, string Ref)> Moves(IEnumerable<Proposal> pending, DateOnly from, DateOnly to)
+    {
+        var list = new List<(WaitingItem Item, string Ref)>();
+        foreach (var p in pending.Where(p => p.Status == ProposalStatus.Pending))
+        {
+            if (p.Changes is not [{ Target: PlannerTools.TargetScheduleUpdate or BuiltinTools.TargetTasksUpdate } change]) continue;
+            var block = change.Target == PlannerTools.TargetScheduleUpdate;
+            var add = change with { Target = block ? PlannerTools.TargetScheduleAdd : BuiltinTools.TargetTasksAdd }; // the same fields as a new one
+            if (Id(change.Payload) is { } id && Read(p.Id, add) is { Title.Length: > 0 } item && item.Day >= from && item.Day <= to)
+                list.Add((item, (block ? CalendarItem.Entry : CalendarItem.Deadline) + ":" + id));
+        }
+
+        return list;
+
+        static string? Id(string payload)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(payload);
+                return !doc.RootElement.TryGetProperty("id", out var v) ? null : v.ValueKind == JsonValueKind.Number ? v.GetRawText() : v.GetString();
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+    }
+
     private static WaitingItem? Read(string proposalId, Change change)
     {
         try
@@ -58,22 +90,32 @@ public static class CalendarWaiting
     private static TimeOnly? Clock(string? text) =>
         TimeOnly.TryParseExact(text ?? string.Empty, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : null;
 
+    /// <summary>W22: how long an item waits under To confirm before it reminds.</summary>
+    public static readonly TimeSpan JustPut = TimeSpan.FromMinutes(10);
+
+    /// <summary>W22: an item that starts sooner than this reminds at once.</summary>
+    public static readonly TimeSpan StartsSoon = TimeSpan.FromMinutes(30);
+
     /// <summary>
     /// O7: from the day before at 00:00 until its time (no clock time: until the next day at 00:00); the key is
-    /// "waiting:{proposalId}:{yyyy-MM-dd}", so a dismissed one stays dismissed.
+    /// "waiting:{proposalId}:{yyyy-MM-dd}", so a dismissed one stays dismissed. What was put there a moment ago does not remind
+    /// yet (W22, real window 12-24: its card was still on screen), unless it starts within <see cref="StartsSoon"/>.
     /// </summary>
     public static IReadOnlyList<AttentionItem> Attention(IEnumerable<Proposal> pending, DateTime now, IReadOnlySet<string>? dismissed = null)
     {
         var today = DateOnly.FromDateTime(now);
         var list = new List<AttentionItem>();
-        foreach (var item in Items(pending, today, today.AddDays(1)))
+        var all = pending.ToList();
+        var since = all.GroupBy(p => p.Id).ToDictionary(g => g.Key, g => now - g.First().CreatedAt.LocalDateTime);
+        foreach (var item in Items(all, today, today.AddDays(1)))
         {
             var at = item.Day.ToDateTime(item.Start ?? TimeOnly.MinValue);
             var until = item.Start is null ? item.Day.AddDays(1).ToDateTime(TimeOnly.MinValue) : at;
             var opens = item.Day.AddDays(-1).ToDateTime(TimeOnly.MinValue);
             if (now < opens || now >= until) continue;
             var key = $"{Kind}:{item.ProposalId}:{item.Day:yyyy-MM-dd}";
-            var reminding = dismissed?.Contains(key) != true;
+            var justPut = since[item.ProposalId] is var age && age >= TimeSpan.Zero && age < JustPut && (item.Start is null || at - now >= StartsSoon);
+            var reminding = !justPut && dismissed?.Contains(key) != true;
             list.Add(new AttentionItem(key, Kind, Kind, $"{Kind}:{item.ProposalId}", item.Title, at,
                 item.End is { } end ? item.Day.ToDateTime(end) : null, item.Start is not null, reminding, 30, 0));
         }

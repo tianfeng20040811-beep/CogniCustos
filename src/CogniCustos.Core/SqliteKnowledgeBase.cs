@@ -13,7 +13,7 @@ namespace CogniCustos.Core;
 ///
 /// Only what the student imported or confirmed is written here, so every document is citable (K).
 /// </summary>
-public sealed class SqliteKnowledgeBase : IKnowledgeBase
+public sealed partial class SqliteKnowledgeBase : IKnowledgeBase
 {
     private readonly string _connectionString;
     private readonly object _sync = new();
@@ -44,21 +44,25 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
     /// <summary>Store a material: the same file again replaces it; another file of the same name is kept apart.</summary>
     public KnowledgeDocument Import(MaterialImport material)
     {
+        // a book of 500 pages takes about a second: read before the lock, so a search in the meantime does not wait
+        var terms = material.Textbook == true || material.Kind == "textbook" ? TermsOf(material) : null;
         lock (_sync)
         {
             using var conn = Open();
             using var tx = conn.BeginTransaction();
-            var stored = Import(conn, tx, material);
+            var stored = Import(conn, tx, material, terms);
             tx.Commit();
             return stored;
         }
     }
 
+    private static IReadOnlyList<BookTerm> TermsOf(MaterialImport material) => TextbookTerms.Extract(TextbookTerms.Lines(material.Pages, material.Bold));
+
     /// <summary>
     /// The same inside the caller's transaction (a confirmed kb.index proposal). No lock and no
     /// commit here: a second connection to the same database would wait on the caller's write lock.
     /// </summary>
-    internal KnowledgeDocument Import(SqliteConnection conn, SqliteTransaction tx, MaterialImport material)
+    internal KnowledgeDocument Import(SqliteConnection conn, SqliteTransaction tx, MaterialImport material, IReadOnlyList<BookTerm>? terms = null)
     {
         _scripts = null;
         if (material.Name.Trim().Length == 0) throw new ArgumentException("a material needs a name", nameof(material));
@@ -66,7 +70,22 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         if (passages.Count == 0) throw new InvalidOperationException("no readable text");
 
         var (replaces, name) = Resolve(conn, tx, material);
-        if (replaces is { } old) Remove(conn, tx, old);
+        var kind = material.Kind;
+        var sourceRef = material.SourceRef;
+        var cloud = material.Cloud;
+        if (replaces is { } old)
+        {
+            // design 46, 2-3 R3: the same file imported again keeps where it came from (a portal file stays one) and a textbook
+            // stays a textbook; the old passages, search rows and vectors go in this same transaction
+            var (oldKind, oldRef, oldCloud) = Provenance(conn, tx, old);
+            sourceRef ??= oldRef;
+            cloud ??= oldCloud; // design 55, R22: a file kept from the cloud stays kept when it is read again
+            if (kind == "material" && oldKind == "textbook") kind = oldKind;
+            Remove(conn, tx, old);
+        }
+
+        // design 46, 2-4 R1: the tick of the import decides; without one it stays what it was
+        if (material.Textbook is { } ticked && kind is "material" or "textbook") kind = ticked ? "textbook" : "material";
 
         var imported = DateTimeOffset.Now;
         var path = material.Path is null ? null : Path.GetFullPath(material.Path);
@@ -75,20 +94,24 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO kb_documents(name, kind, path, pages, empty_pages, imported_at, author, source_ref, representation, visibility)
-                VALUES ($name, $kind, $path, $pages, $empty, $at, $author, $ref, $form, $vis);
+                INSERT INTO kb_documents(name, kind, path, pages, empty_pages, imported_at, author, source_ref, representation, visibility,
+                                         bytes, sha256, cloud)
+                VALUES ($name, $kind, $path, $pages, $empty, $at, $author, $ref, $form, $vis, $bytes, $sha, $cloud);
                 SELECT last_insert_rowid();
                 """;
             cmd.Parameters.AddWithValue("$name", name);
-            cmd.Parameters.AddWithValue("$kind", material.Kind);
+            cmd.Parameters.AddWithValue("$kind", kind);
             cmd.Parameters.AddWithValue("$path", (object?)path ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$pages", material.Pages.Count);
             cmd.Parameters.AddWithValue("$empty", string.Join(",", empty));
             cmd.Parameters.AddWithValue("$at", imported.ToString("O"));
             cmd.Parameters.AddWithValue("$author", material.Author);
-            cmd.Parameters.AddWithValue("$ref", (object?)material.SourceRef ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$ref", (object?)sourceRef ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$form", material.Representation);
             cmd.Parameters.AddWithValue("$vis", material.Visibility);
+            cmd.Parameters.AddWithValue("$bytes", (object?)material.Bytes ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$sha", (object?)material.Sha256 ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$cloud", cloud == false ? 0 : 1);
             id = Convert.ToInt64(cmd.ExecuteScalar());
         }
 
@@ -109,7 +132,55 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             cmd.ExecuteNonQuery();
         }
 
-        return new KnowledgeDocument(id, name, material.Kind, path, material.Pages.Count, empty, passages.Count, imported);
+        if (kind == "textbook") StoreTerms(conn, tx, id, terms ?? TermsOf(material));
+        return new KnowledgeDocument(id, name, kind, path, material.Pages.Count, empty, passages.Count, imported,
+            material.Author, sourceRef, material.Representation, Bytes: material.Bytes, Sha256: material.Sha256, Cloud: cloud != false);
+    }
+
+    private static (string Kind, string? SourceRef, bool Cloud) Provenance(SqliteConnection conn, SqliteTransaction tx, long id)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT kind, source_ref, cloud FROM kb_documents WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? (reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt64(2) != 0) : ("material", null, true);
+    }
+
+    /// <summary>
+    /// Design 55, R22, R23: the materials kept for the models on this computer. Every path that hands passages to a cloud model
+    /// leaves these out.
+    /// </summary>
+    public IReadOnlySet<long> KeptFromCloud()
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT id FROM kb_documents WHERE cloud = 0;";
+            var ids = new HashSet<long>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read()) ids.Add(reader.GetInt64(0));
+            return ids;
+        }
+    }
+
+    /// <summary>
+    /// Design 46, 2-3 R1: an older row learns its file's size and SHA-256 the first time the file is seen unchanged. Only a row
+    /// that has none is written, so a stamp taken at import is never replaced. False when the row is gone or already has one.
+    /// </summary>
+    public bool SetFileStamp(long documentId, long bytes, string sha256)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE kb_documents SET bytes = $b, sha256 = $s WHERE id = $id AND sha256 IS NULL; SELECT changes();";
+            cmd.Parameters.AddWithValue("$b", bytes);
+            cmd.Parameters.AddWithValue("$s", sha256);
+            cmd.Parameters.AddWithValue("$id", documentId);
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
     }
 
     /// <summary>A name not used yet: "X", else "X 2", "X 3"... (an AI summary never replaces anything).</summary>
@@ -137,7 +208,11 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         var stored = Stored(conn, tx).Where(d => !ReviewIds(conn, tx).Contains(d.Id)).ToList();
 
         if (path is not null && stored.FirstOrDefault(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase)) is { Id: > 0 } same)
-            return (same.Id, same.Name);
+        {
+            // a recording's title was typed just now (design 47, 3-7 R7); it holds unless another material has it
+            var given = material.Kind == PageWords.Recording && !stored.Any(d => d.Id != same.Id && d.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            return (same.Id, given ? name : same.Name);
+        }
 
         var named = stored.FirstOrDefault(d => d.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (named.Id == 0) return (null, name);
@@ -191,7 +266,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             if (find.ExecuteScalar() is long id) return id;
         }
 
-        var name = FreeName(conn, tx, PromptLanguage.L($"{title}（复习表）", $"{title} (review sheet)"));
+        var name = FreeName(conn, tx, PromptLanguage.L($"{title}（复习表）", $"{title} (review sheet)", $"{title} (helaian ulang kaji)"));
         using var insert = conn.CreateCommand();
         insert.Transaction = tx;
         insert.CommandText = """
@@ -358,6 +433,14 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
 
     private string LabelOf(string name) => Label?.Invoke(name) ?? name;
 
+    /// <summary>
+    /// 12-19 (pending line 922, ruled at line 1119 item 9): the text a passage's material is matched by in <see cref="Match"/> and
+    /// <see cref="MatchWidened"/>. A mail or page put in with 收录 is matched by its title, the name it is shown by; a file by its
+    /// name less the extension, as before. A title is taken whole, for it is no file name: a full stop in it ("Week 5. Lab moved
+    /// to Thursday") does not cut it short.
+    /// </summary>
+    private string MatchTitle(string name) => Label?.Invoke(name) is { } title ? title : Path.GetFileNameWithoutExtension(name);
+
     public Task IndexAsync(string source, string text, CancellationToken ct = default)
     {
         Import(new MaterialImport(source, "material", null, [text]));
@@ -379,6 +462,19 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
 
     // ---------- reading ----------
 
+    /// <summary>The same rule as the search's: what is not for the main context is never read out of a named material either.</summary>
+    public bool CanBeCited(long documentId)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT visibility FROM kb_documents WHERE id = $d;";
+            cmd.Parameters.AddWithValue("$d", documentId);
+            return cmd.ExecuteScalar() is string visibility && Visibility.CanBeCited(visibility);
+        }
+    }
+
     public IReadOnlyList<KnowledgeDocument> Documents()
     {
         lock (_sync)
@@ -392,7 +488,8 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
 
     private const string DocumentSelect = """
         SELECT d.id, d.name, d.kind, d.path, d.pages, d.empty_pages, d.imported_at,
-               (SELECT COUNT(*) FROM kb_passages p WHERE p.doc_id = d.id), d.author, d.source_ref, d.representation
+               (SELECT COUNT(*) FROM kb_passages p WHERE p.doc_id = d.id), d.author, d.source_ref, d.representation,
+               d.bytes, d.sha256, d.cloud
         FROM kb_documents d
         """;
 
@@ -410,13 +507,42 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
                 DateTimeOffset.TryParse(reader.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : DateTimeOffset.MinValue,
                 reader.IsDBNull(8) ? "user" : reader.GetString(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9),
-                reader.IsDBNull(10) ? "original" : reader.GetString(10)));
+                reader.IsDBNull(10) ? "original" : reader.GetString(10),
+                Bytes: reader.IsDBNull(11) ? null : reader.GetInt64(11),
+                Sha256: reader.IsDBNull(12) ? null : reader.GetString(12),
+                Cloud: reader.IsDBNull(13) || reader.GetInt64(13) != 0));
         }
 
         return list;
     }
 
     /// <summary>One material as it is now; null when it is no longer stored (a source tag clicked later, design 06 R29).</summary>
+    /// <summary>
+    /// Design 46, 2-3 R5: one material's text page by page, its passages joined in reading order. Two versions of a page
+    /// with the same text give the same string here, because the passages are cut the same way.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> PageTexts(long documentId)
+    {
+        lock (_sync)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT page, text FROM kb_passages WHERE doc_id = $d ORDER BY page, ord, id;";
+            cmd.Parameters.AddWithValue("$d", documentId);
+            var pages = new Dictionary<int, StringBuilder>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var page = reader.GetInt32(0);
+                if (!pages.TryGetValue(page, out var text)) pages[page] = text = new StringBuilder();
+                else text.Append('\n');
+                text.Append(reader.GetString(1));
+            }
+
+            return pages.ToDictionary(p => p.Key, p => p.Value.ToString());
+        }
+    }
+
     public KnowledgeDocument? Document(long id)
     {
         lock (_sync)
@@ -476,7 +602,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             using var conn = Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank, p.id
+                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank, p.id, d.kind
                 FROM kb_search
                 JOIN kb_passages p ON p.id = kb_search.rowid
                 JOIN kb_documents d ON d.id = p.doc_id
@@ -493,10 +619,10 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
                 if (!Visibility.CanBeCited(reader.GetString(4))) continue;
                 var text = reader.GetString(3);
                 var name = reader.GetString(1);
-                var (matched, coverage) = Match(terms, text, name);
+                var (matched, coverage) = Match(terms, text, MatchTitle(name));
                 if (matched.Count == 0 || coverage < SearchTerms.Enough) continue;
                 found.Add((new KnowledgeHit(LabelOf(name), Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
-                    reader.GetInt64(6), "keyword"), reader.GetDouble(5)));
+                    reader.GetInt64(6), "keyword", reader.GetString(7)), reader.GetDouble(5)));
             }
 
             IReadOnlyList<KnowledgeHit> hits = found
@@ -515,10 +641,10 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
     /// name counts only where the passage has it ("进程" on the 进程 page of 进程管理.pdf). A question
     /// about the file itself ("SAD lecture 3 讲了什么") matches its pages.
     /// </summary>
-    private static (List<string> Matched, double Coverage) Match(IReadOnlyList<string> terms, string text, string name)
+    private static (List<string> Matched, double Coverage) Match(IReadOnlyList<string> terms, string text, string titleText)
     {
         var body = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
-        var title = SearchTerms.ForIndex(Path.GetFileNameWithoutExtension(name)).ToHashSet(StringComparer.Ordinal);
+        var title = SearchTerms.ForIndex(titleText).ToHashSet(StringComparer.Ordinal);
         var namesFile = terms.Any(title.Contains);
         var asked = terms.Where(t => !SearchTerms.IsRequestWord(t) && !(namesFile && SearchTerms.IsOverviewWord(t))).ToList();
         var rest = asked.Where(t => body.Contains(t) || !title.Contains(t)).ToList();
@@ -612,7 +738,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             using var conn = Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank, p.id
+                SELECT p.doc_id, d.name, p.page, p.text, d.visibility, bm25(kb_search) AS rank, p.id, d.kind
                 FROM kb_search
                 JOIN kb_passages p ON p.id = kb_search.rowid
                 JOIN kb_documents d ON d.id = p.doc_id
@@ -634,12 +760,12 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
                 if (!Visibility.CanBeCited(reader.GetString(4))) continue;
                 var text = reader.GetString(3);
                 var name = reader.GetString(1);
-                var (matched, coverage) = MatchWidened(terms, topics, keywords, text, name);
+                var (matched, coverage) = MatchWidened(terms, topics, keywords, text, MatchTitle(name));
                 if (matched.Count == 0 || coverage < SearchTerms.Enough) continue;
                 var index = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
                 var asking = questions.Count(q => q.FoundIn(text, index) is not null);
                 found.Add((new KnowledgeHit(LabelOf(name), Snippet(text, matched), coverage, reader.GetInt32(2), reader.GetInt64(0), text,
-                    reader.GetInt64(6), "keyword"), asking, reader.GetDouble(5)));
+                    reader.GetInt64(6), "keyword", reader.GetString(7)), asking, reader.GetDouble(5)));
             }
 
             IReadOnlyList<KnowledgeHit> hits = found
@@ -660,10 +786,10 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
 
     /// <summary>R6 for one passage: the words found (for the snippet) and the coverage; empty when no row or model word is in it.</summary>
     private static (List<string> Matched, double Coverage) MatchWidened(IReadOnlyList<string> terms, IReadOnlyList<GlossaryGroup> topics,
-        IReadOnlyList<string> keywords, string text, string name)
+        IReadOnlyList<string> keywords, string text, string titleText)
     {
         var body = SearchTerms.ForIndex(text).ToHashSet(StringComparer.Ordinal);
-        var title = SearchTerms.ForIndex(Path.GetFileNameWithoutExtension(name)).ToHashSet(StringComparer.Ordinal);
+        var title = SearchTerms.ForIndex(titleText).ToHashSet(StringComparer.Ordinal);
         var hasCjk = text.Any(SearchTerms.IsCjk);
         // C18 ② (Fable 12-17): a Chinese page with a course code or two ("XYZ110", "SQL") is not one an English question's own words
         // can be found on. Only for a question with no Chinese in it, as the ruling says (line C): a Chinese question's course code
@@ -680,13 +806,16 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         foreach (var g in topics)
             units.Add((true, g.ToEnglish ? hasLetters : hasCjk, g.FoundIn(text, body), false));
         var stemmed = body.Select(SearchTerms.Stem).ToHashSet(StringComparer.Ordinal);
-        foreach (var k in keywords)
+        var heads = 0;   // how many of the two words the model gave first stand on the page
+        foreach (var (k, at) in keywords.Select((k, at) => (k, at)))
         {
             var hit = k.All(SearchTerms.IsCjk)
                 ? text.Contains(k, StringComparison.Ordinal)
-                : k.Split(' ').All(w => body.Contains(w) || stemmed.Contains(SearchTerms.Stem(w))
+                // "print" for the page on the printer queue (12-29): the beginning of a word on the page, up to three letters longer
+                : k.Split(' ').All(w => body.Contains(w) || stemmed.Contains(SearchTerms.Stem(w)) || w.Length >= 5 && w.All(char.IsAsciiLetter) && body.Any(b => b.Length - w.Length is > 0 and <= 3 && b.StartsWith(w, StringComparison.Ordinal))
                     || SpellingVariants.Other(w) is { } o && (body.Contains(o) || stemmed.Contains(SearchTerms.Stem(o))));
             units.Add((true, SearchTerms.Fits(k, hasCjk, hasLetters), hit ? k : null, false));
+            if (hit && at < 2 && k.Length >= 4 && k.All(char.IsAsciiLetter) && !SubjectAsked.IsEveryday(k)) heads++;
         }
 
         // R1 and R2 as in the first search: words this passage's script cannot hold leave, while two or more remain and not only numbers
@@ -701,7 +830,8 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
         else if (fitting.Count >= 2 && fitting.Count < units.Count && fitting.Any(u => !u.Number)) units = fitting;
         if (units.Count == 0 || !units.Any(u => u.Widened && u.Found is not null)) return ([], 0);
         var matched = units.Where(u => u.Found is not null).Select(u => u.Found!.Split(' ')[0]).ToList();
-        return (matched, (double)matched.Count / units.Count);
+        // the thing itself is named first: "circular, buffer, sliding, window, …" for the page that says "a circular buffer" was 2 of 6 words, just too few (12-29)
+        return (matched, heads == 2 ? Math.Max(SearchTerms.Enough, (double)matched.Count / units.Count) : (double)matched.Count / units.Count);
     }
 
     // ---------- the old file-backed store ----------
@@ -767,6 +897,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             .DefaultIfEmpty(0)
             .Min();
         var start = Math.Max(0, first - 40);
+        if (start <= ImagePageText.Mark.Length && ImagePageText.IsMarked(text)) start = 0; // 12-24: the mark is shown whole, not "…图]"
         var length = Math.Min(text.Length - start, 160);
         var end = start + length;
         // a value cut in half (or from its label) would slip past the checks before the cloud
@@ -803,6 +934,7 @@ public sealed class SqliteKnowledgeBase : IKnowledgeBase
             DELETE FROM kb_vectors WHERE passage_id IN (SELECT id FROM kb_passages WHERE doc_id = $id);
             DELETE FROM kb_search WHERE rowid IN (SELECT id FROM kb_passages WHERE doc_id = $id);
             DELETE FROM kb_passages WHERE doc_id = $id;
+            DELETE FROM terms WHERE doc_id = $id;
             DELETE FROM kb_documents WHERE id = $id;
             SELECT changes();
             """;
@@ -890,8 +1022,10 @@ public static class SearchTerms
     /// <summary>
     /// 12-10 ruling on the plural gap of A1 row 4 (third layer only): the same plain ending rule for the model's words and the
     /// material's words, on Latin words of 4 letters or more. ies (not eies/aies) → y; es (not aes/ees/oes) → e; s (not us/ss) →
-    /// dropped. So requirements → requirement, notes → note, studies → study; status, analysis and class stay. Known limit: classes
-    /// becomes classe and does not meet class.
+    /// dropped. So requirements → requirement, notes → note, studies → study; status, analysis and class stay.
+    /// Design 50, C4: sses, shes, xes and ches lose es (classes → class, hashes → hash, indexes → index, searches → search),
+    /// except caches, niches, aches and avalanches, which lose s; quizzes → quiz; other zes keep the plain rule (sizes → size).
+    /// Worked out at search time on both sides, so the index needs no rebuild.
     /// </summary>
     public static string Stem(string word)
     {
@@ -899,6 +1033,11 @@ public static class SearchTerms
         var w = word.ToLowerInvariant();
         if (w.EndsWith("ies", StringComparison.Ordinal) && !w.EndsWith("eies", StringComparison.Ordinal) && !w.EndsWith("aies", StringComparison.Ordinal))
             return w[..^3] + "y";
+        if (w == "quizzes") return "quiz";
+        if (w is "caches" or "niches" or "aches" or "avalanches") return w[..^1];
+        if (w.EndsWith("sses", StringComparison.Ordinal) || w.EndsWith("shes", StringComparison.Ordinal)
+            || w.EndsWith("xes", StringComparison.Ordinal) || w.EndsWith("ches", StringComparison.Ordinal))
+            return w[..^2];
         if (w.EndsWith("es", StringComparison.Ordinal) && !w.EndsWith("aes", StringComparison.Ordinal) && !w.EndsWith("ees", StringComparison.Ordinal)
             && !w.EndsWith("oes", StringComparison.Ordinal))
             return w[..^1];
@@ -933,6 +1072,9 @@ public static class SearchTerms
         "when", "where", "do", "does", "did", "can", "could", "please", "explain", "about", "tell", "there", "any",
         "between", "from", "as", "by", "if", "so", "than", "then", "into", "we", "our", "your",
     };
+
+    /// <summary>An English word that says nothing about the subject ("the", "with"), in any case (design 43, R2).</summary>
+    public static bool IsStop(string word) => EnglishStop.Contains(word.ToLowerInvariant());
 
     public static IReadOnlyList<string> ForIndex(string text) => Terms(text, query: false);
 
@@ -1002,8 +1144,13 @@ public static class SearchTerms
         return w;
     }
 
+    /// <summary>A PDF writes "buffer" with one sign for its two f: the student's "buffer" was not found on that page.</summary>
+    public static string Unjoined(string text) => text.IndexOfAny(['\uFB00', '\uFB01', '\uFB02', '\uFB03', '\uFB04']) < 0 ? text
+        : text.Replace("\uFB00", "ff").Replace("\uFB01", "fi").Replace("\uFB02", "fl").Replace("\uFB03", "ffi").Replace("\uFB04", "ffl");
+
     private static List<string> Terms(string text, bool query)
     {
+        text = Unjoined(text);
         var terms = new List<string>();
         var word = new StringBuilder();
         var cjk = new StringBuilder();

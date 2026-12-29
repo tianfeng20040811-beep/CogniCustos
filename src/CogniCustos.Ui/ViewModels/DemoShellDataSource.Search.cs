@@ -21,10 +21,20 @@ public sealed partial class DemoShellDataSource
             new(SearchGroupKind.Pending, "SDLC 测验时间改了", "门户 · 测验 2", "p1"),
             new(SearchGroupKind.Material, "SDLC_Lecture4.pdf", "…the SDLC phases are planning, analysis…", doc, Page: 4),
             new(SearchGroupKind.Review, "SDLC 有哪几个阶段？", "SDLC_Lecture4.pdf|计划、分析、设计、实现、测试、维护", "r1", Page: 4),
-            new(SearchGroupKind.Notes, "问：SDLC 和敏捷有什么不同？", "requests", "requests", today.AddDays(-2), TimeSpan.FromHours(20.2)),
+            new(SearchGroupKind.Notes, "问：SDLC 和敏捷有什么不同？", "requests", "requests:demo-q1", today.AddDays(-2), TimeSpan.FromHours(20.2)),
         };
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        return all.Where(r => words.All(w => (r.Title + " " + r.Detail).Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+        var found = all.Where(r => words.All(w => (r.Title + " " + r.Detail).Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+        // design 55, R24: files from mail are found by name, as the real search does; they come before the review sheet
+        var files = MailFilesListed().Where(f => words.All(w => f.File.Name.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            .Select(f => new SearchResult(SearchGroupKind.MailFile, f.File.Name, f.Subject, f.File.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                f.Sent?.Date));
+        // design 32, R34: what was said to the assistant, its answers and the notes on them
+        var said = _conversations.SelectMany(c => c.Messages.Select(m => (Talk: c, Message: m)))
+            .Where(x => words.All(w => (x.Message.Text + " " + x.Message.UserNote).Contains(w, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(x => x.Message.Id).Take(20)
+            .Select(x => new SearchResult(SearchGroupKind.Chat, x.Message.Text, x.Talk.Title, $"{x.Talk.Id}:{x.Message.Id}", x.Message.At.Date, x.Message.At.TimeOfDay));
+        return found.Concat(files).Concat(said).ToList();
     }
 
     public IReadOnlyList<string> RecentSearches() => _recentSearches.ToList();

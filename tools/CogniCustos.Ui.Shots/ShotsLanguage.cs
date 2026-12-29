@@ -9,20 +9,20 @@ namespace CogniCustos.Ui.Shots;
 /// </summary>
 internal static class ShotsLanguage
 {
-    /// <summary>"zh", "en", or null when the variable is unset or holds anything else.</summary>
+    /// <summary>"zh", "en", "ms", or null when the variable is unset or holds anything else.</summary>
     public static readonly string? Code = Read();
 
     private static string? Read()
     {
         var value = (Environment.GetEnvironmentVariable("CC_SHOTS_LANG") ?? string.Empty).Trim().ToLowerInvariant();
-        return value is "zh" or "en" ? value : null;
+        return value is "zh" or "en" or "ms" ? value : null;
     }
 
     private static bool Applies(string state) =>
         Code is not null && !state.EndsWith("-zh", StringComparison.Ordinal) && !state.EndsWith("-en", StringComparison.Ordinal);
 
     /// <summary>The language a state starts in: English as before, unless the variable says otherwise.</summary>
-    public static string For(string state) => Applies(state) && Code == "zh" ? Localizer.Chinese : Localizer.English;
+    public static string For(string state) => !Applies(state) ? Localizer.English : Code == "zh" ? Localizer.Chinese : Code == "ms" ? Localizer.Malay : Localizer.English;
 
     /// <summary>".zh" / ".en" for the file name of a state the variable switched, otherwise empty.</summary>
     public static string Suffix(string state) => Applies(state) ? "." + Code : string.Empty;

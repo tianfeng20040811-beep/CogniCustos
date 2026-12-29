@@ -33,7 +33,19 @@ internal static partial class Program
         ("revise-clash", "revise-clash", "revise-clash"), // design 31, R11: the hint in the edit form of a waiting item
         ("tasks", "tasks", "tasks-zh"),
         ("knowledge", "knowledge-en", "knowledge-zh"),
+        ("knowledge-reading", "knowledge-reading-en", "knowledge-reading-zh"), // design 53, row 10
+        ("knowledge-aside", "knowledge-aside-en", "knowledge-aside-zh"), // design 53, row 10
         ("study", "study", "study-zh"),
+        ("practice", "practice", "practice-zh"), // design 47, 3-1
+        ("practice-wrong", "practice-wrong", "practice-wrong-zh"),
+        ("practice-choice", "practice-choice", "practice-choice-zh"),
+        ("practice-done", "practice-done", "practice-done-zh"),
+        ("cards-pick", "cards-pick", "cards-pick-zh"), // 3-3
+        ("cards", "cards", "cards-zh"),
+        ("cards-open", "cards-open", "cards-open-zh"),
+        ("cards-cover", "cards-cover", "cards-cover-zh"),
+        ("cards-shown", "cards-shown", "cards-shown-zh"),
+        ("cards-done", "cards-done", "cards-done-zh"),
         ("reader", "reader", "reader-zh"),
         ("reader-quick", "reader-quick", "reader-quick-zh"),
         ("portal", "portal-done", "portal-done"),
@@ -43,6 +55,15 @@ internal static partial class Program
         ("settings-web", "settings-web", "settings-web-zh"),
         ("settings-portal", "portal-signedin", "portal-signedin"),
         ("settings-privacy", "settings-privacy", "settings-privacy-zh"),
+        ("settings-shortcuts", "settings-shortcuts-en", "settings-shortcuts-zh"), // design 45, 1-7 D
+        ("settings-software", "settings-software-en", "settings-software-zh"), // design 45, 1-7 B
+        ("settings-offline", "settings-offline-en", "settings-offline-zh"), // design 45, 1-7 C
+        ("settings-storage", "settings-storage-en", "settings-storage-zh"), // design 45, 1-7 A
+        ("settings-storage-armed", "settings-storage-armed-en", "settings-storage-armed-zh"), // design 45, 1-7 A
+        ("settings-storage-none", "settings-storage-none-en", "settings-storage-none-zh"), // design 45, 1-7 A; 53 #4
+        ("settings-storage-many", "settings-storage-many-en", "settings-storage-many-zh"), // design 45, 1-7 A; 53 #23
+        ("settings-move", "settings-move-en", "settings-move-zh"), // design 49, 5-4
+        ("settings-move-done", "settings-move-done-en", "settings-move-done-zh"), // design 49, 5-4
     ];
 
     /// <summary>Text cut off on purpose: the element's name (or its text) and why. Empty until a case needs one.</summary>
@@ -171,14 +192,18 @@ internal static partial class Program
                 .GroupBy(m => m.Groups[1].Value).ToDictionary(g => g.Key, g => System.Net.WebUtility.HtmlDecode(g.First().Groups[2].Value));
             var zh = Read("src/CogniCustos.Ui/Resources/Lang.zh.axaml");
             var en = Read("src/CogniCustos.Ui/Resources/Lang.en.axaml");
+            var ms = Read("src/CogniCustos.Ui/Resources/Lang.ms.axaml");
             static bool Plain(string v) => v.Trim().Length > 1 && !v.Contains('{');
             var zhAll = zh.Values.ToHashSet(StringComparer.Ordinal);
             var enAll = en.Values.ToHashSet(StringComparer.Ordinal);
+            var msAll = ms.Values.ToHashSet(StringComparer.Ordinal);
             _otherLanguageTexts = new()
             {
                 // shown in Chinese, an English-only value is left over; shown in English, a Chinese-only value
                 [Localizer.Chinese] = en.Where(p => Plain(p.Value) && !zhAll.Contains(p.Value)).Select(p => p.Value).ToHashSet(StringComparer.Ordinal),
                 [Localizer.English] = zh.Where(p => Plain(p.Value) && !enAll.Contains(p.Value)).Select(p => p.Value).ToHashSet(StringComparer.Ordinal),
+                // shown in Malay, an English value whose Malay differs (design 49, 5-2)
+                [Localizer.Malay] = en.Where(p => Plain(p.Value) && !msAll.Contains(p.Value)).Select(p => p.Value).ToHashSet(StringComparer.Ordinal),
             };
         }
 
@@ -186,7 +211,7 @@ internal static partial class Program
     }
 
     /// <summary>One state in one language at one size: every cut-off text, as "name 'text' needs N, gets M".</summary>
-    private static List<string> CutOffIn(string state, string language, int width, int height, List<string>? mixed = null)
+    private static List<string> CutOffIn(string state, string language, int width, int height, List<string>? mixed = null, string? then = null)
     {
         Localizer.SetLanguage(Localizer.English);
         var vm = new ShellViewModel();
@@ -203,6 +228,7 @@ internal static partial class Program
         if (mixed is not null) vm.ApplyLanguage(language);
 
         ShellScenarios.Apply(vm, state);
+        if (then is not null) vm.ApplyLanguage(then); // a state sets its own language; this one is switched to with everything open
         for (var i = 0; i < 12; i++)
         {
             Dispatcher.UIThread.RunJobs();
@@ -214,7 +240,7 @@ internal static partial class Program
         {
             if (mixed is not null)
             {
-                var other = OtherLanguageTexts(language);
+                var other = OtherLanguageTexts(then ?? language);
                 foreach (var tb in window.GetVisualDescendants().OfType<TextBlock>())
                     if (tb.IsEffectivelyVisible && tb.Text is { } t && other.Contains(t.Trim()))
                         mixed.Add($"{state} {Describe(tb)} '{Short(t)}'");
@@ -223,13 +249,13 @@ internal static partial class Program
 
             foreach (var tb in window.GetVisualDescendants().OfType<TextBlock>())
             {
-                if (!tb.IsEffectivelyVisible || tb.TextWrapping != TextWrapping.NoWrap || tb.TextTrimming != TextTrimming.None) continue;
+                if (!tb.IsEffectivelyVisible || tb.TextWrapping != TextWrapping.NoWrap) continue;
                 var text = tb.Text;
                 if (string.IsNullOrWhiteSpace(text) || tb.Bounds.Height <= 0) continue;
                 var name = Describe(tb);
                 if (CutOffAllowed.ContainsKey(name) || CutOffAllowed.ContainsKey(text)) continue;
 
-                var problem = CutOffProblem(tb, window) is { } p ? $"{state} {p}" : null;
+                var problem = (tb.TextTrimming == TextTrimming.None ? CutOffProblem(tb, window) : SqueezedProblem(tb)) is { } p ? $"{state} {p}" : null;
                 if (problem is null) continue;
                 if (CutOffForLineB.TryGetValue(name, out var why)) Console.WriteLine($"      left for line B: {problem} ({why})");
                 else found.Add(problem);
@@ -281,6 +307,14 @@ internal static partial class Program
             presenter.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault() is { } owner
             && owner.HorizontalScrollBarVisibility is Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
                 or Avalonia.Controls.Primitives.ScrollBarVisibility.Visible;
+    }
+
+    /// <summary>A title that ends in "…" on purpose is still lost when hardly a letter is left of it (12-17, line E's note): under two letters' width.</summary>
+    private static string? SqueezedProblem(TextBlock tb)
+    {
+        using var layout = new TextLayout(tb.Text ?? string.Empty, new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch), tb.FontSize, null);
+        var need = layout.WidthIncludingTrailingWhitespace;
+        return tb.Bounds.Width < Math.Min(need - 1, tb.FontSize * 2) ? $"{Describe(tb)} '{Short(tb.Text ?? string.Empty)}' needs {need:0}, only {tb.Bounds.Width:0} left before its dots" : null;
     }
 
     private static string Describe(Visual v)

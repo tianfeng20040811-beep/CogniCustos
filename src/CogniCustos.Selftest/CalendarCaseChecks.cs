@@ -25,7 +25,7 @@ internal static partial class Program
         {
             if (!output.KeepPrefix) return """{"about_app": false}""";   // design 56: the guide pick is not a frame
             var next = NextFrame ?? CalendarCases.FrameJson("chat");
-            NextFrame = null;
+            if (next != "throw") NextFrame = null;   // a model that is broken stays broken for the whole turn, however many things the sentence holds
             if (next == "throw") throw new InvalidOperationException("scripted failure");
             // V14 (12-17): "frame timeout" waits until the frame call's time limit gives up, as a slow model does
             if (next == "wait") await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
@@ -70,12 +70,13 @@ internal static partial class Program
                         CogniCustosRuntime.FrameLimit = c.Turns.Any(t => t.Frame?.Trim() == "timeout") ? TimeSpan.FromSeconds(2) : limitWas;
                         var clock = CalendarCases.DefaultToday;
                         rt.FrameClock = () => clock;
+                        var said = new List<string>();
                         var problems = await CalendarCases.RunAsync(c, rt, fixtures,
                             turn =>
                             {
                                 clock = turn.Today ?? clock;
                                 model.NextFrame = turn.Frame is null ? null : CalendarCases.FrameJson(turn.Frame);
-                                model.NextReply = turn.Reply;
+                                model.NextReply = turn.Reply ?? (turn.Words.Any(c => c is >= '\u4e00' and <= '\u9fff') ? null : "All right.");   // in the language of the sentence: 「好的。」 to an English one is no answer (design 64, 4.5)
                                 // design 22a, G7.1: "ocr on" reads the fixture through a stand-in for the built-in reader
                                 rt.Ocr = turn.Ocr == "on" ? new FakeReader(turn.Picture is { } q && fixtures.TryGetValue(q, out var read) ? read : null) : null;
                                 rt.Vision = turn.Vision switch
@@ -86,8 +87,8 @@ internal static partial class Program
                                     _ => new FakeVision(turn.Picture is { } p && fixtures.TryGetValue(p, out var text) ? text : null),
                                 };
                             },
-                            _ => rt.ReadImageAsync(TinyPng));
-                        foreach (var p in problems) Console.WriteLine("      " + p);
+                            _ => rt.ReadImageAsync(TinyPng), said.Add);
+                        foreach (var p in problems.Count == 0 ? [] : said.Concat(problems)) Console.WriteLine("      " + p);   // what was said, when a case fails
                         return problems.Count == 0;
                     }
                     finally
@@ -162,7 +163,7 @@ internal static partial class Program
                     || !Refused(Write("unknown.txt", "## X2 t\n> 你好\nstaged 0\n"))
                     || !Refused(Write("no-turn.txt", "## X3 t\n= staged 0\n> 你好\n")))
                     return false;
-                var (fx, cs) = CalendarCases.Parse(Write("good.txt", "## X4 t\nsetup\n> 你好\n> 你好\n= staged 0\n= says 好的\n"));
+                var (fx, cs) = CalendarCases.Parse(Write("good.txt", "## X4 t\nsetup\n> 你好\n> 你好\n= staged 0\n= says 我在。\n"));   // a greeting on the built-in model is answered by the program (design 64, 4.2)
                 var rt = CogniCustosRuntime.Create(Path.Combine(dir, "data"));
                 rt.AddModel(new CaseModel());
                 var problems = await CalendarCases.RunAsync(cs[0], rt, fx, _ => { }, _ => rt.ReadImageAsync(TinyPng));

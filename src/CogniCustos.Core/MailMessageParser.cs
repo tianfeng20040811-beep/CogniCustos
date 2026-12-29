@@ -23,6 +23,33 @@ public sealed record ParsedMail(
 
     /// <summary>Design 26, R9: an HTML body's &lt;a href&gt; addresses with the line their words are on; empty for a text/plain body.</summary>
     public IReadOnlyList<MailLink> Links { get; init; } = [];
+
+    /// <summary>Design 55, R19: "high" when the sender marked the mail important; null otherwise.</summary>
+    public string? SenderFlag { get; init; }
+
+    /// <summary>Design 55, R26: the links to a file or folder in a cloud drive, from every part (<see cref="MailCloudLinks"/>).</summary>
+    public IReadOnlyList<MailCloudLink> CloudLinks { get; init; } = [];
+
+    /// <summary>
+    /// Design 55, R18: what the sender marked in the HTML (<see cref="MailMarks"/>), at most three passages; read from the HTML
+    /// part even when the body is the plain one. Empty for a mail without HTML.
+    /// </summary>
+    public IReadOnlyList<string> Marked { get; init; } = [];
+
+    /// <summary>Design 55, R27: where the mail was read, so its files can be taken out later; null when not read from a file.</summary>
+    public MailOrigin? Origin { get; init; }
+}
+
+/// <summary>
+/// Design 55, R27: where a mail was read: an .eml file, or a Thunderbird mailbox file. <see cref="From"/>..<see cref="To"/> are
+/// the mail's bytes in the mailbox when the reader knew them; they move when Thunderbird tidies the file, so a mail with a
+/// Message-ID is looked for again by it.
+/// </summary>
+/// <param name="Path">For a mail read from an account over the network (design 44): <see cref="ImapRules.RefOf"/> instead of a path.</param>
+public sealed record MailOrigin(string Path, bool Mailbox, long From = -1, long To = -1)
+{
+    /// <summary>Design 44: the files of a mail read over the network, listed while it was read; null when the server did not tell.</summary>
+    public IReadOnlyList<MailPart>? Files { get; init; }
 }
 
 /// <summary>
@@ -31,7 +58,11 @@ public sealed record ParsedMail(
 /// </summary>
 public static class MailMessageParser
 {
-    public const int MaxBodyChars = 4000;
+    /// <summary>
+    /// Long enough for a whole mail with the older ones quoted below it. It was 4,000 until the check on a real mailbox (12-29): 12 of its
+    /// 38 mails were longer, the longest a little over 16,000.
+    /// </summary>
+    public const int MaxBodyChars = 20_000;
     public const int MaxAttachmentNames = 20;
 
     /// <summary>A whole message; line ends may be CRLF or LF.</summary>
@@ -54,7 +85,8 @@ public static class MailMessageParser
 
         var attachments = new List<string>();
         var links = new List<string>();
-        var (bodyText, wasHtml, anchors) = ExtractText(headers, body, 0, attachments, links);
+        var htmls = new List<string>();
+        var (bodyText, wasHtml, anchors) = ExtractText(headers, body, 0, attachments, links, htmls);
         bodyText = Tidy(bodyText).Trim();
         var truncated = bodyText.Length > MaxBodyChars;
         if (truncated) bodyText = SensitiveContentChecker.ClipSafely(bodyText, MaxBodyChars);
@@ -64,7 +96,24 @@ public static class MailMessageParser
         {
             LinkHosts = HostsOf(links),
             Links = anchors.Select(a => new MailLink(a.Url, LineAt(bodyText, a.At))).ToList(),
+            SenderFlag = SenderFlagOf(headers),
+            Marked = htmls.Count > 0 ? MailMarks.Of(htmls[0], subject) : [],
+            CloudLinks = MailCloudLinks.Find(htmls, links),
         };
+    }
+
+    /// <summary>
+    /// Design 55, R19: "high" when the sender marked the mail: Importance: high, X-Priority 1 or 2, Priority: urgent or
+    /// X-MSMail-Priority: high. A low or normal mark, or none, gives null.
+    /// </summary>
+    public static string? SenderFlagOf(string headers)
+    {
+        static string Value(string? v) => (v ?? string.Empty).Trim().ToLowerInvariant();
+        var high = Value(Header(headers, "Importance")) == "high"
+                   || Regex.IsMatch(Value(Header(headers, "X-Priority")), @"^[12](\D|$)")
+                   || Value(Header(headers, "Priority")) == "urgent"
+                   || Value(Header(headers, "X-MSMail-Priority")) == "high";
+        return high ? "high" : null;
     }
 
     /// <summary>"Name" &lt;a@b&gt; → both; a bare address → address only; anything else → the name.</summary>
@@ -176,9 +225,9 @@ public static class MailMessageParser
         }
         catch
         {
-            // an unknown character set is read as UTF-8
+            // an unknown character set: by the bytes
         }
-        return Encoding.UTF8.GetString(bytes);
+        return TextBytes.Decode(bytes);
     }
 
     // ---------- body and attachments ----------
@@ -196,9 +245,12 @@ public static class MailMessageParser
     public static IReadOnlyList<string> HostsOf(IEnumerable<string> links) =>
         links.Select(WebReader.HostOf).Where(h => h.Length > 0).Distinct(StringComparer.Ordinal).Take(5).ToList();
 
-    /// <remarks>Design 26, R9: <c>Anchors</c> are the chosen HTML part's links (<see cref="AnchorsOf"/>); a text/plain body has none.</remarks>
+    /// <remarks>
+    /// Design 26, R9: <c>Anchors</c> are the chosen HTML part's links (<see cref="AnchorsOf"/>); a text/plain body has none.
+    /// Design 55, R18: <paramref name="htmls"/> gets every HTML part as it was written, the plain part chosen or not.
+    /// </remarks>
     private static (string Text, bool Html, IReadOnlyList<(string Url, int At)> Anchors) ExtractText(
-        string headers, string body, int depth, List<string> attachments, List<string> links)
+        string headers, string body, int depth, List<string> attachments, List<string> links, List<string> htmls)
     {
         if (depth > 4) return (string.Empty, false, []);
         var type = Header(headers, "Content-Type") ?? "text/plain";
@@ -227,7 +279,7 @@ public static class MailMessageParser
                 var partType = Header(partHeaders, "Content-Type") ?? "text/plain";
                 if (partType.Contains("multipart", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (nested, nestedHtml, nestedAnchors) = ExtractText(partHeaders, partBody, depth + 1, attachments, links);
+                    var (nested, nestedHtml, nestedAnchors) = ExtractText(partHeaders, partBody, depth + 1, attachments, links, htmls);
                     if (nested.Length > 0)
                     {
                         if (nestedHtml)
@@ -244,6 +296,7 @@ public static class MailMessageParser
                 else if (partType.Contains("text/html", StringComparison.OrdinalIgnoreCase) && html is null)
                 {
                     var decoded = Links(DecodeTransfer(partHeaders, partBody), links);
+                    htmls.Add(decoded);
                     (html, anchors) = (HtmlToText(decoded), AnchorsOf(decoded));
                 }
             }
@@ -260,6 +313,7 @@ public static class MailMessageParser
         if (type.Contains("text/html", StringComparison.OrdinalIgnoreCase))
         {
             var decoded = Links(DecodeTransfer(headers, body), links);
+            htmls.Add(decoded);
             return (HtmlToText(decoded), true, AnchorsOf(decoded));
         }
 
@@ -283,7 +337,7 @@ public static class MailMessageParser
         return name.Length == 0 ? "(attachment)" : name;
     }
 
-    private static string? Parameter(string header, string name)
+    internal static string? Parameter(string header, string name)
     {
         // RFC 2231: filename*=utf-8''%E4%B8%AD.pdf
         var star = Regex.Match(header, $@"\b{name}\*=(?<v>[^;]+)", RegexOptions.IgnoreCase);

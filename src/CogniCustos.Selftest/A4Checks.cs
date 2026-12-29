@@ -79,6 +79,87 @@ internal static partial class Program
             return Task.FromResult(problems.Count == 0);
         });
 
+        await Check("mail: a time with its half of the day in words is that time (晚上7:00, 下午2点15分, 8.30 malam, 7:00 in the evening), and a range keeps its end", () =>
+        {
+            var k = new InfoKeywords();
+            var problems = new List<string>();
+            foreach (var (text, want) in new (string, string?)[]
+                     {
+                         ("晚上7:00在 DK A", "19:00-20:00"), ("下午2:30", "14:30-15:30"), ("晚上7:00-9:00", "19:00-21:00"), ("上午10:00至下午1:00", "10:00-13:00"),
+                         ("下午2点15分", "14:15-15:15"), ("下午2点到4点", "14:00-16:00"), ("8点半到10点", "08:30-10:00"), ("9点到11点", "09:00-11:00"), ("11点到1点", "11:00-13:00"),
+                         ("下午2:30到4点", "14:30-16:00"), ("周五晚上七点半", "19:30-20:30"), ("下午三点半", "15:30-16:30"), ("上午9时30分至11时", "09:30-11:00"), ("9点15分", "09:15-10:15"), ("早上6:30集合", "06:30-07:30"), ("凌晨1点到3点", "01:00-03:00"), ("5.30 pagi", "05:30-06:30"), ("上午6点到8点", "06:00-08:00"),
+                         ("晚上12:00前交", "23:59-23:59"), ("凌晨12:30", null), ("中午12:00", "12:00-13:00"), ("下午2点30人参加", "14:00-15:00"), ("以下3点到5点要求", null), ("共15时", null),
+                         ("jam 8.30 malam", "20:30-21:30"), ("pukul 2.30 petang", "14:30-15:30"), ("8:00 malam", "20:00-21:00"), ("8:30 pagi - 10:30 pagi", "08:30-10:30"), ("8.00 - 10.00 malam", "20:00-22:00"),
+                         ("12:00 malam", null), ("pukul 14.00", "14:00-15:00"), ("jam 9.00 - 11.00", "09:00-11:00"), ("jam 2.30", null),
+                         ("7:00 in the evening", "19:00-20:00"), ("2:00 - 4:00 in the afternoon", "14:00-16:00"), ("tomorrow evening at 7:30", "19:30-20:30"), ("8:30 in the morning", "08:30-09:30"),
+                         ("9:00 to 10:30", "09:00-10:30"), ("14：30—16：00", "14:30-16:00"), ("11-1pm", "11:00-13:00"), ("10-2pm", "10:00-14:00"),
+                         ("10am – 12 noon", "10:00-12:00"), ("12 noon - 2pm", "12:00-14:00"), ("by noon on Friday", "12:00-13:00"), ("12:00 midnight", "23:59-23:59"),
+                         ("0900 - 1100 hrs", "09:00-11:00"), ("1500 hrs", "15:00-16:00"), ("1000 hrs of practice", null),
+                         ("Good afternoon, class at 9:00", "09:00-10:00"), ("Good evening. Meeting 10:00 - 11:00", "10:00-11:00"), ("Thursday night 8pm", "20:00-21:00"), ("Meet at 9.10 am", "09:10-10:10"),
+                         ("version 2.30 is out", null), ("Marks: 9.00/10", null),
+                     })
+            {
+                var got = k.FindTime(text) is { } t ? $"{t.Start}-{t.End}" : null;
+                if (got != want) problems.Add($"{text} → {got ?? "none"} (want {want ?? "none"})");
+            }
+
+            foreach (var (text, want) in new[] { ("下午2点到4点", true), ("晚上7:00", false), ("9:00 to 10:30", true), ("8.00 - 10.00 malam", true), ("jam 8.30 malam", false) })
+                if (InfoKeywords.IsRange(text) != want) problems.Add($"{text}: a range {!want}");
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
+        await Check("mail: a made-up mail's 18/12/2026 晚上7:00-9:00 is on that day and hour in the calendar after its card is confirmed", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "written-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var today = new DateTime(2026, 12, 14);
+                FetchedItem Mail(string subject, string body, string key) => new("email", "tb", subject, body, Key: key, When: today.AddDays(-1), Mailbox: "m", Folder: "INBOX");
+                var poller = new InfoPoller(runtime.Raw, runtime.Gate, new IInfoSource[]
+                {
+                    new FixedSource([Mail("讲座通知 A", "讲座：18/12/2026（周五）晚上7:00-9:00\n地点：DK A", "a"),
+                        Mail("Quiz 2, group B", "As announced on 10 December, the quiz is on 21 December, 2.30 petang - 4.30 petang.\nVenue: DK B", "b")]),
+                }, Path.Combine(own, "state", "settings.json"), mail: runtime.Mail);
+                var result = await poller.RunAsync(today);
+                var rows = runtime.Mail.OfRead(result.Mail!.ReadId).OrderBy(r => r.Subject[^1]).Select(r => $"{r.FoundDate} {r.FoundClock}-{r.FoundEnd} {r.ProposedStart}-{r.ProposedEnd}").ToList();
+                foreach (var id in result.ProposalIds) if (!runtime.Gate.Approve(id).Ok) return false;
+                var kept = (await runtime.Schedule.ListRangeAsync("2026-12-18", "2026-12-21")).Select(b => $"{b.Date} {b.Start}-{b.End}").Order().ToList();
+                Console.WriteLine("      " + string.Join(" | ", rows) + " ; calendar " + string.Join(" | ", kept));
+                return rows.SequenceEqual(["2026-12-18 19:00-21:00 19:00-21:00", "2026-12-21 14:30-16:30 14:30-16:30"]) && result.Mail.Cards == 2
+                       && kept.SequenceEqual(["2026-12-18 19:00-21:00", "2026-12-21 14:30-16:30"]);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("mail: dates in figures are day first (18/12/2026), the weekday decides when it can, and a day just gone is not next year's", () =>
+        {
+            var k = new InfoKeywords();
+            var sent = new DateTime(2026, 12, 24);
+            var problems = new List<string>();
+            foreach (var (text, want) in new (string, string?)[]
+                     {
+                         ("Deadline: 31/12/2026", "2026-12-31"), ("Submit by 5/1/2027", "2027-01-05"), ("05-01-2027", "2027-01-05"), ("5.1.2027", "2027-01-05"), ("12/31/2026", "2026-12-31"),
+                         ("Tuesday 5/1/2027", "2027-01-05"), ("Fri, 1/8/2027", "2027-01-08"), ("8/1/27 (Fri)", "2027-01-08"), ("周五 8/1", "2027-01-08"), ("Tarikh: 8/1", "2027-01-08"), ("截止日期：8/1", "2027-01-08"),
+                         ("Marks: 9/10", null), ("score 18/20 on 3/4 of the paper", null), ("version 1.2.27", null), ("192.168.1.20", null), ("Tel 04-653-3888", null), ("AY 2026/2027", null), ("1/2/3/2027", null),
+                         ("2027-01-05", "2027-01-05"), ("2027/1/5", "2027-01-05"),
+                         ("5hb Januari 2027", "2027-01-05"), ("1st of March", "2027-03-01"), ("5-Jan-2027", "2027-01-05"), ("明年1月5号", "2027-01-05"), ("1月5号", "2027-01-05"),
+                         ("As announced on 20 December, the test is on 5 January", "2027-01-05"), ("根据12月20日的公告，1月5日考试", "2027-01-05"), ("The talk was on 20 December", "2026-12-20"), ("4月6日", "2027-04-06"),
+                     })
+            {
+                var got = k.FindDate(text, sent)?.ToString("yyyy-MM-dd");
+                if (got != want) problems.Add($"{text} → {got ?? "none"} (want {want ?? "none"})");
+            }
+
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return Task.FromResult(problems.Count == 0);
+        });
+
         await Check("mail (12-16 ruling): a 1 to 6 o'clock time with no 上午/下午 gives a task without a time that says what the mail wrote", async () =>
         {
             var own = Path.Combine(AppContext.BaseDirectory, "mailunsure-" + Guid.NewGuid().ToString("N")[..6]);

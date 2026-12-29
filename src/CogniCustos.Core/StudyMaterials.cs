@@ -22,7 +22,7 @@ public static class StudyMaterials
     public const int PerTask = 2;
 
     /// <summary>
-    /// R17: the materials that can be suggested: kind <c>material</c> whose file is found and opens in Close reading.
+    /// R17: the materials that can be suggested: kind <c>material</c> or <c>textbook</c> whose file is found and opens in Close reading.
     /// Summaries, review points, web pages and materials whose file is gone are left out. Reads the disk, so it is not
     /// part of the pure matching below.
     /// </summary>
@@ -31,7 +31,7 @@ public static class StudyMaterials
         var list = new List<MaterialFile>();
         foreach (var document in documents)
         {
-            if (!string.Equals(document.Kind, "material", StringComparison.Ordinal)) continue;
+            if (document.Kind is not ("material" or "textbook")) continue;
             if (KnowledgeFiles.Find(document, root) is not { } file || !DocumentOpener.IsSupported(file)) continue;
             list.Add(new MaterialFile(document, file));
         }
@@ -39,10 +39,13 @@ public static class StudyMaterials
         return list;
     }
 
-    /// <summary>R16: a material's codes: from its name (extension kept), then from the folder the found file is in.</summary>
+    /// <summary>
+    /// R16: a material's codes: from its name (extension kept), then from the folder its file is in; for a file that came along from
+    /// another computer (design 49, 5-4) that is the folder it had there, since here they all lie in materials\.
+    /// </summary>
     public static IReadOnlyList<string> CodesOf(MaterialFile material)
     {
-        var folder = Path.GetFileName(Path.GetDirectoryName(material.File) ?? string.Empty);
+        var folder = Path.GetFileName(Path.GetDirectoryName(material.Document.Path ?? material.File) ?? string.Empty);
         return CourseCodes.All(material.Document.Name).Concat(CourseCodes.All(folder)).Distinct(StringComparer.Ordinal).ToList();
     }
 

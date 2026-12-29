@@ -42,6 +42,22 @@ public static class ImagePageText
     public static string Unmarked(string? text) =>
         MarkOf(text) is { } mark ? text!.TrimStart()[mark.Length..].TrimStart() : text ?? string.Empty;
 
+    /// <summary>12-24: how the mark reads outside the Chinese interface. Only for showing: never stored, never recognised.</summary>
+    public const string EnglishMark = "[read from a picture]";
+
+    /// <summary>
+    /// 12-24: a stored passage as the student reads it. The stored mark is Chinese whatever the interface is, so it is reworded
+    /// here at the start of the text; the Chinese interface shows the text as it is stored.
+    /// </summary>
+    public static string Shown(string? text) =>
+        MarkOf(text) is { } mark && ShownMark(mark) is var shown && shown != mark ? shown + text!.TrimStart()[mark.Length..] : text ?? string.Empty;
+
+    /// <summary>The same for a line or an answer that quotes a passage: the mark can stand anywhere in it.</summary>
+    public static string ShownWithin(string? text) =>
+        (text ?? string.Empty).Replace(Mark, ShownMark(Mark), StringComparison.Ordinal).Replace(OldMark, ShownMark(OldMark), StringComparison.Ordinal);
+
+    private static string ShownMark(string mark) => PromptLanguage.L(mark, EnglishMark);
+
     private static string? MarkOf(string? text)
     {
         var start = text?.TrimStart();

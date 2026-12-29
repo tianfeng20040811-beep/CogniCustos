@@ -36,6 +36,17 @@ public static partial class TaskDue
         return string.IsNullOrWhiteSpace(time) ? day : $"{day} {time.Trim()}";
     }
 
+    /// <summary>
+    /// 12-24: a deadline the portal gives as 00:00 (Moodle's "12 December 2026, 12:00 AM") is over when the day before ends. As a
+    /// task it is that day at 23:59, like 「晚上12点」 and 24:00 in a mail: a due text of 00:00 reads as the whole day
+    /// (<see cref="TryParse"/>), and the student would think there is one more day. Any other value stays as it is.
+    /// </summary>
+    public static (string? Day, string? Time) BeforeMidnight(string? day, string? time) =>
+        time?.Trim() == "00:00" && DateOnly.TryParseExact(day?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var on)
+            && on > DateOnly.MinValue
+            ? (on.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "23:59")
+            : (day, time);
+
     /// <summary>A new day with the old clock time kept (the tasks page has a date picker only); null clears it.</summary>
     public static string? WithDate(string? oldDue, DateOnly? newDay)
     {

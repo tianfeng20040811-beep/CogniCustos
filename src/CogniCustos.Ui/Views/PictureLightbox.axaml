@@ -11,6 +11,7 @@
     height and twice the picture's own pixels. A press on the dark layer or Escape closes it.
   -->
   <Panel>
+    <!-- design 49, R1: this layer stays dark with light words in every theme, so its colours are here and not in the tokens -->
     <Border Name="PictureLightboxBackdrop" Background="#99000000" PointerPressed="OnBackdropPressed" />
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
       <Border Name="PictureLightboxFrame" CornerRadius="10" ClipToBounds="True" BoxShadow="0 24 60 0 #66000000"

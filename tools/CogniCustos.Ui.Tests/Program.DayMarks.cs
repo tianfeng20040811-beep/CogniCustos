@@ -93,7 +93,7 @@ internal static partial class Program
                         shell.Navigate(NavPage.Today);
                         Pump();
                         var strip = Marked("stripChip");
-                        Check(strip.Count == 2 && strip.All(c => (ToolTip.GetTip(c) as string)?.Contains(Environment.NewLine, StringComparison.Ordinal) == true),
+                        Check(strip.Count == 2 && strip.All(c => c.DataContext is StripEntry { TipLines.Count: > 0 }),
                             $"{language}: {strip.Count} marked on the 7 days");
 
                         // moved apart: nothing is marked any more

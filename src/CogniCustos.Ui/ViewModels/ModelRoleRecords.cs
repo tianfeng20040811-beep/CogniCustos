@@ -40,4 +40,10 @@ public sealed class AskProgress
 
     /// <summary>Filled in by the data source at the start of the question; true when a cloud request was stopped.</summary>
     public Func<bool>? SwitchToLocal { get; set; }
+
+    /// <summary>12-23 (design 53, rows 8 and 9): the student pressed Stop; the source gives this question up and throws, or answers with what it already did.</summary>
+    public CancellationToken Stop { get; init; }
+
+    /// <summary>12-23: the question is a press on this button of an answer (<see cref="AssistantReply.ChoiceIds"/>); null for typed words.</summary>
+    public string? Action { get; init; }
 }

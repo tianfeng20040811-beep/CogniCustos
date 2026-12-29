@@ -1,0 +1,166 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.MailFilesView"
+             x:DataType="vm:MailFilesViewModel">
+
+  <!--
+    Design 55: the files of one mail, a row each, the same in the dialog of a pending mail, in the mail's text and under a row
+    of the mails one read found.
+    On this computer: kind and size, 打开, 另存为…, and 在文件夹里看 under the three dots. Still in the mail: 「还在邮件里 · 1.2 MB」
+    and 取出. Not taken: why, and no button (R6). A kind the app cannot show asks in its own row before it opens outside (M17).
+    Step 5: 收进知识库 under the three dots (R22); in the list of files from mail each row also says which mail it came in, and
+    删掉 under the three dots asks in the row first (R4).
+    Step 7, R26: after the files, a row for each cloud-drive link: its words, the drive, 「在网盘里，要登录才能看」 and 「打开链接」, which
+    asks in the row first unless the student trusted the site (design 26, R18). The program never fetches it.
+    12-24: where the name has no room beside the buttons (an answer beside the page), it gets the first line and they go under it.
+  -->
+  <UserControl.Styles>
+    <!-- 12-24: the buttons' words stand level with the kind and size beside them (they were 3 pixels higher) -->
+    <Style Selector="Button.link">
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <!-- the plain colour lives in a style too: a Background set on the Border itself would win over .marked (12-17 window pass) -->
+    <Style Selector="Border#MailFileRowMark">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border#MailFileRowMark.marked">
+      <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    </Style>
+  </UserControl.Styles>
+
+  <StackPanel Spacing="0">
+    <ItemsControl Name="MailFileRows" ItemsSource="{Binding Rows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:MailFileRowViewModel">
+          <StackPanel Spacing="2" Margin="0,1">
+            <!-- R24: the row a search led to is marked -->
+            <Border Name="MailFileRowMark" CornerRadius="8" Padding="0" Margin="-6,0" Classes.marked="{Binding IsHighlighted}">
+              <StackPanel Spacing="0" Margin="6,0">
+                <views:NameThenRest Name="MailFileRow" MinHeight="36">
+                  <TextBlock Classes="glyph" Text="{Binding Glyph}" FontSize="14" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+                  <TextBlock Name="MailFileName" Text="{Binding Name}" FontSize="13" Foreground="{DynamicResource Text1}"
+                             TextTrimming="CharacterEllipsis" MaxLines="1" ToolTip.Tip="{Binding Name}" VerticalAlignment="Center" />
+                  <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Name="MailFileKind" Text="{Binding KindLine}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap"
+                               IsVisible="{Binding HasKindLine}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <!-- the buttons stay together: the three dots are never left alone on a line -->
+                    <WrapPanel>
+                      <Button Name="MailFileOpen" Classes="link" FontSize="13" MinHeight="32" Padding="6,4" Content="{Binding OpenText}"
+                              Command="{Binding OpenCommand}" IsVisible="{Binding ShowsOpen}" />
+                      <Button Name="MailFileSaveAs" Classes="link" FontSize="13" MinHeight="32" Padding="6,4" Content="{Binding SaveAsText}"
+                              IsVisible="{Binding ShowsOpen}" Click="OnSaveAsClicked" />
+                      <StackPanel Orientation="Horizontal">
+                        <Button Name="MailFileAddOnRow" Classes="link" FontSize="13" MinHeight="32" Padding="6,4" Content="{Binding AddToKnowledgeText}"
+                                Command="{Binding AddToKnowledgeCommand}" IsVisible="{Binding ShowsAddOnRow}" />
+                        <TextBlock Name="MailFileAddedOnRow" Text="{Binding AddedText}" FontSize="13" Foreground="{DynamicResource Text3}" Margin="8,4"
+                                   VerticalAlignment="Center" IsVisible="{Binding ShowsAddedOnRow}" />
+                        <Button Name="MailFileMore" Classes="link" MinHeight="32" MinWidth="32" Padding="6,4" IsVisible="{Binding ShowsOpen}"
+                                ToolTip.Tip="{Binding MoreText}" AutomationProperties.Name="{Binding MoreText}">
+                          <TextBlock Classes="glyph" Text="{StaticResource GlyphMore}" FontSize="13" Foreground="{DynamicResource Text2}" />
+                          <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                              <MenuItem Name="MailFileAddToKnowledge" Header="{Binding AddToKnowledgeText}" Command="{Binding AddToKnowledgeCommand}"
+                                        IsVisible="{Binding ShowsAddInMenu}" />
+                              <MenuItem Name="MailFileFindDates" Header="{Binding FindDatesText}" Command="{Binding FindDatesCommand}"
+                                        IsVisible="{Binding CanFindDates}" />
+                              <MenuItem Name="MailFileShowInFolder" Header="{Binding ShowInFolderText}" Command="{Binding ShowInFolderCommand}" />
+                              <MenuItem Name="MailFileRemove" Header="{Binding RemoveText}" Command="{Binding RemoveCommand}" IsVisible="{Binding ShowsRemove}" />
+                            </MenuFlyout>
+                          </Button.Flyout>
+                        </Button>
+                      </StackPanel>
+                      <Button Name="MailFileTake" Classes="mini" MinWidth="64" HorizontalContentAlignment="Center" Content="{Binding TakeText}"
+                              Command="{Binding TakeCommand}" IsVisible="{Binding ShowsTake}" />
+                    </WrapPanel>
+                  </WrapPanel>
+                </views:NameThenRest>
+                <!-- in the list: the mail it came in on one line (all of it in the tooltip), and how many others carry it (R10) on a
+                     line of its own, which the ellipsis cannot take (12-17 window passes) -->
+                <StackPanel Spacing="0" Margin="22,-6,0,6" IsVisible="{Binding HasListLines}">
+                  <TextBlock Name="MailFileMailLine" Text="{Binding MailLine}" IsVisible="{Binding HasMailLine}" FontSize="12"
+                             Foreground="{DynamicResource Text3}" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTip.Tip="{Binding MailLine}" />
+                  <TextBlock Name="MailFileOthersLine" Text="{Binding OthersLine}" IsVisible="{Binding HasOthersLine}" FontSize="12"
+                             Foreground="{DynamicResource Text3}" TextWrapping="Wrap" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <TextBlock Name="MailFileNote" Classes="cautionLine" Text="{Binding Note}" IsVisible="{Binding HasNote}" Margin="22,0,0,4" />
+            <Border Name="MailFileAsk" IsVisible="{Binding Asking}" Margin="22,2,0,6" Padding="12,10" CornerRadius="8"
+                    Background="{DynamicResource CardAlt}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="{Binding AskText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Name="MailFileAskOpen" Classes="mini" MinWidth="64" HorizontalContentAlignment="Center" Content="{Binding OpenText}"
+                          Command="{Binding OpenOutsideCommand}" />
+                  <Button Name="MailFileAskCancel" Classes="mini" MinWidth="64" HorizontalContentAlignment="Center" Content="{Binding NotNowText}"
+                          Command="{Binding CancelOutsideCommand}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <!-- R4: 删掉 asks in the row; the mail keeps the file (R28) -->
+            <Border Name="MailFileRemoveAsk" IsVisible="{Binding AskingRemove}" Margin="22,2,0,6" Padding="12,10" CornerRadius="8"
+                    Background="{DynamicResource CardAlt}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="{Binding RemoveAskText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Name="MailFileRemoveYes" Classes="mini danger" MinWidth="64" HorizontalContentAlignment="Center" Content="{Binding RemoveText}"
+                          Command="{Binding ConfirmRemoveCommand}" />
+                  <Button Name="MailFileRemoveNo" Classes="mini" MinWidth="64" HorizontalContentAlignment="Center" Content="{Binding CancelText}"
+                          Command="{Binding CancelRemoveCommand}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <!-- R26: the mail's cloud-drive links (line E's rulings ㉟–㊲ of 12-17) -->
+    <ItemsControl Name="MailCloudLinkRows" ItemsSource="{Binding Links}" IsVisible="{Binding HasLinks}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:MailCloudLinkRowViewModel">
+          <StackPanel Spacing="2" Margin="0,1">
+            <views:NameThenRest Name="MailCloudLinkRow" MinHeight="36">
+              <TextBlock Classes="glyph" Text="{Binding Glyph}" FontSize="14" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+              <TextBlock Name="MailCloudLinkName" Text="{Binding Name}" FontSize="13" Foreground="{DynamicResource Text1}"
+                         TextTrimming="CharacterEllipsis" MaxLines="1" ToolTip.Tip="{Binding Address}" VerticalAlignment="Center" />
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Name="MailCloudLinkDrive" Text="{Binding Drive}" FontSize="12" Foreground="{DynamicResource Text3}"
+                           VerticalAlignment="Center" Margin="0,0,8,0" />
+                <Button Name="MailCloudLinkOpen" Classes="link" FontSize="13" MinHeight="32" Padding="8,4" VerticalAlignment="Center"
+                      Content="{Binding OpenLinkText}" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding Address}" />
+              </WrapPanel>
+            </views:NameThenRest>
+            <TextBlock Name="MailCloudLinkState" Text="{Binding StateLine}" FontSize="12" Foreground="{DynamicResource Text3}" TextWrapping="Wrap"
+                       Margin="22,-6,0,6" />
+            <TextBlock Name="MailCloudLinkNote" Classes="cautionLine" Text="{Binding Note}" IsVisible="{Binding HasNote}" Margin="22,0,0,4" />
+            <Border Name="MailCloudLinkAsk" IsVisible="{Binding Asking}" Margin="22,2,0,6" Padding="12,10" CornerRadius="8"
+                    Background="{DynamicResource CardAlt}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="{Binding AskText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+                <CheckBox Name="MailCloudLinkRemember" Content="{Binding RememberText}" IsChecked="{Binding Remember}" FontSize="13" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Name="MailCloudLinkAskOpen" Classes="mini" MinWidth="64" HorizontalContentAlignment="Center" Content="{Binding OpenText}"
+                          Command="{Binding ConfirmCommand}" />
+                  <Button Name="MailCloudLinkAskCancel" Classes="mini" MinWidth="64" HorizontalContentAlignment="Center" Content="{Binding NotNowText}"
+                          Command="{Binding CancelCommand}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <!-- R21, M4: where a save went, and the way to that folder -->
+    <WrapPanel Name="MailFilesNotice" IsVisible="{Binding HasNotice}" Margin="22,4,0,2">
+      <TextBlock Text="{Binding Notice}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" VerticalAlignment="Center"
+                 Margin="0,0,8,0" />
+      <Button Name="MailFilesOpenFolder" Classes="link" FontSize="13" MinHeight="32" Padding="8,4" Content="{Binding OpenFolderText}"
+              Command="{Binding OpenNoticeFolderCommand}" IsVisible="{Binding HasNoticeFolder}" />
+      <!-- R22: after 收进知识库 -->
+      <Button Name="MailFilesGoToKnowledge" Classes="link" FontSize="13" MinHeight="32" Padding="8,4" Content="{Binding GoToKnowledgeText}"
+              Command="{Binding GoToKnowledgeCommand}" IsVisible="{Binding HasNoticeKnowledge}" />
+    </WrapPanel>
+  </StackPanel>
+</UserControl>

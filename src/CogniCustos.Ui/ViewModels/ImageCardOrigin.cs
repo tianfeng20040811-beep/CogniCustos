@@ -18,7 +18,9 @@ public static class ImageCautions
         if (origin.Edited)
         {
             // review T9: pasted text is not a picture
-            lines.Add(Localizer.Get(origin.Kind == "text" ? "Inbox.Caution.Edited.Text" : "Inbox.Caution.Edited"));
+            // design 55, R17: an item from a mail's file was not pasted (window pass 12-17)
+            lines.Add(Localizer.Get(origin.FileName.Length > 0 ? "Inbox.Caution.Edited.File"
+                : origin.Kind == "text" ? "Inbox.Caution.Edited.Text" : "Inbox.Caution.Edited"));
             return lines;
         }
 
@@ -28,6 +30,10 @@ public static class ImageCautions
         {
             "said" => string.Format(Localizer.Get("Inbox.Caution.Said"), origin.Words),
             "today" => string.Format(Localizer.Get("Inbox.Caution.Today" + k), origin.Words, Day(origin.Anchor), Day(origin.Date)),
+            // design 48, 4-9: a word counted from the day its message was sent: the message's own date, the student's answer, or today for a pasted picture
+            "row" => string.Format(Localizer.Get("Inbox.Caution.SentRow"), origin.Words, Day(origin.Anchor), Day(origin.Date)),
+            "told" => string.Format(Localizer.Get("Inbox.Caution.SentTold"), origin.Words, Day(origin.Anchor), Day(origin.Date)),
+            "pasted" => string.Format(Localizer.Get("Inbox.Caution.SentPasted"), origin.Words, Day(origin.Anchor), Day(origin.Date)),
             _ => string.Format(Localizer.Get("Inbox.Caution.Written" + k), origin.Words),
         });
         // real window 12-10: "按图里写的 2026 年算" when the year is written elsewhere in it; "没写年份" only when it is nowhere

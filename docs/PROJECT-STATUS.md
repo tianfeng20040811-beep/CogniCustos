@@ -70,13 +70,13 @@ state/proposals.json        审批门的导出视图（只读）
 sandbox/SANDBOX.md          最新条目的导出视图（不是真源）
 sandbox/THOUGHTS.md         思考记录导出
 reader/*.pdf                Office 文件转换后的 PDF（缓存，源文件变了才重转）
-reader/office-bridge.txt    当天"Office 自动转换能不能用"的结论（FAIL 时下次直接快速返回）
+reader/office-bridge.txt    当天"Office 自动转换能不能用"的结论（FAIL 时下次直接快速返回；SLOW 只记哪一份超时，不挡别的文件；一份文件自己打不开不记）
 models/builtin/             内置模型（model.json 记 sha256）
 ```
 
 ## 6. 已知未做（按我建议的优先级）
 
-1. **pptx/docx 自动转换在这台机器上不可用**：Word/PowerPoint 自动化在这里会挂住（.NET 8 直连、PowerShell 5.1、从本应用派生 PowerShell 7 都试过；只有"手工从终端跑 PowerShell 7"能过）。现在实现为最多等 25 秒、失败后当天直接快速返回，并提示"另存为 PDF"。**PDF 是当前可靠的入口。**
+1. **pptx/docx 自动转换（12-24 修好）**：Windows 自带的 PowerShell 5.1 里就能转，最多等 60 秒，一个文件转不了不影响别的文件（`OfficePdfConverter`）。下面是修以前的情况：Word/PowerPoint 自动化在这里会挂住（.NET 8 直连、PowerShell 5.1、从本应用派生 PowerShell 7 都试过；只有"手工从终端跑 PowerShell 7"能过）。现在实现为最多等 25 秒、失败后当天直接快速返回，并提示"另存为 PDF"。**PDF 是当前可靠的入口。**
 2. **抓取只有 settings.json 入口**：网页与收件夹已能跑（`--fetch-now`、启动时自动），但还没有配置界面、没有 IMAP 登录、没有增量判断。
 3. **原始区保留策略**：`status` 列已经能写（`kept` / `accepted`），但"多久后清理未确认字节"没有规则。
 4. **预演是粗版**："真跑再回滚"，不是逐条模拟；对文件类目标只能单独提交。

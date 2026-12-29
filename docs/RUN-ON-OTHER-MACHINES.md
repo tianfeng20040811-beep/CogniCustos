@@ -10,11 +10,11 @@
 
 | 位置 | 依赖 | 别的系统上的表现 |
 |---|---|---|
-| `CogniCustos.Sample`（`net8.0-windows`） | Win32 宿主 + Avalonia Windows 后端 | **无法构建/运行** |
-| `CogniCustos.Desktop`（`net8.0-windows`） | 同上（旧宿主） | 无法构建/运行 |
-| `CogniCustos.Portal.Windows`（`net8.0-windows`） | WebView2、DPAPI（`ProtectedData`） | 门户登录与加密 cookie 不可用；代码里有 `OperatingSystem.IsWindows()` 检查，会明确提示 |
-| `CogniCustos.Adapters`（`net8.0`，但含 Windows 实现） | `System.Speech`（SAPI）、`kernel32!GetShortPathNameW`、Vulkan 原生 DLL | 语音：探针捕获异常 → 显示"没有可用的麦克风或引擎"；短路径：`try/catch` 返回 null；本地模型：没有 Windows 原生 DLL 就加载不了 |
-| `CogniCustos.Documents`（`net8.0`，但含 Windows 实现） | Office COM / `ProgramFiles`（`OfficePdfConverter`） | 已检查 `IsWindows`，返回"只有 Windows 上才能自动转换" |
+| `CogniCustos.Sample`（`net10.0-windows`） | Win32 宿主 + Avalonia Windows 后端 | **无法构建/运行** |
+| `CogniCustos.Desktop`（`net10.0-windows`） | 同上（旧宿主） | 无法构建/运行 |
+| `CogniCustos.Portal.Windows`（`net10.0-windows`） | WebView2、DPAPI（`ProtectedData`） | 门户登录与加密 cookie 不可用；代码里有 `OperatingSystem.IsWindows()` 检查，会明确提示 |
+| `CogniCustos.Adapters`（`net10.0`，但含 Windows 实现） | `System.Speech`（SAPI）、`kernel32!GetShortPathNameW`、Vulkan 原生 DLL | 语音：探针捕获异常 → 显示"没有可用的麦克风或引擎"；短路径：`try/catch` 返回 null；本地模型：没有 Windows 原生 DLL 就加载不了 |
+| `CogniCustos.Documents`（`net10.0`，但含 Windows 实现） | Office COM / `ProgramFiles`（`OfficePdfConverter`） | 已检查 `IsWindows`，返回"只有 Windows 上才能自动转换" |
 | `Tokens.axaml` 的 `IconFont` | Segoe Fluent / MDL2 | 只发 Windows 所以正常；精简镜像缺字体时本轮已加 `Segoe UI Symbol` 回退，不会出现空方框 |
 
 **说明**：`System.Windows.Input` 只用到 `ICommand`（来自 `System.ObjectModel`），不是 WPF，跨平台无影响。
@@ -102,7 +102,7 @@
 
 | 需要替换 | 现状 | 方向 |
 |---|---|---|
-| 宿主 | WinForms / Windows 后端 | Avalonia 跨平台宿主（`net8.0` + `UseAvalonia` 各平台后端） |
+| 宿主 | WinForms / Windows 后端 | Avalonia 跨平台宿主（`net10.0` + `UseAvalonia` 各平台后端） |
 | 门户登录 + cookie | WebView2 + DPAPI | 各平台浏览器内核（WebKitGTK / WKWebView）+ Keychain / libsecret |
 | 语音 | SAPI | Whisper / OS 原生 API |
 | docx/pptx | Office COM | LibreOffice headless（跨平台） |

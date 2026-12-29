@@ -9,7 +9,7 @@ namespace CogniCustos.Ui.ViewModels;
 public enum PortalStepState { Todo, Now, Done }
 
 /// <summary>Which button of the portal card is the filled one. Never more than one at a time (UI-3).</summary>
-public enum PortalPrimary { None, Save, SignIn, Read }
+public enum PortalPrimary { None, Save, SignIn, Read, GetWebView2 }
 
 /// <summary>The dot in front of one step: a tick when done, the accent with its number when it is the student's turn.</summary>
 public sealed class PortalStepDot : ObservableObject
@@ -110,15 +110,24 @@ public static class PortalText
     /// <summary>The counts are shown for a read that ended normally or read only part of the pages.</summary>
     public static bool HasCounts(PortalReadResult result) => result.Problem is PortalProblem.None or PortalProblem.Partial;
 
+    /// <summary>The items this read compared: those of the courses chosen (12-29).</summary>
+    public static int Compared(PortalReadResult? result) => result is { } r ? Math.Max(0, r.EventsFound - r.OtherCourses) : 0;
+
+    /// <summary>12-29: a course asked for that the portal does not show, with the courses it shows; "" when all were found.</summary>
+    public static string NotFound(PortalReadResult? result) => result is { CoursesNotFound.Count: > 0 } r
+        ? string.Format(Localizer.Get("Portal.NotFound"), string.Join(", ", r.CoursesNotFound), string.Join(", ", r.CoursesSeen))
+        : string.Empty;
+
     /// <summary>What the Inbox's status line says when a read started there ends.</summary>
     public static string ReadDone(PortalReadResult result)
     {
         if (!HasCounts(result)) return Problem(result.Problem);
         var line = result.HasNews
             ? string.Format(Localizer.Get("Portal.Toast.News"), result.Cards)
-            : string.Format(Localizer.Get("Portal.NoChange"), result.EventsFound);
-        if (result.Problem != PortalProblem.Partial) return line;
+            : string.Format(Localizer.Get("Portal.NoChange"), Compared(result));
         var gap = Localizer.Current == Localizer.Chinese ? string.Empty : " ";
+        if (NotFound(result) is { Length: > 0 } missing) line += gap + missing;
+        if (result.Problem != PortalProblem.Partial) return line;
         return line + gap + string.Format(Localizer.Get("Portal.Partial"), Math.Max(1, result.PagesMissed));
     }
 
@@ -148,7 +157,8 @@ public sealed class PortalViewModel : ObservableObject
     private bool _signingOut;
     private bool _reading;
     private int _pagesRead;
-    private int _maxPages = 24;
+    private int _maxPages = ShellViewModel.PortalMaxPages;
+    private bool _pagesKnown;
     private PortalReadResult? _result;
 
     /// <summary>Where course files are saved, and a folder per course (real portal check, 12-06).</summary>
@@ -160,10 +170,16 @@ public sealed class PortalViewModel : ObservableObject
         SignInCommand = new RelayCommand(() => SignInRequested?.Invoke());
         BringLoginToFrontCommand = new RelayCommand(() => BringLoginToFrontRequested?.Invoke());
         SignOutCommand = new RelayCommand(() => SignOutRequested?.Invoke());
-        ReadCommand = new RelayCommand(() => ReadRequested?.Invoke());
+        ReadCommand = new RelayCommand(() =>
+        {
+            Files.TakeOnly(); // courses typed and not saved yet count (12-29)
+            ReadRequested?.Invoke();
+        });
         CancelCommand = new RelayCommand(() => CancelRequested?.Invoke());
         SeeInboxCommand = new RelayCommand(() => SeeInboxRequested?.Invoke());
         ViewLogCommand = new RelayCommand(() => ViewLogRequested?.Invoke());
+        GetWebView2Command = new RelayCommand(GetWebView2);
+        CheckWebView2Command = new RelayCommand(() => CheckWebView2Requested?.Invoke());
         Update();
     }
 
@@ -177,6 +193,12 @@ public sealed class PortalViewModel : ObservableObject
     public event Action? SeeInboxRequested;
     public event Action? ViewLogRequested;
 
+    /// <summary>45's 1-2, R2: 去微软官网安装 WebView2; the shell opens the address in the default browser.</summary>
+    public event Action<string>? OpenWebView2PageRequested;
+
+    /// <summary>45's 1-2, R3: 装好了，重新检查; the shell looks for the runtime again and answers with <see cref="ShowWebView2Check"/>.</summary>
+    public event Action? CheckWebView2Requested;
+
     /// <summary>The section was opened: the shell reads the status again.</summary>
     public event Action? RefreshRequested;
 
@@ -187,6 +209,8 @@ public sealed class PortalViewModel : ObservableObject
     public RelayCommand CancelCommand { get; }
     public RelayCommand SeeInboxCommand { get; }
     public RelayCommand ViewLogCommand { get; }
+    public RelayCommand GetWebView2Command { get; }
+    public RelayCommand CheckWebView2Command { get; }
 
     // ---------- the whole card ----------
 
@@ -208,7 +232,8 @@ public sealed class PortalViewModel : ObservableObject
 
     /// <summary>
     /// The one filled button: 保存 without a saved address, 登录门户 / 重新登录 while not signed in (or when the
-    /// last read asks for a sign-in), else 读取一次 / 再试一次; none while reading (取消 is outlined).
+    /// last read asks for a sign-in), else 读取一次 / 再试一次; none while reading (取消 is outlined). When the sign-in is next
+    /// and this computer has no WebView2, 去微软官网安装 WebView2 is the one (45's 1-2): 登录门户 cannot be pressed then.
     /// </summary>
     public PortalPrimary Primary
     {
@@ -216,7 +241,7 @@ public sealed class PortalViewModel : ObservableObject
         {
             if (!Available || _reading) return PortalPrimary.None;
             if (!_status.SeedSaved || _result?.Next == PortalNextStep.SaveSeed) return PortalPrimary.Save;
-            if (!IsSignedIn || _result?.Next == PortalNextStep.SignIn) return PortalPrimary.SignIn;
+            if (!IsSignedIn || _result?.Next == PortalNextStep.SignIn) return _webView2Missing ? PortalPrimary.GetWebView2 : PortalPrimary.SignIn;
             return PortalPrimary.Read;
         }
     }
@@ -273,8 +298,8 @@ public sealed class PortalViewModel : ObservableObject
 
     public bool SignInIsPrimary => Primary == PortalPrimary.SignIn;
 
-    /// <summary>Signing in needs a saved address.</summary>
-    public bool CanSignIn => Available && _status.SeedSaved && !Busy;
+    /// <summary>Signing in needs a saved address, and the WebView2 Runtime for its window (45's 1-2, R3).</summary>
+    public bool CanSignIn => Available && _status.SeedSaved && !Busy && !_webView2Missing;
 
     /// <summary>
     /// 退出并清除登录信息: while signed in or expired, and also after a restart while the sign-in window's
@@ -285,23 +310,70 @@ public sealed class PortalViewModel : ObservableObject
     public bool CanSignOut => Available && !Busy;
 
     /// <summary>What the last sign-in or sign-out did, in one sentence.</summary>
-    public string ActionMessage => _actionKey is null ? string.Empty
-        : Localizer.Get(_actionKey == "Portal.SignIn.WindowFailed" && _webView2Missing ? "Portal.WebView2.Missing" : _actionKey);
+    public string ActionMessage => _actionKey is null ? string.Empty : Localizer.Get(_actionKey);
 
     private bool _webView2Missing;
+    private bool _webView2StillMissing;
 
-    /// <summary>Design 24, R7: the WebView2 Runtime is not on this computer; the card says where to get it.</summary>
+    /// <summary>The page 去微软官网安装 WebView2 opens, shown when the pointer rests on it (45's 1-2, R2).</summary>
+    public const string WebView2Page = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+    public string WebView2PageAddress => WebView2Page;
+
+    /// <summary>
+    /// Design 24, R7, with 45's 1-2: the WebView2 Runtime is not on this computer. The card says so in one sentence, with
+    /// 去微软官网安装 WebView2 and 装好了，重新检查 under it; 登录门户 cannot be pressed meanwhile.
+    /// </summary>
     public bool WebView2Missing
     {
         get => _webView2Missing;
         set
         {
             if (!Set(ref _webView2Missing, value)) return;
-            OnPropertyChanged(nameof(ActionMessage));
+            if (!value) _webView2StillMissing = false;
+            Update();
         }
     }
 
-    public bool HasActionMessage => _actionKey is not null && !_signingIn;
+    private long? _lastGetAt;
+
+    /// <summary>
+    /// 45's 1-2, R2: the official page in the default browser, at once. A second press within 1.5 seconds is the same press
+    /// (53, row 11: a double click opens one page, not two).
+    /// </summary>
+    private void GetWebView2()
+    {
+        var now = Environment.TickCount64;
+        if (_lastGetAt is { } last && now - last < 1500) return;
+        _lastGetAt = now;
+        OpenWebView2PageRequested?.Invoke(WebView2Page);
+    }
+
+    /// <summary>45's 1-2, R3: 装好了，重新检查 found nothing: 还是没找到 under the two buttons.</summary>
+    public bool WebView2StillMissing => _webView2Missing && _webView2StillMissing;
+
+    public bool GetWebView2IsPrimary => Primary == PortalPrimary.GetWebView2;
+
+    /// <summary>Design 21, Y3: where the sign-in happens; not while it cannot happen (no WebView2, 45's 1-2).</summary>
+    public bool ShowSignInWhere => Available && !_webView2Missing;
+
+    /// <summary>
+    /// 45's 1-2, R3: what 装好了，重新检查 found. Found: the sentence and the buttons go and 登录门户 can be pressed; a window that
+    /// failed for want of the runtime is not brought up again then (its reason is gone).
+    /// </summary>
+    public void ShowWebView2Check(bool installed)
+    {
+        _webView2StillMissing = !installed;
+        if (installed && _actionKey == "Portal.SignIn.WindowFailed") _actionKey = null;
+        if (_webView2Missing == !installed) Update();
+        else WebView2Missing = !installed;
+    }
+
+    /// <summary>
+    /// The line under the buttons. A window that did not open because WebView2 is missing says nothing of its own: the sentence
+    /// and the two buttons above say it (45's 1-2, R4).
+    /// </summary>
+    public bool HasActionMessage => _actionKey is not null && !_signingIn && !(_webView2Missing && _actionKey == "Portal.SignIn.WindowFailed");
 
     /// <summary>Design 21, Y3: while the sign-in window is open the waiting line is a link that brings it to the front.</summary>
     public bool ShowBringLoginToFront => _signingIn;
@@ -327,8 +399,8 @@ public sealed class PortalViewModel : ObservableObject
         ? string.Format(Localizer.Get("Portal.LastRead"), PortalText.When(at), _status.LastReadPages)
         : Localizer.Get("Portal.NeverRead");
 
-    /// <summary>"已读 5 页（最多 24 页）".</summary>
-    public string ProgressText => string.Format(Localizer.Get("Portal.Progress"), _pagesRead, _maxPages);
+    /// <summary>"已读 5 页（最多 96 页）", and "已读 12 页，共 21 页" once the courses are read.</summary>
+    public string ProgressText => string.Format(Localizer.Get(_pagesKnown ? "Portal.ProgressOf" : "Portal.Progress"), _pagesRead, _maxPages);
 
     public double ProgressWidth => _maxPages <= 0 ? 0 : BarWidth * Math.Clamp((double)_pagesRead / _maxPages, 0, 1);
 
@@ -355,7 +427,7 @@ public sealed class PortalViewModel : ObservableObject
     public bool ShowNoChange => !_reading && _result is { HasNews: false } r && PortalText.HasCounts(r);
 
     /// <summary>"没有新的变化，门户上的 6 项都和上次一样。"</summary>
-    public string NoChangeText => string.Format(Localizer.Get("Portal.NoChange"), _result?.EventsFound ?? 0);
+    public string NoChangeText => string.Format(Localizer.Get("Portal.NoChange"), PortalText.Compared(_result));
 
     public bool ShowPartial => !_reading && _result is { Problem: PortalProblem.Partial };
 
@@ -381,6 +453,7 @@ public sealed class PortalViewModel : ObservableObject
             if (r.Declined > 0) parts.Add(string.Format(Localizer.Get("Portal.Skipped.Declined"), r.Declined));
             if (r.SkippedOverdue > 0) parts.Add(string.Format(Localizer.Get("Portal.Skipped.Overdue"), r.SkippedOverdue));
             if (r.SkippedSubmitted > 0) parts.Add(string.Format(Localizer.Get("Portal.Skipped.Submitted"), r.SkippedSubmitted));
+            if (r.OtherCourses > 0) parts.Add(string.Format(Localizer.Get("Portal.Skipped.Elsewhere"), r.OtherCourses));
             return parts.Count == 0 ? string.Empty : string.Format(Localizer.Get("Portal.Skipped"), string.Join(Localizer.Get("Portal.Skipped.Join") is "," ? ", " : Localizer.Get("Portal.Skipped.Join"), parts));
         }
     }
@@ -390,6 +463,15 @@ public sealed class PortalViewModel : ObservableObject
     public string GoneHeldText => _result is { GoneHeld: > 0 } r ? string.Format(Localizer.Get("Portal.GoneHeld"), r.GoneHeld) : string.Empty;
 
     public bool ShowGoneHeld => !_reading && GoneHeldText.Length > 0;
+
+    /// <summary>12-29: one read's guard was reached: how many pages are left, and what to do about it.</summary>
+    public string LeftText => _result is { PagesLeft: > 0 } r ? string.Format(Localizer.Get("Portal.Left"), r.PagesLeft, r.MaxPages) : string.Empty;
+
+    public bool ShowLeft => !_reading && LeftText.Length > 0;
+
+    public string NotFoundText => PortalText.NotFound(_result);
+
+    public bool ShowNotFound => !_reading && NotFoundText.Length > 0;
 
     /// <summary>"有 2 页没读到，结果可能不全。" next to the numbers.</summary>
     public string PartialText => string.Format(Localizer.Get("Portal.Partial"), Math.Max(1, _result?.PagesMissed ?? 0));
@@ -472,7 +554,8 @@ public sealed class PortalViewModel : ObservableObject
     {
         _reading = true;
         _pagesRead = 0;
-        _maxPages = maxPages > 0 ? maxPages : 24;
+        _maxPages = maxPages > 0 ? maxPages : ShellViewModel.PortalMaxPages;
+        _pagesKnown = false;
         _result = null;
         _actionKey = null;
         Update();
@@ -484,6 +567,7 @@ public sealed class PortalViewModel : ObservableObject
         if (!_reading) return;
         _pagesRead = Math.Max(0, progress.PagesRead);
         if (progress.MaxPages > 0) _maxPages = progress.MaxPages;
+        _pagesKnown = progress.Known;
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(ProgressWidth));
     }
@@ -515,6 +599,14 @@ public sealed class PortalViewModel : ObservableObject
     public void RequestRefresh() => RefreshRequested?.Invoke();
 
     /// <summary>The language changed: everything is worded again from the same state.</summary>
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        _seedMessage = null;
+        Files.ForgetSaid();
+        Update();
+    }
+
     public void RefreshText()
     {
         Update();
@@ -538,6 +630,7 @@ public sealed class PortalViewModel : ObservableObject
         Add(r.TimeChanged, "Portal.Count.Changed");
         Add(r.Files, "Portal.Count.Files");
         Add(r.Gone, "Portal.Count.Gone");
+        Add(r.Submitted, "Portal.Count.Submitted");
 
         void Add(int number, string key)
         {

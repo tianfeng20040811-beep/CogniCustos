@@ -34,7 +34,7 @@ public sealed partial class RuntimeShellDataSource
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return ex.Message;
+            return PlainErrors.Say(ex);
         }
     }
 }

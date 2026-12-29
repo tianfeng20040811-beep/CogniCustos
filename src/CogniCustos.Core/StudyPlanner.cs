@@ -99,7 +99,11 @@ public sealed record StudyPlanDraft(DateOnly From, int Days, IReadOnlyList<Plann
 /// A plan block as the proposal holds it: the block, whether the student left it out or it was moved away
 /// (moved-away blocks are not shown and are not written), and the draft day written on it.
 /// </summary>
-public sealed record ProposedBlock(PlannedBlock Block, bool LeftOut, bool MovedAway, DateOnly? Drafted);
+public sealed record ProposedBlock(PlannedBlock Block, bool LeftOut, bool MovedAway, DateOnly? Drafted)
+{
+    /// <summary>Design 47, 3-4 R3: how many days the draft covers; a draft from before the choice existed says nothing: 7.</summary>
+    public int Days { get; init; } = StudyPlanner.PlanDays;
+}
 
 /// <summary>What stands in a block's way now. P1 checks the calendar only; P2 adds guidance and deadlines.</summary>
 public enum BlockIssue { None, Calendar, Guidance, AfterDue, Off }
@@ -133,18 +137,30 @@ public sealed record PlanReview(string ProposalId, DateOnly From, int Days, Date
 /// </summary>
 public static partial class StudyPlanner
 {
+    /// <summary>Before a name in the scope: the whole name, as it stands in the calendar.</summary>
+    public const char Exactly = '=';
+
     public static readonly TimeSpan DefaultEarliest = new(9, 0, 0);
     public static readonly TimeSpan DefaultLatest = new(22, 0, 0);
     public const int DefaultMaxMinutesPerDay = 180;
 
-    /// <summary>Deadlines this far ahead are planned for, though blocks go into the planned days only.</summary>
-    public const int LookAheadDays = 14;
+    /// <summary>
+    /// Design 47, 3-4 R2: deadlines this far ahead are planned for, though blocks go into the planned days only: a week past
+    /// the plan's own days (7 days look 14 ahead, 14 look 21).
+    /// </summary>
+    public static int LookAhead(int days) => days + 7;
 
     /// <summary>Study blocks this far back in the calendar still count for their task.</summary>
     public const int HistoryDays = 28;
 
-    /// <summary>The days a plan covers: today and the six after it.</summary>
+    /// <summary>The days a plan covers unless the student chose two weeks: today and the six after it.</summary>
     public const int PlanDays = 7;
+
+    /// <summary>Design 47, 3-4 R1: the other choice, two weeks from today.</summary>
+    public const int LongPlanDays = 14;
+
+    /// <summary>7 or 14; anything else read from a file or a proposal is 7.</summary>
+    public static int DaysOr7(int? days) => days == LongPlanDays ? LongPlanDays : PlanDays;
 
     private static readonly TimeSpan Step = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan Gap = TimeSpan.FromMinutes(30);
@@ -159,7 +175,7 @@ public static partial class StudyPlanner
     /// all, only those are planned.
     /// </summary>
     public static StudyPlanDraft Draft(DateTime now, IReadOnlyList<TaskItem> tasks, IReadOnlyList<ScheduleBlock> calendar,
-        string? guidance, int days = 7, IReadOnlyList<PlannedBlock>? keep = null,
+        string? guidance, int days = PlanDays, IReadOnlyList<PlannedBlock>? keep = null,
         IReadOnlyList<(DateOnly Day, TimeSpan From, TimeSpan To)>? avoid = null, IReadOnlyList<string>? scope = null, bool explain = true)
     {
         var today = DateOnly.FromDateTime(now);
@@ -213,7 +229,7 @@ public static partial class StudyPlanner
             // R22: what is still missing, in minutes; under half an hour is not missing
             var missing = Missing(w, planned.Where(b => b.TaskId == w.Task.Id).Sum(b => (int)(b.End - b.Start).TotalMinutes));
             var longest = LengthOf(w, preferences);
-            var budget = ShareNow(w, today, last, missing, longest);
+            var budget = ShareNow(w, today, last, days, missing, longest);
             var placed = 0;
             while (missing >= (int)Step.TotalMinutes && placed < budget)
             {
@@ -273,17 +289,17 @@ public static partial class StudyPlanner
     }
 
     /// <summary>
-    /// R25: when the task's last workable day is after this plan, the minutes to place now: still missing × 7 ÷ the days
+    /// R25: when the task's last workable day is after this plan, the minutes to place now: still missing × the plan's days ÷ the days
     /// from today to that day (both counted), up to half an hour, then up to whole blocks; at least one block, at most
     /// what is missing. Otherwise no limit.
     /// </summary>
-    private static int ShareNow(PlanWork w, DateOnly today, DateOnly last, int missing, int longest)
+    private static int ShareNow(PlanWork w, DateOnly today, DateOnly last, int days, int missing, int longest)
     {
         if (w.DaysLate is not null || missing < (int)Step.TotalMinutes) return int.MaxValue;
         var lastWorkable = w.Time is not null || w.Day <= today ? w.Day : w.Day.AddDays(-1);
         if (lastWorkable <= last) return int.MaxValue;
         var span = lastWorkable.DayNumber - today.DayNumber + 1;
-        var share = RoundUpMinutes((int)Math.Ceiling(missing * 7.0 / span));
+        var share = RoundUpMinutes((int)Math.Ceiling(missing * (double)days / span));
         share = (int)(Math.Ceiling(share / (double)longest) * longest);
         share = Math.Max(share, Math.Min(longest, missing));
         return Math.Min(share, missing);
@@ -295,9 +311,14 @@ public static partial class StudyPlanner
     /// </summary>
     public static bool Named(string title, IReadOnlyList<string> scope)
     {
+        // "=ABC221 final exam": this one alone (an exam of the calendar), not whatever shares two characters with it
         foreach (var fragment in scope)
         {
-            if (fragment.Any(c => c >= '\u4e00' && c <= '\u9fff'))
+            if (fragment.StartsWith(Exactly))
+            {
+                if (title.Equals(fragment[1..], StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            else if (fragment.Any(c => c >= '\u4e00' && c <= '\u9fff'))
             {
                 for (var i = 0; i + 2 <= fragment.Length; i++)
                     if (title.Contains(fragment.Substring(i, 2), StringComparison.Ordinal)) return true;
@@ -359,7 +380,7 @@ public static partial class StudyPlanner
 
     /// <summary>
     /// The tasks a plan is for, by R13 and R14: not done, a readable deadline no later than
-    /// <see cref="LookAheadDays"/> from today, the lowest level only (a parent gives way to a chosen
+    /// <see cref="LookAhead"/> from today, the lowest level only (a parent gives way to a chosen
     /// subtask), exams not once they are past, other work up to <see cref="Deadlines.LateDays"/> days late
     /// (after the work on time). The level is not read.
     /// </summary>
@@ -367,14 +388,15 @@ public static partial class StudyPlanner
         IReadOnlyList<TaskItem> tasks, IReadOnlyList<ScheduleBlock> calendar, DateOnly last)
     {
         var today = DateOnly.FromDateTime(now);
-        var studied = Studied(calendar, tasks, today, last);
+        var ahead = today.AddDays(LookAhead(last.DayNumber - today.DayNumber + 1));
+        var studied = Studied(calendar, tasks, today, ahead);
         var pastExams = new List<TaskItem>();
         var tooLate = 0;
         var chosen = new List<PlanWork>();
 
         foreach (var task in tasks.Where(t => !t.Done))
         {
-            if (!TaskDue.TryParse(task.Due, out var day, out var time) || day > today.AddDays(LookAheadDays)) continue;
+            if (!TaskDue.TryParse(task.Due, out var day, out var time) || day > ahead) continue;
             var kind = KindOf(task.Title);
             int? late = Deadlines.IsPast(day, time, now) ? Deadlines.DaysLate(day, time, now) : null;
             if (late > Deadlines.LateDays)
@@ -423,16 +445,21 @@ public static partial class StudyPlanner
     }
 
     /// <summary>The open tasks a plan covers now (R13, R14), by deadline: the page's task list for a draft read back.</summary>
-    public static IReadOnlyList<PlanWork> Planned(DateTime now, IReadOnlyList<TaskItem> tasks, IReadOnlyList<ScheduleBlock> calendar) =>
-        Choose(now, tasks, calendar, DateOnly.FromDateTime(now).AddDays(PlanDays - 1)).Work;
+    public static IReadOnlyList<PlanWork> Planned(DateTime now, IReadOnlyList<TaskItem> tasks, IReadOnlyList<ScheduleBlock> calendar,
+        int days = PlanDays) =>
+        Choose(now, tasks, calendar, DateOnly.FromDateTime(now).AddDays(days - 1)).Work;
 
     /// <summary>A task's due day, if it has one the planner can read.</summary>
     public static DateOnly? DueDay(TaskItem task) => TaskDue.TryParse(task.Due, out var day, out _) ? day : null;
 
-    private static readonly string[] StudyPrefixes = ["复习：", "做：", "Revise: ", "Work on: "];
+    private static readonly string[] StudyPrefixes = ["复习：", "做：", "Revise: ", "Work on: ", "Ulang kaji: ", "Kerjakan: "];
 
     /// <summary>A calendar entry named the way a plan names its blocks ("复习：…", "Work on: …").</summary>
     public static bool IsStudyTitle(string title) => StudyPrefixes.Any(p => title.StartsWith(p, StringComparison.Ordinal));
+
+    /// <summary>"复习：操作系统测验" → "操作系统测验": the task a plan block names (all that is left of a deleted task).</summary>
+    public static string TaskNameIn(string title) =>
+        StudyPrefixes.FirstOrDefault(p => title.StartsWith(p, StringComparison.Ordinal)) is { } prefix ? title[prefix.Length..] : title;
 
     /// <summary>R21: the words that make a calendar entry about a task its study time (outside the task's own name).</summary>
     private static readonly Regex StudyTimeWord = new(
@@ -482,18 +509,18 @@ public static partial class StudyPlanner
             .ToHashSet();
 
     /// <summary>
-    /// R21: each task's study time in the calendar: entries from <see cref="HistoryDays"/> back to 14 days ahead, not after the
-    /// plan's last day and not after the task's own deadline (a timed one: ended by then).
+    /// R21: each task's study time in the calendar: entries from <see cref="HistoryDays"/> back to <paramref name="ahead"/> (as far
+    /// as the plan looks for deadlines), not after the task's own deadline (a timed one: ended by then).
     /// </summary>
     private static Dictionary<int, List<ScheduleBlock>> Studied(IReadOnlyList<ScheduleBlock> calendar, IReadOnlyList<TaskItem> tasks,
-        DateOnly today, DateOnly last)
+        DateOnly today, DateOnly ahead)
     {
         var byId = tasks.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
         var result = new Dictionary<int, List<ScheduleBlock>>();
         foreach (var entry in calendar)
         {
             if (!DateOnly.TryParseExact(entry.Date, "yyyy-MM-dd", out var day)) continue;
-            if (day < today.AddDays(-HistoryDays) || day > today.AddDays(LookAheadDays) || day > last.AddDays(LookAheadDays)) continue;
+            if (day < today.AddDays(-HistoryDays) || day > ahead) continue;
             if (StudyTaskOf(entry, tasks) is not { } id || !byId.TryGetValue(id, out var task)) continue;
             if (TaskDue.TryParse(task.Due, out var due, out var at))
             {
@@ -569,14 +596,14 @@ public static partial class StudyPlanner
     public static (int Blocks, int Minutes) Needed(TaskItem task) => EffortOf(KindOf(task.Title));
 
     private static string BlockTitle(TaskItem task) => KindOf(task.Title) == PlanKind.Exam
-        ? PromptLanguage.L($"复习：{task.Title}", $"Revise: {task.Title}")
-        : PromptLanguage.L($"做：{task.Title}", $"Work on: {task.Title}");
+        ? PromptLanguage.L($"复习：{task.Title}", $"Revise: {task.Title}", $"Ulang kaji: {task.Title}")
+        : PromptLanguage.L($"做：{task.Title}", $"Work on: {task.Title}", $"Kerjakan: {task.Title}");
 
     // ---------- the draft on the proposal (R8, 6.3) ----------
 
     /// <summary>"学习计划：8 个时间段": the proposal's title for that many blocks.</summary>
     public static string TitleFor(int blocks) =>
-        PromptLanguage.L($"学习计划：{blocks} 个时间段", $"Study plan: {blocks} block(s)");
+        PromptLanguage.L($"学习计划：{blocks} 个时间段", $"Study plan: {blocks} block(s)", $"Pelan belajar: {blocks} blok");
 
     /// <summary>The proposal's summary, written once when it is staged (no dates: they change on every replan).</summary>
     public static string Summary => PromptLanguage.L(
@@ -588,13 +615,14 @@ public static partial class StudyPlanner
     /// again, never written). The only place a plan block's payload is made.
     /// </summary>
     public static IReadOnlyList<Change> ChangesFor(IReadOnlyList<PlannedBlock> blocks, DateOnly drafted,
-        IReadOnlyList<PlannedBlock>? movedAway = null, IReadOnlyList<string>? scope = null) =>
-        blocks.Select(b => ChangeOf(b, drafted, leftOut: false, movedAway: false, scope))
-            .Concat((movedAway ?? []).Select(b => ChangeOf(b, drafted, leftOut: false, movedAway: true, scope)))
+        IReadOnlyList<PlannedBlock>? movedAway = null, IReadOnlyList<string>? scope = null, int days = PlanDays) =>
+        blocks.Select(b => ChangeOf(b, drafted, leftOut: false, movedAway: false, scope, days))
+            .Concat((movedAway ?? []).Select(b => ChangeOf(b, drafted, leftOut: false, movedAway: true, scope, days)))
             .ToList();
 
     /// <summary>One plan block as a calendar change, with its flags (6.3).</summary>
-    public static Change ChangeOf(PlannedBlock b, DateOnly drafted, bool leftOut, bool movedAway, IReadOnlyList<string>? scope = null)
+    public static Change ChangeOf(PlannedBlock b, DateOnly drafted, bool leftOut, bool movedAway, IReadOnlyList<string>? scope = null,
+        int days = PlanDays)
     {
         var node = new JsonObject
         {
@@ -605,7 +633,9 @@ public static partial class StudyPlanner
             ["place"] = null,
             ["taskId"] = b.TaskId,
             ["plan"] = true,
+            ["category"] = ScheduleCategory.Study,
             ["drafted"] = drafted.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["days"] = days, // design 47, 3-4 R3
         };
         if (leftOut && !movedAway) node["leftOut"] = true;
         if (movedAway) node["movedAway"] = true;
@@ -620,7 +650,7 @@ public static partial class StudyPlanner
     public static Proposal? Stage(IApprovalGate gate, StudyPlanDraft draft, DateOnly drafted)
     {
         if (draft.Blocks.Count == 0) return null;
-        return gate.ProposeSet(TitleFor(draft.Blocks.Count), Summary, ChangesFor(draft.Blocks, drafted, scope: draft.Scope), Tag);
+        return gate.ProposeSet(TitleFor(draft.Blocks.Count), Summary, ChangesFor(draft.Blocks, drafted, scope: draft.Scope, days: draft.Days), Tag);
     }
 
     /// <summary>
@@ -644,8 +674,9 @@ public static partial class StudyPlanner
                 DateOnly? drafted = DateOnly.TryParseExact(Text("drafted"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
                     ? d : null;
                 var moved = Flag("movedAway");
+                int? days = root.TryGetProperty("days", out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var count) ? count : null;
                 return new ProposedBlock(new PlannedBlock(day, from, to, taskId, Text("title"), DateOnly.MinValue),
-                    Flag("leftOut") && !moved, moved, drafted);
+                    Flag("leftOut") && !moved, moved, drafted) { Days = DaysOr7(days) };
             }
             catch (JsonException)
             {
@@ -660,16 +691,24 @@ public static partial class StudyPlanner
         return days.Count > 0 ? days.Max() : DateOnly.FromDateTime(proposal.CreatedAt.LocalDateTime);
     }
 
+    /// <summary>Design 47, 3-4 R3: how many days a draft covers, as written on its blocks; 7 for an older draft.</summary>
+    public static int DaysOf(Proposal proposal) =>
+        BlocksOf(proposal).OfType<ProposedBlock>().Select(b => b.Days).DefaultIfEmpty(PlanDays).Max();
+
+    /// <summary>Which seven days of the plan a day is in, from today: 0 the first, 1 the second.</summary>
+    private static int WeekOf(DateOnly today, DateOnly day) => (day.DayNumber - today.DayNumber) / 7;
+
     /// <summary>
-    /// A waiting draft against today (R7, R11, R16): the blocks that are still for an open task with a
-    /// deadline (moved-away ones are not shown), which are over, which now overlap a calendar entry; the tasks,
-    /// what still has no time, and how many blocks have passed since it was drafted.
+    /// A waiting draft against today (R7, R11, R16): its blocks (moved-away ones are not shown; one whose task is
+    /// done, deleted or without a deadline now is off: design 47, 3-4 R7), which are over, which now overlap a calendar
+    /// entry; the tasks, what still has no time, and how many blocks have passed since it was drafted.
     /// </summary>
     public static PlanReview Review(DateTime now, Proposal proposal, IReadOnlyList<TaskItem> tasks,
         IReadOnlyList<ScheduleBlock> calendar, string? guidance)
     {
         var today = DateOnly.FromDateTime(now);
-        var last = today.AddDays(PlanDays - 1);
+        var days = DaysOf(proposal);
+        var last = today.AddDays(days - 1);
         var (work, pastExams, tooLate) = Choose(now, tasks, calendar, last);
         var open = tasks.Where(t => !t.Done && DueDay(t) is not null).Select(t => t.Id).ToHashSet();
 
@@ -682,9 +721,16 @@ public static partial class StudyPlanner
         var proposed = BlocksOf(proposal);
         for (var i = 0; i < proposed.Count; i++)
         {
-            if (proposed[i] is not { MovedAway: false } p || !open.Contains(p.Block.TaskId)) continue;
+            if (proposed[i] is not { MovedAway: false } p) continue;
             var b = p.Block;
             var over = b.Date.ToDateTime(TimeOnly.MinValue) + b.End <= now;
+            if (!open.Contains(b.TaskId))
+            {
+                // 3-4 R7: nothing to study for any more: drawn as left out, never written
+                reviewed.Add(new ReviewedBlock(i, b, p.LeftOut, over, BlockIssue.Off, null));
+                continue;
+            }
+
             // R35: an entry still waiting (id 0) is not a conflict until it is confirmed
             var clash = over ? null : busy.FirstOrDefault(x => x.Id != 0 && x.Date == b.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                                                             && Clock(x.Start) < b.End && b.Start < Clock(x.End));
@@ -695,13 +741,13 @@ public static partial class StudyPlanner
         // limits add up by start time, so the blocks that take the total over are the ones that do not fit
         var preferences = ReadPreferences(guidance);
         var perDay = new Dictionary<DateOnly, int>();
-        var week = 0;
-        foreach (var r in reviewed.Where(r => !r.LeftOut && !r.Over).OrderBy(r => r.Block.Date).ThenBy(r => r.Block.Start).ToList())
+        var perWeek = new Dictionary<int, int>(); // "at most N hours a week" holds for each seven days of the plan
+        foreach (var r in reviewed.Where(r => !r.LeftOut && !r.Over && r.Issue != BlockIssue.Off).OrderBy(r => r.Block.Date).ThenBy(r => r.Block.Start).ToList())
         {
             var b = r.Block;
             var minutes = (int)(b.End - b.Start).TotalMinutes;
             perDay[b.Date] = perDay.GetValueOrDefault(b.Date) + minutes;
-            week += minutes;
+            var week = perWeek[WeekOf(today, b.Date)] = perWeek.GetValueOrDefault(WeekOf(today, b.Date)) + minutes;
             if (r.Issue != BlockIssue.None) continue;
             string? why = null;
             if (preferences.Excluded.Any(x => x.Day == b.Date.DayOfWeek && x.From < b.End && b.Start < x.To)) why = "excluded";
@@ -720,25 +766,27 @@ public static partial class StudyPlanner
             if (issue != BlockIssue.None) reviewed[reviewed.IndexOf(r)] = r with { Issue = issue, IssueText = why };
         }
 
-        var live = reviewed.Where(r => !r.LeftOut && !r.Over).ToList();
-        var unplaced = work
+        var live = reviewed.Where(r => !r.LeftOut && !r.Over && r.Issue != BlockIssue.Off).ToList();
+        // a plan made for one exam alone does not leave the other tasks out for want of time (12-26)
+        var only = ScopeOf(proposal) is { Count: > 0 } scope && scope.All(s => s.StartsWith(Exactly)) ? scope : null;
+        var unplaced = work.Where(w => only is null || Named(w.Task.Title, only))
             .Select(w => (w, missing: Missing(w, live.Where(r => r.Block.TaskId == w.Task.Id).Sum(r => (int)(r.Block.End - r.Block.Start).TotalMinutes))))
             .Where(x => x.missing > 0)
             .Select(x => new UnplacedWork(x.w.Task.Id, x.w.Task.Title, x.w.Day, x.missing))
             .ToList();
 
-        var passed = reviewed.Count(r => r.Over && !r.LeftOut);
+        var passed = reviewed.Count(r => r.Over && !r.LeftOut && r.Issue != BlockIssue.Off);
 
         // R20: a trial top-up with the live, sound blocks kept and the left-out ones' time avoided
         var moreFits = 0;
-        if (!reviewed.Any(r => r.LeftOut))
+        if (!reviewed.Any(r => r.LeftOut && r.Issue != BlockIssue.Off))
         {
             var keep = reviewed.Where(r => !r.Over && r.Issue == BlockIssue.None).Select(r => r.Block).ToList();
-            var trial = Draft(now, tasks, calendar, guidance, PlanDays, keep, explain: false);
+            var trial = Draft(now, tasks, calendar, guidance, days, keep, explain: false);
             moreFits = Math.Max(0, trial.Blocks.Count - keep.Count(k => trial.Blocks.Any(b => b.Date == k.Date && b.Start == k.Start && b.TaskId == k.TaskId)));
         }
 
-        return new PlanReview(proposal.Id, today, PlanDays, now, DraftedOf(proposal), passed,
+        return new PlanReview(proposal.Id, today, days, now, DraftedOf(proposal), passed,
             reviewed.OrderBy(r => r.Block.Date).ThenBy(r => r.Block.Start).ToList(), work, unplaced, pastExams, tooLate,
             ReadPreferences(guidance), busy) { MoreFits = moreFits };
     }
@@ -781,7 +829,7 @@ public static partial class StudyPlanner
                             - planned.Where(b => b.Date == day).Sum(b => (int)(b.End - b.Start).TotalMinutes) : 0);
             if (study + length.TotalMinutes > preferences.CapOn(day.DayOfWeek)) continue;
             if (preferences.MaxMinutesPerWeek is { } week
-                && taken.Where(kv => kv.Key >= today && kv.Key < today.AddDays(PlanDays)).Sum(kv => kv.Value.Where(x => x.Study).Sum(x => (int)(x.To - x.From).TotalMinutes))
+                && taken.Where(kv => kv.Key >= today && WeekOf(today, kv.Key) == WeekOf(today, day)).Sum(kv => kv.Value.Where(x => x.Study).Sum(x => (int)(x.To - x.From).TotalMinutes))
                    + length.TotalMinutes > week) continue;
 
             var from = preferences.Earliest;

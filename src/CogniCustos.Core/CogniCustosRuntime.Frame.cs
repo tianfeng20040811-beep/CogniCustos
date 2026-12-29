@@ -8,13 +8,18 @@ public sealed record FrameCall(string Raw, IntentFrameValue? Frame, long Ms, str
 
 public sealed partial class CogniCustosRuntime
 {
+    private const string NoLocalModel = "no local model";
+
     /// <summary>Design 22, R5/R24: one frame call may take at most this long; longer is a failure.</summary>
     public static TimeSpan FrameLimit { get; set; } = TimeSpan.FromSeconds(20);
 
     /// <summary>Design 22, R26: how long the last frame calls took (newest last, at most 3).</summary>
     private readonly List<long> _frameMs = [];
 
-    /// <summary>Design 22, R26: the median of the last three frame calls passed 8 seconds; stays on for the rest of this run.</summary>
+    /// <summary>
+    /// Design 22, R26: the median of the last three frame calls passed 8 seconds. Off again once it is back within 5 (W17, 12-24): a computer that
+    /// was only busy for a while is not read as a slow one all evening.
+    /// </summary>
     public bool FrameLight { get; private set; }
 
     /// <summary>Design 22, R26: for tests, records a call's time as if it had been made.</summary>
@@ -24,7 +29,10 @@ public sealed partial class CogniCustosRuntime
         {
             _frameMs.Add(ms);
             if (_frameMs.Count > 3) _frameMs.RemoveAt(0);
-            if (_frameMs.Count == 3 && _frameMs.Order().ElementAt(1) > 8000) FrameLight = true;
+            if (_frameMs.Count < 3) return;
+            var median = _frameMs.Order().ElementAt(1);
+            if (median > 8000) FrameLight = true;
+            else if (median <= 5000) FrameLight = false;
         }
     }
 
@@ -47,7 +55,13 @@ public sealed partial class CogniCustosRuntime
         var clock = Stopwatch.StartNew();
         try
         {
-            await model.WarmUpAsync(PromptCatalog.Segment(PromptKeys.IntentFrame, "prefix"), IntentFrame.Output, ct).ConfigureAwait(false);
+            // 12-26: a model that writes down what is meant is asked that first; the language of the interface comes last and stays in use, the other one waits in its file
+            if (CanUnderstand)
+            {
+                if (!TrainedReader) await model.WarmUpAsync(MeaningReader.System(PromptLanguage.L("zh", "en") != "zh"), MeaningReader.Output, ct).ConfigureAwait(false);
+                await model.WarmUpAsync(MeaningSystem(PromptLanguage.L("zh", "en") == "zh"), MeaningForm, ct).ConfigureAwait(false);
+            }
+            else await model.WarmUpAsync(PromptCatalog.Segment(PromptKeys.IntentFrame, "prefix"), IntentFrame.Output, ct).ConfigureAwait(false);
             Log?.Invoke($"intent frame: prefix warmed in {clock.ElapsedMilliseconds} ms by {model.Id}");
         }
         catch (Exception ex)
@@ -64,7 +78,7 @@ public sealed partial class CogniCustosRuntime
         DateTime today, CancellationToken ct = default)
     {
         var model = OnDevice.Reasoning(Models);
-        if (model is null) return new FrameCall(string.Empty, null, 0, null, "no local model");
+        if (model is null) return new FrameCall(string.Empty, null, 0, null, NoLocalModel);
         var system = PromptCatalog.Segment(PromptKeys.IntentFrame, "prefix");
         var user = IntentFrame.Suffix(today, waiting, candidates, justImage, staged, message);
         var clock = Stopwatch.StartNew();
@@ -98,7 +112,7 @@ public sealed partial class CogniCustosRuntime
         FrameCall Done(IntentFrameValue? frame, string? failure)
         {
             var ms = clock.ElapsedMilliseconds;
-            NoteFrameTime(ms);
+            if (raw.Length > 0 || failure == "timeout") NoteFrameTime(ms);   // a model that failed at once says nothing about the computer
             if (raw.Length > 0) _smallAnswered = DateTime.UtcNow; // design 56: it is loaded, so the small questions after this one are quick
             Log?.Invoke($"intent frame: {(frame is null ? "failed (" + failure + ")" : frame.Act + "/" + frame.Kind)} in {ms} ms by {model.Id}");
             return new FrameCall(raw, frame, ms, model.Id, failure);

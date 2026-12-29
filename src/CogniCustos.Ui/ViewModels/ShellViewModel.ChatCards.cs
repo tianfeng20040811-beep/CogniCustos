@@ -27,9 +27,10 @@ public sealed partial class ShellViewModel
     {
         var ids = (reply?.Cards ?? []).Distinct(StringComparer.Ordinal).ToList();
         var cards = ids.Take(ChatCardsShown)
-            .Select(id => new ChatCardViewModel(id, card => ConfirmationInFlight = ConfirmFromChatAsync(card), ReviseFromChat, IgnoreFromChat, GoCalendarFromChat))
+            .Select(id => new ChatCardViewModel(id, card => ConfirmationInFlight = ConfirmFromChatAsync(card), ReviseFromChat, IgnoreFromChat, GoCalendarFromChat, GoTasksFromChat))
             .ToList();
         message.SetCards(cards, ids.Count - cards.Count);
+        message.WaitingNote = reply?.WaitingNote;
         var rows = Cards.Count > 1 ? Cards[1].Items.ToList() : [];
         message.ClashBeyondCards = ids.Skip(ChatCardsShown).Any(id => rows.Any(r => r.Ref == id && r.Clashes.Count > 0)); // [C19] step 5
         if (cards.Count > 0) RefreshChatCards();
@@ -40,14 +41,14 @@ public sealed partial class ShellViewModel
     /// out: the card has them. With two or more cards they stay (全部确认写进日历（N）, 全部忽略), drawn under the last card; any other
     /// button stays.
     /// </summary>
-    internal static IReadOnlyList<string>? ChoicesBesideCards(AssistantReply? reply)
+    internal static IReadOnlyList<(string Label, string? Id)> ChoicesBesideCards(AssistantReply? reply)
     {
-        if (reply?.Choices is not { } labels || reply.Cards is not { } cards || cards.Distinct(StringComparer.Ordinal).Count() != 1
-            || reply.ChoiceIds is not { } ids || ids.Count != labels.Count)
-            return reply?.Choices;
-        return labels.Where((_, i) => ids[i] is not { } id
-                                      || !(id.EndsWith(":ok", StringComparison.Ordinal) || id.EndsWith(":drop", StringComparison.Ordinal)))
-            .ToList();
+        if (reply?.Choices is not { } labels) return [];
+        var ids = reply.ChoiceIds is { } given && given.Count == labels.Count ? given : null;
+        var choices = labels.Select((label, i) => (Label: label, Id: ids?[i]));
+        if (reply.Cards is { } cards && cards.Distinct(StringComparer.Ordinal).Count() == 1)
+            choices = choices.Where(c => c.Id is not { } id || !(id.EndsWith(":ok", StringComparison.Ordinal) || id.EndsWith(":drop", StringComparison.Ordinal)));
+        return choices.ToList();
     }
 
     /// <summary>[C12] Every card in the conversation with this proposal's id (older answers included).</summary>
@@ -57,7 +58,7 @@ public sealed partial class ShellViewModel
     /// <summary>[C12] To confirm changed (read again, or a row decided): the cards follow once it settles.</summary>
     private void QueueChatCardsRefresh()
     {
-        if (_chatCardsQueued || !Chat.Any(m => m.HasCards)) return;
+        if (_chatCardsQueued || !Chat.Any(m => m.HasCards || m.HasCardStates)) return;
         _chatCardsQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
@@ -72,6 +73,7 @@ public sealed partial class ShellViewModel
     /// </summary>
     internal void RefreshChatCards()
     {
+        RefreshCardStates(); // design 32, R16: the lines under old answers
         var shown = Chat.SelectMany(m => m.Cards).ToList();
         if (shown.Count == 0) return;
         var rows = Cards.Count > 1 ? Cards[1].Items.ToList() : [];
@@ -90,18 +92,26 @@ public sealed partial class ShellViewModel
 
             if (state != ChatCardState.Waiting)
             {
+                if (same.Any(c => c.Title.Length == 0) && _source.WrittenCardOf(same.Key) is { } written)
+                    foreach (var card in same.Where(c => c.Title.Length == 0))
+                        card.ShowWaiting(written.Title, written.When, written.Place, [string.Format(Localizer.Get("Chat.Card.Was"), written.Was)], written.Day, false, written.IsTask);
                 foreach (var card in same) card.ShowDecided(state);
+                OfferUndoOnCards(same.Key, same.ToList()); // design 48, 4-3 R7
                 continue;
             }
 
             // To confirm not read since the proposal was put there: drawn at the next read
             if (rows.FirstOrDefault(r => r.Ref == same.Key) is not { } row) continue;
             var draft = _source.PendingDraftOf(row);
-            var day = draft?.Date ?? row.Origin?.Date;
+            var isTask = draft is { HasTask: true, HasEvent: false };
+            var day = isTask ? draft!.Due : row.ChangedTo ?? draft?.Date ?? row.Origin?.Date; // a change goes to the day it moves to
+            // a task's when is its due date; its row on To confirm has no time of its own
+            var when = !isTask ? row.EventTime ?? row.When
+                : day is { } due ? string.Format(Localizer.Get("Reminder.When.Task"), WhenText.Date(due)) : Localizer.Get("Tasks.Group.NoDate");
             var lines = ChatCardText.Lines(row, day, today);
             var canRevise = row.Plan is null && row.Portal is null && draft is not null;
             foreach (var card in same)
-                card.ShowWaiting(row.Heading ?? row.Title, row.EventTime ?? row.When, row.Place, lines, day, canRevise);
+                card.ShowWaiting(row.Heading ?? row.Title, when, row.Place, lines, day, canRevise, isTask);
 
             // [C19] design 31, step 5 and ruling 2 in section 11: the card says the overlap, the answer above it does not say it again
             if (row.Clashes.Count > 0)
@@ -110,6 +120,7 @@ public sealed partial class ShellViewModel
         }
 
         foreach (var message in Chat.Where(m => m.HasMoreCards)) message.RewordCards();
+        foreach (var message in Chat.Where(m => m.WaitingNote is not null)) message.DropWaitingNote();
     }
 
     /// <summary>
@@ -139,7 +150,7 @@ public sealed partial class ShellViewModel
         string? failure;
         try
         {
-            failure = await ConfirmIncomingAsync(row, Cards[1]);
+            failure = await ConfirmIncomingAsync(row, Cards[1], say: false); // the card says it itself
         }
         finally
         {
@@ -198,4 +209,14 @@ public sealed partial class ShellViewModel
         Navigate(NavPage.Calendar);
         if (card.Day is { } day) Calendar.ShowDay(day, string.Empty);
     }
+
+    /// <summary>「去任务」 on a written task's card: the tasks page, at that task (the newest with its name and date) when it is there.</summary>
+    private void GoTasksFromChat(ChatCardViewModel card)
+    {
+        Navigate(NavPage.Tasks);
+        if (_source.Tasks().LastOrDefault(t => !t.Done && t.Title == card.Title && t.Due?.Date == card.Day?.Date) is { } task) Tasks.Reveal(task.Id);
+    }
 }
+
+/// <summary>What a card in the conversation shows of a change that was written at once: the entry or the task, when it is now, where, and when it was.</summary>
+public sealed record ChatCardFacts(string Title, string When, string? Place, string Was, DateTime? Day, bool IsTask);

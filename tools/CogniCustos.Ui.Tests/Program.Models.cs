@@ -38,7 +38,7 @@ internal static partial class Program
             var rows = roles.Rows;
             Check(rows.Select(r => r.Role).SequenceEqual(new[] { "reasoning", "embedding", "speech", "vision" }), "the four rows are not in their order");
             Check(rows[0] is { StateOk: true, HasCloud: true } && rows[0].Detail == Localizer.Get("Settings.Roles.Ev.Tags")
-                  && rows[0].Chain.Contains("Qwen2.5 1.5B", StringComparison.Ordinal), $"the reasoning row reads wrong: {rows[0].Detail} / {rows[0].Chain}");
+                  && rows[0].Chain.Contains("Qwen3.5 2B", StringComparison.Ordinal), $"the reasoning row reads wrong: {rows[0].Detail} / {rows[0].Chain}");
             Check(rows[1] is { StateOff: true, CanChoose: false, CanTest: false } && rows[1].Detail == Localizer.Get("Settings.Roles.Embedding.Note"),
                 "the embedding row must be locked with its reason");
             // design 29: the local Whisper model first, Windows second, both choosable
@@ -62,6 +62,28 @@ internal static partial class Program
             Check(row.SelectedChoice?.Key == "ollama:qwen2.5:3b", "a refused choice did not go back");
         });
 
+        // 12-28, a student who tried 1.0.22: installed the recommended model, pressed Test and never saw whether it had passed: "Installed, …" stood in that place
+        Test("roles_test_result_is_seen_right_after_an_installation", (_, _) =>
+        {
+            var source = new RecordingSource();
+            source.RolesAnswer.Add(Reasoning("ready"));
+            var shell = new ShellViewModel(source);
+            PumpUntil(() => shell.Settings.Model.Roles.HasRows);
+            var roles = shell.Settings.Model.Roles;
+            var row = roles.Rows[0];
+            roles.ShowInstall("reasoning", null, Localizer.Get("Settings.Roles.Install.Done"), false);
+            Check(row.Detail == Localizer.Get("Settings.Roles.Install.Done"), $"after the installation the row says '{row.Detail}'");
+            row.TestCommand.Execute(null);
+            PumpUntil(() => row.CanTest);
+            roles.ShowTest("reasoning", false, new ModelTestResult(true, 1200, "ok"));
+            Check(row.Detail == string.Format(Localizer.Get("Settings.Roles.Test.Ok"), "1.2"), $"after the test the row says '{row.Detail}'");
+            roles.ShowInstall("reasoning", null, Localizer.Get("Settings.Roles.Install.Done"), false);
+            row.TestCommand.Execute(null);
+            PumpUntil(() => row.CanTest);
+            roles.ShowTest("reasoning", false, new ModelTestResult(false, 900, "no answer"));
+            Check(row.Detail == string.Format(Localizer.Get("Settings.Roles.Test.Fail"), "no answer"), $"after a test that failed the row says '{row.Detail}'");
+        });
+
         Test("roles_cloud_toggle_reaches_the_store", (vm, _) =>
         {
             vm.OpenSettingsSection("Section.Model");
@@ -70,7 +92,7 @@ internal static partial class Program
             var row = roles.Rows[0];
             row.CloudEnabled = false;
             PumpUntil(() => !roles.IsChecking);
-            Check(!row.CloudEnabled && row.CloudDetail.Contains("demo-model", StringComparison.Ordinal), $"switching the cloud off did not show: {row.CloudDetail}");
+            Check(!row.CloudEnabled && row.CloudDetail.Contains("deepseek-flash", StringComparison.Ordinal), $"switching the cloud off did not show: {row.CloudDetail}");
         });
 
         // design 25, R13: when nothing came back, the program's sentence in the bubble follows the question, not the interface

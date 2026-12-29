@@ -64,6 +64,7 @@ internal static partial class SelfCheck
                 $$"""{"date":"{{day:yyyy-MM-dd}}","start":"09:00","end":"10:00","title":"ABC123 Week 13 quiz","place":"Online (Webex)"{{extra}}}""";
             var attached = runtime.Gate.ProposeSet("link attached", "", [new Change(PlannerTools.TargetScheduleAdd, Payload($$""","link":"{{CheckWebex}}","online":"Webex" """))]);
             var inNotice = runtime.Gate.ProposeSet("link in the notice", "", [new Change(PlannerTools.TargetScheduleAdd, Payload(""","online":"Webex" """))]);
+            var noLink = runtime.Gate.ProposeSet("no link anywhere", "", [new Change(PlannerTools.TargetScheduleAdd, Payload(""","online":"Webex","from":{"kind":"image","linkSeen":false} """))]);
             const string Main = "https://abc-uni.webex.com/meet/main13", Backup = "https://abc-uni.webex.com/meet/backup13";
             var several = runtime.Gate.ProposeSet("two links", "", [new Change(PlannerTools.TargetScheduleAdd,
                 Payload($$""","linkChoices":["{{Main}}","{{Backup}}"],"online":"Webex" """))]);
@@ -73,6 +74,7 @@ internal static partial class SelfCheck
                 problems.Add("the card line: " + Card(attached.Id).Title);
             if (Card(inNotice.Id) is not { LinkHost: null } || Card(inNotice.Id).LinkNote != string.Format(Localizer.Get("Link.Card.InNotice"), revise))
                 problems.Add("in the notice: " + Card(inNotice.Id).LinkNote);
+            if (Card(noLink.Id).LinkNote != string.Format(Localizer.Get("Link.Card.None"), revise)) problems.Add("no link: " + Card(noLink.Id).LinkNote);
             if (Card(several.Id).LinkNote != string.Format(Localizer.Get("Link.Card.Several"), 2, revise)) problems.Add("several: " + Card(several.Id).LinkNote);
             var draft = source.PendingDraftOf(Card(several.Id));
             if (draft is not { Link: "", LinkChoices.Count: 2 }) problems.Add($"the form's choices: {draft?.LinkChoices?.Count}");

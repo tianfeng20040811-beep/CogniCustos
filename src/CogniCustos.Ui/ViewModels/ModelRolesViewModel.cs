@@ -114,6 +114,18 @@ public sealed class ModelRolesViewModel : ObservableObject
     public event Action? CloudConfigureRequested;
     public event Action? OtherSizesRequested;
 
+    private bool _noAccountChosen;
+
+    /// <summary>Design 45, 1-4: cloud accounts are kept but none is in use; the cloud line then says to choose one.</summary>
+    public bool NoAccountChosen
+    {
+        get => _noAccountChosen;
+        set
+        {
+            if (Set(ref _noAccountChosen, value)) Row("reasoning")?.Notify();
+        }
+    }
+
     public void RequestRefresh(bool probe = true) => RefreshRequested?.Invoke(probe);
 
     public void BeginChecking() => IsChecking = true;
@@ -137,6 +149,11 @@ public sealed class ModelRolesViewModel : ObservableObject
     public void ShowInstall(string role, double? fraction, string? message, bool failed) => Row(role)?.ShowInstall(fraction, message, failed);
 
     public void ShowRefusal(string role, string reason) => Row(role)?.ShowRefusal(reason);
+
+    internal void ForgetSaid()
+    {
+        foreach (var row in Rows) row.ForgetSaid();
+    }
 
     public void RefreshText()
     {
@@ -176,7 +193,8 @@ public sealed class ModelRoleRowViewModel : ObservableObject
     {
         Role = role;
         _owner = owner;
-        TestCommand = new RelayCommand(() => { if (CanTest) { _testing = true; _testLine = null; Notify(); _owner.Test(Role, false); } });
+        // 12-28, a student's remark: right after an installation "Installed, …" stood where the result of the test belongs, and nobody could see whether it had passed
+        TestCommand = new RelayCommand(() => { if (CanTest) { _testing = true; (_testLine, _installLine, _installFailed) = (null, null, false); Notify(); _owner.Test(Role, false); } });
         CloudTestCommand = new RelayCommand(() => { if (CanCloudTest) { _cloudTesting = true; _cloudTestLine = null; Notify(); _owner.Test(Role, true); } });
         InstallCommand = new RelayCommand(() =>
         {
@@ -207,7 +225,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
 
     public bool StateOk => State == "ready";
 
-    public bool StateWarn => State is "not-running" or "failed" or "not-local";
+    public bool StateWarn => State is "not-running" or "not-found" or "failed" or "not-local";
 
     public bool StateOff => State is "not-installed" or "not-configured" or "untested";
 
@@ -231,8 +249,12 @@ public sealed class ModelRoleRowViewModel : ObservableObject
         }
     }
 
+    // design 60, R3: the speech row's dropdown switches between the local model and Windows
+    /// <summary>Design 53, section 4: a role this version has no use for: one grey line (its detail), with nothing to choose or test.</summary>
+    public bool IsLineOnly => Role == "embedding" && !Choices.Any(c => c.IsEnabled);
+
     public bool CanChoose => _row is not null && !_owner.IsChecking && !_testing && !IsInstalling && Choices.Count(c => c.IsEnabled) > 0
-                             && Role is "reasoning" or "vision";
+                             && Role is "reasoning" or "vision" or "speech";
 
     public RelayCommand TestCommand { get; }
 
@@ -278,12 +300,19 @@ public sealed class ModelRoleRowViewModel : ObservableObject
 
     public bool CanInstall => HasInstall && !_owner.Installing && !_owner.IsChecking;
 
+    // design 60: the speech downloads say what they are, V2 for Whisper small and V5 for large-v3-turbo
     public string InstallText => _row?.Install is { } o
-        ? string.Format(Localizer.Get("Settings.Roles.Install"), o.Name, o.SizeGb.ToString("0.#", CultureInfo.InvariantCulture))
+        ? o.Key switch
+        {
+            "speech:whisper-small" => Localizer.Get("Settings.Speech.Small.Download"),
+            "speech:whisper-turbo" => Localizer.Get("Settings.Speech.Turbo.Download"),
+            _ => string.Format(Localizer.Get("Settings.Roles.Install"), o.Name, o.SizeGb.ToString("0.#", CultureInfo.InvariantCulture)),
+        }
         : string.Empty;
 
     public string InstallFrom => _row?.Install is { } o
         ? (o.Reason == "thinking" ? Localizer.Get("Settings.Roles.Install.Thinking") + " " : string.Empty)
+          + (o.Key == "speech:whisper-small" ? Localizer.Get("Settings.Speech.Small.Note") + " " : string.Empty) // design 60, V3
           + (o.Via == "ollama"
               ? Localizer.Get("Settings.Roles.Install.ViaOllama")
               : string.Format(Localizer.Get("Settings.Roles.Install.From"), o.SourceHost))
@@ -325,7 +354,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
     /// <summary>"先问云端": ticking saves at once (G9).</summary>
     public bool CloudEnabled
     {
-        get => _row?.Cloud?.Enabled == true;
+        get => _row?.Cloud is { Configured: true, Enabled: true }; // with no account there is nothing to be on (design 45, 1-4)
         set
         {
             if (_applying || _row?.Cloud is not { Configured: true } cloud || cloud.Enabled == value) return;
@@ -351,7 +380,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
         {
             if (_cloudTestLine is not null) return _cloudTestLine;
             if (_row?.Cloud is not { } c) return string.Empty;
-            if (!c.Configured) return Localizer.Get("Settings.Roles.Cloud.None");
+            if (!c.Configured) return Localizer.Get(_owner.NoAccountChosen ? "CloudAccounts.NoneChosen" : "Settings.Roles.Cloud.None");
             if (!c.Enabled) return string.Format(Localizer.Get("Settings.Roles.Cloud.Off"), c.Model, c.Host);
             var line = c.State switch
             {
@@ -379,6 +408,8 @@ public sealed class ModelRoleRowViewModel : ObservableObject
         _row = row;
         _testing = false;
         _cloudTesting = false;
+        // design 45, 1-4: an account not asked yet has no test of its own; the line was about the one before
+        if (row?.Cloud?.State is null or "untested" or "not-configured") _cloudTestLine = null;
         _refusal = null;
         Reword();
     }
@@ -437,6 +468,16 @@ public sealed class ModelRoleRowViewModel : ObservableObject
     }
 
     /// <summary>The choices and their words in the current language; the same row object stays.</summary>
+    /// <summary>The last test, a refusal and how a download ended are in the language before (12-24): they go when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        _refusal = null;
+        _testLine = null;
+        _cloudTestLine = null;
+        if (!IsInstalling) _installLine = null;
+        Notify();
+    }
+
     internal void Reword()
     {
         _applying = true;
@@ -447,7 +488,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
                 foreach (var choice in _row.Choices) Choices.Add(new ModelChoiceItem(choice, ChoiceText(choice)));
             SpeechLanguages.Clear();
             if (Role == "speech")
-                foreach (var key in new[] { "auto", "zh", "en" }) SpeechLanguages.Add(new SpeechLanguageItem(key, Localizer.Get("Settings.Speech.Language." + key)));
+                foreach (var key in new[] { "auto", "zh", "en", "ms" }) SpeechLanguages.Add(new SpeechLanguageItem(key, Localizer.Get("Settings.Speech.Language." + key)));
             OnPropertyChanged(nameof(SelectedSpeechLanguage));
             _selected = Choices.FirstOrDefault(c => c.Key == _row?.SelectedKey);
             OnPropertyChanged(nameof(SelectedChoice));
@@ -465,7 +506,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
         foreach (var name in new[]
                  {
                      nameof(RoleName), nameof(Purpose), nameof(State), nameof(HasState), nameof(StateText), nameof(StateOk), nameof(StateWarn), nameof(StateOff),
-                     nameof(CanChoose), nameof(TestText), nameof(CanTest), nameof(Detail), nameof(DetailIsWarn), nameof(Chain), nameof(HasChain),
+                     nameof(CanChoose), nameof(IsLineOnly), nameof(TestText), nameof(CanTest), nameof(Detail), nameof(DetailIsWarn), nameof(Chain), nameof(HasChain),
                      nameof(HasInstall), nameof(CanInstall), nameof(InstallText), nameof(InstallFrom), nameof(OtherSizesText), nameof(HasOtherSizes),
                      nameof(CancelInstallText), nameof(IsInstalling), nameof(ProgressText), nameof(HasCloud), nameof(CloudLabel), nameof(CloudToggleText),
                      nameof(CloudConfigureText), nameof(CloudHint), nameof(CloudConfigured), nameof(CloudEnabled), nameof(CloudHasState), nameof(CloudStateText),
@@ -498,7 +539,11 @@ public sealed class ModelRoleRowViewModel : ObservableObject
 
     private string ChoiceText(ModelChoice choice)
     {
-        if (choice.DisabledWhy == "speech-model" || choice.Engine == "whisper") return Localizer.Get("Settings.Roles.Choice.SpeechModel");
+        if (choice.DisabledWhy == "speech-model" || choice.Engine == "whisper")
+            // design 60, R2: without Whisper small the local model says it is not installed, like other roles' models
+            return choice.DisabledWhy == "not-installed"
+                ? string.Format(Localizer.Get("Settings.Roles.Choice.NotInstalled"), Localizer.Get("Settings.Roles.Choice.SpeechModel"))
+                : Localizer.Get("Settings.Roles.Choice.SpeechModel");
         if (choice.Engine == "windows") return Localizer.Get("Settings.Roles.Engine.windows");
         if (choice.Engine == "none") return Localizer.Get("Settings.Roles.Engine.none");
         var text = EngineText(choice.Engine, choice.Name, choice.Host);
@@ -547,6 +592,7 @@ public sealed class ModelRoleRowViewModel : ObservableObject
                 _ => string.Empty,
             },
             "not-running" => Localizer.Get(row.Role == "vision" ? "Settings.Roles.Next.VisionNeedsOllama" : "Settings.Roles.Next.NotRunning"),
+            "not-found" => Localizer.Get("Settings.Roles.Next.NotFound"), // Fable 12-19, line 1166: the same sentence for both rows
             "not-installed" => row.Role switch
             {
                 "reasoning" when row.Engine == "builtin" => Localizer.Get("Settings.Roles.Next.NoBuiltIn"),

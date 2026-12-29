@@ -4,8 +4,8 @@ namespace CogniCustos.Core;
 
 public enum ModelEngine { None, BuiltIn, Ollama, OllamaElsewhere, Cloud, WindowsSpeech, LocalSpeech }
 
-/// <summary>The six state words (design 04, M7).</summary>
-public enum ModelState { Ready, NotRunning, NotInstalled, NotConfigured, Untested, Failed, NotLocal }
+/// <summary>The state words (design 04, M7). NotFound (Fable 12-19, line 1166): nothing answers at this computer's Ollama address, and no Ollama was found on it.</summary>
+public enum ModelState { Ready, NotRunning, NotInstalled, NotConfigured, Untested, Failed, NotLocal, NotFound }
 
 public sealed record ModelOption(string Key, ModelEngine Engine, string Name, bool Enabled, string? DisabledWhy);
 
@@ -58,7 +58,9 @@ public sealed class ModelRoleService
     private OllamaTags? _tags;
     private OllamaTags? _visionTags;
     private SpeechInfo? _speech;
+    private (string Code, bool Malay) _speechIn;   // the language its words were said in
     private DateTimeOffset? _probedAt;
+    private bool _ollamaFound = true;
 
     public ModelRoleService(ModelRouter router, LocalModelService local, CloudModelService cloud, string settingsPath)
     {
@@ -71,6 +73,9 @@ public sealed class ModelRoleService
     // adapters live outside Core and are injected by the app; without them the rows say "not running" / "not installed"
     public Func<string, CancellationToken, Task<OllamaTags>> OllamaList { get; set; } = (_, _) => Task.FromResult(new OllamaTags(false, []));
 
+    /// <summary>Whether Ollama is on this computer, asked only after nothing answered at its address here (Fable 12-19, line 1166).</summary>
+    public Func<bool> OllamaInstalled { get; set; } = OllamaInstall.OnThisComputer;
+
     public Func<SpeechInfo>? SpeechStatus { get; set; }
 
     /// <summary>Design 29, R19: the local speech model is the chosen engine (it may be falling back to Windows).</summary>
@@ -78,6 +83,9 @@ public sealed class ModelRoleService
 
     /// <summary>R19: choose the local model (true) or Windows (false); saved in the settings. Null on success, else why.</summary>
     public Func<bool, string?>? SpeechChoose { get; set; }
+
+    /// <summary>Design 60, R2: Whisper small is here. Without it Windows is the choice and the local model is greyed (not set: here).</summary>
+    public Func<bool>? SpeechModelHere { get; set; }
 
     public Func<string, CancellationToken, Task<RoleTestResult>>? VisionTest { get; set; }
 
@@ -111,6 +119,7 @@ public sealed class ModelRoleService
             _speech = SafeSpeech();
             _tags = await tags.ConfigureAwait(false);
             _visionTags = await vision.ConfigureAwait(false);
+            _ollamaFound = _tags is not { Running: false } || OllamaInstalled();
             _probedAt = DateTimeOffset.Now;
         }
 
@@ -136,6 +145,7 @@ public sealed class ModelRoleService
 
     private SpeechInfo? SafeSpeech()
     {
+        _speechIn = (PromptLanguage.Code, PromptLanguage.Malay);
         try
         {
             return SpeechStatus?.Invoke();
@@ -219,7 +229,7 @@ public sealed class ModelRoleService
         }
         else if (_tags is not { Running: true })
         {
-            state = ModelState.NotRunning;
+            state = NoOllama;
             basis = "none";
         }
         else if (!Has(_tags, name))
@@ -252,6 +262,9 @@ public sealed class ModelRoleService
             install, CloudRow());
     }
 
+    /// <summary>Nothing answers at this computer's Ollama address: it is not running, or there is none here.</summary>
+    private ModelState NoOllama => _ollamaFound ? ModelState.NotRunning : ModelState.NotFound;
+
     private static bool SafeAvailable(IModelProvider provider)
     {
         try
@@ -267,7 +280,7 @@ public sealed class ModelRoleService
     /// <summary>A probe that says "missing" wins; otherwise the newest evidence decides: a failure is "failed last time".</summary>
     private (ModelState, string, DateTimeOffset?, string) WithEvidence(string? providerId, ModelState state, string basis, DateTimeOffset? at, string detail)
     {
-        if (providerId is null || state is ModelState.NotInstalled or ModelState.NotRunning or ModelState.NotConfigured) return (state, basis, at, detail);
+        if (providerId is null || state is ModelState.NotInstalled or ModelState.NotRunning or ModelState.NotFound or ModelState.NotConfigured) return (state, basis, at, detail);
         if (_router.Evidence.Latest(providerId) is not { } evidence) return (state, basis, at, detail);
         return evidence.Ok
             ? (ModelState.Ready, evidence.Kind, evidence.At, evidence.Kind == "tested" ? (evidence.ElapsedMs / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : detail)
@@ -286,7 +299,8 @@ public sealed class ModelRoleService
         if (registered is not null && _router.IsResting(registered, out var until))
             rest = Math.Max(1, (int)Math.Ceiling((until - _router.Clock()).TotalSeconds));
         var state = evidence is null ? ModelState.Untested : evidence.Ok ? ModelState.Ready : ModelState.Failed;
-        return new CloudLine(true, _cloud.Enabled, model, host, state, evidence, rest);
+        // design 45, 1-4 (R4): on means it is asked: with a key this computer cannot open it is not
+        return new CloudLine(true, _cloud.On, model, host, state, evidence, rest);
     }
 
     private ModelRoleStatus Embedding() =>
@@ -301,22 +315,28 @@ public sealed class ModelRoleService
 
     private ModelRoleStatus Speech()
     {
+        // its line on the page is a sentence of the source: after the language was switched it is asked for once more (12-29: it stayed English on the Malay page)
+        if (_speech is not null && _speechIn != (PromptLanguage.Code, PromptLanguage.Malay)) _speech = SafeSpeech() ?? _speech;
         var info = _speech;
         var ready = info is { Available: true };
-        // design 29, R19: two choices, the local model first (the default); the row follows what really answers
+        // design 29, R19: two choices, the local model first (the default); the row follows what really answers.
+        // Design 60, R2: without Whisper small the local model is not installed (greyed) and Windows is the choice; a missing
+        // model is no fallback, so AnsweringInstead is only set when small is here and does not load (29 R5, T9)
+        var here = SpeechModelHere?.Invoke() ?? true;
         var options = new List<ModelOption>
         {
-            new("speech-model", ModelEngine.LocalSpeech, string.Empty, true, null),
+            new("speech-model", ModelEngine.LocalSpeech, string.Empty, here, here ? null : "not-installed"),
             new("windows", ModelEngine.WindowsSpeech, string.Empty, true, null),
         };
-        var wants = SpeechWantsModel?.Invoke() ?? false;
+        var wants = here && (SpeechWantsModel?.Invoke() ?? false);
         var answering = info?.Engine.StartsWith("model:", StringComparison.Ordinal) == true ? ModelEngine.LocalSpeech : ModelEngine.WindowsSpeech;
         var (state, basis, at, detail) = ready
             ? (ModelState.Ready, "speech", _probedAt, info!.Detail)
             : (ModelState.NotInstalled, "none", _probedAt, info?.Detail ?? string.Empty);
         return new ModelRoleStatus(ModelRole.SpeechToText, wants ? "speech-model" : "windows", answering, string.Empty, state, basis, at, detail,
             options, [], wants && answering == ModelEngine.WindowsSpeech ? "windows" : null, false, true,
-            wants ? SpeechInstallOffer?.Invoke() : null, null);
+            // design 60, R1: the download is offered whatever is chosen; the offer itself decides small, turbo or none
+            SpeechInstallOffer?.Invoke(), null);
     }
 
     private ModelRoleStatus Vision()
@@ -345,7 +365,7 @@ public sealed class ModelRoleService
         var detail = model;
         // review 3 #16d: another computer's Ollama is refused by the picture path; the row says the same
         if (notLocal) { state = ModelState.NotLocal; basis = "none"; detail = _local.OllamaBaseUrl; }
-        else if (_visionTags is not { Running: true }) { state = ModelState.NotRunning; basis = "none"; }
+        else if (_visionTags is not { Running: true }) { state = NoOllama; basis = "none"; }
         else if (picked is null) { state = ModelState.NotInstalled; basis = "none"; detail = RecommendedVision; }
         else { state = ModelState.Ready; basis = "tags"; }
         var at = _probedAt;
@@ -488,7 +508,7 @@ public sealed class ModelRoleService
         }
         catch (Exception ex)
         {
-            result = new RoleTestResult(false, Ms(started), ex.Message);
+            result = new RoleTestResult(false, Ms(started), PlainErrors.Say(ex));
         }
 
         if (evidenceId is not null)
@@ -514,7 +534,7 @@ public sealed class ModelRoleService
             (bool Ok, string Message) result;
             try { result = await pull(RecommendedVision, progress, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { result = (false, PromptLanguage.L("已取消下载。", "The download was cancelled.")); }
-            catch (Exception ex) { result = (false, ex.Message); }
+            catch (Exception ex) { result = (false, PlainErrors.Say(ex)); }
             if (result.Ok)
             {
                 SettingsStore.Save(_settingsPath, SettingsStore.Load(_settingsPath) with { VisionModel = RecommendedVision });

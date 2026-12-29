@@ -40,14 +40,16 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             throw new ArgumentException("the sign-in window's folder must be named portal-profile", nameof(portalProfileDirectory));
 
         SeedOnce();
+        FollowSamples();   // Fable 12-19 (pending list line 1294): samples in this language
         LoadNotes();
         ClearPendingPortalProfile();
         RestorePortalSession();   // a saved sign-in is reused without asking again
 
         // deviation list A24: the assistant may start one read when the student asks; the same path as Settings ›
-        // 读取一次 (same read record and access log), answered with the sentence the Inbox shows
+        // 读取一次 (same read record and access log), answered with the sentence the Inbox shows; design 48, 4-8: the
+        // record marks it 「对话」 (the student's words are not kept)
         _rt.AddTool(PortalTools.Read(
-            async ct => CogniCustos.Ui.ViewModels.PortalText.ReadDone(await ReadPortalAsync(null, ct, auto: false).ConfigureAwait(false)),
+            async ct => CogniCustos.Ui.ViewModels.PortalText.ReadDone(await ReadPortalAsync(null, ct, PortalTrigger.Chat).ConfigureAwait(false)),
             _rt.Portal, () => DateTime.Now));
     }
 
@@ -73,17 +75,21 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         var trusted = TrustedHosts();
         var built = CogniCustos.Core.CalendarItems.Build(tasks, blocks, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to));
         // design 12, F13: what waits in To confirm shows too, always labelled, after the day's own items
-        var waiting = CalendarWaiting.Items(_rt.Gate.Pending(), DateOnly.FromDateTime(from), DateOnly.FromDateTime(to));
+        var pending = _rt.Gate.Pending();
+        var waiting = CalendarWaiting.Items(pending, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to));
         var marks = DayClashes(built, waiting); // design 31, R13: what each of them overlaps on its own day
+        // 12-24: and what waits to be moved, where it would move to; a change of the name or the place alone moves nothing
+        waiting = [.. waiting, .. CalendarWaiting.Moves(pending, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to))
+            .Where(m => !built.Any(i => i.Ref == m.Ref && i.Day == m.Item.Day && i.Start == m.Item.Start && i.End == m.Item.End)).Select(m => m.Item)];
         var items = built
-            .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), i.Title,
+            .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), StoredTitles.Show(i.Title),
                 AllDay: i.Clock == CalendarItem.AllDay && i.Kind == CalendarItem.Entry, RawTime: i.RawTime,
-                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null, Link: LinkOf(i.Link, trusted))
+                PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null, Link: LinkOf(i.Link, trusted), Place: i.Place, Category: i.Category)
                 { Clashes = marks.GetValueOrDefault(i.Ref) ?? [] })
             .ToList();
         items.AddRange(waiting
             .Select(w => new CalendarItemView($"{CalendarWaiting.Kind}:{w.ProposalId}", w.Kind == "task" ? CalendarItemView.Deadline : CalendarItemView.Entry,
-                w.Day.ToDateTime(TimeOnly.MinValue), w.Start?.ToTimeSpan(), w.End?.ToTimeSpan(), w.Title, Waiting: true, ProposalId: w.ProposalId)
+                w.Day.ToDateTime(TimeOnly.MinValue), w.Start?.ToTimeSpan(), w.End?.ToTimeSpan(), StoredTitles.Show(w.Title), Waiting: true, ProposalId: w.ProposalId)
                 { Clashes = marks.GetValueOrDefault($"{CalendarWaiting.Kind}:{w.ProposalId}") ?? [] }));
         return items;
     }
@@ -95,22 +101,37 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             now.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).GetAwaiter().GetResult();
         var tasks = _rt.Tasks.ListAsync().GetAwaiter().GetResult();
         IReadOnlySet<string> dismissed;
+        IReadOnlySet<string> notified;
         try
         {
             dismissed = _rt.Reminders.Dismissed();
+            notified = _rt.Reminders.Notified(); // design 45, 1-3 R6
         }
         catch
         {
             dismissed = new HashSet<string>();
+            notified = new HashSet<string>();
+        }
+
+        // design 45, 1-3 R1: the student's lead, for the cards and the notifications alike
+        TimeSpan lead;
+        try
+        {
+            lead = ReminderRules.Lead(SettingsStore.Load(_rt.SettingsPath).ReminderLeadMinutes);
+        }
+        catch
+        {
+            lead = ReminderRules.BlockLead;
         }
 
         // design 12, O7: a waiting item's "not confirmed yet" comes after the list's own rows
         var trusted = TrustedHosts();
-        return ReminderRules.Attention(tasks, blocks, now, dismissed)
+        return ReminderRules.Attention(tasks, blocks, now, dismissed, lead)
             .Concat(CalendarWaiting.Attention(_rt.Gate.Pending(), now, dismissed))
-            .Select(a => new ReminderNotice(a.Key, a.Kind, a.Title, a.At, a.End, a.Phase, a.ItemRef, a.Reminding, a.Timed,
+            .Select(a => new ReminderNotice(a.Key, a.Kind, StoredTitles.Show(a.Title), a.At, a.End, a.Phase, a.ItemRef, a.Reminding, a.Timed,
                 a.Priority, a.OverdueDays, a.Kind == CalendarWaiting.Kind ? a.ItemRef[(CalendarWaiting.Kind.Length + 1)..] : null,
-                a.Kind == ReminderCard.BlockKind ? LinkOf(a.Link, trusted) : null))
+                a.Kind == ReminderCard.BlockKind ? LinkOf(a.Link, trusted) : null, notified.Contains(a.Key),
+                a.Kind != CalendarWaiting.Kind && ReminderRules.IsExam(a.Title, a.Category)))
             .ToList();
     }
 
@@ -148,7 +169,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
         catch (Exception ex)
         {
-            return ex.Message;
+            return PlainErrors.Say(ex);
         }
     }
 
@@ -213,7 +234,15 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public string? SandboxSetGuidance(string text)
     {
         if (Store is not { } store) return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Unsupported");
-        store.SetGuidanceAsync(text ?? string.Empty).GetAwaiter().GetResult();
+        try
+        {
+            store.SetGuidanceAsync(text ?? string.Empty).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (CannotWrite(ex))
+        {
+            return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Write");
+        }
+
         return null;
     }
 
@@ -226,7 +255,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
         catch (ArgumentException ex)
         {
-            return ex.Message;
+            return PlainErrors.Say(ex);
+        }
+        catch (Exception ex) when (CannotWrite(ex))
+        {
+            return CogniCustos.Ui.Localization.Localizer.Get("Sandbox.Error.Write");
         }
 
         if (section == "notes") LoadNotes();
@@ -283,7 +316,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         // design 27, 10.8: forgetting a file also forgets what was read from its pictures (there is no "clear all" yet)
         try
         {
-            if (File.Exists(path)) ReaderOcrStore.Delete(_rt.Root, ReaderOcrStore.KeyOf(path));
+            if (MovedMaterials.Resolve(path, _rt.Root) is { } file) ReaderOcrStore.Delete(_rt.Root, ReaderOcrStore.KeyOf(file));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -305,7 +338,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         catch (ArgumentException ex)
         {
             // refused, not defaulted (docs §6.3): say why instead of writing something else
-            return (null, ex.Message);
+            return (null, PlainErrors.Say(ex));
         }
         catch (Microsoft.Data.Sqlite.SqliteException)
         {
@@ -350,7 +383,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     private static ReviewItem ToReviewItem(ReviewItemRecord r) => new(
         r.Id.ToString(CultureInfo.InvariantCulture), r.Path, r.DocumentTitle, r.Page, r.Question, r.KeyPoint,
-        r.KeyPointKind, r.Excerpt, r.Answer, r.CreatedAt.LocalDateTime);
+        r.KeyPointKind, r.Excerpt, r.Answer, r.CreatedAt.LocalDateTime, r.WasPage, r.NotFound);
 
     // ---------- plan card ----------
 
@@ -365,7 +398,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         var items = blocks
             .OrderBy(b => b.Date, StringComparer.Ordinal)
             .ThenBy(b => b.Start, StringComparer.Ordinal)
-            .Select(b => new CardItem(b.Title, FormatWhen(b.Date, b.Start, b.End)) { Ref = b.Id.ToString() })
+            .Select(b => new CardItem(StoredTitles.Show(PlannerTools.Shown(b)), FormatWhen(b.Date, b.Start, b.End)) { Ref = b.Id.ToString() })
             .ToList();
 
         return (WhenText.Date(from), PromptLanguage.L("接下来两周没有安排。", "Nothing planned in the next two weeks."), items);
@@ -380,13 +413,13 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         return blocks
             // a row whose date cannot be read is skipped, not thrown on (design 12, R16)
             .Select(b => DateTime.TryParseExact(b.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                ? new CalendarEntry(b.Id.ToString(), day, b.Start, b.End, b.Title, LinkOf(b.Link, trusted))
+                ? new CalendarEntry(b.Id.ToString(), day, b.Start, b.End, StoredTitles.Show(b.Title), LinkOf(b.Link, trusted), b.Place, b.Category)
                 : null)
             .OfType<CalendarEntry>()
             .ToList();
     }
 
-    public string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null)
+    public string? AddCalendarEntry(DateTime date, string start, string end, string title, string? link = null, string? place = null, string? category = null)
     {
         // design 26, R15: any host may be saved; one that is not http(s) is not
         var clean = link?.Trim() ?? string.Empty;
@@ -394,13 +427,13 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (clean.Length > 0 && valid is null) return CogniCustos.Ui.Localization.Localizer.Get("Link.Invalid");
         try
         {
-            _rt.Schedule.AddAsync(date.ToString("yyyy-MM-dd"), start, end, title, null, link: valid?.AbsoluteUri).GetAwaiter().GetResult();
+            _rt.Schedule.AddAsync(date.ToString("yyyy-MM-dd"), start, end, title, null, link: valid?.AbsoluteUri, place: place, category: category).GetAwaiter().GetResult();
             return null;
         }
-        catch (Exception ex) { return ex.Message; }
+        catch (Exception ex) { return PlainErrors.Say(ex); }
     }
 
-    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null)
+    public string? UpdateCalendarEntry(string id, DateTime date, string start, string end, string title, string? link = null, string? place = null, string? category = null)
     {
         if (!int.TryParse(id, out var key)) return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
         var clean = link?.Trim();
@@ -408,13 +441,19 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (clean is { Length: > 0 } && valid is null) return CogniCustos.Ui.Localization.Localizer.Get("Link.Invalid");
         try
         {
+            // Fable 12-19 (pending list line 1294): a title left as the form showed it keeps the stored one
+            var stored = _rt.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult().FirstOrDefault(b => b.Id == key)?.Title;
+            if (stored is not null) title = StoredTitles.Saved(title, stored);
             if (!_rt.Schedule.UpdateAsync(key, date.ToString("yyyy-MM-dd"), start, end, title).GetAwaiter().GetResult())
                 return CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
             // R14, R15: UpdateAsync leaves the link; the form's box sets it (empty removes it); null leaves it as it is
             if (clean is not null) _rt.Schedule.SetLinkAsync(key, valid?.AbsoluteUri).GetAwaiter().GetResult();
+            // design 48, 4-10 R3: the same for the place: null leaves it, empty removes it
+            if (place is not null) _rt.Schedule.SetPlaceAsync(key, place).GetAwaiter().GetResult();
+            if (category is not null) _rt.Schedule.SetCategoryAsync(key, category).GetAwaiter().GetResult();
             return null;
         }
-        catch (Exception ex) { return ex.Message; }
+        catch (Exception ex) { return PlainErrors.Say(ex); }
     }
 
     public string? DeleteCalendarEntry(string id)
@@ -426,7 +465,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                 ? null
                 : CogniCustos.Ui.Localization.Localizer.Get("Calendar.Error.Missing");
         }
-        catch (Exception ex) { return ex.Message; }
+        catch (Exception ex) { return PlainErrors.Say(ex); }
     }
 
     // ---------- incoming card ----------
@@ -479,34 +518,43 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                 };
 
                 var head = i == 0
-                    ? (count > 1 ? PromptLanguage.L($"{proposal.Title} · 共 {count} 处写入", $"{proposal.Title} · {count} changes") : proposal.Title)
+                    ? (count > 1 ? PromptLanguage.L($"{StoredTitles.ShowCard(proposal.Title)} · 共 {count} 处写入", $"{StoredTitles.ShowCard(proposal.Title)} · {count} changes", $"{StoredTitles.ShowCard(proposal.Title)} · {count} perubahan") : StoredTitles.ShowCard(proposal.Title))
                     : string.Empty;
 
                 items.Add(new CardItem(change.Line, head, change.Label, status,
-                    tag: proposal.Tag));
+                    tag: StoredTitles.Tag(proposal.Tag)));
                 items[^1].Ref = proposal.Id;
-                if (i == 0) items[^1].RawId = _rt.Raw.ForProposal(proposal.Id)?.Id; // design 06, F10
+                if (i == 0 && _rt.Raw.ForProposal(proposal.Id) is { } kept)
+                {
+                    items[^1].RawId = kept.Id; // design 06, F10
+                    items[^1].FromWeb = kept.Kind == "web"; // design 48, 4-6 e
+                }
 
                 if (i == 0)
                 {
                     // the inbox shows one entry per proposal: its name, then when and where
                     var facts = ScheduleFacts(proposal);
-                    items[^1].Heading = facts.Title ?? TaskName(proposal) ?? proposal.Title;
+                    items[^1].Heading = (facts.Title ?? TaskName(proposal)) is { } own ? StoredTitles.Show(own) : StoredTitles.ShowCard(proposal.Title);
                     items[^1].EventTime = facts.Time;
                     items[^1].Place = facts.Place;
+                    (items[^1].Was, items[^1].ChangedTo) = ChangeFacts(proposal);
                     (items[^1].LinkHost, items[^1].LinkNote) = LinkFacts(proposal); // design 26, section 4
+                    // design 50 B5: a change typed in the chat says what its new time overlaps, the entry itself left out (design 31, R8b)
+                    if (MovedClashes(proposal, pending) is { Count: > 0 } movedTo) items[^1].Clashes = movedTo;
                     items[^1].Said = SaidOf(proposal); // [C12] design 22, 4.1: a typed entry's basis for its card in the conversation
                     // design 07, F12: an entry from a picture carries where its date came from, and the 图片 tag
                     // C17 (design 40, section 10): a task typed in the chat carries the 对话 tag
                     if (ImageOrigin(proposal) is { } origin)
                     {
                         items[^1].Origin = origin;
-                        items[^1].Tag ??= origin.Kind switch
-                        {
-                            "text" => PromptLanguage.L("粘贴的原文", "Pasted text"), // review T5
-                            "typed" => PromptLanguage.L("对话", "Chat"),
-                            _ => PromptLanguage.L("图片", "Picture"),
-                        };
+                        // design 55, R17: an item 认日程 found in a mail's file says where it came from (window pass 12-17: it said 粘贴的原文)
+                        items[^1].Tag ??= origin.FileName.Length > 0 ? PromptLanguage.L("邮件附件", "Mail attachment")
+                            : origin.Kind switch
+                            {
+                                "text" => PromptLanguage.L("粘贴的原文", "Pasted text"), // review T5
+                                "typed" => PromptLanguage.L("对话", "Chat"),
+                                _ => PromptLanguage.L("图片", "Picture"),
+                            };
                     }
                 }
             }
@@ -537,6 +585,9 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             var revise = CogniCustos.Ui.Localization.Localizer.Get("Dialog.Revise");
             var choices = root.TryGetProperty("linkChoices", out var list) && list.ValueKind == JsonValueKind.Array ? list.GetArrayLength() : 0;
             if (choices > 1) return (null, string.Format(CogniCustos.Ui.Localization.Localizer.Get("Link.Card.Several"), choices, revise));
+            // 12-23: written with the card when the picture or the sentence has no address at all; a card from before, or from pasted text, says nothing of it
+            if (root.TryGetProperty("from", out var source) && source.ValueKind == JsonValueKind.Object && source.TryGetProperty("linkSeen", out var seen) && seen.ValueKind == JsonValueKind.False)
+                return (null, string.Format(CogniCustos.Ui.Localization.Localizer.Get("Link.Card.None"), revise));
             if (root.TryGetProperty("online", out var online) && online.ValueKind == JsonValueKind.String)
                 return (null, string.Format(CogniCustos.Ui.Localization.Localizer.Get("Link.Card.InNotice"), revise));
             return (null, null);
@@ -561,8 +612,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             DateTime Day(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTime.Today;
             // C17 (design 40, section 10): of the tasks, only one typed in the chat shows where it came from; no end or am/pm notes
             if (change.Target == BuiltinTools.TargetTasksAdd)
-                return S(from, "kind") == "typed"
-                    ? new CardOrigin(S(from, "words"), "said", DateTime.Today, Day(S(root, "due")), "", false, false, false, false, false) { Kind = "typed" }
+                return S(from, "kind") is "typed" or "image" or "text"
+                    ? new CardOrigin(S(from, "words"), S(from, "kind") == "typed" ? "said" : "written", DateTime.Today, Day(S(root, "due")), "", false, false, false, false, false) { Kind = S(from, "kind") }
                     : null;
             if (S(from, "kind") is not ("image" or "text")) return null;
             return new CardOrigin(S(from, "words"), S(from, "basis"), Day(S(from, "anchor")), Day(S(root, "date")), S(root, "start"),
@@ -570,6 +621,9 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             {
                 Kind = S(from, "kind"), YearInImage = B("yearInImage"),
                 EndNextDay = S(from, "endNextDay") is { Length: > 0 } nextDay ? nextDay : null,   // design 40, R11 (C03)
+                // design 55, R17: found in a mail's file by 认日程
+                FileName = S(from, "file"),
+                Page = from.TryGetProperty("page", out var pg) && pg.ValueKind == JsonValueKind.Number && pg.TryGetInt32(out var pn) ? pn : 0,
             };
         }
         catch (JsonException)
@@ -585,7 +639,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     private static (string? Title, string? Time, string? Place) ScheduleFacts(Proposal proposal)
     {
         var block = proposal.Changes.FirstOrDefault(c =>
-            string.Equals(c.Target, PlannerTools.TargetScheduleAdd, StringComparison.OrdinalIgnoreCase));
+            string.Equals(c.Target, PlannerTools.TargetScheduleAdd, StringComparison.OrdinalIgnoreCase) || ChatChange.Was(c) is not null);
         if (block is null) return (null, null, null);
 
         try
@@ -601,16 +655,30 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             var day = DateTime.TryParse(date, out var parsed) ? WhenText.Date(parsed) : date;
             var start = Text("start");
             var end = Text("end");
-            var time = day is null ? null
-                : string.IsNullOrWhiteSpace(start) && string.IsNullOrWhiteSpace(end) ? $"{day} {CogniCustos.Ui.Localization.Localizer.Get("Calendar.AllDay")}"
-                : $"{day} {start}–{end}";
+            var time = day is null ? null : DayAndHours(day, start, end);
             var place = Text("place");
-            return (Text("title"), time, string.IsNullOrWhiteSpace(place) ? null : place);
+            // a change keeps its own title (修改日程：…), so the row says it changes an entry that is there
+            return (block.Target == PlannerTools.TargetScheduleAdd ? Text("title") : null, time, string.IsNullOrWhiteSpace(place) ? null : place);
         }
         catch (JsonException)
         {
             return (null, null, null);
         }
+    }
+
+    private static string DayAndHours(string day, string? start, string? end) =>
+        string.IsNullOrWhiteSpace(start) && string.IsNullOrWhiteSpace(end) ? $"{day} {CogniCustos.Ui.Localization.Localizer.Get("Calendar.AllDay")}"
+        : string.IsNullOrWhiteSpace(end) ? $"{day} {start}" : $"{day} {start}–{end}";
+
+    /// <summary>Design 50, B5: for an entry changed in the chat, when it was and the day it moves to.</summary>
+    private static (string? Was, DateTime? To) ChangeFacts(Proposal proposal)
+    {
+        if (proposal.Changes is not [{ } change] || ChatChange.Was(change) is not { } was) return (null, null);
+        using var doc = JsonDocument.Parse(change.Payload);
+        DateTime? to = doc.RootElement.TryGetProperty("date", out var date) && DateTime.TryParse(date.GetString(), System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var day) ? day : null;
+        return (DateTime.TryParse(was.Date, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var before)
+            ? DayAndHours(WhenText.Date(before), was.Start, was.End) : null, to);
     }
 
     // ---------- note card ----------
@@ -650,7 +718,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
         var result = _rt.Gate.Approve(item.Ref);
         if (result.Ok) return null;
-        if (!portal) return result.Content;
+        if (!portal) return ApprovalGate.Gone(result.Content) ?? result.Content;
 
         // a portal card says it in one sentence; the gate's own words go to the developer trace
         Note("confirm", result.Content);
@@ -715,7 +783,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     /// so an edited card would only come back (plan section 十.3, UI-18).
     /// </summary>
     public PendingDraft? PendingDraftOf(CardItem item) =>
-        StillPending(item) is { } proposal && !IsPortalProposal(proposal) ? DraftOf(proposal) : null;
+        // Fable 12-19 (pending list line 1294): the form shows the title as the card does; RevisePending keeps the stored one when it is left as shown
+        StillPending(item) is { } proposal && !IsPortalProposal(proposal) && DraftOf(proposal) is { } draft ? draft with { Title = StoredTitles.Show(draft.Title) } : null;
 
     /// <summary>One calendar entry and/or one task can be edited; anything else has no form.</summary>
     private static PendingDraft? DraftOf(Proposal proposal)
@@ -757,7 +826,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
         var title = draft.Title.Trim();
         if (title.Length == 0) return PromptLanguage.L("请写标题。", "Write a title.");
-        if (title.Length > MaxTaskTitle) return PromptLanguage.L($"标题最多 {MaxTaskTitle} 个字。", $"A title is at most {MaxTaskTitle} characters.");
+        if (title.Length > MaxTaskTitle) return PromptLanguage.L($"标题最多 {MaxTaskTitle} 个字。", $"A title is at most {MaxTaskTitle} characters.", $"Tajuk paling banyak {MaxTaskTitle} aksara.");
 
         var start = string.Empty;
         var end = string.Empty;
@@ -770,7 +839,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         {
             if (draft.Date is null) return PromptLanguage.L("请选日期。", "Pick a date.");
             if (ClockTime(draft.Start) is not { } from || ClockTime(draft.End) is not { } to)
-                return PromptLanguage.L("时间写成 14:00 这样。", "Write the times like 14:00.");
+                return PromptLanguage.L("时间请写成 15:00、1500 或「下午3点」这样。", "Write times like 15:00, 1500 or 3pm.");
             if (to <= from) return PromptLanguage.L("结束时间要晚于开始时间。", "The end must be later than the start.");
             (start, end) = (from.ToString(@"hh\:mm", CultureInfo.InvariantCulture), to.ToString(@"hh\:mm", CultureInfo.InvariantCulture));
         }
@@ -782,6 +851,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         // (one the student did not touch and that does not pass is dropped, as confirming would drop it: R13)
         if (before.HasEvent && link.Length > 0 && validLink is null && link != before.Link.Trim())
             return CogniCustos.Ui.Localization.Localizer.Get("Link.Invalid");
+        title = StoredTitles.Saved(title, before.Title);   // Fable 12-19 (line 1294): left as shown keeps the stored title
         var renamed = title != before.Title;
         var changes = proposal.Changes.Select(change =>
         {
@@ -815,7 +885,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         // what it said before goes into the proposal's record and the AI notes' activity list
         var was = string.Join(" / ", _rt.Gate.Preview(proposal.Id).Changes.Select(c => c.Line));
         var stamp = AnswerDates.Stamp(DateTime.Now, code: PromptLanguage.Code);   // design 25, R11 (C11)
-        var note = PromptLanguage.L($"你改过（{stamp}）。原来是：{was}", $"Edited by you ({stamp}). Was: {was}");
+        var note = PromptLanguage.L($"你改过（{stamp}）。原来是：{was}", $"Edited by you ({stamp}). Was: {was}", $"Disunting oleh anda ({stamp}). Asalnya: {was}");
         var result = _rt.Gate.Revise(proposal.Id, changes, title, note);
         if (!result.Ok) return PromptLanguage.L("没能保存：", "Not saved: ") + result.Content;
 
@@ -830,19 +900,28 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             ? time
             : null;
 
-    public void NoteEdited(CardItem item, string text)
+    public string? NoteEdited(CardItem? item, string text)
     {
-        if (!int.TryParse(item.Ref, out var index) || index < 0 || index >= _notes.Count) return;
+        try
+        {
+            // from the text as it is stored now, not from the card's list
+            var notes = NoteText.Change(StoredNotes(), item?.Title, int.TryParse(item?.Ref, out var index) ? index : -1, text);
+            // the user's own words: recorded as their edit, so the AI notes page says whose text it is
+            if (Store is { } store) store.EditSectionAsync("notes", notes).GetAwaiter().GetResult();
+            else _rt.Sandbox.WriteSectionAsync("notes", notes).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+        {
+            return CogniCustos.Ui.Localization.Localizer.Get("Note.NotSaved");
+        }
 
-        _notes[index] = text;
-        // the user's own words: recorded as their edit, so the AI notes page says whose text it is
-        if (Store is { } store) store.EditSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
-        else _rt.Sandbox.WriteSectionAsync("notes", string.Join("\n\n", _notes)).GetAwaiter().GetResult();
+        LoadNotes();
+        return null;
     }
 
     public void NewConversation() => _rt.ResetConversation();
 
-    public string LocalModelStatus() => _rt.LocalModels.StatusText();
+    public string LocalModelStatus() => _rt.LocalModels.StatusText(_rt.ModelRoles.Last?.FirstOrDefault(r => r.Role == ModelRole.Reasoning) is { State: ModelState.Ready, Engine: ModelEngine.Ollama, AnsweringInstead: null } row ? $"Ollama · {row.Name}" : null);
 
     /// <summary>
     /// The demo borrows an installed Ollama model when nothing is set up, and the settings status
@@ -918,7 +997,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
                 choice.Name,
                 PromptLanguage.L(
                     $"{choice.SizeGb:0.0} GB · 需要约 {choice.MinRamGb} GB 内存",
-                    $"{choice.SizeGb:0.0} GB · needs about {choice.MinRamGb} GB RAM"),
+                    $"{choice.SizeGb:0.0} GB · needs about {choice.MinRamGb} GB RAM", $"{choice.SizeGb:0.0} GB · memerlukan kira-kira {choice.MinRamGb} GB RAM"),
                 string.Equals(choice.Id, recommended.Id, StringComparison.OrdinalIgnoreCase),
                 string.Equals(choice.FileName, activeFile, StringComparison.OrdinalIgnoreCase),
                 LicenceNote(choice),
@@ -935,16 +1014,17 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             ? ""
             : PromptLanguage.L(
                 $"许可：{choice.License}。和内置模型的许可不同，下载前请看模型页。",
-                $"Licence: {choice.License}. It differs from the built-in model's licence; read the model page before downloading.");
+                $"Licence: {choice.License}. It differs from the built-in model's licence; read the model page before downloading.",
+                $"Lesen: {choice.License}. Lesen ini berbeza daripada lesen model terbina dalam; baca halaman model sebelum memuat turun.");
     }
 
     public string? RecommendedLocalModelId() =>
         LocalModelCatalog.Recommend(LocalModelCatalog.AvailableRamBytes()).Id;
 
-    public string? InstallLocalModel(string id, IProgress<double> progress)
+    public string? InstallLocalModel(string id, IProgress<double> progress, CancellationToken ct = default)
     {
         var choice = LocalModelCatalog.ById(id) ?? LocalModelCatalog.Default;
-        var (ok, message) = _rt.LocalModels.InstallModelAsync(choice, progress).GetAwaiter().GetResult();
+        var (ok, message) = _rt.LocalModels.InstallModelAsync(choice, progress, ct).GetAwaiter().GetResult();
         return ok ? null : message;
     }
 
@@ -980,7 +1060,13 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             return PromptLanguage.L("这个文件夹建不了，换一个位置试试。", "That folder cannot be created; try another place.");
         }
 
-        if (!string.Equals(Path.GetFullPath(_rt.Root), path, StringComparison.OrdinalIgnoreCase))
+        // the folder already in use: nothing to copy, and "copied, open the app again" would not be true. A setting that
+        // names a drive that is not there now is still replaced
+        var configured = SettingsStore.Load(_rt.SettingsPath).DataRoot;
+        if (DataHome.Same(path, _rt.Root) && (string.IsNullOrWhiteSpace(configured) || DataHome.Same(configured, path)))
+            return PromptLanguage.L("现在用的就是这个文件夹，没有复制。", "This is the folder in use now; nothing was copied.");
+
+        if (!DataHome.Same(path, _rt.Root))
         {
             var from = _rt.Root;
             var moved = await Task.Run(() => DataHome.MoveData(from, path, progress: progress, ct: ct), CancellationToken.None)
@@ -988,19 +1074,34 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             if (moved.Warning is not null) return moved.Warning;
         }
 
-        var settings = SettingsStore.Load(_rt.SettingsPath);
-        SettingsStore.Save(_rt.SettingsPath, settings with { DataRoot = path });
+        var old = _rt.Root;
+        SettingsStore.Update(_rt.SettingsPath, s => string.Equals(Path.GetFullPath(old), path, StringComparison.OrdinalIgnoreCase)
+            ? s with { DataRoot = path }
+            : OldKeyFiles.Noted(s, old) with { DataRoot = path }); // design 45, 1-4 (R7): the folder left behind is looked through for old key files
         return null;
     }
 
-    /// <summary>Asks GitHub for the latest release and unpacks it under the data folder.</summary>
-    public async Task<UpdateOutcome> CheckForUpdatesAsync()
+    private UpdatePackage? _newer;
+
+    private UpdateService Updates => new(Path.Combine(_rt.ConfigRoot, UpdateService.FolderName));
+
+    /// <summary>Asks GitHub for the newest version; nothing is downloaded yet.</summary>
+    public async Task<UpdateOutcome> CheckForUpdatesAsync(CancellationToken ct = default)
     {
-        var result = await UpdateService
-            .CheckAndDownloadAsync(Path.Combine(_rt.ConfigRoot, "updates"))
-            .ConfigureAwait(false);
-        return new UpdateOutcome(result.HasUpdate, result.Current, result.Latest, result.Folder, result.Message);
+        var result = await Updates.CheckAsync(ct).ConfigureAwait(false);
+        _newer = result.State is UpdateState.Newer or UpdateState.Ready ? result.Package : null;
+        return Outcome(result);
     }
+
+    /// <summary>Downloads and unpacks the version the check found, under the data folder.</summary>
+    public async Task<UpdateOutcome> DownloadUpdateAsync(IProgress<double>? progress = null, CancellationToken ct = default) =>
+        _newer is { } package
+            ? Outcome(await Updates.DownloadAsync(package, progress, ct).ConfigureAwait(false))
+            : new UpdateOutcome(UpdateStep.NoAnswer);
+
+    private static UpdateOutcome Outcome(UpdateResult result) =>
+        new(Enum.Parse<UpdateStep>(result.State.ToString()), result.Package?.Version ?? string.Empty,
+            (long)Math.Ceiling((result.Package?.Bytes ?? 0) / 1048576d), result.Program, result.NeedMb, result.FreeMb);
 
     public string? DeleteBuiltIn(out string message)
     {
@@ -1048,7 +1149,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public IReadOnlyList<TaskEntry> Tasks() =>
         _rt.Tasks.ListAsync().GetAwaiter().GetResult()
-            .Select(t => new TaskEntry(t.Id.ToString(CultureInfo.InvariantCulture), t.Title, ParseDue(t.Due), t.Done, t.Level))
+            .Select(t => new TaskEntry(t.Id.ToString(CultureInfo.InvariantCulture), StoredTitles.Show(t.Title), ParseDue(t.Due), t.Done, t.Level))
             .ToList();
 
     public string? AddTask(string title, DateTime? due) => TaskTitleProblem(title) ?? Try(() =>
@@ -1061,15 +1162,24 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public string? UpdateTask(string id, string title, DateTime? due, string level) =>
         TaskTitleProblem(title) ?? Try(() =>
         {
-            var old = _rt.Tasks.ListAsync().GetAwaiter().GetResult().FirstOrDefault(t => t.Id == TaskId(id))?.Due;
-            var text = TaskDue.WithDate(old, due is { } d ? DateOnly.FromDateTime(d) : null);
-            return _rt.Tasks.UpdateAsync(TaskId(id), title.Trim(), text, level).GetAwaiter().GetResult();
+            var old = _rt.Tasks.ListAsync().GetAwaiter().GetResult().FirstOrDefault(t => t.Id == TaskId(id));
+            var text = TaskDue.WithDate(old?.Due, due is { } d ? DateOnly.FromDateTime(d) : null);
+            // Fable 12-19 (pending list line 1294): a title left as the page showed it keeps the stored one
+            var name = old is null ? title.Trim() : StoredTitles.Saved(title.Trim(), old.Title);
+            return _rt.Tasks.UpdateAsync(TaskId(id), name, text, level).GetAwaiter().GetResult();
         });
 
-    public string? SetTaskDone(string id, bool done) =>
-        Try(() => _rt.Tasks.SetDoneAsync(TaskId(id), done).GetAwaiter().GetResult());
+    public string? SetTaskDone(string id, bool done)
+    {
+        _lastPortalSweep = null; // a portal card may ask about this very task: the next check, within half a minute, takes it away (design 48, 4-7)
+        return Try(() => _rt.Tasks.SetDoneAsync(TaskId(id), done).GetAwaiter().GetResult());
+    }
 
-    public string? DeleteTask(string id) => Try(() => _rt.Tasks.DeleteAsync(TaskId(id)).GetAwaiter().GetResult());
+    public string? DeleteTask(string id)
+    {
+        _lastPortalSweep = null; // as in SetTaskDone
+        return Try(() => _rt.Tasks.DeleteAsync(TaskId(id)).GetAwaiter().GetResult());
+    }
 
     private static int TaskId(string id) => int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : -1;
 
@@ -1081,7 +1191,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     private static string? TaskTitleProblem(string title) =>
         string.IsNullOrWhiteSpace(title) ? PromptLanguage.L("请写任务内容。", "Write what the task is.")
-        : title.Trim().Length > MaxTaskTitle ? PromptLanguage.L($"任务内容最多 {MaxTaskTitle} 个字。", $"A task is at most {MaxTaskTitle} characters.")
+        : title.Trim().Length > MaxTaskTitle ? PromptLanguage.L($"任务内容最多 {MaxTaskTitle} 个字。", $"A task is at most {MaxTaskTitle} characters.", $"Tugas paling banyak {MaxTaskTitle} aksara.")
         : null;
 
     private static string? Try(Func<bool> write)
@@ -1092,7 +1202,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
         catch (Exception ex)
         {
-            return PromptLanguage.L("没能保存：", "Not saved: ") + ex.Message;
+            return PromptLanguage.L("没能保存：", "Not saved: ") + PlainErrors.Say(ex);
         }
     }
 
@@ -1109,7 +1219,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (folders.Count == 0) return (PromptLanguage.L("没有找到 Thunderbird 的邮件", "No Thunderbird mail found"), false, enabled);
 
         var biggest = Math.Round(folders[0].Bytes / 1024d / 1024d, 1);
-        return (PromptLanguage.L($"{folders.Count} 个文件夹 · 最大 {biggest} MB", $"{folders.Count} folders · largest {biggest} MB"), true, enabled);
+        return (PromptLanguage.L($"{folders.Count} 个文件夹 · 最大 {biggest} MB", $"{folders.Count} folders · largest {biggest} MB", $"{folders.Count} folder · terbesar {biggest} MB"), true, enabled);
     }
 
     public bool SetUseThunderbird(bool enabled)
@@ -1156,14 +1266,26 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         var result = _rt.RunWebFetchAsync().GetAwaiter().GetResult();
         return result is null
             ? PromptLanguage.L("没有可读的网页：先在设置里添加网址并允许那个域名。", "No page to read: add an address in Settings and allow its domain first.")
-            : result.Summary;
+            : result.WebSummary;
     }
 
     public IReadOnlyList<EmailAccountInfo> EmailAccounts() =>
         _rt.EmailAccounts.Accounts
             .Select(a => new EmailAccountInfo(a.Address, a.ImapHost, a.ImapPort, a.LookbackDays, a.UnreadOnly,
-                _rt.EmailAccounts.SecretUnreadable(a.Address)))
+                _rt.EmailAccounts.SecretUnreadable(a.Address))
+            {
+                Microsoft = ImapRules.IsMicrosoft(a.Address, a.ImapHost),
+                SignInFailed = _rt.EmailAccounts.SignInFailedToday(a.Address),
+            })
             .ToList();
+
+    public IReadOnlyList<MailProviderInfo> MailProviders() =>
+        EmailAccountsService.Presets.Select(p => new MailProviderInfo(p.Name, p.Host, p.Port, p.Domain)).ToList();
+
+    public bool MailAccountsNote() => SettingsStore.Load(_rt.SettingsPath).MailAccountsNote;
+
+    public void DismissMailAccountsNote() =>
+        SettingsStore.Update(_rt.SettingsPath, s => s.MailAccountsNote ? s with { MailAccountsNote = false } : null);
 
     public string? AddEmailAccount(string address, string host, int port, string secret, int lookbackDays,
         bool unreadOnly)
@@ -1182,12 +1304,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
     public bool RemoveEmailAccount(string address) => _rt.EmailAccounts.Remove(address);
 
-    public (bool Ok, string Message) TestEmailAccount(string address)
+    public async Task<MailAccountTest> TestEmailAccountAsync(string address)
     {
-        var account = _rt.EmailAccounts.Accounts.FirstOrDefault(a => a.Address == address);
-        return account is null
-            ? (false, PromptLanguage.L("没有这个账号", "No such account"))
-            : _rt.EmailAccounts.TestAsync(account).GetAwaiter().GetResult();
+        if (_rt.EmailAccounts.Accounts.FirstOrDefault(a => a.Address == address) is not { } account) return new MailAccountTest(MailProblem.NotSetUp);
+        var (trouble, count) = await _rt.EmailAccounts.TestAsync(account).ConfigureAwait(false);
+        return new MailAccountTest(Problem(trouble), count);
     }
 
     public string ImportEmailAccounts() => _rt.EmailAccounts.ImportFromThunderbird().Message;
@@ -1195,8 +1316,12 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public string? AddWebSource(string url)
     {
         var (ok, message) = _rt.WebSources.Add(url);
+        WebSourceNote = ok ? message : null;
         return ok ? null : message;
     }
+
+    /// <summary>What the last <see cref="AddWebSource"/> has to add: the domain is not allowed yet, or the page was in the list already.</summary>
+    public string? WebSourceNote { get; private set; }
 
     public bool RemoveWebSource(string url) => _rt.WebSources.Remove(url);
 
@@ -1235,6 +1360,18 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             ? new AnswerTranslation(text, CogniCustosRuntime.TranslatedNote())
             : null;
 
+    /// <summary>
+    /// An answer of the runtime as the panel shows it, with all it carries. Real window, 12-23: each of the five ways to ask wrote this out for itself, and
+    /// four of them had left out the page to open, so 「去日历页看这一天」 only added a line.
+    /// </summary>
+    private AssistantReply ReplyOf(ChatReply reply, StudyPlanSnapshot? plan = null, bool offerPlan = false, AnswerStamp? stamp = null) =>
+        Saved(new AssistantReply(ImagePageText.ShownWithin(reply.Answer.Trim()), reply.Notes, plan, offerPlan)
+        {
+            ClashLine = reply.ClashLine, Cards = reply.Cards, WaitingNote = reply.WaitingNote, ChoiceIds = ChoiceIdsOf(reply), Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply),
+            Unconfirmed = UnconfirmedOf(reply), PendingReference = reply.ImageProposalId, Choices = reply.Choices, Open = reply.Open, TranslateTo = reply.TranslateTo,
+            AnsweredBy = reply.ServedBy, Chip = ChipOf(reply), MailFiles = MailFileGroupsOf(reply), MailFileMaterials = MailFileMaterialsOf(reply),
+        }, reply);
+
     /// <summary>[C09] Design 22, R20: the runtime's chip for the panel.</summary>
     private static ReplyChip? ChipOf(ChatReply reply) => reply.Chip is { } c ? new ReplyChip(c.Label, c.Id) : null;
 
@@ -1249,7 +1386,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     {
         var reply = await _rt.ChatChoiceAsync(actionId, label);
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Route = RouteOf(reply.Route), Choices = reply.Choices, Chip = ChipOf(reply) };
+        return ReplyOf(reply);
     }
 
     public async Task<AssistantReply?> AskReplyAsync(string instruction)
@@ -1260,11 +1397,11 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy, Chip = ChipOf(reply) };
+            return ReplyOf(reply, plan, answer.OfferPlan);
         }
 
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0 && reply.Chip is null) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, Open = reply.Open, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy, Chip = ChipOf(reply) };
+        return ReplyOf(reply);
     }
 
     // ---------- helpers ----------
@@ -1287,16 +1424,13 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     private void LoadNotes()
     {
         _notes.Clear();
-        // the stored text itself: a "## " line in a note would cut the exported SANDBOX.md apart
-        var text = Store is { } store
-            ? store.Latest("notes")?.Text ?? string.Empty
-            : _rt.Sandbox.ReadAsync("notes").GetAwaiter().GetResult();
-        foreach (var paragraph in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (paragraph.Length > 0) _notes.Add(paragraph);
-        }
-
+        _notes.AddRange(NoteText.Notes(StoredNotes()));
     }
+
+    // the stored text itself: a "## " line in a note would cut the exported SANDBOX.md apart
+    private string StoredNotes() => Store is { } store
+        ? store.Latest("notes")?.Text ?? string.Empty
+        : _rt.Sandbox.ReadAsync("notes").GetAwaiter().GetResult();
 
     /// <summary>
     /// First run of a new data folder: give the window something to look at and to decide on, marked
@@ -1317,20 +1451,22 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         File.WriteAllText(marker, DateTime.Now.ToString("O", CultureInfo.InvariantCulture));
     }
 
+    /// <summary>The language the samples are written in now: the interface's.</summary>
+    private static string SampleLanguage => PromptLanguage.Malay ? "ms" : PromptLanguage.Code;
+
     private void SeedSamples()
     {
         // design 39, Z4: the seven sentences from the language files (the window) or the same pairs in SampleTexts (no window);
         // made once in the language of the first start, and never changed when the language is switched later (R2)
-        var zh = PromptLanguage.Code != "en";
-        string T(string key) => SampleTexts.Get(key, zh);
-        string Title(string key) => SampleTexts.Title(key, zh);
+        string T(string key) => SampleTexts.Get(key, SampleLanguage);
+        string Title(string key) => SampleTexts.Title(key, SampleLanguage);
         _rt.Tasks.AddPlannedAsync(Title("Sample.Task.Review"),
             DateTime.Today.AddDays(1).ToString("yyyy-MM-dd"), "short", null).GetAwaiter().GetResult();
         _rt.Tasks.AddPlannedAsync(Title("Sample.Task.Outline"),
             DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "mid", null).GetAwaiter().GetResult();
 
         _rt.Schedule.AddAsync(DateTime.Today.AddDays(5).ToString("yyyy-MM-dd"), "15:00", "17:00",
-            Title("Sample.Event.Test"), null).GetAwaiter().GetResult();
+            Title("Sample.Event.Test"), null, category: ScheduleCategory.Exam).GetAwaiter().GetResult();
 
         // The card is a different event from the test above. With the test's own title a day later it looked like
         // the same test on two days, and confirming it put a second copy on the calendar (real-window walk-through
@@ -1350,6 +1486,108 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             [new Change(PlannerTools.TargetScheduleAdd, payload)]);
     }
 
+    /// <summary>
+    /// Fable 12-19 (pending list line 1294; design 39 R2 changed to this): at the start and when the language is switched, a sample
+    /// that is still word for word another language's sample is changed, whole, into this language's: the two tasks, the test
+    /// on the calendar, the card (its title, note and place) and the meeting once confirmed (its place in the title). One the
+    /// student changed or deleted is left as it is, and no second set is made (the seeding runs once).
+    /// <para>12-23: and so does what the program made from a sample ("做：示例：…" on the calendar or in the waiting study plan, the
+    /// card 「完成任务 #1：示例：…」, a plan colour guessed from a sample's title). Before, the task changed its language and its study
+    /// block did not, so the reminder read "Work on: 示例：…"; whether that block was on the day looked at depended on the hour the
+    /// plan was made, which is why --check met it only sometimes.</para>
+    /// </summary>
+    private void FollowSamples()
+    {
+        try
+        {
+            // 12-24 (49, 5-2): from every other language, not from "the other one". With Malay there are two of them, and a sample
+            // switched into Malay was never found again.
+            var others = SampleTexts.Languages.Where(l => l != SampleLanguage).ToList();
+            string Now(string key) => SampleTexts.Title(key, SampleLanguage);
+            var meetingNow = Now("Sample.Card.Meeting");
+            var placeNow = SampleTexts.Get("Sample.Card.Place", SampleLanguage);
+            var noteNow = SampleTexts.Get("Sample.Card.Note", SampleLanguage);
+            var meetings = others.Select(l => (Title: SampleTexts.Title("Sample.Card.Meeting", l), Place: SampleTexts.Get("Sample.Card.Place", l),
+                Note: SampleTexts.Get("Sample.Card.Note", l), English: l != "zh")).ToList();
+
+            var tasks = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var key in new[] { "Sample.Task.Review", "Sample.Task.Outline" })
+                foreach (var language in others) tasks[SampleTexts.Title(key, language)] = Now(key);
+            foreach (var task in _rt.Tasks.ListAsync().GetAwaiter().GetResult())
+                if (StoredTitles.Renamed(task.Title, tasks) is { } title && title != task.Title)
+                    _rt.Tasks.UpdateAsync(task.Id, title, task.Due, task.Level).GetAwaiter().GetResult();
+
+            var entries = new Dictionary<string, string>(tasks, StringComparer.Ordinal); // a study block is named after its task
+            foreach (var language in others) entries[SampleTexts.Title("Sample.Event.Test", language)] = Now("Sample.Event.Test");
+            foreach (var was in meetings)
+            {
+                entries[PlannerTools.TitleWithPlace(was.Title, was.Place, was.English)] = PlannerTools.TitleWithPlace(meetingNow, placeNow, english: SampleLanguage != "zh");
+                entries[was.Title] = meetingNow;
+            }
+            foreach (var entry in _rt.Schedule.ListRangeAsync("0000-01-01", "9999-12-31").GetAwaiter().GetResult())
+            {
+                // the place is kept beside the title (48, 4-10): the sample's own follows, one the student wrote stays
+                if (meetings.Any(m => entry.Title == m.Title && entry.Place == m.Place)) _rt.Schedule.SetPlaceAsync(entry.Id, placeNow).GetAwaiter().GetResult();
+                if (StoredTitles.Renamed(entry.Title, entries) is { } title && title != entry.Title)
+                    _rt.Schedule.UpdateAsync(entry.Id, entry.Date, entry.Start, entry.End, title).GetAwaiter().GetResult();
+            }
+
+            // the card, while it waits as it was made: its title, its note and its one change's title and place
+            foreach (var card in _rt.Gate.Pending())
+            {
+                if (meetings.FirstOrDefault(m => card.Title == m.Title && card.Summary == m.Note) is not { Title: not null } was
+                    || card.Changes is not [{ } change] || !IsScheduleChange(change)) continue;
+                if (JsonNode.Parse(change.Payload) is not JsonObject node
+                    || node["title"]?.GetValue<string>() != was.Title || node["place"]?.GetValue<string>() != was.Place) continue;
+                node["title"] = meetingNow;
+                node["place"] = placeNow;
+                _rt.Gate.Relabel(card.Id, [change with { Payload = node.ToJsonString() }], meetingNow, noteNow);
+            }
+
+            // the cards made from a sample: the waiting study plan's blocks, a sample task to complete
+            foreach (var card in _rt.Gate.Pending())
+            {
+                if (meetings.Any(m => card.Title == m.Title)) continue; // the sample's own card, changed by the student: it stays as they left it (39, R2)
+                var changes = card.Changes.Select(c => RenamedChange(c, entries)).ToList();
+                var title = StoredTitles.Renamed(card.Title, entries);
+                if (title == card.Title && changes.SequenceEqual(card.Changes)) continue;
+                if (_rt.Gate.Relabel(card.Id, changes, title, card.Summary) is { Ok: false } refused)
+                    Console.Error.WriteLine($"[samples] card {card.Id} not changed to this language: {refused.Content}");
+            }
+
+            // a plan colour chosen for a sample task is kept under the subject guessed from its title
+            var subjects = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (was, now) in tasks) subjects[PlanColors.GuessSubject(was)] = PlanColors.GuessSubject(now);
+            if ((Settings().StudyPlanColors ?? []).Any(c => subjects.TryGetValue(c.Subject.Trim(), out var now) && now != c.Subject))
+                SaveSettings(s => s with
+                {
+                    StudyPlanColors = (s.StudyPlanColors ?? [])
+                        .Select(c => subjects.TryGetValue(c.Subject.Trim(), out var now) ? c with { Subject = now } : c).ToList(),
+                });
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[samples] not changed to this language: {ex.Message}");
+        }
+    }
+
+    /// <summary>A calendar entry's or a task's change with the title it writes renamed (<see cref="StoredTitles.Renamed"/>); the same change when there is nothing to rename.</summary>
+    private static Change RenamedChange(Change change, IReadOnlyDictionary<string, string> names)
+    {
+        if (!IsScheduleChange(change) && !IsTaskChange(change)) return change;
+        try
+        {
+            if (JsonNode.Parse(change.Payload) is not JsonObject node || node["title"] is not JsonValue value
+                || !value.TryGetValue<string>(out var was) || StoredTitles.Renamed(was, names) is not { } now || now == was) return change;
+            node["title"] = now;
+            return change with { Payload = node.ToJsonString() };
+        }
+        catch (JsonException)
+        {
+            return change;
+        }
+    }
+
     // ---------- advanced settings: what the app really sends ----------
 
     /// <summary>
@@ -1361,7 +1599,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     {
         var items = new List<AdvancedItemData>();
 
-        foreach (var spec in PromptCatalog.All)
+        // not a prompt anything asks a model with while the practice page is not offered
+        foreach (var spec in PromptCatalog.All.Where(s => s.Key != PromptKeys.PracticeChoice || PracticeViewModel.Offered))
         {
             var rows = spec.Segments
                 .Select(segment => new AdvancedRowData(
@@ -1476,6 +1715,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public void LanguageChanged(string culture)
     {
         PromptCatalog.ConfigureLanguage(culture);
+        FollowSamples();   // Fable 12-19 (pending list line 1294): the samples follow the switch
 
         // remembering it is what makes the choice survive a restart
         var settings = SettingsStore.Load(_rt.SettingsPath);
@@ -1534,7 +1774,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
 
         return page.Verdict switch
         {
-            WebVerdict.Read => PromptLanguage.L($"读到 {page.Text.Length} 字 · {page.Title}", $"{page.Text.Length} characters read · {page.Title}"),
+            WebVerdict.Read => PromptLanguage.L($"读到 {page.Text.Length} 字 · {page.Title}", $"{page.Text.Length} characters read · {page.Title}", $"{page.Text.Length} aksara dibaca · {page.Title}"),
             WebVerdict.NotAllowed => page.Detail,
             WebVerdict.NeedsLogin => PromptLanguage.L("需要登录：", "Needs a login: ") + page.Detail,
             WebVerdict.NotHtml => page.Detail,
@@ -1561,6 +1801,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public async Task<VoiceResult> ListenAsync(CancellationToken ct = default)
     {
         var culture = CogniCustos.Ui.Localization.Localizer.Current;
+        using var first = _lectureTurn.Hold(); // design 47, 3-7 R4: the microphone goes before a recording
         var result = await Voice.ListenAsync(culture, TimeSpan.FromSeconds(CogniCustos.Ui.ViewModels.ShellViewModel.ListenSeconds), ct).ConfigureAwait(false);
         return new VoiceResult(result.Ok, result.Text, result.Error, result.ElapsedMs, result.Engine);
     }
@@ -1568,6 +1809,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     public async Task<VoiceDictation> DictateAsync(Action<string> phrase, CancellationToken ct = default)
     {
         var culture = CogniCustos.Ui.Localization.Localizer.Current;
+        using var first = _lectureTurn.Hold(); // design 47, 3-7 R4: the microphone goes before a recording
         // the phrases come from the recogniser's thread: hand them to the UI thread
         var result = await Voice.DictateAsync(culture, DictationLimits.Default,
             text => Avalonia.Threading.Dispatcher.UIThread.Post(() => phrase(text)), ct).ConfigureAwait(false);
@@ -1575,6 +1817,8 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
     }
 
     public string? UseModelSpeech(bool useModel) => Voice.UseModel(useModel);
+
+    public bool SpeechModelHere() => SpeechSetup.SmallHere(Voice);
 
     public string SpeechLanguage() => SpeechLanguages.Of(SettingsStore.Load(_rt.SettingsPath).SpeechLanguage);
 
@@ -1603,9 +1847,43 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         terms.AddRange(new[] { "Reader.Title", "Voice.Term.Select", "Reader.Ask", "Nav.Knowledge", "Search.Kind.Calendar", "Nav.Inbox" }
             .Select(CogniCustos.Ui.Localization.Localizer.Get).Where(t => t.Length > 0 && !t.StartsWith('[')));
         Voice.Configure(SpeechSetup.Options(_rt, terms));
+        _heardFix = HeardWords(settings, pageText);
     }
 
-    public async Task<CogniCustos.Ui.ViewModels.CloudTestResult> TestCloudAsync(string model, string url, string apiKey)
+    private HomophoneFix _heardFix = HomophoneFix.None;
+
+    /// <summary>
+    /// Design 47, 3-6 (R1): the words put right when they were heard as others of the same sound: names of pages and functions
+    /// as the Chinese interface writes them, terms of the word list, and this student's course codes.
+    /// </summary>
+    private HomophoneFix HeardWords(AppSettings settings, string? pageText)
+    {
+        var codes = new List<string>(settings.PortalCourseNames?.Keys ?? Enumerable.Empty<string>());
+        codes.AddRange(CourseCodes.All(pageText));
+        try
+        {
+            foreach (var d in KnowledgeDocuments()) codes.AddRange(CourseCodes.All(d.Name));
+        }
+        catch (Exception)
+        {
+            // no knowledge base yet
+        }
+
+        return new HomophoneFix(HeardFixViewModel.NameKeys.Select(k => CogniCustos.Ui.Localization.Localizer.GetIn("zh-CN", k)).Concat(HomophoneFix.StudyTerms), codes);
+    }
+
+    public VoiceFix FixHeard(string heard)
+    {
+        var fix = _heardFix.Fix(heard);
+        return new VoiceFix(fix.Text, fix.Changes.Select(c => (c.From, c.To)).ToList());
+    }
+
+    public Task<CogniCustos.Ui.ViewModels.CloudTestResult> TestCloudAsync(string model, string url, string apiKey)
+        => TestCloudAsync(model, url, apiKey, _rt.CloudModels.ResolveKey);
+
+    /// <summary><paramref name="resolve"/>: whose saved key the dots stand for: the account in use, or the one the account form edits (design 45, 1-4).</summary>
+    private static async Task<CogniCustos.Ui.ViewModels.CloudTestResult> TestCloudAsync(string model, string url, string apiKey,
+        Func<string, string, (bool Ok, string Key, string Message)> resolve)
     {
         model = (model ?? string.Empty).Trim();
         url = (url ?? string.Empty).Trim();
@@ -1617,7 +1895,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return new CogniCustos.Ui.ViewModels.CloudTestResult(false, PromptLanguage.L("接口地址必须是 http(s) 的绝对地址。", "The endpoint address must be an absolute http(s) address."), 0);
 
-        var (keyOk, key, keyProblem) = _rt.CloudModels.ResolveKey(url, apiKey);
+        var (keyOk, key, keyProblem) = resolve(url, apiKey);
         if (!keyOk) return new CogniCustos.Ui.ViewModels.CloudTestResult(false, keyProblem, 0);
         apiKey = key;
 
@@ -1642,7 +1920,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
         catch (Exception ex)
         {
-            return new PromptTryResult(false, string.Empty, string.Empty, 0, ex.Message);
+            return new PromptTryResult(false, string.Empty, string.Empty, 0, PlainErrors.Say(ex));
         }
 
         var provider = _rt.Models.Resolve(CogniCustos.Contracts.ModelRole.Reasoning);
@@ -1660,7 +1938,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
         }
         catch (Exception ex)
         {
-            return new PromptTryResult(false, prompt, string.Empty, clock.ElapsedMilliseconds, ex.Message);
+            return new PromptTryResult(false, prompt, string.Empty, clock.ElapsedMilliseconds, PlainErrors.Say(ex));
         }
     }
 }

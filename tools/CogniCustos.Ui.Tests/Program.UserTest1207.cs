@@ -87,8 +87,13 @@ internal static partial class Program
 
         // a model row in the settings took typing only after the pencil and a second press, with a blue box inside the row;
         // now one press anywhere on the row puts the caret at the end, and the row is the only frame
-        Test("user_test_1207_a_model_row_takes_typing_on_one_press_with_no_box_inside", (vm, w) =>
+        Test("user_test_1207_a_model_row_takes_typing_on_one_press_with_no_box_inside", (_, _) =>
         {
+            // design 45, 1-4: a source with accounts has their form instead; the three rows are for one without
+            var vm = new ShellViewModel(new RecordingSource());
+            var w = new ShellWindow(vm) { Width = 1280, Height = 720 };
+            w.Show();
+            using var closing = new Closing(w);
             vm.OpenSettingsSection("Section.Model");
             Pump();
             var model = vm.Settings.Model;
@@ -261,7 +266,7 @@ internal static partial class Program
         {
             vm.NavigateCommand.Execute("Tasks");
             Pump();
-            Color Res(string key) => w.TryFindResource(key, out var v) ? v switch { ISolidColorBrush b => b.Color, Color c => c, _ => default } : default;
+            Color Res(string key) => w.TryFindResource(key, w.ActualThemeVariant, out var v) ? v switch { ISolidColorBrush b => b.Color, Color c => c, _ => default } : default;
             var grey = Res("HairlineStrong");
             Check(grey.A > 0, "the plain grey edge colour is missing");
             var title = w.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "NewTaskBox");

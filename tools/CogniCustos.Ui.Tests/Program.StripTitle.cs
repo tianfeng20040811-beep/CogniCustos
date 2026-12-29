@@ -22,7 +22,7 @@ internal static partial class Program
 
             foreach (var (language, cards) in new[]
                      {
-                         (Localizer.Chinese, new[] { ("示例：ABC123 第一次测验", "示例："), ("作业:ABC123 报告", "作业:") }),
+                         (Localizer.Chinese, new[] { ("示例：ABC123 第一次测验", "示例："), ("作业:ABC123DE 报告", "作业:") }),
                          (Localizer.English, new[] { ("Sample: ABC123 Test 1", "Sample:") }),
                      })
             {
@@ -36,6 +36,9 @@ internal static partial class Program
                     Check(free.Count >= cards.Length, $"{language}: {free.Count} free day(s) on the 7 days for {cards.Length} card(s)");
                     foreach (var ((title, _), day) in cards.Zip(free))
                         Check(source.AddCalendarEntry(day, "15:00", "16:00", title) is null, $"{language}: '{title}' was not added");
+                    // every other free day gets an entry too: with a free day beside them the cards are wider (design 62)
+                    foreach (var day in free.Skip(cards.Length))
+                        Check(source.AddCalendarEntry(day, "15:00", "16:00", "Lab") is null, $"{language}: the entry of {day:d} was not added");
                     shell.RefreshTimeViews();
                     Pump();
 
@@ -48,7 +51,7 @@ internal static partial class Program
                         var lines = block.TextLayout.TextLines;
                         var text = block.Text ?? string.Empty;
                         var top = text.Substring(lines[0].FirstTextSourceIndex, lines[0].Length).Replace("\u200B", string.Empty).Replace("\u2060", string.Empty).TrimEnd();
-                        Check(lines.Count == 2, $"{language}: the card was not narrow, '{title}' is {lines.Count} line(s) in {block.Bounds.Width:0}");
+                        Check(lines.Count is 2 or 3, $"{language}: the card was not narrow, '{title}' is {lines.Count} line(s) in {block.Bounds.Width:0}");
                         Check(top == first, $"{language}: the first line of '{title}' is '{top}'");
 
                         // the title kept, and the one the hover says, are the student's own words

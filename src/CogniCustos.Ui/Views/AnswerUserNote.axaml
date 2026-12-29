@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.AnswerUserNote"
+             x:DataType="vm:ChatMessage">
+  <!-- design 32, R28: the student's own note on this answer; a press on it changes it -->
+  <Panel>
+    <Button Name="AnswerUserNoteBlock" Classes="plainRow" Padding="0" HorizontalContentAlignment="Stretch" Margin="0,2,0,0" IsVisible="{Binding ShowsUserNote}"
+            CommandParameter="{Binding}" Command="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).EditNoteCommand}"
+            ToolTip.Tip="{Binding UserNoteTip}" AutomationProperties.Name="{Binding UserNoteTip}">
+      <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="10,6">
+        <StackPanel Spacing="2">
+          <TextBlock Text="{DynamicResource Chat.Hist.Note.Heading}" FontSize="12" Foreground="{DynamicResource Text2}" />
+          <TextBlock Name="AnswerUserNoteText" Text="{Binding UserNote}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" />
+        </StackPanel>
+      </Border>
+    </Button>
+    <StackPanel Name="AnswerNoteEditor" Spacing="4" Margin="0,2,0,0" IsVisible="{Binding NoteEditing}" PropertyChanged="OnEditorShown">
+      <TextBox Name="AnswerNoteBox" Classes="field" Text="{Binding NoteDraft}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140" FontSize="13"
+               MaxLength="{x:Static vm:ChatMessage.MaxUserNote}" PlaceholderText="{DynamicResource Chat.Hist.Note.Placeholder}"
+               AutomationProperties.Name="{Binding UserNoteTip}" />
+      <TextBlock Text="{DynamicResource Chat.Hist.Note.Hint}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Name="AnswerNoteCount" Text="{Binding NoteCount}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" />
+        <Button Name="AnswerNoteCancel" Grid.Column="1" Classes="mini ghost" Content="{DynamicResource Chat.Hist.Note.Cancel}" CommandParameter="{Binding}"
+                Command="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).CancelNoteCommand}" />
+        <Button Name="AnswerNoteSave" Grid.Column="2" Classes="mini filled" Content="{DynamicResource Chat.Hist.Note.Save}" CommandParameter="{Binding}"
+                Command="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).SaveNoteCommand}" />
+      </Grid>
+    </StackPanel>
+  </Panel>
+</UserControl>

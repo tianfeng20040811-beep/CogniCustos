@@ -64,6 +64,10 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         });
         Colors = new PlanColorEditor(ApplyColor);
         Looks = new PlanLookPicker(ApplyLook);
+        Days7 = new PlanDaysOption(WeekDays, PickDays);
+        Days14 = new PlanDaysOption(2 * WeekDays, PickDays);
+        Week1 = new PlanWeekTab(0, ShowWeek);
+        Week2 = new PlanWeekTab(1, ShowWeek);
         OpenLooksCommand = new RelayCommand(() =>
         {
             if (Looks.IsOpen)
@@ -86,6 +90,9 @@ public sealed partial class StudyPlanViewModel : ObservableObject
 
     /// <summary>The chosen blocks are in the calendar now: the first day and how many.</summary>
     public event Action<DateTime, int>? Written;
+
+    /// <summary>The draft that was written last: what 「撤销」 beside it takes back (design 48, 4-3).</summary>
+    public string? WrittenReference { get; private set; }
 
     /// <summary>"Edit guidance": the AI notes page with its guidance box open.</summary>
     public event Action? GuidanceRequested;
@@ -141,7 +148,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            result = (null, ex.Message);
+            result = (null, Localizer.Reason(ex));
         }
 
         if (result.Plan is null) return result.Failure ?? Localizer.Get("Plan.Error.Unsupported");
@@ -163,7 +170,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
     /// <summary>Back to the month; the draft stays where it is (in the inbox).</summary>
     public void Close()
     {
-        DiscardArmed = false;
+        Disarm();
         Message = string.Empty;
         Colors.Close();
         Looks.Close();
@@ -193,7 +200,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            return (false, ex.Message);
+            return (false, Localizer.Reason(ex));
         }
 
         if (draft is null) return (false, Localizer.Get("Plan.Gone"));
@@ -212,7 +219,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Message = ex.Message;
+            Message = Localizer.Reason(ex);
             return null;
         }
     }
@@ -252,10 +259,11 @@ public sealed partial class StudyPlanViewModel : ObservableObject
     /// blocks there), so an entry at exactly the same time as a block is a real conflict (R16). Its notice, if
     /// any, is the one sentence this operation has to say (shown in the message line, in the notice colour).
     /// </summary>
-    private void Show(StudyPlanSnapshot plan)
+    private void Show(StudyPlanSnapshot plan, bool keepWeek = false)
     {
         _plan = plan;
-        DiscardArmed = false;
+        Disarm();
+        _week = keepWeek && _week * WeekDays < plan.Days ? _week : FirstWeekToShow(plan);
         SetMessage(plan.Notice ?? string.Empty, notice: plan.Notice is not null);
         Rebuild();
         ScrollToPlannedHours?.Invoke();
@@ -281,6 +289,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         if (_plan is not { IsStaged: true }) return;
         if (!DiscardArmed)
         {
+            Disarm();
             DiscardArmed = true;
             return;
         }
@@ -292,10 +301,10 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
-        DiscardArmed = false;
+        Disarm();
         if (failure is not null)
         {
             Message = failure;
@@ -312,7 +321,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
     /// <summary>"Plan again", or with blocks left out, "move the ones I removed".</summary>
     private void Replan()
     {
-        DiscardArmed = false;
+        Disarm();
         if (_plan is not { IsStaged: true })
         {
             // nothing was staged (nothing fitted): a fresh try with the calendar as it is now
@@ -328,7 +337,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            result = (null, ex.Message);
+            result = (null, Localizer.Reason(ex));
         }
 
         if (result.Plan is null)
@@ -337,7 +346,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
             return;
         }
 
-        Show(result.Plan);
+        Show(result.Plan, keepWeek: true);
         Changed?.Invoke();
     }
 
@@ -346,7 +355,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
     /// <summary>Write the chosen blocks. Null on success, else the reason (also shown on the page).</summary>
     private string? Confirm()
     {
-        DiscardArmed = false;
+        Disarm();
         if (_plan is not { IsStaged: true }) return Localizer.Get("Plan.Gone");
         var chosen = Chosen;
         if (chosen.Count == 0 || ChosenBlocking > 0) return CannotText.Length > 0 ? CannotText : Localizer.Get("Plan.CannotConfirm");
@@ -359,7 +368,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            (written, failure) = ([], ex.Message);
+            (written, failure) = ([], Localizer.Reason(ex));
         }
 
         if (failure is not null)
@@ -374,6 +383,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         var keys = written.ToHashSet(StringComparer.Ordinal);
         var wrote = chosen.Where(b => keys.Contains(b.Key)).ToList();
         var first = (wrote.Count > 0 ? wrote : chosen).Min(b => b.Date).Date;
+        WrittenReference = _plan.Reference;
         _plan = null;
         Colors.Close();
         MaterialsOpen = false;
@@ -396,10 +406,10 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
-        DiscardArmed = false;
+        Disarm();
         if (failure is not null)
         {
             Message = failure;
@@ -424,7 +434,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null || _plan is null) return failure;
@@ -447,7 +457,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null) return failure;
@@ -505,10 +515,10 @@ public sealed partial class StudyPlanViewModel : ObservableObject
 
     public string CoveredText => _plan?.Covered is { } covered ? StudyPlanText.Covered(covered) : string.Empty;
 
-    /// <summary>No task with a deadline in the next two weeks: the empty state instead of the grid.</summary>
-    public bool IsEmpty => _plan is { HasTasks: false } && !IsCovered;
+    /// <summary>No task with a deadline in the weeks a plan looks at: the empty state instead of the grid (a draft whose tasks are all gone keeps its grid).</summary>
+    public bool IsEmpty => _plan is { HasTasks: false, Blocks.Count: 0 } && !IsCovered;
 
-    public bool ShowGrid => _plan is { HasTasks: true } && !IsCovered;
+    public bool ShowGrid => _plan is not null && !IsEmpty && !IsCovered;
 
     /// <summary>Nothing was staged although there are tasks: only "plan again" makes sense.</summary>
     public bool ShowRetry => _plan is { HasTasks: true, IsStaged: false } && !IsCovered;
@@ -579,8 +589,8 @@ public sealed partial class StudyPlanViewModel : ObservableObject
 
     public string MoreStripsTip => string.Join(Environment.NewLine, Strips.Skip(MaxStrips).Select(s => s.Text));
 
-    /// <summary>How many day columns the grid has (the snapshot's days; 7).</summary>
-    public int DayCount => Math.Max(1, _plan?.Days ?? 7);
+    /// <summary>How many day columns the grid has: a week at a time (14 days are two tabs: StudyPlanViewModel.Weeks.cs).</summary>
+    public int DayCount => Math.Clamp(_plan?.Days ?? WeekDays, 1, WeekDays);
 
     private PlanBusyLook _busyLook = PlanBusyLook.Grey;
 
@@ -606,7 +616,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         {
             if (_plan is null) return string.Empty;
             var chosen = Chosen;
-            var all = _plan.Blocks.Count(b => !IsOver(b));
+            var all = _plan.Blocks.Count(b => !IsOver(b) && !b.Off);
             var hours = StudyPlanText.Hours(StudyPlanText.Minutes(chosen));
             return chosen.Count == all
                 ? StudyPlanText.Counted("Plan.Total", chosen.Count, chosen.Count, hours)
@@ -614,7 +624,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         }
     }
 
-    public bool HasRemoved => _plan is { } plan && plan.Blocks.Any(b => !b.Chosen && !IsOver(b));
+    public bool HasRemoved => _plan is { } plan && plan.Blocks.Any(b => !b.Chosen && !IsOver(b) && !b.Off);
 
     public string ReplanText => Localizer.Get(HasRemoved ? "Plan.MoveRemoved" : "Plan.Replan");
 
@@ -699,13 +709,14 @@ public sealed partial class StudyPlanViewModel : ObservableObject
     /// <summary>At least one strip shows in the D row.</summary>
     public bool HasProblems => Strips.Count > 0;
 
-    /// <summary>Today and the six days after it, one column each.</summary>
+    /// <summary>The seven days on screen, one column each: from today, or the second week of a 14-day plan.</summary>
     public ObservableCollection<PlanDayColumn> Days { get; } = [];
 
     /// <summary>The hour lines across the grid and the labels beside the even ones.</summary>
     public ObservableCollection<PlanHourMark> HourMarks { get; } = [];
 
-    public bool HasDeadlines => Days.Any(d => d.HasDeadline);
+    /// <summary>Counted over the whole plan, so the grid does not jump between the two weeks.</summary>
+    public bool HasDeadlines => _plan is { } plan && plan.Tasks.Any(t => t.DaysLate is null && t.Due.Date >= plan.From.Date && t.Due.Date <= plan.Last);
 
     public int FirstHour => _firstHour;
 
@@ -824,6 +835,14 @@ public sealed partial class StudyPlanViewModel : ObservableObject
     }
 
     /// <summary>The language changed: the draft is read again (its sample titles follow the language) and redrawn.</summary>
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        Message = string.Empty;
+        Colors.ForgetSaid();
+        Looks.ForgetSaid();
+    }
+
     public void RefreshText()
     {
         if (_plan is { IsStaged: false } && IsOpen)
@@ -859,6 +878,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         OnPropertyChanged(nameof(MoreStripsText));
         OnPropertyChanged(nameof(MoreStripsTip));
         OnPropertyChanged(nameof(RangeText));
+        NotifyWeeks();
         ConfirmCommand.RaiseCanExecuteChanged();
     }
 
@@ -879,7 +899,7 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         {
             ComputeHours(plan);
             BuildLegend(plan);
-            for (var i = 0; i < plan.Days; i++) Days.Add(BuildDay(plan, plan.From.Date.AddDays(i)));
+            FillDays(plan);
             for (var hour = _firstHour; hour <= _lastHour; hour++)
                 HourMarks.Add(new PlanHourMark(hour, hour % 2 == 0, hour % 2 == 0 && hour < _lastHour));
             Relayout();
@@ -1060,14 +1080,14 @@ public sealed partial class StudyPlanViewModel : ObservableObject
         foreach (var block in blocks)
         {
             var task = plan.TaskOf(block.TaskKey);
-            var title = task?.Title ?? block.TaskKey;
+            var title = task?.Title ?? block.Title ?? block.TaskKey;
             var ofTask = plan.Blocks.Where(b => b.TaskKey == block.TaskKey).OrderBy(b => b.Date).ThenBy(b => b.Start).ToList();
             var hue = plan.HueOf(block.TaskKey).ToString(CultureInfo.InvariantCulture);
             var item = new PlanBlockItem(block, title, "PlanHue" + hue, "PlanTint" + hue,
                 task is null ? string.Empty : StudyPlanText.DuePhrase(task, plan.Now.Date),
                 ofTask.IndexOf(block) + 1, ofTask.Count, IsOver(block), Toggle)
             {
-                Chosen = block.Chosen && !IsOver(block),
+                Chosen = block.Chosen && !IsOver(block) && !block.Off,
                 Compact = _compact,
                 MaterialLines = TipMaterials(task),
             };
@@ -1306,7 +1326,8 @@ public sealed class PlanBlockItem : PlanBox
         IsOver = isOver;
         TipTitle = $"{title} · {StudyPlanText.Weekday(Date)} {TimeText}";
         _tipDue = string.Format(Localizer.Get("Plan.Tip.Due"), dueText, of, ordinal);
-        ToggleCommand = new RelayCommand(() => toggle(this), () => !IsOver);
+        IsOff = block.Off;
+        ToggleCommand = new RelayCommand(() => toggle(this), () => !IsOver && !IsOff);
     }
 
     public string Key { get; }
@@ -1325,6 +1346,9 @@ public sealed class PlanBlockItem : PlanBox
 
     /// <summary>Over already: shown left out, and it cannot be chosen.</summary>
     public bool IsOver { get; }
+
+    /// <summary>Design 47, 3-4 R7: its task is done, deleted or has no deadline now: drawn as left out, it cannot be taken back.</summary>
+    public bool IsOff { get; }
 
     public RelayCommand ToggleCommand { get; }
 
@@ -1395,6 +1419,7 @@ public sealed class PlanBlockItem : PlanBox
     {
         get
         {
+            if (IsOff) return Localizer.Get("Plan.Tip.Off");
             var lines = new List<string> { _tipDue };
             lines.AddRange(MaterialLines); // design 31: after the due line, one line each
             if (IsProblem) lines.Add(SecondLine);
@@ -1410,7 +1435,7 @@ public sealed class PlanBlockItem : PlanBox
         {
             TipTitle,
             TipBody.Replace(Environment.NewLine, Localizer.Get("Plan.Separator")),
-            Localizer.Get(IsOver ? "Plan.State.Over" : IsRemoved ? "Plan.State.Removed" : IsConflict ? "Plan.State.Conflict"
+            Localizer.Get(IsOff ? "Plan.State.Off" : IsOver ? "Plan.State.Over" : IsRemoved ? "Plan.State.Removed" : IsConflict ? "Plan.State.Conflict"
                 : IsIssue ? IssueStateKey : "Plan.State.Chosen"),
         });
 
@@ -1745,6 +1770,8 @@ public sealed class PlanColorEditor : ObservableObject
 
     public bool HasMessage => _message.Length > 0;
 
+    internal void ForgetSaid() => Message = string.Empty;
+
     public void OpenFor(string taskKey, string taskTitle, StudyPlanSnapshot plan)
     {
         TaskKey = taskKey;
@@ -1899,6 +1926,8 @@ public sealed class PlanLookPicker : ObservableObject
     }
 
     public bool HasMessage => _message.Length > 0;
+
+    internal void ForgetSaid() => Message = string.Empty;
 
     public void Open(string current)
     {

@@ -11,7 +11,7 @@ public enum ChatCardState
     /// <summary>Still under To confirm: the card shows 确认, 修改 and 忽略.</summary>
     Waiting,
 
-    /// <summary>Written into the calendar, whichever way it was confirmed: 「已写进日历」 and 「去日历」.</summary>
+    /// <summary>Written, whichever way it was confirmed: 「已写进日历」 and 「去日历」; for a task 「已记进任务」 and 「去任务」.</summary>
     Written,
 
     /// <summary>Ignored, whichever way: 「已忽略」.</summary>
@@ -19,6 +19,9 @@ public enum ChatCardState
 
     /// <summary>Not found any more: 「已在待确认页处理」.</summary>
     Gone,
+
+    /// <summary>Written, then taken back (design 48, 4-3): 「已撤销」.</summary>
+    Undone,
 }
 
 /// <summary>[C12] Design 22, 4.1: an entry typed in the conversation: the student's words for its date and time, and whether its end was set by rule.</summary>
@@ -42,13 +45,14 @@ public sealed class ChatCardViewModel : ObservableObject
     private string? _failure;
 
     public ChatCardViewModel(string reference, Action<ChatCardViewModel> confirm, Action<ChatCardViewModel> revise,
-        Action<ChatCardViewModel> ignore, Action<ChatCardViewModel> goCalendar)
+        Action<ChatCardViewModel> ignore, Action<ChatCardViewModel> goCalendar, Action<ChatCardViewModel>? goTasks = null)
     {
         Reference = reference;
         ConfirmCommand = new RelayCommand(() => confirm(this));
         ReviseCommand = new RelayCommand(() => revise(this));
         IgnoreCommand = new RelayCommand(() => ignore(this));
         GoCalendarCommand = new RelayCommand(() => goCalendar(this));
+        GoTasksCommand = new RelayCommand(() => goTasks?.Invoke(this));
     }
 
     /// <summary>The proposal's id: what the card asks about.</summary>
@@ -75,11 +79,32 @@ public sealed class ChatCardViewModel : ObservableObject
 
     public bool IsWaiting => _state == ChatCardState.Waiting;
 
-    public bool IsWritten => _state == ChatCardState.Written;
+    /// <summary>The proposal writes a task, not a calendar entry (12-17 ruling): its own words once written.</summary>
+    public bool IsTask { get; private set; }
+
+    public bool IsWritten => _state == ChatCardState.Written && !IsTask;
+
+    public bool IsTaskWritten => _state == ChatCardState.Written && IsTask;
 
     public bool IsIgnored => _state == ChatCardState.Ignored;
 
     public bool IsGone => _state == ChatCardState.Gone;
+
+    public bool IsUndone => _state == ChatCardState.Undone;
+
+    private UndoGroupViewModel? _undo;
+
+    /// <summary>Design 48, 4-3 R7: 「撤销」 beside 「已写进日历」; null when the entry cannot be taken back.</summary>
+    public UndoGroupViewModel? Undo
+    {
+        get => _undo;
+        set
+        {
+            if (Set(ref _undo, value)) OnPropertyChanged(nameof(HasUndo));
+        }
+    }
+
+    public bool HasUndo => _undo is not null;
 
     /// <summary>修改 is offered only when the source has a form for the entry (as on To confirm).</summary>
     public bool CanRevise => IsWaiting && _canRevise;
@@ -118,9 +143,13 @@ public sealed class ChatCardViewModel : ObservableObject
 
     public ICommand GoCalendarCommand { get; }
 
+    public ICommand GoTasksCommand { get; }
+
     /// <summary>Still waiting: drawn again from the To confirm row with this id.</summary>
-    public void ShowWaiting(string title, string when, string? place, IReadOnlyList<string> lines, DateTime? day, bool canRevise)
+    public void ShowWaiting(string title, string when, string? place, IReadOnlyList<string> lines, DateTime? day, bool canRevise,
+        bool isTask = false)
     {
+        IsTask = isTask;
         _title = title;
         _when = when;
         _place = string.IsNullOrWhiteSpace(place) ? null : place.Trim();
@@ -150,8 +179,10 @@ public sealed class ChatCardViewModel : ObservableObject
         OnPropertyChanged(nameof(State));
         OnPropertyChanged(nameof(IsWaiting));
         OnPropertyChanged(nameof(IsWritten));
+        OnPropertyChanged(nameof(IsTaskWritten));
         OnPropertyChanged(nameof(IsIgnored));
         OnPropertyChanged(nameof(IsGone));
+        OnPropertyChanged(nameof(IsUndone));
         OnPropertyChanged(nameof(CanRevise));
         OnPropertyChanged(nameof(CanPress));
     }
@@ -175,6 +206,7 @@ public static class ChatCardText
             if (said.EndAssumed) lines.Add(Localizer.Get("Chat.Card.EndAssumed"));
         }
 
+        if (row.Was is { } was) lines.Add(string.Format(Localizer.Get("Chat.Card.Was"), was));   // design 50, B5
         if (day is { } d && d.Date < today.Date) lines.Add(Localizer.Get("Chat.Card.Past"));
         lines.AddRange(row.TimeHints);
         return lines;

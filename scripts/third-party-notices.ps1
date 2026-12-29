@@ -138,6 +138,14 @@ foreach ($item in $extra.items) {
         }
         else { $problems.Add("third-party-extra.json: the licence file of '" + $item.name + "' is not in its package") }
     }
+    if ($item.licenceText) {
+        $src = Join-Path (Split-Path -Parent $ExtraFile) $item.licenceText
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination $licDir -Force
+            $licence += "; licenses\" + (Split-Path -Leaf $src)
+        }
+        else { $problems.Add("third-party-extra.json: no licence text at " + $item.licenceText + " for '" + $item.name + "'") }
+    }
     $lines.Add($item.name + " (" + $item.version + ") - " + $licence + " - " + $item.source)
     if (@($item.files).Count -gt 0) { $lines.Add("  files: " + (@($item.files) -join ", ")) }
     if ($item.sha256) { $lines.Add("  SHA-256: " + $item.sha256) }

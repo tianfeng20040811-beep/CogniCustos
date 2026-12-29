@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.UndoGroupView"
+             x:DataType="vm:UndoGroupViewModel">
+  <!-- design 48, 4-3 R7: what stands under a confirmed group once 「撤销」 was pressed: what would go, what was changed since (to
+       tick), the second press; then how it ended. The 「撤销」 button itself is on the group's own line. -->
+  <StackPanel Spacing="6">
+    <StackPanel Name="UndoQuestion" Spacing="6" Margin="0,2,0,0" IsVisible="{Binding ShowQuestion}">
+      <TextBlock Name="UndoQuestionText" Text="{Binding Question}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource CloudBadgeInk}" />
+      <StackPanel Spacing="2" IsVisible="{Binding HasChanged}">
+        <TextBlock Text="{DynamicResource Undo.Changed}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+        <!-- a long group: the list scrolls, so the two buttons stay in reach -->
+        <ScrollViewer MaxHeight="180" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl Name="UndoChangedList" ItemsSource="{Binding Changed}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:UndoChoice">
+                <CheckBox IsChecked="{Binding Chosen, Mode=TwoWay}" Margin="0,0,14,0">
+                  <TextBlock Text="{Binding Text}" FontSize="13" TextWrapping="Wrap" />
+                </CheckBox>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </StackPanel>
+      <WrapPanel Orientation="Horizontal">
+        <Button Name="UndoSure" Classes="dangerOutline" Margin="0,0,8,4" Content="{DynamicResource Undo.Sure}"
+                IsEnabled="{Binding CanSure}" Command="{Binding SureCommand}" />
+        <Button Name="UndoKeep" Classes="mini" Margin="0,0,0,4" Content="{DynamicResource Undo.Keep}" Command="{Binding KeepCommand}" />
+      </WrapPanel>
+    </StackPanel>
+    <TextBlock Name="UndoWorking" Text="{DynamicResource Confirm.Working}" IsVisible="{Binding Busy}" FontSize="13" TextWrapping="Wrap"
+               Foreground="{DynamicResource Text2}" />
+    <TextBlock Name="UndoOutcome" Text="{Binding Outcome}" IsVisible="{Binding HasOutcome}" FontSize="13" TextWrapping="Wrap"
+               Foreground="{DynamicResource Text1}" />
+  </StackPanel>
+</UserControl>

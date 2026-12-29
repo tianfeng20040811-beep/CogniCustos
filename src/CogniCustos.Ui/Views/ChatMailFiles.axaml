@@ -1,0 +1,34 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.ChatMailFiles"
+             x:DataType="vm:ChatMessage">
+  <!-- design 61, R3: under the answer, the files of each mail it listed, with the mail dialog's own rows (open, take, save as and
+       the rest under the three dots). Open when the answer listed one mail, folded when it listed more; only the files the sentence
+       named, and 「这封还有 N 个附件」 shows the rest. Typing never opens a file: the student presses 打开 on the row. -->
+  <StackPanel>
+  <ItemsControl Name="ChatMailFileGroups" ItemsSource="{Binding MailFileGroups}" IsVisible="{Binding HasMailFiles}" Margin="0,4,0,0">
+    <ItemsControl.ItemTemplate>
+      <DataTemplate x:DataType="vm:ChatMailFilesGroup">
+        <views:FoldSection Name="ChatMailFilesFold" Classes="inRow" Margin="0,0,0,4" IsExpanded="{Binding IsOpen, Mode=TwoWay}"
+                           Header="{Binding Line}" Summary="{Binding Files.Summary}">
+          <StackPanel Spacing="2">
+            <views:MailFilesView Name="ChatMailFilesView" DataContext="{Binding Files}" />
+            <Button Name="ChatMailFilesMore" Classes="link" Content="{Binding MoreText}" Command="{Binding ShowAllCommand}"
+                    IsVisible="{Binding HasMore}" HorizontalAlignment="Left" />
+          </StackPanel>
+        </views:FoldSection>
+      </DataTemplate>
+    </ItemsControl.ItemTemplate>
+  </ItemsControl>
+  <!-- T133's 打开: a material of the same name opens in Close reading; its own link, not among the answer's sources -->
+  <ItemsControl Name="ChatMailFileMaterials" ItemsSource="{Binding MailFileMaterials}" IsVisible="{Binding HasMailFileMaterials}">
+    <ItemsControl.ItemTemplate>
+      <DataTemplate x:DataType="vm:ChatMailFileMaterial">
+        <Button Name="ChatMailFileMaterialOpen" Classes="link" Content="{Binding Text}" Command="{Binding OpenCommand}" HorizontalAlignment="Left" />
+      </DataTemplate>
+    </ItemsControl.ItemTemplate>
+  </ItemsControl>
+  </StackPanel>
+</UserControl>

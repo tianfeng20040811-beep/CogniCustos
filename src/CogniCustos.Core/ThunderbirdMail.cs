@@ -14,7 +14,11 @@ public sealed record ThunderbirdFolder(string Account, string Folder, string Pat
 }
 
 /// <summary>One mail account as Thunderbird's prefs describe it.</summary>
-public sealed record ThunderbirdAccount(string Email, string Hostname, string UserName, string Directory);
+public sealed record ThunderbirdAccount(string Email, string Hostname, string UserName, string Directory)
+{
+    /// <summary>"imap", "pop3" or "none" (the local folders); empty when prefs.js does not say.</summary>
+    public string Type { get; init; } = "";
+}
 
 /// <summary>
 /// Reads mail the way the user already set it up: from Thunderbird's own local store.
@@ -27,7 +31,7 @@ public sealed record ThunderbirdAccount(string Email, string Hostname, string Us
 /// </summary>
 public static class ThunderbirdMail
 {
-    private const int MaxBodyChars = 4000;
+    private const int MaxBodyChars = MailMessageParser.MaxBodyChars;
 
     /// <summary>Thunderbird's profiles; COGNICUSTOS_THUNDERBIRD_ROOT points tests at a made-up one (design 11, R33).</summary>
     public static string ProfilesRoot =>
@@ -94,7 +98,8 @@ public static class ThunderbirdMail
         var resolved = accounts
             .OrderBy(a => a.Order)
             .Select(a => (a.Order, Hostname: values.GetValueOrDefault($"mail.server.{a.Server}.hostname", ""),
-                a.Email, UserName: values.GetValueOrDefault($"mail.server.{a.Server}.userName", "")))
+                a.Email, UserName: values.GetValueOrDefault($"mail.server.{a.Server}.userName", ""),
+                Type: values.GetValueOrDefault($"mail.server.{a.Server}.type", "")))
             .Where(a => a.Hostname.Length > 0)
             .ToList();
 
@@ -113,7 +118,7 @@ public static class ThunderbirdMail
                 : account.UserName.Contains('@') ? account.UserName : "";
 
             result.Add(new ThunderbirdAccount(email, account.Hostname, account.UserName,
-                DirectoryName(account.Hostname, index)));
+                DirectoryName(account.Hostname, index)) { Type = account.Type });
         }
 
         return result;
@@ -238,7 +243,7 @@ public static class ThunderbirdMail
                     read += n;
                 }
 
-                var text = Encoding.UTF8.GetString(buffer, 0, read).Replace("\r\n", "\n");
+                var text = TextBytes.Decode(buffer.AsSpan(0, read)).Replace("\r\n", "\n");
                 var line = text.IndexOf('\n');
                 text = line >= 0 ? text[(line + 1)..] : string.Empty;   // the separator line itself
                 var split = text.IndexOf("\n\n", StringComparison.Ordinal);
@@ -252,8 +257,11 @@ public static class ThunderbirdMail
                 if (Deleted(headers)) continue; // design 28, ruling 5
                 try
                 {
-                    var mail = MailMessageParser.Parse(text);
-                    messages.Add(truncated ? mail with { BodyTruncated = true } : mail);
+                    // design 55, R27: where the mail is, so its files can be listed and taken out
+                    var mail = MailMessageParser.Parse(text) with { Origin = new MailOrigin(mboxPath, true, from, next) };
+                    // cut by its size: the words are whole when a file or picture was met behind them (a real mailbox, 12-29: 2,048 characters
+                    // and a large picture were said to be cut)
+                    messages.Add(truncated && mail.Attachments.Count == 0 ? mail with { BodyTruncated = true } : mail);
                 }
                 catch
                 {
@@ -326,6 +334,99 @@ public static class ThunderbirdMail
     }
 
     /// <summary>
+    /// Design 55, R27: where the mails with these Message-IDs are in a mailbox. One walk back from the end finds them all, recent
+    /// mail first; it stops when all are found and has no size limit. A copy Thunderbird marked deleted (left behind by a move,
+    /// or by deleting or detaching a file) is passed over, so the live copy is the one found. A mail not found is left out.
+    /// </summary>
+    /// <param name="fits">Asked of each mail with a wanted Message-ID: false goes on to an older one with the same (review 12-23: two
+    /// mails may carry one Message-ID, a copy sent again or a mail made to look like another).</param>
+    public static Dictionary<string, (long From, long To)> SpansOf(string mboxPath, IEnumerable<string> messageIds, CancellationToken ct = default,
+        Func<string, (long From, long To), bool>? fits = null)
+    {
+        var found = new Dictionary<string, (long From, long To)>(StringComparer.Ordinal);
+        var wanted = messageIds.Where(i => i.Length > 0).ToHashSet(StringComparer.Ordinal);
+        if (wanted.Count == 0 || !File.Exists(mboxPath)) return found;
+        try
+        {
+            using var stream = new FileStream(mboxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var next = stream.Length;
+            var head = new byte[MaxHeaderBytes];
+            foreach (var start in StartsBackward(stream, ct))
+            {
+                if (HeaderAt(stream, start, head) is { } headers && !Deleted(headers)
+                    && (MailMessageParser.Header(headers, "Message-ID") ?? string.Empty).Trim().Trim('<', '>') is { Length: > 0 } id
+                    && wanted.Contains(id) && fits?.Invoke(id, (start, next)) != false && wanted.Remove(id))
+                {
+                    found[id] = (start, next);
+                    if (wanted.Count == 0) break;
+                }
+
+                next = start;
+            }
+        }
+        catch (IOException)
+        {
+            // a mailbox that cannot be read gives what was found so far
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return found;
+    }
+
+    /// <summary>A mail's headers are looked at this far.</summary>
+    private const int MaxHeaderBytes = 64 * 1024;
+
+    /// <summary>The separator lines' starts from the end of the file back to its start (as <see cref="SeparatorStarts"/>, without a limit).</summary>
+    private static IEnumerable<long> StartsBackward(FileStream stream, CancellationToken ct)
+    {
+        var length = stream.Length;
+        var overlap = SeparatorBytes.Length - 1;
+        var buffer = new byte[ScanChunk + overlap];
+        var end = length;
+        while (end > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var take = (int)Math.Min(ScanChunk, end);
+            var begin = end - take;
+            var extra = (int)Math.Min(overlap, length - end);
+            stream.Seek(begin, SeekOrigin.Begin);
+            var read = stream.ReadAtLeast(buffer.AsSpan(0, take + extra), take + extra, throwOnEndOfStream: false);
+            var starts = new List<long>();
+            for (var i = read - SeparatorBytes.Length; i >= 0; i--)
+                if (begin + i < end && buffer.AsSpan(i, SeparatorBytes.Length).SequenceEqual(SeparatorBytes)) starts.Add(begin + i + 1);
+            if (begin == 0)
+            {
+                var bom = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+                if (read >= bom + 5 && buffer.AsSpan(bom, 5).SequenceEqual(SeparatorBytes.AsSpan(1))) starts.Add(bom);
+            }
+
+            foreach (var start in starts) yield return start;
+            end = begin;
+        }
+    }
+
+    /// <summary>The headers of the mail whose separator line starts at <paramref name="start"/> (LF line ends), or null.</summary>
+    private static string? HeaderAt(FileStream stream, long start, byte[] buffer)
+    {
+        foreach (var size in new[] { 16 * 1024, buffer.Length })
+        {
+            stream.Seek(start, SeekOrigin.Begin);
+            var n = stream.ReadAtLeast(buffer.AsSpan(0, size), size, throwOnEndOfStream: false);
+            var text = Encoding.UTF8.GetString(buffer, 0, n).Replace("\r\n", "\n");
+            var line = text.IndexOf('\n');
+            if (line < 0) return null;
+            text = text[(line + 1)..];
+            var end = text.IndexOf("\n\n", StringComparison.Ordinal);
+            if (end >= 0) return text[..end];
+            if (n < size) return text;   // the file ends inside the headers
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Design 28, ruling 5: a message Thunderbird marked deleted (X-Mozilla-Status with the 0x0008 bit) is not read
     /// [UNVERIFIED: the flag value follows Thunderbird's nsMsgMessageFlags; pinned by a self-test with a made-up mail].
     /// </summary>
@@ -354,7 +455,8 @@ public static class ThunderbirdMail
         try
         {
             using var stream = new FileStream(mboxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream, Encoding.UTF8, false, 1 << 16);
+            // one character per byte, so that each mail is decoded on its own in Finish (they need not share a character set)
+            using var reader = new StreamReader(stream, Encoding.Latin1, false, 1 << 16);
             var current = new StringBuilder();
             var inHeaders = true;
             var keep = true;
@@ -363,11 +465,12 @@ public static class ThunderbirdMail
             void Finish()
             {
                 if (current.Length == 0 || !keep) return;
-                var text = current.ToString();
+                var text = TextBytes.Decode(Encoding.Latin1.GetBytes(current.ToString()));
                 if (text.IndexOf("\n\n", StringComparison.Ordinal) <= 0) return;
                 try
                 {
-                    found.Add(MailMessageParser.Parse(text));
+                    // design 55, R27: read line by line, so only the mailbox is known; the mail is found again by its Message-ID
+                    found.Add(MailMessageParser.Parse(text) with { Origin = new MailOrigin(mboxPath, true) });
                 }
                 catch
                 {
@@ -390,7 +493,7 @@ public static class ThunderbirdMail
                 if (inHeaders && line.Length == 0)
                 {
                     inHeaders = false;
-                    var headers = current.ToString();
+                    var headers = TextBytes.Decode(Encoding.Latin1.GetBytes(current.ToString()));
                     keep = !Deleted(headers) && Matches(headers);
                     if (!keep) continue;
                 }

@@ -86,19 +86,18 @@ public sealed class OcrModelInstaller
 
         try
         {
-            using var http = _handler is null ? new HttpClient() : new HttpClient(_handler, disposeHandler: false);
+            using var http = new HttpClient(NetworkContacts.Counting(NetworkContacts.Download, _handler), disposeHandler: _handler is null); // the reading model is a download too (12-19 merge)
             http.Timeout = Timeout.InfiniteTimeSpan;
             using var response = await http.GetAsync(OcrModelCatalog.Url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return (false, PromptLanguage.L($"下载失败：HTTP {(int)response.StatusCode}",
-                    $"Download failed: HTTP {(int)response.StatusCode}"));
+            if (!response.IsSuccessStatusCode) return (false, DownloadTrouble.Status((int)response.StatusCode)); // design 60, 7.6
 
             var total = response.Content.Headers.ContentLength ?? OcrModelCatalog.Bytes;
             var need = (long)(total * 1.1);
             var free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(Folder))!).AvailableFreeSpace;
             if (free < need)
                 return (false, PromptLanguage.L($"磁盘空间不够：要 {need / 1048576} MB，只剩 {free / 1048576} MB",
-                    $"Not enough disk space: {need / 1048576} MB needed, {free / 1048576} MB free"));
+                    $"Not enough disk space: {need / 1048576} MB needed, {free / 1048576} MB free",
+                    $"Ruang cakera tidak mencukupi: {need / 1048576} MB diperlukan, {free / 1048576} MB kosong"));
 
             long written = 0;
             await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
@@ -117,7 +116,7 @@ public sealed class OcrModelInstaller
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
                         throw new TimeoutException(PromptLanguage.L($"{(int)StallLimit.TotalSeconds} 秒没有收到数据，下载停了",
-                            $"No data for {(int)StallLimit.TotalSeconds} s; the download stopped"));
+                            $"No data for {(int)StallLimit.TotalSeconds} s; the download stopped", $"Tiada data diterima selama {(int)StallLimit.TotalSeconds} saat; muat turun dihentikan"));
                     }
 
                     if (read == 0) break;
@@ -131,7 +130,7 @@ public sealed class OcrModelInstaller
             {
                 Cleanup();
                 return (false, PromptLanguage.L($"校验失败：下载大小不符（收到 {written} B），已删除",
-                    $"Check failed: wrong download size ({written} B received); deleted"));
+                    $"Check failed: wrong download size ({written} B received); deleted", $"Semakan gagal: saiz muat turun tidak betul ({written} B diterima); fail telah dipadam"));
             }
 
             var wheelHash = BuiltInModelInstaller.Sha256Of(wheel);
@@ -166,7 +165,8 @@ public sealed class OcrModelInstaller
             TryDelete(wheel);
             var mb = Math.Round((OcrModelCatalog.DetBytes + OcrModelCatalog.RecBytes) / 1024d / 1024d, 1);
             return (true, PromptLanguage.L($"已安装识字模型 {OcrModelCatalog.Name}（{mb} MB，大小和校验值都相符）",
-                $"Text reader {OcrModelCatalog.Name} installed ({mb} MB; size and checksum match)"));
+                $"Text reader {OcrModelCatalog.Name} installed ({mb} MB; size and checksum match)",
+                $"Pembaca teks {OcrModelCatalog.Name} dipasang ({mb} MB; saiz dan nilai semakan sepadan)"));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -176,7 +176,9 @@ public sealed class OcrModelInstaller
         catch (Exception ex)
         {
             Cleanup();
-            return (false, PromptLanguage.L($"下载失败：{ex.Message}", $"Download failed: {ex.Message}"));
+            // design 60, 7.6: the student's words; .NET's own goes to the log in the models folder
+            DownloadTrouble.Note(_modelsRoot, OcrModelCatalog.Name, ex);
+            return (false, DownloadTrouble.Say(ex));
         }
     }
 

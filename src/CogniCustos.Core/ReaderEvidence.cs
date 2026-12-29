@@ -1,3 +1,4 @@
+using CogniCustos.Documents;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -15,6 +16,9 @@ public enum EvidenceState
     NotFound,
     /// <summary>E13: the same sentence as two earlier points; not counted again.</summary>
     Repeated,
+    /// <summary>Design 43, R10: the point is in another language than the page and the program cannot match the words; a
+    /// sentence of the page that may be the one. Never counted as found.</summary>
+    Possible,
 }
 
 /// <summary>One point of a result and what was found for it.</summary>
@@ -79,6 +83,69 @@ public static class ReaderEvidence
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// R26: where a quote stands on its page: one rectangle a line, 0..1 of the page, the first place it is found; empty when the
+    /// page's words do not give it (a page read from a picture, words only the box had). The words are put in the order
+    /// <c>DocumentBook.Text</c> puts them and compared as <see cref="Verify"/> compares, so what was found is found here too.
+    /// </summary>
+    public static IReadOnlyList<WordBox> Locate(string? quote, IReadOnlyList<WordBox> words)
+    {
+        var q = TrimEnd(Normalize(quote));
+        var pieces = Ellipsis.Split(q).Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        if (words.Count == 0 || q.Length < MinQuote || q.Length > MaxQuote || pieces.Count == 0) return [];
+        if (pieces.Count > 1 && pieces.Any(p => p.Length < MinQuote)) return [];
+
+        // the lines and the text as DocumentBook.Text makes them, with where each word ends in that text
+        var ordered = words.Where(w => !string.IsNullOrWhiteSpace(w.Text)).OrderBy(w => w.Y1).ThenBy(w => w.X0).ToList();
+        if (ordered.Count == 0) return [];
+        var text = new StringBuilder();
+        var (ends, lines) = (new int[ordered.Count], new int[ordered.Count]);
+        var (baseline, height, line) = (ordered[0].Y1, ordered[0].Y1 - ordered[0].Y0, 0);
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (Math.Abs(ordered[i].Y1 - baseline) > height * 0.6)
+            {
+                text.Append('\n');
+                baseline = ordered[i].Y1;
+                line++;
+            }
+            else if (i > 0) text.Append(' ');
+            text.Append(ordered[i].Text);
+            (ends[i], lines[i]) = (text.Length, line);
+        }
+
+        var all = text.ToString();
+        // how far into the normalised text word i reaches; a hyphen at its end may be dropped with the line break after it
+        int Reach(int i) => Normalize(all[..ends[i]].TrimEnd('-')).Length;
+        int WordAt(int position)
+        {
+            var (low, high) = (0, ordered.Count - 1);
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (Reach(middle) > position) high = middle;
+                else low = middle + 1;
+            }
+
+            return low;
+        }
+
+        var page = Normalize(all);
+        var (at, spans) = (0, new List<(int First, int Last)>());
+        foreach (var piece in pieces)
+        {
+            var found = page.IndexOf(piece, at, StringComparison.Ordinal);
+            if (found < 0) return [];
+            at = found + piece.Length;
+            spans.Add((WordAt(found), WordAt(at - 1)));
+        }
+
+        return spans.SelectMany(s => Enumerable.Range(s.First, s.Last - s.First + 1).GroupBy(i => lines[i]))
+            .Select(row => row.Select(i => ordered[i]).ToList())
+            .Select(row => new WordBox(string.Join(' ', row.Select(w => w.Text)), row.Min(w => w.X0), row.Min(w => w.Y0), row.Max(w => w.X1), row.Max(w => w.Y1)))
+            .ToList();
     }
 
     // 12-10 ruling (33 N1): a quote's own closing punctuation, quote marks and brackets are not compared; nothing in the
@@ -171,22 +238,27 @@ public static class ReaderEvidence
         return text.Length > limit ? text[..limit] : text;
     }
 
-    /// <summary>R25: the third point and on that give the same sentence are E13 and not counted.</summary>
+    /// <summary>R25: the third point and on that give the same sentence are E13 and not counted. Design 43, R10: possible
+    /// sentences repeat too, but one never takes a found sentence out of the count.</summary>
     public static IReadOnlyList<EvidencePoint> MarkRepeats(IReadOnlyList<EvidencePoint> points)
     {
-        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var found = new Dictionary<string, int>(StringComparer.Ordinal);
+        var shown = new Dictionary<string, int>(StringComparer.Ordinal);
         var list = new List<EvidencePoint>(points.Count);
         foreach (var p in points)
         {
-            if (p.State != EvidenceState.Found)
+            if (p.State is not (EvidenceState.Found or EvidenceState.Possible))
             {
                 list.Add(p);
                 continue;
             }
 
             var key = Normalize(p.Quote);
-            seen[key] = seen.GetValueOrDefault(key) + 1;
-            list.Add(seen[key] > 2 ? p with { State = EvidenceState.Repeated } : p);
+            var before = p.State == EvidenceState.Found ? found : shown;
+            var repeated = before.GetValueOrDefault(key) >= 2;
+            shown[key] = shown.GetValueOrDefault(key) + 1;
+            if (p.State == EvidenceState.Found) found[key] = found.GetValueOrDefault(key) + 1;
+            list.Add(repeated ? p with { State = EvidenceState.Repeated } : p);
         }
 
         return list;

@@ -1,0 +1,121 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.CloudAccountsSection"
+             x:DataType="vm:CloudAccountsViewModel">
+  <!-- design 45, 1-4 (R3): the cloud accounts on Settings › 模型配置, in place of the three fields. A row: name, model and host, the
+       key's state; 用这个, 改, 删 (the second press removes; the button stays where it was). One form below the list serves 添加账户
+       and 改; while it is open its 保存 is the only filled button here. -->
+  <UserControl.Styles>
+    <Style Selector="TextBlock.note">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.note.warn">
+      <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+      <Setter Property="Margin" Value="0,4,0,0" />
+    </Style>
+  </UserControl.Styles>
+
+  <StackPanel Spacing="10">
+    <TextBlock Classes="note" Text="{Binding Caption}" />
+    <TextBlock Name="CloudAccountsEmpty" FontSize="13.5" Foreground="{DynamicResource Text1}" TextWrapping="Wrap"
+               Text="{Binding EmptyText}" IsVisible="{Binding IsEmpty}" />
+
+    <ItemsControl Name="CloudAccountRows" ItemsSource="{Binding Rows}" IsVisible="{Binding HasAccounts}">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <StackPanel Spacing="8" />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:CloudAccountRow">
+          <Border Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="14,10">
+            <StackPanel Spacing="6">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                  <Grid ColumnDefinitions="Auto,*" HorizontalAlignment="Left">
+                    <Border Grid.Column="0" Name="AccountInUse" Classes="statusChip ok" Margin="0,0,8,0" IsVisible="{Binding InUse}" VerticalAlignment="Center">
+                      <TextBlock Text="{DynamicResource CloudAccounts.InUse}" />
+                    </Border>
+                    <TextBlock Grid.Column="1" Name="AccountName" Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text1}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                               ToolTip.Tip="{Binding Name}" />
+                  </Grid>
+                  <TextBlock Name="AccountDetail" Text="{Binding Detail}" FontSize="13" Foreground="{DynamicResource Text2}"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
+                  <TextBlock Name="AccountKey" Classes="note" Classes.warn="{Binding KeyWarn}" FontSize="12.5" Text="{Binding KeyText}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Name="AccountUse" Classes="mini" Content="{DynamicResource CloudAccounts.Use}" Command="{Binding UseCommand}"
+                          IsVisible="{Binding CanUse}" AutomationProperties.Name="{Binding UseName}" />
+                  <Button Name="AccountEdit" Classes="mini" Content="{DynamicResource CloudAccounts.Edit}" Command="{Binding EditCommand}"
+                          AutomationProperties.Name="{Binding EditName}" />
+                  <Button Name="AccountRemove" Classes="mini" Classes.danger="{Binding Armed}" Content="{Binding RemoveText}"
+                          Command="{Binding RemoveCommand}" AutomationProperties.Name="{Binding RemoveName}" />
+                </StackPanel>
+              </Grid>
+              <!-- after the first press: what goes and what stays, and the way back -->
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding Armed}">
+                <TextBlock Name="AccountRemoveWarn" Classes="note warn" Text="{DynamicResource CloudAccounts.RemoveWarn}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Name="AccountRemoveCancel" Classes="mini" Content="{DynamicResource CloudAccounts.Cancel}"
+                        Command="{Binding CancelCommand}" VerticalAlignment="Center" />
+              </Grid>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <TextBlock Name="CloudAccountsMessage" Classes="note" Classes.warn="{Binding MessageWarn}" Text="{Binding Message}" IsVisible="{Binding HasMessage}" />
+    <Button Name="CloudAccountsOpenModels" Classes="textLink" HorizontalAlignment="Left" Content="{Binding OpenModelsText}"
+            Command="{Binding OpenModelsCommand}" IsVisible="{Binding OffersModels}" />
+
+    <Button Name="CloudAccountAdd" Classes="mini" Classes.filled="{Binding IsEmpty}" HorizontalAlignment="Left" Content="{Binding AddText}"
+            Command="{Binding AddCommand}" IsVisible="{Binding CanAdd}" />
+    <TextBlock Name="CloudAccountsFull" Classes="note" Text="{Binding FullText}" IsVisible="{Binding ShowsFull}" />
+
+    <Border Name="CloudAccountForm" BorderBrush="{DynamicResource HairlineStrong}" BorderThickness="1" CornerRadius="12" Padding="14,12"
+            IsVisible="{Binding IsFormOpen}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" MaxWidth="560" />
+        </Grid.ColumnDefinitions>
+      <StackPanel Spacing="5">
+        <TextBlock Name="AccountFormTitle" Text="{Binding FormTitle}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}"
+                   TextTrimming="CharacterEllipsis" />
+
+        <TextBlock Classes="label" Text="{Binding NameLabel}" />
+        <TextBox Name="AccountFormName" Classes="field" MaxLength="60" Text="{Binding FormName, Mode=TwoWay}" PlaceholderText="{Binding NameHint}"
+                 AutomationProperties.Name="{Binding NameLabel}" />
+        <TextBlock Classes="label" Text="{Binding UrlLabel}" />
+        <TextBox Name="AccountFormUrl" Classes="field" Text="{Binding FormUrl, Mode=TwoWay}" PlaceholderText="https://…/v1"
+                 AutomationProperties.Name="{Binding UrlLabel}" />
+        <TextBlock Classes="label" Text="{Binding ModelLabel}" />
+        <TextBox Name="AccountFormModel" Classes="field" Text="{Binding FormModel, Mode=TwoWay}" AutomationProperties.Name="{Binding ModelLabel}" />
+        <TextBlock Classes="label" Text="{Binding KeyLabel}" />
+        <TextBox Name="AccountFormKey" Classes="field" PasswordChar="•" Text="{Binding FormKey, Mode=TwoWay}" PlaceholderText="{Binding KeyHint}"
+                 AutomationProperties.Name="{Binding KeyLabel}" />
+        <TextBlock Name="AccountFormKeyNote" Classes="note" Classes.warn="{Binding KeyNoteWarn}" FontSize="12.5" Text="{Binding KeyNote}" />
+        <TextBlock Classes="note" FontSize="12.5" Text="{Binding DocsNote}" />
+
+        <TextBlock Name="AccountFormMessage" Classes="note" Classes.warn="{Binding FormMessageWarn}" Text="{Binding FormMessage}"
+                   IsVisible="{Binding HasFormMessage}" Margin="0,4,0,0" />
+        <WrapPanel Margin="0,6,0,0">
+          <Button Name="AccountFormSave" Classes="mini filled" Content="{Binding SaveText}" Command="{Binding SaveCommand}" Margin="0,0,8,4" />
+          <Button Name="AccountFormTest" Classes="mini" Content="{Binding TestText}" Command="{Binding TestCommand}" Margin="0,0,8,4" />
+          <Button Name="AccountFormCancel" Classes="mini" Content="{Binding CancelText}" Command="{Binding CloseFormCommand}" Margin="0,0,0,4" />
+        </WrapPanel>
+        <TextBlock Name="AccountFormTestStatus" Classes="okNote" Classes.failed="{Binding TestFailed}" FontSize="12.5" TextWrapping="Wrap"
+                   Text="{Binding TestStatus}" IsVisible="{Binding HasTestStatus}" />
+        <TextBlock Classes="note" FontSize="12" Text="{Binding TestNote}" />
+      </StackPanel>
+      </Grid>
+    </Border>
+  </StackPanel>
+</UserControl>

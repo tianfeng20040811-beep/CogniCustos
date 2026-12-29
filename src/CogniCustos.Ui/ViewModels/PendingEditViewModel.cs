@@ -8,10 +8,11 @@ namespace CogniCustos.Ui.ViewModels;
 /// (proposal UC10: confirm, edit or reject). <paramref name="HasEvent"/>: it writes a calendar
 /// entry; <paramref name="HasTask"/>: it writes a task. Times are "HH:mm". <paramref name="Link"/> (design 26, R15): the
 /// entry's class link, empty for none; <paramref name="LinkChoices"/> (R16): the meeting links of a notice that had several.
+/// <paramref name="Category"/>: the stored type of an entry in the calendar, empty for none; null: the form does not ask for it.
 /// </summary>
 public sealed record PendingDraft(
     string Title, DateTime? Date, string Start, string End, string Place, DateTime? Due,
-    bool HasEvent, bool HasTask, string Link = "", IReadOnlyList<string>? LinkChoices = null);
+    bool HasEvent, bool HasTask, string Link = "", IReadOnlyList<string>? LinkChoices = null, string? Category = null);
 
 /// <summary>R16: one of a notice's meeting links as a button in the edit form; a press puts it in the link box.</summary>
 public sealed record LinkChoiceView(string Url, string Text, RelayCommand Pick);
@@ -33,6 +34,10 @@ public sealed class PendingEditViewModel : ObservableObject
     private readonly Func<DateTime, TimeSpan, TimeSpan, DayLoad?>? _load;
     private IReadOnlyList<ClashInfo> _clashFound = [];
     private DayLoad? _loadFound;
+    private readonly string _loadSentence;
+    private IReadOnlyList<string>? _categoryOptions;
+    private int _category;
+    private string _dateProblem = string.Empty;
     private IReadOnlyList<string> _clashLines = [];
 
     /// <param name="draft">What the item would write now.</param>
@@ -41,10 +46,13 @@ public sealed class PendingEditViewModel : ObservableObject
     /// <c>waiting:{id}</c>); null shows no overlap hint.
     /// </param>
     /// <param name="load">Design 58: how full that day is with this item and everything else waiting for it; null says nothing.</param>
+    /// <param name="loadSentence">The sentence that says so.</param>
     public PendingEditViewModel(PendingDraft draft, Func<DateTime, TimeSpan, TimeSpan, IReadOnlyList<ClashInfo>>? clashes = null,
-        Func<DateTime, TimeSpan, TimeSpan, DayLoad?>? load = null)
+        Func<DateTime, TimeSpan, TimeSpan, DayLoad?>? load = null, string loadSentence = "Day.Full.Waiting")
     {
         _original = draft;
+        _loadSentence = loadSentence;
+        _category = Math.Max(0, Array.IndexOf(CalendarViewModel.Categories, draft.Category ?? string.Empty));
         // a mail deadline is both the calendar day and the task's due date: one field then
         SharesDate = draft.HasEvent && draft.HasTask && draft.Due == draft.Date;
         _title = draft.Title;
@@ -78,6 +86,22 @@ public sealed class PendingEditViewModel : ObservableObject
 
     public string ChoicesLabel => Localizer.Get("Link.Choices");
 
+    /// <summary>Design 48, 4-4 R9: 考试, 上课, 截止, 学习; for an entry of the calendar only.</summary>
+    public bool ShowCategory => ShowEvent && _original.Category is not null;
+
+    public string CategoryLabel => Localizer.Get("Calendar.Form.Category");
+
+    public IReadOnlyList<string> CategoryOptions => _categoryOptions ??= CalendarViewModel.CategoryNames;
+
+    public int CategoryIndex
+    {
+        get => _category;
+        set
+        {
+            if (value >= 0 && value < CalendarViewModel.Categories.Length) Set(ref _category, value);   // the list drawn again in another language says -1
+        }
+    }
+
     public bool SharesDate { get; }
 
     public bool ShowEvent => _original.HasEvent;
@@ -98,7 +122,7 @@ public sealed class PendingEditViewModel : ObservableObject
         set
         {
             if (!Set(ref _date, value)) return;
-            Error = string.Empty;
+            Error = _dateProblem = string.Empty;
             CheckClashes();
         }
     }
@@ -134,7 +158,7 @@ public sealed class PendingEditViewModel : ObservableObject
         get => _due;
         set
         {
-            if (Set(ref _due, value)) Error = string.Empty;
+            if (Set(ref _due, value)) Error = _dateProblem = string.Empty;
         }
     }
 
@@ -148,6 +172,17 @@ public sealed class PendingEditViewModel : ObservableObject
     }
 
     public bool HasError => _error.Length > 0;
+
+    /// <summary>What was typed in the date box is no date: the box goes back to the day before, and the next press of Save would take that one unasked.</summary>
+    public void ReportBadDate(string? text) => Error = _dateProblem = string.Format(Localizer.Get("Tasks.Error.Date"), text ?? string.Empty);
+
+    /// <summary>The unread date, once: the press on Save that made the box give up its text says it, the next one saves the day the box shows.</summary>
+    public bool StopsAtBadDate()
+    {
+        if (_dateProblem.Length == 0) return false;
+        (Error, _dateProblem) = (_dateProblem, string.Empty);
+        return true;
+    }
 
     /// <summary>Design 31, R11: what the date and times overlap, in the cards' words (two named, then how many more).</summary>
     public IReadOnlyList<string> ClashLines => _clashLines;
@@ -187,24 +222,34 @@ public sealed class PendingEditViewModel : ObservableObject
 
     private void SayClashes()
     {
-        _clashLines = _loadFound?.Sentence("Day.Full.Waiting") is { } full ? [.. ClashText.Lines(_clashFound), full] : ClashText.Lines(_clashFound);
+        _clashLines = _loadFound?.Sentence(_loadSentence) is { } full ? [.. ClashText.Lines(_clashFound), full] : ClashText.Lines(_clashFound);
         OnPropertyChanged(nameof(ClashLines));
         OnPropertyChanged(nameof(HasClash));
     }
 
-    /// <summary>The times the form saves: "9:00", "09:00", or with the full-width colon a Chinese keyboard types.</summary>
-    private static TimeSpan? Clock(string text) => CalendarItemView.ReadClock(text.Replace('\uFF1A', ':'));
+    /// <summary>The times the form saves, read like those of the calendar's form: "9:00", "1500", "3pm", "下午3点" (<see cref="ClockWords"/>).</summary>
+    private static TimeSpan? Clock(string text) => ClockWords.Read(text);
+
+    /// <summary>"15:00" for what the box says; words that are no time stay as typed, and the check of the draft says so.</summary>
+    private static string Written(string text) => Clock(text) is { } time ? $"{time.Hours:00}:{time.Minutes:00}" : text.Trim();
 
     /// <summary>The corrected values; fields the form does not show stay as they were.</summary>
+    /// <summary>Nothing was changed: a press on Save has nothing to write.</summary>
+    public bool IsUnchanged => ToDraft() == _original;
+
+    /// <summary>The hour of a deadline ("23:59"), beside its date: it is shown, and stays as it is; empty when there is none.</summary>
+    public string DueClock { get; init; } = string.Empty;
+
     public PendingDraft ToDraft() => _original with
     {
         Title = Title.Trim(),
         Date = ShowEvent ? Date : _original.Date,
-        Start = ShowEvent ? Start.Trim() : _original.Start,
-        End = ShowEvent ? End.Trim() : _original.End,
+        Start = ShowEvent ? Written(Start) : _original.Start,
+        End = ShowEvent ? Written(End) : _original.End,
         Place = ShowEvent ? Place.Trim() : _original.Place,
         Due = SharesDate ? Date : ShowDue ? Due : _original.Due,
         Link = ShowEvent ? Link.Trim() : _original.Link,
+        Category = ShowCategory ? CalendarViewModel.Categories[_category] : _original.Category,
     };
 
     public void RefreshText()
@@ -213,6 +258,14 @@ public sealed class PendingEditViewModel : ObservableObject
         OnPropertyChanged(nameof(LinkLabel));
         OnPropertyChanged(nameof(LinkHint));
         OnPropertyChanged(nameof(ChoicesLabel));
+        var category = _category;
+        _category = -1;   // as in the calendar's form: a new list empties the box, and a number that did not change is not read again
+        OnPropertyChanged(nameof(CategoryIndex));
+        _categoryOptions = null;
+        OnPropertyChanged(nameof(CategoryLabel));
+        OnPropertyChanged(nameof(CategoryOptions));
+        _category = category;
+        OnPropertyChanged(nameof(CategoryIndex));
         SayClashes(); // R11: the same overlaps in the new language; nothing is asked again (the shell reads the calendar after this)
     }
 

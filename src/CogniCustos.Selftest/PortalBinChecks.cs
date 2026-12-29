@@ -92,6 +92,34 @@ internal static partial class Program
             return back.Ok && waiting && fromBin && pagesBinned == 1 && pagesAfter == 0;
         }));
 
+        await Check("4-4 notice: a portal card put back after the portal gave another time shows that time, writes it and says so; one with the same time says nothing", () => WithPortal(async (rt, read, _) =>
+        {
+            await read();
+            var id = CardId(rt);
+            if (id is null) return false;
+            rt.Portal.Decline(id);
+            rt.Portal.PutBack(id);
+            var same = rt.Portal.Log!.Cards([id]).GetValueOrDefault(id);
+            rt.Portal.Decline(id);
+            // the page has the same day with an hour now: no new card, but the row knows it
+            using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={((SqliteTaskStore)rt.Tasks).DbPath}"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "UPDATE portal_events SET due_time = '17:00' WHERE id = (SELECT event_id FROM portal_cards WHERE proposal_id = $p);";
+                cmd.Parameters.AddWithValue("$p", id);
+                if (cmd.ExecuteNonQuery() != 1) return false;
+            }
+
+            var back = rt.Portal.PutBack(id);
+            var facts = rt.Portal.Log.Cards([id]).GetValueOrDefault(id);
+            var card = rt.Gate.Get(id)!;
+            var ok = rt.Gate.Approve(id).Ok;
+            var due = (await rt.Tasks.ListAsync()).FirstOrDefault()?.Due;
+            Console.WriteLine($"      the same: {same?.Note}, moved: {facts?.Note} {facts?.Due} {facts?.DueTime}, stored {due}");
+            return back.Ok && ok && same is { Note: PortalFlowNote.None } && facts is { Note: PortalFlowNote.NewWhenPutBack, DueTime: "17:00" } && due == facts.Due + " 17:00";
+        }));
+
         await Check("portal-bin: purge deletes the chosen entries for good: database, proposals.json and raw text no longer hold the title; one record line", () => WithPortal(async (rt, read, root) =>
         {
             await read();

@@ -47,6 +47,12 @@ public sealed partial class DemoShellDataSource
             _mailFolderSet ? 6 : 0, MailProblem.None, false, 0, 0, MailHoldRead is not null, _mailFolderSet ? last : null, waiting);
     }
 
+    public Task<MailReadResult> MailReadAsync(bool recheck, IProgress<(int Done, int Total)> progress, CancellationToken ct = default)
+    {
+        progress.Report((3, 11));
+        return MailReadAsync(ct);
+    }
+
     public async Task<MailReadResult> MailReadAsync(CancellationToken ct = default)
     {
         if (MailHoldRead is { } hold) await hold.Task;
@@ -86,8 +92,33 @@ public sealed partial class DemoShellDataSource
         if (mail is null) return null;
         var body = mail.Html ? HtmlText(mail.Body) : mail.Body.Trim();
         return new MailOriginal(key, mail.Subject, mail.SenderName, mail.SenderAddress, mail.Sent, MailSourceKind.Folder, "demo-mail", "",
-            mail.Attachments, body, mail.Html, false);
+            mail.Attachments, body, mail.Html, false)
+            { SenderFlagged = DemoFlagged(mail), Marked = DemoMarked(mail), CloudLinks = MailCloudLinksOf(key).Count };
     }
+
+    private Dictionary<string, List<MailCloudLinkInfo>>? _cloudLinks;
+
+    /// <summary>
+    /// Design 55, R26: the cloud-drive links of each mail, by its key: the exam mail of the demo set shares a OneDrive folder; the
+    /// advert's would show nowhere, so it has none here. Tests may put links of their own.
+    /// </summary>
+    public Dictionary<string, List<MailCloudLinkInfo>> CloudLinks => _cloudLinks ??= DemoMailSet.For(DateTime.Today)
+        .Where(m => m.Links.Count > 0 && !DemoAdvert(m))
+        .ToDictionary(KeyOf, m => m.Links
+            .Select(l => LinkView.Valid(l.Url) is { } u ? new MailCloudLinkInfo(u.AbsoluteUri, u.IdnHost, l.Drive, l.Words, LinkView.First) : null)
+            .OfType<MailCloudLinkInfo>().ToList(), StringComparer.Ordinal);
+
+    /// <summary>R26: a mail's cloud-drive links; a site the student trusted opens at once (design 26, R18).</summary>
+    public IReadOnlyList<MailCloudLinkInfo> MailCloudLinksOf(string mailKey) => CloudLinks.TryGetValue(mailKey, out var links)
+        ? links.Select(l => TrustedLinkHosts.Contains(l.Host.ToLowerInvariant()) ? l with { Ask = LinkView.No } : l).ToList()
+        : [];
+
+    /// <summary>Design 55, R18, R19 (ruling ㉗): the demo's advertisement shows neither its mark nor its highlight.</summary>
+    private static bool DemoAdvert(DemoMailSet.DemoMail mail) => mail.Expected.Contains("(promo)", StringComparison.Ordinal);
+
+    private static bool DemoFlagged(DemoMailSet.DemoMail mail) => mail.Flag is not null && !DemoAdvert(mail);
+
+    private static IReadOnlyList<string> DemoMarked(DemoMailSet.DemoMail mail) => DemoAdvert(mail) ? [] : mail.Marked;
 
     private static string KeyOf(DemoMailSet.DemoMail mail) => "mail:demo-" + mail.File[..2];
 
@@ -109,11 +140,15 @@ public sealed partial class DemoShellDataSource
         MailReadItem Item(int i, MailVerdict v) =>
             new(KeyOf(mails[i]), mails[i].Subject, mails[i].SenderName, mails[i].SenderAddress, mails[i].Sent,
                 v == MailVerdict.Promo && listed.Any(x => x.Mail.File == mails[i].File) ? MailVerdict.Routine : v, mails[i].Attachments.Count)
-            { Listed = listed.FirstOrDefault(x => x.Mail.File == mails[i].File).Info };
+            {
+                Listed = listed.FirstOrDefault(x => x.Mail.File == mails[i].File).Info, SenderFlagged = DemoFlagged(mails[i]),
+                CloudLinks = MailCloudLinksOf(KeyOf(mails[i])).Count, // design 55, R26
+                Doubt = v == MailVerdict.Promo ? MailDoubt.None : DemoDoubt(mails[i]),
+            };
         return readId switch
         {
             "m1" => [Item(0, MailVerdict.Card)],
-            "m2" => new[] { Item(1, MailVerdict.Card), Item(2, MailVerdict.Card), Item(3, MailVerdict.Card), Item(4, MailVerdict.Routine), Item(5, MailVerdict.Promo) }
+            "m2" => new[] { Item(1, MailVerdict.Card), Item(2, MailVerdict.Card), Item(3, MailVerdict.Card), Item(4, MailVerdict.Promo), Item(5, MailVerdict.Routine) }
                 .Take(limit).ToList(),
             _ => [],
         };
@@ -130,7 +165,13 @@ public sealed partial class DemoShellDataSource
             string? place, DateTime? due, MailTimeKind kind, string? clock, string? evidence, string readId, DateTime readAt) =>
             new(KeyOf(m), m.Subject, m.SenderName, m.SenderAddress, m.Sent, MailSourceKind.Folder, "demo-mail", "",
                 Preview(m.Html ? HtmlText(m.Body) : m.Body), m.Attachments, category, important, hasEvent, date, start, end, place, due,
-                kind, clock, evidence, false, readId, readAt, false) { Listed = ListedDemo().FirstOrDefault(x => x.Mail.File == m.File).Info };
+                kind, clock, evidence, false, readId, readAt, false)
+            {
+                Listed = ListedDemo().FirstOrDefault(x => x.Mail.File == m.File).Info,
+                SenderFlagged = DemoFlagged(m), // design 55, R19
+                Marked = DemoMarked(m), // design 55, R18
+                Doubt = DemoDoubt(m),
+            };
 
         if (!_demoDecided.Contains("demo-1"))
         {
@@ -139,7 +180,8 @@ public sealed partial class DemoShellDataSource
                 edit is null ? "DK A" : edit.Place.Length == 0 ? null : edit.Place, today.AddDays(6), MailTimeKind.Range, "09:00",
                 $"Date : {today.AddDays(6):yyyy-MM-dd} ({today.AddDays(6).ToString("dddd", System.Globalization.CultureInfo.InvariantCulture)})",
                 "m1", MailYesterdayRead);
-            list.Add(edit is null ? exam : exam with { Edited = edit.Date != today.AddDays(6) || edit.Start != "09:00" || edit.End != "11:00" });
+            var shown = edit is null ? exam : exam with { Edited = edit.Date != today.AddDays(6) || edit.Start != "09:00" || edit.End != "11:00" };
+            list.Add(ExamDateFrom is null ? shown : shown with { DateFrom = ExamDateFrom });
         }
 
         if (_mailReadToday)

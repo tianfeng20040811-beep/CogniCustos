@@ -10,13 +10,15 @@ namespace CogniCustos.Sample;
 internal static partial class SelfCheck
 {
     /// <summary>
-    /// 12-14 ruling (R35): the start-up notice no longer mentions mail app passwords (the block to enter them is hidden and
-    /// nothing reads mail with them); a cloud key this computer cannot open is still said. Two made-up data folders.
+    /// Design 44: the start-up notice says again that a saved mail app password cannot be read here (12-14 had taken it out while
+    /// nothing read mail with it), and stays quiet about an account that is not used (Microsoft's); a cloud key this computer
+    /// cannot open is said as before. Made-up data folders.
     /// </summary>
     private static bool StartNoticeChecks()
     {
         var mailHome = Path.Combine(Scratch.Root, "cc-start-mail-" + Guid.NewGuid().ToString("N")[..6]);
         var keyHome = Path.Combine(Scratch.Root, "cc-start-key-" + Guid.NewGuid().ToString("N")[..6]);
+        var oldHome = Path.Combine(Scratch.Root, "cc-start-ms-" + Guid.NewGuid().ToString("N")[..6]);
         var before = AppRuntime.StartupNotices.ToList();
         try
         {
@@ -33,6 +35,17 @@ internal static partial class SelfCheck
             var mailNotices = string.Join(" | ", AppRuntime.StartupNotices);
             var mailSaid = mailNotices.Contains("邮箱") || mailNotices.Contains("mail app password");
 
+            // the same with a Microsoft account, which the app does not sign in to: nothing to enter again
+            SettingsStore.Save(Path.Combine(oldHome, "state", "settings.json"), new AppSettings
+            {
+                EmailAccounts = [new EmailAccount("old-1214@outlook.com", "outlook.office365.com", 993)],
+            });
+            File.WriteAllText(Path.Combine(oldHome, "state", "secrets.json"), "{ made-up broken text");
+            AppRuntime.StartupNotices.Clear();
+            AppRuntime.Build(oldHome, borrowLocalModel: false);
+            var oldNotices = string.Join(" | ", AppRuntime.StartupNotices);
+            var quiet = !oldNotices.Contains("邮箱") && !oldNotices.Contains("mail app password");
+
             // a cloud key sealed elsewhere (a damaged sealed value): still said
             var keyState = Path.Combine(keyHome, "state");
             Directory.CreateDirectory(keyState);
@@ -42,8 +55,8 @@ internal static partial class SelfCheck
             var keyNotices = string.Join(" | ", AppRuntime.StartupNotices);
             var keySaid = keyNotices.Contains("云端模型密钥") || keyNotices.Contains("cloud model key");
 
-            var ok = mailUnreadable && !mailSaid && keyRuntime.CloudModels.KeyUnreadable && keySaid;
-            Console.WriteLine($"start    : old account with a broken secrets.json unreadable {mailUnreadable}, notice mentions mail {mailSaid}; unreadable cloud key {keyRuntime.CloudModels.KeyUnreadable}, notice says so {keySaid}; ok {ok}");
+            var ok = mailUnreadable && mailSaid && quiet && keyRuntime.CloudModels.KeyUnreadable && keySaid;
+            Console.WriteLine($"start    : old account with a broken secrets.json unreadable {mailUnreadable}, notice says so {mailSaid}, a Microsoft one not mentioned {quiet}; unreadable cloud key {keyRuntime.CloudModels.KeyUnreadable}, notice says so {keySaid}; ok {ok}");
             return ok;
         }
         catch (Exception ex)
@@ -57,6 +70,7 @@ internal static partial class SelfCheck
             AppRuntime.StartupNotices.AddRange(before);
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(mailHome, true); } catch { }
+            try { Directory.Delete(oldHome, true); } catch { }
             try { Directory.Delete(keyHome, true); } catch { }
         }
     }

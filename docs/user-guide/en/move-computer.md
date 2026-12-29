@@ -3,13 +3,16 @@ title: Move to another computer
 asks: how do I move to another computer; how do I move my data to a new computer; copy the data folder; do I sign in again on the new computer
 order: 174
 about: taking your data to another computer
+where: Settings (left) → Storage and data → Move to another computer → Choose a place…
+also: how do I back up my data; how do I make a backup
 ---
-All your data is in one data folder; copy the whole folder.
+Your data and the original files are copied together.
 
-1. New computer: unzip the program, run **Check this computer**, close it.
-2. Old computer: find the **Data folder** in **Settings** › **Privacy settings** › **Data folder and updates**; close the app.
-3. Copy that folder to %LOCALAPPDATA%\CogniCustos on the new computer, replacing what is there.
-4. Open the app: tasks, calendar and knowledge base are there.
-5. Enter the cloud key and mail app passwords again; sign in to the portal again.
+1. Old computer: **Settings** › **Storage and data** › **Move to another computer** › **Choose a place…** (empty folder or USB stick).
+2. Press **Start copying**. The copy is checked.
+3. Put that folder on the new computer's disk.
+4. There, in **Data folder and updates**, press **Choose folder…**, pick it, press **Apply and copy**.
+5. Press **Use it**, close the app, open it again.
+6. Sign in to the portal, enter the cloud key and the mail app password, choose mail folders and download models again.
 
-Imported original files (PDFs and so on) are outside the data folder and do not move: search works, but Intensive reading cannot open their pages. Copy them yourself to the same place.
+Do not use one data folder on two computers at once: one can overwrite the other. The copy is your own data; do not pass it on.

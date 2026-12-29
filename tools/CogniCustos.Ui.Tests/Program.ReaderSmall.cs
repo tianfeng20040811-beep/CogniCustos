@@ -36,10 +36,11 @@ internal static partial class Program
             Check(EvidenceLanguage.Crosses("群体思维是小组为了一致而不再认真比较其他方案", source), "a Chinese restatement of English must cross");
             Check(!EvidenceLanguage.Crosses("Groupthink values agreement over appraisal", source), "an English point over English must not cross");
             Check(!EvidenceLanguage.Crosses("群体思维（Groupthink）让小组只求一致", "群体思维指小组成员为了保持一致而压下不同意见"), "Chinese over Chinese must not cross");
-            Check(EvidenceLanguage.Line("群体思维是小组为了一致") == "这句是中文转述，原文是英文，没有逐句对照", "the Chinese line is not the ruling's words");
+            // design 43, 4.4: one line for both ways round, and it names no language (the page may be Malay)
+            Check(EvidenceLanguage.Counted(0, 0, 3, 3, 2) == "AI 归纳 · 讲解和第 2 页不是同一种语言，没有逐句对照", $"the Chinese line: {EvidenceLanguage.Counted(0, 0, 3, 3, 2)}");
             Check(EvidenceLanguage.CountNote(2).Contains('2') && EvidenceLanguage.CountNote(0).Length == 0, "the count note is wrong");
             vm.SetLanguageCommand.Execute(Localizer.English);
-            Check(EvidenceLanguage.Line("Groupthink values agreement") == Localizer.Get("Reader.Evidence.CrossEn"), "the English line is missing");
+            Check(EvidenceLanguage.Counted(0, 0, 3, 3, 2).Contains("the points and page 2 are in different languages; not compared", StringComparison.Ordinal), "the English line is missing");
         });
 
         Test("reader_quick_button_with_nothing_boxed_says_to_box_first", (vm, w) =>

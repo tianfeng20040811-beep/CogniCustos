@@ -22,7 +22,7 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
     /// <param name="replyCap">The whole request, both paths included, ends after this long (design 04, W2; tests pass a short one).</param>
     public OpenAiCompatibleProvider(string baseUrl, string model, string? apiKey, double temperature = 0.2, TimeSpan? replyCap = null)
     {
-        var normalized = baseUrl.TrimEnd('/');
+        var normalized = BaseOf(baseUrl);
         Endpoint = normalized;
         _model = model;
         Temperature = temperature;
@@ -30,9 +30,22 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
         _apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey;
         // 5 s to connect (W1); the reply cap is enforced per call below, so the client itself never times out
         var handler = new SocketsHttpHandler { ConnectTimeout = CloudTiming.Connect };
-        _http = new HttpClient(handler) { BaseAddress = new Uri(normalized + "/"), Timeout = Timeout.InfiniteTimeSpan };
+        _http = new HttpClient(NetworkContacts.Counting(NetworkContacts.Cloud, handler)) { // design 45, 1-7 C: what went out is in the outbound record
+            BaseAddress = new Uri(normalized + "/"), Timeout = Timeout.InfiniteTimeSpan };
         if (_apiKey is not null)
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+    }
+
+    /// <summary>
+    /// The address without the path this class puts behind it. Providers print the whole one ("https://…/v1/chat/completions"), and pasted as it stands the path was there twice: every call was a 404
+    /// (12-28, found by a student who tried it).
+    /// </summary>
+    public static string BaseOf(string typed)
+    {
+        var address = typed.Trim().TrimEnd('/');
+        foreach (var path in new[] { "/chat/completions", "/completions" })
+            if (address.EndsWith(path, StringComparison.OrdinalIgnoreCase)) return address[..^path.Length].TrimEnd('/');
+        return address;
     }
 
     public string Endpoint { get; }
@@ -77,7 +90,7 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
         }
         catch (Exception ex)
         {
-            return new CloudTestResult(false, ex.Message, clock.ElapsedMilliseconds);
+            return new CloudTestResult(false, PlainErrors.Say(ex), clock.ElapsedMilliseconds);
         }
     }
 
@@ -96,7 +109,8 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
         {
             // the cap fired, not the caller: no answer in time (W2)
             throw new TimeoutException(PromptLanguage.L($"云端 {(int)ReplyCap.TotalSeconds} 秒没有回答（{Endpoint}）",
-                $"The cloud gave no answer in {(int)ReplyCap.TotalSeconds} s ({Endpoint})"));
+                $"The cloud gave no answer in {(int)ReplyCap.TotalSeconds} s ({Endpoint})",
+                $"Awan tidak memberikan jawapan dalam {(int)ReplyCap.TotalSeconds} saat ({Endpoint})"));
         }
     }
 
@@ -121,7 +135,10 @@ public sealed class OpenAiCompatibleProvider : ICloudModelProvider
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException(
                 PromptLanguage.L($"云端 HTTP {(int)resp.StatusCode}（{Endpoint}）：{(raw.Length > 200 ? raw[..200] : raw)}",
-                    $"Cloud HTTP {(int)resp.StatusCode} ({Endpoint}): {(raw.Length > 200 ? raw[..200] : raw)}"));
+                    $"Cloud HTTP {(int)resp.StatusCode} ({Endpoint}): {(raw.Length > 200 ? raw[..200] : raw)}",
+                    $"HTTP awan {(int)resp.StatusCode} ({Endpoint}): {(raw.Length > 200 ? raw[..200] : raw)}")
+                + (resp.StatusCode == System.Net.HttpStatusCode.NotFound ? PromptLanguage.L("。接口地址或模型名称可能不对，地址一般填到 /v1 为止。",
+                    ". The address or the model name may be wrong; an address usually ends at /v1.", ". Alamat atau nama model mungkin salah; alamat biasanya berakhir pada /v1.") : string.Empty));
 
         using var doc = JsonDocument.Parse(raw);
         if (doc.RootElement.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0)

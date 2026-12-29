@@ -66,7 +66,8 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
             engine.SetInputToDefaultAudioDevice();
             _available = true;
             _detail = () => PromptLanguage.L($"系统语音识别 · {installed.Count} 个引擎 · 默认麦克风可用",
-                $"Windows speech · {installed.Count} engine(s) · default microphone ready");
+                $"Windows speech · {installed.Count} engine(s) · default microphone ready",
+                $"Pertuturan Windows · {installed.Count} enjin · mikrofon lalai sedia");
         }
         catch (Exception ex)
         {
@@ -88,7 +89,8 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
                 "\n这个程序所在的路径含非 ASCII 字符（" + directory + "）。Windows 语音识别在这里会被拒绝"
                 + "（0x80070005），把它放到纯英文路径下（例如 C:\\CogniCustos）再试。",
                 "\nThis program's folder path holds non-ASCII characters (" + directory + "). Windows speech recognition is refused there"
-                + " (0x80070005); move it to a plain English path (for example C:\\CogniCustos) and try again.")
+                + " (0x80070005); move it to a plain English path (for example C:\\CogniCustos) and try again.",
+                "\nLaluan folder aplikasi ini mengandungi aksara bukan ASCII (" + directory + "). Pengecaman pertuturan Windows tidak dibenarkan di situ (0x80070005); alihkan aplikasi ini ke laluan yang hanya mengandungi huruf Inggeris (contohnya C:\\CogniCustos) dan cuba lagi.")
             : string.Empty;
     }
 
@@ -110,7 +112,8 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
                     return new SpeechResult(false, string.Empty,
                         PromptLanguage.L(
                             $"系统里没有{(english ? "英文" : "中文")}语音识别（已装：{have}）。请在 Windows 设置里添加对应语言的语音包。",
-                            $"Windows has no {(english ? "English" : "Chinese")} speech recognition installed (installed: {have}). Add the speech pack in Windows Settings."),
+                            $"Windows has no {(english ? "English" : "Chinese")} speech recognition installed (installed: {have}). Add the speech pack in Windows Settings.",
+                            $"Windows tidak mempunyai pengecaman pertuturan bahasa {(english ? "Inggeris" : "Cina")} (yang ada: {have}). Tambah pek pertuturan dalam Tetapan Windows."),
                         clock.ElapsedMilliseconds, Id);
                 }
 
@@ -149,7 +152,7 @@ public sealed class SystemSpeechRecognizer : ISpeechRecognizer
                         ? PromptLanguage.L("已停止，没有听到内容。", "Stopped; nothing was heard.")
                         : timedOut
                             ? PromptLanguage.L($"没有听到内容（已等 {(int)timeout.TotalSeconds} 秒）。",
-                                $"Nothing was heard (waited {(int)timeout.TotalSeconds} s).")
+                                $"Nothing was heard (waited {(int)timeout.TotalSeconds} s).", $"Tiada apa-apa yang didengar (selepas menunggu {(int)timeout.TotalSeconds} saat).")
                             : PromptLanguage.L("没有听到内容。", "Nothing was heard.");
                     return new SpeechResult(false, string.Empty, reason, elapsed, Id);
                 }

@@ -1,0 +1,51 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.MailRulesCard"
+             x:DataType="vm:MailRulesViewModel">
+  <!-- design 48, 4-6: what to leave out of mail; folded, and the choice is remembered (design 54) -->
+  <Border Name="MailRulesBox" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,6">
+    <views:FoldSection Name="MailRulesFold" Part="mail.rules" Header="{DynamicResource Mail.Rules.Title}" Summary="{Binding Summary}">
+      <ItemsControl Name="MailRuleLists" ItemsSource="{Binding Lists}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:MailRuleList">
+            <StackPanel Spacing="8" Margin="0,4,0,14">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{Binding CountText}" FontSize="13" Foreground="{DynamicResource Text2}" />
+              </Grid>
+              <TextBlock Text="{Binding Note}" FontSize="13" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Classes="field ruleInput" Text="{Binding Input, Mode=TwoWay}" PlaceholderText="{Binding Placeholder}"
+                         TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="120" AutomationProperties.Name="{Binding Title}">
+                  <TextBox.KeyBindings>
+                    <KeyBinding Gesture="Enter" Command="{Binding AddCommand}" />
+                  </TextBox.KeyBindings>
+                </TextBox>
+                <Button Grid.Column="1" Classes="mini filled" MinHeight="36" Content="{DynamicResource Mail.Imp.Add}" Command="{Binding AddCommand}" />
+              </Grid>
+              <TextBlock Text="{Binding ErrorText}" IsVisible="{Binding HasError}" FontSize="13" TextWrapping="Wrap" Classes="mailStatus warn" />
+              <ItemsControl ItemsSource="{Binding Entries}" IsVisible="{Binding HasEntries}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ImportantEntryRow">
+                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                      <!-- the student's own words and addresses: never translated -->
+                      <SelectableTextBlock Text="{Binding Entry}" FontSize="13" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                      <Button Grid.Column="1" Classes="mini" Content="{DynamicResource Mail.Imp.Remove}" Command="{Binding RemoveCommand}"
+                              AutomationProperties.Name="{Binding Entry}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <WrapPanel IsVisible="{Binding HasRemoved}">
+                <TextBlock Text="{Binding RemovedText}" FontSize="13" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
+                <Button Classes="link" FontSize="13" Content="{DynamicResource Mail.Rules.PutBack}" Command="{Binding PutBackCommand}" />
+              </WrapPanel>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </views:FoldSection>
+  </Border>
+</UserControl>

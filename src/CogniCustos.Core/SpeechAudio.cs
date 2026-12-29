@@ -28,8 +28,11 @@ public static class SpeechLanguages
     public const string Chinese = "zh";
     public const string English = "en";
 
+    /// <summary>Only when the student chose it: automatic detection still ends in Chinese or English (R14).</summary>
+    public const string Malay = "ms";
+
     /// <summary>A stored value, else auto (null and anything unknown).</summary>
-    public static string Of(string? value) => value is Chinese or English ? value : Auto;
+    public static string Of(string? value) => value is Chinese or English or Malay ? value : Auto;
 }
 
 /// <summary>Design 29, R19: which engine the student chose. Null is whisper.</summary>
@@ -282,11 +285,12 @@ public static partial class SpeechPrompt
             if (terms.Count == MaxTerms) break;
         }
 
-        var english = options.Language == SpeechLanguages.English
+        // a list of words is the same in any language; the sentence round them is English for Malay too
+        var english = options.Language is SpeechLanguages.English or SpeechLanguages.Malay
                       || (options.Language == SpeechLanguages.Auto && turbo && !options.UiCulture.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
         while (true)
         {
-            var text = turbo ? Sentence(terms, english) : WordList(terms, options.Language == SpeechLanguages.English);
+            var text = turbo ? Sentence(terms, english) : WordList(terms, options.Language is SpeechLanguages.English or SpeechLanguages.Malay);
             if (text.Length <= MaxChars || terms.Count == 0) return text;
             terms.RemoveAt(terms.Count - 1);
         }

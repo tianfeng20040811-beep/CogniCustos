@@ -21,18 +21,20 @@ public sealed partial class RuntimeShellDataSource
         {
             VisionAvailability.Ready => ImageInputState.Ready,
             VisionAvailability.NotRunning => ImageInputState.NotRunning,
+            VisionAvailability.NotFound => ImageInputState.NotFound,
             VisionAvailability.NotLocal => ImageInputState.NotLocal,
             _ => ImageInputState.NotInstalled,
         }, _rt.Vision?.ActiveModel ?? string.Empty, _rt.LocalModels.OllamaBaseUrl, cloud);
     });
 
     public async Task<AssistantReply?> AskWithImageAsync(string instruction, byte[] png, IProgress<ImageAskProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? pictureName = null, bool pasted = false)
     {
+        using var conversation = _rt.HoldConversation();   // design 32, R9: the one it was sent in, however long the picture takes
         progress?.Report(new ImageAskProgress(ImageAskStage.Reading));
-        var reading = await _rt.ReadImageAsync(png, ct).ConfigureAwait(false);
+        var reading = await _rt.ReadImageAsync(png, ct).ConfigureAwait(false) with { Pasted = pasted };
         if (reading.Ok) progress?.Report(new ImageAskProgress(ImageAskStage.Read, reading.Text, reading.Truncated));
-        var reply = await _rt.ChatReplyWithImageAsync(instruction, reading, CancellationToken.None).ConfigureAwait(false);
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), PendingReference = reply.ImageProposalId, Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy };
+        var reply = await _rt.ChatReplyWithImageAsync(instruction, reading, pictureName, reading.Outcome == ImageReadOutcome.Cancelled ? CancellationToken.None : ct).ConfigureAwait(false);
+        return ReplyOf(reply);
     }
 }

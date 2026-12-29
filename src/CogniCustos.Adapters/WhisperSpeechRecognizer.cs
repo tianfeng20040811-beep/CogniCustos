@@ -1,46 +1,66 @@
 using System.Diagnostics;
-using System.Text;
 using CogniCustos.Contracts;
 using CogniCustos.Core;
-using Whisper.net;
-using Whisper.net.LibraryLoader;
 
 namespace CogniCustos.Adapters;
 
 /// <summary>
-/// Design 29, R1–R5 and R12–R18: the local Whisper model (Whisper.net, in process). P1 has the small model on the
-/// processor only. The model loads on the first use and stays until the program exits. A missing file, a failed load
-/// or a failed first recognition makes it unavailable for this run, so <see cref="VoiceInput"/> answers with the
-/// Windows engine and the settings row says why (T8, T9). Recorded sound and recognised text are never logged.
+/// Design 29, R1–R5 and R12–R18: the local Whisper model (Whisper.net, in process). The model loads on the first use and
+/// stays until another one is wanted (design 50, C5) or the program exits. A missing file, a failed load or a failed first
+/// recognition makes it unavailable, so <see cref="VoiceInput"/> answers with the Windows engine and the settings row says
+/// why (T8, T9). Recorded sound and recognised text are never logged.
 /// </summary>
+/// <remarks>
+/// C5: every press of the microphone looks again at which model is wanted: turbo when its file is here and a discrete GPU is
+/// in use, else small. So a download that ended, a file that was deleted and hardware acceleration turned on or off all count
+/// from the next press, without restarting. Whoever is recognising keeps the model it began with; that one is let go when it
+/// has finished.
+/// </remarks>
 public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
 {
     private readonly string? _modelsRoot;
     private readonly string? _appDir;
     private readonly Func<IAudioSource>? _microphone;
     private readonly object _loadGate = new();
-    private WhisperFactory? _factory;
-    private string? _failure;
-    private bool _recognisedOnce;
-    private SpeechOptions _options = SpeechOptions.Default;
+    private readonly ISpeechRuntime _runtime;
+    private readonly TimeProvider _clock;
     private readonly Func<SpeechGpu?>? _gpu;
-    private SpeechGpu? _onGpu;
-    private string? _gpuFailure;
+    private readonly Func<bool>? _gpuLater;
+    private readonly string? _givenPath;
+    private Held? _held;
+    private volatile string? _failure;
+    private volatile string? _gpuFailure;
+    private SpeechOptions _options = SpeechOptions.Default;
+
+    /// <summary>A loaded model, how many are using it, and whether it goes when they have finished.</summary>
+    private sealed class Held(ISpeechEngine engine, SpeechGpu? gpu)
+    {
+        public ISpeechEngine Engine { get; } = engine;
+        public SpeechGpu? Gpu { get; } = gpu;
+        public int Users { get; set; }
+        public bool LetGo { get; set; }
+
+        /// <summary>R5 and R21: it has recognised something, so a later failure is that sentence's and not the model's.</summary>
+        public bool Worked { get; set; }
+    }
 
     /// <param name="gpu">Design 29, R20 (P2): the discrete GPU in use, or null; turbo runs there when its file is here.</param>
+    /// <param name="gpuLater">Design 50, C5: a discrete GPU may come into use later in this run (asked when small is loaded).</param>
+    /// <param name="runtime">Stands in for Whisper.net in the self-tests, as <paramref name="clock"/> does for the time.</param>
     public WhisperSpeechRecognizer(string? modelsRoot, string? appDir, Func<IAudioSource>? microphone = null, string? modelPath = null,
-        Func<SpeechGpu?>? gpu = null)
+        Func<SpeechGpu?>? gpu = null, Func<bool>? gpuLater = null, ISpeechRuntime? runtime = null, TimeProvider? clock = null)
     {
         _modelsRoot = modelsRoot;
         _appDir = appDir;
         _microphone = microphone;
         _gpu = gpu;
-        var found = SpeechModelCatalog.Locate(SpeechModelCatalog.Small, modelsRoot, appDir, out var expected);
-        ModelPath = modelPath is not null ? (File.Exists(modelPath) ? modelPath : null) : found;
-        ExpectedPath = modelPath ?? expected;
+        _gpuLater = gpuLater;
+        _givenPath = modelPath;
+        _runtime = runtime ?? WhisperRuntime.Instance;
+        _clock = clock ?? TimeProvider.System;
     }
 
-    /// <summary>R3: turbo while it runs (or will run) on the GPU, otherwise small.</summary>
+    /// <summary>R3: what the next press uses: turbo on the GPU, otherwise small.</summary>
     public LocalModelChoice Choice => Gpu is not null ? SpeechModelCatalog.Turbo : SpeechModelCatalog.Small;
     public string Id => "model:" + Choice.Id;
     public string Engine => Choice.Name;
@@ -49,31 +69,52 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
     public string? TurboPath => SpeechModelCatalog.Locate(SpeechModelCatalog.Turbo, _modelsRoot, _appDir, out _, variable: string.Empty);
 
     /// <summary>
-    /// R20/R21: the GPU turbo runs on: the one it loaded on, or before the first load the one it would take. Null after a
-    /// GPU failure, without the turbo file, or without a discrete GPU in use.
+    /// R20/R21: the GPU turbo runs on at the next press. Null after a GPU failure, without the turbo file, without a discrete
+    /// GPU in use, or when the library of this run cannot use one.
     /// </summary>
-    private SpeechGpu? Gpu
+    private SpeechGpu? Gpu => _gpuFailure is null && !_runtime.ProcessorOnly && TurboPath is not null ? GpuInUse() : null;
+
+    private SpeechGpu? GpuInUse()
     {
-        get
+        try
         {
-            if (_onGpu is not null) return _onGpu;
-            if (_factory is not null || _gpuFailure is not null || TurboPath is null) return null;
-            try
-            {
-                return _gpu?.Invoke();
-            }
-            catch (Exception)
-            {
-                return null;
-            }
+            return _gpu?.Invoke();
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 
-    /// <summary>The file found (R2), else null.</summary>
-    public string? ModelPath { get; }
+    /// <summary>
+    /// The file found (R2), else null. Design 60, R4: looked up each time, like <see cref="TurboPath"/>, so a model downloaded
+    /// after start is used without restarting; a path given to the constructor still wins.
+    /// </summary>
+    public string? ModelPath => _givenPath is not null
+        ? (File.Exists(_givenPath) ? _givenPath : null)
+        : SpeechModelCatalog.Locate(SpeechModelCatalog.Small, _modelsRoot, _appDir, out _);
 
     /// <summary>Where it was looked for last (T8).</summary>
-    public string ExpectedPath { get; }
+    public string ExpectedPath
+    {
+        get
+        {
+            if (_givenPath is not null) return _givenPath;
+            SpeechModelCatalog.Locate(SpeechModelCatalog.Small, _modelsRoot, _appDir, out var expected);
+            return expected;
+        }
+    }
+
+    /// <summary>
+    /// Design 60, R4 and design 50, C5: called after a download and when the local model is chosen in Settings. A load failure
+    /// remembered from before is forgotten, so the next press of the microphone loads again; so is a GPU failure when it was
+    /// turbo that came in. A dictation running now keeps what it has.
+    /// </summary>
+    public void Reload(LocalModelChoice? downloaded = null)
+    {
+        _failure = null;
+        if (downloaded == SpeechModelCatalog.Turbo) _gpuFailure = null;
+    }
 
     public bool IsAvailable => _failure is null && (Gpu is not null || (ModelPath is not null && File.Exists(ModelPath)));
 
@@ -84,9 +125,11 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
         {
             if (_failure is { } why) return SpeechMessages.CannotLoad(why);
             if (Gpu is { } gpu) return SpeechMessages.OnGpu(gpu.Name);
-            if (ModelPath is null || !File.Exists(ModelPath)) return SpeechMessages.NotFound(ExpectedPath);
+            // design 60, V1: not downloaded; a file named on purpose still names its path (T8)
+            if (ModelPath is null || !File.Exists(ModelPath)) return _givenPath is not null ? SpeechMessages.NotFound(_givenPath) : SpeechMessages.NotDownloaded;
             if (_gpuFailure is { } gpuWhy) return SpeechMessages.GpuFailed(gpuWhy);
-            return TurboPath is not null ? SpeechMessages.TurboIdle : SpeechMessages.Ready;
+            if (TurboPath is null) return SpeechMessages.Ready;
+            return _runtime.ProcessorOnly && GpuInUse() is not null ? SpeechMessages.TurboNextStart : SpeechMessages.TurboIdle;
         }
     }
 
@@ -98,50 +141,91 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
 
     public void Configure(SpeechOptions options) => _options = options;
 
-    /// <summary>R4: loaded on first use, processor only in P1. Null and <see cref="Failure"/> set when it cannot load.</summary>
-    private WhisperFactory? Factory()
+    /// <summary>
+    /// Design 50, C5: a press of the microphone begins, so the model that is wanted now is the one it gets. The other one goes
+    /// at once, or when whoever is using it has finished.
+    /// </summary>
+    public void Renew()
     {
         lock (_loadGate)
         {
-            if (_factory is not null || _failure is not null) return _factory;
-            // R3/R20 (P2): turbo on the discrete GPU the built-in model uses; R21: any failure there means small on the processor
-            if (Gpu is { } gpu && TurboPath is { } turbo)
-            {
-                try
-                {
-                    RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu];
-                    _factory = WhisperFactory.FromPath(turbo, new WhisperFactoryOptions { UseGpu = true, GpuDevice = gpu.Index });
-                    // 12-10 check 1: with the Vulkan library missing, Whisper.net quietly takes the processor one; turbo
-                    // there is slow, so it counts as a GPU failure and small answers
-                    if (RuntimeOptions.LoadedLibrary is { } loaded && loaded != RuntimeLibrary.Vulkan)
-                    {
-                        try { _factory.Dispose(); } catch (Exception) { }
-                        _factory = null;
-                        throw new InvalidOperationException(SpeechMessages.NoGpuLibrary);
-                    }
+            if (_held is { } held && held.Gpu?.Index != Gpu?.Index) LetGo(held);
+        }
+    }
 
-                    _onGpu = gpu;
-                    return _factory;
-                }
-                catch (Exception ex)
-                {
-                    _gpuFailure = ex.Message;
-                }
-            }
+    /// <summary>R4: the loaded model, loaded on first use; null when there is none or it cannot load. Each one taken is given back.</summary>
+    private Held? Take()
+    {
+        lock (_loadGate)
+        {
+            if (_held is null && _failure is null) _held = Load();
+            if (_held is { } held) held.Users++;
+            return _held;
+        }
+    }
 
-            if (ModelPath is null) return null;
+    private void Give(Held held)
+    {
+        lock (_loadGate)
+        {
+            held.Users--;
+            if (held is { LetGo: true, Users: 0 }) Close(held);
+        }
+    }
+
+    private void LetGo(Held held)
+    {
+        lock (_loadGate)
+        {
+            if (_held == held) _held = null;
+            if (held.LetGo) return;
+            held.LetGo = true;
+            if (held.Users == 0) Close(held);
+        }
+    }
+
+    private static void Close(Held held)
+    {
+        try { held.Engine.Dispose(); } catch (Exception) { }
+    }
+
+    private Held? Load()
+    {
+        // R3/R20 (P2): turbo on the discrete GPU the built-in model uses; R21: any failure there means small on the processor
+        if (Gpu is { } gpu && TurboPath is { } turbo)
+        {
             try
             {
-                // the library order is set once per run: after a GPU attempt the loaded library also runs on the processor
-                if (_gpuFailure is null) RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu];
-                _factory = WhisperFactory.FromPath(ModelPath, new WhisperFactoryOptions { UseGpu = false });
+                return new Held(_runtime.Load(turbo, gpu, gpuLater: true), gpu);
             }
             catch (Exception ex)
             {
-                _failure = ex.Message;
+                _gpuFailure = ex.Message;
             }
+        }
 
-            return _factory;
+        // design 60, R4: looked up once here, so the file found is the file loaded
+        if (ModelPath is not { } path) return null;
+        try
+        {
+            return new Held(_runtime.Load(path, null, _gpuFailure is not null || GpuMayCome()), null);
+        }
+        catch (Exception ex)
+        {
+            _failure = ex.Message;
+            return null;
+        }
+    }
+
+    private bool GpuMayCome()
+    {
+        try
+        {
+            return _gpuLater?.Invoke() == true;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 
@@ -149,83 +233,75 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
     /// One segment (16 kHz mono) into text. <paramref name="language"/> "zh" or "en" fixes the language; null follows the
     /// options (auto detects). Returns the cleaned text and the language it came out in.
     /// </summary>
-    public async Task<SpeechSegmentText> TranscribeAsync(float[] samples, string? language, CancellationToken ct = default)
+    /// <param name="options">Instead of the dictation's: a recording has its own language and no words of the page in view (design 47, 3-7).</param>
+    public async Task<SpeechSegmentText> TranscribeAsync(float[] samples, string? language, CancellationToken ct = default, SpeechOptions? options = null)
     {
-        var factory = Factory() ?? throw new InvalidOperationException(_failure ?? "no speech model");
-        try
+        SpeechSegmentText? heard = null;
+        while (true)
         {
-            var wanted = language ?? SpeechLanguages.Of(_options.Language);
-            var onGpu = _onGpu is not null;
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            var first = await RunAsync(factory, samples, wanted, ct).ConfigureAwait(false);
-            timer.Stop();
-            // 12-10 guard: a GPU sentence slower than 6 s and 1.5 x its length means the GPU is not really used; this
-            // sentence's words are kept, the rest of the run is small on the processor (no switching back)
-            var audio = samples.Length / (double)SpeechGate.SampleRate;
-            if (onGpu && SpeechGpuGuard.TooSlow(timer.Elapsed, audio))
-                SmallAfterGpuFailure(SpeechMessages.GpuSlow(timer.Elapsed.TotalSeconds, audio));
-            // R14: a detected language other than Chinese or English: once more in the interface language
-            if (wanted == SpeechLanguages.Auto && first.Language is not (SpeechLanguages.Chinese or SpeechLanguages.English))
+            // what the first run heard is kept when nothing is left to ask a second time
+            if (Take() is not { } held) return heard ?? throw new InvalidOperationException(Detail);
+            try
             {
-                var ui = _options.UiCulture.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? SpeechLanguages.Chinese : SpeechLanguages.English;
-                first = await RunAsync(factory, samples, ui, ct).ConfigureAwait(false);
+                var (said, slow) = await OnceAsync(held, samples, language, options ?? _options, ct).ConfigureAwait(false);
+                held.Worked = true;
+                if (slow is not null) SmallAfterGpuFailure(held, slow);
+                // R14: a detected language other than Chinese or English: once more in the interface language
+                if (language is null && SpeechLanguages.Of((options ?? _options).Language) == SpeechLanguages.Auto
+                    && said.Language is not (SpeechLanguages.Chinese or SpeechLanguages.English))
+                {
+                    heard = said;
+                    language = (options ?? _options).UiCulture.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? SpeechLanguages.Chinese : SpeechLanguages.English;
+                    continue;
+                }
+
+                return said;
             }
+            catch (Exception ex) when (!held.Worked && ex is not OperationCanceledException)
+            {
+                if (held.Gpu is null)
+                {
+                    _failure = ex.Message; // R5: the first recognition failed; Windows answers until the student downloads or chooses again
+                    LetGo(held);
+                    if (heard is not null) return heard;
+                    throw;
+                }
 
-            _recognisedOnce = true;
-            return first;
-        }
-        catch (Exception ex) when (!_recognisedOnce && _onGpu is not null && ex is not OperationCanceledException)
-        {
-            // R21: turbo failed on the GPU at its first segment: small on the processor, once more
-            SmallAfterGpuFailure(ex.Message);
-            return await TranscribeAsync(samples, language, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (!_recognisedOnce && ex is not OperationCanceledException)
-        {
-            _failure = ex.Message; // R5: the first recognition failed; Windows answers for the rest of this run
-            throw;
+                SmallAfterGpuFailure(held, ex.Message); // R21: turbo failed on the GPU at its first segment: small, once more
+            }
+            finally
+            {
+                Give(held);
+            }
         }
     }
 
-    private void SmallAfterGpuFailure(string reason)
+    private void SmallAfterGpuFailure(Held held, string reason)
     {
-        lock (_loadGate)
-        {
-            _gpuFailure = reason;
-            _onGpu = null;
-            try { _factory?.Dispose(); } catch (Exception) { }
-            _factory = null;
-        }
+        _gpuFailure = reason;
+        LetGo(held);
     }
 
-    private async Task<SpeechSegmentText> RunAsync(WhisperFactory factory, float[] samples, string language, CancellationToken ct)
+    /// <summary>One run over one segment, and the guard's sentence when a GPU run was too slow.</summary>
+    private async Task<(SpeechSegmentText Said, string? Slow)> OnceAsync(Held held, float[] samples, string? language, SpeechOptions options, CancellationToken ct)
     {
-        var builder = factory.CreateBuilder()
-            .WithNoContext()
-            .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
-        var turbo = _onGpu is not null;
+        var wanted = language ?? SpeechLanguages.Of(options.Language);
+        var turbo = held.Gpu is not null;
+        var from = _clock.GetTimestamp();
         // R13: the shorter window only for small; turbo on the GPU repeats sentences with it
-        if (!turbo && samples.Length <= SpeechGate.SampleRate * 12) builder = builder.WithAudioContextSize(768);
-        builder = language == SpeechLanguages.Auto ? builder.WithLanguageDetection() : builder.WithLanguage(language);
-        var prompt = SpeechPrompt.Build(_options with { Language = language }, turbo);
-        if (prompt.Length > 0) builder = builder.WithPrompt(prompt);
-        await using var processor = builder.Build();
-        var text = new StringBuilder();
-        string? detected = null;
-        await foreach (var segment in processor.ProcessAsync(samples, ct).ConfigureAwait(false))
-        {
-            detected ??= segment.Language;
-            var part = SpeechText.Clean(segment.Text);
-            if (part.Length == 0) continue;
-            if (text.Length > 0 && NeedsSpace(text[^1], part[0])) text.Append(' ');
-            text.Append(part);
-        }
-
-        var said = language == SpeechLanguages.Auto ? detected ?? string.Empty : language;
-        var cleaned = SpeechText.Clean(text.ToString());
+        var (text, detected) = await held.Engine.RunAsync(samples, wanted, SpeechPrompt.Build(options with { Language = wanted }, turbo),
+            shortWindow: !turbo && samples.Length <= SpeechGate.SampleRate * 12, ct).ConfigureAwait(false);
+        var took = _clock.GetElapsedTime(from);
+        // 12-10 guard: a GPU sentence slower than 6 s and 1.5 x its length means the GPU is not really used; this
+        // sentence's words are kept, the rest of the run is small on the processor (no switching back). Without small, a slow
+        // sentence is better than none
+        var audio = samples.Length / (double)SpeechGate.SampleRate;
+        var slow = turbo && ModelPath is not null && SpeechGpuGuard.TooSlow(took, audio) ? SpeechMessages.GpuSlow(took.TotalSeconds, audio) : null;
+        var said = wanted == SpeechLanguages.Auto ? detected : wanted;
+        var cleaned = SpeechText.Clean(text);
         // 12-10 ruling: Chinese segments in Simplified characters; English and digits are left alone
         if (SpeechText.IsChinese(cleaned, said)) cleaned = ToSimplified(cleaned);
-        return new SpeechSegmentText(cleaned, said);
+        return (new SpeechSegmentText(cleaned, said), slow);
     }
 
     private const uint LcmapSimplifiedChinese = 0x02000000;
@@ -252,13 +328,19 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
         }
     }
 
-    private static bool NeedsSpace(char before, char after) => before < 0x2E80 && after < 0x2E80 && !char.IsWhiteSpace(before);
-
     public async Task<DictationResult> DictateAsync(string culture, DictationLimits limits, Action<string> phrase, CancellationToken ct = default)
     {
         if (!IsAvailable) return new DictationResult(DictationEnd.Failed, Detail);
         if (_microphone is null || !MicrophoneCapture.HasDevice) return new DictationResult(DictationEnd.Failed, SpeechMessages.NoMicrophone);
-        if (Factory() is null) return new DictationResult(DictationEnd.Failed, Detail);
+        // the model loads while the microphone already listens, so the window keeps answering and the first words are not lost;
+        // every segment takes the model again
+        var ready = Task.Run(() =>
+        {
+            Renew();
+            if (Take() is not { } held) return false;
+            Give(held);
+            return true;
+        }, CancellationToken.None);
         using var source = _microphone();
         // R14 (12-10 ruling): only the first segment detects; the rest keep its language
         string? language = null;
@@ -266,7 +348,8 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
         {
             var outcome = await SpeechDictation.RunAsync(source, async (samples, token) =>
             {
-                var said = await TranscribeAsync(samples, language, token).ConfigureAwait(false);
+                if (!await ready.ConfigureAwait(false)) throw new InvalidOperationException(Detail);
+                var said = await SegmentAsync(samples, language, token).ConfigureAwait(false);
                 if (language is null && said.Language is SpeechLanguages.Chinese or SpeechLanguages.English) language = said.Language;
                 return said.Text;
             }, limits, phrase, ct).ConfigureAwait(false);
@@ -276,6 +359,20 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
         {
             // R6: the device would not open
             return new DictationResult(DictationEnd.Failed, SpeechMessages.CannotOpen(ex.Message));
+        }
+    }
+
+    /// <summary>One segment of a dictation. When it fails, the student reads what it means; the library's own words go to the error stream.</summary>
+    private async Task<SpeechSegmentText> SegmentAsync(float[] samples, string? language, CancellationToken ct)
+    {
+        try
+        {
+            return await TranscribeAsync(samples, language, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Console.Error.WriteLine($"[speech] {ex.GetType().Name}: {ex.Message}");
+            throw new InvalidOperationException(IsAvailable ? SpeechMessages.NotRecognised : Detail, ex);
         }
     }
 
@@ -295,8 +392,7 @@ public sealed class WhisperSpeechRecognizer : ISpeechRecognizer, IDisposable
     {
         lock (_loadGate)
         {
-            _factory?.Dispose();
-            _factory = null;
+            if (_held is { } held) LetGo(held);
         }
     }
 }

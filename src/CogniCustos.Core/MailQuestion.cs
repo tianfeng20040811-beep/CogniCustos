@@ -6,7 +6,10 @@ namespace CogniCustos.Core;
 /// <summary>Design 41, R5: the days a mail question is about; the names say them in the answer ("最近 7 天", "in the last 7 days").</summary>
 public sealed record MailRange(DateTime Since, DateTime Until, string Zh, string En, bool Said)
 {
-    public string Name => PromptLanguage.A(Zh, En);
+    public string Name => PromptLanguage.A(Zh, En, Ms);
+
+    /// <summary>The same days in Malay (design 49, 5-2 R2).</summary>
+    public string Ms => MalayDates.MailRange(En, Since);
 }
 
 /// <summary>Design 41, R2–R4: what the program makes of a sentence that may be about the student's mail.</summary>
@@ -46,7 +49,7 @@ public static class MailQuestion
 
     /// <summary>R3: the time words.</summary>
     private static readonly Regex TimeWord = new(
-        @"最近|新|刚|今天|昨天|这周|这个?星期|这礼拜|上周|上个?星期|(?<![A-Za-z])(?:latest|recent|recently|new|newest|today|yesterday|this\s+week|last\s+week)(?![A-Za-z])",
+        @"最近|新|刚|今天|昨天|这周|这个?星期|这礼拜|上周|上个?星期|(?<![A-Za-z])(?:latest|recent|recently|new|newest|today|yesterday|this\s+week|last\s+(?:week|e-?mails?|mails?))(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -58,13 +61,21 @@ public static class MailQuestion
         @"发来|发给我|给我发|寄来|(?:封|的)信(?![息用心号任念仰誉封])|(?<![A-Za-z])(?:sent|send)\s+(?:me|us|to\s+me|to\s+us)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>R3, read 12-17, the asking half of <see cref="DoubtWord"/>: how, why, a way, a difference.</summary>
+    private const string AskWords = @"怎么|怎样|如何|为什么|为啥|办法|区别|(?<![A-Za-z])(?:how|why|difference)(?![A-Za-z])";
+
+    /// <summary>R3, read 12-17, the account half of <see cref="DoubtWord"/>: the mailbox's password, login and settings.</summary>
+    private const string AccountWords = @"密码|登录|登入|设置|(?<![A-Za-z])(?:password|passwords|log\s*in|login|sign\s*in|set\s*up|setup|settings?)(?![A-Za-z])";
+
     /// <summary>
     /// R3, read 12-17: asking how, why, for a way, for a difference, or about the mailbox's password, login and settings is not plain
-    /// ("我的邮箱密码忘了怎么办", "my email password is wrong"); R4 decides.
+    /// ("我的邮箱密码忘了怎么办", "my email password is wrong"); R4 decides. The two halves are kept apart for R8 (Fable 12-19, pending
+    /// list line 1251): <see cref="Pointed"/> lets the asking half through when the sentence names one mail.
     /// </summary>
-    private static readonly Regex DoubtWord = new(
-        @"怎么|怎样|如何|为什么|为啥|办法|区别|密码|登录|登入|设置|(?<![A-Za-z])(?:how|why|password|passwords|log\s*in|login|sign\s*in|set\s*up|setup|settings?|difference)(?![A-Za-z])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex DoubtWord = new(AskWords + "|" + AccountWords, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex AskWord = new(AskWords, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex AccountWord = new(AccountWords, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>R3: the words for mail received.</summary>
     private static readonly Regex ReceivedWord = new(
@@ -138,6 +149,8 @@ public static class MailQuestion
     public static MailJudgement Judge(string? message, IEnumerable<string> senders, IEnumerable<string> important, DateTime today)
     {
         if (string.IsNullOrWhiteSpace(message)) return MailJudgement.None;
+        // 12-24 (E30): one the student is to send is no mail received, whatever "my" or a sender's name stands in the sentence
+        if (WorkNow.OwnLetter(message)) return MailJudgement.None;
         var named = NamedSenders(message, senders);
         var mail = MailWord.IsMatch(message);
         if (!mail && named.Count == 0) return MailJudgement.None;
@@ -246,8 +259,9 @@ public static class MailQuestion
     // ---------- R6, R8: one mail ----------
 
     /// <summary>R6: the card the mail made, as it is now; null when it made none.</summary>
-    public static string? CardState(ProposalStatus? status) => status switch
+    public static string? CardState(ProposalStatus? status, bool undone = false) => status switch
     {
+        ProposalStatus.Rejected when undone => PromptLanguage.A("写进日历后又撤销了", "added to the calendar, then undone"), // design 48, 4-3
         ProposalStatus.Pending => PromptLanguage.A("还在待确认里", "still under To confirm"),
         ProposalStatus.Approved => PromptLanguage.A("已写进日历", "written to the calendar"),
         ProposalStatus.Rejected => PromptLanguage.A("已忽略", "ignored"),
@@ -273,8 +287,8 @@ public static class MailQuestion
         else if (mail.FoundClock is { Length: > 0 } clockOnly) found.Add(AnswerDates.Range(clockOnly, mail.FoundEnd));
         if (mail.FoundPlace is { Length: > 0 } place) found.Add(OneLine(place));
         if (card is not null) found.Add(card);
-        // the mail report's own words for this line (Mail.Facts.Label: 程序抽出的 / Extracted by the program)
-        if (found.Count > 0) lines.Add("   " + PromptLanguage.A("程序抽出的：", "Extracted by the program: ") + string.Join(" · ", found));
+        // the mail report's own words for this line (Mail.Facts.Label: 程序抽出的 / Extracted by the app)
+        if (found.Count > 0) lines.Add("   " + PromptLanguage.A("程序抽出的：", "Extracted by the app: ") + string.Join(" · ", found));
         return string.Join("\n", lines);
     }
 
@@ -319,17 +333,18 @@ public static class MailQuestion
         if (LastOne.IsMatch(message)) return count > 0 ? count : null;
         var zh = OrdinalZh.Match(message);
         var word = zh.Success ? zh.Groups[1].Value : OrdinalEn.Match(message) is { Success: true } en ? en.Groups[1].Value.ToLowerInvariant() : null;
-        int? n = word switch
-        {
-            "一" or "1" or "first" or "1st" => 1,
-            "二" or "2" or "second" or "2nd" => 2,
-            "三" or "3" or "third" or "3rd" => 3,
-            "四" or "4" or "fourth" or "4th" => 4,
-            "五" or "5" or "fifth" or "5th" => 5,
-            _ => null,
-        };
-        return n is { } k && k <= count ? k : null;
+        return NumberOf(word) is { } k && k <= count ? k : null;
     }
+
+    private static int? NumberOf(string? word) => word switch
+    {
+        "一" or "1" or "first" or "1st" => 1,
+        "二" or "2" or "second" or "2nd" => 2,
+        "三" or "3" or "third" or "3rd" => 3,
+        "四" or "4" or "fourth" or "4th" => 4,
+        "五" or "5" or "fifth" or "5th" => 5,
+        _ => null,
+    };
 
     private static readonly Regex CalendarAdd = new(
         @"(?:加|放|写|记)(?:进|到|入)?(?:我的)?(?:日历|日程|行事历)|(?<![A-Za-z])(?:add|put)\b.{0,30}\b(?:calendar|schedule)(?![A-Za-z])",
@@ -344,6 +359,71 @@ public static class MailQuestion
     /// <summary>R9: the sentence asks to put a listed mail's matter into the calendar.</summary>
     public static bool AddsToCalendar(string message) => CalendarAdd.IsMatch(message);
 
+    // design 61, R6: the knowledge base is where something should go ("把第二个收进知识库", "add the second one to my knowledge base");
+    // a sentence about what is in it ("知识库里有第二个吗") is not one, nor one that says not to
+    private static readonly Regex KnowledgeAdd = new(
+        @"(?:收录|添加|保存|导入|上传|收|加|放|存|导|传)(?:进|到|入|进去|在)?(?:我的|我)?(?:知识库|资料库)"
+        + @"|(?:往|向|给)(?:我的|我)?(?:知识库|资料库)(?:里面|里|中)?(?:添|收|加|放|存|导|传)"
+        + @"|(?<![A-Za-z])(?:add|put|import|save|move|upload|copy)\b.{0,60}\bknowledge\s*base(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex KnowledgeNot = new(
+        @"(?:不要|不用|不想|不必|别|先不).{0,16}(?:知识库|资料库)|(?<![A-Za-z])(?:don['’]?t|do\s+not|never)\b.{0,60}\bknowledge\s*base",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // review 12-23: "第二个存在知识库里吗", "已经加到知识库了吗", "did you add it to my knowledge base" ask whether it is there
+    private static readonly Regex KnowledgeAsked = new(
+        @"^(?!.*(?:帮|麻烦|请|能不能|可不可以|能|可以|好吗|行吗)).*(?:吗|没有|没|了没)\s*[?？。]*\s*$|^\s*(?:did|has|have|is|are|was|were)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Design 61, R6: the sentence asks for something to go into the knowledge base.</summary>
+    public static bool AddsToKnowledge(string message) => KnowledgeAdd.IsMatch(message) && !KnowledgeNot.IsMatch(message) && !KnowledgeAsked.IsMatch(message);
+
+    private static readonly Regex PlaceZh = new(@"第\s*([一二三四五1-5])\s*(?:封|个|個|条|條|份|行)", RegexOptions.CultureInvariant);
+    private static readonly Regex PlaceEn = new(
+        @"(?<![A-Za-z])(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\s+(?:one|e-?mail|mail|message|file|attachment|document)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex PlaceLast = new(
+        @"最后(?:一|那)(?:封|个|個|条|條|份|行)|(?<![A-Za-z])the\s+last\s+(?:one|e-?mail|mail|message|file|attachment|document)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Design 61, R6: the place such a sentence names. Where it should go is said, so any counted thing is a place in the list
+    /// ("第二个收进…", "the second file"), where <see cref="Ordinal"/> needs a word that shows the sentence is about a mail.
+    /// </summary>
+    public static int? KnowledgePlace(string message, int count)
+    {
+        if (PlaceLast.IsMatch(message)) return count > 0 ? count : null;
+        var zh = PlaceZh.Match(message);
+        var word = zh.Success ? zh.Groups[1].Value : PlaceEn.Match(message) is { Success: true } en ? en.Groups[1].Value.ToLowerInvariant() : null;
+        return NumberOf(word) is { } k && k <= count ? k : null;
+    }
+
+    private static readonly Regex ThisOne = new(
+        @"它|这个|這個|那个|那個|这份|那份|这封|那封|这些|那些|(?<![A-Za-z])(?:it|this|that|these|those|them)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Design 61, R6: "把它收进知识库": the one just shown, when only one was.</summary>
+    public static bool SaysThisOne(string message) => ThisOne.IsMatch(message);
+
+    /// <summary>R8: 「怎么说」「怎么写」「怎么讲」, which ask what a mail says (Fable 12-17, pending list line 744).</summary>
+    private static readonly Regex SaysHow = new(@"怎么(?:说|写|讲)", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// R8, Fable 12-19 (pending list line 1251): the words that name one mail of the list: 那封, 这封, 第 N 封, 信里, 邮件里, "that
+    /// email", "this message", "that one", "in the email", "the second one".
+    /// </summary>
+    private static readonly Regex PointWord = new(
+        @"那封|这封|第\s*[一二三四五六七八九十0-9]+\s*封|信里|邮件里"
+        + @"|(?<![A-Za-z])(?:(?:that|this)\s+(?:e-?mail|mail|message|one)|in\s+(?:the|that|this)\s+(?:e-?mail|mail|message)"
+        + @"|the\s+(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|last)\s+(?:one|e-?mail|mail|message))(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>R8, Fable 12-19 (pending list line 1251): asking how to answer a mail ("这封信怎么回", "how do I reply to that email").</summary>
+    private static readonly Regex ReplyHow = new(
+        @"(?:怎么|怎样|如何)\s*(?:回(?!事)|答复)|(?<![A-Za-z])how\s+(?:(?:do|should|can|could|would)\s+(?:i|we)\s+|to\s+)(?:reply|respond|answer|write\s+back)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex MailRef = new(@"封|邮件|信|(?<![A-Za-z])(?:one|e-?mails?|mails?|messages?)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -356,11 +436,20 @@ public static class MailQuestion
     /// that names something (not "the", "your"…), or three Chinese characters in a row from the subject (two when the sentence
     /// also says 封, 邮件 or 信). Read 12-17: only when the sentence is about a mail or its words ("那封", "呢", "说了什么", "details");
     /// "Ahmad 今天来上课吗" right after Ahmad's mail was listed goes on as usual. Empty when it points at none.
+    /// Fable 12-17 (closing table 52, 1.1 item 6; pending list line 744): a sentence about the mailbox's password, login or settings
+    /// points at none, even when it names a mail ("how do I change my email password" right after the list was taken as the mail
+    /// "ABC123 Quiz 2 venue change"; "那封邮件的密码是多少"). Fable 12-19 (pending list line 1251): a sentence that asks how, why, for a
+    /// way or a difference points at none unless it names one mail ("那封", "信里", "in that email"): "Lab 5 那封里说怎么交" and
+    /// "why did the venue change in that email" open the mail; "为什么收不到邮件" does not. A question how to answer one ("这封信怎么回")
+    /// asks for a reply, not for the mail, and still points at none. 「怎么说」「怎么写」「怎么讲」 ask what a mail says and do not
+    /// count as asking how.
     /// </summary>
     public static IReadOnlyList<int> Pointed(string message, IReadOnlyList<MailFacts> listed)
     {
         var hits = new List<int>();
-        if (!AboutIt.IsMatch(message)) return hits;
+        var plain = SaysHow.Replace(message, " ");
+        if (AccountWord.IsMatch(plain) || !AboutIt.IsMatch(message)) return hits;
+        if (AskWord.IsMatch(plain) && (!PointWord.IsMatch(message) || ReplyHow.IsMatch(message) || DraftAsk.IsMatch(message))) return hits;
         var refers = MailRef.IsMatch(message);
         for (var i = 0; i < listed.Count; i++)
         {

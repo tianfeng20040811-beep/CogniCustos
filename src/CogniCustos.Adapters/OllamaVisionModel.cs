@@ -25,7 +25,8 @@ public sealed class OllamaVisionModel : IVisionModel
         _model = model;
         Temperature = temperature;
         NumPredict = numPredict;
-        _http = new HttpClient { BaseAddress = new Uri(BaseUrl + "/"), Timeout = TimeSpan.FromMinutes(3) };
+        // design 45, 1-7 C: every request stamps the time for Settings > Offline and network
+        _http = new HttpClient(CogniCustos.Core.NetworkContacts.Counting(CogniCustos.Core.NetworkContacts.Ollama)) { BaseAddress = new Uri(BaseUrl + "/"), Timeout = TimeSpan.FromMinutes(3) };
     }
 
     public string BaseUrl { get; }
@@ -41,9 +42,13 @@ public sealed class OllamaVisionModel : IVisionModel
 
     private string? _active;
 
+    /// <summary>Whether Ollama is on this computer, asked only after nothing answered there (Fable 12-19, line 1166); a check gives its own answer.</summary>
+    public Func<bool> Installed { get; init; } = CogniCustos.Core.OllamaInstall.OnThisComputer;
+
     /// <summary>
     /// Design 07, R4, R6, R7: only an Ollama on this computer and a tag that is not hosted (no request otherwise);
-    /// not running; the tag itself, else an installed size of the same name; else not installed. Asked fresh.
+    /// not running (or not found on this computer); the tag itself, else an installed size of the same name; else not installed.
+    /// Asked fresh.
     /// </summary>
     public VisionAvailability Probe()
     {
@@ -64,7 +69,7 @@ public sealed class OllamaVisionModel : IVisionModel
         catch
         {
             _available = false;
-            return VisionAvailability.NotRunning;
+            return Installed() ? VisionAvailability.NotRunning : VisionAvailability.NotFound;
         }
 
         if (OllamaModelProvider.Lists(raw, _model))
@@ -108,11 +113,11 @@ public sealed class OllamaVisionModel : IVisionModel
         using var resp = await _http.PostAsJsonAsync("api/generate", body, ct).ConfigureAwait(false);
         var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Ollama vision HTTP {(int)resp.StatusCode}: {Trim(text)}");
+            throw CogniCustos.Core.PlainErrors.Ollama((int)resp.StatusCode, Trim(text));
 
         using var doc = JsonDocument.Parse(text);
         var answer = doc.RootElement.TryGetProperty("response", out var response) ? response.GetString() ?? string.Empty
-            : throw new InvalidOperationException("Ollama vision response carried no 'response'");
+            : throw CogniCustos.Core.PlainErrors.Ollama((int)resp.StatusCode, "no response");
         var cut = doc.RootElement.TryGetProperty("done_reason", out var reason)
             ? reason.GetString() == "length"
             : doc.RootElement.TryGetProperty("eval_count", out var count) && count.TryGetInt32(out var n) && n >= maxTokens;
@@ -150,13 +155,13 @@ public sealed class OllamaVisionModel : IVisionModel
         using var resp = await _http.PostAsJsonAsync("api/generate", body, ct).ConfigureAwait(false);
         var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Ollama vision HTTP {(int)resp.StatusCode}: {Trim(text)}");
+            throw CogniCustos.Core.PlainErrors.Ollama((int)resp.StatusCode, Trim(text));
 
         using var doc = JsonDocument.Parse(text);
         if (doc.RootElement.TryGetProperty("response", out var response))
             return (response.GetString() ?? string.Empty).Trim();
 
-        throw new InvalidOperationException("Ollama vision response carried no 'response'");
+        throw CogniCustos.Core.PlainErrors.Ollama((int)resp.StatusCode, "no response");
     }
 
     private static string Trim(string s) => s.Length <= 300 ? s : s[..300];

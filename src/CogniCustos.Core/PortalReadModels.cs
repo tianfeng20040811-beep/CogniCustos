@@ -28,7 +28,7 @@ public enum PortalReadProblem
 
 /// <summary>
 /// What went wrong with one request, or with the refusal made before it. <see cref="RequestLimit"/>: the
-/// read had already sent its 60 requests, so this one was not sent.
+/// read had already sent its 240 requests, so this one was not sent.
 /// </summary>
 public enum PortalFetchProblem
 {
@@ -37,11 +37,12 @@ public enum PortalFetchProblem
 }
 
 /// <summary>Which kind of card a staging pass made.</summary>
-/// <summary>What a portal card is. <see cref="Mismatch"/>: a task of the student's with the same title and another date (LK-2).</summary>
-public enum PortalStagedKind { NewDeadline, NewEvent, TimeChanged, File, Gone, Mismatch }
+/// <summary>What a portal card is. <see cref="Mismatch"/>: a task of the student's with the same title and another date (LK-2).
+/// <see cref="Submitted"/>: the portal says it is handed in and the task is still open (design 48, 4-7).</summary>
+public enum PortalStagedKind { NewDeadline, NewEvent, TimeChanged, File, Gone, Mismatch, Submitted }
 
 /// <summary>Why a card is back, said on the card (design 03, 5.1).</summary>
-public enum PortalFlowNote { None, DeclinedBefore, ExpiredBefore, RemovedBefore, KeptTimeBefore, ChangedAgain, BackOnPortal, TitleMatch, NotOnPortal }
+public enum PortalFlowNote { None, DeclinedBefore, ExpiredBefore, RemovedBefore, KeptTimeBefore, ChangedAgain, BackOnPortal, TitleMatch, NotOnPortal, NewWhenPutBack }
 
 /// <summary>Why "download and add" on a file card did not finish; the card then stays pending.</summary>
 public enum PortalFileProblem
@@ -50,14 +51,33 @@ public enum PortalFileProblem
     NotAFile, Empty, Unreadable, NoText, NoKnowledgeBase, Cancelled, Failed,
 }
 
-/// <summary>How one read runs. Whatever is asked, a read stays on the seed's site and stops at 24 pages and 60 requests.</summary>
+/// <summary>How one read runs. Whatever is asked, a read stays on the seed's site and stops at 96 pages and 240 requests.
+/// <see cref="Trigger"/> is what started it, one of <see cref="PortalTrigger"/> (design 48, 4-8, R1).</summary>
 public sealed record PortalScanOptions(
     IProgress<PortalCrawlProgress>? Progress = null,
     int MaxPages = PortalCrawler.DefaultMaxPages,
-    bool Auto = false);
+    string Trigger = PortalTrigger.Manual);
+
+/// <summary>
+/// Design 48, 4-8 (R1): what started a read, as the read record keeps it. Records written before hold "auto" or
+/// "manual" and read as before; any other word reads as manual. Only "auto" is the daily read (R3).
+/// </summary>
+public static class PortalTrigger
+{
+    public const string Manual = "manual";
+    public const string Auto = "auto";
+    public const string Chat = "chat";
+
+    public static string Known(string? trigger) => trigger == Auto ? Auto : trigger == Chat ? Chat : Manual;
+}
 
 /// <summary>Pages read and requests sent so far in one read.</summary>
-public sealed record PortalCrawlProgress(int PagesRead, int Requests, int MaxPages);
+/// <param name="MaxPages">The most pages this read takes; the pages it needs once <see cref="Known"/>.</param>
+public sealed record PortalCrawlProgress(int PagesRead, int Requests, int MaxPages)
+{
+    /// <summary>The courses and the calendars are read, so how many pages there are is known.</summary>
+    public bool Known { get; init; }
+}
 
 /// <summary>
 /// One read in numbers. The card counts are cards this read staged; <see cref="AlreadyPending"/> counts
@@ -76,13 +96,19 @@ public sealed record PortalReadCounts(int NewDeadlines, int NewEvents, int TimeC
 
     public int SkippedSubmitted { get; init; }
 
+    /// <summary>Deadlines of courses the student did not choose (12-29): seen, not offered.</summary>
+    public int OtherCourses { get; init; }
+
     /// <summary>Waiting new-deadline cards the portal took back (GN-8).</summary>
     public int Withdrawn { get; init; }
 
     /// <summary>"Gone" cards held back this time because a page lost several at once (GN-5).</summary>
     public int GoneHeld { get; init; }
 
-    public int Cards => NewDeadlines + NewEvents + TimeChanged + Files + Gone;
+    /// <summary>Cards that ask whether a task is done, because the portal says it is handed in (design 48, 4-7).</summary>
+    public int Submitted { get; init; }
+
+    public int Cards => NewDeadlines + NewEvents + TimeChanged + Files + Gone + Submitted;
 }
 
 /// <summary>A page that was not read: diagnostics for the command line and the read row, never shown in the app.</summary>
@@ -143,8 +169,14 @@ public sealed record PortalReadRow(long Id, string SeedHost, DateTimeOffset Star
 public sealed record PortalRequestRow(long Id, long? ReadId, DateTimeOffset At, string Action,
     string Host, string Path, string? FileName, int Status, string Result)
 {
+    /// <summary>Design 48, 4-8: what started the row's read (<see cref="PortalTrigger"/>); manual for a row of no read.</summary>
+    public string Trigger { get; init; } = PortalTrigger.Manual;
+
     /// <summary>Design 03, 5.8: the row came from the daily automatic read (its read's trigger is "auto").</summary>
-    public bool Auto { get; init; }
+    public bool Auto => Trigger == PortalTrigger.Auto;
+
+    /// <summary>Design 48, 4-8 (R2): the row came from a read the student asked for in the chat.</summary>
+    public bool Chat => Trigger == PortalTrigger.Chat;
 }
 
 /// <summary>
@@ -186,9 +218,13 @@ public sealed record PortalBinItem(string Id, bool IsPages, string Course, strin
     DateTimeOffset BinnedAt, bool CanRestore);
 
 /// <summary>What one check moved, and whether the 30-day question is due (3.8).</summary>
-public sealed record PortalSweepResult(int SetAside, int Binned, bool AskDue, int BinItems, DateTimeOffset? BinOldest, IReadOnlyList<string> BinIds);
+public sealed record PortalSweepResult(int SetAside, int Binned, bool AskDue, int BinItems, DateTimeOffset? BinOldest, IReadOnlyList<string> BinIds)
+{
+    /// <summary>"Is it done?" cards whose task was ticked or removed since (design 48, 4-7): taken away.</summary>
+    public int Answered { get; init; }
+}
 
-public sealed record PortalPurgeOutcome(bool Ok, int Items);
+public sealed record PortalPurgeOutcome(bool Ok, int Items, int FilesLeft = 0);
 
 /// <summary>The numbers in "what is kept on this computer" (5.4).</summary>
 public sealed record PortalStoredCounts(int Waiting, int SetAside, int BinItems, int Pages);
@@ -198,4 +234,8 @@ public sealed record PortalDecisionOutcome(bool Ok, PortalDecisionProblem Proble
 
 /// <summary>Where course files go (real portal check, 12-06): a root, folders chosen per course, and the courses' names.</summary>
 public sealed record PortalFolderSettings(string? Root, IReadOnlyDictionary<string, string> CourseFolders,
-    IReadOnlyDictionary<string, string> CourseNames);
+    IReadOnlyDictionary<string, string> CourseNames)
+{
+    /// <summary>The courses to read, as the student gave them (<see cref="PortalCourses"/>); none is every course.</summary>
+    public IReadOnlyList<string> Only { get; init; } = [];
+}

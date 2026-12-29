@@ -28,23 +28,25 @@ public sealed class SettingsViewModel : ObservableObject
     private static readonly HashSet<string> Implemented =
     [
         "Section.General", "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing",
-        "Section.Portal", "Section.Privacy",
+        "Section.Portal", "Section.Hotkeys", "Section.Privacy", "Section.Software", "Section.Notifications",
+        "Section.Offline", "Section.Storage",
     ];
 
     private SettingsSectionViewModel? _selected;
+    private readonly bool _developerPreview;
 
     /// <param name="includeDeveloperPreview">
-    /// The appearance section is the interface gallery used while building the screens; its
-    /// buttons put fixture states (made-up reminders) on screen, so it is listed only with the
-    /// demo data, never in the real app.
+    /// The appearance section also holds the interface gallery used while building the screens; its
+    /// buttons put fixture states (made-up reminders) on screen, so they show only with the demo
+    /// data, never in the real app.
     /// </param>
     public SettingsViewModel(bool includeDeveloperPreview = true)
     {
+        _developerPreview = includeDeveloperPreview;
         Sections = [];
         foreach (var key in SectionKeys)
         {
             if (!Implemented.Contains(key)) continue;
-            if (key == "Section.Appearance" && !includeDeveloperPreview) continue;
             var title = key;
             Sections.Add(new SettingsSectionViewModel(key, () => Localizer.Get(title)));
         }
@@ -66,6 +68,27 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>Design 24, 4.1: 通用 (window layout and 检查这台电脑).</summary>
     public bool ShowGeneral => _selected?.Key == "Section.General";
+
+    /// <summary>Design 45, 1-3 R7: 提醒设置 (Windows notifications, how long before, staying in the tray).</summary>
+    public bool ShowNotifications => _selected?.Key == "Section.Notifications";
+
+    /// <summary>Design 45, 1-7 D: 快捷键, a read-only table (<see cref="ShortcutTable"/>).</summary>
+    public bool ShowShortcuts => _selected?.Key == "Section.Hotkeys";
+
+    /// <summary>Design 45, 1-7 B: 程序详情 (version, commit, the packaging day, the data format, licences, source).</summary>
+    public bool ShowSoftware => _selected?.Key == "Section.Software";
+
+    /// <summary>Design 45, 1-7 B: the content of 程序详情.</summary>
+    public SoftwareViewModel Software { get; } = new();
+
+    /// <summary>Design 45, 1-7 C: 离线与网络 (every place that connects out, whether it is on, what goes out, the last time).</summary>
+    public bool ShowOffline => _selected?.Key == "Section.Offline";
+
+    /// <summary>Design 45, 1-7 C: the content of 离线与网络.</summary>
+    public OfflineViewModel Offline { get; } = new();
+
+    /// <summary>Design 45, 1-7 A: 存储与数据 (the table of what takes space, then 数据目录与更新 moved here from 隐私设置).</summary>
+    public bool ShowStorage => _selected?.Key == "Section.Storage";
 
     /// <summary>Design 24, 4.1: 检查这台电脑.</summary>
     public EnvCheckViewModel EnvCheck { get; } = new();
@@ -111,9 +134,11 @@ public sealed class SettingsViewModel : ObservableObject
         set
         {
             if (value is null) return;
+            var wasStorage = ShowStorage;
             if (!Set(ref _selected, value)) return;
+            if (wasStorage) Storage.Left();
             OnPropertyChanged(nameof(SelectedTitle));
-            OnPropertyChanged(nameof(ShowPreviewGallery));
+            OnPropertyChanged(nameof(ShowAppearance)); OnPropertyChanged(nameof(ShowPreviewGallery));
             OnPropertyChanged(nameof(ShowModelConfiguration));
             OnPropertyChanged(nameof(ShowEmailRetrieval));
             OnPropertyChanged(nameof(ShowWebBrowsing));
@@ -121,8 +146,19 @@ public sealed class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowPrivacy));
             OnPropertyChanged(nameof(ShowReader));
             OnPropertyChanged(nameof(ShowGeneral));
+            OnPropertyChanged(nameof(ShowNotifications));
+            OnPropertyChanged(nameof(ShowShortcuts));
+            OnPropertyChanged(nameof(ShowSoftware));
+            OnPropertyChanged(nameof(ShowOffline));
+            OnPropertyChanged(nameof(ShowStorage));
             OnPropertyChanged(nameof(ShowPlaceholder));
             if (ShowReader) Reader.Refresh();
+            // the facts are read again each time, so a file taken away since shows as not included
+            if (ShowSoftware) Software.Opened();
+            // read again each time, so a switch turned elsewhere and the last times are current
+            if (ShowOffline) Offline.Opened();
+            // the sizes are counted again each time, in the background (design 45, 1-7 A)
+            if (ShowStorage) Storage.Opened();
             // the outbound record is read when its section is opened, so it is current
             if (ShowPrivacy)
             {
@@ -140,7 +176,8 @@ public sealed class SettingsViewModel : ObservableObject
     public string SelectedTitle => _selected?.Title ?? string.Empty;
 
     /// <summary>The interface gallery replaces the placeholder for 界面配置 only.</summary>
-    public bool ShowPreviewGallery => _selected?.Key == "Section.Appearance";
+    public bool ShowAppearance => _selected?.Key == "Section.Appearance";
+    public bool ShowPreviewGallery => ShowAppearance && _developerPreview;
 
     /// <summary>Model Configuration owns the only real form so far.</summary>
     public bool ShowModelConfiguration => _selected?.Key == "Section.Model";
@@ -159,13 +196,27 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>The generic placeholder only shows for sections with no form at all.</summary>
     public bool ShowPlaceholder =>
-        !ShowPreviewGallery && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy && !ShowReader && !ShowGeneral;
+        !ShowAppearance && !ShowModelConfiguration && !ShowEmailRetrieval && !ShowWebBrowsing && !ShowPortal && !ShowPrivacy && !ShowReader && !ShowGeneral
+        && !ShowNotifications && !ShowShortcuts && !ShowSoftware && !ShowOffline && !ShowStorage;
+
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        EnvCheck.ForgetSaid();
+        Model.ForgetSaid();
+        Reader.ForgetSaid();
+        EmailRetrieval.ForgetSaid();
+        Portal.ForgetSaid();
+        Privacy.ForgetSaid();
+        Storage.ForgetSaid();
+        Mcp.ForgetSaid();
+    }
 
     public void RefreshTitles()
     {
         foreach (var section in Sections) section.Refresh();
         OnPropertyChanged(nameof(SelectedTitle));
-        OnPropertyChanged(nameof(ShowPreviewGallery));
+        OnPropertyChanged(nameof(ShowAppearance)); OnPropertyChanged(nameof(ShowPreviewGallery));
         OnPropertyChanged(nameof(ShowModelConfiguration));
         OnPropertyChanged(nameof(ShowEmailRetrieval));
         OnPropertyChanged(nameof(ShowWebBrowsing));
@@ -173,8 +224,15 @@ public sealed class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPrivacy));
         OnPropertyChanged(nameof(ShowReader));
         OnPropertyChanged(nameof(ShowGeneral));
+        OnPropertyChanged(nameof(ShowNotifications));
+        OnPropertyChanged(nameof(ShowShortcuts));
+        OnPropertyChanged(nameof(ShowSoftware));
+        OnPropertyChanged(nameof(ShowOffline));
+        OnPropertyChanged(nameof(ShowStorage));
         OnPropertyChanged(nameof(ShowPlaceholder));
         EnvCheck.RefreshText();
+        Software.RefreshText();
+        Offline.RefreshText();
         Model.RefreshText();
         Reader.RefreshText();
         EmailRetrieval.RefreshText();

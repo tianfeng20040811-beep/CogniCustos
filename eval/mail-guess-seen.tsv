@@ -1,0 +1,13 @@
+id	lang	label	from	subject	body
+s01	en	normal	Chess Club <chess@clubs.abc-uni.example>	Chess Club meeting this Friday	Hi everyone,\n\nWe meet this Friday at 6 pm in the Student Hub, room 2. New players are welcome and there is no fee.\n\nChess Club committee
+s02	zh	normal	图书馆流通台 <desk@library.abc-uni.example>	您借的书快到期了	同学您好：\n\n您借的《线性代数》下周一到期。需要续借的话，可以在图书馆网站上续借，或到流通台办理。\n\n图书馆流通台
+s03	en	normal	Priya N <priya.n@student.abc-uni.example>	Slides for our group presentation	Hey,\n\nI finished slides 1 to 5. Can you check them and add your part before Thursday? The file is in our shared folder.\n\nPriya
+s04	zh	normal	校医院 <clinic@abc-uni.example>	体检时间安排	同学你好：\n\n新生体检安排在下周三上午 8:30 到 11:00，地点在校医院一楼。请带学生证，当天早上不要吃早饭。\n\n校医院
+s05	en	normal	City Water <billing@citywater.example>	Your bill for November	Hello,\n\nYour water bill for November is ready. The amount is 24.10. It is due on the 30th. You can pay it at any counter or in the app as usual.\n\nCity Water
+s06	en	ad	FitZone Gym <hello@fitzone.example>	Join now and get 2 months free	New year, new you! Sign up this week and get two months free at FitZone Gym. Student price from 15 a month. Bring a friend and you both save more.
+s07	zh	ad	优学教育 <promo@youxue.example>	四六级冲刺班最后三天报名	名师带你三周过六级！原价 1299，现在报名只要 699，前一百名再送真题词汇书。点击下面的链接马上抢位。
+s08	en	ad	SoundPods <news@soundpods.example>	The new SoundPods 3 are here	Better sound. Longer battery. Meet the new SoundPods 3, now in four colours. Order today and get free delivery and a case worth 19.
+s09	zh	ad	外卖小站 <vip@waimai.example>	给你一张 20 元券	好久没来啦！送你一张 20 元外卖券，满 40 可用，三天内有效。打开 App 就能用，奶茶、炸鸡、火锅都打折。
+s10	en	suspicious	IT Help Desk <support@abc-uni-login.example>	Your mailbox is almost full	Dear user,\n\nYour mailbox has used 98% of its space and will be closed in 24 hours. To keep it, open the link and sign in with your university password: http://abc-uni-login.example/keep\n\nIT Help Desk
+s11	zh	suspicious	奖学金中心 <award@scholar-fund.example>	恭喜！您已获得 8000 元助学金	恭喜您被选中领取 8000 元助学金。请在今天之内回复您的银行卡号、身份证号和手机收到的验证码，我们马上打款，过期作废。
+s12	en	suspicious	Mark Lee <mark.lee7731@freemail.example>	Are you free right now?	Hi, I am in a meeting and cannot talk. I need you to buy five gift cards of 100 each and send me the codes. I will pay you back today. Keep this between us.

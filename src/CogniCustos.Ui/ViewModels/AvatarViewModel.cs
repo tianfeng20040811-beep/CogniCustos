@@ -136,7 +136,7 @@ public sealed class AvatarViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null)
@@ -201,7 +201,7 @@ public sealed class AvatarViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null)
@@ -224,7 +224,7 @@ public sealed class AvatarViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null)

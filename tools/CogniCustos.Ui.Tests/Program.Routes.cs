@@ -63,6 +63,8 @@ internal static partial class Program
                 Console.WriteLine($"      {language}: {line} | {RouteText.Basis(route)}");
                 Check(line == expected && !line.Contains('!'), $"the line reads '{line}'");
                 Check(RouteText.Basis(route).Contains(Localizer.Get("Assistant.Route.Basis.mail-rule")), $"the basis reads '{RouteText.Basis(route)}'");
+                var one = RouteText.Line(route with { Count = 1 }, stamp);   // 12-24: "1 emails listed"
+                Check(one.EndsWith(language == Localizer.English ? " · 1 email listed" : " · 列了 1 封邮件", StringComparison.Ordinal), $"with one mail the line reads '{one}'");
             }
 
             Localizer.SetLanguage(Localizer.English);
@@ -141,7 +143,9 @@ internal static partial class Program
             var guide = Path.Combine(dir!.FullName, "docs", "user-guide");
             var resources = Path.Combine(dir.FullName, "src", "CogniCustos.Ui", "Resources");
             HashSet<string> Values(string file) => Regex.Matches(File.ReadAllText(Path.Combine(resources, file)), "<x:String x:Key=\"[^\"]+\">([^<]*)</x:String>")
-                .Select(m => System.Net.WebUtility.HtmlDecode(m.Groups[1].Value)).ToHashSet(StringComparer.Ordinal);
+                .Select(m => System.Net.WebUtility.HtmlDecode(m.Groups[1].Value))
+                .SelectMany(v => Regex.Match(v, "^([^：:{]+)(?:：|: )") is { Success: true } lead ? new[] { v, lead.Groups[1].Value } : [v, v.Replace("{0}", "…")]) // the words a line starts with ("依据：…"), a button with a number in it ("做 … 张卡")
+                .ToHashSet(StringComparer.Ordinal);
             var zh = Values("Lang.zh.axaml");
             var en = Values("Lang.en.axaml");
             var zhFiles = Directory.GetFiles(Path.Combine(guide, "zh"), "*.md").Select(Path.GetFileName).Order().ToList();
@@ -154,6 +158,13 @@ internal static partial class Program
             foreach (var file in Directory.GetFiles(Path.Combine(guide, "en"), "*.md"))
                 foreach (Match m in Regex.Matches(File.ReadAllText(file), @"\*\*([^*]+)\*\*"))
                     if (!en.Contains(m.Groups[1].Value)) wrong.Add($"{Path.GetFileName(file)}: **{m.Groups[1].Value}**");
+            // 5-4 R4: the README put beside a copied data folder names the same buttons
+            var move = File.ReadAllText(Path.Combine(dir.FullName, "src", "CogniCustos.Core", "DataMove.cs"));
+            var readMe = move[move.IndexOf("public static string ReadMe(", StringComparison.Ordinal)..];
+            readMe = readMe[..readMe.IndexOf("\"\"\",", StringComparison.Ordinal)];
+            var named = Regex.Matches(readMe, "「([^」]+)」").Select(m => m.Groups[1].Value).ToList();
+            Check(named.Count >= 5, "the README of a copied folder was not found");
+            wrong.AddRange(named.Where(n => !zh.Contains(n)).Select(n => $"DataMove.ReadMe: 「{n}」"));
             Check(wrong.Count == 0, "names not in the language files: " + string.Join(" | ", wrong));
         });
 
@@ -281,7 +292,7 @@ internal static partial class Program
 
             string[] known = ["slash", "plan-request", "howto-app", "howto-guide", "change-request", "question", "statement-with-time", "small-talk",
                 "model", "undecided", "picture", "picture-only", "frame-ask", "frame-chat", "frame-change", "frame-add", "frame-supply", "frame-pick",
-                "frame-cancel", "frame-light", "frame-failed", "frame-c1", "frame-c1-one", "guide-pick", "text-back"];
+                "frame-cancel", "frame-light", "frame-failed", "frame-c1", "frame-c1-one", "frame-day", "guide-pick", "text-back"];
             Check(acts.Count >= 7 && known.All(bases.Contains), "the scan of Core missed bases: " + string.Join(", ", known.Where(k => !bases.Contains(k))));
 
             var was = Localizer.Current;
@@ -299,10 +310,10 @@ internal static partial class Program
                             failing.Add($"{lang}: no words for {basis}");
                         var tip = RouteText.Basis(new AnswerRoute("planner", "", Basis: basis, ClassifierModel: "ollama:qwen2.5:3b"));
                         if (tip.Contains('!')) failing.Add($"{lang}: {basis} -> '{tip}'");
-                        var readByModel = basis is "guide-pick" or "text-back" || basis.StartsWith("frame-", StringComparison.Ordinal) && basis is not ("frame-light" or "frame-failed");
+                        var readByModel = basis is "guide-pick" or "text-back" || basis.StartsWith("frame-", StringComparison.Ordinal) && basis is not ("frame-light" or "frame-failed" or "frame-day");
                         if (readByModel && (!tip.Contains("qwen2.5:3b") || tip.StartsWith(byRule, StringComparison.Ordinal)))
                             failing.Add($"{lang}: {basis} must name the model that read it: '{tip}'");
-                        if (basis is "frame-light" or "frame-failed" && !tip.StartsWith(byRule, StringComparison.Ordinal))
+                        if (basis is "frame-light" or "frame-failed" or "frame-day" && !tip.StartsWith(byRule, StringComparison.Ordinal))
                             failing.Add($"{lang}: {basis} was sorted by rule: '{tip}'");
                     }
                 }

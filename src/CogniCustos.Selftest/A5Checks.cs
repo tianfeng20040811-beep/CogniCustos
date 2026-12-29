@@ -163,7 +163,7 @@ internal static partial class Program
                 if (UserVersion(db) != 19) problems.Add("not back to v19");
                 store = new SqliteScheduleStore(db);
                 store = new SqliteScheduleStore(db);
-                if (UserVersion(db) != SqliteSchema.Version || SqliteSchema.Version != 20) problems.Add($"version {UserVersion(db)}, schema {SqliteSchema.Version}");
+                if (UserVersion(db) != SqliteSchema.Version) problems.Add($"version {UserVersion(db)}, schema {SqliteSchema.Version}");   // 52 §4: no fixed number, later steps add versions
 
                 var withLink = await store.AddAsync("2026-12-17", "17:30", "19:00", "ABC123 Week 12", null, link: WebexLink);
                 var bad = await store.AddAsync("2026-12-18", "09:00", "10:00", "ABC123 file link", null, link: "file:///C:/notes/week12.html");
@@ -382,6 +382,38 @@ internal static partial class Program
             foreach (var p in problems) Console.WriteLine("      " + p);
             return problems.Count == 0;
         });
+        await Check("check before a send, the rules: a phone number, a card, an identity number, a key and a student number are found and masked, in Chinese and in English; dates, hours, rooms and course codes are not", async () =>
+        {
+            await Task.CompletedTask;
+            var problems = new List<string>();
+            // made-up numbers; the card is a payment provider's published test number, and the keys are put together here
+            const string Card = "4111 1111 1111 1111";
+            foreach (var (text, kind, secret) in new[]
+            {
+                ("我的电话是 13900000000，晚上打给我", "phone_cn", "13900000000"), ("call me on 012-345 6789", "phone", "012-345 6789"), ("我的号码+60123456789", "phone", "+60123456789"),
+                ("银行卡号 " + Card + " 帮我记着", "card", Card), ("my card is 4111-1111-1111-1111, thanks", "card", "4111-1111-1111-1111"), ("卡号4111111111111111", "card", "4111111111111111"),
+                ("我的身份证是 000101-07-0000", "ic_number", "000101-07-0000"), ("IC no 000101070000", "ic_number", "000101070000"),
+                ("the key is sk-" + new string('a', 20), "api_key", "sk-" + new string('a', 20)), ("密钥 ghp_" + new string('b', 24) + " 别外传", "api_key", "ghp_" + new string('b', 24)), ("AKIA" + new string('Q', 16), "api_key", "AKIA" + new string('Q', 16)),
+                ("我的学号是 123456", "student_id", "123456"), ("matric number: 1234567", "student_id", "1234567"), ("my matric number is 123456", "student_id", "123456"), ("my student number is 123456, Year 3", "student_id", "123456"), ("Student ID no. 1234567", "student_id", "1234567"),
+                ("nombor matrik saya ialah 123456", "student_id", "123456"), ("No. Matrik: 123456", "student_id", "123456"), ("matric no 123456 please", "student_id", "123456"), ("学号是：123456", "student_id", "123456"),
+                ("+60 12-345 6789 is my number", "phone", "+60 12-345 6789"), ("+60-12-3456789", "phone", "+60-12-3456789"), ("我的手机 139 0000 0000", "phone_cn", "139 0000 0000"), ("+86 139-0000-0000", "phone_cn", "+86 139-0000-0000"), ("write to aina@example.com", "email", "aina@example.com"),
+                ("验证码是 482913", "otp", "482913"), ("我的密码是 abcd1234", "password", "abcd1234"),
+            })
+            {
+                if (SensitiveContentChecker.Find(text) is not [{ } one] || one.Kind != kind || one.Value.Trim(' ', '-') != secret) problems.Add($"{text}: {string.Join(", ", SensitiveContentChecker.Find(text).Select(f => f.Kind + "=" + f.Value))}");
+                if (!SensitiveContentChecker.CheckRules(text).Flagged) problems.Add("not stopped: " + text);
+                if (SensitiveContentChecker.Redact(text) is var masked && (masked.Contains(secret, StringComparison.Ordinal) || SensitiveContentChecker.RedactForSending(text) is var sent && (sent.Contains(secret, StringComparison.Ordinal) || !sent.Contains(SensitiveContentChecker.Placeholder(kind), StringComparison.Ordinal)))) problems.Add($"still there: {masked} | {SensitiveContentChecker.RedactForSending(text)}");
+            }
+
+            foreach (var text in new[]
+            {
+                "小组会 2026-12-28 14:00-16:00 在 DK A", "ABC123 final exam 8/1/2027 9:00 am, room 301", "第 12 周到第 15 周，占 20%，满分 100", "The quiz is on 6 January 2027 from 09:00 to 10:30.", "密码学是一门学科", "the password policy changed", "our student id cards", "电话会议改到三点", "Chapter 13 has 45 pages and 1200 words", "matrices of 1200000 numbers", "student numbers rose to 120000 last year", "the matric card office is in block B2", "2026 1228 小组会", "Weeks 13 to 14, 2026/2027"
+            })
+                if (SensitiveContentChecker.CheckRules(text).Flagged) problems.Add($"nothing personal: {text}: {string.Join(", ", SensitiveContentChecker.Find(text).Select(f => f.Kind + "=" + f.Value))}");
+            foreach (var p in problems) Console.WriteLine("      " + p);
+            return problems.Count == 0;
+        });
+
         await Check("links (26 R7, R8, R11, R12, R22): pasted and picture text: the link by the date, the online place, the keys after place, the program's sentence, the 原文 line masked", async () =>
         {
             var problems = new List<string>();
@@ -667,7 +699,7 @@ internal static partial class Program
                 Console.WriteLine($"      english [{english.Route?.Kind}] '{All(english)}'; chinese [{chinese.Route?.Kind}] '{All(chinese)}'; change '{All(change)}'");
                 return english.Route?.Kind == "how-to" && chinese.Route?.Kind == "how-to"
                        && !Said(english) && !Said(chinese)
-                       && english.Answer.Contains("while the app is open") && chinese.Answer.Contains("程序开着的时候出现")
+                       && english.Answer.Contains("with the app open") && chinese.Answer.Contains("程序开着的时候出现")
                        && Said(change) && !change.Answer.Contains("已经改到");
             }
             finally
@@ -904,7 +936,7 @@ internal static partial class Program
             return path;
         }
 
-        await Check("thunderbird 12-11 ①: three mails then a 5 MB one with an attachment: all 4 read, the big one has its subject, sender and text, marked truncated", () =>
+        await Check("thunderbird 12-11 ①: three mails then a 5 MB one with an attachment: all 4 read, the big one has its subject, sender and text, and its words count as whole", () =>
         {
             var base64 = string.Join("\r\n", Enumerable.Repeat(new string('Q', 76), 5 * 1024 * 1024 / 78));
             var path = MboxFile("tb-big", MadeUpMail(1, "Week 10 notes", "Notes for week 10.") + MadeUpMail(2, "Week 11 notes", "Notes for week 11.")
@@ -914,7 +946,7 @@ internal static partial class Program
                 var mails = ThunderbirdMail.ReadRecentParsed(path, 20, out var bad);
                 var big = mails.FirstOrDefault();
                 Console.WriteLine($"      {mails.Count} mails, unreadable {bad}; newest '{big?.Subject}' from {big?.From.Address} truncated {big?.BodyTruncated} body '{big?.Body[..Math.Min(40, big.Body.Length)]}'");
-                return Task.FromResult(mails.Count == 4 && bad == 0 && big is { Subject: "ABC123 slides for week 12", BodyTruncated: true }
+                return Task.FromResult(mails.Count == 4 && bad == 0 && big is { Subject: "ABC123 slides for week 12", BodyTruncated: false }
                                        && big.From.Address == "office4@example.edu" && big.Body.Contains("the class moves to DK2"));
             }
             finally { File.Delete(path); }

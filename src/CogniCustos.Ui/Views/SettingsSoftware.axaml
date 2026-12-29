@@ -1,0 +1,75 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.SettingsSoftware"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 45, 1-7 B: 程序详情, in its own file (design 52, section 4). Four facts of this copy and one press that copies them for
+       a message; the licences and the source beside the program, each row saying so when this version does not include it; a
+       link to 检查这台电脑, which lives in 通用. No filled button: nothing here is the page's one main thing (design 53, row 3). -->
+  <UserControl.Styles>
+    <Style Selector="TextBlock.softwareLabel">
+      <Setter Property="FontSize" Value="13.5" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+      <Setter Property="Margin" Value="0,5,24,5" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.softwareValue">
+      <Setter Property="FontSize" Value="13.5" />
+      <Setter Property="Foreground" Value="{DynamicResource Text1}" />
+      <Setter Property="Margin" Value="0,5,0,5" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </UserControl.Styles>
+
+  <ScrollViewer Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto" DataContext="{Binding Settings.Software}">
+    <StackPanel Spacing="16" Grid.IsSharedSizeScope="True" x:DataType="vm:SoftwareViewModel">
+      <TextBlock Name="SoftwareNote" Classes="caption" Text="{DynamicResource Software.Note}" TextWrapping="Wrap" />
+
+      <Grid Name="SoftwareFactsTable" RowDefinitions="Auto,Auto,Auto,Auto">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" SharedSizeGroup="SoftwareLabel" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.Row="0" Classes="softwareLabel" Text="{DynamicResource Software.Version}" />
+        <TextBlock Grid.Row="0" Grid.Column="1" Name="SoftwareVersion" Classes="softwareValue" Text="{Binding VersionText}" />
+        <TextBlock Grid.Row="1" Classes="softwareLabel" Text="{DynamicResource Software.Commit}" />
+        <TextBlock Grid.Row="1" Grid.Column="1" Name="SoftwareCommit" Classes="softwareValue" Text="{Binding CommitText}" />
+        <TextBlock Grid.Row="2" Classes="softwareLabel" Text="{DynamicResource Software.PackDate}" />
+        <TextBlock Grid.Row="2" Grid.Column="1" Name="SoftwarePackDate" Classes="softwareValue" Text="{Binding PackDateText}" />
+        <TextBlock Grid.Row="3" Classes="softwareLabel" Text="{DynamicResource Software.DataVersion}" />
+        <TextBlock Grid.Row="3" Grid.Column="1" Name="SoftwareDataVersion" Classes="softwareValue" Text="{Binding DataVersionText}" />
+      </Grid>
+
+      <Button Name="SoftwareCopy" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Software.Copy}" Command="{Binding CopyCommand}" />
+
+      <Border Height="1" Background="{DynamicResource Hairline}" />
+
+      <Grid Name="SoftwareFiles" RowDefinitions="Auto,Auto">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" SharedSizeGroup="SoftwareLabel" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.Row="0" Classes="softwareLabel" Text="{DynamicResource Software.Notices}" />
+        <Panel Grid.Row="0" Grid.Column="1" Margin="0,4">
+          <Button Name="SoftwareOpenNotices" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Software.Open}"
+                  Command="{Binding OpenNoticesCommand}" IsVisible="{Binding HasNotices}" />
+          <TextBlock Name="SoftwareNoNotices" Classes="softwareValue" Foreground="{DynamicResource Text2}" Text="{DynamicResource Software.NotIncluded}"
+                     IsVisible="{Binding !HasNotices}" />
+        </Panel>
+        <TextBlock Grid.Row="1" Classes="softwareLabel" Text="{DynamicResource Software.Source}" />
+        <Panel Grid.Row="1" Grid.Column="1" Margin="0,4">
+          <Button Name="SoftwareOpenSource" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Software.OpenFolder}"
+                  Command="{Binding OpenSourceCommand}" IsVisible="{Binding HasSource}" />
+          <TextBlock Name="SoftwareNoSource" Classes="softwareValue" Foreground="{DynamicResource Text2}" Text="{DynamicResource Software.NotIncluded}"
+                     IsVisible="{Binding !HasSource}" />
+        </Panel>
+      </Grid>
+
+      <TextBlock Name="SoftwareStatus" Classes="softwareValue" Text="{Binding Status}" IsVisible="{Binding HasStatus}" />
+
+      <Button Name="SoftwareComputerCheck" Classes="textLink" HorizontalAlignment="Left" Content="{DynamicResource Software.ComputerCheck}"
+              Command="{Binding ComputerCheckCommand}" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

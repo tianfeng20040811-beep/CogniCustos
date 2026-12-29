@@ -9,7 +9,23 @@ public sealed partial class RuntimeShellDataSource
     public PortalFilesInfo PortalFiles()
     {
         var (root, isDefault, courses) = _rt.PortalFolders();
-        return new PortalFilesInfo(root, isDefault, courses.Select(c => new PortalCourseFolder(c.Code, c.Name, c.Folder, c.Chosen)).ToList());
+        var (only, unknown) = _rt.PortalCoursesRead();
+        return new PortalFilesInfo(root, isDefault, courses.Select(c => new PortalCourseFolder(c.Code, c.Name, c.Folder, c.Chosen) { Read = c.Read, Here = c.Here }).ToList())
+        {
+            Only = only, OnlyUnknown = unknown,
+        };
+    }
+
+    public async Task<IReadOnlyList<string>?> PortalFindCoursesAsync()
+    {
+        var seed = PortalStatus().SavedSeed;
+        return seed.Length == 0 ? null : await Task.Run(() => _rt.Portal.FindCoursesAsync(seed));
+    }
+
+    public string? SetPortalCoursesRead(string typed)
+    {
+        _rt.SetPortalCoursesRead(typed);
+        return null;
     }
 
     public string? SetPortalFilesRoot(string? folder) => _rt.SetPortalFilesRoot(folder);

@@ -111,6 +111,12 @@ public sealed record ReaderActionResult(
     public bool IsOk => Status == ReaderActionStatus.Ok;
 }
 
+/// <summary>Design 27, R26: a rectangle on a page, in parts of its width and height (0..1).</summary>
+public readonly record struct PageArea(double X0, double Y0, double X1, double Y1);
+
+/// <summary>Design 23, S10: the answer to a typed question, with what stands under it, as <see cref="ReaderActionResult"/> has them.</summary>
+public sealed record ReaderAnswer(string Text, string Note = "", string TranslateTo = "", string ModelId = "", bool Cloud = false);
+
 /// <summary>Design 27, R25: how one point stands against the page.</summary>
 public static class ReaderEvidenceStates
 {
@@ -118,6 +124,9 @@ public static class ReaderEvidenceStates
     public const string Found = "found";
     public const string NotFound = "not-found";
     public const string Repeated = "repeated";
+
+    /// <summary>Design 43, R10: another language than the page; the sentence may be the one, the words cannot be matched.</summary>
+    public const string Possible = "possible";
 }
 
 /// <summary>Design 27, R27: E3, E3 with E4, or E5.</summary>
@@ -137,6 +146,7 @@ public sealed record ReaderEvidenceResult(IReadOnlyList<ReaderEvidencePoint> Poi
 {
     public int Found => Points.Count(p => p.State == ReaderEvidenceStates.Found);
     public int Asked => Points.Count;
+    public int Possible => Points.Count(p => p.State == ReaderEvidenceStates.Possible);
     public int NotLookedUp => Points.Count(p => p.State == ReaderEvidenceStates.NotAsked);
 }
 
@@ -177,10 +187,14 @@ public static class ReaderActionValidation
 }
 
 /// <summary>Design 33, 5.2: what one node card asks for. <see cref="Path"/> is "root › branch › node" (the added root left out).</summary>
-public sealed record ReaderNodeRequest(int Page, string Excerpt, string Path, bool Cloud, string ModelId = "");
+/// <see cref="Box"/> is where the map was drawn from: on a scanned page the words read there are the only ones there are.
+public sealed record ReaderNodeRequest(int Page, string Excerpt, string Path, bool Cloud, string ModelId = "",
+    (double X0, double Y0, double X1, double Y1) Box = default, string Language = "");
 
-/// <summary>Design 33, R14–R15: one point of the card and its source sentence; <see cref="Found"/>: the sentence is on the page.</summary>
-public sealed record ReaderNodePoint(string Text, string Quote, bool Found);
+/// <summary>Design 33, R14–R15: one point of the card and its source sentence; <see cref="Found"/>: the sentence is on the page. Design 43:
+/// <see cref="Possible"/>, it is on the page in another language than the point, and the program cannot tell that it says the same.</summary>
+/// <param name="FromPage">12-24, F25: the page's own sentence, listed because the model wrote names only.</param>
+public sealed record ReaderNodePoint(string Text, string Quote, bool Found, bool Possible = false, bool FromPage = false);
 
 /// <summary>Design 33: how a node card's run ended (K4–K6).</summary>
 public static class ReaderNodeStatuses
@@ -188,6 +202,9 @@ public static class ReaderNodeStatuses
     public const string Ok = "ok";
     public const string Empty = "empty";
     public const string TimedOut = "timed-out";
+
+    /// <summary>12-24, F25: names only came, or nothing in the form asked for; not kept, so the next click asks again.</summary>
+    public const string NoSentence = "no-sentence";
     public const string Failed = "failed";
 }
 
@@ -195,4 +212,7 @@ public static class ReaderNodeStatuses
 public sealed record ReaderNodeResult(string Status, IReadOnlyList<ReaderNodePoint> Points, string Message, bool LanguageOff)
 {
     public int Found => Points.Count(p => p.Found);
+
+    /// <summary>12-24, F25: nothing here was written by the model; the lines are the page's.</summary>
+    public bool IsFromPage => Points.Count > 0 && Points.All(p => p.FromPage);
 }

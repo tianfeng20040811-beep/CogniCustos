@@ -322,18 +322,18 @@ public sealed partial class RuntimeShellDataSource
     // ---------- reading ----------
 
     /// <summary>
-    /// One read of the saved address on the thread pool: the portal's own site only, at most 24 pages and 60
+    /// One read of the saved address on the thread pool: the portal's own site only, at most 96 pages and 240
     /// requests, 300-500 ms between requests. Pages read are reported as they come. Every problem comes back
     /// in the result; a cancelled read stages nothing.
     /// </summary>
     public Task<PortalReadResult> PortalReadAsync(IProgress<PortalReadProgress>? progress = null,
-        CancellationToken ct = default) => ReadPortalAsync(progress, ct, auto: false);
+        CancellationToken ct = default) => ReadPortalAsync(progress, ct, PortalTrigger.Manual);
 
     /// <summary>The daily read (design 03, F15): the same read, marked automatic in the record (DR-8).</summary>
     public Task<PortalReadResult> PortalAutoReadAsync(IProgress<PortalReadProgress>? progress = null,
-        CancellationToken ct = default) => ReadPortalAsync(progress, ct, auto: true);
+        CancellationToken ct = default) => ReadPortalAsync(progress, ct, PortalTrigger.Auto);
 
-    private async Task<PortalReadResult> ReadPortalAsync(IProgress<PortalReadProgress>? progress, CancellationToken ct, bool auto)
+    private async Task<PortalReadResult> ReadPortalAsync(IProgress<PortalReadProgress>? progress, CancellationToken ct, string trigger)
     {
         var started = DateTime.Now;
         var seed = SavedPortalSeed();
@@ -353,12 +353,12 @@ public sealed partial class RuntimeShellDataSource
 
         var pages = progress is null
             ? null
-            : new PortalRelay<PortalCrawlProgress>(p => progress.Report(new PortalReadProgress(p.PagesRead, p.MaxPages)));
+            : new PortalRelay<PortalCrawlProgress>(p => progress.Report(new PortalReadProgress(p.PagesRead, p.MaxPages) { Known = p.Known }));
 
         PortalScanOutcome outcome;
         try
         {
-            outcome = await Task.Run(() => _rt.Portal.ScanAsync(seed, new PortalScanOptions(pages, Auto: auto), ct), CancellationToken.None);
+            outcome = await Task.Run(() => _rt.Portal.ScanAsync(seed, new PortalScanOptions(pages, Trigger: trigger), ct), CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
@@ -389,6 +389,11 @@ public sealed partial class RuntimeShellDataSource
             SkippedOverdue = counts.SkippedOverdue,
             SkippedSubmitted = counts.SkippedSubmitted,
             GoneHeld = counts.GoneHeld,
+            Submitted = counts.Submitted,
+            OtherCourses = counts.OtherCourses,
+            PagesLeft = outcome.PagesLeft,
+            CoursesNotFound = outcome.CoursesNotFound,
+            CoursesSeen = outcome.CoursesSeen,
         };
     }
 
@@ -479,22 +484,25 @@ public sealed partial class RuntimeShellDataSource
     {
         if (count <= 0 || _rt.Portal.Log is not { } log) return [];
         return log.Recent(count)
-            .Select(r => new PortalAccessRow(r.At.LocalDateTime, r.Action, r.Host, r.Path, r.FileName, r.Result, r.Auto))
+            .Select(r => new PortalAccessRow(r.At.LocalDateTime, r.Action, r.Host, r.Path, r.FileName, r.Result, r.Auto, r.Chat))
             .ToList();
     }
+
+    public bool HasUpgradeBackup => _rt.HasUpgradeBackup;
 
     /// <summary>Design 39, Z3 (R1).</summary>
     public ReadTextInfo ReadTextStored()
     {
         var counts = _rt.ReadTextStored();
-        return new ReadTextInfo(counts.Mails, counts.Pages);
+        return new ReadTextInfo(counts.Mails, counts.Pages, counts.Files, counts.FileBytes, counts.FilesKept, counts.Copies); // design 55, R29
     }
 
     /// <summary>Design 39, Z3 (R2, R5).</summary>
     public ReadTextClearResult ClearReadText(string marker)
     {
         var outcome = _rt.ClearReadText(marker);
-        return new ReadTextClearResult(outcome.Ok, outcome.Busy, outcome.Cleared.Mails, outcome.Cleared.Pages);
+        var c = outcome.Cleared;
+        return new ReadTextClearResult(outcome.Ok, outcome.Busy, c.Mails, c.Pages, c.Files, c.FileBytes, c.FilesKept, outcome.Left, c.Copies, c.CopiesLeft); // design 55, R29
     }
 
     /// <summary>清空记录: every request row goes; the last read and the waiting cards' facts stay.</summary>
@@ -618,6 +626,7 @@ public sealed partial class RuntimeShellDataSource
             PortalStagedKind.File => PortalCardKind.File,
             PortalStagedKind.Gone => PortalCardKind.Gone,
             PortalStagedKind.Mismatch => PortalCardKind.Mismatch,
+            PortalStagedKind.Submitted => PortalCardKind.Submitted,
             _ => PortalCardKind.NewDeadline,
         },
         facts.Title,
@@ -660,6 +669,7 @@ public sealed partial class RuntimeShellDataSource
             BuiltinTools.TargetTasksUpdate or PlannerTools.TargetScheduleUpdate => PortalCardKind.TimeChanged,
             PortalProposals.TargetFile => PortalCardKind.File,
             PortalProposals.TargetArchive => PortalCardKind.Gone,
+            BuiltinTools.TargetTasksComplete => PortalCardKind.Submitted,
             _ => PortalCardKind.NewDeadline,
         };
         var calendar = target is PlannerTools.TargetScheduleAdd or PlannerTools.TargetScheduleUpdate;
@@ -683,7 +693,7 @@ public sealed partial class RuntimeShellDataSource
             // a payload that cannot be read still gets a card: the proposal's own title stands in
         }
 
-        title = string.IsNullOrWhiteSpace(title) ? proposal.Title : title;
+        title = string.IsNullOrWhiteSpace(title) ? StoredTitles.ShowCard(proposal.Title) : title;
         title = kind == PortalCardKind.File ? PortalDisplay.CleanDocumentTitle(title) : PortalDisplay.CleanTitle(title, null);
         return new PortalCardInfo(kind, title, null, null,
             kind is PortalCardKind.File or PortalCardKind.Gone ? null : ParseDue(due), ClockText(start), ClockText(end),

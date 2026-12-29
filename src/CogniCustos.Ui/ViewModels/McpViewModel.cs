@@ -100,6 +100,9 @@ public sealed class McpViewModel : ObservableObject
     }
 
     /// <summary>The words follow the language switch.</summary>
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid() => Message = string.Empty;
+
     public void Relocalize()
     {
         OnPropertyChanged(nameof(State));

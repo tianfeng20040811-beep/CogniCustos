@@ -1,0 +1,17 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.UpgradeCopyLine"
+             x:DataType="vm:UpgradeCopyNotice">
+  <!-- 12-24 (pending line 2640): after a clear, the copy from before an upgrade still has it; two presses delete the copy -->
+  <StackPanel Spacing="4" IsVisible="{Binding Shows}">
+    <TextBlock Name="UpgradeCopyText" Text="{Binding Text}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Polite" />
+    <TextBlock Name="UpgradeCopyWarn" Text="{DynamicResource Storage.UpgradeCopy.Warn}" IsVisible="{Binding Armed}"
+               FontSize="12.5" Foreground="{DynamicResource PendingInk}" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasCopy}">
+      <Button Name="UpgradeCopyDelete" Classes="mini" Classes.danger="{Binding Armed}" Content="{Binding Label}" Command="{Binding DeleteCommand}" />
+      <Button Name="UpgradeCopyCancel" Classes="mini" Content="{DynamicResource Dialog.Cancel}" IsVisible="{Binding Armed}" Command="{Binding CancelCommand}" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>

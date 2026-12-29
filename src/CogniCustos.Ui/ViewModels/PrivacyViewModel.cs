@@ -141,6 +141,11 @@ public sealed class PortalAccessItem
     public bool IsAuto => Row.Auto;
 
     public string AutoText => Localizer.Get("Privacy.Portal.Auto");
+
+    /// <summary>Design 48, 4-8 (R2): a row of a read the student asked for in the chat carries a grey "对话" tag.</summary>
+    public bool IsChat => Row.Chat;
+
+    public string ChatText => Localizer.Get("Privacy.Portal.Chat");
 }
 
 /// <summary>
@@ -190,7 +195,10 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     public ReadTextInfo ReadText => _readText;
 
     /// <summary>R5: nothing to clear, nothing to press.</summary>
-    public bool HasReadText => _readText.Total > 0;
+    public bool HasReadText => _readText.Any;
+
+    /// <summary>The copy from before an upgrade, said for as long as there is one (pending line 2640).</summary>
+    public UpgradeCopyNotice? Copy { get; set; }
 
     public string ReadTextNote => HasReadText ? string.Empty : Localizer.Get("Privacy.ClearRead.Empty");
 
@@ -208,6 +216,7 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
         OnPropertyChanged(nameof(ReadText));
         OnPropertyChanged(nameof(HasReadText));
         OnPropertyChanged(nameof(ReadTextNote));
+        Copy?.Look();
         ReadTextClearCommand.RaiseCanExecuteChanged();
     }
 
@@ -344,7 +353,7 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
         catch (Exception ex)
         {
             _rows = [];
-            _loadError = ex.Message;
+            _loadError = Localizer.Reason(ex);
         }
 
         Rebuild();
@@ -370,11 +379,18 @@ public sealed class PrivacyViewModel : ObservableObject, ILocalizedViewModel
     }
 
     /// <summary>The language changed: the same records, worded again (nothing is read again).</summary>
+    /// <summary>The reason a record could not be read is in the language before (12-24): read again, in the new one.</summary>
+    internal void ForgetSaid()
+    {
+        if (_loadError is not null) Refresh();
+    }
+
     public void RefreshText()
     {
         Rebuild();
         RebuildPortal();
         OnPropertyChanged(nameof(ReadTextNote));
+        Copy?.Reword();
         OnPropertyChanged(nameof(ModelCheckState));
     }
 

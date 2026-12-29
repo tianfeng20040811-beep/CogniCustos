@@ -15,6 +15,7 @@ internal static partial class Program
         public List<string> ChatUsers { get; } = [];
         public List<string> ChatSystems { get; } = [];
         public List<string> Others { get; } = [];
+        public List<string> OtherSystems { get; } = [];
         public string Id { get; init; } = "builtin:a1";
         public ModelRole Role => ModelRole.Reasoning;
         public bool IsAvailable => true;
@@ -31,6 +32,7 @@ internal static partial class Program
             if (!system.Contains("{\"action\"", StringComparison.Ordinal))
             {
                 Others.Add(user);
+                OtherSystems.Add(system);
                 return chat.Length > 0 ? chat[^1] : "";
             }
 
@@ -160,10 +162,24 @@ internal static partial class Program
                 ("status", "status"), ("analysis", "analysis"), ("class", "class"), ("bus", "bus"),
             };
             var wrong = pairs.Where(p => SearchTerms.Stem(p.Word) != p.Stem).Select(p => $"{p.Word}->{SearchTerms.Stem(p.Word)}").ToList();
-            // known limit: classes and class do not meet
-            var limit = SearchTerms.Stem("classes") != SearchTerms.Stem("class");
+            // design 50, C4: classes and class meet now (this line used to hold the known limit)
+            var meet = SearchTerms.Stem("classes") == SearchTerms.Stem("class");
             foreach (var w in wrong) Console.WriteLine("      " + w);
-            return Task.FromResult(wrong.Count == 0 && limit);
+            return Task.FromResult(wrong.Count == 0 && meet);
+        });
+
+        await Check("a1 plural: sses, shes, xes, ches and quizzes meet their singular; caches, niches and sizes keep the e (design 50, C4)", () =>
+        {
+            var pairs = new (string Plural, string Singular)[]
+            {
+                ("classes", "class"), ("hashes", "hash"), ("indexes", "index"), ("searches", "search"), ("quizzes", "quiz"),
+                ("caches", "cache"), ("sizes", "size"), ("niches", "niche"), ("aches", "ache"), ("avalanches", "avalanche"),
+                ("matches", "match"), ("boxes", "box"), ("addresses", "address"),
+            };
+            var apart = pairs.Where(p => SearchTerms.Stem(p.Plural) != SearchTerms.Stem(p.Singular))
+                .Select(p => $"{p.Plural}->{SearchTerms.Stem(p.Plural)} / {p.Singular}->{SearchTerms.Stem(p.Singular)}").ToList();
+            foreach (var w in apart) Console.WriteLine("      " + w);
+            return Task.FromResult(apart.Count == 0);
         });
 
         await Check("a1 plural: a model word in the singular finds the plural in an English page", async () =>
@@ -178,8 +194,13 @@ internal static partial class Program
                 // the model gives the singular of both words; the page has only plurals
                 var hits = await kb.SearchWidenedAsync("需求怎么收集", GlossaryMatch.None, ["requirement", "interview"], 3);
                 var other = await kb.SearchWidenedAsync("需求怎么收集", GlossaryMatch.None, ["budget", "invoice"], 3);
-                Console.WriteLine($"      singular words found {hits.Count}, unrelated words found {other.Count}");
-                return hits.Count == 1 && other.Count == 0;
+                // 12-29: the beginning of a word on the page ("print" on the page on the printer queue), and the thing named first ("circular, buffer, …" was 2 of 6 words); one word alone is none
+                kb.Import(new MaterialImport("Lecture 4.pdf", "material", null, ["A printer queue serves documents in the order they were sent. A circular buffer lets a fixed array hold a queue without moving items."]));
+                var begun = await kb.SearchWidenedAsync("打印机按什么顺序处理文件", GlossaryMatch.None, ["print", "order", "job", "scheduling", "spooler", "documents"], 3);
+                var first = await kb.SearchWidenedAsync("环形缓冲区有什么用", GlossaryMatch.None, ["circular", "buffer", "sliding", "window", "algorithm", "optimization"], 3);
+                var alone = await kb.SearchWidenedAsync("二叉搜索树怎么删", GlossaryMatch.None, ["binary", "tree", "search", "queue", "heap", "index"], 3);
+                Console.WriteLine($"      singular words found {hits.Count}, unrelated words found {other.Count}; begun {begun.Count}, named first {first.Count}, one word alone {alone.Count}");
+                return hits.Count == 1 && other.Count == 0 && begun.Count == 1 && begun[0].Text!.Contains("printer queue") && first.Count == 1 && first[0].Text!.Contains("circular buffer") && alone.Count == 0;
             }
             finally { Drop(own); }
         });
@@ -233,7 +254,8 @@ internal static partial class Program
             {
                 var model = new A1Model("", Says("第 6 周交。"));
                 var rt = Make(own, model, english: true, chinese: false);
-                var homework = await rt.ChatReplyAsync("ABC221 的作业什么时候交？");
+                var due = await rt.ChatReplyAsync("ABC221 的作业什么时候交？");   // read from the row of the plan since 12-25
+                var homework = await rt.ChatReplyAsync("ABC221 的小组汇报和期末考试怎么准备？");
                 var kb = rt.KnowledgeStore!;
                 var dorm = await kb.SearchWidenedAsync("ABC221 的宿舍申请什么时候截止", StudyGlossary.Match("ABC221 的宿舍申请什么时候截止", true, false), []);
 
@@ -242,13 +264,17 @@ internal static partial class Program
                 {
                     var model2 = new A1Model("", Says("In week 8."));
                     var rt2 = Make(own2, model2, english: false, chinese: true);
-                    var quiz = await rt2.ChatReplyAsync("When is the midterm quiz of XYZ110?");
+                    // for the week of a quiz the program reads the whole plan (12-24); what happens in it goes to the search
+                    var week = await rt2.ChatReplyAsync("When is the midterm quiz of XYZ110?");
+                    var quiz = await rt2.ChatReplyAsync("What happens in the midterm quiz of XYZ110?");
                     var same = await rt2.ChatReplyAsync("宿舍申请什么时候截止？");
                     var ok = homework.Sources.Select(s => s.Page).SequenceEqual(new int?[] { 2 }) && homework.Retrieval!.Contains("stage=glossary")
+                             && due.ByProgram && due.Answer.Contains('6') && due.Retrieval!.Contains("stage=program") && due.Sources.Any(s => s.Page == 2)
                              && dorm.Count == 0
+                             && week.Retrieval!.Contains("stage=program") && week.Sources.Any(s => s.Page == 2)
                              && quiz.Sources.Select(s => s.Page).SequenceEqual(new int?[] { 2 }) && quiz.Retrieval!.Contains("stage=glossary")
                              && same.Retrieval!.Contains("stage=none") && model2.KeywordCalls == 0;
-                    if (!ok) Console.WriteLine($"      {homework.Retrieval} {string.Join(",", homework.Sources.Select(s => s.Page))} dorm={dorm.Count} {quiz.Retrieval} {same.Retrieval} kw={model2.KeywordCalls}");
+                    if (!ok) Console.WriteLine($"      due: {due.Retrieval} {due.Answer} | {homework.Retrieval} {string.Join(",", homework.Sources.Select(s => s.Page))} dorm={dorm.Count} {quiz.Retrieval} {same.Retrieval} kw={model2.KeywordCalls} week={week.ByProgram} {week.Answer} {string.Join(",", week.Sources.Select(s => s.Page))} quiz={string.Join(",", quiz.Sources.Select(s => s.Page))}");
                     return ok;
                 }
                 finally { Drop(own2); }
@@ -267,7 +293,7 @@ internal static partial class Program
                 var chineseWords = new A1Model("用例建模，用例图", Says("不知道。"));
                 var none = await Make(Next(), chineseWords).ChatReplyAsync("用例建模讲了什么？");
                 var first = new A1Model("use case modelling", Says("第 9 周。"));
-                var firstPass = await Make(Next(), first).ChatReplyAsync("ABC221 的 Test 1 在第几周？");
+                var firstPass = await Make(Next(), first).ChatReplyAsync("requirements elicitation 是什么意思？");   // "Test 1 考什么" is read from the row of the plan now (12-25)
                 var far = new FarModel();
                 await Make(Next(), far).ChatReplyAsync("用例建模讲了什么？");
                 var off = new A1Model("use case modelling", Says("不知道。"));
@@ -290,8 +316,9 @@ internal static partial class Program
             try
             {
                 var slow = new A1Model("use case modelling", Says("不知道。")) { KeywordDelay = TimeSpan.FromSeconds(10) };
+                var rt = Make(own, slow);   // making the folder and its database takes 1 to 3 seconds when other checks run beside this one (12-17)
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var reply = await Make(own, slow).ChatReplyAsync("用例建模讲了什么？");
+                var reply = await rt.ChatReplyAsync("用例建模讲了什么？");
                 var seconds = clock.Elapsed.TotalSeconds;
                 var ok = reply.Sources.Count == 0 && seconds is > 5 and < 9 && reply.Answer.Length > 0;
                 if (!ok) Console.WriteLine($"      seconds={seconds:0.0} sources={reply.Sources.Count}");
@@ -351,7 +378,7 @@ internal static partial class Program
                 var quoted = new HeldModel("\"use case modelling\"", Says("第 3 周。"));
                 var fromOllama = await Make(Next(), quoted).ChatReplyAsync("用例建模是哪一周讲的？");
                 var chinese = new HeldModel("关系模型，关系代数", Says("In week 2."));
-                var relational = await Make(Next(), chinese, english: false, chinese: true).ChatReplyAsync("Which week covers the relational model?");
+                var relational = await Make(Next(), chinese, english: false, chinese: true).ChatReplyAsync("What do we learn about tuple calculus?");   // the relational model is in the glossary now
                 bool Found(ChatReply r) => r.Sources.Select(s => s.Page).SequenceEqual(new int?[] { 1 }) && r.Retrieval!.Contains("stage=model");
                 // Chinese material: C18 holds the words only. The widened search does not find this Chinese page from the model's words
                 // yet: its course code counts as English, so the question's own words stay in the coverage (C18 ②, open items)
@@ -410,8 +437,9 @@ internal static partial class Program
             try
             {
                 var slow = new HeldModel("use case modelling", Says("不知道。")) { Delay = TimeSpan.FromSeconds(10) };
+                var rt = Make(own, slow);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var reply = await Make(own, slow).ChatReplyAsync("用例建模是哪一周讲的？");
+                var reply = await rt.ChatReplyAsync("用例建模是哪一周讲的？");
                 var seconds = clock.Elapsed.TotalSeconds;
                 var ok = reply.Sources.Count == 0 && seconds is > 5 and < 9 && reply.Answer.Length > 0 && slow.Held.Count == 1;
                 Console.WriteLine($"      seconds={seconds:0.0} sources={reply.Sources.Count} {reply.Retrieval}");
@@ -438,7 +466,7 @@ internal static partial class Program
         {
             var cases = AnswerLanguage.Of("ABC221 的 Test 1 在第几周") == "zh" && AnswerLanguage.Of("What does 封装 mean?") == "en"
                         && AnswerLanguage.Of("explain 多态") == "zh" && AnswerLanguage.Of("好") == PromptLanguage.Code
-                        && AnswerLanguage.Of("How do I import a PDF?\n请看下面") == "en" && AnswerLanguage.Of("数据库") == "zh"
+                        && AnswerLanguage.Of("How do I import a PDF?\n请看下面") == "en" && AnswerLanguage.Of("数据库") == "zh" && AnswerLanguage.Of("FIFO 呢") == "zh" && AnswerLanguage.Of("and the TLB?") == "en"
                         && AnswerLanguage.Named("帮我翻成英文");
             var wrong = !AnswerLanguage.Wrong("ABC221 的 Test 1 在 Week 9。", "zh", "ABC221 的 Test 1 在第几周 Test 1 (15%) is in Week 9")
                         && AnswerLanguage.Wrong("The test is in week nine of the semester, worth fifteen percent.", "zh", "Test 1 在第几周")
@@ -453,7 +481,8 @@ internal static partial class Program
             // 12-10 ruling: a short Chinese answer to an English question is wrong; a Chinese how-to answer naming English
             // interface words is not; our own language line alone counts as empty, and is dropped when text follows
             const string guide = "\"Import material\"\nClick Knowledge in the left navigation, then Import, choose files, check the preview, then Add to knowledge base.";
-            var ruled = AnswerLanguage.Wrong("期末考试占60%。", "en", "What is the weight of the final exam?\n期末考试占 60%。")
+            var ruled = AnswerLanguage.Wrong("共享锁（S 锁）用于读，多个事务可以同时持有。排他锁（X 锁）用于写。", "en", "im confused about shared vs exclusive locks\n共享锁（S 锁）用来读，多个事务可以同时持有。排他锁（X 锁）用来写。")   // 12-25
+                        && AnswerLanguage.Wrong("期末考试占60%。", "en", "What is the weight of the final exam?\n期末考试占 60%。")
                         && !AnswerLanguage.Wrong("在左侧导航点 Knowledge，再点 Import，选好文件、看过预览后点 Add to knowledge base。", "zh", "怎么导入 PDF？\n" + guide)
                         && AnswerLanguage.WithoutOwnLine("回答语言：简体中文") == ""
                         && AnswerLanguage.WithoutOwnLine("  Answer language: English  ") == ""
@@ -528,10 +557,12 @@ internal static partial class Program
                 // no course code here: a course code with an empty knowledge base is answered by the program, not the model
                 const string Q2 = "What is the difference between a stack and a queue?";
                 var deReply = await Make(own, de, english: false).ChatReplyAsync(Q2);
-                var deOk = de.ChatUsers.Count == 2 && de.ChatUsers[1].EndsWith(AnswerLanguage.StrongLine("en", Q2), StringComparison.Ordinal)
+                // 12-17: the second try of an English question goes out under the short English instructions (the Chinese ones got Chinese again, 3B)
+                var deOk = de.ChatUsers.Count == 1 && de.Others.Count == 1 && de.Others[0].EndsWith(AnswerLanguage.StrongLine("en", Q2), StringComparison.Ordinal)
                            && deReply.Answer.Trim() == "The midterm quiz of XYZ110 is in week 8." && deReply.TranslateTo is null
                            // 12-14 ruling: the first request lists the tools, the retry has none
-                           && de.ChatSystems[0].Contains("kb.search", StringComparison.Ordinal) && !de.ChatSystems[1].Contains("kb.search", StringComparison.Ordinal);
+                           && de.ChatSystems[0].Contains("kb.search", StringComparison.Ordinal) && !de.OtherSystems[0].Contains("kb.search", StringComparison.Ordinal)
+                           && de.OtherSystems[0].StartsWith("You are the student's assistant.", StringComparison.Ordinal);
                 var ms = new A1Model("", Says(MsAnswer), Says("The quiz is in week 8."));
                 var msReply = await Make(own2, ms, english: false).ChatReplyAsync("Apakah beza antara tindanan dan baris gilir?");
                 var msOk = ms.ChatUsers.Count == 1 && msReply.Answer.Trim() == MsAnswer;

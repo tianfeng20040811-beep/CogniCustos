@@ -443,7 +443,7 @@ public sealed partial class ReaderViewModel
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null) Status = string.Format(Localizer.Get("Reader.Marks.NotSaved"), failure);

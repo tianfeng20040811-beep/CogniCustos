@@ -6,16 +6,40 @@ namespace CogniCustos.Core;
 /// </summary>
 public sealed partial class CogniCustosRuntime
 {
-    /// <summary>The root now, whether it is the default, and each known course with its folder.</summary>
-    public (string Root, bool IsDefault, IReadOnlyList<(string Code, string Name, string Folder, bool Chosen)> Courses) PortalFolders()
+    /// <summary>
+    /// The root now, whether it is the default, and each course the portal has now with its folder and whether it is read. A course the
+    /// portal had before stays only when the student chose a folder for it (12-29).
+    /// </summary>
+    public (string Root, bool IsDefault, IReadOnlyList<(string Code, string Name, string Folder, bool Chosen, bool Read, bool Here)> Courses) PortalFolders()
     {
         var settings = SettingsStore.Load(SettingsPath);
         var names = settings.PortalCourseNames ?? [];
         var chosen = settings.PortalCourseFolders ?? [];
-        var courses = names.Keys.Concat(chosen.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
-            .Select(code => (code, names.GetValueOrDefault(code) ?? code, Portal.FolderFor(code), chosen.ContainsKey(code)))
+        var only = settings.PortalCoursesRead ?? [];
+        var now = settings.PortalCoursesNow;
+        bool Here(string code) => now is null || now.Contains(code, StringComparer.OrdinalIgnoreCase);
+        var courses = names.Keys.Where(Here).Concat(chosen.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
+            .Select(code => (code, names.GetValueOrDefault(code) ?? code, Portal.FolderFor(code), chosen.ContainsKey(code),
+                PortalCourses.Wants(only, code, names.GetValueOrDefault(code)), Here(code)))
             .ToList();
         return (Portal.FilesRoot, string.IsNullOrWhiteSpace(settings.PortalFilesRoot), courses);
+    }
+
+    /// <summary>The courses to read as the student gave them ("CPT316, CAT304"; empty is every course), and the ones no course seen so far answers to.</summary>
+    public (string Text, IReadOnlyList<string> Unknown) PortalCoursesRead()
+    {
+        var settings = SettingsStore.Load(SettingsPath);
+        var only = settings.PortalCoursesRead ?? [];
+        var now = settings.PortalCoursesNow;
+        return (string.Join(", ", only), PortalCourses.NotFound(only,
+            (settings.PortalCourseNames ?? []).Where(c => now is null || now.Contains(c.Key, StringComparer.OrdinalIgnoreCase))));
+    }
+
+    /// <summary>Keeps the courses to read (12-29): codes or names with commas between them; nothing given is every course.</summary>
+    public void SetPortalCoursesRead(string? typed)
+    {
+        var only = PortalCourses.Split(typed);
+        SettingsStore.Save(SettingsPath, SettingsStore.Load(SettingsPath) with { PortalCoursesRead = only.Count == 0 ? null : only.ToList() });
     }
 
     /// <summary>
@@ -61,7 +85,7 @@ public sealed partial class CogniCustosRuntime
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return PromptLanguage.L($"这个文件夹写不进去：{ex.Message}", $"This folder cannot be written to: {ex.Message}");
+            return PromptLanguage.L($"这个文件夹写不进去：{PlainErrors.Say(ex)}。", $"This folder cannot be written to: {PlainErrors.Say(ex)}.", $"Folder ini tidak boleh ditulis: {PlainErrors.Say(ex)}.");
         }
     }
 }

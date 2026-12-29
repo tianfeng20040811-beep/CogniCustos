@@ -8,7 +8,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -28,6 +28,8 @@
     <!-- the app icon: shown in the window/taskbar (ico) and used by the host as the exe icon -->
     <AvaloniaResource Include="Assets\app.ico" />
     <AvaloniaResource Include="Assets\app.png" />
+    <!-- design 49, 5-5 R1: the icons travel with the program (scripts\icons\iconfont.py builds them), so Windows 10 and 11 draw the same -->
+    <AvaloniaResource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 
 </Project>

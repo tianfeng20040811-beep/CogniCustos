@@ -17,19 +17,52 @@ public static class PlannerTools
     /// <summary>Replace a calendar block with a corrected one; the old row is archived, never deleted.</summary>
     public const string TargetScheduleUpdate = "schedule.update";
 
+    /// <summary>Design 48, 4-4 R6: a notice says it is called off. The entry (or the task) goes to the archive, never deleted; the undo brings it back.</summary>
+    public const string TargetScheduleArchive = "schedule.archive";
+    public const string TargetTasksArchive = "tasks.archive";
+
     /// <summary>
-    /// The title a block is stored with. Blocks have no place column, so a stated place
-    /// travels at the end of the title; the payload keeps it as its own field ("place")
-    /// so the confirmation card can show it separately before anything is written.
+    /// A block's title with its place at the end, the way a model and a card read it ("标题（地点：X）", "title (place: X)").
+    /// Design 48, 4-10: the place is stored in its own column now (R1, R2); this is only how it is written out (R4).
     /// </summary>
-    public static string TitleWithPlace(string title, string? place) =>
-        string.IsNullOrWhiteSpace(place) ? title : PromptLanguage.L($"{title}（地点：{place.Trim()}）", $"{title} (place: {place.Trim()})");
+    public static string TitleWithPlace(string title, string? place) => TitleWithPlace(title, place, PromptLanguage.Code == "en");
+
+    /// <summary>The same in a language given (Fable 12-19, pending list line 1294: the window shows the place in its own language).</summary>
+    public static string TitleWithPlace(string title, string? place, bool english) =>
+        string.IsNullOrWhiteSpace(place) ? title : english ? $"{title} (place: {place.Trim()})" : $"{title}（地点：{place.Trim()}）";
+
+    /// <summary>A block as a model and a card read it: its title with its place at the end (design 48, 4-10 R4).</summary>
+    public static string Shown(ScheduleBlock block) => TitleWithPlace(block.Title ?? string.Empty, block.Place);
+
+    /// <summary>The same, in this turn's answer language: an entry named in an answer in the chat (an English question gets no 「（地点：X）」).</summary>
+    public static string Told(ScheduleBlock block) => Told(block.Title ?? string.Empty, block.Place);
+
+    public static string Told(string title, string? place) =>
+        string.IsNullOrWhiteSpace(place) ? title : PromptLanguage.A($"{title}（地点：{place.Trim()}）", $"{title} (place: {place.Trim()})", $"{title} (tempat: {place.Trim()})");
+
+    /// <summary>A calendar item as a model and a card read it: its title with its place at the end (design 48, 4-10 R4).</summary>
+    public static string Shown(CalendarItem item) => TitleWithPlace(item.Title, item.Place);
+
+    /// <summary>
+    /// Design 48, 4-10 R2: the title and the place a block is written with. A place given on its own wins; without one, a
+    /// place at the end of the title (a card staged before the place column) is taken off it. A blank place is none.
+    /// </summary>
+    public static (string Title, string? Place) TitleAndPlace(string title, string? place)
+    {
+        title ??= string.Empty;
+        var given = string.IsNullOrWhiteSpace(place) ? null : place.Trim();
+        var (bare, fromTitle) = SplitPlace(title);
+        if (fromTitle is null || bare.Length == 0) return (title, given);
+        if (given is null) return (bare, fromTitle);
+        // the same place twice is said once; a different one in the title is part of the title
+        return string.Equals(fromTitle, given, StringComparison.Ordinal) ? (bare, given) : (title, given);
+    }
 
     /// <summary>The reverse of <see cref="TitleWithPlace"/>: reads "（地点：X）" and " (place: X)" off the end.</summary>
     public static (string Title, string? Place) SplitPlace(string title)
     {
         var text = (title ?? "").TrimEnd();
-        foreach (var (open, close) in new[] { ("（地点：", "）"), (" (place: ", ")") })
+        foreach (var (open, close) in new[] { ("（地点：", "）"), (" (place: ", ")"), (" (tempat: ", ")") })
         {
             if (!text.EndsWith(close, StringComparison.Ordinal)) continue;
             var at = text.LastIndexOf(open, StringComparison.Ordinal);
@@ -37,6 +70,9 @@ public static class PlannerTools
             var place = text[(at + open.Length)..^close.Length].Trim();
             return (text[..at].TrimEnd(), place.Length == 0 ? null : place);
         }
+
+        // "Visa office @ Admin building", as students write it themselves (12-27)
+        if (text.LastIndexOf(" @ ", StringComparison.Ordinal) is > 1 and var by && text[(by + 3)..].Trim() is { Length: > 0 and <= 60 } where && !System.Text.RegularExpressions.Regex.IsMatch(where, @"\.(?!\d)")) return (text[..by].TrimEnd(), where);
         return (text, null);
     }
 
@@ -67,7 +103,7 @@ public static class PlannerTools
 
                 var payload = JsonSerializer.Serialize(new { title, due, level, parentId = parent });
                 if (BuiltinTools.WaitingAlready(gate, TargetPlanAdd, payload) is { } same) return BuiltinTools.NotStagedAgain(same);
-                var proposal = gate.Propose(PromptLanguage.L($"新增计划：{title}", $"Plan: {title}"),
+                var proposal = gate.Propose(PromptLanguage.L($"新增计划：{title}", $"Plan: {title}", $"Pelan: {title}"),
                     $"horizon={level}" + (due is null ? "" : $", due {due}"), TargetPlanAdd, payload);
                 await sandbox.AppendThoughtAsync($"proposed plan item '{title}' ({level}) -> {proposal.Id}").ConfigureAwait(false);
                 return ToolResult.Ok0($"staged as proposal {proposal.Id}. Waiting for confirmation.", proposal);
@@ -91,7 +127,7 @@ public static class PlannerTools
                 {
                     var group = items.Where(t => t.Level == level).ToList();
                     if (group.Count == 0) continue;
-                    sb.AppendLine(PromptLanguage.L($"{label}（{level}，{group.Count} 项）", $"{label} ({level}, {group.Count} items)"));
+                    sb.AppendLine(PromptLanguage.L($"{label}（{level}，{group.Count} 项）", $"{label} ({level}, {group.Count} items)", $"{label} ({level}, {group.Count} item)"));
                     foreach (var t in group)
                     {
                         var parent = t.ParentId is null ? "" : PromptLanguage.L($"  ↳ 属于 #{t.ParentId}", $"  ↳ part of #{t.ParentId}");
@@ -186,7 +222,7 @@ public static class PlannerTools
                 var sb = new StringBuilder(PromptLanguage.L($"{key}（{WeekdayZh(date)}）\n", $"{key} ({WeekdayZh(date)})\n"));
                 if (entries.Count == 0) sb.AppendLine(PromptLanguage.L("  日程：空", "  Calendar: empty"));
                 foreach (var e in entries)
-                    sb.AppendLine($"  {ClockOf(e)}  {e.Title}{HasLink(e)}{(e.PairedTaskId is { } paired ? $"  (#{paired})" : "")}");
+                    sb.AppendLine($"  {ClockOf(e)}  {Shown(e)}{HasLink(e)}{(e.PairedTaskId is { } paired ? $"  (#{paired})" : "")}");
                 if (due.Count > 0)
                 {
                     sb.AppendLine(PromptLanguage.L("  当天截止：", "  Deadline that day: ")
@@ -211,14 +247,14 @@ public static class PlannerTools
                 var week = CalendarItems.Build(allTasks, blocks, DateOnly.FromDateTime(monday), DateOnly.FromDateTime(sunday));
 
                 var sb = new StringBuilder(PromptLanguage.L($"本周 {monday:MM-dd} ~ {sunday:MM-dd}\n",
-                    $"This week {monday:MM-dd} ~ {sunday:MM-dd}\n"));
+                    $"This week {monday:MM-dd} ~ {sunday:MM-dd}\n", $"Minggu ini {monday:MM-dd} ~ {sunday:MM-dd}\n"));
                 for (var i = 0; i < 7; i++)
                 {
                     var day = monday.AddDays(i);
                     var on = week.Where(x => x.Day == DateOnly.FromDateTime(day)).ToList();
                     if (on.Count == 0) continue;
                     sb.AppendLine($"{day:MM-dd} {WeekdayZh(day)}");
-                    foreach (var e in on.Where(x => x.Kind == CalendarItem.Entry)) sb.AppendLine($"   {ClockOf(e)} {e.Title}{HasLink(e)}");
+                    foreach (var e in on.Where(x => x.Kind == CalendarItem.Entry)) sb.AppendLine($"   {ClockOf(e)} {Shown(e)}{HasLink(e)}");
                     foreach (var dl in on.Where(x => x.Kind != CalendarItem.Entry))
                         sb.AppendLine($"   due #{dl.Id} {dl.Title}{(dl.Start is { } at ? " " + at.ToString("HH:mm", CultureInfo.InvariantCulture) : "")}");
                 }
@@ -257,9 +293,9 @@ public static class PlannerTools
         {
             case "long" or "长期" or "long-term" or "0":
                 level = "long"; return true;
-            case "mid" or "medium" or "中期" or "mid-term" or "1":
+            case "mid" or "medium" or "中期" or "mid-term" or "medium-term" or "1":
                 level = "mid"; return true;
-            case "short" or "短期" or "2":
+            case "short" or "短期" or "short-term" or "2":
                 level = "short"; return true;
             default:
                 level = ""; return false;

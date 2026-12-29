@@ -56,6 +56,19 @@ public sealed class CalendarDay : ObservableObject
 
     public bool HasEntries => _entryCount > 0;
 
+    /// <summary>
+    /// What waits under To confirm on this day. Real window, 12-24 (W5): beside the open assistant the month draws no chips, and a day with nothing but a
+    /// waiting item looked empty. An open circle and a number stand beside the calendar's own "● 1", on one line whatever the language (W25: "待确认 2" took two
+    /// lines, and "重叠" under it was cut); the hover says it in words and names what waits, as the chip does in a wide month.
+    /// </summary>
+    public int WaitingCount { get; init; }
+
+    public bool HasWaiting => WaitingCount > 0;
+
+    public string WaitingText => HasWaiting ? "○ " + WaitingCount.ToString(CultureInfo.InvariantCulture) : string.Empty;
+
+    public string? WaitingTip { get; init; }
+
     public string EntryCountText => _entryCount > 0 ? "● " + _entryCount.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
     public bool IsSelected
@@ -73,9 +86,12 @@ public sealed class CalendarDay : ObservableObject
     /// <summary>The first items of the day in the order of R4 (deadlines first); the calendar page shows them in the cell.</summary>
     public IReadOnlyList<DayChip> Chips { get; init; } = [];
 
-    public bool HasMore => _entryCount > Chips.Count && Chips.Count > 0;
+    /// <summary>Everything on the day, what waits under To confirm too (real window 12-23, item 35: the third one, waiting, was neither shown nor counted).</summary>
+    public int AllCount { get; init; }
 
-    public string MoreText => "+" + (_entryCount - Chips.Count).ToString(CultureInfo.InvariantCulture);
+    public bool HasMore => AllCount > Chips.Count && Chips.Count > 0;
+
+    public string MoreText => "+" + (AllCount - Chips.Count).ToString(CultureInfo.InvariantCulture);
 
     public bool IsOtherDay => !_isToday;
 
@@ -96,6 +112,9 @@ public sealed class CalendarDay : ObservableObject
 
     /// <summary>Design 58: the hover on the day, away from its chips; null when the day has nothing to say.</summary>
     public string? Tip { get; init; }
+
+    /// <summary>What a screen reader says for the cell: its date; the hover text follows as the help text.</summary>
+    public string SaidName => WhenText.Date(Date);
 }
 
 /// <summary>One entry in the selected day's list, with its own edit and two-step delete.</summary>
@@ -128,6 +147,11 @@ public sealed class CalendarEntryRow : ObservableObject
 
     public string Title => Entry.Title;
 
+    /// <summary>Design 48, 4-10 R3: the place, on its own line under the title; an entry without one takes no room for it.</summary>
+    public bool HasPlace => !string.IsNullOrWhiteSpace(Entry.Place);
+
+    public string PlaceText => HasPlace ? string.Format(Localizer.Get("Calendar.Entry.Place"), Entry.Place!.Trim()) : string.Empty;
+
     // a portal event may carry a date but no clock time; it is a real calendar entry that
     // happens to fill the day, not an entry with a broken "– –" time range
     public string TimeText => WhenText.InDay(CalendarItemView.FromEntry(Entry));
@@ -147,12 +171,17 @@ public sealed class CalendarEntryRow : ObservableObject
         {
             if (!Set(ref _deleteArmed, value)) return;
             OnPropertyChanged(nameof(DeleteText));
+            OnPropertyChanged(nameof(DeleteLabel));
         }
     }
 
     public string DeleteText => Localizer.Get(_deleteArmed ? "Calendar.Row.ConfirmDelete" : "Calendar.Row.Delete");
 
     public string EditText => Localizer.Get("Calendar.Row.Edit");
+
+    /// <summary>What a screen reader says for the pencil and the bin: which entry (12-24), as on the tasks page.</summary>
+    public string EditLabel => EditText + ": " + Title;
+    public string DeleteLabel => DeleteText + ": " + Title;
 
     private readonly bool _canJoin;
 
@@ -271,6 +300,29 @@ public sealed class CalendarWeek
 }
 
 /// <summary>
+/// Design 48, 4-4 R10: what a week holds. Tasks due and exams; an exam that is also a task is one thing, so it counts as an exam
+/// only. What waits under To confirm is not counted. <see cref="Tip"/> names them.
+/// </summary>
+public sealed record WeekLoad(string Text, string Tip, int Due = 0, int Exams = 0)
+{
+    public static WeekLoad None { get; } = new(string.Empty, string.Empty);
+
+    public bool Any => Text.Length > 0;
+
+    public static WeekLoad Of(DateTime monday, IReadOnlyList<CalendarItemView> items)
+    {
+        var there = items.Where(i => !i.Waiting).ToList();
+        var exams = there.Where(i => i.Category == "exam").ToList();
+        var due = there.Where(i => i.Category != "exam" && (i.IsDeadline || i.PairedRef is not null)).ToList();
+        if (exams.Count + due.Count == 0) return None;
+        string Named(string key, List<CalendarItemView> which) => string.Join("\n", which.Select(i => string.Format(Localizer.Get(key), $"{WhenText.Date(i.Day)} {i.Title}")));
+        return new WeekLoad(
+            string.Format(Localizer.Get(exams.Count == 1 ? "Calendar.Week.Load.One" : "Calendar.Week.Load"), WhenText.MonthDay(monday), WhenText.MonthDay(monday.AddDays(6)), due.Count, exams.Count),
+            string.Join("\n", new[] { Named("Calendar.Week.Due", due), Named("Calendar.Week.Exam", exams) }.Where(t => t.Length > 0)), due.Count, exams.Count);
+    }
+}
+
+/// <summary>
 /// The calendar window: a floating, draggable, minimisable child window of the shell.
 /// It is an in-app window (not an OS window) so it scales with the 1280x720 canvas
 /// and can be dragged anywhere inside it.
@@ -296,6 +348,7 @@ public sealed class CalendarViewModel : ObservableObject
     public CalendarViewModel(Func<DateTime>? today = null)
     {
         _today = today ?? (() => DateTime.Today);
+        Export = new CalendarExportViewModel(() => _source, _today); // design 49, 6.4
         var now = _today().Date;
         _selectedDate = now;
         _year = now.Year;
@@ -323,10 +376,14 @@ public sealed class CalendarViewModel : ObservableObject
     private DateTime? _shownDate;
     private string? _highlightRef;
     private string? _editingId;
+    private DateTime _editingFrom;
+    private DateTime? _formDate;
+    private string? _badDate;
     private string _formTitle = string.Empty;
     private string _formStart = "09:00";
     private string _formEnd = "10:00";
     private string _formLink = string.Empty;
+    private string _formPlace = string.Empty;
     private string _message = string.Empty;
     private bool _messageIsError;
     private (DateTime Day, TimeSpan Start, TimeSpan End, string? Except)? _formClashKey;
@@ -348,6 +405,9 @@ public sealed class CalendarViewModel : ObservableObject
     public RelayCommand SaveCommand { get; }
 
     public RelayCommand CancelEditCommand { get; }
+
+    /// <summary>Design 49, 6.4: 更多 › 导出到手机日历（.ics）.</summary>
+    public CalendarExportViewModel Export { get; }
 
     /// <summary>The selected day's entries alone (the floating window and older tests read it).</summary>
     public ObservableCollection<CalendarEntryRow> DayEntries { get; } = [];
@@ -384,10 +444,9 @@ public sealed class CalendarViewModel : ObservableObject
         _year = today.Year;
         _month = today.Month;
         NotifyMonth();
-        _selectedDate = today;
-        ResetForm();
         BuildGrid();
-        LoadSelectedDay();
+        // while an entry is being changed, 今天 only shows this month: it is a way to look, not a choice of the entry's new day
+        if (!IsEditing) PickDay(today);
     });
 
     private RelayCommand? _goToday;
@@ -425,7 +484,7 @@ public sealed class CalendarViewModel : ObservableObject
         get => _formTitle;
         set
         {
-            if (Set(ref _formTitle, value ?? string.Empty)) CheckFormClashes();
+            if (Set(ref _formTitle, value ?? string.Empty)) FormChanged();
         }
     }
 
@@ -434,7 +493,7 @@ public sealed class CalendarViewModel : ObservableObject
         get => _formStart;
         set
         {
-            if (Set(ref _formStart, value ?? string.Empty)) CheckFormClashes();
+            if (Set(ref _formStart, value ?? string.Empty)) FormChanged();
         }
     }
 
@@ -443,8 +502,42 @@ public sealed class CalendarViewModel : ObservableObject
         get => _formEnd;
         set
         {
-            if (Set(ref _formEnd, value ?? string.Empty)) CheckFormClashes();
+            if (Set(ref _formEnd, value ?? string.Empty)) FormChanged();
         }
+    }
+
+    /// <summary>12-23: the day of the entry being changed, so it can be moved; a new entry goes on the selected day.</summary>
+    public DateTime? FormDate
+    {
+        get => _formDate;
+        set
+        {
+            if (!Set(ref _formDate, value?.Date)) return;
+            _badDate = null;
+            FormChanged();
+        }
+    }
+
+    public string FormDateLabel => Localizer.Get("Revise.Date");
+
+    /// <summary>The picker could not read what was typed and put the old date back: said once, the next save goes through with the date shown (as on the tasks page).</summary>
+    public void ReportBadDate(string? text)
+    {
+        _badDate = text ?? string.Empty;
+        Message = DateProblem;
+        MessageIsError = true;
+    }
+
+    /// <summary>Something in the form changed: what was wrong with it before is no longer on screen (12-23), and the overlap is worked out again.</summary>
+    private void FormChanged()
+    {
+        if (!_fillingForm && _messageIsError)
+        {
+            Message = string.Empty;
+            MessageIsError = false;
+        }
+
+        CheckFormClashes();
     }
 
     /// <summary>Design 31, R11: what the form's day and times overlap, in the cards' words (two named, then how many more).</summary>
@@ -457,12 +550,73 @@ public sealed class CalendarViewModel : ObservableObject
     public string FormLink
     {
         get => _formLink;
-        set => Set(ref _formLink, value ?? string.Empty);
+        set
+        {
+            if (Set(ref _formLink, value ?? string.Empty)) FormChanged();
+        }
     }
 
-    public string FormLinkLabel => Localizer.Get("Link.Label");
+    /// <summary>Design 48, 4-10 R3: the place as typed; empty is none (and removes one when editing).</summary>
+    public string FormPlace
+    {
+        get => _formPlace;
+        set => Set(ref _formPlace, value ?? string.Empty);
+    }
 
-    public string FormLinkHint => Localizer.Get("Link.Hint");
+    public string FormPlaceLabel => Localizer.Get("Calendar.Form.Place");
+
+    // ---------- design 48, 4-4: what an entry is (R9) and what a week holds (R10) ----------
+
+    internal static readonly string[] Categories = [string.Empty, "exam", "class", "deadline", "study"];
+
+    /// <summary>The names of <see cref="Categories"/> in the language of the interface: 不分类, 考试, 上课, 截止, 学习.</summary>
+    internal static IReadOnlyList<string> CategoryNames => [Localizer.Get("Calendar.Category.None"), Localizer.Get("Calendar.Category.Exam"),
+        Localizer.Get("Calendar.Category.Class"), Localizer.Get("Calendar.Category.Deadline"), Localizer.Get("Calendar.Category.Study")];
+
+    /// <summary>What a stored type is called ("exam": 考试); null for none, and for one this version does not know.</summary>
+    internal static string? CategoryName(string? category) => Array.IndexOf(Categories, category) is > 0 and var at ? CategoryNames[at] : null;
+
+    private IReadOnlyList<string>? _categoryOptions;
+
+    private int _formCategory;
+
+    public string FormCategoryLabel => Localizer.Get("Calendar.Form.Category");
+
+    /// <summary>不分类, 考试, 上课, 截止, 学习, in the order of <see cref="Categories"/>.</summary>
+    public IReadOnlyList<string> CategoryOptions => _categoryOptions ??= CategoryNames;
+
+    public int FormCategoryIndex
+    {
+        get => _formCategory;
+        set
+        {
+            if (value >= 0 && value < Categories.Length) Set(ref _formCategory, value);   // the list drawn again in another language says -1
+        }
+    }
+
+    /// <summary>R10: the week of the chosen day, with what is due and the exams in it.</summary>
+    public WeekLoad WeekLoad { get; private set; } = WeekLoad.None;
+
+    private void ReadWeekLoad()
+    {
+        var monday = _selectedDate.AddDays(-(((int)_selectedDate.DayOfWeek + 6) % 7));
+        try
+        {
+            WeekLoad = _source is null ? WeekLoad.None : WeekLoad.Of(monday, _source.CalendarItems(monday, monday.AddDays(6)));
+        }
+        catch (Exception)
+        {
+            WeekLoad = WeekLoad.None;   // the grid says why it could not be read (F17)
+        }
+
+        OnPropertyChanged(nameof(WeekLoad));
+    }
+
+    /// <summary>The form's own words: beside the place the box is half as wide, so 可以不填 is in the label and the hint is short.</summary>
+    public string FormLinkLabel => Localizer.Get("Calendar.Form.Link");
+
+    /// <summary>The short hint: the box stands beside the place and is half as wide as the one under To confirm.</summary>
+    public string FormLinkHint => Localizer.Get("Link.Hint.Short");
 
     /// <summary>Design 26: 进入课堂 was pressed on a row; the window decides whether to ask first (R18).</summary>
     public event Action<LinkView>? LinkRequested;
@@ -496,6 +650,12 @@ public sealed class CalendarViewModel : ObservableObject
     public bool ShowErrorMessage => HasMessage && _messageIsError;
 
     public bool ShowDoneMessage => HasMessage && !_messageIsError;
+
+    /// <summary>What <see cref="ShowDay"/> said is not so any more (design 48, 4-3: it was taken back).</summary>
+    public void ClearNotice()
+    {
+        if (!_messageIsError) Message = string.Empty;
+    }
 
     /// <summary>
     /// The month on <paramref name="date"/>, that day selected, and a line about what just happened
@@ -540,11 +700,41 @@ public sealed class CalendarViewModel : ObservableObject
         Open();
     }
 
+    /// <summary>
+    /// A press on a day of the month. While an entry is being changed the press picks its new day and what was typed stays (12-23:
+    /// it used to throw the changes away); the picker in the form shows that day, and nothing moves until it is saved.
+    /// </summary>
+    public void PickDay(DateTime date)
+    {
+        if (IsEditing)
+        {
+            ShowSelected(date);
+            FormDate = _selectedDate;
+            return;
+        }
+
+        if (_formTitle.Trim().Length == 0 && _formLink.Trim().Length == 0)
+        {
+            SelectDay(date);
+            return;
+        }
+
+        // a new entry with something typed: it goes on the day now chosen, and what was typed stays
+        ShowSelected(date);
+        FormChanged();
+    }
+
     public void SelectDay(DateTime date)
+    {
+        _editingId = null;
+        ShowSelected(date);
+        ResetForm();
+    }
+
+    private void ShowSelected(DateTime date)
     {
         _highlightRef = null;
         _selectedDate = date.Date;
-        ResetForm();
         foreach (var week in Weeks)
             foreach (var day in week.Days)
                 day.IsSelected = day.Date.Date == _selectedDate;
@@ -553,6 +743,7 @@ public sealed class CalendarViewModel : ObservableObject
 
     private void LoadSelectedDay()
     {
+        ReadWeekLoad();
         if (_source is null)
         {
             DayEntries.Clear();
@@ -571,7 +762,7 @@ public sealed class CalendarViewModel : ObservableObject
             catch (Exception ex)
             {
                 // R16 and F17: a source that cannot answer leaves the day as it was and says why; the next check tries again
-                LoadProblem = string.Format(Localizer.Get("Calendar.LoadProblem"), ex.Message);
+                LoadProblem = string.Format(Localizer.Get("Calendar.LoadProblem"), Localizer.Reason(ex));
 
                 // review U10 (12-06): the rows on screen still belong to the day shown before, so the selection goes
                 // back to that day; an edit or a new entry then lands on the day the panel shows
@@ -682,10 +873,14 @@ public sealed class CalendarViewModel : ObservableObject
     {
         _fillingForm = true;
         _editingId = row.Entry.Id;
+        _editingFrom = row.Entry.Date.Date;
+        FormDate = _editingFrom;
         FormTitle = row.Entry.Title;
         FormStart = row.Entry.Start;
         FormEnd = row.Entry.End;
         FormLink = row.Entry.Link?.Url ?? string.Empty;
+        FormPlace = row.Entry.Place ?? string.Empty;
+        FormCategoryIndex = Math.Max(0, Array.IndexOf(Categories, row.Entry.Category ?? string.Empty));
         Message = string.Empty;
         NotifyFormMode();
         _fillingForm = false;
@@ -696,10 +891,14 @@ public sealed class CalendarViewModel : ObservableObject
     {
         _fillingForm = true;
         _editingId = null;
+        _badDate = null;
+        FormDate = _selectedDate;
         FormTitle = string.Empty;
         FormStart = "09:00";
         FormEnd = "10:00";
         FormLink = string.Empty;
+        FormPlace = string.Empty;
+        FormCategoryIndex = 0;
         Message = string.Empty;
         NotifyFormMode();
         _fillingForm = false;
@@ -718,8 +917,8 @@ public sealed class CalendarViewModel : ObservableObject
         if (_fillingForm) return;
         var inUse = IsEditing || _formTitle.Trim().Length > 0;
         (DateTime Day, TimeSpan Start, TimeSpan End, string? Except)? key =
-            _source is not null && inUse && TryParseTime(_formStart, out var start) && TryParseTime(_formEnd, out var end) && end > start
-                ? (_selectedDate, start, end, _editingId is { } id ? $"{CalendarItemView.Entry}:{id}" : null)
+            _source is not null && inUse && FormDay is { } day && TryParseTime(_formStart, out var start) && TryParseTime(_formEnd, out var end) && end > start
+                ? (day, start, end, _editingId is { } id ? $"{CalendarItemView.Entry}:{id}" : null)
                 : null;
         if (!again && key == _formClashKey) return;
         _formClashKey = key;
@@ -747,6 +946,9 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(HasFormClash));
     }
 
+    /// <summary>The day the form would write: the picker's while an entry is being changed (null when it is empty), else the selected one.</summary>
+    private DateTime? FormDay => IsEditing ? _formDate : _selectedDate;
+
     private void NotifyFormMode()
     {
         OnPropertyChanged(nameof(IsEditing));
@@ -761,53 +963,37 @@ public sealed class CalendarViewModel : ObservableObject
         var title = _formTitle.Trim();
         if (title.Length == 0)
         {
+            // real window, 12-24: a double click added the entry and then asked for its title in red, as if nothing had been added
+            if (_savedAt is { } at && Environment.TickCount64 - at < DoubleClickMs && ShowDoneMessage) return;
             ShowError("Calendar.Error.Title");
             return;
         }
 
-        // both times empty is an all-day entry; one of them empty is not saved (design 12, 5.3)
-        var startEmpty = string.IsNullOrWhiteSpace(_formStart);
-        var endEmpty = string.IsNullOrWhiteSpace(_formEnd);
-        string startText, endText;
-        if (startEmpty && endEmpty)
+        if (IsEditing && _badDate is not null)
         {
-            startText = string.Empty;
-            endText = string.Empty;
-        }
-        else if (startEmpty || endEmpty)
-        {
-            ShowError("Calendar.Error.OneTime");
+            Message = DateProblem;
+            MessageIsError = true;
+            _badDate = null;
             return;
         }
-        else
+
+        if (Problem(title, FormDay, _formStart, _formEnd, _formLink, out var startText, out var endText) is { } problem)
         {
-            if (!TryParseTime(_formStart, out var start) || !TryParseTime(_formEnd, out var end))
-            {
-                ShowError("Calendar.Error.Time");
-                return;
-            }
-
-            if (end <= start)
-            {
-                ShowError("Calendar.Error.Order");
-                return;
-            }
-
-            startText = start.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
-            endText = end.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+            ShowError(problem);
+            return;
         }
-        // design 26, R15: a link that is not http(s) is not saved; empty means no link (when editing: the link is removed)
+
+        var day = FormDay!.Value;
         var link = _formLink.Trim();
-        if (link.Length > 0 && LinkView.Valid(link) is null)
-        {
-            ShowError("Link.Invalid");
-            return;
-        }
 
+        // design 48, 4-10 R3: the place as typed; when editing, an empty box removes it
+        var place = _formPlace.Trim();
         var wasEditing = IsEditing;
+        var from = _editingFrom;
+        var stays = wasEditing && day != from ? SameNameDue(_editingId!, from) : null;
         var refused = wasEditing
-            ? _source.UpdateCalendarEntry(_editingId!, _selectedDate, startText, endText, title, link)
-            : _source.AddCalendarEntry(_selectedDate, startText, endText, title, link.Length == 0 ? null : link);
+            ? _source.UpdateCalendarEntry(_editingId!, day, startText, endText, title, link, place, Categories[_formCategory])
+            : _source.AddCalendarEntry(day, startText, endText, title, link.Length == 0 ? null : link, place.Length == 0 ? null : place, Categories[_formCategory]);
 
         if (refused is not null)
         {
@@ -816,9 +1002,59 @@ public sealed class CalendarViewModel : ObservableObject
             return;
         }
 
+        if (wasEditing && day != from)
+        {
+            // moved: the month and the panel go to its new day, and the line says which
+            ShowDay(day, string.Format(Localizer.Get(stays is null ? "Calendar.Done.Moved" : "Calendar.Done.Moved.Task"), WhenText.Date(day), WhenText.Date(from)));
+            _changed?.Invoke();
+            return;
+        }
+
         ResetForm();
         ShowDone(wasEditing ? "Calendar.Done.Edit" : "Calendar.Done.Add");
         AfterWrite();
+        _savedAt = Environment.TickCount64;
+    }
+
+    /// <summary>
+    /// What stops an entry from being saved, as the key of its sentence; null when nothing does, with the times as they are stored. For this form and for the
+    /// one a press on the Today page opens.
+    /// </summary>
+    internal static string? Problem(string title, DateTime? day, string startTyped, string endTyped, string link, out string start, out string end)
+    {
+        (start, end) = (string.Empty, string.Empty);
+        if (title.Trim().Length == 0) return "Calendar.Error.Title";
+        if (day is null) return "Calendar.Error.Date";
+        // both times empty is an all-day entry; one of them empty is not saved (design 12, 5.3)
+        if (string.IsNullOrWhiteSpace(startTyped) != string.IsNullOrWhiteSpace(endTyped)) return "Calendar.Error.OneTime";
+        if (!string.IsNullOrWhiteSpace(startTyped))
+        {
+            if (!TryParseTime(startTyped, out var from) || !TryParseTime(endTyped, out var until)) return "Calendar.Error.Time";
+            if (until <= from) return "Calendar.Error.Order";
+            (start, end) = (from.ToString(@"hh\:mm", CultureInfo.InvariantCulture), until.ToString(@"hh\:mm", CultureInfo.InvariantCulture));
+        }
+
+        // design 26, R15: a link that is not http(s) is not saved; empty means no link (when editing: the link is removed)
+        return link.Trim().Length > 0 && LinkView.Valid(link) is null ? "Link.Invalid" : null;
+    }
+
+    /// <summary>When the form was last saved: a second press right after it is the rest of a double click, not a wish for an entry without a name.</summary>
+    private long? _savedAt;
+
+    /// <summary>How soon the second press of a double click comes, with room for a slow hand.</summary>
+    public const int DoubleClickMs = 700;
+
+    /// <summary>F18: the open task that is one thing with this entry on this day (same name, same day). It keeps its own deadline when the entry moves.</summary>
+    private string? SameNameDue(string id, DateTime day)
+    {
+        try
+        {
+            return _source!.CalendarItems(day, day).FirstOrDefault(i => i.Ref == $"{CalendarItemView.Entry}:{id}")?.PairedRef;
+        }
+        catch (Exception)
+        {
+            return null; // the extra line only; the move itself goes on
+        }
     }
 
     private void Delete(CalendarEntryRow row)
@@ -964,6 +1200,23 @@ public sealed class CalendarViewModel : ObservableObject
         row.IsHighlighted = true;
     }
 
+    /// <summary>Design 46, 2-2 (R1): the page asks its view to scroll to this day row and outline it for two seconds.</summary>
+    public event Action<CalendarDayRow>? RevealRequested;
+
+    /// <summary>
+    /// Design 46, 2-2 (R3, R4): a search result: its month and day shown and its row outlined for two seconds (a
+    /// reminder's mark, <see cref="Reveal"/>, stays on instead). False when the entry is no longer on that day.
+    /// </summary>
+    public bool RevealFromSearch(DateTime day, string itemRef)
+    {
+        _highlightRef = null;
+        ShowDay(day, string.Empty);
+        var row = DayRows.FirstOrDefault(r => r.Ref == itemRef);
+        if (row is null) return false;
+        RevealRequested?.Invoke(row);
+        return true;
+    }
+
     private void ShowError(string key)
     {
         Message = Localizer.Get(key);
@@ -976,12 +1229,12 @@ public sealed class CalendarViewModel : ObservableObject
         MessageIsError = false;
     }
 
-    /// <summary>Accepts "9:00" and "09:00"; anything else is refused rather than guessed.</summary>
+    /// <summary>"9:00", "1500", "3pm", "下午3点" (12-24, <see cref="ClockWords"/>); what can be two times is refused rather than guessed.</summary>
     private static bool TryParseTime(string text, out TimeSpan time)
     {
-        var ok = TimeSpan.TryParseExact((text ?? string.Empty).Trim(), [@"h\:mm", @"hh\:mm"],
-            CultureInfo.InvariantCulture, out time);
-        return ok && time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
+        var read = ClockWords.Read(text);
+        time = read ?? default;
+        return read is not null;
     }
 
     public RelayCommand CloseCommand { get; }
@@ -1108,6 +1361,15 @@ public sealed class CalendarViewModel : ObservableObject
     public double CanvasHeight { get; set; } = 720;
 
     /// <summary>Language switch: the grid headers and titles are localised.</summary>
+    private string DateProblem => string.Format(Localizer.Get("Tasks.Error.Date"), _badDate);
+
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        Message = _badDate is null ? string.Empty : DateProblem;
+        MessageIsError = _badDate is not null;
+    }
+
     public void RefreshText()
     {
         OnPropertyChanged(nameof(Title));
@@ -1120,9 +1382,20 @@ public sealed class CalendarViewModel : ObservableObject
         OnPropertyChanged(nameof(FormTitleLabel));
         OnPropertyChanged(nameof(FormStartLabel));
         OnPropertyChanged(nameof(FormEndLabel));
+        OnPropertyChanged(nameof(FormDateLabel));
         OnPropertyChanged(nameof(FormLinkLabel));
         OnPropertyChanged(nameof(FormLinkHint));
+        OnPropertyChanged(nameof(FormPlaceLabel));
+        OnPropertyChanged(nameof(FormCategoryLabel));
+        var category = _formCategory;
+        _formCategory = -1; // a new list empties the box, and a number that did not change is not read again: it says none in between
+        OnPropertyChanged(nameof(FormCategoryIndex));
+        _categoryOptions = null;
+        OnPropertyChanged(nameof(CategoryOptions));
+        _formCategory = category;
+        OnPropertyChanged(nameof(FormCategoryIndex));
         OnPropertyChanged(nameof(CancelText));
+        Export.RefreshText();
         NotifyFormMode();
         BuildGrid();
         LoadSelectedDay();
@@ -1163,7 +1436,7 @@ public sealed class CalendarViewModel : ObservableObject
         catch (Exception ex)
         {
             // F17: the grid stays as it was; the line under it says why
-            LoadProblem = string.Format(Localizer.Get("Calendar.LoadProblem"), ex.Message);
+            LoadProblem = string.Format(Localizer.Get("Calendar.LoadProblem"), Localizer.Reason(ex));
             if (Weeks.Count > 0) return;
             all = [];
         }
@@ -1196,8 +1469,13 @@ public sealed class CalendarViewModel : ObservableObject
                     Chips = entries.Take(CalendarDay.MaxChips).Select(e => new DayChip(e.Title, e.IsDeadline, e.Waiting)
                         { ClashTip = date.Date >= today && e.HasClash ? DayMarks.TipOf(e) : null }).ToList(),
                     EntryCount = entries.Count(e => !e.Waiting), // F13: waiting items are not counted
+                    AllCount = entries.Count,
+                    WaitingCount = entries.Count(e => e.Waiting),
+                    WaitingTip = entries.Any(e => e.Waiting) ? string.Join(Environment.NewLine, entries.Where(e => e.Waiting).OrderBy(e => e.Start)
+                        .Select(e => WhenText.InDay(e) + "  " + e.Title)
+                        .Prepend(string.Format(CultureInfo.InvariantCulture, Localizer.Get("Calendar.Day.Waiting"), entries.Count(e => e.Waiting)))) : null,
                 };
-                cell.SelectCommand = new RelayCommand(() => SelectDay(cell.Date));
+                cell.SelectCommand = new RelayCommand(() => PickDay(cell.Date));
                 days.Add(cell);
             }
 

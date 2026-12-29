@@ -9,7 +9,7 @@ internal static partial class Program
 {
     private static readonly XNamespace W = DocxWriter.WordNs;
 
-    /// <summary>5.3 a: the package opens, has exactly the five parts, each part is XML, the links resolve, the styles exist,
+    /// <summary>5.3 a: the package opens, has exactly the parts of the writer in order, each part is XML, the links resolve, the styles exist,
     /// and the paragraphs' text joined is the input. Returns the paragraphs' text for further checks.</summary>
     internal static List<string> CheckDocx(byte[] bytes, IReadOnlyList<DocxBlock> blocks)
     {
@@ -28,7 +28,12 @@ internal static partial class Program
             Check(names.Contains(o.Attribute("PartName")!.Value.TrimStart('/')), "an Override names a missing part");
         XNamespace rels = "http://schemas.openxmlformats.org/package/2006/relationships";
         Check(names.Contains(parts["_rels/.rels"].Root!.Element(rels + "Relationship")!.Attribute("Target")!.Value), "the package link");
-        Check(names.Contains("word/" + parts["word/_rels/document.xml.rels"].Root!.Element(rels + "Relationship")!.Attribute("Target")!.Value), "the styles link");
+        var links = parts["word/_rels/document.xml.rels"].Root!.Elements(rels + "Relationship").ToList();
+        Check(links.Count == 2 && links.All(r => names.Contains("word/" + r.Attribute("Target")!.Value)) && links.Select(r => r.Attribute("Id")!.Value).Distinct().Count() == 2,
+            "the styles and settings links");
+        // 12-10 ruling: a current file, not one Word opens in compatibility mode
+        var compat = parts["word/settings.xml"].Root!.Element(W + "compat")?.Element(W + "compatSetting");
+        Check(compat?.Attribute(W + "name")?.Value == "compatibilityMode" && compat.Attribute(W + "val")?.Value == "15", "no compatibility mode 15 in settings.xml");
         var styleIds = parts["word/styles.xml"].Root!.Elements(W + "style").Select(s => s.Attribute(W + "styleId")!.Value).ToHashSet();
         foreach (var used in doc.Descendants(W + "pStyle").Select(p => p.Attribute(W + "val")!.Value))
             Check(styleIds.Contains(used), "style " + used + " is not in styles.xml");
@@ -40,7 +45,7 @@ internal static partial class Program
         {
             var b = blocks[k];
             var expected = (b.Kind == DocxKind.List ? "• " : b.Kind == DocxKind.Step ? b.Number + ". " : string.Empty)
-                           + StripBold(DocxWriter.XmlSafe(b.Text).Replace("\r\n", "\n").Replace('\r', '\n'));
+                           + (b.Kind == DocxKind.Code ? b.Text : StripBold(DocxWriter.XmlSafe(b.Text).Replace("\r\n", "\n").Replace('\r', '\n')));
             Check(paragraphs[k] == expected, $"paragraph {k + 1}: '{Short(paragraphs[k])}' is not '{Short(expected)}'");
         }
 
@@ -53,6 +58,28 @@ internal static partial class Program
 
     private static void DocxTests()
     {
+        Test("export_file_names_carry_the_result_and_each_type_writes_its_own_bytes", (vm, _) =>
+        {
+            vm.Reader.OpenPreview("demo.pdf");
+            vm.Reader.SelectRectangle(0.1, 0.2, 0.7, 0.4);
+            vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == ReaderActionIds.Approach)).GetAwaiter().GetResult();
+            var flow = vm.Reader.Exchanges.Last();
+            var bare = Path.GetFileNameWithoutExtension(flow.DocumentTitle);
+            foreach (var c in Path.GetInvalidFileNameChars()) bare = bare.Replace(c, '_');
+            Check(ReaderExport.FileName(flow) == flow.Question + "_" + bare + "_p" + flow.Page, $"the answer approach is offered as '{ReaderExport.FileName(flow)}'");
+            var odd = new ReaderExchange(3, "中/英 对照?", "text") { ActionId = "c-1", DocumentTitle = "a?b.pdf" };
+            Check(ReaderExport.FileName(odd) == "中_英 对照__a_b_p3", $"'{ReaderExport.FileName(odd)}'");
+            var typed = new ReaderExchange(3, "what does this long question ask about the page?", "text") { Typed = true, DocumentTitle = "f.pdf" };
+            Check(ReaderExport.FileName(typed) == Localization.Localizer.Get("Reader.Export.FileName") + "_f_p3", $"'{ReaderExport.FileName(typed)}'");
+            var day = new DateTime(2026, 12, 23);
+            var docx = ReaderExport.FileBytes(flow, "x.DOCX", day);
+            CheckDocx(docx, ReaderDocx.Blocks(flow, flow.ShowHighlights, day));
+            string Text(string name) => new StreamReader(new MemoryStream(ReaderExport.FileBytes(flow, name, day))).ReadToEnd();
+            Check(Text("x.md") == ReaderExport.Md(flow, day) && Text("x.txt") == ReaderExport.Txt(flow, day) && Text("no extension") == ReaderExport.Txt(flow, day)
+                  && ReaderExport.FileBytes(flow, "x.txt", day)[0] == 0xEF, "a text type wrote something else, or its mark is gone");
+            vm.Reader.Close();
+        });
+
         Test("docx_has_the_five_parts_valid_xml_and_the_input_text", (_, _) =>
         {
             var blocks = new List<DocxBlock>
@@ -143,8 +170,18 @@ internal static partial class Program
         {
             var p = ReaderDocx.Paragraphs("# Topic\n\n- one\n  - two\n    - three\n      - four\n1. first step\n2) second\n1.5 GB is not a step\n```\ncode line\n```\n**bold** text");
             var kinds = string.Join(",", p.Select(b => b.Kind + ":" + b.Level + ":" + b.Number));
-            Check(kinds == "Heading:0:0,List:0:0,List:1:0,List:2:0,List:2:0,Step:0:1,Step:0:2,Body:0:0,Body:0:0,Body:0:0", kinds);
+            Check(kinds == "Heading:0:0,List:0:0,List:1:0,List:2:0,List:2:0,Step:0:1,Step:0:2,Body:0:0,Code:0:0,Body:0:0", kinds);
             Check(p[^1].Text == "**bold** text" && p[^3].Text == "1.5 GB is not a step", "bold marks or the number line changed");
+            // code stays as written: its comment is not a heading, its spaces and ** stay, an answer cut off inside it keeps it
+            var code = ReaderDocx.Paragraphs("before\n```python\n# not a heading\ndef f(a):\n    return a ** 2 ** 2\n\n- x\n");
+            Check(code.Count == 2 && code[1] == new DocxBlock(DocxKind.Code, "# not a heading\ndef f(a):\n    return a ** 2 ** 2\n\n- x\n"), string.Join(" | ", code));
+            var bytes = DocxWriter.Write(code);
+            CheckDocx(bytes, code);
+            using var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+            using var part = zip.GetEntry("word/document.xml")!.Open();
+            var written = XDocument.Load(part);
+            Check(!written.Descendants(W + "b").Any() && written.Descendants(W + "rFonts").Any(f => f.Attribute(W + "ascii")!.Value == "Consolas"),
+                "the code is bold or not in a fixed-width font");
         });
 
         Test("docx_survives_hard_text", (_, _) =>

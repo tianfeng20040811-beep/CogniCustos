@@ -20,11 +20,13 @@ public sealed class SensitiveContentChecker : ISensitiveContentChecker
     private static readonly (string Name, Regex Pattern)[] Rules =
     {
         ("email", new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", RegexOptions.Compiled)),
-        ("phone", new Regex(@"(?<!\d)(?:\+?60|0)1[0-9][-\s]?\d{3,4}[-\s]?\d{4}(?!\d)", RegexOptions.Compiled)),
-        ("phone_cn", new Regex(@"(?<!\d)1[3-9]\d{9}(?!\d)", RegexOptions.Compiled)),
+        // 12-25: "+60 12-345 6789" and "139 0000 0000" are written as often as the numbers without a space
+        ("phone", new Regex(@"(?<!\d)(?:\+?60[-\s]?|0)1[0-9][-\s]?\d{3,4}[-\s]?\d{4}(?!\d)", RegexOptions.Compiled)),
+        ("phone_cn", new Regex(@"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d[-\s]?\d{4}[-\s]?\d{4}(?!\d)", RegexOptions.Compiled)),
         // No leading \b here: CJK characters are word characters in .NET, so \b before
         // 学号 never matches ("…的学号…" has a word char on both sides).
-        ("student_id", new Regex(@"(?i)(?:matric|student\s*id|学号|學號)\D{0,6}(?<v>\d{6,10})", RegexOptions.Compiled)),
+        // 12-25: "my matric number is 123456", "student number: 123456", "nombor matrik saya ialah 123456" have more words in between than 学号 has
+        ("student_id", new Regex(@"(?i)(?:matric(?:ulation)?(?![a-z])|matrik(?![a-z])|student\s*(?:id|number|no)(?![a-z])|学号|學號)(?:[\s.:：=#]*(?:number|num|no|card|id|nombor|saya|号码?|is|was|ialah|adalah|是|为|為)(?![a-z]))*\D{0,6}(?<v>\d{6,10})(?!\d)", RegexOptions.Compiled)),
         ("api_key", new Regex(@"(?i)\b(?:sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b", RegexOptions.Compiled)),
         ("private_key", new Regex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", RegexOptions.Compiled)),
         // A label, then a separator, then a credential-looking token. The old rule put \b around

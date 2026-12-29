@@ -1,0 +1,135 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.AssistantHistoryView"
+             x:DataType="vm:AssistantHistoryViewModel">
+  <!-- design 32, 3.3: in the conversation's place; the header above and the input box below stay -->
+  <Grid Name="HistoryRoot" RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsOpen}" Background="{DynamicResource Card}">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+      <TextBlock Name="HistoryTitle" Grid.Column="0" Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+      <Button Name="HistoryBack" Grid.Column="1" Classes="link" FontSize="13" Padding="6,3" Content="{DynamicResource Chat.Hist.Back}"
+              Command="{Binding BackCommand}" />
+    </Grid>
+
+    <!-- R27, T12: every conversation, or every starred answer -->
+    <Border Grid.Row="1" Classes="tabStrip" HorizontalAlignment="Left" Margin="0,0,0,6" IsVisible="{Binding IsHistory}">
+      <StackPanel Orientation="Horizontal" Spacing="2">
+        <Button Name="HistoryTabConversations" Classes="tab" Classes.active="{Binding !StarsTab}" Content="{DynamicResource Chat.Hist.Tab.Conversations}"
+                Command="{Binding ConversationsTabCommand}" />
+        <Button Name="HistoryTabStars" Classes="tab" Classes.active="{Binding StarsTab}" Content="{DynamicResource Chat.Hist.Tab.Stars}"
+                Command="{Binding StarsTabCommand}" />
+      </StackPanel>
+    </Border>
+
+    <Panel Grid.Row="2" IsVisible="{Binding ShowStars}">
+      <TextBlock Name="StarsEmpty" Text="{DynamicResource Chat.Hist.Empty.Stars}" IsVisible="{Binding NoStars}" FontSize="14"
+                 TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" />
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl Name="StarRows" ItemsSource="{Binding Stars}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:StarredRow">
+              <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1">
+                <Button Name="StarOpen" Classes="plainRow" Padding="0,8" Command="{Binding OpenCommand}" AutomationProperties.Name="{Binding Text}">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Text}" FontSize="14" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+                    <TextBlock Text="{Binding From}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text2}" />
+                  </StackPanel>
+                </Button>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Panel>
+
+    <Panel Grid.Row="2" IsVisible="{Binding ShowConversations}">
+      <TextBlock Name="HistoryEmpty" Text="{DynamicResource Chat.Hist.Empty}" IsVisible="{Binding NoConversations}" FontSize="14"
+                 TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" />
+      <ScrollViewer Name="HistoryScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl Name="HistoryRows" ItemsSource="{Binding Items}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.DataTemplates>
+            <DataTemplate DataType="vm:HistoryHeader">
+              <TextBlock Text="{Binding Text}" FontSize="12" Margin="0,10,0,4" Foreground="{DynamicResource Text2}" />
+            </DataTemplate>
+            <DataTemplate DataType="vm:HistoryRow">
+              <Border Name="HistoryRowBox" BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1" Padding="0,4">
+                <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding NotEditing}">
+                    <Button Name="HistoryOpen" Grid.Column="0" Classes="plainRow" Command="{Binding OpenCommand}"
+                            AutomationProperties.Name="{Binding Title}" ToolTip.Tip="{Binding Title}">
+                      <StackPanel Spacing="2">
+                        <TextBlock Name="HistoryRowTitle" Text="{Binding Title}" FontSize="14" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource Text1}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <TextBlock Text="{Binding Line}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" />
+                          <TextBlock Name="HistoryCurrent" Text="{DynamicResource Chat.Hist.Current}" IsVisible="{Binding IsCurrent}" FontSize="12"
+                                     VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Button>
+                    <Button Name="HistoryRename" Grid.Column="1" Classes="icon" Width="32" Height="32" Margin="4,0,0,0" Command="{Binding RenameCommand}"
+                            ToolTip.Tip="{DynamicResource Chat.Hist.Rename}" AutomationProperties.Name="{DynamicResource Chat.Hist.Rename}">
+                      <TextBlock Classes="glyph" Text="&#xE8AC;" FontSize="14" Foreground="{DynamicResource Text2}" />
+                    </Button>
+                    <!-- pressed once it makes way for 「再点一次删除」 below, so a double click deletes nothing -->
+                    <Button Name="HistoryDelete" Grid.Column="2" Classes="icon" Width="32" Height="32" Command="{Binding DeleteCommand}"
+                            IsVisible="{Binding NotArmed}"
+                            ToolTip.Tip="{DynamicResource Chat.Hist.Delete}" AutomationProperties.Name="{DynamicResource Chat.Hist.Delete}">
+                      <TextBlock Classes="glyph" Text="&#xE74D;" FontSize="14" Foreground="{DynamicResource Text2}" />
+                    </Button>
+                  </Grid>
+                  <Button Name="HistoryDeleteAgain" Classes="mini danger" HorizontalAlignment="Left" Command="{Binding DeleteCommand}"
+                          IsVisible="{Binding Armed}" AutomationProperties.Name="{Binding ArmedText}" PropertyChanged="OnShown">
+                    <TextBlock Text="{Binding ArmedText}" TextWrapping="Wrap" Margin="0,6" />
+                  </Button>
+                  <TextBox Name="HistoryNameBox" Classes="field" Text="{Binding EditText}" MaxLength="{x:Static vm:HistoryRow.MaxTitle}" FontSize="14"
+                           IsVisible="{Binding Editing}" PlaceholderText="{DynamicResource Chat.Hist.Rename.Hint}"
+                           AutomationProperties.Name="{DynamicResource Chat.Hist.Rename.Hint}"
+                           KeyDown="OnNameKeyDown" PropertyChanged="OnShown" />
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.DataTemplates>
+        </ItemsControl>
+      </ScrollViewer>
+    </Panel>
+
+    <!-- R24: every sentence the student said, of what is loaded -->
+    <CheckBox Name="OutlineStarred" Grid.Row="1" IsVisible="{Binding IsOutline}" IsChecked="{Binding StarredOnly}">
+      <TextBlock Text="{DynamicResource Chat.Hist.StarredOnly}" FontSize="13.5" />
+    </CheckBox>
+    <TextBlock Name="OutlineNoStars" Grid.Row="2" Text="{DynamicResource Chat.Hist.Empty.Stars}" IsVisible="{Binding NoStarsHere}" FontSize="14"
+               TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" />
+    <ScrollViewer Name="OutlineScroll" Grid.Row="2" IsVisible="{Binding IsOutline}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <Button Name="OutlineLoadEarlier" Classes="link" FontSize="13" Padding="0,6" HorizontalAlignment="Center"
+                IsVisible="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).HasEarlierMessages, FallbackValue=False}"
+                Content="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).EarlierMessagesText}"
+                Command="{Binding $parent[views:ShellView].((vm:ShellViewModel)DataContext).LoadEarlierCommand}" />
+        <ItemsControl Name="OutlineRows" ItemsSource="{Binding Outline}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:OutlineRow">
+              <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1">
+                <Button Name="OutlineOpen" Classes="plainRow" Padding="0,8" HorizontalContentAlignment="Stretch" Command="{Binding OpenCommand}"
+                        AutomationProperties.Name="{Binding Text}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="{Binding Text}" FontSize="14" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Time}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" />
+                  </Grid>
+                </Button>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

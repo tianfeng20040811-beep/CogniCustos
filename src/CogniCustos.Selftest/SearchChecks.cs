@@ -44,6 +44,31 @@ internal static partial class Program
             }
         });
 
+        await Check("search: AI notes offer what the page shows (a section's newest version, not older ones); a request names its group (design 46, 2-2)", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "search-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var rt = CogniCustosRuntime.Create(own);
+                var store = (SandboxStore)rt.Sandbox;
+                await rt.Sandbox.WriteSectionAsync("notes", "Kanban alpha board");
+                await rt.Sandbox.WriteSectionAsync("notes", "Kanban beta board");
+                store.RecordRequest(new RequestTrace("What is a kanban gamma card?", "local:test", [], [], "A gamma card is one piece of work."));
+                var old = (await rt.Search.SearchAsync("alpha")).Where(h => h.Kind == SearchKind.Notes).ToList();
+                var now = (await rt.Search.SearchAsync("beta")).Where(h => h.Kind == SearchKind.Notes).ToList();
+                var asked = (await rt.Search.SearchAsync("gamma")).Where(h => h.Kind == SearchKind.Notes).ToList();
+                var group = store.Requests().Single().Group;
+                Console.WriteLine($"      old version {old.Count}; newest {now.Count} ref {now.FirstOrDefault()?.Ref}; request {asked.Count} refs {string.Join(",", asked.Select(h => h.Ref).Distinct())} group {group}");
+                return old.Count == 0 && now.Count == 1 && now[0].Ref == "notes" && now[0].Detail == "notes"
+                    && group.Length > 0 && asked.Count == 2 && asked.All(h => h.Ref == "requests:" + group && h.Detail == "requests");
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
         await Check("search: recent terms are kept on open, repeats move up, at most 8, flagged terms are not kept, one or all can be removed", () =>
         {
             var own = Path.Combine(AppContext.BaseDirectory, "search-" + Guid.NewGuid().ToString("N")[..6]);

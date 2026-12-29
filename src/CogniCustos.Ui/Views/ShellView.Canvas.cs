@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using CogniCustos.Ui.ViewModels;
@@ -14,8 +15,8 @@ namespace CogniCustos.Ui.Views;
 /// </summary>
 public sealed partial class ShellView
 {
-    // FB-31 (12-16): 100, not 112; 7 x (100 + 4) = 728 fits the 738 the page has at 1280x720 with the assistant open
-    private const double StripMinWidth = 7 * (100 + 4);
+    // FB-31 (12-16): 100, not 112; 7 x (100 + 2) = 714 fits the 738 the page has at 1280x720 with the assistant open, and the 718 beside the reminder cards (12-24)
+    private const double StripMinWidth = 7 * (100 + 2);
     private Control? _canvasHost;
     private Window? _hookedWindow;
     private ShellViewModel? _canvasVm;
@@ -30,6 +31,7 @@ public sealed partial class ShellView
             _hookedWindow = window;
             QuitGuard.Attach(window);
             WindowPin.Attach(window);
+            WindowFront.Attach(window); // design 45, 1-3
         };
         DetachedFromVisualTree += (_, _) => UnhookCanvas();
         DataContextChanged += (_, _) =>
@@ -123,11 +125,12 @@ public sealed partial class ShellView
             Grid.SetColumn(panel, vm.IsCompact ? 1 : 2);
             panel.HorizontalAlignment = vm.IsCompact ? Avalonia.Layout.HorizontalAlignment.Right : Avalonia.Layout.HorizontalAlignment.Stretch;
             panel.ZIndex = vm.IsCompact ? 9 : 0;
-            panel.BoxShadow = vm.IsCompact ? BoxShadows.Parse("-10 0 28 0 #1F000000") : default;
+            if (vm.IsCompact) panel[!Border.BoxShadowProperty] = new DynamicResourceExtension("ShadowDrawer");
+            else panel.ClearValue(Border.BoxShadowProperty);
         }
     }
 
-    /// <summary>R2h: the week strip fills the page, but no day column is narrower than 100 (FB-31).</summary>
+    /// <summary>R2h: the week strip fills the page, but no day with entries is narrower than 100 (FB-31).</summary>
     private void FitWeekStrip()
     {
         if (this.FindControl<ScrollViewer>("WeekStripScroll") is not { } scroll

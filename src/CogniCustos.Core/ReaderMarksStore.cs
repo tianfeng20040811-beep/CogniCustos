@@ -72,7 +72,7 @@ public sealed class ReaderMarksStore
     {
         lock (_gate)
         {
-            var files = Load();
+            var files = Load(forSave: true);
             if (marks.IsEmpty)
             {
                 files.Remove(hash);
@@ -110,7 +110,7 @@ public sealed class ReaderMarksStore
     }
 
     /// <summary>The "files" object; an unreadable file is renamed to reader-marks.bad.json and an empty one used.</summary>
-    private JsonObject Load()
+    private JsonObject Load(bool forSave = false)
     {
         if (!File.Exists(FilePath)) return new JsonObject();
         try
@@ -125,8 +125,9 @@ public sealed class ReaderMarksStore
             catch (Exception moveFailed) when (moveFailed is IOException or UnauthorizedAccessException) { }
             return new JsonObject();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (!forSave && (ex is IOException or UnauthorizedAccessException))
         {
+            // only held for a moment. Before a save this is thrown on (12-23): an empty list written back would take the marks of every other file
             return new JsonObject();
         }
     }

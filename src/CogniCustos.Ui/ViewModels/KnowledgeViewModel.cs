@@ -11,20 +11,55 @@ public sealed class KnowledgeRow : ObservableObject
     private readonly KnowledgeViewModel _owner;
     private bool _armed;
     private bool _selected;
+    private bool _changed;
 
     public KnowledgeRow(KnowledgeDocumentInfo info, KnowledgeViewModel owner)
     {
         Info = info;
         _owner = owner;
+        _changed = info.FileChanged;
         OpenCommand = new RelayCommand(() => _owner.Open(this));
         RemoveCommand = new RelayCommand(() => _owner.Remove(this));
         SelectCommand = new RelayCommand(() => _owner.Select(this));
         ReviewCommand = new RelayCommand(() => _owner.GoReview());
+        ReimportCommand = new RelayCommand(() => _owner.Reimport(this));
     }
 
     public KnowledgeDocumentInfo Info { get; }
 
     public string Name => Info.Name;
+
+    /// <summary>Design 46, 2-3 R6: the row's course for the filter; empty: no course code.</summary>
+    public string CourseKey => Info.Course ?? string.Empty;
+
+    /// <summary>2-3 R6: material, textbook, review, ai or originals (a mail's, a web page's or a portal page's own text).</summary>
+    public string TypeKey => Info.Textbook ? "textbook" : Info.Origin switch
+    {
+        KnowledgeOrigin.ReviewSheet => "review",
+        KnowledgeOrigin.AiSummary => "ai",
+        KnowledgeOrigin.Recording => "recording",
+        KnowledgeOrigin.Mail or KnowledgeOrigin.Web or KnowledgeOrigin.PortalPage => "originals",
+        _ => "material",
+    };
+
+    /// <summary>2-3 R6: own, portal, mail (a mail's text or a file that came with one) or web; null: made in the program. Design 55 split mail from web.</summary>
+    public string? SourceKey => Info.Origin switch
+    {
+        KnowledgeOrigin.Local or KnowledgeOrigin.Legacy or KnowledgeOrigin.Recording => "own",
+        KnowledgeOrigin.Portal or KnowledgeOrigin.PortalPage => "portal",   // a portal file, or a portal page's text (12-17)
+        KnowledgeOrigin.Mail or KnowledgeOrigin.MailFile => "mail",
+        KnowledgeOrigin.Web => "web",
+        _ => null,
+    };
+
+    private bool _isShown = true;
+
+    /// <summary>2-3 R6: the filters above the list let it through.</summary>
+    public bool IsShown
+    {
+        get => _isShown;
+        set => Set(ref _isShown, value);
+    }
 
     public string OriginText => Localizer.Get("Knowledge.Origin." + Info.Origin switch
     {
@@ -37,15 +72,36 @@ public sealed class KnowledgeRow : ObservableObject
         get
         {
             var added = WhenText.StampDay(Info.AddedAt, DateTime.Today);   // design 25, R11 (C11)
-            return Info.Pages > 0 && Info.Origin is KnowledgeOrigin.Local or KnowledgeOrigin.Portal
+            var detail = Info.Origin == KnowledgeOrigin.Recording ? string.Format(Localizer.Get("Knowledge.Row.DetailMinutes"), Info.Pages, Info.Passages, added)
+                : Info.Pages > 0 && Info.Origin is KnowledgeOrigin.Local or KnowledgeOrigin.Portal or KnowledgeOrigin.MailFile
                 ? string.Format(Localizer.Get("Knowledge.Row.Detail"), Info.Pages, Info.Passages, added)
                 : string.Format(Localizer.Get("Knowledge.Row.DetailNoPages"), Info.Passages, added);
+            // design 55, R22: a file from mail kept for the models on this computer says so, since a cloud model will not use it
+            return Info.Cloud ? detail : detail + " · " + Localizer.Get("Knowledge.Row.LocalOnly");
         }
     }
 
-    /// <summary>A reminder after the detail: the file is gone, or some pages had no text.</summary>
+    /// <summary>Design 46, 2-3 R2: a look in the background found that the file holds something else now.</summary>
+    public bool Changed
+    {
+        get => _changed;
+        set
+        {
+            if (!Set(ref _changed, value)) return;
+            OnPropertyChanged(nameof(Warning));
+            OnPropertyChanged(nameof(HasWarning));
+            OnPropertyChanged(nameof(CanReimport));
+        }
+    }
+
+    /// <summary>Design 46, 2-3 R2, R3: 「重新导入」 on a row whose file changed, through the same read, preview and confirm.</summary>
+    public bool CanReimport => Changed && !Info.FileMissing && Info.Path is { Length: > 0 };
+
+    /// <summary>A reminder after the detail: the file is gone, the file changed (2-3 R2), or some pages had no text.</summary>
     public string Warning => Info.FileMissing ? Localizer.Get("Knowledge.Row.FileMissing")
-        : Info.EmptyPages.Count > 0 ? string.Format(Localizer.Get("Knowledge.Row.EmptyPages"), Info.EmptyPages.Count)
+        : Changed ? Localizer.Get("Knowledge.Row.FileChanged")
+        : Info.EmptyPages.Count > 0 && Info.Origin != KnowledgeOrigin.Recording ? // minutes without speech are nothing missing
+          string.Format(Localizer.Get("Knowledge.Row.EmptyPages"), Info.EmptyPages.Count)
         : string.Empty;
 
     public bool HasWarning => Warning.Length > 0;
@@ -92,6 +148,7 @@ public sealed class KnowledgeRow : ObservableObject
     public RelayCommand RemoveCommand { get; }
     public RelayCommand SelectCommand { get; }
     public RelayCommand ReviewCommand { get; }
+    public RelayCommand ReimportCommand { get; }
 }
 
 /// <summary>
@@ -103,16 +160,20 @@ public sealed partial class KnowledgeViewModel : ObservableObject
     private readonly IShellDataSource _source;
     private readonly Func<KnowledgeDocumentInfo, int, Task<string?>> _open;
     private readonly Action _goReview;
+    private readonly Action<string>? _reimport;
     private string _notice = string.Empty;
     private string _error = string.Empty;
     private bool _loadFailed;
 
     /// <param name="open">Opens a material in the reader at a page; null on success, else why not.</param>
-    public KnowledgeViewModel(IShellDataSource source, Func<KnowledgeDocumentInfo, int, Task<string?>> open, Action goReview)
+    /// <param name="reimport">Design 46, 2-3 R3: opens the import dialog with this file (the shell's import, as for a new file).</param>
+    public KnowledgeViewModel(IShellDataSource source, Func<KnowledgeDocumentInfo, int, Task<string?>> open, Action goReview,
+        Action<string>? reimport = null)
     {
         _source = source;
         _open = open;
         _goReview = goReview;
+        _reimport = reimport;
     }
 
     public ObservableCollection<KnowledgeRow> Rows { get; } = [];
@@ -166,12 +227,13 @@ public sealed partial class KnowledgeViewModel : ObservableObject
         {
             documents = [];
             _loadFailed = true;
-            Error = Localizer.Get("Knowledge.LoadFailed") + " " + ex.Message;
+            Error = Localizer.Get("Knowledge.LoadFailed") + " " + Localizer.Reason(ex);
         }
 
         Rows.Clear();
         foreach (var info in documents.OrderByDescending(d => d.AddedAt)) Rows.Add(new KnowledgeRow(info, this));
-        var chosen = Rows.FirstOrDefault(r => r.Info.Id == keep) ?? Rows.FirstOrDefault();
+        RebuildFilters(); // design 46, 2-3 R6
+        var chosen = Rows.FirstOrDefault(r => r.Info.Id == keep && r.IsShown) ?? Rows.FirstOrDefault(r => r.IsShown);
         if (chosen is not null) chosen.IsSelected = true;
         OnPropertyChanged(nameof(Count));
         OnPropertyChanged(nameof(HasRows));
@@ -201,9 +263,11 @@ public sealed partial class KnowledgeViewModel : ObservableObject
     }
 
     /// <summary>Selects a material by its id (an answer's source that has no file to open).</summary>
-    public void Show(string documentId, string? message)
+    /// <param name="passageId">The passage an answer cites: only its page is shown, with it marked (R29, R37).</param>
+    public void Show(string documentId, string? message, int? page = null, string? passageId = null)
     {
         Refresh(documentId);
+        if (Selected?.Info.Id == documentId && (page is not null || passageId is not null)) ShowPassage(documentId, page, passageId);
         if (message is not null) Notice = message;
     }
 
@@ -229,7 +293,7 @@ public sealed partial class KnowledgeViewModel : ObservableObject
         Error = string.Empty;
         string? failure;
         try { failure = _source.KnowledgeDelete(row.Info.Id); }
-        catch (Exception ex) { failure = ex.Message; }
+        catch (Exception ex) { failure = Localizer.Reason(ex); }
         if (failure is not null)
         {
             row.Armed = false;
@@ -247,6 +311,40 @@ public sealed partial class KnowledgeViewModel : ObservableObject
     }
 
     internal void GoReview() => _goReview();
+
+    /// <summary>Design 46, 2-3 R3: the file is read again with a preview; the old passages stay until the student confirms.</summary>
+    internal void Reimport(KnowledgeRow row)
+    {
+        Select(row);
+        if (row.CanReimport && row.Info.Path is { } path) _reimport?.Invoke(path);
+    }
+
+    private int _looking;
+
+    /// <summary>
+    /// Design 46, 2-3 R2: when the page opens, the files are looked at in the background and a row whose file changed says so.
+    /// One look at a time; a look that fails changes nothing on screen.
+    /// </summary>
+    public async Task LookAtFilesAsync()
+    {
+        if (Interlocked.Exchange(ref _looking, 1) == 1) return;
+        try
+        {
+            IReadOnlyList<string> changed;
+            try { changed = await _source.KnowledgeChangedFilesAsync(); }
+            catch (Exception) { return; }
+            var ids = changed.ToHashSet(StringComparer.Ordinal);
+            foreach (var row in Rows) row.Changed = ids.Contains(row.Info.Id);
+        }
+        finally { Interlocked.Exchange(ref _looking, 0); }
+    }
+
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        Notice = string.Empty;
+        Error = string.Empty;
+    }
 
     public void RefreshText()
     {

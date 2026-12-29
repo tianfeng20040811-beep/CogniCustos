@@ -50,20 +50,38 @@ public sealed class ReviewRow : ObservableObject
 
     public ReviewItem Item { get; }
 
+    /// <summary>Takes over what the student did on the row it replaces.</summary>
+    internal ReviewRow Like(ReviewRow? before)
+    {
+        if (before is null) return this;
+        IsExpanded = before.IsExpanded;
+        IsRevealed = before.IsRevealed;
+        EditText = before.EditText;
+        IsEditing = before.IsEditing;
+        return this;
+    }
+
     public string Id => Item.Id;
 
     public string PageText => string.Format(Localizer.Get("Review.Page"), Item.Page);
+
+    /// <summary>Design 46, 2-3 R4: the material was imported again, and this point moved to another page or is not in it.</summary>
+    public string VersionNote => Item.NotFound ? Localizer.Get("Review.NotInNewVersion")
+        : Item.WasPage is { } was ? string.Format(Localizer.Get("Review.WasOnPage"), was)
+        : string.Empty;
+
+    public bool HasVersionNote => VersionNote.Length > 0;
 
     public string Question => Item.Question;
 
     public string KeyPoint => Item.KeyPoint;
 
     /// <summary>The point was cut from the explanation because no model answered: say so.</summary>
-    public bool IsFallback => Item.KeyPointKind == ReviewKinds.Fallback;
+    public bool IsFallback => Item.KeyPointKind is ReviewKinds.Fallback or ReviewKinds.Source;
 
     public string FallbackText => Localizer.Get("Review.Fallback");
 
-    public string FallbackTip => Localizer.Get("Review.Fallback.Tip");
+    public string FallbackTip => Localizer.Get(Item.KeyPointKind == ReviewKinds.Source ? "Review.Source.Tip" : "Review.Fallback.Tip");
 
     public string Excerpt => Item.Excerpt;
 
@@ -240,6 +258,29 @@ public sealed class ReviewSheetViewModel : ObservableObject
 
     public IEnumerable<ReviewRow> AllRows() => Groups.SelectMany(g => g.Rows);
 
+    /// <summary>Design 46, 2-2 (R1): the sheet asks its view to scroll to this row and outline it.</summary>
+    public event Action<ReviewRow>? RevealRequested;
+
+    /// <summary>
+    /// Design 46, 2-2 (R1): the row of review item <paramref name="id"/>, scrolled to and outlined. The sheet is read
+    /// again once when the row is not on it; under "cover key points" this row's point is uncovered, as it was in the
+    /// search result. False when the item is gone (R4).
+    /// </summary>
+    public bool Reveal(string id)
+    {
+        var row = AllRows().FirstOrDefault(r => r.Id == id);
+        if (row is null)
+        {
+            Refresh();
+            row = AllRows().FirstOrDefault(r => r.Id == id);
+        }
+
+        if (row is null) return false;
+        if (Cover) row.IsRevealed = true;
+        RevealRequested?.Invoke(row);
+        return true;
+    }
+
     public void Refresh()
     {
         IReadOnlyList<ReviewItem> items;
@@ -250,9 +291,11 @@ public sealed class ReviewSheetViewModel : ObservableObject
         catch (Exception ex)
         {
             items = [];
-            Say(Localizer.Get("Review.LoadFailed") + " " + ex.Message, error: true);
+            Say(Localizer.Get("Review.LoadFailed") + " " + Localizer.Reason(ex), error: true);
         }
 
+        // review 12-23, item 24: a row being edited keeps the typed text, and an opened or uncovered row stays so
+        var before = AllRows().ToDictionary(r => r.Id);
         // documents with the newest item first; inside a document, page order
         var groups = items
             .GroupBy(i => i.Path)
@@ -260,7 +303,7 @@ public sealed class ReviewSheetViewModel : ObservableObject
             .Select(g =>
             {
                 var rows = g.OrderBy(i => i.Page).ThenBy(i => i.CreatedAt)
-                    .Select(i => new ReviewRow(i, this))
+                    .Select(i => new ReviewRow(i, this).Like(before.GetValueOrDefault(i.Id)))
                     .ToList();
                 var title = g.OrderByDescending(i => i.CreatedAt).First().DocumentTitle;
                 return new ReviewGroup(title, rows);
@@ -277,6 +320,9 @@ public sealed class ReviewSheetViewModel : ObservableObject
         OnPropertyChanged(nameof(HasItems));
         OnPropertyChanged(nameof(Summary));
     }
+
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid() => Message = string.Empty;
 
     public void RefreshText()
     {
@@ -307,6 +353,10 @@ public sealed class ReviewSheetViewModel : ObservableObject
             text.AppendLine();
         }
 
+        // design 47, 3-3 R7: the quick cards of every document, one more section
+        foreach (var cards in _source.AllQuickCards().GroupBy(c => c.DocumentTitle))
+            text.Append("## ").AppendLine(string.Format(Localizer.Get("Cards.Title"), cards.Key)).AppendLine().Append(QuickCardsViewModel.ExportRows(cards)).AppendLine();
+
         return text.ToString().TrimEnd() + Environment.NewLine;
     }
 
@@ -327,7 +377,7 @@ public sealed class ReviewSheetViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Say(Localizer.Get("Study.OpenFailed") + " " + ex.Message, error: true);
+            Say(Localizer.Get("Study.OpenFailed") + " " + Localizer.Reason(ex), error: true);
         }
     }
 
@@ -347,7 +397,7 @@ public sealed class ReviewSheetViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null)
@@ -357,6 +407,7 @@ public sealed class ReviewSheetViewModel : ObservableObject
         }
 
         Message = string.Empty;
+        row.IsEditing = false;
         Refresh();
     }
 
@@ -369,7 +420,7 @@ public sealed class ReviewSheetViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null)

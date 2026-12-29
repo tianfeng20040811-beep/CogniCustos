@@ -89,6 +89,95 @@ internal static partial class Program
             Check(source.InstallCalls == 1, $"a file already here was not switched to ({source.InstallCalls})");
         });
 
+        // design 50, C6
+        Test("model_list_download_can_be_cancelled_by_its_progress", (_, _) =>
+        {
+            foreach (var lang in new[] { Localizer.Chinese, Localizer.English })
+            {
+                Localizer.SetLanguage(lang);
+                var zh = lang == Localizer.Chinese;
+                var source = new RecordingSource { HeldAt = 0.5 };
+                var shell = new ShellViewModel(source);
+                Pump();
+                var model = shell.Settings.Model;
+                model.RefreshModelChoices(ListedModels, "m-used");
+                var before = model.LocalStatus;
+                Check(!model.IsDownloading, $"{lang}: a cancel button before any download");
+
+                model.PickModelCommand.Execute(ListedModels[2]);
+                model.ConfirmDownloadCommand.Execute(null);
+                var line = zh ? "正在下载 Qwen2.5 3B：50%（1024 / 2048 MB）" : "Downloading Qwen2.5 3B: 50% (1024 / 2048 MB)";
+                Wait(() => model.InstallNote == line);
+                Check(model.InstallNote == line, $"{lang}: the progress is '{model.InstallNote}'");
+                Check(model.IsDownloading && model.CancelInstallText == (zh ? "取消下载" : "Cancel download"), $"{lang}: button {model.IsDownloading} '{model.CancelInstallText}'");
+
+                // a second choice while one is on its way starts nothing, and says what is on its way
+                model.PickModelCommand.Execute(ListedModels[0]);
+                model.ConfirmDownloadCommand.Execute(null);
+                Pump();
+                Check(source.InstallCalls == 1 && shell.Toast == line, $"{lang}: a second download ({source.InstallCalls}), said '{shell.Toast}'");
+
+                // the language can change under it
+                Localizer.SetLanguage(zh ? Localizer.English : Localizer.Chinese);
+                model.RefreshText();
+                Check(model.InstallNote.Contains("50%") && model.InstallNote != line, $"{lang}: after the language changed: '{model.InstallNote}'");
+                Localizer.SetLanguage(lang);
+                model.RefreshText();
+
+                model.CancelInstallCommand.Execute(null);
+                Check(!model.IsDownloading, $"{lang}: the button can be pressed twice");
+                Wait(() => !model.IsBusy);
+                Pump();
+                Check(!model.IsBusy && !model.HasInstallNote, $"{lang}: busy {model.IsBusy}, note '{model.InstallNote}'");
+                Check(shell.Toast == (zh ? "已取消，没有留下文件。" : "Cancelled; no file was kept."), $"{lang}: said '{shell.Toast}'");
+                Check(model.LocalStatus == before, $"{lang}: the model in use changed to '{model.LocalStatus}'");
+
+                // and it can be downloaded again
+                source.HeldAt = null;
+                model.PickModelCommand.Execute(ListedModels[2]);
+                model.ConfirmDownloadCommand.Execute(null);
+                Wait(() => source.InstallCalls == 2 && !model.IsBusy);
+                Check(source.InstallCalls == 2 && !model.IsBusy, $"{lang}: the next download: {source.InstallCalls}, busy {model.IsBusy}");
+            }
+
+            Localizer.SetLanguage(Localizer.Chinese);
+
+            static void Wait(Func<bool> done)
+            {
+                for (var i = 0; i < 200 && !done(); i++)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    System.Threading.Thread.Sleep(16);
+                }
+            }
+        });
+
+        Test("model_list_cancel_button_is_on_screen_only_while_downloading", (vm, w) =>
+        {
+            if (!vm.IsSettingsActive) vm.ToggleSettingsCommand.Execute(null);
+            vm.Settings.Selected = vm.Settings.Sections.First(section => section.Key == "Section.Model");
+            var model = vm.Settings.Model;
+            model.RefreshModelChoices(ListedModels, "m-used");
+            Pump();
+            Button? Shown() => w.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "ModelListInstallCancel" && b.IsEffectivelyVisible);
+            Check(Shown() is null, "the button is there with nothing to cancel");
+            model.BeginInstall("m-other");
+            model.ReportInstallProgress(0.25);
+            Pump();
+            var button = Shown();
+            Check(button is not null && button.Bounds.Height >= 36 && (button.Content as string) == "Cancel download", $"the button: {button?.Bounds} '{button?.Content}'");
+            // switching to a file already here is not a download
+            model.BeginInstall("m-here");
+            Pump();
+            Check(Shown() is null, "a cancel button for a switch");
+            model.EndInstall();
+            model.EndInstallBusy();
+            Pump();
+            Check(Shown() is null && !model.HasInstallNote, "something was left on the row");
+            if (vm.IsSettingsActive) vm.ToggleSettingsCommand.Execute(null);
+            Pump();
+        });
+
         Test("model_list_shows_the_licence_line_and_the_question_window", (vm, w) =>
         {
             if (!vm.IsSettingsActive) vm.ToggleSettingsCommand.Execute(null);

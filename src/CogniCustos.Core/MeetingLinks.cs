@@ -175,6 +175,11 @@ public static class MeetingLinks
         return OnlineWords.IsMatch(t) ? string.Empty : null;
     }
 
+    /// <summary>12-23: something in the text looks like a web address, also one the program would not attach (http, another site) or the picture reader broke up.</summary>
+    public static bool LooksLinked(string? text) => WebAddress.IsMatch(text ?? string.Empty);
+
+    private static readonly Regex WebAddress = new(@"https?\s*[:：]\s*/|\bwww\s?\.|[\w-]+\.(?:com|us|cn|my|edu|net|org|io)(?:\.[a-z]{2})?\s?/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>
     /// R11: the platform of a notice: the one its words name; else the one of the attached link, or the one all the choices share;
     /// else "" when the words only say online; else null.
@@ -220,7 +225,7 @@ public static class MeetingLinks
 
     /// <summary>R11: the place for a class online, in the language prompts and cards use now.</summary>
     public static string OnlinePlace(string platform) =>
-        PromptLanguage.L(OnlinePlace(platform, "zh"), OnlinePlace(platform, "en"));
+        PromptLanguage.L(OnlinePlace(platform, "zh"), OnlinePlace(platform, "en"), platform.Length == 0 ? "Dalam talian" : $"Dalam talian ({platform})");
 
     /// <summary>R16: an address as a button: host and path, nothing after ? or #, at most 48 characters.</summary>
     public static string Short(string? url)

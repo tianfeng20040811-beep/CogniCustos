@@ -5,6 +5,17 @@
 
   <!-- ===== flat icon button ===== -->
   <!-- global search (三层规划 十.2): result and recent rows; the chosen one has the today tint -->
+  <!-- real window, 12-24: under the pointer and held down a button keeps its own text colour. The base theme turns the text black in both
+       states, so "Confirm", "Add" and every other filled button went from white to black text. First in this file: what a class sets below wins. -->
+  <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}" />
+  </Style>
+  <!-- held down with the space bar there is no pointer on it, and the base theme's solid grey showed: words on it had a contrast of 2 to 3.6
+       (measured in every theme, 12-24). The ground is the one under the pointer; a filled button keeps its own, set below. -->
+  <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+
   <Style Selector="Button.searchRow">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -43,15 +54,15 @@
   </Style>
 
   <Style Selector="Button.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#14000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash14}" />
   </Style>
 
   <Style Selector="Button.icon:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#1F000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash1F}" />
   </Style>
 
   <Style Selector="Button.icon.open /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#22000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash22}" />
   </Style>
 
   <!-- design 53, section 4: the pin is a ToggleButton, which the Button.icon styles above do not reach -->
@@ -67,10 +78,10 @@
     <Setter Property="CornerRadius" Value="8" />
   </Style>
   <Style Selector="ToggleButton.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#14000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash14}" />
   </Style>
   <Style Selector="ToggleButton.icon:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#1F000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash1F}" />
   </Style>
   <Style Selector="ToggleButton.icon:checked /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
@@ -86,6 +97,18 @@
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="TextAlignment" Value="Center" />
+  </Style>
+  <!-- in a filled button the icon has the colour of the button's words -->
+  <Style Selector="Button.mini.filled TextBlock.glyph">
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+
+  <!-- 5-5 R1: the page one is on and a switch that is on have the filled icon -->
+  <Style Selector="Button.nav.active TextBlock.glyph">
+    <Setter Property="FontFamily" Value="{DynamicResource IconFontFilled}" />
+  </Style>
+  <Style Selector="ToggleButton.icon:checked TextBlock.glyph">
+    <Setter Property="FontFamily" Value="{DynamicResource IconFontFilled}" />
   </Style>
 
   <!-- ===== drawer tile (icon grid) ===== -->
@@ -105,7 +128,7 @@
   </Style>
 
   <Style Selector="Button.tile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#1AFFFFFF" />
+    <Setter Property="Background" Value="{DynamicResource TileHover}" />
   </Style>
 
   <!-- ===== board card (measured from the sketch: 246 wide, 300 tall) ===== -->
@@ -136,7 +159,7 @@
   <!-- ===== reminder pill ===== -->
   <Style Selector="Button.pill">
     <Setter Property="Background" Value="{DynamicResource Surface}" />
-    <Setter Property="BorderBrush" Value="#FF8E8E99" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PillEdge}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="17" />
     <Setter Property="Height" Value="36" />
@@ -151,7 +174,7 @@
   </Style>
 
   <Style Selector="Button.pill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#0D000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash0D}" />
   </Style>
 
   <!-- ===== settings navigation ===== -->
@@ -200,7 +223,7 @@
   </Style>
 
   <Style Selector="Button.link:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#12000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash12}" />
   </Style>
 
   <!-- ===== language pill ===== -->
@@ -225,7 +248,7 @@
   </Style>
 
   <Style Selector="Button.lang:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#12000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash12}" />
   </Style>
 
   <!-- ===== language menu item ===== -->
@@ -245,7 +268,7 @@
   </Style>
 
   <Style Selector="Button.menuItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#12000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash12}" />
   </Style>
 
   <!-- ===== settings form ===== -->
@@ -261,17 +284,17 @@
   </Style>
 
   <Style Selector="Button.chip">
-    <Setter Property="Background" Value="#FFFFFFFF" />
-    <Setter Property="BorderBrush" Value="#FFCFDAD7" />
+    <Setter Property="Background" Value="{DynamicResource PlainButtonBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ChipEdge}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Padding" Value="10,3" />
-    <Setter Property="Foreground" Value="#FF2B2B32" />
+    <Setter Property="Foreground" Value="{DynamicResource PlainButtonInk}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFF0F4F3" />
+    <Setter Property="Background" Value="{DynamicResource ChipHover}" />
   </Style>
 
   <!-- a source under an answer (design 06, 5.5): white, a hairline edge, one line, 32 high -->
@@ -315,40 +338,40 @@
   </Style>
 
   <Style Selector="Button.danger">
-    <Setter Property="Background" Value="#FF9E2B25" />
+    <Setter Property="Background" Value="{DynamicResource DangerBg}" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Padding" Value="12,4" />
     <Setter Property="FontSize" Value="12.5" />
-    <Setter Property="Foreground" Value="#FFFFFFFF" />
+    <Setter Property="Foreground" Value="{DynamicResource OnDanger}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFB8362F" />
+    <Setter Property="Background" Value="{DynamicResource DangerHover}" />
   </Style>
 
   <Style Selector="Button.wideAction">
-    <Setter Property="Background" Value="#FFFFFFFF" />
-    <Setter Property="BorderBrush" Value="#FFC3CFCC" />
+    <Setter Property="Background" Value="{DynamicResource PlainButtonBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WideActionEdge}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Height" Value="34" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="FontSize" Value="13.5" />
-    <Setter Property="Foreground" Value="#FF2B2B32" />
+    <Setter Property="Foreground" Value="{DynamicResource PlainButtonInk}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.wideAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFF4F8F7" />
+    <Setter Property="Background" Value="{DynamicResource WideActionHover}" />
   </Style>
 
   <!-- ===== circled close (record list / trace) ===== -->
   <Style Selector="Button.roundClose">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderBrush" Value="{StaticResource Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Ink}" />
     <Setter Property="BorderThickness" Value="1.6" />
     <Setter Property="CornerRadius" Value="16" />
     <Setter Property="Padding" Value="0" />
@@ -361,7 +384,7 @@
   </Style>
 
   <Style Selector="Button.roundClose:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#14000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash14}" />
   </Style>
 
   <!-- ===== plain text entries (sidebar rows, list headers) ===== -->
@@ -377,7 +400,7 @@
   </Style>
 
   <Style Selector="Button.rowLink:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#10000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash10}" />
   </Style>
 
   <Style Selector="Button.reasonHeader">
@@ -394,7 +417,7 @@
   </Style>
 
   <Style Selector="Button.reasonHeader:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#08000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash08}" />
   </Style>
 
   <!-- ===== card rows ===== -->
@@ -411,40 +434,40 @@
   </Style>
 
   <Style Selector="Button.cardRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#0C000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash0C}" />
   </Style>
 
   <Style Selector="TextBlock.ticker">
-    <Setter Property="Foreground" Value="{StaticResource InkSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
   </Style>
 
   <Style Selector="TextBlock.ticker.urgent">
-    <Setter Property="Foreground" Value="#FF8E1B1B" />
+    <Setter Property="Foreground" Value="{DynamicResource UrgentInk}" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <!-- ===== dialog buttons ===== -->
   <Style Selector="Button.dialog">
-    <Setter Property="Background" Value="#FFF4F4F8" />
+    <Setter Property="Background" Value="{DynamicResource DialogButtonBg}" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Padding" Value="18,9" />
     <Setter Property="FontSize" Value="14.5" />
-    <Setter Property="Foreground" Value="{StaticResource Ink}" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.dialog:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFE7E7EF" />
+    <Setter Property="Background" Value="{DynamicResource DialogButtonHover}" />
   </Style>
 
   <Style Selector="Button.dialog.primary">
-    <Setter Property="Background" Value="#FF2E2E33" />
-    <Setter Property="Foreground" Value="#FFFFFFFF" />
+    <Setter Property="Background" Value="{DynamicResource DialogMainBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnDialogMain}" />
   </Style>
 
   <Style Selector="Button.dialog.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FF45454F" />
+    <Setter Property="Background" Value="{DynamicResource DialogMainHover}" />
   </Style>
 
   <!-- ===== calendar window ===== -->
@@ -454,12 +477,12 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="15" />
-    <Setter Property="Foreground" Value="{StaticResource CalendarInk}" />
+    <Setter Property="Foreground" Value="{DynamicResource CalendarInk}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.winBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#14000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash14}" />
   </Style>
 
   <Style Selector="Button.spin">
@@ -468,12 +491,12 @@
     <Setter Property="Padding" Value="0" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Foreground" Value="{StaticResource CalendarInk}" />
+    <Setter Property="Foreground" Value="{DynamicResource CalendarInk}" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.spin:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#14000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash14}" />
   </Style>
 
   <!-- the card date that opens the calendar -->
@@ -484,28 +507,28 @@
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FontSize" Value="17" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Foreground" Value="{StaticResource Ink}" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
   </Style>
 
   <Style Selector="Button.cardDate:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#10000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash10}" />
   </Style>
 
   <!-- ===== settings gallery button ===== -->
   <Style Selector="Button.preview">
-    <Setter Property="Background" Value="#FFFDFDFE" />
-    <Setter Property="BorderBrush" Value="#FFD7E2DF" />
+    <Setter Property="Background" Value="{DynamicResource PreviewBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PreviewEdge}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Padding" Value="14,9" />
     <Setter Property="FontSize" Value="14" />
-    <Setter Property="Foreground" Value="#FF3C4A47" />
+    <Setter Property="Foreground" Value="{DynamicResource PreviewInk}" />
     <Setter Property="Margin" Value="0,0,8,8" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="Button.preview:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFF1F6F4" />
+    <Setter Property="Background" Value="{DynamicResource PreviewHover}" />
   </Style>
 
   <!-- ===== reminder drawer list ===== -->
@@ -527,11 +550,11 @@
   </Style>
 
   <Style Selector="ListBox.reminder ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#06000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash06}" />
   </Style>
 
   <Style Selector="ListBox.reminder ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#0A000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash0A}" />
   </Style>
 
   <!-- ===== text helpers ===== -->
@@ -539,7 +562,7 @@
     <Setter Property="FontSize" Value="15" />
     <Setter Property="LetterSpacing" Value="0.2" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Foreground" Value="#FF3B3B47" />
+    <Setter Property="Foreground" Value="{DynamicResource CaptionInk}" />
   </Style>
 
   <Style Selector="TextBlock.muted">
@@ -583,7 +606,7 @@
     <Setter Property="CornerRadius" Value="12" />
   </Style>
   <Style Selector="Button.nav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#10000000" />
+    <Setter Property="Background" Value="{DynamicResource Wash10}" />
   </Style>
   <Style Selector="Button.nav.active /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
@@ -615,11 +638,11 @@
     <Setter Property="CornerRadius" Value="10" />
   </Style>
   <Style Selector="Button.primaryAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FF3F51BF" />
+    <Setter Property="Background" Value="{DynamicResource AccentHover}" />
   </Style>
   <Style Selector="Button.secondaryAction">
     <Setter Property="Background" Value="{DynamicResource Surface}" />
-    <Setter Property="BorderBrush" Value="#FFCFCFDA" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SecondaryEdge}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Padding" Value="12,6" />
     <Setter Property="CornerRadius" Value="10" />
@@ -630,7 +653,7 @@
     <Setter Property="CornerRadius" Value="10" />
   </Style>
   <Style Selector="Button.secondaryAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FFF1F1F6" />
+    <Setter Property="Background" Value="{DynamicResource SecondaryHover}" />
   </Style>
 
   <!-- ===== assistant panel: which model answers (local green, cloud amber) ===== -->
@@ -718,6 +741,13 @@
   <Style Selector="Button.mini /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="CornerRadius" Value="10" />
   </Style>
+  <!-- the decisions on a waiting item (确认 / 忽略 / 修改; 确认 / 放弃 / 查看 for a study plan): one least width and the
+       word in the middle, so every button keeps the same room around its word. User 12-17: 忽略 sat at the left of a
+       wide button and 确认 was narrower than the other two. A longer word (下载并收录) makes its button wider. -->
+  <Style Selector="Button.mini.decide">
+    <Setter Property="MinWidth" Value="64" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
   <Style Selector="Button.mini:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
   </Style>
@@ -730,7 +760,7 @@
     <Setter Property="Background" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Button.mini.filled:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FF3F51BF" />
+    <Setter Property="Background" Value="{DynamicResource AccentHover}" />
   </Style>
   <!-- design 08, G2: a button that cannot be used looks the same in every class, the main action too:
        light grey, grey text, a thin edge (not a pale blue with white text nobody can read) -->
@@ -774,6 +804,25 @@
     <Setter Property="Foreground" Value="{DynamicResource NoticeInk}" />
   </Style>
 
+  <!-- 12-23: the way to what was written, inside the notice bar (its own ink, underlined) -->
+  <Style Selector="Button.noticeLink">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="Margin" Value="12,-4,-6,-4" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{DynamicResource NoticeInk}" />
+  </Style>
+  <Style Selector="Button.noticeLink /template/ ContentPresenter#PART_ContentPresenter, Button.noticeLink:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.noticeLink:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource NoticeInk}" />
+  </Style>
+  <Style Selector="Button.noticeLink TextBlock, Button.noticeLink AccessText">
+    <Setter Property="TextDecorations" Value="Underline" />
+  </Style>
+
   <!-- icon and link buttons have no surface: only the text or glyph turns grey -->
   <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.link:disabled /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
@@ -800,23 +849,94 @@
     <Setter Property="Background" Value="{DynamicResource TodayTint}" />
   </Style>
   <Style Selector="Button.dayColumn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource TodayTint}" />
+  </Style>
+  <!-- what lies on a day (design 62): its head, its entries, "N more"; between them the press falls through to the day itself -->
+  <Style Selector="StackPanel.stripDay">
+    <Setter Property="Margin" Value="3,6,3,8" />
+  </Style>
+  <Style Selector="StackPanel.stripHead">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="6" />
+  </Style>
+  <Style Selector="StackPanel.stripHead.quiet">
+    <Setter Property="Orientation" Value="Vertical" />
+    <Setter Property="Spacing" Value="2" />
+  </Style>
+  <Style Selector="StackPanel.stripHead.quiet TextBlock.dayMark">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Button.stripHead">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.stripHead /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.stripHead:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.stripHead:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
   </Style>
+  <Style Selector="Button.stripMore">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.stripMore /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.stripMore:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.stripMore:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
 
+  <!-- one entry on the strip is a button of its own; its edge is always there and only takes colour, so nothing moves under the pointer -->
+  <Style Selector="Button.stripEntry">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0,0,0,2" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusAdorner" Value="{x:Null}" />
+  </Style>
+  <Style Selector="Button.stripEntry /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Button.stripEntry:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.stripEntry:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.stripEntry:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
   <Style Selector="Border.stripChip">
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
     <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Padding" Value="8,5" />
-    <Setter Property="Margin" Value="0,0,0,5" />
+    <!-- 6, not 8: "Organisational" stands in one line at 1280 with the assistant open -->
+    <Setter Property="Padding" Value="6,5" />
   </Style>
-  <Style Selector="Button.dayColumn.today Border.stripChip">
+  <Style Selector="StackPanel.stripDay.today Border.stripChip">
     <Setter Property="Background" Value="{DynamicResource TodayChip}" />
   </Style>
   <!-- a deadline on the 7-day strip (design 12, 5.2) -->
   <Style Selector="Border.stripChip.deadline">
     <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
   </Style>
-  <Style Selector="Button.dayColumn.today Border.stripChip.deadline">
+  <Style Selector="StackPanel.stripDay.today Border.stripChip.deadline">
     <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
   </Style>
   <Style Selector="TextBlock.stripTime">
@@ -825,6 +945,10 @@
   <Style Selector="TextBlock.stripTitle">
     <Setter Property="Foreground" Value="{DynamicResource Text1}" />
   </Style>
+  <!-- over by now, and shown because there was room (design 62, R4) -->
+  <Style Selector="Border.stripChip.over TextBlock">
+    <Setter Property="Opacity" Value="0.62" />
+  </Style>
   <!-- design 58: as in the month: amber, a bar on the left, bold -->
   <Style Selector="Border.stripChip.clash">
     <Setter Property="Background" Value="{DynamicResource ClashBg}" />
@@ -832,7 +956,7 @@
     <Setter Property="BorderThickness" Value="3,0,0,0" />
     <Setter Property="Padding" Value="6,5,8,5" />
   </Style>
-  <Style Selector="Button.dayColumn.today Border.stripChip.clash">
+  <Style Selector="StackPanel.stripDay.today Border.stripChip.clash">
     <Setter Property="Background" Value="{DynamicResource ClashBg}" />
   </Style>
   <Style Selector="Border.stripChip.clash TextBlock">
@@ -862,6 +986,10 @@
   </Style>
   <Style Selector="Button.dayCell:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource CardAlt}" />
+  </Style>
+  <!-- the frame of the chosen day takes its width from the padding: what is inside does not move -->
+  <Style Selector="Button.dayCell.selected">
+    <Setter Property="Padding" Value="3.5,3.5,3.5,1.5" />
   </Style>
   <Style Selector="Button.dayCell.selected /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource TodayTint}" />
@@ -924,6 +1052,10 @@
   <Style Selector="Grid.compact StackPanel.dayNarrow">
     <Setter Property="IsVisible" Value="True" />
   </Style>
+  <!-- 12-24: a short window leaves no room for the word's second line; the count above it is amber and bold and says the same -->
+  <Style Selector="Grid.short Panel.dayNarrowWord">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
   <Style Selector="Grid.compact StackPanel.dayCorner">
     <Setter Property="IsVisible" Value="False" />
   </Style>
@@ -935,8 +1067,11 @@
   <!-- the count is the compact form of the chips: hidden until the month is narrow -->
   <Style Selector="TextBlock.dayCount">
     <Setter Property="FontSize" Value="12" />
-    <Setter Property="Margin" Value="6,0,0,0" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <!-- what waits under To confirm: quieter than an entry, as its chip is in a wide month -->
+  <Style Selector="TextBlock.dayCount.waiting">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
   </Style>
   <Style Selector="TextBlock.dayCount.clash">
     <Setter Property="Foreground" Value="{DynamicResource ClashInk}" />
@@ -979,6 +1114,17 @@
   <Style Selector="Border.rowFrame.highlight">
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
+  <!-- design 46, 2-2: the outline of a search result on a row with no frame of its own (it lies over the row and
+       stands out to the sides); transparent until the row is revealed, so nothing moves -->
+  <Style Selector="Border.revealFrame">
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1.5" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector=".revealed > Border.revealFrame">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
 
   <!-- the destructive second press -->
   <Style Selector="Button.mini.danger">
@@ -990,7 +1136,7 @@
     <Setter Property="Background" Value="{DynamicResource PendingInk}" />
   </Style>
   <Style Selector="Button.mini.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#FF9A1D31" />
+    <Setter Property="Background" Value="{DynamicResource MiniDangerHover}" />
   </Style>
 
   <!-- text inputs inside cards -->
@@ -1202,7 +1348,9 @@
   <Style Selector="SelectableTextBlock">
     <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBg}" />
   </Style>
+  <!-- 12-24: a screen reader says the grey words of a box that has no name of its own -->
   <Style Selector="TextBox">
+    <Setter Property="AutomationProperties.Name" Value="{Binding PlaceholderText, RelativeSource={RelativeSource Self}}" />
     <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBg}" />
     <Setter Property="SelectionForegroundBrush" Value="{DynamicResource Text1}" />
   </Style>
@@ -1435,7 +1583,18 @@
     <Setter Property="Background" Value="{DynamicResource BadgeRed}" />
   </Style>
   <Style Selector="Border.kindChip.urgent TextBlock">
-    <Setter Property="Foreground" Value="White" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <!-- design 55, R19 (M5): the sender's own mark, in the amber of a changed time; a class of its own, so a card keeps one kind chip -->
+  <Style Selector="Border.flagChip">
+    <Setter Property="Background" Value="{DynamicResource CloudBadge}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.flagChip TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource CloudBadgeInk}" />
   </Style>
 
   <!-- the course code after a portal card's title: outlined, quieter than the tags -->
@@ -1685,7 +1844,7 @@
   <Style Selector="Button.dangerOutline /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="CornerRadius" Value="10" />
   </Style>
-  <Style Selector="Button.dangerOutline:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="Button.dangerOutline:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.dangerOutline:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource AlertSoft}" />
     <Setter Property="Foreground" Value="{DynamicResource PendingInk}" />
     <Setter Property="BorderBrush" Value="{DynamicResource PendingInk}" />

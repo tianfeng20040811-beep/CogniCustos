@@ -65,14 +65,16 @@ public sealed class LocalModelService
     public sealed record BuiltInFile(LocalModelChoice Choice, string Path, bool Bundled, long Bytes);
 
     /// <summary>
-    /// B3: by name in this order (the settings' file, the default 1.5B, the rest from small to large), each first in the
-    /// data folder's models\builtin, then beside the program. Nothing is copied.
+    /// B3: by name in this order (the settings' file, the Qwen3.5 ones from large to small (the default 2B is one of them), the 1.5B that was the
+    /// default until 12-27, the rest from small to large), each first in the data folder's models\builtin, then beside the program. Nothing is copied.
     /// </summary>
     public BuiltInFile? FindBuiltIn()
     {
         var order = new List<LocalModelChoice>();
         if (LocalModelCatalog.ByFileName(Settings.LocalModelFile) is { } saved) order.Add(saved);
+        order.AddRange(LocalModelCatalog.All.Where(c => c.Id.StartsWith("qwen3.5-", StringComparison.Ordinal)).OrderByDescending(c => c.SizeGb));
         order.Add(LocalModelCatalog.Default);
+        if (LocalModelCatalog.ById("qwen2.5-1.5b") is { } older) order.Add(older);
         order.AddRange(LocalModelCatalog.All.OrderBy(c => c.SizeGb));
         foreach (var choice in order.Distinct())
             if (Locate(choice) is { } found) return found;
@@ -114,7 +116,7 @@ public sealed class LocalModelService
         // design 39, Z13c R2: a file already here (a finished one; an unfinished download ends in .downloading) is not
         // fetched again; choosing it only switches
         var (ok, message) = Locate(choice) is not null
-            ? (true, PromptLanguage.L($"{choice.Name} 已经在这台电脑上，换成了它", $"{choice.Name} is already on this computer; switched to it"))
+            ? (true, PromptLanguage.L($"{choice.Name} 已经在这台电脑上，换成了它", $"{choice.Name} is already on this computer; switched to it", $"{choice.Name} sudah ada dalam komputer ini; model ini kini digunakan"))
             : await new BuiltInModelInstaller(_modelsRoot, choice).InstallAsync(progress, ct).ConfigureAwait(false);
         if (ok)
         {
@@ -199,7 +201,7 @@ public sealed class LocalModelService
         SettingsStore.Save(_settingsPath, Settings);
         Source = LocalModelSource.BuiltIn;
         Reorder();
-        return (true, PromptLanguage.L($"推理改用内置 · {choice.Name}", $"Reasoning now uses built-in · {choice.Name}"));
+        return (true, PromptLanguage.L($"推理改用内置 · {choice.Name}", $"Reasoning now uses built-in · {choice.Name}", $"Penaakulan kini menggunakan model terbina dalam · {choice.Name}"));
     }
 
     /// <summary>The roles table chose an Ollama model: saved, used from the next call; the built-in file stays (M5).</summary>
@@ -212,7 +214,7 @@ public sealed class LocalModelService
         SettingsStore.Save(_settingsPath, Settings);
         Source = LocalModelSource.Ollama;
         Reorder();
-        return (true, PromptLanguage.L($"推理改用 Ollama · {model}", $"Reasoning now uses Ollama · {model}"));
+        return (true, PromptLanguage.L($"推理改用 Ollama · {model}", $"Reasoning now uses Ollama · {model}", $"Penaakulan kini menggunakan Ollama · {model}"));
     }
 
     /// <summary>Hardware acceleration for the bundled model (Vulkan on AMD/Intel, CUDA on NVIDIA).</summary>
@@ -248,11 +250,6 @@ public sealed class LocalModelService
 
     public string BuiltInPath => Installer.Folder;
 
-    /// <summary>The bundled model's name, as the settings page shows it.</summary>
-    public string BuiltInModelName => BuiltInInstalled && File.Exists(Path.Combine(BuiltInPath, "model.json"))
-        ? ReadModelName()
-        : string.Empty;
-
     // ---------- switching ----------
 
     /// <summary>
@@ -275,7 +272,8 @@ public sealed class LocalModelService
                 "Enter the model name as it is in Ollama (for example qwen2.5:7b)."));
         if (IsHostedModel(model))
             return (false, PromptLanguage.L($"{model} 在 Ollama 的服务器上运行，内容会离开本机；请在云端模型里配置。",
-                $"{model} runs on Ollama's servers, so what it gets leaves this computer; set it up as a cloud model instead."));
+                $"{model} runs on Ollama's servers, so what it gets leaves this computer; set it up as a cloud model instead.",
+                $"{model} berjalan pada pelayan Ollama, jadi kandungan yang diterimanya keluar daripada komputer ini; sediakan model ini sebagai model awan."));
 
         var deleted = DeleteBuiltIn(out var deletedMessage);
         if (!deleted) return (false, deletedMessage);
@@ -294,7 +292,7 @@ public sealed class LocalModelService
         Reorder();
 
         var note = deletedMessage.Length > 0 ? PromptLanguage.L($"；{deletedMessage}", $"; {deletedMessage}") : "";
-        return (true, PromptLanguage.L($"已切换到 Ollama 模型 {model}{note}", $"Switched to the Ollama model {model}{note}"));
+        return (true, PromptLanguage.L($"已切换到 Ollama 模型 {model}{note}", $"Switched to the Ollama model {model}{note}", $"Bertukar kepada model Ollama {model}{note}"));
     }
 
     /// <summary>Go back to the bundled model. Refused when it is not installed (it was removed).</summary>
@@ -356,7 +354,8 @@ public sealed class LocalModelService
         Settings = SettingsStore.Load(_settingsPath) with { BuiltInInstalled = false };
         SettingsStore.Save(_settingsPath, Settings);
         message = PromptLanguage.L($"已删除内置模型（释放 {Math.Round(bytes / 1024d / 1024d, 1)} MB）",
-            $"Deleted the bundled model (freed {Math.Round(bytes / 1024d / 1024d, 1)} MB)");
+            $"Deleted the bundled model (freed {Math.Round(bytes / 1024d / 1024d, 1)} MB)",
+            $"Model terbina dalam telah dipadam ({Math.Round(bytes / 1024d / 1024d, 1)} MB dikosongkan)");
         // only the downloaded copy goes; the one that ships beside the program stays and still answers (B6)
         if (FindBuiltIn() is { Bundled: true })
             message += PromptLanguage.L("；程序旁边随包带的那份没有删，仍然可用", "; the copy that ships beside the program was not deleted and still works");
@@ -370,28 +369,19 @@ public sealed class LocalModelService
     }
 
     /// <summary>What the settings page shows on the "Small local model" row.</summary>
-    public string StatusText() => Source switch
+    /// <param name="answering">The local model that answers now. With no built-in file the row said "Built-in model not installed" under a table that said that a model is ready (12-28, a student's remark).</param>
+    public string StatusText(string? answering = null) => Source switch
     {
         LocalModelSource.Ollama => $"Ollama · {OllamaModel}",
-        LocalModelSource.BuiltIn => BuiltInInstalled
-            ? Path.GetFileName(BuiltInPath)
-            : PromptLanguage.L("内置模型还没装", "Built-in model not installed"),
-        _ => BuiltInInstalled ? BuiltInModelName : PromptLanguage.L("还没装本机模型", "No local model installed"),
+        _ when answering is { Length: > 0 } && BuiltInText() is null => PromptLanguage.L($"{answering}（现在用的是它，不用再装内置模型）", $"{answering} (in use now; the built-in model is not needed)", $"{answering} (sedang digunakan; model terbina dalam tidak diperlukan)"),
+        LocalModelSource.BuiltIn => BuiltInText() ?? PromptLanguage.L("内置模型还没装", "Built-in model not installed"),
+        _ => BuiltInText() ?? PromptLanguage.L("还没装本机模型", "No local model installed"),
     };
 
-    private string ReadModelName()
-    {
-        try
-        {
-            var json = File.ReadAllText(Path.Combine(BuiltInPath, "model.json"));
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            return doc.RootElement.TryGetProperty("name", out var name) ? name.GetString() ?? "builtin" : "builtin";
-        }
-        catch
-        {
-            return "builtin";
-        }
-    }
+    /// <summary>The built-in model as the rest of the app writes it ("内置 · Qwen2.5 1.5B"); it was its folder's name ("builtin"). Null when there is none.</summary>
+    private string? BuiltInText() => FindBuiltIn() is { } file
+        ? PromptLanguage.L("内置 · ", "Built-in · ") + file.Choice.Name
+        : null;
 
     private static LocalModelSource Parse(string? value) => value switch
     {

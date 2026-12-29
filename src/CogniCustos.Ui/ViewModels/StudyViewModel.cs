@@ -13,8 +13,10 @@ public sealed class StudyDocumentRow : ObservableObject
 
     public StudyDocumentRow(StudyDocument document, Action<StudyDocumentRow> select,
         Action<StudyDocumentRow> open, Action<StudyDocumentRow> forget, bool inKnowledge = false,
-        Action<StudyDocumentRow>? addToKnowledge = null)
+        Action<StudyDocumentRow>? addToKnowledge = null, Action<StudyDocumentRow>? practise = null, Action<StudyDocumentRow>? cards = null)
     {
+        CardsCommand = new RelayCommand(() => cards?.Invoke(this));
+        PractiseCommand = new RelayCommand(() => practise?.Invoke(this));
         Document = document;
         InKnowledge = inKnowledge;
         AddToKnowledgeCommand = new RelayCommand(() => addToKnowledge?.Invoke(this));
@@ -53,8 +55,16 @@ public sealed class StudyDocumentRow : ObservableObject
 
     public bool CanAddToKnowledge => !InKnowledge;
 
+    /// <summary>Design 47, 3-3 R1: 「做速记卡」.</summary>
+    public RelayCommand CardsCommand { get; }
+
     /// <summary>「收进知识库」: the same import dialog as on the knowledge tab, with this file.</summary>
     public RelayCommand AddToKnowledgeCommand { get; }
+
+    /// <summary>「练薄弱页」 (design 47, 3-1).</summary>
+    public RelayCommand PractiseCommand { get; }
+
+    public bool OffersPractice => PracticeViewModel.Offered;
 
     public bool IsSelected
     {
@@ -117,8 +127,9 @@ public sealed class StudyPageCell
 /// <summary>One of the pages asked about most, with the latest question asked there.</summary>
 public sealed class StudyHotPage
 {
-    public StudyHotPage(int page, int count, string lastQuestion, Action open)
+    public StudyHotPage(int page, int count, string lastQuestion, Action open, Action? practise = null)
     {
+        PractiseCommand = new RelayCommand(() => practise?.Invoke());
         Page = page;
         Count = count;
         LastQuestion = string.Format(Localizer.Get("Study.Hot.Last"),
@@ -135,13 +146,21 @@ public sealed class StudyHotPage
     /// <summary>"Last asked: …".</summary>
     public string LastQuestion { get; }
 
+    /// <summary>「练这一页」 (design 47, 3-1).</summary>
+    public RelayCommand PractiseCommand { get; }
+
+    public bool OffersPractice => PracticeViewModel.Offered;
+
+    /// <summary>For a screen reader, which reads the button without its row.</summary>
+    public string PractiseName => string.Format(Localizer.Get("Practice.ThisPage.Name"), Page);
+
     public RelayCommand OpenCommand { get; }
 }
 
 /// <summary>
 /// The study page: the documents the user has been reading, where they left off, and a map
 /// of the pages they asked about most. "Weak point" here means "asked about often": that is
-/// the signal the app can honestly measure today. Practice results join it later (plan D9).
+/// the signal the app can honestly measure. The practice results stand beside it and are not mixed into it (design 47, 3-1).
 /// </summary>
 public sealed class StudyViewModel : ObservableObject
 {
@@ -180,12 +199,26 @@ public sealed class StudyViewModel : ObservableObject
                 NotifyView();
         };
 
-        ShowDocumentsCommand = new RelayCommand(() => ShowReview = false);
+        Practice = new PracticeViewModel(source, (path, page) => _ = OpenAsync(path, page), () => Review.Refresh());
+        Practice.OpenChanged += NotifyView;
+        PractiseSelectedCommand = new RelayCommand(() =>
+        {
+            if (_selected is { } row) Practise(row);
+        });
+        Cards = new QuickCardsViewModel(source, (path, page) => _ = OpenAsync(path, page), () => Review.Refresh());
+        Cards.OpenChanged += NotifyView;
+        CardsSelectedCommand = new RelayCommand(() =>
+        {
+            if (_selected is { } row) OpenCards(row);
+        });
+
+        ShowDocumentsCommand = new RelayCommand(ShowDocumentsAgain);
         ShowReviewCommand = new RelayCommand(() => ShowReview = true);
 
         Knowledge = new KnowledgeViewModel(source,
             (info, page) => info.Path is { } path ? open(path, page) : Task.FromResult<string?>(null),
-            () => ShowReview = true);
+            () => ShowReview = true,
+            path => AddToKnowledgeRequested?.Invoke(path)); // design 46, 2-3 R3: the same import dialog
         ShowKnowledgeCommand = new RelayCommand(() => ShowKnowledge = true);
     }
 
@@ -203,7 +236,11 @@ public sealed class StudyViewModel : ObservableObject
         {
             if (value == (_tab == 2)) return;
             _tab = value ? 2 : 0;
-            if (value) Knowledge.Refresh();
+            if (value)
+            {
+                Knowledge.Refresh();
+                _ = Knowledge.LookAtFilesAsync(); // design 46, 2-3 R2
+            }
             NotifyView();
         }
     }
@@ -220,12 +257,61 @@ public sealed class StudyViewModel : ObservableObject
     public bool ShowKnowledgeImport => _tab == 2 && Knowledge.HasRows;
 
     /// <summary>Goes to the knowledge base tab with one material selected (a source tag without a file to open, R29 b, c).</summary>
-    public void OpenKnowledge(string documentId, string? message)
+    public void OpenKnowledge(string documentId, string? message, int? page = null, string? passageId = null)
     {
         _tab = 2;
-        Knowledge.Show(documentId, message);
+        Knowledge.Show(documentId, message, page, passageId);
+        _ = Knowledge.LookAtFilesAsync(); // design 46, 2-3 R2
         NotifyView();
     }
+
+    // ---------- practice (design 47, 3-1): opened from the documents, over them ----------
+
+    public PracticeViewModel Practice { get; }
+
+    public bool ShowPractice => _tab == 0 && Practice.IsOpen;
+
+    /// <summary>「练薄弱页」 beside the map: the document whose map is shown.</summary>
+    public RelayCommand PractiseSelectedCommand { get; }
+
+    public bool OffersPractice => PracticeViewModel.Offered;
+
+    private void Practise(StudyDocumentRow row, int? only = null)
+    {
+        Message = string.Empty;
+        ApplySelection(row);
+        Cards.CloseCommand.Execute(null);
+        Practice.Open(row.Document, _weak, only);
+    }
+
+    // ---------- quick cards (design 47, 3-3): the same place ----------
+
+    public QuickCardsViewModel Cards { get; }
+
+    public bool ShowCards => _tab == 0 && Cards.IsOpen;
+
+    /// <summary>「做速记卡」 for the document whose map is shown.</summary>
+    public RelayCommand CardsSelectedCommand { get; }
+
+    private void OpenCards(StudyDocumentRow row)
+    {
+        Message = string.Empty;
+        ApplySelection(row);
+        Practice.CloseCommand.Execute(null);
+        Cards.Open(row.Document);
+    }
+
+    // the tab of the documents, pressed while it is the one on screen, leaves the practice like 「返回」 does
+    private void ShowDocumentsAgain()
+    {
+        if (_tab == 0 && Practice is { IsOpen: true, CanStop: false }) Practice.CloseCommand.Execute(null);
+        if (_tab == 0 && Cards is { IsOpen: true, IsMaking: false, IsTesting: false }) Cards.CloseCommand.Execute(null);
+        ShowReview = false;
+        if (_tab == 2) ShowKnowledge = false;
+    }
+
+    /// <summary>The selected document's weak points, most asked first.</summary>
+    private IReadOnlyList<int> _weak = [];
 
     // ---------- the page's two views ----------
 
@@ -255,9 +341,9 @@ public sealed class StudyViewModel : ObservableObject
     /// <summary>"Review sheet 5".</summary>
     public string ReviewTabText => string.Format(Localizer.Get("Study.Tab.Review"), Review.Count);
 
-    public bool ShowDocumentsEmpty => _tab == 0 && IsEmpty;
+    public bool ShowDocumentsEmpty => _tab == 0 && IsEmpty && !Practice.IsOpen && !Cards.IsOpen;
 
-    public bool ShowDocumentCards => _tab == 0 && HasDocuments;
+    public bool ShowDocumentCards => _tab == 0 && HasDocuments && !Practice.IsOpen && !Cards.IsOpen;
 
     public bool ShowReviewEmpty => _tab == 1 && Review.IsEmpty;
 
@@ -284,6 +370,8 @@ public sealed class StudyViewModel : ObservableObject
         OnPropertyChanged(nameof(ReviewTabText));
         OnPropertyChanged(nameof(ShowDocumentsEmpty));
         OnPropertyChanged(nameof(ShowDocumentCards));
+        OnPropertyChanged(nameof(ShowPractice));
+        OnPropertyChanged(nameof(ShowCards));
         OnPropertyChanged(nameof(ShowReviewEmpty));
         OnPropertyChanged(nameof(ShowReviewSheet));
         OnPropertyChanged(nameof(HeaderSummary));
@@ -346,7 +434,7 @@ public sealed class StudyViewModel : ObservableObject
         catch (Exception ex)
         {
             all = [];
-            Message = Localizer.Get("Study.LoadFailed") + " " + ex.Message;
+            Message = Localizer.Get("Study.LoadFailed") + " " + Localizer.Reason(ex);
         }
 
         var ordered = all.OrderByDescending(d => d.OpenedAt).ToList();
@@ -374,7 +462,7 @@ public sealed class StudyViewModel : ObservableObject
         Documents.Clear();
         foreach (var document in ordered.Take(MaxDocuments))
             Documents.Add(new StudyDocumentRow(document, row => ApplySelection(row), Continue, Forget, Stored(document.Path),
-                row => AddToKnowledgeRequested?.Invoke(row.Path)));
+                row => AddToKnowledgeRequested?.Invoke(row.Path), row => Practise(row), OpenCards));
 
         ApplySelection(Documents.FirstOrDefault(r => r.Path == _selectedPath) ?? Documents.FirstOrDefault());
 
@@ -386,9 +474,22 @@ public sealed class StudyViewModel : ObservableObject
         NotifyView();
     }
 
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        Message = string.Empty;
+        Knowledge.ForgetSaid();
+        Practice.ForgetSaid();
+        Cards.ForgetSaid();
+        Review.ForgetSaid();
+    }
+
     public void RefreshText()
     {
         Refresh();
+        Practice.RefreshText();
+        Cards.RefreshText();
+        Knowledge.SearchAgain();   // 12-24: results on screen carry the source's words ("page 3", the mark of a read picture)
         Review.RefreshText();
         OnPropertyChanged(nameof(DocumentsTabText));
         NotifyView();
@@ -411,6 +512,7 @@ public sealed class StudyViewModel : ObservableObject
 
         Cells.Clear();
         HotPages.Clear();
+        _weak = [];
 
         if (row is not null)
         {
@@ -422,13 +524,16 @@ public sealed class StudyViewModel : ObservableObject
             catch (Exception ex)
             {
                 questions = [];
-                Message = Localizer.Get("Study.LoadFailed") + " " + ex.Message;
+                Message = Localizer.Get("Study.LoadFailed") + " " + Localizer.Reason(ex);
             }
 
             var byPage = questions
                 .Where(q => q.Page >= 1)
                 .GroupBy(q => q.Page)
                 .ToDictionary(g => g.Key, g => g.OrderBy(q => q.AskedAt).ToList());
+
+            _weak = byPage.Where(p => p.Value.Count >= HotFrom && p.Key <= Math.Max(1, row.Document.PageCount))
+                .OrderByDescending(p => p.Value.Count).ThenByDescending(p => p.Value[^1].AskedAt).Select(p => p.Key).ToList();
 
             var pages = Math.Min(Math.Max(0, row.Document.PageCount), MaxCells);
             for (var page = 1; page <= pages; page++)
@@ -445,7 +550,7 @@ public sealed class StudyViewModel : ObservableObject
                          .Select(pair => (pair.Key, pair.Value)))
             {
                 var target = page;
-                HotPages.Add(new StudyHotPage(page, asked.Count, asked[^1].Question, () => OpenAt(row, target)));
+                HotPages.Add(new StudyHotPage(page, asked.Count, asked[^1].Question, () => OpenAt(row, target), () => Practise(row, target)));
             }
         }
 
@@ -468,9 +573,12 @@ public sealed class StudyViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Message = Localizer.Get("Study.OpenFailed") + " " + ex.Message;
+            Message = Localizer.Get("Study.OpenFailed") + " " + Localizer.Reason(ex);
         }
     }
+
+    /// <summary>A file was removed from the list; its path.</summary>
+    public event Action<string>? Forgotten;
 
     private void Forget(StudyDocumentRow row)
     {
@@ -481,7 +589,7 @@ public sealed class StudyViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         if (failure is not null)
@@ -491,6 +599,9 @@ public sealed class StudyViewModel : ObservableObject
         }
 
         Message = string.Empty;
+        if (Practice.Path == row.Path) Practice.CloseCommand.Execute(null); // its rounds went with it
+        if (Cards.Path == row.Path) Cards.CloseCommand.Execute(null);
+        Forgotten?.Invoke(row.Path);
         if (_selectedPath == row.Path) _selectedPath = null;
         Refresh();
     }

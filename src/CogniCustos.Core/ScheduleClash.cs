@@ -111,18 +111,22 @@ public static class ScheduleClash
     public static string Time(ClashHit hit) =>
         hit.End is { } end ? $"{Clock(hit.Start)}–{Clock(end)}" : Clock(hit.Start);
 
-    /// <summary>R6: the title, or <c>Clash.Untitled</c> when it is empty.</summary>
+    /// <summary>
+    /// R6: the title, or <c>Clash.Untitled</c> when it is empty. Fable 12-19 (pending list line 1294): the program's words around
+    /// a stored title in the language of this line.
+    /// </summary>
     public static string Name(ClashHit hit) =>
-        hit.Title.Trim().Length > 0 ? hit.Title.Trim() : PromptLanguage.A("（没有标题）", "(untitled)");
+        hit.Title.Trim().Length > 0 ? StoredTitles.Show(hit.Title.Trim(), PromptLanguage.AnswerCode == "en") : PromptLanguage.A("（没有标题）", "(untitled)");
 
     /// <summary><c>Clash.Line</c> or <c>Clash.Line.Waiting</c> for one hit.</summary>
     public static string Line(ClashHit hit) => hit.Waiting
         ? PromptLanguage.A($"和待确认里的「{Name(hit)}」（{Time(hit)}）时间重叠。",
-            $"Overlaps with \"{Name(hit)}\" ({Time(hit)}), which is still waiting to be confirmed.")
-        : PromptLanguage.A($"和「{Name(hit)}」（{Time(hit)}）时间重叠。", $"Overlaps with \"{Name(hit)}\" ({Time(hit)}).");
+            $"Overlaps with \"{Name(hit)}\" ({Time(hit)}), which is still waiting to be confirmed.",
+            $"Bertindih dengan \"{Name(hit)}\" ({Time(hit)}), yang masih menunggu untuk disahkan.")
+        : PromptLanguage.A($"和「{Name(hit)}」（{Time(hit)}）时间重叠。", $"Overlaps with \"{Name(hit)}\" ({Time(hit)}).", $"Bertindih dengan \"{Name(hit)}\" ({Time(hit)}).");
 
     /// <summary><c>Clash.More</c>.</summary>
-    public static string More(int n) => PromptLanguage.A($"另有 {n} 条。", $"And {n} more.");
+    public static string More(int n) => PromptLanguage.A($"另有 {n} 条。", $"And {n} more.", $"Dan {n} lagi.");
 
     /// <summary>R8: the first two hits, then one <see cref="More"/> sentence for the rest; nothing when there is no hit.</summary>
     public static IReadOnlyList<string> Lines(IReadOnlyList<ClashHit> hits)
@@ -143,7 +147,8 @@ public static class ScheduleClash
         if (overlapping.Count == 0) return null;
         if (perProposal.Count == 1) return string.Join(PromptLanguage.A("", " "), Lines(overlapping[0]));
         return PromptLanguage.A($"其中 {overlapping.Count} 条和别的安排时间重叠，卡片上写了是哪一条。",
-            $"Time overlaps were found for {overlapping.Count} of them; each card says which.");
+            $"Time overlaps were found for {overlapping.Count} of them; each card says which.",
+            $"Pertindihan masa ditemui pada {overlapping.Count} daripadanya; setiap kad menyatakan entri yang bertindih.");
     }
 
     // R3, R4: minutes of the day as whole numbers (adding a minute to a TimeOnly would wrap to midnight); no usable end is one minute

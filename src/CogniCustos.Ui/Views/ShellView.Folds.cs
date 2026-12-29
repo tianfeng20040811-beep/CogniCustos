@@ -24,6 +24,7 @@ public sealed partial class ShellView
     {
         if (this.FindControl<Border>("DialogCard") is not { Parent: Control room } card) return;
         var scroll = this.FindControl<ScrollViewer>("DialogEntryScroll");
+        var words = this.FindControl<ScrollViewer>("DialogBodyScroll");
         card.AddHandler(FoldSection.ToggledEvent, (_, _) =>
         {
             if (card.VerticalAlignment == VerticalAlignment.Center)
@@ -44,13 +45,22 @@ public sealed partial class ShellView
             if (e.Property == IsVisibleProperty && !room.IsVisible) Centre();
         };
         room.SizeChanged += (_, _) => Centre();
+        WireDialogKeys(card, room, this.FindControl<ItemsControl>("DialogButtons"));
+        WireStripEdit(card, room);
+        WireOverlayKeys();
+        WireCoveredPages();
 
         void Centre()
         {
             card.VerticalAlignment = VerticalAlignment.Center;
             card.Margin = default;
             // R8: the part that scrolls is as high as this window allows, so a small window still shows the buttons
-            if (scroll is not null && room.Bounds.Height > 0) scroll.MaxHeight = Math.Max(160, room.Bounds.Height - 2 * DialogEdge - DialogRest);
+            if (room.Bounds.Height <= 0) return;
+            var high = Math.Max(160, room.Bounds.Height - 2 * DialogEdge - DialogRest);
+            if (scroll is not null) scroll.MaxHeight = high;
+            if (words is null) return;
+            words.MaxHeight = high;
+            if (!room.IsVisible) words.Offset = default; // the next text starts at its top
         }
     }
 }

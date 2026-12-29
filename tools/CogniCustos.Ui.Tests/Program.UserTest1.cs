@@ -95,9 +95,9 @@ internal static partial class Program
             Pump();
             var tab = w.GetVisualDescendants().OfType<Button>().First(b => b.Name == "StudyTabDocuments");
             var presenter = tab.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
-            var accentSoft = (Avalonia.Media.ISolidColorBrush)Application.Current!.FindResource("AccentSoft")!;
+            var accentSoft = (Avalonia.Media.ISolidColorBrush)Application.Current!.FindResource(Application.Current.ActualThemeVariant, "AccentSoft")!;
             Check(presenter.Background is Avalonia.Media.ISolidColorBrush bg && bg.Color == accentSoft.Color, "the chosen tab is not AccentSoft");
-            var selection = (Avalonia.Media.ISolidColorBrush)Application.Current!.FindResource("SelectionBg")!;
+            var selection = (Avalonia.Media.ISolidColorBrush)Application.Current!.FindResource(Application.Current.ActualThemeVariant, "SelectionBg")!;
             var box = w.GetVisualDescendants().OfType<TextBox>().First();
             Check(box.SelectionBrush is Avalonia.Media.ISolidColorBrush s && s.Color == selection.Color, "a text box keeps the theme's selection colour");
             var probe = new SelectableTextBlock { Text = "x" };

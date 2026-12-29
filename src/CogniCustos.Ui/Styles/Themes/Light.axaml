@@ -1,0 +1,214 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- design 49, 5-1: the light colours. Dark.axaml and Warm.axaml have the same keys (a test compares them). -->
+
+  <!-- ============ Palette (sampled from the sketch) ============ -->
+
+  <SolidColorBrush x:Key="AppBg" Color="#FFF2F2F7" />
+  <SolidColorBrush x:Key="Surface" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="SidebarBg" Color="#FFEBEBEF" />
+  <SolidColorBrush x:Key="RailBg" Color="#FFE7E4F0" />
+  <SolidColorBrush x:Key="DrawerBg" Color="#FFECEAF6" />
+  <SolidColorBrush x:Key="CardCalendar" Color="#FFEEEEEF" />
+  <SolidColorBrush x:Key="CardPink" Color="#FFFCE8EA" />
+  <SolidColorBrush x:Key="CardOlive" Color="#FFF0EFDF" />
+  <SolidColorBrush x:Key="ChipBrush" Color="#FFE3E3E3" />
+  <!-- calendar window (from the calendar mock) -->
+  <SolidColorBrush x:Key="CalendarBg" Color="#FFF7F0F7" />
+  <SolidColorBrush x:Key="CalendarHead" Color="#FFA9C5E9" />
+  <SolidColorBrush x:Key="CalendarCell" Color="#FFE9F5FA" />
+  <SolidColorBrush x:Key="CalendarAgenda" Color="#FFEAF7D9" />
+  <SolidColorBrush x:Key="CalendarLine" Color="#FF6F6F6F" />
+  <SolidColorBrush x:Key="CalendarInk" Color="#FF2E2E33" />
+  <SolidColorBrush x:Key="CalendarInkFaint" Color="#FF9A9AA3" />
+  <SolidColorBrush x:Key="CalendarToday" Color="#FFBFDCF2" />
+
+  <!-- reminder drawer surface: change the alpha here to make it more/less transparent -->
+  <SolidColorBrush x:Key="ReminderDrawerBackground" Color="#FFFFFFFF" /> <!-- design 08, U19: opaque; at 95% the page showed through (screenshot today-list-long, 12-06) -->
+  <SolidColorBrush x:Key="Ink" Color="#FF23232B" />
+  <SolidColorBrush x:Key="InkSoft" Color="#FF6B6B79" />
+  <SolidColorBrush x:Key="InkFaint" Color="#FF666B80" />
+  <SolidColorBrush x:Key="Line" Color="#FFECECF1" />
+
+  <!-- re-layout v2: one accent for the active page and the main action, one badge red -->
+  <SolidColorBrush x:Key="Accent" Color="#FF4C5FD5" />
+  <SolidColorBrush x:Key="AccentSoft" Color="#FFE7EAFB" />
+  <SolidColorBrush x:Key="AccentDisabled" Color="#FFB9C0EC" />
+  <!-- user test 12-06 (#7): the soft button's hover, one step darker than AccentSoft -->
+  <SolidColorBrush x:Key="AccentSoftHover" Color="#FFD9DEF8" />
+  <!-- user test 12-06 (#15): selected text: one step darker than AccentSoft, so Text1 on it stays easy to read -->
+  <SolidColorBrush x:Key="SelectionBg" Color="#FFCBD2F7" />
+  <!-- design 08, G2: every disabled button looks the same: light grey, grey text (contrast at least 4.5), a thin edge -->
+  <SolidColorBrush x:Key="ButtonOffBg" Color="#FFEEF0F7" />
+  <SolidColorBrush x:Key="ButtonOffInk" Color="#FF5B6075" />
+  <SolidColorBrush x:Key="ButtonOffLine" Color="#FFE1E4EE" />
+  <!-- design 08, U6: the notice bar at the bottom of the page -->
+  <SolidColorBrush x:Key="NoticeBg" Color="#FF1F2130" />
+  <SolidColorBrush x:Key="NoticeInk" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="BadgeRed" Color="#FFE5484D" />
+  <SolidColorBrush x:Key="LocalBadge" Color="#FFE3F4EA" />
+  <SolidColorBrush x:Key="LocalBadgeInk" Color="#FF1F6B45" />
+  <SolidColorBrush x:Key="CloudBadge" Color="#FFFDF0DC" />
+  <SolidColorBrush x:Key="CloudBadgeInk" Color="#FF8A5310" />
+
+  <!-- visual unification (plan A8): semantic colours. Views use these through DynamicResource. -->
+  <SolidColorBrush x:Key="Bg" Color="#FFF5F6FA" />
+  <SolidColorBrush x:Key="Card" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="CardAlt" Color="#FFEEF0F7" />
+  <SolidColorBrush x:Key="Hairline" Color="#FFE1E4EE" />
+  <SolidColorBrush x:Key="HairlineStrong" Color="#FFC9CDDB" />
+  <SolidColorBrush x:Key="Text1" Color="#FF1F2130" />
+  <SolidColorBrush x:Key="Text2" Color="#FF5B6075" />
+  <SolidColorBrush x:Key="Text3" Color="#FF666B80" />
+  <SolidColorBrush x:Key="NavBg" Color="#FFECEEF7" />
+  <SolidColorBrush x:Key="TodayTint" Color="#FFF1F3FD" />
+  <SolidColorBrush x:Key="TodayChip" Color="#FFDCE1FA" />
+  <SolidColorBrush x:Key="PendingInk" Color="#FFB4233A" />
+  <SolidColorBrush x:Key="NoteBg" Color="#FFF6F2E3" />
+  <SolidColorBrush x:Key="NoteInk" Color="#FF6B5A1E" />
+  <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
+  <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
+  <!-- design 58: two things at the same time, and a full day: amber, between the calm blue and the red of a deadline -->
+  <SolidColorBrush x:Key="ClashBg" Color="#FFFFE4BF" />
+  <SolidColorBrush x:Key="ClashInk" Color="#FF7A4300" />
+  <SolidColorBrush x:Key="ClashEdge" Color="#FFC2660A" />
+
+  <!-- design 08, U16: the date picker's calendar icon in the grey of the other icons; the theme draws it near black (#CC000000) -->
+  <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="Text2" />
+  <!-- design 08, U17: the thin line of a scrollbar at rest in the plain grey edge colour; the theme's is dark grey (#7A7A7A) -->
+  <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="HairlineStrong" />
+
+  <!-- study plan (plan section 十.1): one colour per task, by deadline; a sixth task reuses the first.
+       Colour is never the only clue: every block also says its task's name. -->
+  <SolidColorBrush x:Key="PlanHue1" Color="#FF4C5FD5" />
+  <SolidColorBrush x:Key="PlanHue2" Color="#FF0F8B8D" />
+  <SolidColorBrush x:Key="PlanHue3" Color="#FFB7791F" />
+  <SolidColorBrush x:Key="PlanHue4" Color="#FF8E4EC6" />
+  <SolidColorBrush x:Key="PlanHue5" Color="#FF2F7D4F" />
+  <!-- three more for the student to choose from (after the five, which go first when automatic) -->
+  <SolidColorBrush x:Key="PlanHue6" Color="#FF2A86C4" />
+  <SolidColorBrush x:Key="PlanHue7" Color="#FF8A6045" />
+  <SolidColorBrush x:Key="PlanHue8" Color="#FF6E7A22" />
+  <SolidColorBrush x:Key="PlanHue9" Color="#FFC2611F" />
+  <SolidColorBrush x:Key="PlanHue10" Color="#FFB03B78" />
+  <SolidColorBrush x:Key="PlanHue11" Color="#FF4F8A1E" />
+  <SolidColorBrush x:Key="PlanHue12" Color="#FFA23BA5" />
+  <SolidColorBrush x:Key="PlanTint1" Color="#FFE7EAFB" />
+  <SolidColorBrush x:Key="PlanTint2" Color="#FFDDF3F2" />
+  <SolidColorBrush x:Key="PlanTint3" Color="#FFFBF0D9" />
+  <SolidColorBrush x:Key="PlanTint4" Color="#FFF0E6FA" />
+  <SolidColorBrush x:Key="PlanTint5" Color="#FFE1F3E7" />
+  <SolidColorBrush x:Key="PlanTint6" Color="#FFDDEEF9" />
+  <SolidColorBrush x:Key="PlanTint7" Color="#FFF2E9E2" />
+  <SolidColorBrush x:Key="PlanTint8" Color="#FFEEF0D8" />
+  <SolidColorBrush x:Key="PlanTint9" Color="#FFFCEADC" />
+  <SolidColorBrush x:Key="PlanTint10" Color="#FFF8E3EE" />
+  <SolidColorBrush x:Key="PlanTint11" Color="#FFE6F2DA" />
+  <SolidColorBrush x:Key="PlanTint12" Color="#FFF6E4F6" />
+  <!-- what is already in the calendar: solid grey with a grey side bar, readable on white and on a projector -->
+  <SolidColorBrush x:Key="PlanBusyGreyFill" Color="#FFE9EBF1" />
+  <SolidColorBrush x:Key="PlanBusyGreyLine" Color="#FFC9CDDB" />
+  <SolidColorBrush x:Key="PlanBusyGreyBar" Color="#FF8D92A6" />
+  <SolidColorBrush x:Key="PlanBusyGreyInk" Color="#FF3F4457" />
+  <SolidColorBrush x:Key="PlanBusyGreyTime" Color="#FF5B6075" />
+  <!-- a study block the student left out: a dashed outline -->
+  <SolidColorBrush x:Key="PlanRemovedLine" Color="#FF9AA0B2" />
+  <!-- behind the "no study" label, so the stripes do not cross its letters -->
+  <SolidColorBrush x:Key="PlanWashLabelBg" Color="#FFFFFFFF" />
+  <!-- calendar entries drawn as navy blocks with white text (a look the student can pick instead of grey) -->
+  <SolidColorBrush x:Key="PlanBusyNavyFill" Color="#FF4A5680" />
+  <SolidColorBrush x:Key="PlanBusyNavyInk" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="PlanBusyNavyTime" Color="#FFC8CFE6" />
+  <!-- time the plan does not use (past, outside the hours, kept free by the guidance): light diagonal
+       stripes, so it is never taken for an entry. One tile holds a whole stripe and the corner pieces
+       of its neighbours, filled inside the tile (bounds exactly 0,0,6,6): the stripes run on without gaps. -->
+  <SolidColorBrush x:Key="PlanWashLine" Color="#FFCDD1DC" />
+  <DrawingBrush x:Key="PlanWash" TileMode="Tile" Stretch="None" SourceRect="0,0,6,6" DestinationRect="0,0,6,6">
+    <DrawingBrush.Drawing>
+      <GeometryDrawing Brush="{StaticResource PlanWashLine}"
+                       Geometry="M0,5.2929 L5.2929,0 L6,0 L6,0.7071 L0.7071,6 L0,6 Z M0,0 L0.7071,0 L0,0.7071 Z M6,6 L5.2929,6 L6,5.2929 Z" />
+    </DrawingBrush.Drawing>
+  </DrawingBrush>
+  <!-- a chosen block that now overlaps the calendar -->
+  <SolidColorBrush x:Key="PlanClash" Color="#FFFDF1F3" />
+  <SolidColorBrush x:Key="PlanLine" Color="#FFF0F1F6" />
+  <SolidColorBrush x:Key="PlanLineMajor" Color="#FFE6E8F0" />
+  <!-- text on the light red problem strip -->
+  <SolidColorBrush x:Key="AlertInk" Color="#FF7A1626" />
+
+  <!-- design 49, 5-1 step 1: the colours that stood in the views and in Controls.axaml, with the same values -->
+  <SolidColorBrush x:Key="TileHover" Color="#1AFFFFFF" />
+  <SolidColorBrush x:Key="PillEdge" Color="#FF8E8E99" />
+  <SolidColorBrush x:Key="PlainButtonBg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="ChipEdge" Color="#FFCFDAD7" />
+  <SolidColorBrush x:Key="PlainButtonInk" Color="#FF2B2B32" />
+  <SolidColorBrush x:Key="ChipHover" Color="#FFF0F4F3" />
+  <SolidColorBrush x:Key="DangerBg" Color="#FF9E2B25" />
+  <SolidColorBrush x:Key="OnDanger" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="OnBadge" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="DangerHover" Color="#FFB8362F" />
+  <SolidColorBrush x:Key="WideActionEdge" Color="#FFC3CFCC" />
+  <SolidColorBrush x:Key="WideActionHover" Color="#FFF4F8F7" />
+  <SolidColorBrush x:Key="UrgentInk" Color="#FF8E1B1B" />
+  <SolidColorBrush x:Key="DialogButtonBg" Color="#FFF4F4F8" />
+  <SolidColorBrush x:Key="DialogButtonHover" Color="#FFE7E7EF" />
+  <SolidColorBrush x:Key="DialogMainBg" Color="#FF2E2E33" />
+  <SolidColorBrush x:Key="OnDialogMain" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="DialogMainHover" Color="#FF45454F" />
+  <SolidColorBrush x:Key="PreviewBg" Color="#FFFDFDFE" />
+  <SolidColorBrush x:Key="PreviewEdge" Color="#FFD7E2DF" />
+  <SolidColorBrush x:Key="PreviewInk" Color="#FF3C4A47" />
+  <SolidColorBrush x:Key="PreviewHover" Color="#FFF1F6F4" />
+  <SolidColorBrush x:Key="CaptionInk" Color="#FF3B3B47" />
+  <SolidColorBrush x:Key="AccentHover" Color="#FF3F51BF" />
+  <SolidColorBrush x:Key="SecondaryEdge" Color="#FFCFCFDA" />
+  <SolidColorBrush x:Key="SecondaryHover" Color="#FFF1F1F6" />
+  <SolidColorBrush x:Key="MiniDangerHover" Color="#FF9A1D31" />
+  <SolidColorBrush x:Key="FailInk" Color="#FFB3261E" />
+  <SolidColorBrush x:Key="SelectionBandBg" Color="#2E4C5FD5" />
+  <SolidColorBrush x:Key="SelectionBandEdge" Color="#CC4C5FD5" />
+  <SolidColorBrush x:Key="ScrimLight" Color="#40000000" />
+  <SolidColorBrush x:Key="WarnSoft" Color="#FFF4E7D6" />
+  <SolidColorBrush x:Key="WarnInk" Color="#FF8A5A1E" />
+  <SolidColorBrush x:Key="DoneSoft" Color="#FFDDEBE6" />
+  <SolidColorBrush x:Key="DoneInk" Color="#FF2E6B5A" />
+  <SolidColorBrush x:Key="BellInk" Color="#FFE0A23C" />
+  <SolidColorBrush x:Key="Scrim" Color="#47000000" />
+  <SolidColorBrush x:Key="NoteHover" Color="#FFEFE8D0" />
+  <SolidColorBrush x:Key="MicOnBg" Color="#FFD9534F" />
+  <SolidColorBrush x:Key="QuietInk" Color="#FF93A29F" />
+  <SolidColorBrush x:Key="NoFill" Color="#00FFFFFF" />
+  <!-- shades laid over what is under them: hover, press, open; the number is the strength -->
+  <SolidColorBrush x:Key="Wash06" Color="#06000000" />
+  <SolidColorBrush x:Key="Wash08" Color="#08000000" />
+  <SolidColorBrush x:Key="Wash0A" Color="#0A000000" />
+  <SolidColorBrush x:Key="Wash0C" Color="#0C000000" />
+  <SolidColorBrush x:Key="Wash0D" Color="#0D000000" />
+  <SolidColorBrush x:Key="Wash10" Color="#10000000" />
+  <SolidColorBrush x:Key="Wash12" Color="#12000000" />
+  <SolidColorBrush x:Key="Wash14" Color="#14000000" />
+  <SolidColorBrush x:Key="Wash1F" Color="#1F000000" />
+  <SolidColorBrush x:Key="Wash22" Color="#22000000" />
+  <!-- the shadows of what floats over the page -->
+  <BoxShadows x:Key="ShadowCalendar">0 14 40 0 #22000000</BoxShadows>
+  <BoxShadows x:Key="ShadowMenu">0 10 30 0 #1A000000</BoxShadows>
+  <BoxShadows x:Key="ShadowPanel">0 12 34 0 #24000000</BoxShadows>
+  <BoxShadows x:Key="ShadowCard">0 12 34 0 #1F000000</BoxShadows>
+  <BoxShadows x:Key="ShadowSettings">0 18 44 0 #33000000</BoxShadows>
+  <BoxShadows x:Key="ShadowBar">0 6 20 0 #14000000</BoxShadows>
+  <BoxShadows x:Key="ShadowDialog">0 24 60 0 #33000000</BoxShadows>
+  <BoxShadows x:Key="ShadowDrawer">-10 0 28 0 #1F000000</BoxShadows>
+
+  <!-- design 27, R73: the reader's highlight colours (ReaderHighlights.Colours holds the light ones; design 49, R4 gives the dark set its own). ReaderHighlight is the chosen one; the reader page replaces it from the setting. -->
+  <SolidColorBrush x:Key="HighlightYellow" Color="#FFE58A" />
+  <SolidColorBrush x:Key="HighlightGreen" Color="#B7EBC0" />
+  <SolidColorBrush x:Key="HighlightBlue" Color="#BFDDFF" />
+  <SolidColorBrush x:Key="HighlightPink" Color="#FFC9DE" />
+  <SolidColorBrush x:Key="HighlightOrange" Color="#FFD0A1" />
+  <SolidColorBrush x:Key="ReaderHighlight" Color="#FFE58A" />
+  <SolidColorBrush x:Key="ReaderHighlightInk" Color="#1A1A1A" />
+  <SolidColorBrush x:Key="HighlightSwatchEdge" Color="#33000000" />
+
+</ResourceDictionary>

@@ -38,7 +38,7 @@ public sealed partial class CogniCustosRuntime
             ImageReading? first = null;
             if (Ocr is { } ocr && ocr.Probe() == VisionAvailability.Ready)
             {
-                first = await ReadWithAsync(ocr, png, OcrLimit, ct).ConfigureAwait(false);
+                first = await ReadWithAsync(ocr, png, ImageText.OcrTimeout, ct).ConfigureAwait(false);
                 if (first.Outcome == ImageReadOutcome.Cancelled || first.Ok && Letters(first.Text) >= PageTextEnough) return first;
             }
 

@@ -1,169 +1,18 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mvvm="using:CogniCustos.Ui.Mvvm">
 
-  <!-- ============ Palette (sampled from the sketch) ============ -->
-  <Color x:Key="AppBgColor">#FFF2F2F7</Color>
-  <Color x:Key="SurfaceColor">#FFFFFFFF</Color>
-  <Color x:Key="SidebarColor">#FFEBEBEF</Color>
-  <Color x:Key="RailColor">#FFE7E4F0</Color>
-  <Color x:Key="DrawerColor">#FFECEAF6</Color>
-  <Color x:Key="CardCalendarColor">#FFEEEEEF</Color>
-  <Color x:Key="CardPinkColor">#FFFCE8EA</Color>
-  <Color x:Key="CardOliveColor">#FFF0EFDF</Color>
-  <Color x:Key="ChipColor">#FFE3E3E3</Color>
-  <Color x:Key="InkColor">#FF23232B</Color>
-  <Color x:Key="InkSoftColor">#FF6B6B79</Color>
-  <Color x:Key="InkFaintColor">#FF666B80</Color>
-  <Color x:Key="LineColor">#FFECECF1</Color>
-
-  <SolidColorBrush x:Key="AppBg" Color="{StaticResource AppBgColor}" />
-  <SolidColorBrush x:Key="Surface" Color="{StaticResource SurfaceColor}" />
-  <SolidColorBrush x:Key="SidebarBg" Color="{StaticResource SidebarColor}" />
-  <SolidColorBrush x:Key="RailBg" Color="{StaticResource RailColor}" />
-  <SolidColorBrush x:Key="DrawerBg" Color="{StaticResource DrawerColor}" />
-  <SolidColorBrush x:Key="CardCalendar" Color="{StaticResource CardCalendarColor}" />
-  <SolidColorBrush x:Key="CardPink" Color="{StaticResource CardPinkColor}" />
-  <SolidColorBrush x:Key="CardOlive" Color="{StaticResource CardOliveColor}" />
-  <SolidColorBrush x:Key="ChipBrush" Color="{StaticResource ChipColor}" />
-  <!-- calendar window (from the calendar mock) -->
-  <Color x:Key="CalendarBgColor">#FFF7F0F7</Color>
-  <Color x:Key="CalendarHeadColor">#FFA9C5E9</Color>
-  <Color x:Key="CalendarCellColor">#FFE9F5FA</Color>
-  <Color x:Key="CalendarAgendaColor">#FFEAF7D9</Color>
-  <Color x:Key="CalendarLineColor">#FF6F6F6F</Color>
-  <Color x:Key="CalendarInkColor">#FF2E2E33</Color>
-  <Color x:Key="CalendarInkFaintColor">#FF9A9AA3</Color>
-  <Color x:Key="CalendarTodayColor">#FFBFDCF2</Color>
-  <SolidColorBrush x:Key="CalendarBg" Color="{StaticResource CalendarBgColor}" />
-  <SolidColorBrush x:Key="CalendarHead" Color="{StaticResource CalendarHeadColor}" />
-  <SolidColorBrush x:Key="CalendarCell" Color="{StaticResource CalendarCellColor}" />
-  <SolidColorBrush x:Key="CalendarAgenda" Color="{StaticResource CalendarAgendaColor}" />
-  <SolidColorBrush x:Key="CalendarLine" Color="{StaticResource CalendarLineColor}" />
-  <SolidColorBrush x:Key="CalendarInk" Color="{StaticResource CalendarInkColor}" />
-  <SolidColorBrush x:Key="CalendarInkFaint" Color="{StaticResource CalendarInkFaintColor}" />
-  <SolidColorBrush x:Key="CalendarToday" Color="{StaticResource CalendarTodayColor}" />
-
-  <!-- reminder drawer surface: change the alpha here to make it more/less transparent -->
-  <SolidColorBrush x:Key="ReminderDrawerBackground" Color="#FFFFFFFF" /> <!-- design 08, U19: opaque; at 95% the page showed through (screenshot today-list-long, 12-06) -->
-  <SolidColorBrush x:Key="Ink" Color="{StaticResource InkColor}" />
-  <SolidColorBrush x:Key="InkSoft" Color="{StaticResource InkSoftColor}" />
-  <SolidColorBrush x:Key="InkFaint" Color="{StaticResource InkFaintColor}" />
-  <SolidColorBrush x:Key="Line" Color="{StaticResource LineColor}" />
-
-  <!-- re-layout v2: one accent for the active page and the main action, one badge red -->
-  <Color x:Key="AccentColor">#FF4C5FD5</Color>
-  <Color x:Key="AccentSoftColor">#FFE7EAFB</Color>
-  <Color x:Key="BadgeRedColor">#FFE5484D</Color>
-  <Color x:Key="LocalBadgeColor">#FFE3F4EA</Color>
-  <Color x:Key="LocalBadgeInkColor">#FF1F6B45</Color>
-  <Color x:Key="CloudBadgeColor">#FFFDF0DC</Color>
-  <Color x:Key="CloudBadgeInkColor">#FF8A5310</Color>
-  <SolidColorBrush x:Key="Accent" Color="{StaticResource AccentColor}" />
-  <SolidColorBrush x:Key="AccentSoft" Color="{StaticResource AccentSoftColor}" />
-  <SolidColorBrush x:Key="AccentDisabled" Color="#FFB9C0EC" />
-  <!-- user test 12-06 (#7): the soft button's hover, one step darker than AccentSoft -->
-  <SolidColorBrush x:Key="AccentSoftHover" Color="#FFD9DEF8" />
-  <!-- user test 12-06 (#15): selected text: one step darker than AccentSoft, so Text1 on it stays easy to read -->
-  <SolidColorBrush x:Key="SelectionBg" Color="#FFCBD2F7" />
-  <!-- design 08, G2: every disabled button looks the same: light grey, grey text (contrast at least 4.5), a thin edge -->
-  <SolidColorBrush x:Key="ButtonOffBg" Color="#FFEEF0F7" />
-  <SolidColorBrush x:Key="ButtonOffInk" Color="#FF5B6075" />
-  <SolidColorBrush x:Key="ButtonOffLine" Color="#FFE1E4EE" />
-  <!-- design 08, U6: the notice bar at the bottom of the page -->
-  <SolidColorBrush x:Key="NoticeBg" Color="#FF1F2130" />
-  <SolidColorBrush x:Key="NoticeInk" Color="#FFFFFFFF" />
-  <SolidColorBrush x:Key="BadgeRed" Color="{StaticResource BadgeRedColor}" />
-  <SolidColorBrush x:Key="LocalBadge" Color="{StaticResource LocalBadgeColor}" />
-  <SolidColorBrush x:Key="LocalBadgeInk" Color="{StaticResource LocalBadgeInkColor}" />
-  <SolidColorBrush x:Key="CloudBadge" Color="{StaticResource CloudBadgeColor}" />
-  <SolidColorBrush x:Key="CloudBadgeInk" Color="{StaticResource CloudBadgeInkColor}" />
-
-  <!-- visual unification (plan A8): semantic colours. Views use these through DynamicResource,
-       so a theme (dark, eye-care; plan A7) only has to swap this block. -->
-  <SolidColorBrush x:Key="Bg" Color="#FFF5F6FA" />
-  <SolidColorBrush x:Key="Card" Color="#FFFFFFFF" />
-  <SolidColorBrush x:Key="CardAlt" Color="#FFEEF0F7" />
-  <SolidColorBrush x:Key="Hairline" Color="#FFE1E4EE" />
-  <SolidColorBrush x:Key="HairlineStrong" Color="#FFC9CDDB" />
-  <SolidColorBrush x:Key="Text1" Color="#FF1F2130" />
-  <SolidColorBrush x:Key="Text2" Color="#FF5B6075" />
-  <SolidColorBrush x:Key="Text3" Color="#FF666B80" />
-  <SolidColorBrush x:Key="NavBg" Color="#FFECEEF7" />
-  <SolidColorBrush x:Key="TodayTint" Color="#FFF1F3FD" />
-  <SolidColorBrush x:Key="TodayChip" Color="#FFDCE1FA" />
-  <SolidColorBrush x:Key="PendingInk" Color="#FFB4233A" />
-  <SolidColorBrush x:Key="NoteBg" Color="#FFF6F2E3" />
-  <SolidColorBrush x:Key="NoteInk" Color="#FF6B5A1E" />
-  <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
-  <SolidColorBrush x:Key="OkInk" Color="#FF2E7D32" />
-  <SolidColorBrush x:Key="AlertSoft" Color="#FFFCE4E8" />
-  <!-- design 58: two things at the same time, and a full day: amber, between the calm blue and the red of a deadline -->
-  <SolidColorBrush x:Key="ClashBg" Color="#FFFFE4BF" />
-  <SolidColorBrush x:Key="ClashInk" Color="#FF7A4300" />
-  <SolidColorBrush x:Key="ClashEdge" Color="#FFC2660A" />
-
-  <!-- design 08, U16: the date picker's calendar icon in the grey of the other icons; the theme draws it near black (#CC000000) -->
-  <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="Text2" />
-  <!-- design 08, U17: the thin line of a scrollbar at rest in the plain grey edge colour; the theme's is dark grey (#7A7A7A) -->
-  <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="HairlineStrong" />
-
-  <!-- study plan (plan section 十.1): one colour per task, by deadline; a sixth task reuses the first.
-       Colour is never the only clue: every block also says its task's name. -->
-  <SolidColorBrush x:Key="PlanHue1" Color="#FF4C5FD5" />
-  <SolidColorBrush x:Key="PlanHue2" Color="#FF0F8B8D" />
-  <SolidColorBrush x:Key="PlanHue3" Color="#FFB7791F" />
-  <SolidColorBrush x:Key="PlanHue4" Color="#FF8E4EC6" />
-  <SolidColorBrush x:Key="PlanHue5" Color="#FF2F7D4F" />
-  <!-- three more for the student to choose from (after the five, which go first when automatic) -->
-  <SolidColorBrush x:Key="PlanHue6" Color="#FF2A86C4" />
-  <SolidColorBrush x:Key="PlanHue7" Color="#FF8A6045" />
-  <SolidColorBrush x:Key="PlanHue8" Color="#FF6E7A22" />
-  <SolidColorBrush x:Key="PlanHue9" Color="#FFC2611F" />
-  <SolidColorBrush x:Key="PlanHue10" Color="#FFB03B78" />
-  <SolidColorBrush x:Key="PlanHue11" Color="#FF4F8A1E" />
-  <SolidColorBrush x:Key="PlanHue12" Color="#FFA23BA5" />
-  <SolidColorBrush x:Key="PlanTint1" Color="#FFE7EAFB" />
-  <SolidColorBrush x:Key="PlanTint2" Color="#FFDDF3F2" />
-  <SolidColorBrush x:Key="PlanTint3" Color="#FFFBF0D9" />
-  <SolidColorBrush x:Key="PlanTint4" Color="#FFF0E6FA" />
-  <SolidColorBrush x:Key="PlanTint5" Color="#FFE1F3E7" />
-  <SolidColorBrush x:Key="PlanTint6" Color="#FFDDEEF9" />
-  <SolidColorBrush x:Key="PlanTint7" Color="#FFF2E9E2" />
-  <SolidColorBrush x:Key="PlanTint8" Color="#FFEEF0D8" />
-  <SolidColorBrush x:Key="PlanTint9" Color="#FFFCEADC" />
-  <SolidColorBrush x:Key="PlanTint10" Color="#FFF8E3EE" />
-  <SolidColorBrush x:Key="PlanTint11" Color="#FFE6F2DA" />
-  <SolidColorBrush x:Key="PlanTint12" Color="#FFF6E4F6" />
-  <!-- what is already in the calendar: solid grey with a grey side bar, readable on white and on a projector -->
-  <SolidColorBrush x:Key="PlanBusyGreyFill" Color="#FFE9EBF1" />
-  <SolidColorBrush x:Key="PlanBusyGreyLine" Color="#FFC9CDDB" />
-  <SolidColorBrush x:Key="PlanBusyGreyBar" Color="#FF8D92A6" />
-  <SolidColorBrush x:Key="PlanBusyGreyInk" Color="#FF3F4457" />
-  <SolidColorBrush x:Key="PlanBusyGreyTime" Color="#FF5B6075" />
-  <!-- a study block the student left out: a dashed outline -->
-  <SolidColorBrush x:Key="PlanRemovedLine" Color="#FF9AA0B2" />
-  <!-- behind the "no study" label, so the stripes do not cross its letters -->
-  <SolidColorBrush x:Key="PlanWashLabelBg" Color="#FFFFFFFF" />
-  <!-- calendar entries drawn as navy blocks with white text (a look the student can pick instead of grey) -->
-  <SolidColorBrush x:Key="PlanBusyNavyFill" Color="#FF4A5680" />
-  <SolidColorBrush x:Key="PlanBusyNavyInk" Color="#FFFFFFFF" />
-  <SolidColorBrush x:Key="PlanBusyNavyTime" Color="#FFC8CFE6" />
-  <!-- time the plan does not use (past, outside the hours, kept free by the guidance): light diagonal
-       stripes, so it is never taken for an entry. One tile holds a whole stripe and the corner pieces
-       of its neighbours, filled inside the tile (bounds exactly 0,0,6,6): the stripes run on without gaps. -->
-  <SolidColorBrush x:Key="PlanWashLine" Color="#FFCDD1DC" />
-  <DrawingBrush x:Key="PlanWash" TileMode="Tile" Stretch="None" SourceRect="0,0,6,6" DestinationRect="0,0,6,6">
-    <DrawingBrush.Drawing>
-      <GeometryDrawing Brush="{StaticResource PlanWashLine}"
-                       Geometry="M0,5.2929 L5.2929,0 L6,0 L6,0.7071 L0.7071,6 L0,6 Z M0,0 L0.7071,0 L0,0.7071 Z M6,6 L5.2929,6 L6,5.2929 Z" />
-    </DrawingBrush.Drawing>
-  </DrawingBrush>
-  <!-- a chosen block that now overlaps the calendar -->
-  <SolidColorBrush x:Key="PlanClash" Color="#FFFDF1F3" />
-  <SolidColorBrush x:Key="PlanLine" Color="#FFF0F1F6" />
-  <SolidColorBrush x:Key="PlanLineMajor" Color="#FFE6E8F0" />
-  <!-- text on the light red problem strip -->
-  <SolidColorBrush x:Key="AlertInk" Color="#FF7A1626" />
+  <!-- design 49, 5-1: the colours, one file per set, the same keys in each. Whatever takes one uses DynamicResource. -->
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceInclude x:Key="Light" Source="avares://CogniCustos.Ui/Styles/Themes/Light.axaml" />
+    <ResourceInclude x:Key="Dark" Source="avares://CogniCustos.Ui/Styles/Themes/Dark.axaml" />
+    <ResourceDictionary x:Key="{x:Static mvvm:AppThemes.WarmVariant}">
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://CogniCustos.Ui/Styles/Themes/Warm.axaml" />
+        <ResourceInclude Source="avares://CogniCustos.Ui/Styles/WarmControls.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
 
   <!-- ============ Typography ============ -->
   <!-- the raw thought trace: monospace first, CJK fallback after it -->
@@ -172,7 +21,9 @@
   <FontFamily x:Key="UiFont">Inter, Microsoft YaHei UI, Segoe UI</FontFamily>
   <!-- Windows icon font. Segoe MDL2 Assets ships on Win10/11, Fluent Icons on Win11; a stripped
        image without either falls back to a symbol face instead of showing empty boxes. -->
-  <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI Symbol</FontFamily>
+  <!-- design 49, 5-5 R1: Microsoft's Fluent UI System Icons (MIT) under the codes the pages had; Windows' own fonts only stand in for a code the set lacks -->
+  <FontFamily x:Key="IconFont">avares://CogniCustos.Ui/Assets/Fonts#CcIcons, Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+  <FontFamily x:Key="IconFontFilled">avares://CogniCustos.Ui/Assets/Fonts#CcIconsFilled, Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
   <!-- ============ Icon glyphs (MDL2 code points) ============ -->
   <x:String x:Key="GlyphMenu">&#xE700;</x:String>
@@ -203,19 +54,10 @@
   <x:String x:Key="GlyphBack">&#xE72B;</x:String>
   <x:String x:Key="GlyphList">&#xE8FD;</x:String>
   <x:String x:Key="GlyphCheck">&#xE73E;</x:String>
+  <!-- design 55: the "more" of a file row -->
+  <x:String x:Key="GlyphMore">&#xE712;</x:String>
 
   <!-- Database cylinder drawn by hand: MDL2 has no database glyph. -->
   <StreamGeometry x:Key="GeoDataBase">M2,4.5 A7,2.6 0 1 0 16,4.5 A7,2.6 0 1 0 2,4.5 M2,4.5 V13.5 A7,2.6 0 0 0 16,13.5 V4.5 M2,9 A7,2.6 0 0 0 16,9</StreamGeometry>
-
-  <!-- design 27, R73: the reader's highlight colours (the same in both themes, under dark ink; ReaderHighlights.Colours
-       holds the same values). ReaderHighlight is the chosen one; the reader page replaces it from the setting. -->
-  <SolidColorBrush x:Key="HighlightYellow" Color="#FFE58A" />
-  <SolidColorBrush x:Key="HighlightGreen" Color="#B7EBC0" />
-  <SolidColorBrush x:Key="HighlightBlue" Color="#BFDDFF" />
-  <SolidColorBrush x:Key="HighlightPink" Color="#FFC9DE" />
-  <SolidColorBrush x:Key="HighlightOrange" Color="#FFD0A1" />
-  <SolidColorBrush x:Key="ReaderHighlight" Color="#FFE58A" />
-  <SolidColorBrush x:Key="ReaderHighlightInk" Color="#1A1A1A" />
-  <SolidColorBrush x:Key="HighlightSwatchEdge" Color="#33000000" />
 
 </ResourceDictionary>

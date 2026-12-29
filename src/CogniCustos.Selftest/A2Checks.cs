@@ -58,16 +58,16 @@ internal static partial class Program
                 rt.ClassifyByModel = false;
                 var twice = new A1Model(null, broken, broken);
                 rt.AddModel(twice);
-                var reply = await rt.ChatReplyAsync("我有哪些任务？");
+                var reply = await rt.ChatReplyAsync("什么是二叉树？");
                 var own3 = Own2("x9b");
                 var rt2 = CogniCustosRuntime.Create(own3);
                 rt2.ClassifyByModel = false;
-                rt2.AddModel(new A1Model(null, broken, Says("你现在没有任务。")));
-                var fixedReply = await rt2.ChatReplyAsync("我有哪些任务？");
+                rt2.AddModel(new A1Model(null, broken, Says("二叉树的每个节点最多有两个子节点。")));
+                var fixedReply = await rt2.ChatReplyAsync("什么是二叉树？");
                 Drop2(own3);
                 var ok = !reply.Answer.Contains("\"action\"", StringComparison.Ordinal) && reply.Answer.Contains("模型这次没有给出回答", StringComparison.Ordinal)
                          && twice.ChatUsers.Count == 2 && twice.ChatUsers[1].Contains("不要写 JSON", StringComparison.Ordinal)
-                         && fixedReply.Answer.Trim() == "你现在没有任务。"
+                         && fixedReply.Answer.Trim() == "二叉树的每个节点最多有两个子节点。"
                          && CogniCustosRuntime.BrokenToolCall("```json\n{\"action\": \"x\" ") && !CogniCustosRuntime.BrokenToolCall("{ 这是一个集合 }");
                 if (!ok) Console.WriteLine($"      answer={reply.Answer} calls={twice.ChatUsers.Count} fixed={fixedReply.Answer}");
                 return ok;

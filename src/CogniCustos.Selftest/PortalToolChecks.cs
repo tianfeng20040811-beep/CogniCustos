@@ -116,6 +116,10 @@ internal static partial class Program
                 var status = await rt.CallToolAsync(PortalTools.StatusName, new Dictionary<string, string>());
                 var view = status.Data as PortalLocalView;
                 var item = view?.Upcoming.FirstOrDefault();
+                // review 12-23: the read rows go after 90 days; with the quiz still stored, "never read on this computer" would be false
+                rt.Portal.Log?.Prune(DateTimeOffset.Now.AddDays(PortalReadLog.KeepDays + 10));
+                var later = PortalTools.Describe(rt.Portal.LocalView(DateOnly.FromDateTime(DateTime.Today)), DateTime.Now);
+                if (rt.Portal.LocalView(DateOnly.FromDateTime(DateTime.Today)).LastRead is not null || PortalTools.SaysNeverRead(later) || !later.Contains("Test 1")) { Console.WriteLine("      after 90 days: " + later); return false; }
                 var tasks = (await rt.Tasks.ListAsync()).Count;
                 Console.WriteLine($"      read: new {outcome.Counts.NewDeadlines}; last read {view?.LastRead?.PagesRead} pages; first: {item?.Due} {item?.Time} {item?.Kind} '{item?.Title}' {item?.State}; waiting {view?.WaitingCards}; tasks {tasks}");
                 return outcome.Counts.NewDeadlines == 1 && view is { LastRead.PagesRead: > 0, WaitingCards: 1 }

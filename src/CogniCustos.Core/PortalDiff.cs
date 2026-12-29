@@ -58,9 +58,9 @@ public sealed record PortalEvent(
 {
     /// <summary>
     /// The title the database should carry: the course prefix makes a portal deadline readable in
-    /// the task list ("CMT221W · Tutorial 2 Submission"), and a block has no place column, so a
-    /// stated place rides along at the end. Diff matching uses this same string, so what is stored
-    /// is what the next scan compares against.
+    /// the task list ("CMT221W · Tutorial 2 Submission"), and a stated place rides along at the end;
+    /// the write takes it off again into the entry's own place (design 48, 4-10 R2), so diff matching
+    /// compares a block without the place.
     /// </summary>
     public string StoredTitle
     {
@@ -69,7 +69,8 @@ public sealed record PortalEvent(
             var title = Title.Trim();
             if (!string.IsNullOrWhiteSpace(Course) && !title.StartsWith(Course, StringComparison.OrdinalIgnoreCase))
                 title = Course.Trim() + " · " + title;
-            return string.IsNullOrWhiteSpace(Place) ? title : $"{title}（地点：{Place.Trim()}）";
+            // 12-19 (English cards): the place is worded as every other entry's is, in the interface language
+            return PlannerTools.TitleWithPlace(title, Place);
         }
     }
 
@@ -101,8 +102,13 @@ public sealed record PortalEvent(
         IsTimed
             ? $"{Date} {Start}-{End}".TrimEnd('-')
             : string.IsNullOrWhiteSpace(Due)
-                ? "（无时间）"
+                ? PromptLanguage.L("（无时间）", "(no time)")
                 : Due + (string.IsNullOrWhiteSpace(DueTime) ? "" : " " + DueTime);
+
+    private string MalayKind => Kind switch
+    {
+        PortalEventKind.Assignment => "tugasan", PortalEventKind.Test => "ujian", PortalEventKind.Class => "kelas", PortalEventKind.Resource => "bahan", _ => "notis"
+    };
 
     public string Describe()
     {
@@ -110,7 +116,8 @@ public sealed record PortalEvent(
         var status = string.IsNullOrWhiteSpace(Status) ? string.Empty : "（" + StatusLabel(Status) + "）";
         return PromptLanguage.L(
             $"{Kind.ToString().ToLowerInvariant()}「{Title}」· {when}{status}" + (string.IsNullOrWhiteSpace(Course) ? "" : $" · {Course}"),
-            $"{Kind.ToString().ToLowerInvariant()} \"{Title}\" · {when}{status}" + (string.IsNullOrWhiteSpace(Course) ? "" : $" · {Course}"));
+            $"{Kind.ToString().ToLowerInvariant()} \"{Title}\" · {when}{status}" + (string.IsNullOrWhiteSpace(Course) ? "" : $" · {Course}"),
+            $"{MalayKind} \"{Title}\" · {when}{status}" + (string.IsNullOrWhiteSpace(Course) ? "" : $" · {Course}"));
     }
 
     /// <summary>The two statuses Moodle prints, in the person's language; anything else verbatim.</summary>
@@ -134,9 +141,9 @@ public sealed record PortalMatch(
     public string CardTitle =>
         Change switch
         {
-            PortalChange.New => PromptLanguage.L($"新增：{Event.Describe()}", $"New: {Event.Describe()}"),
-            PortalChange.TimeChanged => PromptLanguage.L($"时间有变化：{Event.Title}", $"Time changed: {Event.Title}"),
-            PortalChange.Gone => PromptLanguage.L($"门户上找不到了：{Event.Title}", $"Gone from the portal: {Event.Title}"),
+            PortalChange.New => PromptLanguage.L($"新增：{Event.Describe()}", $"New: {Event.Describe()}", $"Baharu: {Event.Describe()}"),
+            PortalChange.TimeChanged => PromptLanguage.L($"时间有变化：{Event.Title}", $"Time changed: {Event.Title}", $"Masa berubah: {Event.Title}"),
+            PortalChange.Gone => PromptLanguage.L($"门户上找不到了：{Event.Title}", $"Gone from the portal: {Event.Title}", $"Tiada lagi di portal: {Event.Title}"),
             _ => Event.Describe()
         };
 
@@ -145,7 +152,8 @@ public sealed record PortalMatch(
         {
             PortalChange.TimeChanged => PromptLanguage.L(
                 $"原：{OldWhen ?? "（无）"} → 新：{Event.When}。确认后写入新时间，旧的归档，不删除。",
-                $"was: {OldWhen ?? "(none)"} → now: {Event.When}. Confirming writes the new time and archives the old row."),
+                $"was: {OldWhen ?? "(none)"} → now: {Event.When}. Confirming writes the new time and archives the old row.",
+                $"asalnya: {OldWhen ?? "(tiada)"} → kini: {Event.When}. Selepas disahkan, masa baharu ditulis dan entri lama diarkibkan."),
             PortalChange.Gone => PromptLanguage.L(
                 "上次在门户上见过，这次没有找到。确认后归档（不删除）。",
                 "It was seen in an earlier scan and is missing now. Confirming archives it (it is not deleted)."),
@@ -170,7 +178,8 @@ public static class PortalDiff
         {
             if (e.IsTimed)
             {
-                var sameTitle = blocks.FirstOrDefault(b => SameTitle(b.Title, e.StoredTitle) || SameTitle(b.Title, e.Title));
+                var sameTitle = blocks.FirstOrDefault(b => PlannerTools.SplitPlace(b.Title).Title is var bare
+                    && (SameTitle(bare, PlannerTools.SplitPlace(e.StoredTitle).Title) || SameTitle(bare, e.Title)));
                 if (sameTitle is null)
                 {
                     results.Add(new PortalMatch(e, PortalChange.New));
@@ -198,7 +207,7 @@ public static class PortalDiff
             var dueSame = string.Equals(same.Due ?? string.Empty, e.Due ?? string.Empty, StringComparison.Ordinal);
             results.Add(dueSame
                 ? new PortalMatch(e, PortalChange.Unchanged, Task: same)
-                : new PortalMatch(e, PortalChange.TimeChanged, Task: same, OldWhen: same.Due ?? "（无）"));
+                : new PortalMatch(e, PortalChange.TimeChanged, Task: same, OldWhen: same.Due ?? PromptLanguage.L("（无）", "(none)")));
         }
 
         return results;

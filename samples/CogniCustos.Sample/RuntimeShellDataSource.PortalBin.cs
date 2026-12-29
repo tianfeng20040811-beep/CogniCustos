@@ -23,6 +23,7 @@ public sealed partial class RuntimeShellDataSource
         PortalStagedKind.File => PortalCardKind.File,
         PortalStagedKind.Gone => PortalCardKind.Gone,
         PortalStagedKind.Mismatch => PortalCardKind.Mismatch,
+        PortalStagedKind.Submitted => PortalCardKind.Submitted,
         _ => PortalCardKind.NewDeadline,
     };
 
@@ -63,14 +64,14 @@ public sealed partial class RuntimeShellDataSource
     public PortalActionResult PortalBinDelete(IReadOnlyCollection<string> ids)
     {
         var outcome = _rt.Portal.Purge(ids);
-        return new PortalActionResult(outcome.Ok, outcome.Ok ? PortalProblem.None : PortalProblem.Failed, outcome.Items);
+        return new PortalActionResult(outcome.Ok, outcome.Ok ? PortalProblem.None : PortalProblem.Failed, outcome.Items, outcome.FilesLeft);
     }
 
     public PortalActionResult PortalClearContent()
     {
         if (_rt.Portal.IsBusy) return new PortalActionResult(false, PortalProblem.Busy);
         var outcome = _rt.Portal.ClearContent();
-        return new PortalActionResult(outcome.Ok, outcome.Ok ? PortalProblem.None : _rt.Portal.IsBusy ? PortalProblem.Busy : PortalProblem.Failed, outcome.Items);
+        return new PortalActionResult(outcome.Ok, outcome.Ok ? PortalProblem.None : _rt.Portal.IsBusy ? PortalProblem.Busy : PortalProblem.Failed, outcome.Items, outcome.FilesLeft);
     }
 
     public PortalStoredInfo PortalStored()
@@ -91,7 +92,7 @@ public sealed partial class RuntimeShellDataSource
             ask = result.AskDue && result.BinIds.Count > 0
                 ? new PortalBinAsk(result.BinItems, (result.BinOldest ?? new DateTimeOffset(now)).LocalDateTime.Date, result.BinIds)
                 : null;
-            changed = result.SetAside + result.Binned > 0;
+            changed = result.SetAside + result.Binned + result.Answered > 0;
         }
 
         // DR-4: the daily read is asked about every 60 s, the first time 20 s after start

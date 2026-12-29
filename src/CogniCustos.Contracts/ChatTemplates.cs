@@ -77,4 +77,11 @@ public static class ChatTemplates
         "<|im_start|>system\n{{system}}<|im_end|>\n" +
         "<|im_start|>user\n{{user}}<|im_end|>\n" +
         "<|im_start|>assistant\n";
+
+    /// <summary>Qwen3.5: the same, and the answer starts after a closed, empty thinking part, so the model answers at once.</summary>
+    public const string Qwen35Instruct = QwenInstruct + "<think>\n\n</think>\n\n";
+
+    /// <summary>The format a GGUF file expects, by its name.</summary>
+    public static string For(string? modelFile) =>
+        System.IO.Path.GetFileName(modelFile ?? string.Empty) is var name && (name.StartsWith("qwen3", System.StringComparison.OrdinalIgnoreCase)) ? Qwen35Instruct : QwenInstruct;
 }

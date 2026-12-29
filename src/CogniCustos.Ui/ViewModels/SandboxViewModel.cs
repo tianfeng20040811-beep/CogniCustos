@@ -23,6 +23,9 @@ public sealed record SandboxRequest(DateTime At, string Question, string Model, 
 
     /// <summary>Design 21, X12: marked "not right" by the student.</summary>
     public bool Wrong { get; init; }
+
+    /// <summary>Design 46, 2-2: the record's group, which a search result names ("requests:" + group).</summary>
+    public string Group { get; init; } = string.Empty;
 }
 
 /// <summary>One section on the page: what the AI (or the user) wrote there, editable in place.</summary>
@@ -45,7 +48,13 @@ public sealed class SandboxSectionRow : ObservableObject
         SaveCommand = new RelayCommand(() => _owner.Save(this, EditText));
         CancelCommand = new RelayCommand(() => IsEditing = false);
         CheckCommand = new RelayCommand(() => _owner.MarkChecked(Section.EntryId));
+        HistoryCommand = new RelayCommand(() => _owner.History.Open(Key));
     }
+
+    /// <summary>Design 47, 3-5 R1: the section has saved versions to look back at (the proposals never: a running list).</summary>
+    public bool HasHistory { get; init; }
+
+    public RelayCommand HistoryCommand { get; }
 
     public SandboxSection Section { get; }
 
@@ -154,7 +163,7 @@ public sealed class SandboxRequestRow
 
     public string ProposalText => Lines("Sandbox.Proposed", Request.Proposals);
 
-    public string Answer => Request.Answer;
+    public string Answer => MarkdownText.Plain(Request.Answer);
 
     public bool Checked => Request.Checked;
 
@@ -191,6 +200,12 @@ public sealed class SandboxViewModel : ObservableObject
     /// <summary>How many request records are read.</summary>
     public const int RequestLimit = 30;
 
+    /// <summary>
+    /// How many are read now: <see cref="RequestLimit"/>, or more while a search result older than those is shown
+    /// (design 46, 2-2 R1, R5: the count line then says how many are shown); back to the limit when the page is left.
+    /// </summary>
+    private int _shown = RequestLimit;
+
     private readonly IShellDataSource _source;
     private readonly Action<string> _changed;
     private string _message = string.Empty;
@@ -212,7 +227,27 @@ public sealed class SandboxViewModel : ObservableObject
         CancelGuidanceCommand = new RelayCommand(() => IsEditingGuidance = false);
         ClearCommand = new RelayCommand(Clear);
         CancelClearCommand = new RelayCommand(DisarmClear);
+        History = new SandboxHistoryViewModel(source, key =>
+        {
+            Refresh();
+            _changed(key);
+        });
+        GuidanceHistoryCommand = new RelayCommand(() => History.Open("guidance"));
     }
+
+    /// <summary>Design 47, 3-5: the history of one section or of the guidance, shown over this page.</summary>
+    public SandboxHistoryViewModel History { get; }
+
+    private bool _hasGuidanceHistory;
+
+    /// <summary>Design 47, 3-5 R1: the guidance was saved at least once (also when it is empty now).</summary>
+    public bool HasGuidanceHistory
+    {
+        get => _hasGuidanceHistory;
+        private set => Set(ref _hasGuidanceHistory, value);
+    }
+
+    public RelayCommand GuidanceHistoryCommand { get; }
 
     private int _count;
     private bool _clearArmed;
@@ -271,7 +306,11 @@ public sealed class SandboxViewModel : ObservableObject
         Refresh();
         _cleared = string.Format(Localizer.Get("Sandbox.Cleared"), removed);
         OnPropertyChanged(nameof(CountText));
+        Copy?.Look();
     }
+
+    /// <summary>After 清空记录: what the copy from before an upgrade still has (pending line 2640).</summary>
+    public UpgradeCopyNotice? Copy { get; init; }
 
     public void DisarmClear()
     {
@@ -282,13 +321,70 @@ public sealed class SandboxViewModel : ObservableObject
     /// <summary>Leaving the page puts the count back in place of "cleared" and disarms the button.</summary>
     public void Left()
     {
+        History.Close(); // design 47, 3-5: the page opens on its sections again
+        _shown = RequestLimit;
+        ForgetCleared();
+    }
+
+    private void ForgetCleared()
+    {
         DisarmClear();
+        Copy?.Hide();
         if (_cleared is null) return;
         _cleared = null;
         OnPropertyChanged(nameof(CountText));
     }
 
     public ObservableCollection<SandboxSectionRow> Sections { get; } = [];
+
+    /// <summary>
+    /// Design 46, 2-2 (R1): the page asks its view to scroll to a row and outline it: a <see cref="SandboxSectionRow"/>,
+    /// a <see cref="SandboxRequestRow"/>, or null for the guidance.
+    /// </summary>
+    public event Action<object?>? RevealRequested;
+
+    /// <summary>
+    /// Design 46, 2-2 (R1, R4): the row a search result names, scrolled to and outlined. <paramref name="reference"/>
+    /// is a section's key ("guidance" for the guidance) or "requests:" + a record's group. A record older than the
+    /// newest <see cref="RequestLimit"/> is brought in by reading more of them. False when it is gone or empty.
+    /// </summary>
+    public bool Reveal(string reference)
+    {
+        const string request = "requests:";
+        if (reference.StartsWith(request, StringComparison.Ordinal))
+        {
+            var group = reference[request.Length..];
+            if (group.Length == 0) return false;
+            var row = Requests.FirstOrDefault(r => r.Request.Group == group);
+            if (row is null)
+            {
+                IReadOnlyList<SandboxRequest> all;
+                try { all = _source.SandboxRequests(int.MaxValue); }
+                catch (Exception) { return false; }
+                var at = all.OrderByDescending(r => r.At).ToList().FindIndex(r => r.Group == group);
+                if (at < 0) return false;
+                _shown = Math.Max(_shown, at + 1);
+                Refresh();
+                row = Requests.FirstOrDefault(r => r.Request.Group == group);
+            }
+
+            if (row is null) return false;
+            RevealRequested?.Invoke(row);
+            return true;
+        }
+
+        if (reference == "guidance")
+        {
+            if (string.IsNullOrWhiteSpace(Guidance)) return false;
+            RevealRequested?.Invoke(null);
+            return true;
+        }
+
+        var section = Sections.FirstOrDefault(s => s.Key == reference);
+        if (section is not { HasText: true }) return false;
+        RevealRequested?.Invoke(section);
+        return true;
+    }
 
     public ObservableCollection<SandboxRequestRow> Requests { get; } = [];
 
@@ -355,15 +451,22 @@ public sealed class SandboxViewModel : ObservableObject
         try
         {
             sections = _source.SandboxSections();
-            requests = _source.SandboxRequests(RequestLimit);
+            requests = _source.SandboxRequests(_shown);
             Guidance = _source.SandboxGuidance();
         }
         catch (Exception ex)
         {
             sections = [];
             requests = [];
-            Message = Localizer.Get("Sandbox.LoadFailed") + " " + ex.Message;
+            Message = Localizer.Get("Sandbox.LoadFailed") + " " + Localizer.Reason(ex);
         }
+
+        // design 47, 3-5 R1: a 「历史版本」 button where there are versions to look back at
+        IReadOnlyDictionary<string, int> versions;
+        try { versions = _source.SandboxVersionCounts(); }
+        catch (Exception) { versions = new Dictionary<string, int>(); }
+        bool Kept(string key) => key != "proposals" && versions.TryGetValue(key, out var n) && n > 0;
+        HasGuidanceHistory = Kept("guidance");
 
         // marking or saving something else must not throw away an edit in progress; an editor nobody
         // typed in just closes, so the newer text shows
@@ -373,7 +476,7 @@ public sealed class SandboxViewModel : ObservableObject
         foreach (var key in SectionKeys)
         {
             var section = sections.FirstOrDefault(s => s.Key == key) ?? new SandboxSection(key, string.Empty, null, false);
-            var row = new SandboxSectionRow(section, this);
+            var row = new SandboxSectionRow(section, this) { HasHistory = Kept(key) };
             if (drafts.TryGetValue(key, out var open))
             {
                 row.OpenedFrom = open.OpenedFrom;
@@ -398,7 +501,20 @@ public sealed class SandboxViewModel : ObservableObject
         OnPropertyChanged(nameof(ClearWarn));
     }
 
-    public void RefreshText() => Refresh();
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        Message = string.Empty;
+        ForgetCleared();
+        History.ForgetSaid(); // the student is still on the page: the versions stay open
+    }
+
+    public void RefreshText()
+    {
+        Copy?.Reword();
+        Refresh();
+        History.RefreshText();
+    }
 
     internal void Save(SandboxSectionRow row, string text)
     {
@@ -435,7 +551,7 @@ public sealed class SandboxViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            failure = ex.Message;
+            failure = Localizer.Reason(ex);
         }
 
         Message = failure is null ? string.Empty : Localizer.Get("Sandbox.SaveFailed") + " " + failure;

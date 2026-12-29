@@ -141,6 +141,45 @@ internal static partial class Program
                   && !reply.ReplyTask.CanMake && !reply.ReplyTask.Command.CanExecute(null), "the proposal or its state is wrong");
         });
 
+        Test("mail_summary_in_another_language_can_be_written_again", (vm, w) =>
+        {
+            Localizer.SetLanguage(Localizer.English);
+            var source = new DemoShellDataSource { MailSummaryForTests = ("The groups close on Friday.", Localizer.English) };
+            var shell = new ShellViewModel(source);
+            w.DataContext = shell;
+            source.AddImportantSender("@example.edu"); // its mails stand in the list of what was read as well as by sender
+            _ = shell.ReadMailCoreAsync();
+            PumpUntil(() => !shell.MailReading, "the read");
+            shell.OpenMailReportCommand.Execute(null);
+            Pump();
+            int Buttons() => w.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && (b.Content as string) == Localizer.Get("Mail.Sum.Rewrite"));
+            Check(Buttons() == 0, "a summary in the interface language offers to be written again");
+            foreach (var bySender in new[] { false, true })
+            {
+                Localizer.SetLanguage(Localizer.English);
+                source.MailRewriteForTests = null;
+                (bySender ? shell.MailReport.BySenderTabCommand : shell.MailReport.ReadTabCommand).Execute(null);
+                Localizer.SetLanguage(Localizer.Chinese);
+                Pump();
+                if (bySender) shell.MailReport.Groups[0].Expanded = true;
+                Pump();
+                var row = shell.MailReport.Rows.First(r => r.IsListed);
+                var mine = bySender ? shell.MailReport.Groups[0].Mails[0].Rewrite! : row.Rewrite!;
+                string Line() => bySender ? shell.MailReport.Groups[0].Mails[0].TopicLine : row.TopicLine;
+                var before = Buttons();
+                Check(before > 0 && Line().Contains("The groups close on Friday.", StringComparison.Ordinal), $"by sender {bySender}: buttons {before}, '{Line()}'");
+                mine.Command.Execute(null);
+                PumpUntil(() => mine.IsIdle, "the failed rewrite");
+                Check(mine.HasState && mine.State == Localizer.Get("Mail.Sum.Rewrite.Failed") && Line().Contains("The groups close on Friday.", StringComparison.Ordinal)
+                      && Buttons() == before, $"by sender {bySender}: a failed rewrite says '{mine.State}', the line '{Line()}'");
+                source.MailRewriteForTests = "分组周五截止。";
+                mine.Command.Execute(null);
+                PumpUntil(() => mine.IsIdle && !mine.IsShown, "the rewrite");
+                Pump();
+                Check(Line().Contains("分组周五截止。", StringComparison.Ordinal) && Buttons() == before - 1, $"by sender {bySender}: after it '{Line()}', buttons {Buttons()} of {before}");
+            }
+        });
+
         Test("mail_listed_lines_say_waiting_and_card_tag", (_, w) =>
         {
             foreach (var language in new[] { Localizer.English, Localizer.Chinese })

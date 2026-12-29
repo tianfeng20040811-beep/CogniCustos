@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using CogniCustos.Ui.Localization;
 using CogniCustos.Ui.Views;
@@ -98,7 +100,7 @@ internal static partial class Program
             Check(!vm.IsCompact, "1280x720 is not compact");
             var area = Find<Grid>(w, "PageArea");
             Check(Math.Abs(area.Bounds.Width - 844) < 1, $"the page should be 844 wide with the panel open, is {area.Bounds.Width}");
-            // FB-31 (12-16): PageMargin unchanged, the strip has 738 here; with days at least 100 (7 x 104 = 728) the week fits
+            // FB-31 (12-16): PageMargin unchanged, the strip has 738 here; with days at least 100 (7 x 102 = 714) the week fits
             AssertWeekFits(w, mayScroll: false);
             vm.AssistantOpen = false;
             Pump();
@@ -211,7 +213,7 @@ internal static partial class Program
             PumpUntil(() => !vm.Settings.EnvCheck.IsRunning, "the sample check to end");
             Check(vm.Settings.EnvCheck.Lines.Count == 14, $"the sample check gave {vm.Settings.EnvCheck.Lines.Count} rows, not 14 (design 39, Z9)");
             Check(Find<ItemsControl>(w, "EnvCheckList").IsEffectivelyVisible && Find<Button>(w, "EnvCheckCopy").IsEffectivelyVisible, "the result is not shown");
-            Check(vm.Settings.EnvCheck.Lines.Count(l => l.Failed) == 1, "the sample's one failed row is not marked (12-11: the Ollama row passes with the built-in OCR)");
+            Check(vm.Settings.EnvCheck.Lines.All(l => !l.Failed), "a row of the sample is marked as failed: no graphics card and no Ollama are [Optional] (12-24)");
             Check(vm.Settings.EnvCheck.CopyText == string.Join("\r\n", EnvCheckSample.Lines()), "复制结果 would not copy the lines as they are");
 
             Find<Button>(w, "EnvCheckCopy").Command!.Execute(null);
@@ -237,6 +239,13 @@ internal static partial class Program
                 Check(shell.Settings.EnvCheck.Lines.Count == 1 && shell.Settings.EnvCheck.Lines[0].Text == Localizer.Get("EnvCheck.NotFinished"),
                     "a failed check should be one line saying it did not finish");
                 Check(Find<Button>(window, "EnvCheckRun").IsEffectivelyEnabled, "the button stays grey after a failed check");
+
+                // the next run works, and only the row that says so is marked
+                (source.EnvCheckThrows, source.EnvCheckRows) = (false, [EnvCheckSample.Lines()[0], EnvCheckSample.Lines()[2],
+                    Localizer.Current == Localizer.Chinese ? "[没通过] VC++ 运行库：缺 1 个文件" : "[Failed] VC++ runtime files: 1 file missing"]);
+                Find<Button>(window, "EnvCheckRun").Command!.Execute(null);
+                PumpUntil(() => !shell.Settings.EnvCheck.IsRunning, "the second check to end");
+                Check(shell.Settings.EnvCheck.Lines.Select(l => l.Failed).SequenceEqual([false, false, true]), "the failed row, and only it, should be marked");
             }
             finally
             {
@@ -245,7 +254,9 @@ internal static partial class Program
             }
         });
 
-        Test("r7_portal_card_says_where_to_get_webview2", (_, _) =>
+        // 45's 1-2: no WebView2 Runtime. One sentence and two buttons; 登录门户 cannot be pressed; the official page opens at once
+        // (the address on hover); a check that finds nothing says so; once found, the block goes and 登录门户 is the filled button
+        Test("r7_portal_card_offers_webview2_install_and_check", (_, _) =>
         {
             var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedOut), NoWebView2 = true };
             var (shell, window) = PortalShell(source);
@@ -253,12 +264,93 @@ internal static partial class Program
             {
                 shell.OpenSettingsSection("Section.Portal");
                 Pump();
-                var line = Find<SelectableTextBlock>(window, "PortalWebView2Missing");
-                Check(line.IsEffectivelyVisible && line.Text!.Contains("https://developer.microsoft.com/microsoft-edge/webview2/"), "the card does not say where to get WebView2");
+                var block = Find<StackPanel>(window, "PortalWebView2Missing");
+                var get = Find<Button>(window, "PortalWebView2Get");
+                var check = Find<Button>(window, "PortalWebView2Check");
+                var signIn = Find<Button>(window, "PortalSignIn");
+                var still = Find<TextBlock>(window, "PortalWebView2StillMissing");
+                Check(block.IsEffectivelyVisible && get.IsEffectivelyVisible && check.IsEffectivelyVisible, "the sentence and its two buttons are not shown");
+                Check(Find<TextBlock>(window, "PortalWebView2Line").Text == Localizer.Get("Portal.WebView2.Missing"), "the sentence is not the short one");
+                Check(!signIn.IsEnabled && !signIn.Classes.Contains("filled") && get.Classes.Contains("filled") && !check.Classes.Contains("filled"),
+                    "登录门户 can be pressed, or the filled button is not 去微软官网安装 WebView2");
+                Check(Equals(ToolTip.GetTip(get), PortalViewModel.WebView2Page), "the address does not show on hover");
+                Check(!still.IsEffectivelyVisible, "还是没找到 shows before any check");
+                Check(!Find<TextBlock>(window, "PortalSignInWhere").IsEffectivelyVisible, "where the sign-in happens shows while it cannot happen");
+
+                // 53, row 25: Tab goes from the address's 保存 to 去微软官网安装 WebView2, then to 装好了，重新检查 (登录门户 is off)
+                var focus = TopLevel.GetTopLevel(window)!.FocusManager!;
+                Find<Button>(window, "PortalSave").Focus(NavigationMethod.Tab);
+                window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+                Pump();
+                var afterSave = focus.GetFocusedElement() as Control;
+                window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+                Pump();
+                var afterGet = focus.GetFocusedElement() as Control;
+                Check(afterSave?.Name == "PortalWebView2Get" && afterGet?.Name == "PortalWebView2Check", $"Tab goes to {afterSave?.Name} and then {afterGet?.Name}");
+
+                // 53, row 27: the language changes with the card open
+                shell.SetLanguageCommand.Execute(Localizer.Chinese);
+                Pump();
+                Check(Find<TextBlock>(window, "PortalWebView2Line").Text == "登录学校门户要用微软的 WebView2，这台电脑上没有。"
+                      && (get.Content as string) == "去微软官网安装 WebView2" && (check.Content as string) == "装好了，重新检查",
+                    "the sentence or its buttons did not follow the language");
+                shell.SetLanguageCommand.Execute(Localizer.English);
+                Pump();
+
+                // a double click opens the page once (53, row 11)
+                get.Command!.Execute(null);
+                get.Command!.Execute(null);
+                Pump();
+                Check(source.OpenedLinks.SequenceEqual([PortalViewModel.WebView2Page]) && !shell.Dialog.IsOpen,
+                    $"the official page did not open at once, or opened {source.OpenedLinks.Count} times");
+
+                check.Command!.Execute(null);
+                Pump();
+                Check(still.IsEffectivelyVisible && block.IsEffectivelyVisible && !signIn.IsEnabled, "a check that found nothing does not say so");
+
+                source.NoWebView2 = false;
+                check.Command!.Execute(null);
+                Pump();
+                Check(!block.IsEffectivelyVisible && signIn.IsEnabled && signIn.Classes.Contains("filled"), "after the runtime was found the block stays or 登录门户 is off");
+                Check(Find<TextBlock>(window, "PortalSignInWhere").IsEffectivelyVisible, "where the sign-in happens does not come back");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        // 45's 1-2, R4: a sign-in window that did not open is checked against WebView2. Missing: the same sentence and buttons, no
+        // line of its own; present: its own line, which no longer blames WebView2
+        Test("r7_failed_sign_in_window_checks_for_webview2", (_, _) =>
+        {
+            var source = new RecordingSource { Portal = PortalStatusOf(login: PortalLoginState.SignedOut) };
+            var (shell, window) = PortalShell(source);
+            try
+            {
+                shell.OpenSettingsSection("Section.Portal");
+                Pump();
+                var portal = shell.Settings.Portal;
+                var block = Find<StackPanel>(window, "PortalWebView2Missing");
+                Check(!block.IsEffectivelyVisible && Find<Button>(window, "PortalSignIn").IsEnabled, "with WebView2 present the card is not the usual one");
+
+                source.NoWebView2 = true;
                 source.NextSignIn = new PortalSignInResult(PortalSignInOutcome.WindowFailed);
                 Find<Button>(window, "PortalSignIn").Command!.Execute(null);
-                PumpUntil(() => shell.Settings.Portal.HasActionMessage, "the sign-in outcome");
-                Check(shell.Settings.Portal.ActionMessage == Localizer.Get("Portal.WebView2.Missing"), $"the window-failed line is not the WebView2 sentence: {shell.Settings.Portal.ActionMessage}");
+                PumpUntil(() => portal.ActionMessage == Localizer.Get("Portal.SignIn.WindowFailed"), "the sign-in outcome");
+                Pump();
+                Check(block.IsEffectivelyVisible && !portal.HasActionMessage && !Find<TextBlock>(window, "PortalActionMessage").IsEffectivelyVisible,
+                    "a window that failed for want of WebView2 does not show the two buttons, or adds a line of its own");
+
+                source.NoWebView2 = false;
+                Find<Button>(window, "PortalWebView2Check").Command!.Execute(null);
+                Pump();
+                Check(!block.IsEffectivelyVisible && !portal.HasActionMessage, "once WebView2 is found, the failed window is brought up again");
+                Find<Button>(window, "PortalSignIn").Command!.Execute(null);
+                Pump();
+                Check(!block.IsEffectivelyVisible && portal.HasActionMessage && portal.ActionMessage == Localizer.Get("Portal.SignIn.WindowFailed")
+                      && !portal.ActionMessage.Contains("WebView2", StringComparison.Ordinal), $"with WebView2 present: '{portal.ActionMessage}'");
             }
             finally
             {
@@ -283,18 +375,19 @@ internal static partial class Program
         });
     }
 
-    /// <summary>R2h: no day narrower than 100 (FB-31); the strip scrolls sideways only when the page is too narrow for that.</summary>
+    /// <summary>R2h: no day with entries narrower than 100 (FB-31), a free one beside them 50 (design 62); the strip scrolls sideways only when the page is too narrow for that.</summary>
     private static void AssertWeekFits(ShellWindow w, bool mayScroll)
     {
         var days = w.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("dayColumn") && b.IsEffectivelyVisible).ToList();
         Check(days.Count == 7, $"expected 7 day columns, got {days.Count}");
-        Check(days.All(d => d.Bounds.Width >= 100 - 0.5), $"a day column is narrower than 100: {string.Join(",", days.Select(d => d.Bounds.Width.ToString("F0")))}");
+        Check(days.All(d => d.Bounds.Width >= (d.DataContext is StripDay { IsQuiet: true } ? StripWidths.Narrow - 2 : 100) - 0.5),
+            $"a day column is narrower than 100, or a free one than 50: {string.Join(",", days.Select(d => d.Bounds.Width.ToString("F0")))}");
         var scroll = Find<ScrollViewer>(w, "WeekStripScroll");
-        var fits = scroll.Viewport.Width >= 728 - 0.5;
+        var fits = scroll.Viewport.Width >= 714 - 0.5;
         if (fits || !mayScroll)
             Check(scroll.Extent.Width <= scroll.Viewport.Width + 0.5, $"the week scrolls sideways: {scroll.Extent.Width} > {scroll.Viewport.Width}");
         else
-            Check(Math.Abs(scroll.Extent.Width - 728) < 1, $"a narrow strip should keep 728 and scroll, extent {scroll.Extent.Width}");
+            Check(Math.Abs(scroll.Extent.Width - 714) < 1, $"a narrow strip should keep 714 and scroll, extent {scroll.Extent.Width}");
     }
 
     /// <summary>Y1: the menu opens to the right of the button and grows upwards, so all four edges stay in the window.</summary>
@@ -329,12 +422,22 @@ internal sealed partial class RecordingSource
 
     /// <summary>The environment check throws (a child process that died).</summary>
     public bool EnvCheckThrows { get; set; }
+    public IReadOnlyList<string>? EnvCheckRows { get; set; }
 
     /// <summary>R7: this computer has no WebView2 Runtime.</summary>
     public bool NoWebView2 { get; set; }
 
     public Task<IReadOnlyList<string>> RunEnvCheckAsync() =>
-        EnvCheckThrows ? Task.FromException<IReadOnlyList<string>>(new InvalidOperationException("made up")) : Task.FromResult(EnvCheckSample.Lines());
+        EnvCheckThrows ? Task.FromException<IReadOnlyList<string>>(new InvalidOperationException("made up")) : Task.FromResult(EnvCheckRows ?? EnvCheckSample.Lines());
 
     public bool WebView2Installed() => !NoWebView2;
+
+    /// <summary>45's 1-2: the addresses the shell asked to open, in order.</summary>
+    public List<string> OpenedLinks { get; } = [];
+
+    public string? OpenLink(string url)
+    {
+        OpenedLinks.Add(url);
+        return null;
+    }
 }

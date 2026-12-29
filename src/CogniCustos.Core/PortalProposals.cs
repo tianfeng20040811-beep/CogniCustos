@@ -22,7 +22,8 @@ public sealed record PortalPlanResult(
         {
             var text = PromptLanguage.L(
                 $"生成 {Cards.Count} 张待确认卡（不变 {Unchanged} 条，无日期跳过 {Undated} 条）",
-                $"{Cards.Count} confirmation card(s) staged ({Unchanged} unchanged, {Undated} without a date)");
+                $"{Cards.Count} confirmation card(s) staged ({Unchanged} unchanged, {Undated} without a date)",
+                $"{Cards.Count} kad pengesahan disediakan ({Unchanged} tidak berubah, {Undated} tanpa tarikh)");
             return Notes.Count == 0 ? text : text + " · " + string.Join(" · ", Notes);
         }
     }
@@ -75,12 +76,13 @@ public static class PortalProposals
         ICollection<PortalStagedCard>? staged = null)
     {
         var cards = new List<Proposal>();
-        var known = knowledge.Documents().Select(d => d.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var kept = PortalDisplay.KeptFiles(knowledge);
+        var offered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var (course, document) in documents)
         {
             var title = string.IsNullOrWhiteSpace(course) ? document.Title : $"{course} · {document.Title}";
-            if (!known.Add(title)) continue;   // already in the knowledge base
+            if (kept.Contains(PortalDisplay.CleanDocumentTitle(title)) || !offered.Add(title)) continue;   // already in the knowledge base
 
             var payload = JsonSerializer.Serialize(new { url = document.Url.ToString(), title, course });
             if (BuiltinTools.WaitingAlready(gate, TargetFile, payload) is { } waiting)
@@ -90,10 +92,11 @@ public static class PortalProposals
             }
 
             var card = gate.ProposeSet(
-                PromptLanguage.L($"下载课件：{title}", $"Download material: {title}"),
+                PromptLanguage.L($"下载课件：{title}", $"Download material: {title}", $"Muat turun bahan: {title}"),
                 PromptLanguage.L(
                     $"确认后从门户下载这份文件并收进知识库（可引用）。来源：{sourceLabel ?? "门户"}",
-                    $"Confirming downloads this file from the portal and adds it to the knowledge base (citable). From {sourceLabel ?? "the portal"}."),
+                    $"Confirming downloads this file from the portal and adds it to the knowledge base (citable). From {sourceLabel ?? "the portal"}.",
+                    $"Selepas disahkan, fail ini dimuat turun daripada portal dan ditambah ke dalam pangkalan pengetahuan (boleh dipetik). Daripada {sourceLabel ?? "portal"}."),
                 [new Change(TargetFile, payload)], Tag);
             cards.Add(card);
             staged?.Add(FileCard(card, course, document, alreadyPending: false));
@@ -119,7 +122,7 @@ public static class PortalProposals
             }
 
             var card = gate.ProposeSet(
-                PromptLanguage.L($"门户上找不到了：{title}", $"Gone from the portal: {title}"),
+                PromptLanguage.L($"门户上找不到了：{title}", $"Gone from the portal: {title}", $"Tiada lagi di portal: {title}"),
                 PromptLanguage.L(
                     "上次扫描还在，这次没有出现。确认后归档（不删除）；它再出现时会重新提议。",
                     "It was seen in the previous scan and is missing now. Confirming archives it (it is not deleted); if it comes back, it is proposed again."),
@@ -162,7 +165,7 @@ public static class PortalProposals
             if (!e.HasWhen)
             {
                 undated++;
-                notes.Add(PromptLanguage.L($"「{e.Title}」没有日期，先不出卡", $"\"{e.Title}\" has no date; no card"));
+                notes.Add(PromptLanguage.L($"「{e.Title}」没有日期，先不出卡", $"\"{e.Title}\" has no date; no card", $"\"{e.Title}\" tidak mempunyai tarikh; tiada kad dibuat"));
                 continue;
             }
 
@@ -175,12 +178,12 @@ public static class PortalProposals
             {
                 alreadyPending++;
                 staged.Add(EventCard(existing, match, action, alreadyPending: true));
-                notes.Add(PromptLanguage.L($"「{e.Title}」已在待确认", $"\"{e.Title}\" is already pending"));
+                notes.Add(PromptLanguage.L($"「{e.Title}」已在待确认", $"\"{e.Title}\" is already pending", $"\"{e.Title}\" sudah menunggu untuk disahkan"));
                 continue;
             }
 
             var summary = match.CardSummary;
-            if (!string.IsNullOrWhiteSpace(sourceLabel)) summary += PromptLanguage.L($"（来源：{sourceLabel}）", $" (from {sourceLabel})");
+            if (!string.IsNullOrWhiteSpace(sourceLabel)) summary += PromptLanguage.L($"（来源：{sourceLabel}）", $" (from {sourceLabel})", $" (daripada {sourceLabel})");
 
             var card = gate.ProposeSet(match.CardTitle, summary, changes, Tag);
             cards.Add(card);
@@ -242,13 +245,16 @@ public static class PortalProposals
         // the calendar entry is the part that was missing: a dated event always gets one, even
         // when the page gives no clock time (it then shows as "all day"). A deadline that only
         // carries a due date goes on that day; a null date would write a calendar row with no day.
-        var blockPayload = JsonSerializer.Serialize(new
+        var entry = new Dictionary<string, object?>
         {
-            date = string.IsNullOrWhiteSpace(e.Date) ? e.Due : e.Date,
-            start = timed ? e.Start : string.Empty,
-            end = timed ? e.End : string.Empty,
-            title = e.StoredTitle
-        });
+            ["date"] = string.IsNullOrWhiteSpace(e.Date) ? e.Due : e.Date,
+            ["start"] = timed ? e.Start : string.Empty,
+            ["end"] = timed ? e.End : string.Empty,
+            ["title"] = e.StoredTitle,
+        };
+        // design 48, 4-4 R9: the page says it is a test or a class
+        if (e.Kind is PortalEventKind.Test or PortalEventKind.Class) entry["category"] = e.Kind == PortalEventKind.Test ? ScheduleCategory.Exam : ScheduleCategory.Class;
+        var blockPayload = JsonSerializer.Serialize(entry);
 
         var changes = new List<Change> { new(PlannerTools.TargetScheduleAdd, blockPayload) };
 

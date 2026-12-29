@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.LectureDialogs"
+             x:DataType="vm:LecturesViewModel">
+  <Panel>
+    <!-- R1: how long it takes, that it stays here, and the consent of the others who can be heard -->
+    <Grid Name="LectureStartOverlay" IsVisible="{Binding IsAsking}">
+      <Border Background="{DynamicResource Scrim}" />
+      <Border Name="LectureStartCard" Classes="surface" Width="560" Padding="28,24" HorizontalAlignment="Center" VerticalAlignment="Center"
+              BoxShadow="{DynamicResource ShadowDialog}">
+        <StackPanel Spacing="12">
+          <TextBlock Classes="sectionTitle" FontSize="18" Text="{DynamicResource Lecture.Start.Title}" />
+          <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="LectureOffers" ItemsSource="{Binding Offers}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LectureOfferRow">
+                  <StackPanel Spacing="2" Margin="0,0,0,10">
+                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+                    <TextBlock Text="{Binding Time}" FontSize="13" TextWrapping="Wrap" IsVisible="{Binding !Failed}" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Text="{Binding Problem}" FontSize="13" TextWrapping="Wrap" IsVisible="{Binding Failed}" Foreground="{DynamicResource PendingInk}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <StackPanel Spacing="4" IsVisible="{Binding CanStart}">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <TextBlock Text="{DynamicResource Lecture.Start.Language}" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource Text1}" />
+              <ComboBox Name="LectureLanguage" ItemsSource="{Binding Languages}" SelectedItem="{Binding Language, Mode=TwoWay}" MinWidth="120"
+                        AutomationProperties.Name="{DynamicResource Lecture.Start.Language}" />
+            </StackPanel>
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Lecture.Start.Language.Note}" />
+          </StackPanel>
+          <TextBlock Name="LectureStartNote" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" IsVisible="{Binding CanStart}"
+                     Text="{DynamicResource Lecture.Start.Note}" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Name="LectureStartCancel" Classes="mini" Content="{DynamicResource Import.Cancel}" Command="{Binding CancelCommand}" />
+            <Button Name="LectureStartGo" Classes="mini filled" Content="{DynamicResource Lecture.Start.Go}" IsVisible="{Binding CanStart}"
+                    Command="{Binding StartCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- R7: the text by the minute; only "add" puts it into the knowledge base -->
+    <Grid Name="LectureReadOverlay" IsVisible="{Binding IsReading}">
+      <Border Background="{DynamicResource Scrim}" />
+      <Border Name="LectureReadCard" Classes="surface" Width="720" MaxHeight="640" Margin="0,24" Padding="28,24" HorizontalAlignment="Center" VerticalAlignment="Center"
+              BoxShadow="{DynamicResource ShadowDialog}">
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="12">
+          <TextBlock Classes="sectionTitle" FontSize="18" Text="{DynamicResource Lecture.Read.Title}" />
+          <TextBlock Grid.Row="1" Name="LectureReadNote" Classes="caption" TextWrapping="Wrap" Text="{DynamicResource Lecture.Read.Note}" />
+          <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+            <TextBlock Text="{DynamicResource Lecture.Read.Name}" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource Text1}" />
+            <TextBox Grid.Column="1" Name="LectureName" Classes="field" MaxLength="120" Text="{Binding Name, Mode=TwoWay}"
+                     AutomationProperties.Name="{DynamicResource Lecture.Read.Name}" />
+          </Grid>
+          <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="LectureMinutes" ItemsSource="{Binding Minutes}" Margin="0,0,14,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LectureMinuteRow">
+                  <StackPanel Spacing="4" Margin="0,0,0,12">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <Border Classes="tagChip" VerticalAlignment="Center"><TextBlock Text="{Binding Heading}" /></Border>
+                      <Button Grid.Column="2" Name="LectureMinuteToggle" Classes="textLink" Content="{Binding ToggleText}" Command="{Binding ToggleCommand}" />
+                    </Grid>
+                    <TextBlock Classes="body" FontSize="14" Text="{Binding Text}" TextWrapping="Wrap" IsVisible="{Binding Kept}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <TextBlock Grid.Row="4" Name="LectureReadFailure" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}"
+                     Text="{Binding Failure}" IsVisible="{Binding HasFailure}" />
+          <StackPanel Grid.Row="5" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Name="LectureLater" Classes="mini" Content="{DynamicResource Lecture.Later}" Command="{Binding LaterCommand}" />
+            <Button Name="LectureKeep" Classes="mini filled" Content="{DynamicResource Lecture.Keep}" Command="{Binding KeepCommand}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+  </Panel>
+</UserControl>

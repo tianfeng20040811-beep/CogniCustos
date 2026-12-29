@@ -88,6 +88,28 @@ internal static partial class Program
             Check(source.PortalBin().Count == 0 && shell.Toast == string.Format(Localizer.Get("Portal.Bin.Done"), 2), "empty it did not delete the two entries");
         });
 
+        // 12-24: 「今天 22:10 读过」 stayed on the page after midnight
+        Test("day_words_are_built_again_after_midnight", (_, _) =>
+        {
+            var shell = new ShellViewModel(new DemoShellDataSource());
+            shell.ReloadBoards();
+            var now = DateTime.Now;
+            shell.TickPortal(now);
+            int line = 0, portal = 0, study = 0;
+            shell.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ShellViewModel.MailStatusText)) line++; };
+            shell.Settings.Portal.PropertyChanged += (_, e) => { if (e.PropertyName is null or "" or "LastReadText") portal++; };
+            shell.Study.Documents.CollectionChanged += (_, _) => study++;
+            var first = shell.Inbox.FirstOrDefault();
+            Check(first is not null && shell.Study.Documents.Count > 0, "the sample has no card or no document");
+            shell.TickPortal(now.AddSeconds(30));
+            Check(line == 0 && portal == 0 && study == 0 && ReferenceEquals(shell.Inbox.FirstOrDefault(), first), "a tick on the same day built the pages again");
+            shell.TickPortal(now.AddDays(1));
+            Check(line > 0, "the mail line under To confirm keeps yesterday's words");
+            Check(portal > 0, "the portal's last read keeps yesterday's words");
+            Check(study > 0, "the document list keeps yesterday's words");
+            Check(shell.Inbox.Count > 0 && !ReferenceEquals(shell.Inbox[0], first), "the cards keep yesterday's words");
+        });
+
         Test("empty_the_bin_and_clear_what_was_read_each_ask_first", (_, _) =>
         {
             var source = new DemoShellDataSource();

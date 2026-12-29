@@ -73,6 +73,9 @@ internal static partial class Program
                 var strip = Rect(Find<Control>(w, "StripCard"), w);
                 Check(Rect(Find<Control>(w, "PendingCard"), w).Top >= cards.Bottom - 0.5 && strip.Bottom >= cards.Bottom - 1,
                     $"the row under the 7 days does not start below the cards {cards} (strip {strip})");
+                // 12-24: made higher by the cards beside it, the 7 days card had an empty foot under the days
+                var days = Rect(Find<ItemsControl>(w, "WeekStrip"), w);
+                Check(days.Bottom >= strip.Bottom - 24, $"an empty foot under the days {days} in the 7 days card {strip}");
                 var scroll = Find<ScrollViewer>(w, "TodayScroll");
                 scroll.Offset = new Vector(0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height));
                 Pump();

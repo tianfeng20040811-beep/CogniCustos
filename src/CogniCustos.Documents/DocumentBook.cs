@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Docnet.Core;
 using Docnet.Core.Models;
 using Docnet.Core.Readers;
@@ -33,6 +34,9 @@ public sealed record RenderedPage(int Width, int Height, byte[] Bgra)
     }
 }
 
+/// <summary>A straight line drawn on a page (a table's border), normalised to 0..1, top-left: <see cref="Flat"/> ones lie at a height, the others at a place across.</summary>
+public sealed record RuleLine(bool Flat, double At, double From, double To);
+
 /// <summary>One word with its box, normalised to 0..1 with the origin at the top-left.</summary>
 public sealed record WordBox(string Text, double X0, double Y0, double X1, double Y1)
 {
@@ -53,7 +57,7 @@ public sealed record WordBox(string Text, double X0, double Y0, double X1, doubl
 /// layer *with coordinates*. Neither brings SkiaSharp, so the app keeps Avalonia's own one.
 /// PDFium is not thread-safe, so every render goes through one lock.
 /// </summary>
-public sealed class DocumentBook : IDisposable
+public sealed partial class DocumentBook : IDisposable
 {
     private static readonly object RenderLock = new();
 
@@ -81,7 +85,7 @@ public sealed class DocumentBook : IDisposable
     /// <summary>Open a PDF (already normalised by <see cref="DocumentOpener"/>).</summary>
     public static DocumentBook OpenPdf(string pdfPath)
     {
-        var pig = TryOpenPig(pdfPath);
+        var pig = TryOpenPig(pdfPath, out var isProtected);
         var count = pig?.NumberOfPages ?? 0;
 
         if (count == 0)
@@ -95,18 +99,28 @@ public sealed class DocumentBook : IDisposable
             catch (Exception ex)
             {
                 pig?.Dispose();
-                throw new InvalidOperationException("PDF 打不开：" + ex.Message, ex);
+                // review 12-23, item 27: the cause and the next step in the interface language; the library's own words stay inside
+                throw new InvalidOperationException(isProtected ? OfficePdfConverter.ProtectedText
+                    : OfficePdfConverter.English
+                        ? "The PDF cannot be read; it may be damaged or not fully downloaded. Get the file again and open that one."
+                        : "这个 PDF 读不出来，可能损坏了，或者没有下载完整。请重新取一份再打开。", ex);
             }
         }
 
         return new DocumentBook(pdfPath, System.IO.Path.GetFileName(pdfPath), pig, count);
     }
 
-    private static PdfDocument? TryOpenPig(string path)
+    private static PdfDocument? TryOpenPig(string path, out bool isProtected)
     {
+        isProtected = false;
         try
         {
             return PdfDocument.Open(path);
+        }
+        catch (UglyToad.PdfPig.Exceptions.PdfDocumentEncryptedException)
+        {
+            isProtected = true;
+            return null;
         }
         catch
         {
@@ -199,13 +213,17 @@ public sealed class DocumentBook : IDisposable
     /// model. Words stay on a line while their baseline hardly moves, and a real line break is
     /// inserted when it does.
     /// </summary>
-    public string Text(int page1)
+    public string Text(int page1) => string.Join('\n', Lines(page1).Select(l => l.Text));
+
+    /// <summary>The lines of <see cref="Text"/>; Bold: how many characters at the line's start are in a bold font (design 46, 2-4 R2: a
+    /// textbook's glossary sets the word in bold and its meaning after it).</summary>
+    public IReadOnlyList<(string Text, int Bold)> Lines(int page1)
     {
-        if (_pig is null || page1 < 1 || page1 > _pig.NumberOfPages) return string.Empty;
+        if (_pig is null || page1 < 1 || page1 > _pig.NumberOfPages) return [];
         try
         {
             var page = _pig.GetPage(page1);
-            if (page.Width <= 0) return string.Empty;
+            if (page.Width <= 0) return [];
 
             var words = page.GetWords()
                 .Where(w => !string.IsNullOrWhiteSpace(w.Text))
@@ -213,9 +231,9 @@ public sealed class DocumentBook : IDisposable
                 .ThenBy(w => w.BoundingBox.Left)
                 .ToList();
 
-            if (words.Count == 0) return string.Empty;
+            if (words.Count == 0) return [];
 
-            var text = new StringBuilder();
+            var lines = new List<List<Word>> { new() };
             var baseline = words[0].BoundingBox.Bottom;
             var lineHeight = Math.Max(4, words[0].BoundingBox.Height);
 
@@ -224,24 +242,38 @@ public sealed class DocumentBook : IDisposable
                 // a new visual line when the baseline jumps by more than ~60% of a line
                 if (Math.Abs(word.BoundingBox.Bottom - baseline) > lineHeight * 0.6)
                 {
-                    text.Append('\n');
+                    lines.Add([]);
                     baseline = word.BoundingBox.Bottom;
                 }
-                else if (text.Length > 0 && text[^1] != '\n')
-                {
-                    text.Append(' ');
-                }
 
-                text.Append(word.Text);
+                lines[^1].Add(word);
             }
 
-            return text.ToString();
+            return lines.Select(line =>
+            {
+                var bold = line.TakeWhile(w => w.FontName is { } font && BoldFont().IsMatch(font)).Select(w => w.Text).ToList();
+                return (RadicalLetters.Plain(string.Join(' ', line.Select((w, i) => i == 0 ? RadicalLetters.ListSign(w.Text) : w.Text))), string.Join(' ', bold).Length);
+            }).ToList();
         }
         catch
         {
-            return string.Empty;
+            return [];
         }
     }
+
+    /// <summary>A bold cut by its name: "Times-Bold", "NotoSerif-SemiBold", "Arial-Black", and TeX's CMBX and SFBX.</summary>
+    [GeneratedRegex("bold|black|heavy|demi|CMBX|SFBX", RegexOptions.IgnoreCase)]
+    private static partial Regex BoldFont();
+
+    /// <summary>
+    /// 12-24, a real syllabus: the marks before the lines of a list are drawn with a font of signs, in which "u" is an arrow and "n" a square. Read as letters they
+    /// stood in the names ("u Final exam"). One sign for one letter, so every place in the line stays.
+    /// </summary>
+    private static string Shown(Word word) =>
+        word.Letters.Any(l => l.FontName is { } font && SignFont().IsMatch(font)) ? string.Concat(word.Letters.Select(l => l.FontName is { } font && SignFont().IsMatch(font) ? new string('•', l.Value.Length) : l.Value)) : word.Text;
+
+    [GeneratedRegex("dingbats|wingdings|webdings|marvosym", RegexOptions.IgnoreCase)]
+    private static partial Regex SignFont();
 
     /// <summary>Every word of a page, boxes normalised to 0..1 with the origin top-left.</summary>
     public IReadOnlyList<WordBox> Words(int page1)
@@ -253,14 +285,17 @@ public sealed class DocumentBook : IDisposable
             var (w, h) = (page.Width, page.Height);
             if (w <= 0 || h <= 0) return [];
 
+            Word? before = null;
             return page.GetWords()
                 .Where(word => !string.IsNullOrWhiteSpace(word.Text))
                 .Select(word =>
                 {
                     var b = word.BoundingBox;
+                    var starts = before is null || Math.Abs(b.Bottom - before.BoundingBox.Bottom) > Math.Max(4, before.BoundingBox.Height) * 0.6;
+                    before = word;
                     // PDF space is bottom-up; the UI's is top-down.
                     return new WordBox(
-                        word.Text,
+                        starts ? RadicalLetters.ListSign(RadicalLetters.Plain(Shown(word))) : RadicalLetters.Plain(Shown(word)),
                         b.Left / w,
                         (h - b.Top) / h,
                         b.Right / w,
@@ -274,12 +309,78 @@ public sealed class DocumentBook : IDisposable
         }
     }
 
+    /// <summary>The straight lines of a page: the borders of its tables. Thin filled boxes are lines too (Word draws borders so); shading is none.</summary>
+    public IReadOnlyList<RuleLine> Rules(int page1)
+    {
+        if (_pig is null || page1 < 1 || page1 > _pig.NumberOfPages) return [];
+        try
+        {
+            var page = _pig.GetPage(page1);
+            var (w, h) = (page.Width, page.Height);
+            if (w <= 0 || h <= 0) return [];
+            var made = new List<RuleLine>();
+            void Flat(double y, double x0, double x1) { if (Math.Abs(x1 - x0) > 6) made.Add(new RuleLine(true, (h - y) / h, Math.Min(x0, x1) / w, Math.Max(x0, x1) / w)); }
+            void Upright(double x, double y0, double y1) { if (Math.Abs(y1 - y0) > 6) made.Add(new RuleLine(false, x / w, (h - Math.Max(y0, y1)) / h, (h - Math.Min(y0, y1)) / h)); }
+            foreach (var path in page.Paths)
+            {
+                if (path.IsClipping || !path.IsStroked && !path.IsFilled) continue;
+                foreach (var sub in path)
+                {
+                    if (sub.GetBoundingRectangle() is not { } box) continue;
+                    if (box.Height <= 2.5) Flat((box.Top + box.Bottom) / 2, box.Left, box.Right);
+                    else if (box.Width <= 2.5) Upright((box.Left + box.Right) / 2, box.Bottom, box.Top);
+                    else if (path.IsStroked && sub.GetDrawnRectangle() is not null)
+                    {
+                        Flat(box.Top, box.Left, box.Right);
+                        Flat(box.Bottom, box.Left, box.Right);
+                        Upright(box.Left, box.Bottom, box.Top);
+                        Upright(box.Right, box.Bottom, box.Top);
+                    }
+                    else if (path.IsStroked)
+                        foreach (var line in sub.Commands.OfType<UglyToad.PdfPig.Core.PdfSubpath.Line>())
+                            if (Math.Abs(line.From.Y - line.To.Y) < 1) Flat(line.From.Y, line.From.X, line.To.X);
+                            else if (Math.Abs(line.From.X - line.To.X) < 1) Upright(line.From.X, line.From.Y, line.To.Y);
+                    if (made.Count > 20000) return [];   // a drawing, no table
+                }
+            }
+
+            return made;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     /// <summary>Words whose centre falls inside the rectangle (normalised, origin top-left).</summary>
     public IReadOnlyList<WordBox> WordsIn(int page1, double x0, double y0, double x1, double y1)
         => Words(page1).Where(w => w.CentreInside(x0, y0, x1, y1)).ToList();
 
     public string TextIn(int page1, double x0, double y0, double x1, double y1)
         => string.Join(" ", WordsIn(page1, x0, y0, x1, y1).Select(w => w.Text));
+
+    /// <summary>
+    /// The same words with the page's own lines kept, a word broken at a line's end put together again. A slide run together into one line was given back untranslated
+    /// by the built-in model; with its lines it was translated (12-24).
+    /// </summary>
+    public string LinesIn(int page1, double x0, double y0, double x1, double y1)
+    {
+        var text = new StringBuilder();
+        WordBox? before = null;
+        var height = 0.0;
+        foreach (var word in WordsIn(page1, x0, y0, x1, y1))
+        {
+            var own = word.Y1 - word.Y0;
+            var newLine = before is not null && (Math.Abs(word.Y1 - before.Y1) > Math.Max(height, own) * 0.6 || word.X0 < before.X0);
+            if (newLine && text.Length > 1 && text[^1] == '-' && char.IsAsciiLetterLower(text[^2]) && word.Text.Length > 0 && char.IsAsciiLetterLower(word.Text[0])) text.Length--;
+            else if (before is not null) text.Append(newLine ? '\n' : ' ');
+            text.Append(word.Text);
+            height = newLine ? own : Math.Max(height, own);
+            before = word;
+        }
+
+        return text.ToString();
+    }
 
     public void Dispose()
     {

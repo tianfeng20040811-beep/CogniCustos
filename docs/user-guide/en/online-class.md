@@ -1,8 +1,9 @@
 ---
 title: Links for online classes
-asks: how do I join an online class; where is the class link; how do I change the link of an entry; how do I remove a meeting link; the link does not open
+asks: how do I join an online class; where is the class link; how do I join the zoom lesson; how do I get into a Teams or Google Meet meeting; how do I open or start a virtual lecture, live tutorial, webex room or session; how do I enter the online classroom; how do I change the link of an entry; how do I remove a meeting link; the link does not open
 order: 36
-about: the meeting link of an online class: open it from the event, change it
+about: the meeting link of an online class: open it from the calendar entry, change it
+where: Calendar (left) → click the day → Join class
 ---
 When a notice carries a class link, the link stays with that calendar entry.
 

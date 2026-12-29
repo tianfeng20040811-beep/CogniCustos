@@ -47,8 +47,18 @@ internal static partial class Program
             var fresh = vm.Exchanges.Single();
             Check(asked.Single().StartsWith("zh|1. Use case diagram\n2. Actors", StringComparison.Ordinal), $"asked '{asked.FirstOrDefault()}'");
             Check(fresh.IsMap && fresh.Map!.Root.Text == "用例图（Use case diagram）" && fresh.Map.NodeCount == first.Map!.NodeCount
-                  && !fresh.ShowTranslate && fresh.Notes.SequenceEqual(["已译成中文。"]) && fresh.Box == first.Box,
+                  && fresh.ShowTranslate && fresh.TranslateText == Localizer.Get("Assistant.Translate.Original") && fresh.Notes.SequenceEqual(["已译成中文。"]) && fresh.Box == first.Box,
                 $"the map was not redrawn: root '{fresh.Map?.Root.Text}', notes '{string.Join("|", fresh.Notes)}'");
+
+            // S11: the map as it came, then the translated one again; the model is not asked twice; what is on the review sheet stays so
+            fresh.InReview = true;
+            fresh.TranslateCommand!.Execute(null);
+            Pump();
+            Check(ReferenceEquals(vm.Exchanges.Single(), first) && first.InReview && first.TranslateText == Localizer.Get("Assistant.Translate.ToChinese"),
+                $"看原文 on the map: '{vm.Exchanges.Single().Map!.Root.Text}'");
+            first.TranslateCommand!.Execute(null);
+            Pump();
+            Check(ReferenceEquals(vm.Exchanges.Single(), fresh) && asked.Count == 1, $"the translated map again: {asked.Count} call(s)");
 
             // the translator gives back English: M3
             answer = "1. Use case diagram\n2. 参与者";

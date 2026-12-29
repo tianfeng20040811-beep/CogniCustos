@@ -75,10 +75,14 @@ public sealed partial class PictureLightbox : UserControl
         frame.Height = size.Height;
     }
 
-    /// <summary>A press on the dark layer, not on the picture, closes it.</summary>
+    /// <summary>
+    /// A press on the dark layer, not on the picture, closes it; not the second press of the double click that opened it (53 #11:
+    /// this layer sits on the window, outside the shell's watch, and a picture is no button), as the dialog's dark layer since 12-07.
+    /// </summary>
     private void OnBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
-        (DataContext as ShellViewModel)?.ClosePicture();
         e.Handled = true;
+        if (e.ClickCount > 1) return;
+        (DataContext as ShellViewModel)?.ClosePicture();
     }
 }

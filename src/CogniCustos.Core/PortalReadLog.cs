@@ -36,8 +36,9 @@ public sealed partial class PortalReadLog
     // ---------- reads ----------
 
     /// <summary>Opens a read row and returns its id. <paramref name="seedUrl"/> goes to source_ref.</summary>
-    /// <param name="trigger">"manual" or "auto" (design 03, DR-8): the record marks a daily read.</param>
-    public long BeginRead(string seedHost, DateTimeOffset at, string? seedUrl = null, string trigger = "manual")
+    /// <param name="trigger">One of <see cref="PortalTrigger"/>: "manual", "auto" (design 03, DR-8: the daily read) or
+    /// "chat" (design 48, 4-8: the student asked in the chat). Any other word is stored as manual.</param>
+    public long BeginRead(string seedHost, DateTimeOffset at, string? seedUrl = null, string trigger = PortalTrigger.Manual)
     {
         lock (_sync)
         {
@@ -51,7 +52,7 @@ public sealed partial class PortalReadLog
             cmd.Parameters.AddWithValue("$h", seedHost ?? string.Empty);
             cmd.Parameters.AddWithValue("$at", at.ToString("O", CultureInfo.InvariantCulture));
             cmd.Parameters.AddWithValue("$u", (object?)seedUrl ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$trigger", trigger == "auto" ? "auto" : "manual");
+            cmd.Parameters.AddWithValue("$trigger", PortalTrigger.Known(trigger));
             return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
     }
@@ -186,7 +187,7 @@ public sealed partial class PortalReadLog
                     reader.GetString(5),
                     reader.IsDBNull(6) ? null : reader.GetString(6),
                     reader.GetInt32(7),
-                    reader.GetString(8)) { Auto = reader.GetString(9) == "auto" });
+                    reader.GetString(8)) { Trigger = PortalTrigger.Known(reader.GetString(9)) });
             }
         }
 

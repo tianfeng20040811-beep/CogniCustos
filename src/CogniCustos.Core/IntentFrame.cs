@@ -43,6 +43,9 @@ public sealed record FrameReading(
 {
     public bool HasTime => Start is not null && !AmPmUnclear;
     public bool SeveralDates => Dates.Count > 1;
+
+    /// <summary>The dates follow one another ("1月5号到7号"), every day of them.</summary>
+    public bool InARow { get; init; }
     public bool SeveralTimes => Times.Count > 1;
 }
 
@@ -180,47 +183,131 @@ public static class IntentFrame
 
         var which = candidates == 0 ? [] : frame.Which.Where(i => i >= 1 && i <= candidates).Distinct().Take(5).ToList();
         var title = Keep(frame.TitleText);
+        // design 59: a name lies in one line. "Library notice The 24-hour study area" is a heading and the start of the line under it (3B 12-17)
+        if (title.Length > 0 && message.Contains('\n') && !message.Split('\n').Any(l => Normalize(l).Contains(Normalize(title), StringComparison.Ordinal))) title = string.Empty;
         if (title.Length > 0)
         {
             var bare = WithoutDatesAndTimes(title);
             if (Regex.Replace(bare, @"[\s\p{P}\p{S}]", string.Empty).Length == 0 || CogniCustosRuntime.OnlyAsksToAdd(bare)) title = string.Empty;
+            else title = WithoutLead(ImageEvents.WholeName(title, message), message);   // design 59: a name the 40 characters cut goes on as the sentence has it
         }
+
+        // 12-17: "在DK1考试" is 考试 at DK1, and "请带学生证" is no place
+        // a clock time is no place ("1点半开始签到", 1.5B 12-17)
+        var place = NoPlace.IsMatch(frame.PlaceText) || ClockWords.IsMatch(frame.PlaceText) || OnlyWhen(frame.PlaceText) ? string.Empty : Keep(frame.PlaceText);
+        // "this Saturday 10 to 11" is when, "call my mum" is the thing itself (1.5B, 12-24)
+        if (place.Length > 0 && (Regex.Replace(Daily.Replace(WithoutDatesAndTimes(place), " "), @"[\s\p{P}\p{S}]", string.Empty).Length == 0
+            || IsTheThing(place, title) || OnlyWith(place, message))) place = string.Empty;
+        if (AtPlace.Match(title) is { Success: true } at) (title, place) = (at.Groups["t"].Value, place.Length > 0 ? place : at.Groups["p"].Value);
 
         return frame with
         {
             Which = which,
             All = candidates > 0 && frame.All,
             DateText = Keep(frame.DateText),
-            TimeText = Keep(frame.TimeText),
+            TimeText = Keep(frame.TimeText) is { Length: > 0 } hour && HourLike.IsMatch(hour) && Normalize(NameNumber.Hidden(message)).Contains(Normalize(hour), StringComparison.Ordinal) ? hour : string.Empty,   // not "1 to 2pm" of "Move Quiz 1 to 2pm"
             TitleText = title,
-            PlaceText = Keep(frame.PlaceText),
+            PlaceText = place,
         };
     }
+
+    /// <summary>"Put Test 2 to Monday 9am in LT1" gave the name "Test 2 to" (12-24): the word that leads to the day or the hour.</summary>
+    internal static string WithoutLead(string title, string message)
+    {
+        var at = message.IndexOf(title, StringComparison.OrdinalIgnoreCase);
+        return at >= 0 && LeadWord.Match(title) is { Success: true, Index: > 1 } lead && WhenNext.IsMatch(message[(at + title.Length)..]) ? title[..lead.Index] : title;
+    }
+
+    /// <summary>"a film" (3B, 12-24) is called "film", "The night shift" "night shift". "A level maths" keeps its capital A.</summary>
+    internal static string WithoutArticle(string title) => Article.Replace(title, string.Empty);
+
+    private static readonly Regex Article = new(@"^(?:an?|[Tt]he|An)\s+(?=[A-Za-z]{3})", RegexOptions.CultureInvariant);
+
+    private static readonly Regex LeadWord = new(@"\s+(?:to|at|from|until|till|by|on|for)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+        WhenNext = new(@"^\s*(?:the\s+)?(?:\d|(?:this|next|coming)\s|today\b|tomorrow\b|tonight\b|noon\b|midnight\b|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\b|(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Who it is done with is no place: "跟社团去爬山" gave 社团 as one (12-24). A word for a place stays ("在食堂和图书馆").</summary>
+    private static bool OnlyWith(string place, string message)
+    {
+        if (ImageEvents.OnlySaysWhere(place)) return false;
+        var at = message.IndexOf(place, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return false;
+        for (; at >= 0; at = message.IndexOf(place, at + 1, StringComparison.OrdinalIgnoreCase))
+            if (!WithLead.IsMatch(message[..at])) return false;
+        return true;
+    }
+
+    private static readonly Regex WithLead = new(@"(?:[跟和与同陪](?:我们?的?)?|\bwith\s+(?:(?:the|my|our|a|an|some)\s+)?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex NoPlace = new(@"^\s*(?:和(?!平|园|庭|风)|跟|与|同(?!济|仁)|陪|with\b|请|记得|带|不要|别|要(?!塞)|需要?|须|务必|勿|空腹|please\b|bring\b|remember\b|don'?t\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"call my mum" given as the place of "call my mum at 8": what is done, not where. A proper name in front of the thing ("Penang Hill hike") is a place.</summary>
+    internal static bool IsTheThing(string place, string title) =>
+        place.Contains(' ') && !place.Any(SearchTerms.IsCjk) && !SaysPlace.IsMatch(place) && title.StartsWith(place, StringComparison.OrdinalIgnoreCase)
+        && (title.Length == place.Length || !Regex.IsMatch(place, @"\s\p{Lu}"));
+
+    private static readonly Regex SaysPlace = new(@"\d|\b(?:room|hall|lab|library|office|cent(?:re|er)|building|block|campus|cafe|canteen|cafeteria|gym|clinic|hospital|school|station|airport|studio|theat(?:re|er)|house|park|mall|street|road|online|zoom|teams|webex)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"on 31 December I'll get up at 7": the 3B gave "on" as the hour, and was asked back with it (12-25).</summary>
+    private static readonly Regex HourLike = new(@"\d|[一二两三四五六七八九十半点早晚夜午晨整全]|\b(?:noon|midnight|midday|morning|afternoon|evening|night|day|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|pukul|pagi|petang|malam|tengah)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ClockWords = new(@"\d{1,2}\s*(?:[:：]\s?\d{2}|点|(?:am|pm)\b)|[一二两三四五六七八九十]{1,2}点", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex AtPlace = new(@"^在\s*(?<p>[A-Za-z]{1,4}\s?\d{1,4}[A-Za-z]?|\S{1,8}?(?:教室|机房|实验室|会议室|讨论室|自习室|办公室|报告厅|图书馆|体育馆|礼堂|楼|中心|操场|球场|食堂|广场)(?:\s*(?:讨论室|自习室|会议室|研讨室|阅览室))?(?:\s*[A-Za-z]?\d{1,4}\s*室?)?)\s*(?<t>[^\s\d的里内外上].+)$", RegexOptions.CultureInvariant);
 
     /// <summary>The words left once every date and clock time the program reads is taken out (R3, R10).</summary>
     public static string WithoutDatesAndTimes(string text)
     {
-        var t = text ?? string.Empty;
+        var t = WithoutHoursBeside(NameNumber.Hidden(WithoutWholeDay(text ?? string.Empty)));
         foreach (var (words, _) in ImageEvents.DatesIn(t, TurnClock.Today)) t = t.Replace(words, " ", StringComparison.Ordinal);
-        foreach (var time in AllTimes(t)) t = t.Replace(time.Text, " ", StringComparison.Ordinal);
-        return Regex.Replace(t, @"\s+", " ").Trim();
+        t = FromTo.Replace(t, " ");
+        foreach (var time in AllTimes(t))
+        {
+            // "in the evening at 8": the hour is read from "evening" on, and "in the" goes with it
+            t = Regex.Replace(t, @"\bin\s+(?:the\s+)?" + Regex.Escape(time.Text), " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            t = t.Replace("从" + time.Text, " ", StringComparison.Ordinal).Replace(time.Text, " ", StringComparison.Ordinal);
+        }
+
+        // "dinner in the evening of 28 December at 7"
+        t = Regex.Replace(t, @"(?<=\S)\s+(?:in|during)\s+the\s+(?:early\s+|late\s+)?(?:morning|afternoon|evening)(?:\s+of)?\s*$", " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return NameNumber.Shown(Regex.Replace(t, @"\s+", " ").Trim());
     }
+
+    private static readonly Regex WholeDay = new(@"(?:一整天|全天|整天)(?![候制课])(?:都|全)?(?:要|得|会)?|(?:,\s*)?\b(?:all\s+day(?:\s+long)?|(?:for\s+)?the\s+(?:whole|entire)\s+day|(?:for\s+)?(?:a\s+)?(?:full|whole)[\s-]day)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>「一整天」, 「全天」, "all day", "the whole day": it takes the whole day, and no hour is asked for.</summary>
+    public static bool SaysWholeDay(string? text) => WholeDay.IsMatch(text ?? string.Empty);
+
+    public static string WithoutWholeDay(string text) => WholeDay.IsMatch(text) ? Regex.Replace(WholeDay.Replace(text, " "), @"\s{2,}", " ").Trim() : text;
+
+    /// <summary>"on 28 December in the evening at 8": the hour is read from "evening" on, and "in the" goes with it.</summary>
+    private static readonly Regex InThe = new(@"(?<=\s)in\s+(?:the\s+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"meeting tomorrow 3 to 5": the hours that stand beside a day go before the day itself does; "from 2:30 to 4" goes as a whole.</summary>
+    public static string WithoutHoursBeside(string text) =>
+        HoursBesideDate(text, TurnClock.Today) is { } beside && text.IndexOf(beside.Text, StringComparison.Ordinal) is >= 0 and var where ? InThe.Replace(text[..where], string.Empty) + " " + text[(where + beside.Text.Length)..]
+            : HoursFromTo(text) is null ? text : FromTo.Replace(text, " ");
 
     /// <summary>Every clock time the image reader finds in <paramref name="text"/>, left to right, each read once.</summary>
     public static IReadOnlyList<(string Text, string Start, string End, bool EndAssumed, bool AmPmUnclear)> AllTimes(string text)
     {
         var found = new List<(string, string, string, bool, bool)>();
-        var rest = text ?? string.Empty;
+        var rest = NameNumber.Hidden(text ?? string.Empty);
         for (var i = 0; i < 6 && ImageEvents.TimeOf(rest) is { } t && t.Text.Length > 0; i++)
         {
-            found.Add(t);
             var at = rest.IndexOf(t.Text, StringComparison.Ordinal);
+            // "read chapters 8 to 11 tomorrow morning": numbers of what is read, no hours
+            if (at <= 0 || Regex.IsMatch(t.Text, @"[ap]\.?m|:|[点點時时]", RegexOptions.IgnoreCase) || !Numbered.IsMatch(rest[..at])) found.Add(t);
             if (at < 0) break;
             rest = rest[..at] + new string(' ', t.Text.Length) + rest[(at + t.Text.Length)..];
         }
 
         return found;
     }
+
+    private static readonly Regex Numbered = new(@"\b(?:chapters?|pages?|questions?|units|sections?|exercises?|slides|problems?|weeks|verses?|levels?)\s+(?:from\s+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
     /// R4: dates and times are read by the program's own readers, from the spans or, when a span is empty, from the whole sentence
@@ -232,28 +319,37 @@ public static class IntentFrame
         DateTime? date = null;
         string? dateWords = null;
         IReadOnlyList<(string, DateTime)> dates = [];
+        var inARow = false;
         // design 22a, L1: the program's reading of the whole sentence comes first. One date in the sentence: that one, whatever
         // the model copied. Several: the model's span says which, when it reads as one of them; else they are handed back
         var saidDates = ImageEvents.DatesIn(message, today).GroupBy(d => d.Date).Select(g => g.First()).ToList();
+        // "the quiz is next Friday, not this Friday": the day it is not on is none of the days said
+        DateTime? notOn = null;
+        if (saidDates.Count > 1 && CogniCustosRuntime.NotThat.Match(message) is { Success: true } not && ImageEvents.DatesIn(message[(not.Index + not.Length)..], today) is [var no, ..]
+            && saidDates.RemoveAll(d => d.Date == no.Date) > 0) notOn = no.Date;
         var spanDates = frame.DateText.Length > 0 ? ImageEvents.DatesIn(frame.DateText, today) : [];
         // 12-16 Fable on C04 (N4 with a month): "12月15日到17日", "12/15-17", "Dec 15 to 17", "15–17 Dec" give both ends before any single date
-        if (fresh && ImageEvents.MonthDayRange(message, today) is { } monthRange) dates = monthRange;
+        if (fresh && (ImageEvents.MonthDayRange(message, today) ?? ImageEvents.MonthToMonth(message, today)) is { } monthRange) (dates, inARow) = EveryDay(monthRange);
         else if (saidDates.Count == 1) (dateWords, date) = (saidDates[0].Text, saidDates[0].Date);
         // 22a N1, N3 (C04): for a new thing, several dates said are all offered (T11); the model's span does not pick one
         else if (spanDates.Count > 0 && !(fresh && saidDates.Count > 1)) (dateWords, date) = (frame.DateText, spanDates[0].Date);
         else if (saidDates.Count > 1) dates = saidDates;
         // 22a N4 (C04): "15号到17号" is not spread over three days: its two ends are offered, as in N3
-        else if (fresh && DayRange(message, today) is { } range) dates = range;
+        else if (fresh && DayRange(message, today) is { } range) (dates, inARow) = EveryDay(range);
         // 22a D3 (C02): "18号" alone is this month's 18th (typed words only; the picture and mail readers do not take it)
         else if (DayOnly(message, today) is { } day) (dateWords, date) = (day.Text, day.Date);
 
         // 22a D2 (C02): "next Friday" while this week's Friday is still to come reads two ways; the student picks (T11)
         var choice = false;
-        if (date is { } nd && dateWords is not null && NextWeekday.IsMatch(dateWords.Trim()) && nd.AddDays(-7) > today)
+        if (date is { } nd && dateWords is not null && NextWeekday.IsMatch(dateWords.Trim()) && nd.AddDays(-7) > today && notOn != nd.AddDays(-7))
         {
             dates = [(AnswerDates.Day(nd.AddDays(-7), today), nd.AddDays(-7)), (AnswerDates.Day(nd, today), nd)];
             (date, dateWords, choice) = (null, null, true);
         }
+
+        // "国庆节" is 31 August in Malaysia and 1 October in China: two readings of one day as well
+        if (date is null && dates.Count == 0 && Holidays.TwoWays(message, today) is { } holiday)
+            (dates, choice) = ([(AnswerDates.Day(holiday.First, today), holiday.First), (AnswerDates.Day(holiday.Second, today), holiday.Second)], true);
 
         // 22a D4 (C02): a written date and a weekday next to it that disagree: nothing is taken, the student is asked (T10)
         DateClash? clash = null;
@@ -272,8 +368,14 @@ public static class IntentFrame
         var saidTimes = AllTimes(message).GroupBy(t => (t.Start, t.End)).Select(g => g.First())
             .Select(t => (t.Text, t.Start, t.End, t.EndAssumed, AmPmUnclear: t.AmPmUnclear || TypedUnclear(t.Text, t.Start, t.End, t.EndAssumed))).ToList();
         // 12-16 Fable on C04 (N4): two bare numbers beside a written date are its hours, not days: "12/15 15-17", "9-11 Dec 15"
-        if (saidTimes.Count == 0 && HoursBesideDate(message, today) is { } hours)
+        // "from 2:30 to 4": the hour with minutes was read alone, and "to 4" went into the name
+        if ((saidTimes.Count == 0 ? HoursBesideDate(message, today) ?? HoursFromTo(message)
+                : HoursFromTo(message) is { } whole && saidTimes.All(t => t.EndAssumed && whole.Text.Contains(t.Text.Trim(), StringComparison.Ordinal)) ? whole : null) is { } hours)
+        {
+            saidTimes.Clear();
             saidTimes.Add((hours.Text, hours.Start, hours.End, false, hours.Unclear));
+        }
+
         var spanTime = frame.TimeText.Length > 0 ? ImageEvents.TimeOf(frame.TimeText) : null;
         if (spanTime is { } st0 && TypedUnclear(st0.Text, st0.Start, st0.End, st0.EndAssumed)) spanTime = st0 with { AmPmUnclear = true };
         var until = UntilOnly.Match(message);
@@ -290,39 +392,123 @@ public static class IntentFrame
         else if (until.Success && (saidTimes.Count == 0 || saidTimes.Count == 1 && saidTimes[0].EndAssumed
                  && until.Groups["t"].Value.Contains(saidTimes[0].Text, StringComparison.Ordinal)))
             endOnly = until.Groups["t"].Value.Trim();
+        // 12-24 ruling: "今晚12点", "tonight at 12" is the end of the day said; the words stay with it, and the card goes to the next day (NightTwelve)
+        else if (SpokenTimes.NightTwelve(message) is { Before: false } night)
+            (timeWords, start, end, endAssumed) = (night.Text, night.Time, HourAfter(night.Time), true);
         else if (saidTimes.Count == 1 && !(saidTimes[0].AmPmUnclear && spanTime is { AmPmUnclear: false }))
             (timeWords, start, end, endAssumed, unclear) = (saidTimes[0].Text, saidTimes[0].Start, saidTimes[0].End, saidTimes[0].EndAssumed, saidTimes[0].AmPmUnclear);
         else if (held.Count == 1 && !(fresh && saidTimes.Count > 1))   // the model copied "7点" out of "晚上7点": the sentence's time that holds the span
             (timeWords, start, end, endAssumed, unclear) = (held[0].Text, held[0].Start, held[0].End, held[0].EndAssumed, held[0].AmPmUnclear);
         else if (spanTime is { } v && !(fresh && saidTimes.Count > 1)) (timeWords, start, end, endAssumed, unclear) = (frame.TimeText, v.Start, v.End, v.EndAssumed, v.AmPmUnclear);
         else if (saidTimes.Count > 1) times = saidTimes.Select(t => (t.Text, t.Start, t.End, t.EndAssumed)).ToList();
+        // 22a K1: "12点", "十二点半" with no half of the day is noon, not a question
+        else if (NoonSaid(message) is { } noon) (timeWords, start, end, endAssumed) = (noon.Text, noon.Start, HourAfter(noon.Start), true);
         // "三点", "at 3": R15e asks morning or afternoon; a span that is no clock time at all ("半小时") is not a time (22a, I7)
-        else if (Regex.IsMatch(frame.TimeText, @"\d\s*[点时:：]|[零一二两三四五六七八九十]\s*[点时]|\bat\s+\d", RegexOptions.IgnoreCase)) unread = true;
+        else if (Regex.IsMatch(frame.TimeText, @"\d\s*[点时:：]|[零一二两三四五六七八九十]\s*" + SpokenTimes.HourMark + @"|\bat\s+\d", RegexOptions.IgnoreCase))
+            (unread, timeWords) = (true, BareHour.Match(message) is { Success: true } its && BareSpan(message, its) is var span && (span.Contains(frame.TimeText.Trim(), StringComparison.Ordinal) || frame.TimeText.Contains(span, StringComparison.Ordinal)) ? span : null);
         // 22a K2 (C03): the whole sentence counts (L1), when the model copied no time: "明天3点开会", "at 3"
         else if (BareHour.Match(message) is { Success: true } bare && bare.Value.Trim() is not ("一点" or "一点儿"))
-            (unread, timeWords) = (true, bare.Value.Trim());
+            (unread, timeWords) = (true, BareSpan(message, bare));
 
-        return new FrameReading(date, dateWords, start, end, endAssumed, timeWords, unclear, unread, dates, times, clash, endOnly, backwards, overnight, choice);
+        return new FrameReading(date, dateWords, start, end, endAssumed, timeWords, unclear, unread, dates, times, clash, endOnly, backwards, overnight, choice) { InARow = inARow };
     }
 
-    private const string HalfOfDay = "凌晨|早上|早晨|上午|中午|下午|傍晚|晚上";
-    private static readonly Regex HalfWord = new($@"{HalfOfDay}|(?<![A-Za-z])[ap]\.?m\b\.?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    /// <summary>
+    /// Real window, 12-23: the half of the day a sentence says with no hour ("这周六上午", "Saturday afternoon", "下午吧"), kept for the hour that follows. In
+    /// the clause of the day, or in a sentence of one clause ("我上午有课，周六去看牙" says nothing of Saturday); null with an hour in it, or with two halves.
+    /// </summary>
+    public static string? HalfAlone(string? message, string? dateWords)
+    {
+        var said = message ?? string.Empty;
+        // the half of "from 9:30 to 12 on Saturday morning" belongs to both hours
+        if ((HoursFromTo(said) is null ? said : FromTo.Replace(said, " ")) is var others && (AllTimes(others).Count > 0 || BareHour.IsMatch(others))) return null;
+        var clauses = Regex.Split(said, @"[，,。．;；！!？?\n]+").Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+        var its = clauses.Count == 1 ? clauses[0] : string.IsNullOrEmpty(dateWords) ? null : clauses.FirstOrDefault(c => c.Contains(dateWords, StringComparison.Ordinal));
+        if (its is null) return null;
+        var halves = HalfSaid.Matches(its).Select(m => m.Value.ToLowerInvariant().TrimEnd('s') switch
+        {
+            "morning" or "pagi" => "上午", "afternoon" or "petang" => "下午", "noon" or "midday" => "中午", "evening" or "tonight" or "night" or "malam" => "晚上",
+            var zh => SpokenTimes.PlainPeriod(zh)!,
+        }).Distinct().ToList();
+        return halves.Count == 1 ? halves[0] : null;
+    }
+
+    private static readonly Regex HalfSaid = new($@"(?:{SpokenTimes.Period})(?![好茶])|(?<!\bgood\s+)\b(?:mornings?|afternoons?|evenings?|tonight|nights?|noon|midday|pagi|petang|malam)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The hour said with the half of the day kept from before (<see cref="HalfAlone"/>). Null when the two do not go together ("周六上午", then "三点"): it is
+    /// asked. <paramref name="answer"/>: the half was said as the answer to that question, and is taken as said.
+    /// </summary>
+    public static (string Start, string End, bool EndAssumed)? WithHalf(string timeWords, string half, bool english, bool answer)
+    {
+        var (from, to) = half switch { "凌晨" => (0, 6), "早上" or "早晨" or "上午" => (5, 12), "中午" => (11, 15), "下午" => (12, 19), "傍晚" => (16, 21), _ => (16, 24) };
+        var at = !english && ImageEvents.TimeOf(half + timeWords) is { AmPmUnclear: false } t ? (t.Start, t.End, t.EndAssumed)
+            : WithPeriod(timeWords, half is not ("凌晨" or "早上" or "早晨" or "上午"), english);
+        return at is { } said && (answer || int.Parse(said.Start[..2], CultureInfo.InvariantCulture) is var hour && hour >= from && hour < to) ? said : null;
+    }
+
+    // 12-24: 「明天三点到五点开会」, then 「下午」: the end said was lost with the question, and the entry was one hour long
+    private static readonly Regex BareEnd = new(@"^\s*(?:到|至|-|–|—|~|～)\s*(?:\d{1,2}|[零一二两三四五六七八九十]{1,3})\s*" + SpokenTimes.HourMark + @"(?:半|一刻|三刻|\d{1,2}\s*分?|" + SpokenTimes.MinuteWords + ")?", RegexOptions.CultureInvariant);
+
+    /// <summary>The hour without its half of the day, with the end that stands behind it.</summary>
+    private static string BareSpan(string message, Match bare) => bare.Value.Trim() + (BareEnd.Match(message[(bare.Index + bare.Length)..]) is { Success: true } end ? end.Value.TrimEnd() : string.Empty);
+
+    // "from 3 to 5", "between 2 and 4"; not "from 3 to 5 January", "from 10 to 12 people"
+    private static readonly Regex FromTo = new(@"\b(?:(?:from|at)\s+(?<t>(?<h1>1[0-2]|[1-9])(?::(?<m1>[0-5]\d))?\s*(?:to|till|until|-|–)\s*(?<h2>1[0-2]|[1-9])(?::(?<m2>[0-5]\d))?)|between\s+(?<h1>1[0-2]|[1-9])(?::(?<m1>[0-5]\d))?\s+and\s+(?<h2>1[0-2]|[1-9])(?::(?<m2>[0-5]\d))?)(?![\d:/]|\.\d|\s*(?:[ap]\.?m\b|%|st\b|nd\b|rd\b|th\b|o['’]?clock"
+        + @"|(?:people|persons?|pages?|chapters?|weeks?|days?|hours?|hrs?|minutes?|mins?|marks?|points?|times|km|items?|questions?|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*)\b))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"meeting tomorrow from 3 to 5": the two hours, without their half of the day.</summary>
+    private static (string Text, string Start, string End, bool Unclear)? HoursFromTo(string? text)
+    {
+        if (FromTo.Match(text ?? string.Empty) is not { Success: true } m || Numbered.IsMatch(text![..m.Index] + " ")) return null;
+        int h1 = int.Parse(m.Groups["h1"].Value, CultureInfo.InvariantCulture), h2 = int.Parse(m.Groups["h2"].Value, CultureInfo.InvariantCulture);
+        string m1 = m.Groups["m1"].Success ? m.Groups["m1"].Value : "00", m2 = m.Groups["m2"].Success ? m.Groups["m2"].Value : "00";
+        var said = $"{h1}{(m1 == "00" ? string.Empty : $":{m1}")} to {h2}{(m2 == "00" ? string.Empty : $":{m2}")}";
+        if (h1 == 12 && h2 is >= 1 and <= 6) return (said, $"12:{m1}", $"{h2 + 12:00}:{m2}", false);
+        return h2 < h1 || h2 == h1 && string.CompareOrdinal(m2, m1) <= 0 ? null : (said, $"{h1:00}:{m1}", $"{h2:00}:{m2}", true);
+    }
+
+    private static readonly Regex ToTwelve = new(@"^\s*(?:from\s+|at\s+|between\s+)?(?<a>(?:1[01]|[1-9])(?::[0-5]\d)?)\s*(?:to|till|until|and|-|–)\s*12(?<m>:[0-5]\d)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private const string HalfOfDay = SpokenTimes.Period;
+    private static readonly Regex HalfWord = new($@"{HalfOfDay}|(?<![A-Za-z])[ap]\.?m\b\.?|\b(?:noon|tonight|mornings?|afternoons?|evenings?|at\s+night|pagi|petang|malam|tengah\s?hari)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>22a K2 (C03): a typed clock time from 7 to 11 with no word for the half of the day, and no end of 13:00 or later.</summary>
-    private static bool TypedUnclear(string text, string start, string end, bool endAssumed) =>
-        !HalfWord.IsMatch(text) && int.TryParse(start[..2], NumberStyles.None, CultureInfo.InvariantCulture, out var h) && h is >= 7 and <= 11
+    // "09:00-11:00", "08:30" (12-25): a zero in front is the 24-hour clock, and nobody writes nine in the evening that way
+    private static readonly Regex ZeroClock = new(@"(?<!\d)0[7-9]\s*[:：]\s*\d{2}", RegexOptions.CultureInvariant);
+
+    internal static bool TypedUnclear(string text, string start, string end, bool endAssumed) =>
+        !HalfWord.IsMatch(text) && !ZeroClock.IsMatch(text) && int.TryParse(start[..2], NumberStyles.None, CultureInfo.InvariantCulture, out var h) && h is >= 7 and <= 11
         && (endAssumed || string.CompareOrdinal(end, "13:00") < 0);
 
     // K4: "到五点", "至下午5点", "until 5pm"; not the end of a span ("三点到五点"), not a change ("改到下午三点")
     private static readonly Regex UntilOnly = new(
-        $@"(?<![点时分半刻\d:：]\s*)(?<![改调挪推移延前]\s*)(?:到|至)\s*(?<t>(?:{HalfOfDay})?\s*(?:\d{{1,2}}|[零一二两三四五六七八九十]{{1,3}})\s*[点时](?:半|一刻|三刻|\d{{1,2}}\s*分?)?|\d{{1,2}}[:：]\d{{2}})"
-        + @"|(?<![A-Za-z])(?:until|till)\s+(?<t>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)",
+        $@"(?<![点时分半刻\d:：]\s*)(?<![改调挪推移延前]\s*)(?:到|至)\s*(?<t>(?:{HalfOfDay})?\s*(?:\d{{1,2}}|[零一二两三四五六七八九十]{{1,3}})\s*[点时](?:半|一刻|三刻|\d{{1,2}}\s*分?|{SpokenTimes.MinuteWords})?|\d{{1,2}}[:：]\d{{2}})"
+        + @"|(?<![A-Za-z])(?:until|till)\s+(?<t>\d{1,2}(?:[.:]\d{2})?\s*(?:[ap]\.?m\.?)?)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // K2: a clock time with no word for the half of the day, read from the whole sentence
+    // not the day's own numeral: "周六三点" is 三点, "周三点名" is no hour
     private static readonly Regex BareHour = new(
-        @"(?<![\d:：.])(?:\d{1,2}|[零一二两三四五六七八九十]{1,3})\s*[点时](?:半|一刻|三刻|\d{1,2}\s*分?)?|(?<![A-Za-z])at\s+\d{1,2}(?::\d{2})?(?![\d:]|\s*[ap]\.?m)",
+        @"(?<![\d:：.])(?:\d{1,2}|(?<!周|星期|礼拜)[零一二两三四五六七八九十]{1,3})\s*" + SpokenTimes.HourMark + @"(?:半|一刻|三刻|\d{1,2}\s*分?|" + SpokenTimes.MinuteWords + @")?|(?<![A-Za-z])at\s+\d{1,2}(?:[.:]\d{2})?(?![\d:]|\.\d|\s*[ap]\.?m)"
+        // "esok jam 7" (12-29); not "3 jam 20 minit"
+        + @"|(?<![A-Za-z])(?<!\d\s?)(?:pukul|jam)\s+\d{1,2}(?:[.:]\d{2})?(?![\d:]|\.\d|\s*(?:pagi|petang|malam|tengah|minit|[ap]\.?m))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // 12-24: one 12 o'clock, not an end ("到12点", "11点到12点"), with no word near it that puts it in the night ("今晚12点" is not noon)
+    private static readonly Regex Twelve = new(
+        // "周五12点", "周五十二点": the day's own number stands before it; "二十二点" is another hour
+        @"(?<!第)(?<!(?:到|至|-|–|~|前|后)\s*)(?>(?:(?<![\d:：.])12|(?:(?<![零一二两三四五六七八九十])|(?<=(?:周|星期|礼拜)[一二三四五六]))十二)\s*[点时](?:半|一刻|三刻|\d{1,2}(?:\s*分)?|" + SpokenTimes.MinuteWords + @")?)(?!\s*(?:到|至|-|–|~|\d|前|之前|以前))",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex NightSaid = new("晚|夜|凌晨|tonight|midnight", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>22a K1: the one clock time of the sentence is "12点" with no half of the day: noon ("12点半" is 12:30).</summary>
+    private static (string Text, string Start)? NoonSaid(string message)
+    {
+        if (NightSaid.IsMatch(message) || BareHour.Matches(message).Count != 1 || Twelve.Match(message) is not { Success: true } m) return null;
+        return SpokenTimes.FindAll("中午" + m.Value.Trim()) is [{ End: null } one] ? (m.Value.Trim(), one.Start) : null;
+    }
 
     private const string HourSpan = @"(?<h1>[01]?\d|2[0-3])\s*(?:-|–|~|～|到|至|to)\s*(?<h2>[01]?\d|2[0-3])";
 
@@ -347,7 +533,8 @@ public static class IntentFrame
             var at = s.IndexOf(words, StringComparison.Ordinal);
             if (at < 0) continue;
             var m = HoursAfterDate.Match(s[(at + words.Length)..]);
-            if (!m.Success) m = HoursBeforeDate.Match(s[..at]);
+            // "chapters 8 to 11 tomorrow": what is read, no hours
+            if (!m.Success && (m = HoursBeforeDate.Match(s[..at])).Success && Numbered.IsMatch(s[..m.Index] + " ")) continue;
             if (!m.Success) continue;
             int h1 = int.Parse(m.Groups["h1"].Value, CultureInfo.InvariantCulture), h2 = int.Parse(m.Groups["h2"].Value, CultureInfo.InvariantCulture);
             if (h2 <= h1) continue;
@@ -368,7 +555,11 @@ public static class IntentFrame
         var s = text ?? string.Empty;
         foreach (var t in AllTimes(s)) { yield return t.Start; yield return t.End; }
         if (SpokenTimes.Backwards(s) is { } b) { yield return b.Start; yield return b.End; }
-        if (HoursBesideDate(s, TurnClock.Today) is { } hb) { yield return hb.Start; yield return hb.End; }
+        if ((HoursBesideDate(s, TurnClock.Today) ?? HoursFromTo(s)) is { } hb) { yield return hb.Start; yield return hb.End; }
+        // "2 hours of revision on Saturday", then "10am": the end is as long after the hour
+        if (RelativeDates.LongSaid(s) is > 0 and var takes)
+            foreach (var t in AllTimes(s))
+                if (int.Parse(t.Start[..2], CultureInfo.InvariantCulture) * 60 + int.Parse(t.Start[3..], CultureInfo.InvariantCulture) + takes is < 24 * 60 and var until) yield return $"{until / 60:00}:{until % 60:00}";
         foreach (var w in BareHour.Matches(s).Select(m => m.Value).Concat(UntilOnly.Matches(s).Select(m => m.Groups["t"].Value)))
         {
             var said = w.Trim();
@@ -417,17 +608,49 @@ public static class IntentFrame
     /// <summary>K3: the start plus an hour (23:59 at most), the end when only the start is kept.</summary>
     public static string HourOn(string start) => HourAfter(start);
 
+    /// <summary>22a D2: the "next Friday" of a sentence, when it is one day read two ways.</summary>
+    public static string? NextDayIn(string message) => Regex.Match(message, @"\bnext\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) is { Success: true } m ? m.Value : null;
+
     private static readonly Regex NextWeekday = new(@"\Anext\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // "18号", "18日" with no month before it; not a building, a line or a room ("18号楼"), not "3日内"
-    private static readonly Regex DayAlone = new(@"(?<![\d月/.\-年])(?<d>[1-9]|[12]\d|3[01])\s*[号日](?![楼线门房室座馆院内后前])",
+    private static readonly Regex DayAlone = new(@"(?<![\d月/.\-年第])(?<d>[1-9]|[12]\d|3[01])\s*[号日](?![楼线门房室座馆院内后题柜窗墙卷码]|机(?!场|票)|图(?!书)|桌(?!游)|选手|教学楼|宿舍楼|会议室|考场|教室|场地|厅|[之以][内后]|游(?!泳)|前[门台面厅院排])",
         RegexOptions.CultureInvariant);
 
     // 22a N4 (C04): "15号到17号", "15到17号", "15日至17日"
     private static readonly Regex DaysBetween = new(
         @"(?<![\d月/.\-年])(?<a>[1-9]|[12]\d|3[01])\s*[号日]?\s*(?:到|至|-|–|~)\s*(?<b>[1-9]|[12]\d|3[01])\s*(?<u>[号日])(?![楼线门房室座馆院内后前])",
         RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 12-24: "1月5号到7号去槟城玩" is three days in a row and not a choice of its two ends: every day of it, up to two weeks. A longer one stays as its two ends.
+    /// </summary>
+    private static (IReadOnlyList<(string, DateTime)> Days, bool InARow) EveryDay(IReadOnlyList<(string Text, DateTime Date)> ends)
+    {
+        if (ends is not [var (first, from), var (last, to)] || (to - from).Days is not (> 0 and < CogniCustosRuntime.MostDaysInARow)) return (ends, false);
+        return (Enumerable.Range(0, (to - from).Days + 1).Select(i => from.AddDays(i)).Select(d => (d == from ? first : d == to ? last : Between(d), d)).ToList(), true);
+
+        // a day between is written as the ends are: "16号" between 15号 and 17号, "12月16日", "12/16", "Dec 16", "16 Dec"
+        string Between(DateTime d)
+        {
+            if (first.Any(SearchTerms.IsCjk) || last.Any(SearchTerms.IsCjk))
+                return (first.Contains('月', StringComparison.Ordinal) || last.Contains('月', StringComparison.Ordinal) ? $"{d.Month}月" : string.Empty) + d.Day + (first[^1] is '日' or '号' ? first[^1] : last[^1] is '号' ? '号' : '日');
+            if (Regex.Match(first, @"^(\d{1,2})/\d{1,2}$") is { Success: true } slash)
+                return int.Parse(slash.Groups[1].Value, CultureInfo.InvariantCulture) == from.Month ? $"{d.Month}/{d.Day}" : $"{d.Day}/{d.Month}";
+            return d.ToString(char.IsLetter(first[0]) ? "MMM d" : "d MMM", CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>12-24, the 1.5B: "lunch with Amy tomorrow noon" came with the place "tomorrow noon": a day or an hour is no place.</summary>
+    private static bool OnlyWhen(string text) =>
+        text.Trim().Length > 0 && WhenWord.Replace(WithoutDatesAndTimes(text), string.Empty).Trim().Length == 0;
+
+    private static readonly Regex WhenWord = new(@"\b(?:at|on|in|the|this|next|noon|midday|midnight|morning|afternoon|evening|night|tonight|today|tomorrow)\b|上午|下午|早上|晚上|中午|今天|明天|后天|今晚|明晚", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>12-24: several days in a row are said ("28号到30号回老家", "Jan 5 to 7").</summary>
+    public static bool DaysInARow(string message, DateTime today) =>
+        (ImageEvents.MonthDayRange(message, today) ?? ImageEvents.MonthToMonth(message, today) ?? DayRange(message, today)) is { } ends && EveryDay(ends).InARow;
 
     /// <summary>22a N4 (C04): the two ends of a range of days of this month, when both are in this month and the first is the earlier.</summary>
     public static IReadOnlyList<(string Text, DateTime Date)>? DayRange(string? message, DateTime today)
@@ -448,8 +671,83 @@ public static class IntentFrame
         var all = DayAlone.Matches(message ?? string.Empty).ToList();
         var days = all.Select(m => int.Parse(m.Groups["d"].Value, CultureInfo.InvariantCulture)).Distinct().ToList();
         if (days.Count != 1 || days[0] > DateTime.DaysInMonth(today.Year, today.Month)) return null;
+        // 「2号之前交房租」, said on the 25th: the 2nd of the month to come, and nobody has to be asked (12-26); one that has passed a few days ago is still asked about
+        if (today.Day - days[0] >= LongPast && new DateTime(today.Year, today.Month, 1).AddMonths(1) is var next && days[0] <= DateTime.DaysInMonth(next.Year, next.Month)) return (all[0].Value.Trim(), next.AddDays(days[0] - 1));
         return (all[0].Value.Trim(), new DateTime(today.Year, today.Month, days[0]));
     }
+
+    /// <summary>
+    /// F5 (real window, 12-24): a day of the month said alone in a change ("把测验改到31号上午11点", "the 31st" as an answer), with its month: this month's, or the next
+    /// month's that has it once this one's is over. The readers of a change know a day with a month only, and the new day was lost: the card kept the old one.
+    /// </summary>
+    public static string WithMonth(string? text, DateTime today)
+    {
+        var said = DayAlone.Replace(text ?? string.Empty, m => Coming(m.Groups["d"].Value) is { } day ? $"{day.Month}月{day.Day}{m.Value.TrimEnd()[^1]}" : m.Value);
+        said = OrdinalFree.Replace(said, m => Coming(m.Groups["d"].Value) is { } day ? day.ToString("d MMMM", CultureInfo.InvariantCulture) : m.Value);
+        return OrdinalAlone.Replace(said, m => Coming(m.Groups["d"].Value) is { } day ? day.ToString("d MMMM", CultureInfo.InvariantCulture) : m.Value);
+
+        DateTime? Coming(string digits)
+        {
+            var d = int.Parse(digits, CultureInfo.InvariantCulture);
+            if (d is < 1 or > 31) return null;
+            var month = new DateTime(today.Year, today.Month, 1);
+            if (d < today.Day) month = month.AddMonths(1);
+            while (d > DateTime.DaysInMonth(month.Year, month.Month)) month = month.AddMonths(1);
+            return month.AddDays(d - 1);
+        }
+    }
+
+    // "The 22nd would be better", "Ines is busy then, the 5th would work": no preposition, and what follows speaks of a day; "the 3rd is better" may be the third of a list
+    private static readonly Regex OrdinalFree = new(@"(?<=^\W*|[,;:.(]\s*|\b(?:maybe|rather|say|not|and|or|than|how\s+about|what\s+about|perhaps|then|so|but|my|is)\s+)(?:the\s+)(?<d>[4-9]|[12]\d|3[01])(?:st|nd|rd|th)\b(?=\s*(?:$|[,;!?)]|(?:at|instead|please|pls|then|thanks|thx|morning|afternoon|evening|(?:would|could|will|might|should|may)\s+(?:be|work|do|suit|also)|(?:is|was)\s+(?:better|fine|good|ok(?:ay)?|free|best|easier|possible)|works?|suits?)\b))(?!\s*,?\s*(?:of\b|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // "the 31st", "31st at 4pm", "make it the 28th", "to the 28th": the others ("on the 5th") are written out before the turn reads the sentence
+    private static readonly Regex OrdinalAlone = new(
+        @"(?<=^\W*(?:(?:make|move|change|push|put|bring)\s+(?:it|that|this)\s+)?(?:(?:back|forward)\s+)?|\b(?:to|on|by|until|till|from)\s+)(?:the\s+)?(?<d>\d{1,2})(?:st|nd|rd|th)\b(?=\s*(?:$|[,.;:!?)]|(?:at|to|till|until|instead|please|pls|then|from|in\s+the|thanks|thx|thank\s+you|ok(?:ay)?|because|cos|cause|since|if|and|or|but|so|with|for|now|also|too|rather|not|i|we|he|she|they|morning|afternoon|evening|night|noon|(?:would|could|will|might|should|may)\s+(?:be|work|do|suit|also)|(?:is|was)\s+(?:better|fine|good|ok(?:ay)?|free|best|easier|possible|when|the\s+(?:day|date)))\b|\d))(?!\s*,?\s*(?:of\b|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // "home from 28 to 30 December": the first of the two days, which the readers leave behind when they take the second one out
+    private static readonly Regex FirstOfRange = new(@"\b(?:from\s+)?\d{1,2}\s*(?:to|till|until|through|-|–)\s*(?=\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // 「我1月2号到4号在槟城」: both days and the word between them (it was called 「我到在槟城」, 3B, 12-26)
+    private const string MonthEn = @"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+
+    /// <summary>"Meeting Dec 8 to 12 at 2pm" left a "to 12" in the name.</summary>
+    private static readonly Regex RangeEn = new(@"\b(?:from\s+)?" + MonthEn + @"\.?\s+\d{1,2}(?:st|nd|rd|th)?\s*(?:to|until|till|through|-|–)\s*(?:" + MonthEn + @"\.?\s+)?\d{1,2}(?:st|nd|rd|th)?\b(?!\s*(?:[:.]\d|[ap]\.?m|o['’]?clock))"
+        + @"|\b(?:from\s+)?\d{1,2}(?:st|nd|rd|th)?\s*(?:to|until|till|through|-|–)\s*\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + MonthEn + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex RangeZh = new(@"(?:从\s*)?(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[日号]\s*(?:到|至|-|–|~|～)\s*(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[日号]", RegexOptions.CultureInvariant);
+
+    /// <summary>12-23: the sentence without "29号" said alone, which <see cref="WithoutDatesAndTimes"/> leaves ("29号 约了室友打球").</summary>
+    public static string WithoutDayOnly(string text) => RangeZh.IsMatch(text) ? WithoutDayOnly(RangeZh.Replace(text, " ")) : RangeEn.IsMatch(text) ? WithoutDayOnly(RangeEn.Replace(text, " ")) : FirstOfRange.IsMatch(text) ? FirstOfRange.Replace(text, " ") : DayRange(text, TurnClock.Today) is not null ? DaysBetween.Replace(text, " ") : DayOnly(text, TurnClock.Today) is null ? text : Regex.Replace(DayAlone.Replace(text, "\u0002"), @"\u0002(?:\s*(?:之|以)?前)?", " ");
+
+    /// <summary>
+    /// Real window, 12-23: a weekday every week ("每周四晚上七点有社团活动", "every Tuesday", "on Thursdays"), as that weekday once: the calendar has no entries
+    /// that repeat, so the next one is put down and the answer says it is only that one (T87). Null when the sentence says none.
+    /// </summary>
+    public static (string Once, string Day)? WeeklyAsOnce(string? message)
+    {
+        // 「这学期我周一下午三点有实验课」, "this semester I have lab on Monday at 3pm" (12-25): every week as well, and the term was put into the name
+        if (ThisTerm.Match(message ?? string.Empty) is { Success: true } term && message!.Remove(term.Index, term.Length).Trim(' ', ',', '，') is var rest && !Weekly.IsMatch(rest) && ADayOfWeek.Match(rest) is { Success: true } its)
+            return (rest, its.Value);
+        if (Weekly.Match(message ?? string.Empty) is not { Success: true } m) return null;
+        return (Weekly.Replace(message!, w => w.Groups["d"].Value), m.Groups["d"].Value);
+    }
+
+    private const string EnDay = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
+
+    private static readonly Regex
+        ThisTerm = new(@"(?:这个?|本)学期(?:里|都|开始)?|\b(?:in\s+)?this\s+(?:semester|term|sem)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+        ADayOfWeek = new(@"(?<![上下这本一二三四五六七八九十两\d])(?:周|星期|礼拜)[一二三四五六日天]|(?<!\b(?:next|this|last|coming)\s)\b" + EnDay + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Weekly = new(
+        @"每一?个?\s*(?<d>(?:周|星期|礼拜)[一二三四五六日天])(?!\s*[次节一二三四五六日天])|\b(?:every|each)\s+(?<d>" + EnDay + @")\b(?:\s+(?=morning|afternoon|evening|night))?|\b(?:every\s+week|weekly)\s+on\s+(?<d>" + EnDay + @")s?\b|\b(?<d>" + EnDay + @")s\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"每天", "every day": no one day can be read from it.</summary>
+    public static bool RepeatsDaily(string? message) => Daily.IsMatch(message ?? string.Empty);
+
+    private static readonly Regex Daily = new(@"每天|每日|每晚|每早|天天|\b(?:every\s*(?:day|morning|afternoon|evening|night)|daily|each\s+day)\b|\bsetiap\s+hari\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
     /// 22a D3 (C02): a written date without a year that has passed this year ("12月1号" on 12-10, "18号" on the 20th): the date it
@@ -458,9 +756,12 @@ public static class IntentFrame
     /// the parser keeps this year's date) and when next year's day is within the next 180 days (taken without a question; the
     /// parser has already moved it). R3: a day said alone goes to the next month that has it (the 30th said on 31 January is 30 March).
     /// </summary>
+    private const int LongPast = 10;
+
     public static DateTime? PassedNext(string? words, DateTime date, DateTime today)
     {
         today = today.Date;
+        if (words is not null && date.Date >= today && DayAlone.Match(words.Trim()) is { Success: true } whole && whole.Length == words.Trim().Length) return null;
         if (words is null || !Regex.IsMatch(words, @"\d") || Regex.IsMatch(words, @"\d{4}|\d{1,2}[/.]\d{1,2}[/.]\d{2}")) return null;
         if (DayAlone.Match(words.Trim()) is { Success: true } alone && alone.Length == words.Trim().Length)
         {
@@ -498,6 +799,9 @@ public static class IntentFrame
         return new DateClash(dateWords!, date, s.Text, byWeekday);
     }
 
+    /// <summary>The same for an item as it was read; design 48, 4-9, R4: a day word counted from its message's day too ("明天（周五）").</summary>
+    public static DateClash? PictureClash(ImageEventCandidate c) => MessageDays.ClashOf(c) ?? PictureClash(c.SourceLine, c.Words, c.Date);
+
     /// <summary>22a K1, K2 (C06): the words say the half of the day (上午, 下午, 晚上, am, pm...).</summary>
     public static bool SaysHalfOfDay(string? text) => HalfWord.IsMatch(text ?? string.Empty);
 
@@ -514,9 +818,30 @@ public static class IntentFrame
         return null;
     }
 
+    /// <summary>
+    /// 22a M3, as line A has it in the course version (12-23): an hour said with no half of the day is the one nearer to what it was (16:30 to 三点 is
+    /// 15:00, 10:00 to 三点 is 15:00, 14:00 to 十点 is 10:00); as near both ways, the half it was in. Something with no hours (<paramref name="was"/> null)
+    /// goes by the middle of the day. The card shows the hour, and nothing changes before it is confirmed.
+    /// </summary>
+    public static (string Start, string End, bool EndAssumed)? LikeBefore(string timeWords, string? was, bool english)
+    {
+        static TimeSpan At(string hour) => TimeSpan.Parse(hour, System.Globalization.CultureInfo.InvariantCulture);
+        var before = was is null ? new TimeSpan(12, 30, 0) : At(was);
+        var late = before >= TimeSpan.FromHours(12);
+        // "10:00", as the calendar itself writes it, is ten in the morning; and nobody is asked to come at ten at night because the thing was in the afternoon (12-26)
+        if (Regex.IsMatch(timeWords.Trim(), @"^(?:at\s+)?1[01]:\d{2}$", RegexOptions.IgnoreCase) && before < TimeSpan.FromHours(21)) return WithPeriod(timeWords, false, english);
+        return new[] { late, !late }.Select(afternoon => WithPeriod(timeWords, afternoon, english)).Where(a => a is not null)
+            .Where(a => At(a!.Value.Start) < TimeSpan.FromHours(22) || before >= TimeSpan.FromHours(20))
+            // nobody moves the lecture of 10:00 to 04:00: an hour of the night only for what was within two hours of it (a run from 07:00 to 六点)
+            .OrderBy(a => At(a!.Value.Start) < TimeSpan.FromHours(7) && (At(a.Value.Start) - before).Duration() > TimeSpan.FromHours(2) ? 1 : 0)
+            .ThenBy(a => (At(a!.Value.Start) - before).Duration()).FirstOrDefault();
+    }
+
     /// <summary>R15e: the time words read again with the morning or afternoon the student chose; null when still unread.</summary>
     public static (string Start, string End, bool EndAssumed)? WithPeriod(string timeWords, bool afternoon, bool english)
     {
+        // "9 to 12" in the morning ends at noon; "12 am" is midnight
+        if (english && !afternoon && ToTwelve.Match(timeWords) is { Success: true } noon && ImageEvents.TimeOf($"{noon.Groups["a"].Value}am to 12{noon.Groups["m"].Value}pm") is { AmPmUnclear: false } till) return (till.Start, till.End, till.EndAssumed);
         var said = english ? timeWords + (afternoon ? " pm" : " am") : (afternoon ? "下午" : "上午") + timeWords;
         if (ImageEvents.TimeOf(said) is { AmPmUnclear: false } t) return (t.Start, t.End, t.EndAssumed);
         // "3pm" without the space, for "at 3"

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 
 namespace CogniCustos.Ui.Mvvm;
@@ -52,9 +53,18 @@ public static class HighlightText
     {
         var text = GetSource(block) ?? string.Empty;
         var inlines = new InlineCollection();
-        var mark = block.TryFindResource("TodayChip", out var brush) && brush is IBrush b ? b : Brushes.LightYellow;
         foreach (var (piece, marked) in Split(text, GetTerms(block)))
-            inlines.Add(marked ? new Run(piece) { Background = mark, FontWeight = FontWeight.SemiBold } : new Run(piece));
+        {
+            var run = new Run(piece);
+            if (marked)
+            {
+                run.FontWeight = FontWeight.SemiBold;
+                run[!TextElement.BackgroundProperty] = new DynamicResourceExtension("TodayChip");
+            }
+
+            inlines.Add(run);
+        }
+
         block.Inlines = inlines;
     }
 }

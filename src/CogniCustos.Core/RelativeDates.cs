@@ -10,28 +10,63 @@ namespace CogniCustos.Core;
 /// 12-13), so the runtime hands the model the dates already worked out and the planner tools
 /// resolve the student's words themselves.
 /// </summary>
-public static class RelativeDates
+public static partial class RelativeDates
 {
     // A weekday right after a count is not a date: "每周三次" (three times a week), "一周五天".
     // "周三次" is a count too. English words stand alone: "Fridays" is not one Friday.
     private static readonly Regex Expression = new(
         @"(?<iso>\d{4}-\d{1,2}-\d{1,2})"
         + @"|(?:(?<y>\d{4})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*[日号]"
+        // 12-24: "下个月3号体检", "the 3rd of next month"
+        + @"|(?<!下)下个?月\s*(?<nd>\d{1,2})\s*[日号]|(?<![A-Za-z])(?:the\s+)?(?<nd>\d{1,2})(?:st|nd|rd|th)\s+of\s+next\s+month(?![A-Za-z])"
         // design 21, X1: "18/12", "18/12/2026", "18/12/26" and "18.12.2026" are read day/month first, checked by a weekday
         + @"|(?<![\d/.])(?<sa>\d{1,2})/(?<sb>\d{1,2})(?:/(?<sy>\d{4}|\d{2}))?(?![\d/])"
         + @"|(?<![\d.])(?<sa>\d{1,2})\.(?<sb>\d{1,2})\.(?<sy>\d{4})(?![\d.])"
-        + @"|(?<rel>大后天|后天|明天|明日|今天|今日|昨天|昨日|前天)"
+        // 12-17: 今晚, 明早 and the rest say the day as well ("今晚八点开组会" was asked "是哪一天？"); 今晚上 only before an hour, or 今晚上课 loses its 上课
+        + @"|(?<rel>大后天|后天|明天|明日|今天|今日|昨天|昨日|前天|[今明昨]晚(?:上(?=\s*[\d一二两三四五六七八九十]))?|今夜|[今明]早(?:上(?!课))?|明晨|今晨)"
         // design 22, R4: the 下 of 一下 is not next week's ("记一下下周一" is next Monday, "加一下周五" this Friday); the 一 of 周一 is not 一下's
         // 22a D2 (C02): the 上 of 加上 / 记上 / 排上 is the verb's too ("帮我加上周六的聚餐" is this Saturday, "加上上周六" last week's)
-        + @"|(?:(?<=(?<![周期拜])一下)(?<zp>下个?)|(?<=[加记排]上)(?<zp>上个?)|(?<!(?<![周期拜])一)(?<![加记排])(?<zp>上上个?|上个?)|(?<!(?<![周期拜])一)(?<zp>下下个?|下个?|本|这个?))?\s*(?<![每一二两三四五六七八九十几数半0-9])(?:周|星期|礼拜)(?<zw>[一二三四五六日天1-7])(?![次遍回趟])"
-        + @"|(?<![A-Za-z])(?<erel>day after tomorrow|tomorrow|today|yesterday)(?![A-Za-z])"
-        + @"|(?<![A-Za-z])(?:(?<ep>next|this|last)\s+)?(?<ew>monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![A-Za-z])",
+        + @"|(?:(?<=(?<![周期拜])一下)(?<zp>下个?)|(?<=[加记排]上)(?<zp>上个?)|(?<!(?<![周期拜])一)(?<![加记排])(?<zp>上上个?|上个?)|(?<!(?<![周期拜])一)(?<zp>下下个?|下个?|本|这个?))?\s*(?<![每一二两三四五六七八九十几数半0-9])(?:周|星期|礼拜)(?<zw>[一二三四五六日天1-7])(?![次遍趟])"   // 「周五回家」 and 「周一回不来」 are days (12-25); of 「一周三回」 the number before says that it is none
+        + @"|(?<![A-Za-z])(?:(?:the\s+)?(?<erel>day after tomorrow)|(?<erel>tomorrow|today|yesterday|tonight|this (?:morning|afternoon|evening)))(?![A-Za-z])"
+        + @"|(?<![A-Za-z])(?:(?<ep>next|this|last)\s+)?(?<ew>monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![A-Za-z])"
+        // design 49, 5-2 R4: Malay, "esok", "lusa", "malam ini", "Jumaat ini", "Isnin minggu depan"
+        + @"|(?<![A-Za-z])(?<mrel>esok|lusa|tulat|semalam|kelmarin|(?:hari|pagi|petang|malam)\s+ini)(?![A-Za-z])"
+        + @"|(?<![A-Za-z])(?<!\b(?:setiap|tiap-tiap|tiap)\s+(?:hari\s+)?)(?<mw>isnin|selasa|rabu|khamis|jumaat|sabtu|ahad)(?:\s+(?:minggu\s+)?(?<mp>depan|hadapan|ini|lepas|lalu))?(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static readonly Regex Lead = new(@"\A(?:by|before|due|until|在|到)\s*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Lead = new(@"\A(?:by|before|due|until|sebelum|pada|hari(?=\s+(?!ini))|在|到)\s*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Tail = new(@"\s*(?:之前|以前|前|截止|为止)\z", RegexOptions.CultureInvariant);
     private static readonly Regex IsoDay = new(@"\A\d{4}-\d{1,2}-\d{1,2}\z", RegexOptions.CultureInvariant);
     internal static readonly string[] ZhWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+    private const string HourOrDay = @"(?:(?:at\s+)?\d{1,2}(?:[:.]\d{2})?\s*(?:[ap]\.?m|[-–]|to\s+\d|(?:st|nd|rd|th)(?![A-Za-z])|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|at\s+\d|\d{1,2}[:/]\d{2}|(?:morning|afternoon|evening|night|noon|midday)(?![A-Za-z]))";
+
+    // Tue, Thurs, Sat: as days only where they stand as one. "I sat the test", "the SAT", "Dr Sun", "in the sun" are none
+    private static readonly Regex ShortDay = new(
+        // "thurs", "tues", "weds" are days wherever they stand; "to thurs same time", "to wed instead"
+        @"(?<![A-Za-z'’])(?:(?<w>thurs?|tues|weds)|(?<=(?<![A-Za-z])to\s+)(?<w>mon|wed|thu|fri|sat|sun)(?=\s+(?:same|instead|please|pls|then|at|and|or|if)(?![A-Za-z]))|(?<=(?<![A-Za-z])(?:next|this|last|every|each|coming)\s+)(?<w>mon|tues?|wed|thu|thurs?|fri|sat|sun)"
+        + @"|(?<=(?<![A-Za-z])(?:on|by|before|until|till|due)\s+)(?<w>mon|tues?|wed|thu|thurs?|fri|(?-i:[Ss]at|Sun)|sun(?=\s*(?:[.;!?,)]|$|" + HourOrDay + @")))"
+        + @"|(?<w>mon|tues?|wed|thu|thurs?|fri)(?=\s*(?:[.;!?,)]|$)|\s*,?\s*(?:\d|" + HourOrDay + @"))"
+        + @"|(?<=[a-z\d,]\s+)(?<w>(?-i:Mon|Tues?|Wed|Thu|Thurs?|Fri))"
+        + @"|(?<!(?<![A-Za-z])(?:the|with|dr|mr|mrs|ms|miss|prof|professor|meet|see|ask|call|tell|and|from|to|for|of)\.?\s+)(?<w>(?-i:Sat|Sun))(?=\s*,?\s*" + HourOrDay + @"|\s*(?:[.;!?,)]|$))"
+        + @"|(?<w>sat|sun)(?=\s+\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m))(?![A-Za-z'’])(?:\.(?=\s*\d))?",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Real window, 12-24: a typed sentence with its short English weekdays written out ("Quiz next Tue 2pm" was asked "Which day is it?"), so that every reader of
+    /// the turn sees the day. A text of several lines (a notice, a mail) stays as it is.
+    /// </summary>
+    public static string SpelledOut(string? sentence) =>
+        sentence is null || sentence.Length > 300 || sentence.Contains('\n') ? sentence ?? string.Empty
+            : ShortDay.Replace(DaysTogether.Replace(DaysTouching.Replace(sentence, "$0和"), m => ShortAlone.Replace(m.Value, d => ShortEnWeekday(d.Value).ToString())), m => ShortEnWeekday(m.Groups["w"].Value).ToString());
+
+    // F16: "周六周日都去", of which only the first was read (the 六 before 周日 looked like the count of "六周")
+    private static readonly Regex DaysTouching = new(@"(?<![每\d]|(?<![周期拜])[一二两三四五六七八九十几数半])(?:周|星期|礼拜)[一二三四五六日天](?=(?:周|星期|礼拜)[一二三四五六日天](?![次遍趟]))", RegexOptions.CultureInvariant);
+
+    // "on Sat and Sun", "Mon, Wed and Fri": short days joined to each other are days
+    private const string AnyDay = @"(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)";
+    private static readonly Regex DaysTogether = new(@"(?<![A-Za-z'’])" + AnyDay + @"(?:\s*(?:,\s*(?:and\s+)?|and\b|&|/|\+)\s*" + AnyDay + @")+(?![A-Za-z'’])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ShortAlone = new(@"(?<![A-Za-z])(?:mon|tues?|weds?|thu|thurs?|fri|sat|sun)(?![A-Za-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>"周五" or "Friday", in the UI language.</summary>
     public static string WeekdayName(DateTime day) =>
@@ -39,6 +74,12 @@ public static class RelativeDates
 
     /// <summary>Every date expression in the text, in order, with the date it means.</summary>
     public static IReadOnlyList<(string Text, DateTime Date)> FindAll(string? text, DateTime today)
+    {
+        var (worded, rest) = FindWorded(text ?? string.Empty, today);
+        return worded.Count == 0 ? FindPlain(text, today) : [.. worded.Concat(FindPlain(rest, today)).OrderBy(d => text!.IndexOf(d.Text, StringComparison.Ordinal))];
+    }
+
+    private static IReadOnlyList<(string Text, DateTime Date)> FindPlain(string? text, DateTime today)
     {
         var found = new List<(string, DateTime)>();
         if (string.IsNullOrWhiteSpace(text)) return found;
@@ -104,6 +145,14 @@ public static class RelativeDates
                 int.Parse(m.Groups["d"].Value, CultureInfo.InvariantCulture), today, out date);
         }
 
+        if (m.Groups["nd"].Success)
+        {
+            var (next, day) = (today.AddDays(1 - today.Day).AddMonths(1), int.Parse(m.Groups["nd"].Value, CultureInfo.InvariantCulture));
+            if (day < 1 || day > DateTime.DaysInMonth(next.Year, next.Month)) return false;
+            date = next.AddDays(day - 1);
+            return true;
+        }
+
         if (m.Groups["sa"].Success) return NumericDate(m, text, today, out date, out _);
 
         var relative = m.Groups["rel"].Success ? m.Groups["rel"].Value
@@ -118,8 +167,23 @@ public static class RelativeDates
                 "大后天" => 3,
                 "昨天" or "昨日" or "yesterday" => -1,
                 "前天" => -2,
+                ['明', ..] => 1,
+                ['昨', ..] => -1,
                 _ => 0,
             });
+            return true;
+        }
+
+        if (m.Groups["mrel"].Success)
+        {
+            date = today.AddDays(m.Groups["mrel"].Value.ToLowerInvariant() switch { "esok" => 1, "lusa" => 2, "tulat" => 3, "semalam" => -1, "kelmarin" => -2, _ => 0 });
+            return true;
+        }
+
+        if (m.Groups["mw"].Success)
+        {
+            var prefix = m.Groups["mp"].Value.ToLowerInvariant() switch { "depan" or "hadapan" => "下", "lepas" or "lalu" => "上", _ => string.Empty };
+            date = Weekday(((int)MsWeekday(m.Groups["mw"].Value) + 6) % 7 + 1, prefix, today);
             return true;
         }
 
@@ -242,7 +306,12 @@ public static class RelativeDates
         return days.Distinct().ToList();
     }
 
-    private static readonly Regex WeekdayRow = new(@"\G(?:[、,，和至到\-]?[一二三四五六日天])+", RegexOptions.CultureInvariant);
+    /// <summary>Design 50, C16: where each weekday of <see cref="WeekdaysIn"/> stands.</summary>
+    internal static List<(int Index, int Length)> WeekdaySpans(string? text) =>
+        AnyWeekday.Matches(text ?? string.Empty).Where(w => !(w.Groups["en"].Success && w.Length < 6)).Select(w => (w.Index, w.Length)).ToList();
+
+    /// <remarks>12-24 (K): 「周六，日历里没有安排」, 「周六，一点开会」: what stands behind the comma begins a word of its own.</remarks>
+    private static readonly Regex WeekdayRow = new(@"\G(?:[、和至到\-]?[一二三四五六日天](?![点个次历期程])|[,，][一二三四五六日天](?![\u4e00-\u9fff]))+", RegexOptions.CultureInvariant);
 
     /// <summary>The one weekday written on the same line as the match (none, or two different ones, give null).</summary>
     private static DayOfWeek? LineWeekday(string text, Match m)

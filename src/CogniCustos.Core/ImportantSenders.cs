@@ -7,7 +7,7 @@ namespace CogniCustos.Core;
 public enum ImportantSenderKind { Address, Domain, Name }
 
 /// <summary>Design 28: why an entry was not added (R2, R3).</summary>
-public enum ImportantSenderAdd { Added, Full, Same, Bad }
+public enum ImportantSenderAdd { Added, Full, Same, Bad, NotRead }
 
 /// <summary>
 /// Design 28, R1–R4: the important-senders list. Entries live only in AppSettings (R5): never in the database, a prompt,

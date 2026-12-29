@@ -16,6 +16,11 @@ internal static partial class Program
 
     private static async Task<int> Main()
     {
+        // design 50, C2: the self-test starts itself once with this set, to see what a failed model load writes to its error stream
+        if (Environment.GetEnvironmentVariable(LoadOnlyVariable) is { Length: > 0 } model) return await LoadOnly(model);
+        // 12-24: CC_SELFTEST_CULTURE=th-TH runs the checks as on a computer of that region (CogniCustos.exe calls SteadyCulture.Use first, so does this)
+        if (Environment.GetEnvironmentVariable("CC_SELFTEST_CULTURE") is { Length: > 0 } region)
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.DefaultThreadCurrentCulture = SteadyCulture.Of(System.Globalization.CultureInfo.GetCultureInfo(region));
         // design 39, Z2 (g): a made-up protector for every check (bytes inverted behind a marker); the real DPAPI is in Sample --check
         SecretBox.Protector = new FlipProtector();
         // Keep test state next to the binary (inside the workspace): the OS temp
@@ -155,11 +160,11 @@ internal static partial class Program
             try
             {
                 var runtime = CogniCustosRuntime.Create(own);
-                var answer = new string('长', 900);
-                var model = new ScriptedChatProvider("""{"action":"answer","text":"周三有 SDLC 测验。"}""",
+                var answer = string.Concat(Enumerable.Range(0, 900).Select(i => (char)(0x4E00 + i * 13 % 5003)));   // letters that do not repeat: a text that turns in a circle is cut (12-29)
+                var model = new ScriptedChatProvider("""{"action":"answer","text":"SDLC 测验考前三章。"}""",
                     "{\"action\":\"answer\",\"text\":\"" + answer + "\"}");
                 runtime.AddModel(model);
-                await runtime.ChatReplyAsync("下周有什么考试");
+                await runtime.ChatReplyAsync("SDLC 测验考什么");   // a day named in it is answered by the program (22a Q1)
                 await runtime.ChatReplyAsync("几点");
                 var second = model.Users[^1];
                 for (var i = 0; i < 8; i++) await runtime.ChatReplyAsync($"第 {i} 个问题");
@@ -167,8 +172,8 @@ internal static partial class Program
                 runtime.ResetConversation();
                 await runtime.ChatReplyAsync("重新开始");
                 var fresh = model.Users[^1];
-                var ok = second.Contains("下周有什么考试") && second.Contains("周三有 SDLC 测验") && second.EndsWith("几点\n\n" + AnswerLanguage.ChatLine("zh"))
-                         && !late.Contains("下周有什么考试") && late.Contains("第 6 个问题") && late.Length < 2600
+                var ok = second.Contains("SDLC 测验考什么") && second.Contains("SDLC 测验考前三章") && second.EndsWith("几点\n\n" + AnswerLanguage.ChatLine("zh"))
+                         && !late.Contains("测验考什么") && late.Contains("第 6 个问题") && late.Length < 2600
                          && !fresh.Contains("第 7 个问题") && fresh.StartsWith("重新开始");
                 if (!ok) Console.WriteLine($"      second={second.Replace('\n', ' ')} late={late.Length} fresh={fresh}");
                 return ok;
@@ -378,26 +383,28 @@ internal static partial class Program
                 var store = (SandboxStore)runtime.Sandbox;
                 await store.EditSectionAsync("brief", "周二去心理咨询");
                 var local = new ScriptedChatProvider("""{"action":"tool","tool":"cloud.ask","args":{"text":"周二去心理咨询"}}""",
-                    """{"action":"answer","text":"你周二要去心理咨询。"}""");
+                    """{"action":"answer","text":"先复习第三章，心理咨询的事不耽误。"}""");
                 var cloud = new CapturingCloud();
                 runtime.AddModel(local);
                 runtime.AddCloud(new CapturingCloud());
-                var first = await runtime.ChatReplyAsync("帮我看看下周安排");
+                // what is on in the coming days the program reads from the calendar since 12-24, and a day the model names unasked is dropped: this one is the model's, with no day in it
+                var first = await runtime.ChatReplyAsync("这周我该先复习哪一章？");
                 var askedCloud = first.Notes.Any(n => n.Contains("发给云端模型"));
 
                 // the same conversation, now answered by a cloud model: the private turn stays home
                 var second = CogniCustosRuntime.Create(Path.Combine(own, "later"));
                 var turnsOwn = (SandboxStore)second.Sandbox;
                 await turnsOwn.EditSectionAsync("brief", "周二去心理咨询");
-                var switching = new ScriptedChatProvider("""{"action":"answer","text":"你周二要去心理咨询。"}""");
+                var switching = new ScriptedChatProvider("""{"action":"answer","text":"先复习第三章，心理咨询的事不耽误。"}""");
                 second.AddModel(switching);
-                await second.ChatReplyAsync("帮我看看下周安排");
+                var home = await second.ChatReplyAsync("这周我该先复习哪一章？");
                 ((ModelRouter)second.Models).AddFirst(cloud);
-                await second.ChatReplyAsync("那下周呢？");
+                await second.ChatReplyAsync("为什么呢？");
                 var sent = cloud.Users.Count > 0 ? cloud.Users[^1] : "";
 
-                var ok = askedCloud && cloud.Users.Count == 1 && !sent.Contains("心理咨询");
-                if (!ok) Console.WriteLine($"      askedCloud={askedCloud} cloudCalls={cloud.Users.Count} leaked={sent.Contains("心理咨询")} notes={string.Join(" | ", first.Notes)}");
+                var said = home.Answer.Contains("心理咨询");   // else there is nothing to keep at home
+                var ok = askedCloud && said && cloud.Users.Count == 1 && !sent.Contains("心理咨询");
+                if (!ok) Console.WriteLine($"      askedCloud={askedCloud} said={said} cloudCalls={cloud.Users.Count} leaked={sent.Contains("心理咨询")} notes={string.Join(" | ", first.Notes)}");
                 return ok;
             }
             finally
@@ -417,23 +424,24 @@ internal static partial class Program
                 await store.EditSectionAsync("brief", "周二去心理咨询");
                 var cloud = new ScriptedCloud("""{"action":"tool","tool":"sandbox.read","args":{}}""", """{"action":"answer","text":"好"}""");
                 runtime.AddModel(cloud);
-                await runtime.ChatReplyAsync("帮我看看下周安排");
+                await runtime.ChatReplyAsync("这周我该先复习哪一章？");
                 var read = cloud.Users.Any(u => u.Contains("心理咨询"));
 
                 var later = CogniCustosRuntime.Create(Path.Combine(own, "later"));
                 var laterStore = (SandboxStore)later.Sandbox;
                 await laterStore.EditSectionAsync("brief", "周二去心理咨询");
-                later.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"你周二要去心理咨询。"}"""));
-                await later.ChatReplyAsync("帮我看看下周安排");
+                later.AddModel(new ScriptedChatProvider("""{"action":"answer","text":"先复习第三章，心理咨询的事不耽误。"}"""));
+                var home = await later.ChatReplyAsync("这周我该先复习哪一章？");
                 await laterStore.EditSectionAsync("brief", "");
                 await later.ChatReplyAsync("再说一遍");
                 var laterCloud = new ScriptedCloud("""{"action":"answer","text":"好"}""");
                 ((ModelRouter)later.Models).AddFirst(laterCloud);
-                await later.ChatReplyAsync("那下周呢？");
+                await later.ChatReplyAsync("为什么呢？");
                 var history = laterCloud.Users.Any(u => u.Contains("心理咨询"));
 
-                var ok = cloud.Users.Count == 2 && !read && laterCloud.Users.Count == 1 && !history;
-                if (!ok) Console.WriteLine($"      calls={cloud.Users.Count} read={read} laterCalls={laterCloud.Users.Count} history={history}");
+                var said = home.Answer.Contains("心理咨询");
+                var ok = said && cloud.Users.Count == 2 && !read && laterCloud.Users.Count == 1 && !history;
+                if (!ok) Console.WriteLine($"      said={said} calls={cloud.Users.Count} [{string.Join(" || ", cloud.Users.Select(u => u.Length > 60 ? u[..60] : u))}] read={read} laterCalls={laterCloud.Users.Count} history={history}");
                 return ok;
             }
             finally
@@ -588,6 +596,11 @@ internal static partial class Program
                 ("帮我安排两小时复习", null, "两小时"), ("帮我安排复习3小时", null, "3小时"), ("下午安排复习", null, "下午"),
                 ("每晚8点复习，帮我排个学习计划", null, "每晚8点复习"), ("帮我安排周五的复习，下午别排", "周五", "下午别排"),
                 ("plan my revision, no study on weekends", null, "no study on weekends"),
+                // design 47, 3-4 R6: a stretch longer than the usual 7 days
+                ("帮我排两周的学习计划", "两周", null), ("帮我安排接下来两周的复习", "接下来两周", null), ("帮我排未来 14 天的学习计划", "未来 14 天", null),
+                ("帮我安排十天内的复习", "十天内", null), ("帮我排三个星期的复习计划", "三个星期", null),
+                ("plan my revision for the next two weeks", "the next two weeks", null), ("make a study plan for 10 days", "10 days", null),
+                ("帮我排3门课的复习计划", null, null),
             };
             string[] none =
             [
@@ -701,7 +714,7 @@ internal static partial class Program
                 PromptCatalog.ConfigureLanguage("en-US");
                 var en = Make();
                 var ok = zh[0] == "排了 3/1–3/7，2 项任务：CAT304 Final Report、Quiz 2；8 个时间段，共 11.5 小时。"
-                         && en[0] == "Planned 3/1–3/7, 2 tasks: CAT304 Final Report; Quiz 2; 8 blocks, 11.5 h in all."
+                         && en[0] == "Planned 1 Mar–7 Mar, 2 tasks: CAT304 Final Report; Quiz 2; 8 blocks, 11.5 h in all."
                          && zh[2].Contains("2/27 排的", StringComparison.Ordinal) && zh[3].Contains("没有空的时间", StringComparison.Ordinal)
                          && zh[4].Contains("还有 2 段没到，下一段 3/2 周二 19:00。", StringComparison.Ordinal)
                          && en[4].Contains("the next is Tue 3/2 19:00", StringComparison.Ordinal)
@@ -896,7 +909,8 @@ internal static partial class Program
                 var record = ((SandboxStore)runtime.Sandbox).Requests(3);
                 var ok = reply.StudyPlan is { Outcome: PlanOutcome.Drafted }
                          && answer.StartsWith("排了 ", StringComparison.Ordinal)
-                         && answer.Contains("没有单独按“下周”排", StringComparison.Ordinal)
+                         && answer.Contains("排了 14 天，包括你说的「下周」。", StringComparison.Ordinal) // design 47, 3-4 R6: 7 days cannot hold next week, 14 can
+                         && !answer.Contains("没有单独按", StringComparison.Ordinal)
                          && answer.Contains("“周末不要排”这次没有照做", StringComparison.Ordinal)
                          && reply.Notes.SequenceEqual(new[] { PlanSentences.Note() })
                          && cancel.Answer == PlanSentences.Cancel() && runtime.PendingStudyPlan() is not null
@@ -1067,7 +1081,7 @@ internal static partial class Program
                 runtime.AddModel(model);
                 await ((SandboxStore)runtime.Sandbox).SetGuidanceAsync("复习只排在晚上 8 点以后");
                 var claimed = await runtime.ChatReplyAsync("帮我在周四安排两小时复习");
-                var asked = await runtime.ChatReplyAsync("周四有什么安排？");
+                var asked = await runtime.ChatReplyAsync("周四的测验是谁监考？"); // W19: 「周四有什么安排」 is read from the calendar, whatever a model says
                 var vague = await runtime.ChatReplyAsync("几点？");
                 var forYou = await runtime.ChatReplyAsync("我写过什么指导？");
                 // user test 12-07: a bare claim is removed and the sentence becomes the answer itself
@@ -1155,7 +1169,7 @@ internal static partial class Program
                     ["课程介绍。", "用例图描述参与者和系统之间的交互。参与者是系统外部的角色。"]));
                 var asked = await runtime.ChatReplyAsync("什么是参与者？");
                 var prompt = model.Users[^1];
-                var unrelated = await runtime.ChatReplyAsync("天气怎么样？");
+                var unrelated = await runtime.ChatReplyAsync("月亮为什么会发光？");   // the weather is told as out of reach without a model (T259)
                 var unrelatedPrompt = model.Users[^1];
                 await runtime.ChatReplyAsync("什么是参与者？");
                 await runtime.ChatReplyAsync("那它呢？");
@@ -1172,7 +1186,11 @@ internal static partial class Program
                          && (action.Notes is [var only] && only.Contains("什么都没有写入") || action.Notes.Count == 0 && action.Answer.Contains("这一轮没有改动日历和待确认")) && !actionPrompt.Contains("SAD lecture")
                          && followUp.Contains("[1] SAD lecture 3.pdf") && vaguePrompt.Contains("[1] SAD lecture 3.pdf");
                 if (!ok)
+                {
                     Console.WriteLine($"      empty={empty.Notes.Count} asked={string.Join("|", asked.Notes)} unrelated={string.Join("|", unrelated.Notes)} action={action.Notes.Count}");
+                    Console.WriteLine($"      prompt={prompt.Contains("[1] SAD lecture 3.pdf 第 2 页")} sources={string.Join("|", asked.Sources.Select(s => $"{s.Name} {s.Page} {s.PassageId}"))} route={asked.Route?.Basis} answer={asked.Answer}");
+                    Console.WriteLine($"      unrelated {unrelated.Route?.Basis}: {unrelated.Answer} [{unrelatedPrompt.Contains("[1] SAD lecture")}] action {string.Join("|", action.Notes)}: {action.Answer} [{actionPrompt.Contains("SAD lecture")}] follow={followUp.Contains("[1] SAD lecture 3.pdf")} vague={vaguePrompt.Contains("[1] SAD lecture 3.pdf")}");
+                }
                 return ok;
             }
             finally
@@ -1336,9 +1354,11 @@ internal static partial class Program
                     "Set a reminder for Friday to submit the report when class ends",
                     "I am busy, so set a reminder on Saturday to compare TCP and UDP",
                 };
+                // the name is one the student said: a card with another is not put down (12-26)
+                string[] titles = ["比较TCP和UDP", "复习任务", "list the actors", "jelaskan rajah kelas", "SAD meeting", "revision block", "submit the report", "compare TCP and UDP"];
                 var replies = requests.SelectMany((_, i) => new[]
                 {
-                    """{"action":"tool","tool":"task.add","args":{"title":"T""" + i + "\"}}",
+                    """{"action":"tool","tool":"task.add","args":{"title":""" + "\"" + titles[i] + "\"}}",
                     """{"action":"answer","text":"好"}""",
                 }).Append("""{"action":"tool","tool":"task.add","args":{"title":"Q"}}""").Append("""{"action":"answer","text":"好"}""")
                     .Append("""{"action":"tool","tool":"task.add","args":{"title":"R"}}""").Append("""{"action":"answer","text":"好"}""").ToArray();
@@ -1617,7 +1637,7 @@ internal static partial class Program
             var chatRuntime = CogniCustosRuntime.Create(chatRoot);
             var scripted = new ScriptedChatProvider("""{"action":"tool","tool":"time.now","args":{}}""", """{"action":"answer","text":"done"}""");
             chatRuntime.AddModel(scripted);
-            var answer = await chatRuntime.ChatAsync("几点了？");
+            var answer = await chatRuntime.ChatAsync("系统时间是多少？");   // 「几点了」 is answered from the clock without a model (12-25)
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(chatRoot, true); } catch { }
             var second = scripted.Users.Count > 1 ? scripted.Users[1] : string.Empty;
@@ -1630,6 +1650,27 @@ internal static partial class Program
             var text = PromptCatalog.Render(PromptKeys.ChatSystem,
                 new Dictionary<string, string> { ["tools"] = "(tools)", ["today"] = CogniCustosRuntime.TodayForPrompt(new DateTime(2026, 11, 28)) });
             return Task.FromResult(text.Contains("2026-11-28（周六）") && text.Contains("不要照抄"));
+        });
+
+        await Check("1457: what no tool does to the student's things is told from a lesson, another program and the calendar, and asking the program to restore or reset its own things counts as asking about it", () =>
+        {
+            // found 12-23 on the unchanged program: "撤销刚才的操作" answered "好的，我已经撤销了之前的操作。" (1.5B) and "我把设置弄乱了，能恢复成昨天那样吗"
+            // answered "好的，我们可以回到昨天的状态…" (3B), with no tool called and nothing changed
+            var chat = PromptCatalog.Render(PromptKeys.ChatSystem, new Dictionary<string, string> { ["tools"] = "(tools)", ["today"] = "(today)" });
+            string All(string key) => string.Join("\n", PromptCatalog.Get(key).Segments.Select(s => s.Text));
+            var (pick, about) = (All(PromptKeys.GuidePick), All(PromptKeys.GuideAbout));
+            // not in the instructions of every chat: 7B, 12-24, answered "数据库的事务怎么撤销" with "学生可以手动确认或取消任务、计划和日程安排…"
+            var asks = new[] { "撤销刚才的操作", "帮我把聊天记录清空", "清空知识库", "我的笔记乱了，帮我变回原来那样", "delete all my chat history", "clear my knowledge base", "undo my last change" };
+            var not = new[] { "数据库的事务怎么撤销", "怎么清空知识库", "怎么恢复二叉搜索树的平衡", "how do I undo a commit in git", "帮我写一段话，说明我为什么要恢复出厂设置", "把昨天的小组会改回下午三点", "取消周五的讲座",
+                "帮我记一下，明天上午十点去图书馆还书", "数据库里的一张表删光了会怎样", "delete the quiz on Friday", "clear up the difference between BFS and DFS" };
+            static bool Ours(string sentence) => StagedTruth.AsksToRestore(sentence) || StagedTruth.AsksToClear(sentence);
+            foreach (var w in asks.Where(a => !Ours(a)).Concat(not.Where(Ours))) Console.WriteLine("      wrong: " + w);
+            var said = !chat.Contains("撤销") && asks.All(Ours) && !not.Any(Ours);
+            var sorted = pick.Contains("恢复、撤销、重置") && pick.Contains("restore, undo, reset")
+                         // the question for the smallest models keeps its old words: the program itself knows these sentences, and with them in it the 1.5B sent four general questions to the guide, not one (12-24)
+                         && !about.Contains("恢复") && !about.Contains("restore");
+            Console.WriteLine($"      told apart, and no rule on it in the chat instructions: {said}; the topic question counts it, the smallest models' question does not: {sorted}");
+            return Task.FromResult(said && sorted);
         });
 
         await Check("dates: the student's words become dates in code (today Saturday 2026-11-28)", () =>
@@ -1762,7 +1803,7 @@ internal static partial class Program
                 """{"action":"answer","text":"done"}""");
             chatRuntime.AddModel(scripted);
             string answer;
-            try { answer = await chatRuntime.ChatAsync("加个任务"); }
+            try { answer = await chatRuntime.ChatAsync("加个任务，review SDLC"); }
             catch (Exception ex) { answer = "threw " + ex.GetType().Name; }
             var staged = chatRuntime.Gate.Pending().Select(p => p.Payload).ToList();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
@@ -1829,7 +1870,8 @@ internal static partial class Program
 
         await Check("model: no model configured falls back to standby, never invents", async () =>
         {
-            var text = await rt.ChatAsync("你好");
+            rt.ResetConversation();
+            var text = await rt.ChatAsync("黑洞是怎么形成的");
             // design 04, G17: the standby says where to look (Settings › Model configuration)
             return text.Contains("没有能回答的模型") && text.Contains("模型配置");
         });
@@ -1944,6 +1986,32 @@ internal static partial class Program
             var r = await t.InvokeAsync(new Dictionary<string, string> { ["text"] = "解释一下 RAG" });
             var audit = rt.Audit.Recent(5);
             return r.Ok && r.Content == "STUB_OK" && audit.Any(a => a.Decision == "sent");
+        });
+
+        // 12-19, the user's report (English cards): cloud.ask asked the cloud for Chinese answers whatever the turn's language
+        await Check("cloud.ask: the cloud is asked to answer in the turn's language (an English turn in English, a Chinese turn in Chinese)", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "cloudlang-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                var cloud = new CapturingCloud();
+                runtime.AddCloud(cloud);
+                var tool = runtime.Tools.Find("cloud.ask")!;
+                ToolResult english, chinese;
+                using (PromptLanguage.AnswerIn("en")) english = await tool.InvokeAsync(new Dictionary<string, string> { ["text"] = "Explain RAG briefly" });
+                using (PromptLanguage.AnswerIn("zh")) chinese = await tool.InvokeAsync(new Dictionary<string, string> { ["text"] = "简单解释一下 RAG" });
+                var ok = english.Ok && chinese.Ok && cloud.Systems.Count == 2
+                         && cloud.Systems[0].Contains("in English", StringComparison.Ordinal) && !PromptLanguage.LooksChinese(cloud.Systems[0])
+                         && cloud.Systems[1].Contains("用中文", StringComparison.Ordinal);
+                if (!ok) Console.WriteLine("      systems=" + string.Join(" | ", cloud.Systems));
+                return ok;
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { /* left for the next clean */ }
+            }
         });
 
         await Check("gate-outbound: flagged text with nobody to ask is refused and audited", async () =>
@@ -2428,7 +2496,7 @@ internal static partial class Program
 
             return !preview.Ok
                    && preview.Problem is not null
-                   && preview.Problem.Contains("预演")
+                   && preview.Problem.Contains("不在了")
                    && after.Count == before
                    && rt.Gate.Get(set.Id)!.Status == ProposalStatus.Pending;
         });
@@ -2566,7 +2634,8 @@ internal static partial class Program
             return mentioned && noBody;
         });
 
-        await Check("chat: a broken answer object reaches the student as text, and proposes nothing", async () =>
+        // design 57, R6 (12-17): "1. task.add: {…}" is no text for a student either; the model is asked once more, and the same again is no answer
+        await Check("chat: a broken answer object full of tool calls is never shown, and proposes nothing", async () =>
         {
             var own = Path.Combine(AppContext.BaseDirectory, "broken-" + Guid.NewGuid().ToString("N")[..6]);
             try
@@ -2575,7 +2644,7 @@ internal static partial class Program
                 runtime.AddModel(new LocalStub(brokenAnswer));
                 var before = runtime.Gate.Pending().Count;
                 var reply = await runtime.ChatReplyAsync("期中考试怎么准备");
-                return reply.Answer.Split('\n').Length == 3 && !reply.Answer.StartsWith('{')
+                return !reply.Answer.Contains("task.add") && !reply.Answer.Contains('{') && reply.Answer.Length > 0
                        && runtime.Gate.Pending().Count == before;
             }
             finally
@@ -2678,6 +2747,28 @@ internal static partial class Program
                    && reloaded.LocalModelSource == "ollama"
                    && !reloaded.BuiltInInstalled
                    && provider is not null;
+        });
+
+        // 12-24, real window: the settings row said "builtin" (the folder's name) while the table above it said "内置 · Qwen2.5 1.5B" (the default then)
+        await Check("local model: the status line names the built-in model as the rest of the app does", () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ccl_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(Path.Combine(root, "models", "builtin"));
+            Directory.CreateDirectory(Path.Combine(root, "state"));
+            try
+            {
+                var settings = Path.Combine(root, "state", "settings.json");
+                SettingsStore.Save(settings, new AppSettings { LocalModelSource = "builtin" });
+                var service = new LocalModelService((ModelRouter)rt.Models, settings, Path.Combine(root, "models"));
+                if (service.FindBuiltIn() is { Bundled: true }) return Task.FromResult(service.StatusText().StartsWith("内置 · ", StringComparison.Ordinal));
+                var none = service.StatusText();
+                var other = service.StatusText("Ollama · qwen2.5:3b");   // 12-28: a model that is ready, and no built-in file: the line does not say that something is missing
+                File.WriteAllBytes(Path.Combine(root, "models", "builtin", LocalModelCatalog.Default.FileName), new byte[1024]);
+                var said = service.StatusText();
+                Console.WriteLine($"      none: '{none}', built-in: '{said}'");
+                return Task.FromResult(none == "内置模型还没装" && other.StartsWith("Ollama · qwen2.5:3b", StringComparison.Ordinal) && !other.Contains("还没装", StringComparison.Ordinal) && service.StatusText("Ollama · qwen2.5:3b") == said && said == "内置 · " + LocalModelCatalog.Default.Name && LocalModelCatalog.Default.Name == "Qwen3.5 2B");
+            }
+            finally { Directory.Delete(root, recursive: true); }
         });
 
         await Check("local model: the Ollama address is fixed and the model name is required", async () =>
@@ -2997,12 +3088,12 @@ internal static partial class Program
             var settingsPath = Path.Combine(root, "state", "settings.json");
             var service = new EmailAccountsService(settingsPath);
 
-            var (ok, _) = service.Add("student@usm.my", "outlook.office365.com", 993, "app-password", 7, true);
+            var (ok, _) = service.Add("student@usm.my", "imap.usm.my", 993, "app-password", 7, true);
             var accounts = service.Accounts;
             var secret = service.SecretFor("student@usm.my");
 
             return ok
-                   && accounts.Any(a => a.Address == "student@usm.my" && a.ImapHost == "outlook.office365.com")
+                   && accounts.Any(a => a.Address == "student@usm.my" && a.ImapHost == "imap.usm.my")
                    && secret == "app-password"
                    && File.Exists(service.SecretsPath);
         });
@@ -3022,15 +3113,35 @@ internal static partial class Program
             var profiles = Path.Combine(root, "thunderbird", "Profiles", "abc.default");
             Directory.CreateDirectory(profiles);
             File.WriteAllText(Path.Combine(profiles, "prefs.js"),
+                "user_pref(\"mail.account.account1.server\", \"server1\");\n" +
+                "user_pref(\"mail.account.account1.identities\", \"id1\");\n" +
                 "user_pref(\"mail.server.server1.hostname\", \"imap.usm.my\");\n" +
-                "user_pref(\"mail.identity.id1.useremail\", \"imported@usm.my\");\n");
+                "user_pref(\"mail.server.server1.type\", \"imap\");\n" +
+                "user_pref(\"mail.identity.id1.useremail\", \"imported@usm.my\");\n" +
+                // a second account with its own server, a Microsoft one, and the local folders: an address never gets another's server
+                "user_pref(\"mail.account.account2.server\", \"server2\");\n" +
+                "user_pref(\"mail.account.account2.identities\", \"id2\");\n" +
+                "user_pref(\"mail.server.server2.hostname\", \"imap.example.com\");\n" +
+                "user_pref(\"mail.server.server2.type\", \"imap\");\n" +
+                "user_pref(\"mail.identity.id2.useremail\", \"second@example.com\");\n" +
+                "user_pref(\"mail.account.account3.server\", \"server3\");\n" +
+                "user_pref(\"mail.account.account3.identities\", \"id3\");\n" +
+                "user_pref(\"mail.server.server3.hostname\", \"outlook.office365.com\");\n" +
+                "user_pref(\"mail.server.server3.type\", \"imap\");\n" +
+                "user_pref(\"mail.identity.id3.useremail\", \"third@example.edu\");\n" +
+                "user_pref(\"mail.account.account4.server\", \"server4\");\n" +
+                "user_pref(\"mail.server.server4.hostname\", \"Local Folders\");\n" +
+                "user_pref(\"mail.server.server4.type\", \"none\");\n");
 
             var service = new EmailAccountsService(Path.Combine(root, "state", "settings.json"));
             var (imported, message) = service.ImportFromThunderbird(Path.Combine(root, "thunderbird", "Profiles"));
 
-            return imported == 1
-                   && service.Accounts.Any(a => a.Address == "imported@usm.my" && a.ImapHost == "imap.usm.my")
-                   && message.Contains("密码");
+            var again = service.ImportFromThunderbird(Path.Combine(root, "thunderbird", "Profiles"));
+            return imported == 2 && again.Imported == 0
+                   && service.Accounts.Count(a => a.Address == "imported@usm.my" && a.ImapHost == "imap.usm.my") == 1
+                   && service.Accounts.Any(a => a.Address == "second@example.com" && a.ImapHost == "imap.example.com")
+                   && service.Accounts.All(a => a.Address != "third@example.edu")
+                   && message.Contains("密码") && message.Contains(EmailAccountsService.MicrosoftNote());
         });
 
         await Check("web: pages are validated and not duplicated", async () =>
@@ -3208,7 +3319,8 @@ internal static partial class Program
         {
             var inbox = Path.Combine(root, "label-inbox");
             File.WriteAllText(Path.Combine(inbox, "exam-2.txt"),
-                "考试通知\n数学分析期末考试在 2027 年 4 月 8 日 09:30 开始，请提前到场。" + DateTime.Now.Ticks);
+                "考试通知\n线性代数期末考试在 2027 年 4 月 9 日 09:30 开始，请提前到场。" + DateTime.Now.Ticks);
+            // another exam than the one of the check before: the same notice twice gives one card (review 12-24)
             var settingsPath = Path.Combine(root, "state", "label-settings.json");
             var poller = new InfoPoller(rt.Raw, rt.Gate,
                 new IInfoSource[] { new InboxInfoSource(inbox) }, settingsPath);
@@ -3219,7 +3331,7 @@ internal static partial class Program
             var proposal = rt.Gate.Pending().First(p => p.Id == result.ProposalIds[0]);
             Console.WriteLine($"      brief: {proposal.Title}");
 
-            return proposal.Title.Contains("2027-04-08")
+            return proposal.Title.Contains("2027-04-09")
                    && proposal.Title.Contains("09:30")
                    && proposal.Title.Contains("考试");
         });
@@ -3235,6 +3347,18 @@ internal static partial class Program
         {
             using var book = CogniCustos.Documents.DocumentBook.OpenPdf(samplePdf);
             return Task.FromResult(book.PageCount == 2 && book.HasTextLayer);
+        });
+
+        await Check("docs: the letters a printed Chinese page names by their shape are read as the letters they are", () =>
+        {
+            // as Edge writes them: U+2F42 U+4EF6 (文件), U+2F00 (一), U+2F64 (用), U+2EC6 (角), U+2EDA (页); a place in the text stays the same place
+            const string printed = "\u2F42\u4EF6\u7CFB\u7EDF\u662F\u2F00\u79CD\u7BA1\u7406\u2F42\u4EF6\u7684\u8F6F\u4EF6\uFF0C\u2F64\u2F3E\u4ECE\u2EC6\u8272\u5F97\u5230\u6743\u9650\uFF0C\u89C1\u7B2C 3 \u2EDA\u3002";
+            const string same = "A page: 文件, ﬁle, Ω, ①, 用戶";
+            var plain = CogniCustos.Documents.RadicalLetters.Plain(printed);
+            var every = string.Concat(Enumerable.Range(0x2F00, 214).Select(c => (char)c));
+            return Task.FromResult(plain == "文件系统是一种管理文件的软件，用户从角色得到权限，见第 3 页。" && plain.Length == printed.Length
+                                   && CogniCustos.Documents.RadicalLetters.Plain(every).All(c => c is >= '\u4E00' and <= '\u9FFF')
+                                   && CogniCustos.Documents.RadicalLetters.Plain(same) == same);
         });
 
         await Check("docs: learning material is read page by page; text files in UTF-8 or GB18030", () =>
@@ -3285,6 +3409,12 @@ internal static partial class Program
             return Task.FromResult(text.Contains("HELLO") && text.Contains("WORLD"));
         });
 
+        await Check("docs: the mark before a line of a slide that no letter stands for is a dot, a letter inside the line stays", () =>
+        {
+            string Of(string word) => CogniCustos.Documents.RadicalLetters.ListSign(word);
+            return Task.FromResult(Of("\uFFFD") == "•" && Of("\uF0B7") == "•" && Of("\uF0A7\uF020") == "••" && Of("di\uFFFDerent") == "di\uFFFDerent" && Of("•") == "•" && Of("a") == "a" && Of("") == "");
+        });
+
         await Check("docs: a selection returns the words under the box", () =>
         {
             using var book = CogniCustos.Documents.DocumentBook.OpenPdf(samplePdf);
@@ -3297,8 +3427,11 @@ internal static partial class Program
             // and a box at the very bottom of the page must not return the top line
             var below = book.TextIn(1, 0, 0.90, 1, 0.99);
 
-            Console.WriteLine($"      first word '{w.Text}' inside '{inside}' below '{below}'");
-            return Task.FromResult(inside.Contains(w.Text) && below.Length == 0);
+            // 12-24: with the page's lines kept, for a translation; the same words
+            var lines = book.LinesIn(1, 0, 0, 1, 1);
+            var same = lines.Replace("\n", " ").Replace(" ", "") == book.TextIn(1, 0, 0, 1, 1).Replace(" ", "") || lines.Length < book.TextIn(1, 0, 0, 1, 1).Length;
+            Console.WriteLine($"      first word '{w.Text}' inside '{inside}' below '{below}'; {lines.Split('\n').Length} lines for {words.Count} words");
+            return Task.FromResult(inside.Contains(w.Text) && below.Length == 0 && same && lines.Split('\n').Length is > 1 and var n && n < words.Count && book.LinesIn(1, 0, 0.90, 1, 0.99).Length == 0);
         });
 
         await Check("docs: a cropped region keeps its pixels", () =>
@@ -3367,6 +3500,9 @@ internal static partial class Program
                                    && outline.Sections[0].Page == 1
                                    && outline.Source == "model");
         });
+        _together = false; // each check from here has a folder of its own
+
+        _together = false; // each check from here has a folder of its own
 
         await Check("lecture: a model that answers prose still yields an outline", () =>
         {
@@ -3388,7 +3524,7 @@ internal static partial class Program
 
         await Check("prompts: every catalogue entry renders with its declared variables", () =>
         {
-            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["today"] = "TODAY", ["system"] = "S", ["user"] = "U", ["request"] = "REQUEST", ["text"] = "TEXT", ["sentence"] = "SENTENCE", ["topics"] = "TOPICS" };
+            var variables = new Dictionary<string, string> { ["tools"] = "TOOL-LIST", ["today"] = "TODAY", ["system"] = "S", ["user"] = "U", ["request"] = "REQUEST", ["language"] = "LANGUAGE", ["text"] = "TEXT", ["sentence"] = "SENTENCE", ["topics"] = "TOPICS" };
             foreach (var spec in PromptCatalog.All)
             {
                 foreach (var segment in spec.Segments)
@@ -3594,6 +3730,18 @@ internal static partial class Program
                    && reply.Contains("stub answer");
         });
 
+        await Check("cloud: the whole address, with /chat/completions at its end, works as well", async () =>
+        {
+            // 12-28: pasted as the provider prints it, the path was put behind it once more and every call was a 404
+            using var stub = new StubEndpoint(respondToModels: false, onlyUnderV1: true);
+            var provider = new OpenAiCompatibleProvider(stub.BaseUrl.TrimEnd('/') + "/v1/chat/completions", "stub-model", "test-key");
+
+            var reply = await provider.CompleteAsync("sys", "hello");
+
+            return stub.Paths.Count == 1 && stub.Paths[0] == "/v1/chat/completions" && provider.Endpoint.EndsWith("/v1", StringComparison.Ordinal) && reply.Contains("stub answer")
+                   && OpenAiCompatibleProvider.BaseOf(" https://api.example.com/v1/chat/completions/ ") == "https://api.example.com/v1" && OpenAiCompatibleProvider.BaseOf("https://api.example.com/v1") == "https://api.example.com/v1";
+        });
+
         await Check("cloud: a wrong key surfaces as the endpoint's own error", async () =>
         {
             using var stub = new StubEndpoint(respondToModels: false, status: 401, body: "{\"error\":\"invalid api key\"}");
@@ -3719,19 +3867,20 @@ internal static partial class Program
             router.AddFirst(new RecordingProvider(systemPrompts, userPrompts));
             var lecture = new DocLecture(router);
 
-            async Task Ask(string question) => await lecture.AskAsync(
-                new DocQuestion("f.pdf", 1, "page text", "boxed text", question), null);
+            // the first prompt of each question: the recorder's fixed reply may be in the other language, and is then asked again
+            async Task<string> Ask(string question)
+            {
+                var first = userPrompts.Count;
+                await lecture.AskAsync(new DocQuestion("f.pdf", 1, "page text", "boxed text", question), null);
+                return userPrompts[first];
+            }
 
             PromptCatalog.ConfigureLanguage("en-US");
-            await Ask("这一页要求我们做什么？");
-            var chineseCase = userPrompts[^1];
-
-            await Ask("What does this page ask for?");
-            var englishCase = userPrompts[^1];
+            var chineseCase = await Ask("这一页要求我们做什么？");
+            var englishCase = await Ask("What does this page ask for?");
 
             PromptCatalog.ConfigureLanguage("zh-CN");
-            await Ask("What does this page ask for?");
-            var chineseUiEnglishQuestion = userPrompts[^1];
+            var chineseUiEnglishQuestion = await Ask("What does this page ask for?");
 
             PromptCatalog.ConfigureLanguage("zh-CN");
 
@@ -4352,36 +4501,6 @@ internal static partial class Program
             return Task.FromResult(byDefault == "http://127.0.0.1:11434" && custom == "http://192.168.1.9:11434");
         });
 
-        await Check("updates: an unpacked release ends up as one CogniCustos folder", () =>
-        {
-            var root = Path.Combine(AppContext.BaseDirectory, "pkg-" + Guid.NewGuid().ToString("N")[..6]);
-
-            // a current package already carries the folder
-            var current = Path.Combine(root, "current");
-            Directory.CreateDirectory(Path.Combine(current, "CogniCustos"));
-            File.WriteAllText(Path.Combine(current, "CogniCustos", "app.exe"), "exe");
-            var currentProgram = UpdateService.NormalizePackage(current);
-
-            // an older package has the files at the root; package.zip must stay where it is
-            var older = Path.Combine(root, "older");
-            Directory.CreateDirectory(older);
-            File.WriteAllText(Path.Combine(older, "app.exe"), "exe");
-            File.WriteAllText(Path.Combine(older, "package.zip"), "zip");
-            var olderProgram = UpdateService.NormalizePackage(older);
-
-            var ok = Path.GetFileName(currentProgram) == "CogniCustos"
-                     && File.Exists(Path.Combine(currentProgram, "app.exe"))
-                     && Path.GetFileName(olderProgram) == "CogniCustos"
-                     && File.Exists(Path.Combine(olderProgram, "app.exe"))
-                     && !File.Exists(Path.Combine(older, "app.exe"))
-                     && File.Exists(Path.Combine(older, "package.zip"));
-
-            try { Directory.Delete(root, true); } catch { }
-
-            Console.WriteLine($"      current={Path.GetFileName(currentProgram)} older={Path.GetFileName(olderProgram)}");
-            return Task.FromResult(ok);
-        });
-
         await Check("local models: the recommendation follows the machine's memory", () =>
         {
             var small = LocalModelCatalog.Recommend(4L * 1024 * 1024 * 1024);
@@ -4391,8 +4510,10 @@ internal static partial class Program
             Console.WriteLine($"      4GB->{small.Id} 16GB->{mid.Id} 64GB->{large.Id}");
             return Task.FromResult(
                 small.Id == "qwen2.5-0.5b"
-                && mid.Id == "qwen2.5-3b"
-                && large.Id == "qwen2.5-7b"
+                // 12-26: Qwen3.5 4B is the one from 16 GB on, also where the bigger Qwen2.5 7B would fit
+                && LocalModelCatalog.Recommend(8L * 1024 * 1024 * 1024).Id == "qwen3.5-2b"
+                && mid.Id == "qwen3.5-4b"
+                && large.Id == "qwen3.5-4b"
                 // G17: 15% slack: a machine sold as 8 GB that reports 7.7 GB gets the 8 GB choice
                 && LocalModelCatalog.Recommend((long)(7.7 * 1024 * 1024 * 1024)).Id == LocalModelCatalog.Recommend(8L * 1024 * 1024 * 1024).Id
                 && LocalModelCatalog.ByFileName(LocalModelCatalog.Default.FileName)?.Id == LocalModelCatalog.DefaultId
@@ -4762,6 +4883,7 @@ internal static partial class Program
             return scan.Pages.Count == 1 && scan.Notes.Count == 1;
         });
 
+        _together = true; // these use the first runtime again
         await Check("portal: a Moodle installed under a course-site prefix is classified and crawled", async () =>
         {
             // USM runs Moodle under "/sidang2627/": "/my/" at the host root answers 404, so the
@@ -4995,15 +5117,51 @@ internal static partial class Program
         await PortalRoundChecks();
 
         await SpeechChecks(); // design 29
+        await SpeechEngineChecks(); // design 50, C5
+        await HeardWordChecks(); // design 47, 3-6
+        await LectureChecks(); // design 47, 3-7
         await NodePointChecks(); // design 33, N1
         await EvidencePickChecks(); // 12-11 ruling on design 27
+        await ExamHintChecks(); // design 47, 3-2
+        await JudgeChecks(); // 12-24: which waiting mails an answer names
+        await EvidenceCrossChecks(); // design 43
+        await EvidenceWordsChecks(); // 12-24, real window
+        await TextbookChecksAsync(); // design 46, 2-4
+        await OldHostChecksAsync(); // design 50, C13
         await PageNameChecks(); // FB-33 (2), 12-16 ruling on design 27 R10: PageNameChecks.cs
         await ClashChecks(); // C19, design 31 part A (R1-R7, R12): ClashChecks.cs
+        await PlanDaysChecks(); // design 47, 3-4: PlanDaysChecks.cs
+        await DefinitionSentenceChecks(); // design 46, 2-4 R4: DefinitionSentenceChecks.cs
+        await WeekAskedChecksAsync(); // C27: which week a thing is taught in
+        await PlanFactChecksAsync(); // C56, C58: where a course is held, who teaches it, what something is worth
+        await WhenKeptChecksAsync(); // C30: the day and the hour a text for somebody has to say
+        await ReadingQuizChecks(); // design 47, 3-2 R5
+        await PracticeChecks(); // design 47, 3-1: PracticeChecks.cs
+        await QuickCardChecks(); // design 47, 3-3: QuickCardChecks.cs
         await ChatCardChecks(); // C12, design 22 4.1 and design 40 section 3: ChatCardChecks.cs
+        await OtherComputerChecks(); // 12-24: another region's Windows, a damaged model file
+        await OneTurnChecks(); // 12-23: two questions in a row: OneTurnChecks.cs
+        await ReaderChecks(); // design 64: short sentences that lean on the talk: ReaderChecks.cs
+        await AnswerChecks(); // 12-27: answers of the program's own words, and the small file for talk: AnswerChecks.cs
+        await MeaningChecks(); // 12-26: what a sentence means, written down by the model and carried out by the program: MeaningChecks.cs
+        await KeptWordsChecks(); // 12-23, the review's items 2, 11 and 36: KeptWordsChecks.cs
         await NamedModelChecks(); // 12-11 ruling: --model is the model used, or the run stops
+        await UpdateChecks(); // line Q, 12-23: UpdateChecks.cs
+        await BackupChecksAsync(); // line Q, 12-23: BackupChecks.cs
+        await LostThingsChecksAsync(); // line Q, 12-23: review items 9 and 10
+        await PlainErrorChecksAsync(); // line Q, 12-24: review items 29, 30 and 32
         await OcrModelChecks(); // the picture-text reader is downloaded in Settings, not bundled
         await SecretSealChecks(); // 12-11 pre-push review, data safety
+        await ImapChecks(); // design 44, step A: ImapChecks.cs
+        await MailFiveChecks(); // design 48, 4-6: MailFiveChecks.cs
         await FlowChecks(); // design 33, N2
+        await SmallItemChecks(); // design 50, part C: SmallItemChecks.cs
+        await StoredTitleChecks(); // Fable 12-19, pending list line 1294: StoredTitleChecks.cs
+        await StudentNotesChecks(); // review 12-23, 4 and 8: StudentNotesChecks.cs
+        await NoteAskedChecks(); // W15, 12-24: NoteAskedChecks.cs
+        await MailDraftChecks(); // F9, 12-24: MailDraftChecks.cs
+        await KeptDaysChecks(); // 12-24: KeptDaysChecks.cs
+        await StoredTitleSweepChecks(); // 12-23: a card's own title, a reply task, a stored tag, the samples' names inside them
 
         await Check("web: reading a page with a keyword produces a pending proposal", async () =>
         {
@@ -5069,7 +5227,7 @@ internal static partial class Program
                                    && without.Ok && !without.Line.Contains("地点"));
         });
 
-        await Check("place: confirming a block with a place stores the place with it", async () =>
+        await Check("place: confirming a block with a place stores the place on its own (48, 4-10); the schedule tool still writes it after the title (R4)", async () =>
         {
             var proposal = rt.Gate.Propose("place block", "place test", PlannerTools.TargetScheduleAdd,
                 """{"date":"2026-12-21","start":"15:00","end":"17:00","title":"考试：组织行为学","place":"Dewan Kuliah A"}""");
@@ -5079,9 +5237,11 @@ internal static partial class Program
             var second = rt.Gate.Approve(plain.Id);
             var blocks = await rt.Schedule.ListDayAsync("2026-12-21");
 
+            var day = await rt.CallToolAsync("schedule.day", new Dictionary<string, string> { ["date"] = "2026-12-21" });
             return first.Ok && second.Ok
-                   && blocks.Any(b => b.Title == "考试：组织行为学（地点：Dewan Kuliah A）")
-                   && blocks.Any(b => b.Title == "晚饭");
+                   && blocks.Any(b => b.Title == "考试：组织行为学" && b.Place == "Dewan Kuliah A")
+                   && blocks.Any(b => b.Title == "晚饭" && b.Place is null)
+                   && day.Content.Contains("考试：组织行为学（地点：Dewan Kuliah A）", StringComparison.Ordinal);
         });
 
         await Check("place: the assistant's schedule tool carries a stated place into the proposal", async () =>
@@ -5100,7 +5260,7 @@ internal static partial class Program
             var blocks = await rt.Schedule.ListDayAsync("2026-12-22");
 
             return result.Ok && payloadHasPlace && titled && approved
-                   && blocks.Any(b => b.Title == "小组讨论（地点：图书馆二楼）");
+                   && blocks.Any(b => b.Title == "小组讨论" && b.Place == "图书馆二楼");
         });
 
         await Check("place: a fetched notice that labels a place proposes the block with that place", async () =>
@@ -5333,8 +5493,8 @@ internal static partial class Program
                 await runtime.ChatAsync("第三个问题");
 
                 Console.WriteLine($"      first='{Trim(first)}' attempts={attemptsAfterFirst}/{attemptsAfterSecond}/{cloud.Attempts}");
-                return first.EndsWith("LOCAL_OK") && first.Contains("cloud:failing")
-                       && first.Contains(local.Id) && second.EndsWith("LOCAL_OK")
+                return first.EndsWith("LOCAL_OK") && first.Contains("云端模型 failing") && !first.Contains("cloud:")
+                       && first.Contains(PlainErrors.Model(local.Id)) && !first.Contains(local.Id) && second.EndsWith("LOCAL_OK")
                        && attemptsAfterFirst == 1 && attemptsAfterSecond == 1 && cloud.Attempts == 2
                        && local.Calls == 3
                        && runtime.Models.Resolve(ModelRole.Reasoning) is FallbackModelProvider chain
@@ -5363,7 +5523,34 @@ internal static partial class Program
                 runtime.CloudModels.UseCloud("stub-model", "http://127.0.0.1:9/v1", "k");
                 var reply = await runtime.ChatReplyAsync("解释一下 SDLC");
                 Console.WriteLine($"      answer '{reply.Answer}'; notes {reply.Notes.Count}");
-                return reply.Answer == "LOCAL_OK" && reply.Notes.Count == 1 && reply.Notes[0].Contains(local.Id);
+                return reply.Answer == "LOCAL_OK" && reply.Notes.Count == 1 && reply.Notes[0].Contains(PlainErrors.Model(local.Id));
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { Directory.Delete(own, true); } catch { }
+            }
+        });
+
+        await Check("fallback: a word to be explained is no question about the program, and one of the program's own words is", async () =>
+        {
+            var own = Path.Combine(AppContext.BaseDirectory, "explain-" + Guid.NewGuid().ToString("N")[..6]);
+            try
+            {
+                var runtime = CogniCustosRuntime.Create(own);
+                runtime.AddModel(new LocalStub("LOCAL_OK"));
+                var ok = true;
+                foreach (var (said, named) in new[]
+                         {
+                             ("解释一下 SDLC", false), ("请帮我讲讲二叉树", false), ("SDLC 是什么意思", false), ("explain SDLC", false),
+                             ("could you explain what a binary tree is", false), ("解释一下待确认是什么", true),
+                         })
+                {
+                    var reply = await runtime.ChatReplyAsync(said);
+                    var got = reply.Notes.Count > 0 || reply.Answer != "LOCAL_OK"; // the hint, or the topic itself
+                    if (got != named) { ok = false; Console.WriteLine($"      '{said}': answer '{reply.Answer}', notes {string.Join(" / ", reply.Notes)}"); }
+                }
+                return ok;
             }
             finally
             {
@@ -5436,7 +5623,8 @@ internal static partial class Program
             catch (InvalidOperationException ex)
             {
                 Console.WriteLine($"      message='{Trim(ex.Message)}'");
-                return chain is FallbackModelProvider && ex.Message.Contains("actively refused") && ex.Message.Contains("local is down");
+                return chain is FallbackModelProvider && ex.Message.Contains("这次没有连上（连接断了，请看看网络）") && ex.Message.Contains("本机模型也没有回答（")
+                       && !ex.Message.Contains("actively refused") && !ex.Message.Contains("local is down"); // review item 32: said in plain words
             }
         });
 
@@ -5447,7 +5635,7 @@ internal static partial class Program
             router.Add(new LocalStub("LOCAL_OK"));
             var answer = await new DocLecture(router).AskAsync(
                 new DocQuestion("f.pdf", 1, "page text", "选中的句子", "这是什么？", true), null);
-            return answer.EndsWith("LOCAL_OK") && answer.Contains("cloud:failing") && answer.Contains("local:stub");
+            return answer.EndsWith("LOCAL_OK") && answer.Contains("云端模型 failing") && answer.Contains("本机模型 stub");
         });
 
         await Check("local model: the saved choice is registered at startup, the bundled one only when installed", () =>
@@ -5559,6 +5747,9 @@ internal static partial class Program
             var emptyEdit = Refused(() => log.ReviewUpdateKeyPoint(1, ""));
             return Task.FromResult(emptyPoint && unknownKind && noPage && emptyEdit && log.ReviewItems().Count == before);
         });
+        _together = false; // each check from here has a folder of its own
+
+        _together = false; // each check from here has a folder of its own
 
         await Check("schema: a v8 file upgrades to v9 and keeps its rows", async () =>
         {
@@ -5992,7 +6183,21 @@ internal static partial class Program
         await VisionPullChecksAsync();
         await RouteChecksAsync();
         await GuidePickChecksAsync();
+        await FollowUpChecksAsync();
         await WorkNowChecksAsync(); // design 57
+        await PastedAskChecksAsync(); // user test 12-24, F10 to F12
+        await UnseenSentenceChecksAsync(); // 12-24, E23, E24, E30
+        await PendingListChecksAsync(); // Fable 12-19, pending list lines 1166 and 1244
+        await RealWindowChecksAsync(); // the real window, 12-23
+        await WalkChecksAsync(); // the walk through the course version, 12-24
+        await DayWordsChecksAsync(); // own days, 12-24
+        await DayNetChecksAsync(); // own days, W19
+        await OwnCourseChecksAsync(); // F20, F21
+        await ChangeAskChecksAsync(); // changing in the chat, 12-24
+        await NoticeReadChecksAsync(); // design 22 step 5, pasted notices; 22a S01
+        await EveningChecksAsync(); // 12-17: tonight, tomorrow morning
+        await SaidOnlyChecksAsync();
+        await TickOffChecksAsync(); // 22a S7
         await ScreenChecksAsync();
         await WarmUpChecksAsync();
         await MailP2ChecksAsync();
@@ -6007,17 +6212,40 @@ internal static partial class Program
         await SearchChecksAsync();
         await CalendarTailChecksAsync();
         await PortalAutoTagChecksAsync();
+        await UpgradeBackupChecksAsync();   // 12-19, pending line 1565: UpgradeBackupChecks.cs
+        await UndoChecksAsync();   // design 48, 4-3: UndoChecks.cs
+        await PortalTriggerChecksAsync();   // design 48, 4-8: PortalTriggerChecks.cs
         await VisionThinkingChecksAsync();
         await ItemLogicChecksAsync();
         await ReviewFixChecksAsync();
         await OutlineSummaryChecksAsync();
         await DictationChecksAsync();
         await MailRecheckChecksAsync();
+        await MailFileChecksAsync(); // design 55
+        await MailFileStoreChecksAsync(); // design 55, step 2
+        await MailFileListChecksAsync(); // design 55, step 5
+        await MailFileDateChecksAsync(); // design 55, step 6
+        await MailFileFindDatesChecksAsync(); // design 55, step 6b (R17)
+        await MailMarksChecksAsync(); // design 55, step 6c (R18, R19)
+        await MailCloudLinksChecksAsync(); // design 55, step 7 (R26)
+        await MailFileQuestionChecksAsync(); // design 61, R1–R2
+        await MailFileAskChecksAsync(); // design 61, R1–R7 through the chat
+        await MailFileInsideChecksAsync(); // design 61, R4 through the chat
+        await MailFileOpenChecksAsync(); // design 61, R3 (T133's 打开)
+        await MailFileToKnowledgeChecksAsync(); // design 61, R6 (T136–T139)
+        await MailFileReviewChecksAsync(); // design 61 read again, 12-23
+        await MailFileReviewFixChecksAsync(); // design 55 read again, 12-23
+        await MailFileReadChecksAsync(); // design 55, step 3
+        await MailWebChecksAsync(); // review 12-24
         await PortalQuizChecksAsync();
         await PortalToolChecksAsync();
         await SettingsPersistChecksAsync();
         await KnowledgeChecksAsync();
         await PortalFixChecksAsync();
+        await PortalSubmittedChecksAsync();
+        await PortalCourseChecksAsync(); // second check on the real portal, 12-29
+        await MailQuoteChecksAsync(); // a real mailbox, 12-29
+        await TimeEdgeChecksAsync();
         await ImageChecksAsync();
         await Round3ChecksAsync();
         await MeasureChecksAsync();
@@ -6029,15 +6257,51 @@ internal static partial class Program
         await PlanP2ChecksAsync();
         await RetrievalLanguageChecksAsync();
         await A2ChecksAsync();
+        await MalayChecksAsync();
+        await ReaderInMalayAsync();
+        await MailReadChecksAsync(); // design 11, 8.1 (P04)
         await A4ChecksAsync();
         await FrameChecksAsync();
         await FrameFlowChecksAsync();
+        await SlowComputerChecksAsync();   // W17
+        await MaterialsAskedChecksAsync();   // F14
+        await PointAskedChecksAsync();   // F15
+        await StudyTurnChecksAsync();   // 12-24, half sentences and wrong premises
+        await OtherThingChecksAsync();
+        await MoveSpokenChecksAsync();
+        await FileAskedChecksAsync();   // 12-24, W7 W9
+        await AtOnceChecksAsync();   // the user's rule of 12-24
+        await PageSentenceChecksAsync();
         await CalendarCaseChecksAsync();
+        await MessageDayChecksAsync(); // design 48, 4-9
+        await CoursePlanChecksAsync(); // design 48, 4-1
+        await CoursePlanFlowChecksAsync();
+        await TimetableChecksAsync(); // design 48, 4-2
+        await TimetableFlowChecksAsync();
         await ReaderOrderChecksAsync();
+        await RealPictureChecksAsync(); // 12-24: pictures as students send them
         await PagePictureChecksAsync(); // 12-16 ruling: picture pages in close reading without Ollama
         await StudyMaterialChecksAsync(); // design 31, part B (C20): material suggestions for the study plan
         await LineFRulingChecksAsync();
+        await AfterPictureChecksAsync();
         await A5ChecksAsync();
+        await AppearanceChecksAsync(); // design 49, 5-1
+        await IcsChecksAsync();
+        await DataMoveChecksAsync(); // design 49, 5-4
+        await EvidencePlaceChecksAsync(); // design 27, R26 (P10)
+        await NotifyChecksAsync(); // design 45, 1-3
+        await CloudAccountChecksAsync(); // design 45, 1-4
+        await CloudAccountUseChecksAsync(); // design 45, 1-4, step 3: CloudAccountUseChecks.cs
+        await NetworkContactChecksAsync(); // design 45, 1-7 C
+        await StorageChecksAsync(); // design 45, 1-7 A
+        await ConversationChecksAsync(); // design 32 (1-5): ConversationChecks.cs
+        await Stage2ChecksAsync(); // post-course stage 2 (design 46, 43, 55): Stage2Checks.cs
+        await Stage3ChecksAsync(); // post-course stage 3 (design 47): Stage3Checks.cs
+        await ChangeMatchChecksAsync(); // design 50 B and 48 4-4: ChangeMatchChecks.cs
+        await ChangeNoticeChecksAsync(); // design 48 4-4: ChangeNoticeChecks.cs
+        await DocsSourceChecksAsync(); // design 42 D (1-9): DocsSourceChecks.cs
+        await PlaceChecksAsync(); // design 48, 4-10: PlaceChecks.cs
+        await PlaceWriteChecksAsync();
 
         await Check("schema: v15 upgrades to v16 with the mail tables, keeping old rows", () =>
         {
@@ -6092,6 +6356,7 @@ internal static partial class Program
                                    && SystemSpeechRecognizer.PickIndex(mixed, "zh-CN") == 0);
         });
 
+        await KeyPointLanguageChecksAsync(); // 12-24 ruling
         await Check("lecture: a key point is one clean line from the model; without a model there is none", async () =>
         {
             var router = new ModelRouter();
@@ -6111,6 +6376,13 @@ internal static partial class Program
                 DocLecture.CleanKeyPoint("2.5 倍于原来的值") == "2.5 倍于原来的值",
                 DocLecture.CleanKeyPoint("好的：\n“结论在这一行”") == "结论在这一行",
                 DocLecture.CleanKeyPoint("Key point: write the conclusion first") == "write the conclusion first",
+                DocLecture.CleanKeyPoint("Review Point: first come, first served runs in order of arrival") == "first come, first served runs in order of arrival",
+                // 12-25, both by the 3B: the order read out in front of the answer, and the line about the language in the key point of a translated paragraph
+                PromptEcho.WithoutMeansLead("What I mean by \"what it means\" is that a thread shares memory.") == "A thread shares memory.",
+                PromptEcho.WithoutMeansLead("What it means is simple: a thread shares memory.") == "What it means is simple: a thread shares memory.",
+                PromptEcho.WithoutLanguageTalk("用户提问的语言优先，使用用户提问的语言作答；解答过程中，用向导把 Excel 导入 Access。", "用向导导入") == "解答过程中，用向导把 Excel 导入 Access。",
+                PromptEcho.WithoutLanguageTalk("Answer in English; the wizard imports the sheet.", "The wizard imports the sheet.") == "the wizard imports the sheet.",
+                PromptEcho.WithoutLanguageTalk("编译器把高级语言写的程序翻译成机器语言。", "编译器") == "编译器把高级语言写的程序翻译成机器语言。",
                 DocLecture.CleanKeyPoint(new string('长', 200))!.Length == DocLecture.KeyPointMaxChars + 1,
                 DocLecture.CleanKeyPoint("要点：\n\n") is null,
                 DocLecture.CleanKeyPoint(null) is null,
@@ -6450,9 +6722,9 @@ internal static partial class Program
                    && gaps.All(g => g >= TimeSpan.FromMilliseconds(300));
         });
 
-        await Check("portal: one read never sends more than 60 requests, failures included", async () =>
+        await Check("portal: one read never sends more than 240 requests, failures included", async () =>
         {
-            var links = string.Concat(Enumerable.Range(1, 80).Select(i => $"<a href=\"/mod/assign/view.php?id={1000 + i}\">Made-up {i}</a>"));
+            var links = string.Concat(Enumerable.Range(1, 300).Select(i => $"<a href=\"/mod/assign/view.php?id={1000 + i}\">Made-up {i}</a>"));
             using var server = new RoutedStubServer(new()
             {
                 ["/my/"] = (200, Html, "<html><body>" + links + "</body></html>", null),
@@ -6675,7 +6947,7 @@ internal static partial class Program
             return reports.Count >= 5
                    && reports[0] == new PortalCrawlProgress(0, 0, PortalCrawler.DefaultMaxPages)
                    && reports.Zip(reports.Skip(1)).All(p => p.Second.PagesRead - p.First.PagesRead is 0 or 1 && p.Second.Requests >= p.First.Requests)
-                   && reports.All(r => r.MaxPages == PortalCrawler.DefaultMaxPages)
+                   && reports.All(r => r.MaxPages == (r.Known ? 5 : PortalCrawler.DefaultMaxPages)) && reports[^1].Known
                    && reports[^1].PagesRead == outcome.PagesRead && reports[^1].Requests == outcome.Requests
                    && outcome.PagesRead == 5 && outcome.PageNotes.Count == 1 && outcome.Problem == PortalReadProblem.Partial;
         });
@@ -7340,6 +7612,7 @@ internal static partial class Program
     private sealed class CapturingCloud : ICloudModelProvider
     {
         public List<string> Users { get; } = [];
+        public List<string> Systems { get; } = [];
         public string Endpoint => "stub://capturing";
         public string Id => "cloud:capturing";
         public ModelRole Role => ModelRole.Reasoning;
@@ -7348,6 +7621,7 @@ internal static partial class Program
         public Task<string> CompleteAsync(string system, string user, CancellationToken ct = default)
         {
             Users.Add(user);
+            Systems.Add(system);
             return Task.FromResult("STUB_OK");
         }
 
@@ -7474,6 +7748,9 @@ internal static partial class Program
         /// <summary>The system prompt of each call, in step with <see cref="Users"/>.</summary>
         public List<string> Systems { get; } = [];
 
+        /// <summary>Run at every call, for what happens while a turn is on its way.</summary>
+        public Action? OnCall { get; set; }
+
         public string Id => "stub:scripted";
 
         public ModelRole Role => ModelRole.Reasoning;
@@ -7484,6 +7761,7 @@ internal static partial class Program
         {
             Users.Add(user);
             Systems.Add(system);
+            OnCall?.Invoke();
             return Task.FromResult(replies[Math.Min(_next++, replies.Length - 1)]);
         }
 
@@ -7900,9 +8178,23 @@ internal static partial class Program
     private static string Trim(string text) =>
         text.Length > 40 ? text[..40].Replace("\n", " ") + "…" : text.Replace("\n", " ");
 
+    private static int _met;
+
+    /// <summary>The checks being met share the first runtime (see CC_SELFTEST_PART).</summary>
+    private static bool _together = true;
+
+    /// <summary>The checks of the course plan, and those of the timetable, go on from what the one before them wrote: each chain stays in one part.</summary>
+    private static int Dealt(string name) => name.StartsWith("course plan", StringComparison.Ordinal) ? 0 : name.StartsWith("timetable", StringComparison.Ordinal) ? 1 : _met++;
+
     private static async Task Check(string name, Func<Task<bool>> body)    {
+        // CC_SELFTEST_SKIP=<prefix> leaves out the checks whose name starts with it (a|b): the two halves of a full run, side by side
+        if (Environment.GetEnvironmentVariable("CC_SELFTEST_SKIP") is { Length: > 0 } skip && skip.Split('|').Any(p => name.StartsWith(p, StringComparison.Ordinal))) return;
         // CC_SELFTEST_ONLY=<prefix> runs only the checks whose name starts with it (several: a|b) (a quick rerun while working)
         if (Environment.GetEnvironmentVariable("CC_SELFTEST_ONLY") is { Length: > 0 } only && !only.Split('|').Any(p => name.StartsWith(p, StringComparison.Ordinal))) return;
+        // CC_SELFTEST_PART=2/6: one of six parts that together are the whole suite. The checks that share the first runtime build on
+        // each other and all run in part 1; the others are dealt out over the remaining parts
+        if (Environment.GetEnvironmentVariable("CC_SELFTEST_PART") is { Length: > 0 } part && part.Split('/') is [var which, var of] && of != "1"
+            && (_together ? 0 : 1 + Dealt(name) % (int.Parse(of) - 1)) != int.Parse(which) - 1) return;
         try
         {
             var ok = await body();

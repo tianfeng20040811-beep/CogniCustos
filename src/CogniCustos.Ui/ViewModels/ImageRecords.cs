@@ -1,7 +1,7 @@
 namespace CogniCustos.Ui.ViewModels;
 
 /// <summary>Whether a picture can be read now (design 07, 6.4).</summary>
-public enum ImageInputState { Ready, NotRunning, NotInstalled, NotLocal, Unsupported }
+public enum ImageInputState { Ready, NotRunning, NotInstalled, NotLocal, Unsupported, NotFound }
 
 public sealed record ImageInputInfo(ImageInputState State, string Model = "", string Address = "", bool TextGoesToCloud = false)
 {
@@ -24,4 +24,10 @@ public sealed record CardOrigin(string Words, string Basis, DateTime Anchor, Dat
 
     /// <summary>Design 40, R11 (C03): the end said on the next day ("02:00") when the card ends at 23:59 for it, or null.</summary>
     public string? EndNextDay { get; init; }
+
+    /// <summary>Design 55, R17: the mail attachment the item was found in by 「认日程」 ("" for any other item).</summary>
+    public string FileName { get; init; } = "";
+
+    /// <summary>The attachment's page the item is on (0: none, or not from an attachment).</summary>
+    public int Page { get; init; }
 }

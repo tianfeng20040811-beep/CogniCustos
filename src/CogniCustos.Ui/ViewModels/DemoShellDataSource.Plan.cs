@@ -19,8 +19,10 @@ public sealed partial class DemoShellDataSource
     private static readonly TimeSpan PlanLatest = TimeSpan.FromHours(22);
     private const int PlanStep = 30;
     private const int PlanGap = 30;
-    private const int PlanDays = 7;
-    private const int PlanLookAhead = 14;
+
+    // design 47, 3-4: 7 or 14 days, what was chosen last (and the draft's own); deadlines are looked for a week further
+    private int _planDays = 7;
+    private int PlanLookAhead => _planDays + 7;
     private const int PlanDailyCap = 180;
 
     /// <summary>The demo's clock for the plan: 10:30 today, so the screenshots do not move with the hour.</summary>
@@ -35,6 +37,9 @@ public sealed partial class DemoShellDataSource
         new("p2", "Demo.PlanTask.2", 3, 2, 90),
         new("p3", "Demo.PlanTask.3", 4, 3, 90),
         new("p4", "Demo.PlanTask.4", 7, 2, 90),
+        // further off than a 7-day plan looks: they fill the second week of a 14-day one
+        new("w1", "Demo.PlanTask.5", 17, 3, 90),
+        new("w2", "Demo.PlanTask.6", 19, 2, 90),
     ];
 
     private List<PlanBlock>? _planBlocks;
@@ -90,6 +95,16 @@ public sealed partial class DemoShellDataSource
     private DateTime? _planDraftedOn;
     private int _planPassed;
 
+    /// <summary>Design 47, 3-4 R7: the task is done or deleted while its draft waits.</summary>
+    internal void DropPlanTask(string key)
+    {
+        if (_planTasks.FirstOrDefault(t => t.Key == key) is not { } task) return;
+        _planTasks.Remove(task);
+        _planDropped[key] = task.TitleKey;
+    }
+
+    private readonly Dictionary<string, string> _planDropped = new(StringComparer.Ordinal);
+
     /// <summary>One more task to plan (e.g. an exam tomorrow that cannot all fit).</summary>
     internal void AddPlanTask(string key, string titleKey, int dueInDays, int blocks, int minutes) =>
         _planTasks.Add(new DemoPlanTask(key, titleKey, dueInDays, blocks, minutes));
@@ -141,6 +156,18 @@ public sealed partial class DemoShellDataSource
         return (Snapshot(blocks, missing, staged: true), null);
     }
 
+    /// <summary>Design 47, 3-4 R1: a waiting draft is planned again and stays as it was when nothing fits.</summary>
+    public (StudyPlanSnapshot? Plan, string? Failure) PlanStudyFor(int days)
+    {
+        var was = _planDays;
+        _planDays = days;
+        if (_planBlocks is null) return PlanStudy();
+        var result = ReplanStudy(null);
+        if (result.Plan?.Notice is not { } kept) return result;
+        _planDays = was;
+        return (Snapshot(_planBlocks, _planShort, staged: true) with { Notice = kept }, null);
+    }
+
     public string? SetStudyPlanChoice(string reference, string blockKey, bool chosen)
     {
         if (_planBlocks is null || reference != PlanReference) return Localizer.Get("Plan.Gone");
@@ -188,6 +215,7 @@ public sealed partial class DemoShellDataSource
             .ToList();
         if (writing.Count == 0 || writing.Any(b => b.ConflictWith is not null)) return ([], Localizer.Get("Plan.CannotConfirm"));
 
+        var before = _entries.Count;
         foreach (var block in writing)
         {
             var title = string.Format(Localizer.Get("Demo.Plan.EntryTitle"), plan.TaskOf(block.TaskKey)?.Title ?? block.TaskKey);
@@ -195,6 +223,7 @@ public sealed partial class DemoShellDataSource
                 _planEntryTasks[_entries[^1].Id] = block.TaskKey; // design 31, R23: its row shows the task's suggestions
         }
 
+        DemoWrote(plan.Reference ?? PlanReference, _entries.Skip(before).ToList(), isPlan: true); // design 48, 4-3
         _planWritten.AddRange(writing);
         _planBlocks = null;
         _planShort = [];
@@ -214,7 +243,9 @@ public sealed partial class DemoShellDataSource
     }
 
     /// <summary>The assistant: a request for a plan drafts one (no model); everything else as before.</summary>
-    public async Task<AssistantReply?> AskReplyAsync(string instruction)
+    public Task<AssistantReply?> AskReplyAsync(string instruction) => KeptAsync(instruction, null, () => AnswerAsync(instruction));
+
+    private async Task<AssistantReply?> AnswerAsync(string instruction)
     {
         if (LooksLikePlanRequest(instruction))
         {
@@ -224,6 +255,7 @@ public sealed partial class DemoShellDataSource
                 : new AssistantReply(string.Empty, [], plan) { Route = route };
         }
 
+        if (DemoMailFileAnswer(instruction) is { } mailFile) return mailFile; // design 61, R3
         var text = await AskAsync(instruction).ConfigureAwait(false);
         // design 06, F6: a question about the group meeting mentions the sample mail that was never confirmed
         var unconfirmed = _demoRawDone.Contains("demo-raw-1") || !instruction.Contains("组会", StringComparison.Ordinal)
@@ -245,9 +277,9 @@ public sealed partial class DemoShellDataSource
     /// [C09] Design 22, R20: the demo has no checked title for its chip, so a press asks for one (T3), as the runtime does; it stages nothing.
     /// </summary>
     public Task<AssistantReply?> PressChipAsync(string actionId, string label) =>
-        Task.FromResult<AssistantReply?>(actionId == "chip:demo"
+        KeptAsync(label, null, () => Task.FromResult<AssistantReply?>(actionId == "chip:demo"
             ? new AssistantReply("这件事叫什么？", []) { Route = new AnswerRoute("planner", "", Basis: "chip") }
-            : null);
+            : null));
 
     private readonly HashSet<string> _demoRawDone = [];
 
@@ -312,9 +344,9 @@ public sealed partial class DemoShellDataSource
         {
             var due = today.AddDays(task.DueInDays);
             // late work may go on any day of the week; other work up to the day before its deadline
-            var lastDay = task.DueInDays < 0 ? today.AddDays(PlanDays - 1) : due.AddDays(-1);
+            var lastDay = task.DueInDays < 0 ? today.AddDays(_planDays - 1) : due.AddDays(-1);
             if (lastDay < today) lastDay = today;
-            if (lastDay > today.AddDays(PlanDays - 1)) lastDay = today.AddDays(PlanDays - 1);
+            if (lastDay > today.AddDays(_planDays - 1)) lastDay = today.AddDays(_planDays - 1);
 
             var shortMinutes = 0;
             // blocks already written into the calendar count for their task (R6)
@@ -394,7 +426,9 @@ public sealed partial class DemoShellDataSource
             .Select(b => b with
             {
                 ConflictWith = busy.FirstOrDefault(x => x.Date == b.Date && x.Start < b.End && b.Start < x.End)?.Title,
-                Chosen = !staged || !_planLeftOut.Contains(b.Key),
+                Chosen = (!staged || !_planLeftOut.Contains(b.Key)) && !_planDropped.ContainsKey(b.TaskKey),
+                Off = _planDropped.ContainsKey(b.TaskKey),
+                Title = _planDropped.TryGetValue(b.TaskKey, out var gone) ? Localizer.Get(gone) : null,
             })
             .ToList();
         var tasks = PlannedTasks()
@@ -413,7 +447,7 @@ public sealed partial class DemoShellDataSource
                 coming.Count == 0 ? null : coming[0].Date.Date + coming[0].Start);
         }
 
-        return new StudyPlanSnapshot(today, PlanDays, PlanNow, PlanEarliest, PlanLatest, tasks, checkedBlocks, busy,
+        return new StudyPlanSnapshot(today, _planDays, PlanNow, PlanEarliest, PlanLatest, tasks, checkedBlocks, busy,
             rules.Excluded, shortfalls, rules.Applied, rules.Unread, staged ? PlanReference : null, _subjectColors.ToList())
         {
             DraftedOn = staged ? _planDraftedOn ?? today : null,
@@ -427,7 +461,7 @@ public sealed partial class DemoShellDataSource
     private List<PlanBusy> Busy(DateTime today)
     {
         var busy = new List<PlanBusy>();
-        foreach (var entry in CalendarEntries(today, today.AddDays(PlanDays - 1)))
+        foreach (var entry in CalendarEntries(today, today.AddDays(_planDays - 1)))
         {
             if (!TryClock(entry.Start, out var start) || !TryClock(entry.End, out var end) || end <= start) continue;
             busy.Add(new PlanBusy(entry.Date.Date, start, end, entry.Title));
@@ -468,7 +502,7 @@ public sealed partial class DemoShellDataSource
                          && (lower.Contains('不') || lower.Contains("no ") || lower.Contains("not") || lower.Contains("free"));
             if (friday)
             {
-                for (var i = 0; i < PlanDays; i++)
+                for (var i = 0; i < _planDays; i++)
                 {
                     var day = today.AddDays(i);
                     if (day.DayOfWeek == DayOfWeek.Friday)

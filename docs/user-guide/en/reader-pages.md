@@ -3,6 +3,7 @@ title: Page list: names and flags
 asks: how do I flag a page in intensive reading; how do I rename a page; show only flagged pages; let the AI name the pages; how do I remove a flag
 order: 102
 about: renaming pages, putting a flag on a page
+where: Study (left) → Open a document → the page list on the left
 ---
 The page list on the left of Intensive reading lets you rename pages and flag them, so you can find them again.
 

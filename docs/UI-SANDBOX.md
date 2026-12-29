@@ -4,7 +4,7 @@
 等界面定稿，再由 `CogniCustos.Desktop` 或新的宿主把真实数据接进来。
 
 ```
-src/CogniCustos.Ui/            ← WinExe，可单独运行（Avalonia 12.1.6 / net8.0）
+src/CogniCustos.Ui/            ← WinExe，可单独运行（Avalonia 12.1.6 / net10.0）
   App.axaml / Program.cs
   ShellWindow.axaml            ← 窗口 + Viewbox（等比缩放），Esc 在窗口级处理
   Views/ShellView.axaml        ← 1280×720 画布：左栏 / 顶栏 / 三张卡 / 输入 / 右栏 / 抽屉 / 浮层
@@ -370,7 +370,7 @@ VS Code 里对应 `shots-compare` 任务。第 4、5 个参数是草图的裁切
 
 ## 八、版本与依赖
 
-- Avalonia **12.1.6**、net8.0；版本集中在根目录 `Directory.Packages.props`。
+- Avalonia **12.1.6**、net10.0；版本集中在根目录 `Directory.Packages.props`。
 - 12 的两处迁移：`TextBox.Watermark` → `PlaceholderText`；`Bitmap.Save(path,int)` → `Save(path, PngBitmapEncoderOptions.Default)`。
 
 ## 九、已知限制

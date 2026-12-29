@@ -59,7 +59,7 @@ public sealed partial class ReaderViewModel
         }
         catch (Exception ex)
         {
-            if (session == _session) Status = ex.Message;
+            if (session == _session) Status = Localizer.Reason(ex);
         }
         finally
         {

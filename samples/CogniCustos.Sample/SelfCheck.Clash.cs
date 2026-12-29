@@ -67,14 +67,16 @@ internal static partial class SelfCheck
             var tutorialAdded = source.AddCalendarEntry(moveDay, "09:00", "10:00", "ABC123 Tutorial") is null;
             var labAdded = source.AddCalendarEntry(moveDay, "11:00", "12:00", "XYZ110 Lab") is null;
             var tutorial = source.CalendarEntries(moveDay, moveDay).First(e => e.Title == "ABC123 Tutorial");
-            string Moved(string start, string end, bool alsoAdds = false)
+            string Moved(string start, string end, bool alsoAdds = false, bool chat = false)
             {
-                var payload = $$"""{"id":{{tutorial.Id}},"date":"{{moveText}}","start":"{{start}}","end":"{{end}}","title":"ABC123 Tutorial"}""";
+                // design 50 B5: a change typed in the chat carries the old values and no portal tag
+                var was = chat ? $$""","was":{"date":"{{moveText}}","start":"09:00","end":"10:00","title":"ABC123 Tutorial"}""" : string.Empty;
+                var payload = $$"""{"id":{{tutorial.Id}},"date":"{{moveText}}","start":"{{start}}","end":"{{end}}","title":"ABC123 Tutorial"{{was}}}""";
                 List<Change> changes = [new Change(PlannerTools.TargetScheduleUpdate, payload)];
                 if (alsoAdds)
                     changes.Add(new Change(PlannerTools.TargetScheduleAdd,
                         $$"""{"date":"{{moveText}}","start":"15:00","end":"16:00","title":"XYZ110 Review"}"""));
-                var moving = rt.Gate.ProposeSet("ABC123 Tutorial", "made up", changes, PortalProposals.Tag);
+                var moving = rt.Gate.ProposeSet("ABC123 Tutorial", "made up", changes, chat ? null : PortalProposals.Tag);
                 var said = string.Join(" / ", CardClashes(moving.Id).Select(c => $"{c.Title} {c.Time}{(c.Waiting ? " waiting" : "")}"));
                 rt.Gate.Reject(moving.Id);
                 return said;
@@ -89,7 +91,10 @@ internal static partial class SelfCheck
                 $$"""{"date":"{{moveText}}","start":"15:00","end":"16:00","title":"ABC221 Review"}""")]);
             var onWaiting = Moved("15:30", "16:30");
             rt.Gate.Reject(review.Id);
-            var movedOk = tutorialAdded && labAdded && onLab == "XYZ110 Lab 11:00–12:00" && free.Length == 0 && ownOld.Length == 0
+            var chatOnLab = Moved("11:30", "12:30", chat: true);
+            var chatOwnOld = Moved("09:30", "10:30", chat: true);
+            Console.WriteLine($"           chat move (design 50 B5): onto the lab '{chatOnLab}', over its old time '{chatOwnOld}'");
+            var movedOk = chatOnLab == "XYZ110 Lab 11:00–12:00" && chatOwnOld.Length == 0 && tutorialAdded && labAdded && onLab == "XYZ110 Lab 11:00–12:00" && free.Length == 0 && ownOld.Length == 0
                           && noStart.Length == 0 && loose.Length == 0 && alsoAdds.Length == 0 && onWaiting == "ABC221 Review 15:00–16:00 waiting";
             Console.WriteLine($"           portal move: onto the lab '{onLab}', free '{free}', over its old time '{ownOld}', no start '{noStart}', 9:00 '{loose}', also adds '{alsoAdds}', onto a waiting card '{onWaiting}'");
 

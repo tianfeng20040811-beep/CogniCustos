@@ -220,17 +220,37 @@ internal static partial class Program
             = no-card 2026-12-22
             = staged 1
 
-            ## B07 T35, then words the program cannot place: T7, which forgets the item T35 asked about; 「嗯好」 lists again
+            ## B06b the words speak of the whole picture and the model named one item: the buttons, no "没完全对上" (12-24, 3B, 3 of 18 pictures)
+            picture b3
+            frame add which=2
+            > 把这张图里的安排加进日历
+            = code T7
+            = not-says 没完全对上
+            = staged 0
+
+            ## B06c the same in other words
+            picture b3
+            frame add which=1
+            > 帮我把截图里的内容都放到日历里吧
+            = not-says 没完全对上
+
+            ## B06d the same in English
+            picture b3
+            frame add which=1
+            > Add the events in this picture to my calendar
+            = not-says 没完全对上
+            = not-says did not quite match
+            = staged 0
+
+            ## B07 T35, then a remark that picks nothing: the talk goes on and the list is not put in front of the student once more (12-29); nothing is added
             picture b3
             frame add which=2
             > 帮我把要上台讲的那个加进日历
             = staged 0
             > 我再想想
-            = code T7
+            = not-says 没听出
             = staged 0
             > 嗯好
-            = code T7
-            = buttons ABC123 Quiz 2 | ABC123 Group presentation | 都加（2）
             = staged 0
 
             ## B08 one card from another picture, then two items and 「还有这个」 (frame-46 row 40): the model's which is not taken, T7
@@ -242,7 +262,7 @@ internal static partial class Program
             frame add which=1
             > 还有这个
             = code T7
-            = buttons ABC123 Quiz 2 | ABC123 Group presentation | 都加（2）
+            = buttons ABC123 Quiz 2 | ABC123 Group presentation | 都加（2） | 不加
             = no-card 2026-12-22
             = no-card 2026-12-23
             = staged 1
@@ -281,6 +301,118 @@ internal static partial class Program
             > never mind
             = says OK, nothing was added.
             = staged 0
+
+            ## B12a a listing, then a remark about something else that only the model read as "all" (「那天都排满了」, the real 3B 12-19): no card, and no question about the picture (12-29)
+            picture b3
+            frame add
+            > 帮我加进日历
+            = code T7
+            frame pick all
+            > 那天都排满了
+            = not-says 都加吗
+            = staged 0
+
+            ## B12 a listing, then words that lean on the list and only the model read as "all": T80, no card; 「是的」 puts both under To confirm
+            picture b3
+            frame add
+            > 帮我加进日历
+            = code T7
+            frame pick all
+            > 那几个我都想去
+            = says 这 2 条都加吗？
+            = buttons 都加（2） | ABC123 Quiz 2 | ABC123 Group presentation | 不加
+            = staged 0
+            > 是的
+            = card ABC123 Quiz 2 | 2026-12-22 | 10:00 | 11:00
+            = card ABC123 Group presentation | 2026-12-23 | 14:00 | 16:00
+            = staged 2
+
+            ## B13a 「都记住了，谢谢」 (the real 7B 12-19): thanks, and nothing is added or asked
+            picture b3
+            frame add
+            > 帮我加进日历
+            frame pick all
+            > 都记住了，谢谢
+            = not-says 都加吗
+            = staged 0
+
+            ## B13 T80, then 「不用了」: T16, nothing
+            picture b3
+            frame add
+            > 帮我加进日历
+            frame pick all
+            > 那几个我都想去
+            = says 这 2 条都加吗？
+            = staged 0
+            > 不用了
+            = code T16
+            = staged 0
+
+            ## B14 T80, then 「第二个」: that one alone
+            picture b3
+            frame add
+            > 帮我加进日历
+            frame pick all
+            > 那几个我都想去
+            = staged 0
+            > 第二个
+            = card ABC123 Group presentation | 2026-12-23 | 14:00 | 16:00
+            = no-card 2026-12-22
+            = staged 1
+
+            ## B15 T80, then a remark that picks nothing: the talk goes on, and what T80 asked is forgotten: 「嗯好」 adds nothing
+            picture b3
+            frame add
+            > 帮我加进日历
+            frame pick all
+            > 那几个我都想去
+            = staged 0
+            > 我再想想
+            = not-says 没听出
+            = staged 0
+            > 嗯好
+            = staged 0
+
+            ## B16 English: "all of those look interesting" read as "all" by the model: T80 in English; "yes" puts both under To confirm
+            picture b3
+            frame add
+            > add it to my calendar
+            = code T7
+            frame pick all
+            > all of those look interesting
+            = says Should I add both items?
+            = buttons Add all (2) | ABC123 Quiz 2 | ABC123 Group presentation | Don't add
+            = staged 0
+            > yes
+            = card ABC123 Quiz 2 | 2026-12-22 | 10:00 | 11:00
+            = card ABC123 Group presentation | 2026-12-23 | 14:00 | 16:00
+            = staged 2
+
+            ## B17 one of the two has passed and only the model read "all": T35 about the one still to come; 「好」 puts it under To confirm
+            today 2026-12-23 09:00
+            picture b3
+            frame add
+            > 帮我加进日历
+            = code T7
+            frame pick all
+            > 那几个我都想去
+            = says 没完全对上。你说的是「ABC123 Group presentation 12月23日 周三」吗？
+            = staged 0
+            > 好
+            = card ABC123 Group presentation | 2026-12-23 | 14:00 | 16:00
+            = no-card 2026-12-22
+            = staged 1
+
+            ## B18 the student's own words say all (「两个我都要」): put under To confirm at once, whatever the model reads
+            picture b3
+            frame add
+            > 帮我加进日历
+            frame ask
+            > 两个我都要
+            = not-says 都加吗
+            = card ABC123 Quiz 2 | 2026-12-22 | 10:00 | 11:00
+            = card ABC123 Group presentation | 2026-12-23 | 14:00 | 16:00
+            = staged 2
             """;
         var fb08File = Path.Combine(AppContext.BaseDirectory, "fb08-cases-" + Guid.NewGuid().ToString("N")[..6] + ".txt");
         File.WriteAllText(fb08File, fb08Cases);
@@ -301,6 +433,7 @@ internal static partial class Program
                     var clock = CalendarCases.DefaultToday;
                     rt.FrameClock = () => clock;
                     var seen = new List<string>();
+                    rt.Log += line => seen.Add("  . " + line);
                     var problems = await CalendarCases.RunAsync(c, rt, fb08Fixtures,
                         turn =>
                         {

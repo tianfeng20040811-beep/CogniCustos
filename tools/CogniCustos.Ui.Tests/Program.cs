@@ -477,7 +477,8 @@ internal static partial class Program
             Check(typeof(CardViewModel).GetProperty("IsCollapsed") is null, "cards can still collapse");
 
             var card = vm.Cards[2];
-            for (var i = 0; i < 14; i++) card.AddCommand.Execute(null);
+            for (var i = 0; i < 14; i++) WriteNewNote(vm, $"note {i + 1}");
+            Check(card.Items.Count == 15, $"{card.Items.Count} notes after writing 14 more");
             Pump();
             for (var i = 0; i < 8; i++)
             {
@@ -512,8 +513,8 @@ internal static partial class Program
                 
                 "the strip does not show the demo entries on their days");
             var busy = vm.Strip[5];
-            Check(busy.Count == 3 && busy.Entries.Count == StripDay.MaxShown && busy.HasMore && busy.MoreText == "+1",
-                "a day with more entries than fit must show the first ones and a +N");
+            Check(busy.Count == 3 && busy.Entries.Count == StripDay.MaxShown && busy.HasMore && busy.MoreText == string.Format(Localizer.Get("Today.Strip.More"), 1),
+                "a day with more entries than fit must show the first ones and how many more there are");
 
             var columns = w.GetVisualDescendants().OfType<Button>()
                 .Where(b => b.Classes.Contains("dayColumn")).ToList();
@@ -646,24 +647,16 @@ internal static partial class Program
             Check(vm.Today.IsListOpen, "the reminders button did not open the list");
         });
 
-        Test("added_rows_use_current_language_and_are_not_retranslated", (vm, _) =>
+        Test("added_notes_keep_their_words_when_the_language_changes", (vm, _) =>
         {
             var card = vm.Cards[2];
-            card.AddCommand.Execute(null);
-            var englishLabel = Localizer.Get("Card.Row.New");
-            Check(card.Items[^1].Title == englishLabel, "label must come from resources");
-            Check(card.Items.Count == 2, $"unexpected seed count: {card.Items.Count}");
+            WriteNewNote(vm, "Bring the lab coat");
+            Check(card.Items.Count == 2 && card.Items[^1].Title == "Bring the lab coat", $"after writing one: {string.Join(" | ", card.Items.Select(i => i.Title))}");
 
             vm.ToggleLanguageCommand.Execute(null);
             Pump();
-            // Seed rows are re-localised; a row the user added is user data and keeps its text.
             Check(card.Items.Count == 2, $"row count changed on language switch: {card.Items.Count}");
-            Check(card.Items[^1].Title == englishLabel, "user row must not be retranslated");
-
-            card.AddCommand.Execute(null);
-            var chineseLabel = Localizer.Get("Card.Row.New");
-            Check(chineseLabel != englishLabel, "resources did not switch");
-            Check(card.Items[^1].Title == chineseLabel, "new row must use the current language");
+            Check(card.Items[^1].Title == "Bring the lab coat", "what the student wrote must not be retranslated");
         });
 
         // ---- regression A: settings selection ----
@@ -734,7 +727,7 @@ internal static partial class Program
             Check(vm.CurrentLanguageCode == "中", $"view-model code stale: {vm.CurrentLanguageCode}");
         });
 
-        Test("language_menu_lists_both_languages_and_switches", (vm, w) =>
+        Test("language_menu_lists_every_language_and_switches", (vm, w) =>
         {
             vm.ToggleLanguageMenuCommand.Execute(null);
             Pump();
@@ -743,11 +736,11 @@ internal static partial class Program
             var picker = w.GetVisualDescendants().OfType<LanguagePicker>().First();
             var items = picker.GetLogicalDescendants().OfType<Button>()
                 .Where(b => b.Classes.Contains("menuItem")).ToList();
-            Check(items.Count == 2, $"expected 2 language menu items, got {items.Count}");
+            Check(items.Count == 3, $"expected 3 language menu items, got {items.Count}");
 
             var options = items.Select(b => b.DataContext).OfType<LanguageOption>().ToList();
-            Check(options.Count == 2, "menu items are not bound to language options");
-            Check(options[0].Code == "en" && options[1].Code == "zh", "menu order is wrong");
+            Check(options.Count == 3, "menu items are not bound to language options");
+            Check(options[0].Code == "en" && options[1].Code == "zh" && options[2].Code == "ms", "menu order is wrong");
             Check(options[0].IsActive && !options[1].IsActive, "the active marker is wrong for English");
 
             options[1].SelectCommand.Execute(null);
@@ -769,7 +762,7 @@ internal static partial class Program
         Test("xaml_binds_only_existing_resource_keys", (_, _) =>
         {
             var en = ReadLanguageFile("en");
-            var tokens = ReadResourceKeys("src/CogniCustos.Ui/Styles/Tokens.axaml");
+            var tokens = ReadResourceKeys("src/CogniCustos.Ui/Styles/Tokens.axaml").Concat(ReadResourceKeys("src/CogniCustos.Ui/Styles/Themes/Light.axaml")).ToHashSet();
             var root = Path.GetDirectoryName(FindSourceFile("src/CogniCustos.Ui/Styles/Tokens.axaml"))!;
             var uiRoot = Path.GetFullPath(Path.Combine(root, ".."));
 
@@ -912,7 +905,7 @@ internal static partial class Program
         Test("settings_lists_only_sections_that_do_something", (vm, _) =>
         {
             var listed = vm.Settings.Sections.Select(section => section.Key).ToList();
-            Check(listed.SequenceEqual(new[] { "Section.General", "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Privacy" }),
+            Check(listed.SequenceEqual(new[] { "Section.General", "Section.Appearance", "Section.Model", "Section.Reader", "Section.EmailRetrieval", "Section.WebsiteBrowsing", "Section.Portal", "Section.Hotkeys", "Section.Privacy", "Section.Storage", "Section.Software", "Section.Notifications", "Section.Offline" }),
                 $"unexpected sections: {string.Join(", ", listed)}");
             Check(vm.Settings.Selected?.Key == "Section.Model", "settings must open on a section with content");
             foreach (var section in vm.Settings.Sections)
@@ -924,7 +917,9 @@ internal static partial class Program
 
             // the real app (not the demo data) does not get the developer gallery: its buttons put made-up states on screen
             var real = new ShellViewModel(new RecordingSource());
-            Check(real.Settings.Sections.All(section => section.Key != "Section.Appearance"), "the developer gallery is listed outside the demo");
+            real.Settings.Selected = real.Settings.Sections.First(section => section.Key == "Section.Appearance"); // design 49, 5-1: the colours are for everyone
+            Check(real.Settings.ShowAppearance && !real.Settings.ShowPreviewGallery, "the developer gallery shows outside the demo");
+            real = new ShellViewModel(new RecordingSource());
             Check(real.Settings.Selected?.Key == "Section.Model", "the real app's settings do not open on the model section");
         });
 
@@ -1207,8 +1202,9 @@ internal static partial class Program
                 .Where(b => b.Bounds.Height < 36).ToList();
             Check(small.Count == 0, "an icon button in the reader is under 36 high");
 
-            // the empty commentary column says what to do; it goes once there is an answer
-            vm.Reader.OpenPreview("demo-lecture.pdf");
+            // the empty commentary column says what to do; it goes once there is an answer. Another file: the one asked about
+            // above comes back with its results (design 53, row 10)
+            vm.Reader.OpenPreview("demo-tutorial.pdf");
             Pump();
             var empty = page.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "ReaderLogEmpty");
             Check(!vm.Reader.HasExchanges && empty.IsEffectivelyVisible, "an empty commentary column gives no hint");
@@ -1274,15 +1270,16 @@ internal static partial class Program
         Test("a_reminder_card_does_not_cover_the_assistant_panel", (_, _) =>
         {
             var source = new RecordingSource();
-            source.Due.Add(new ReminderNotice("task:9:z", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null));
             var shell = new ShellViewModel(source);
             var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
             window.Show();
             Pump();
             try
             {
-                shell.CheckReminders(DateTime.Now);
+                // W23: opening the panel folds the cards that were out; one that comes up while it is open is what may not cover it
                 if (!shell.AssistantOpen) shell.ToggleAssistantCommand.Execute(null);
+                source.Due.Add(new ReminderNotice("task:9:z", ReminderCard.TaskKind, "Submit the draft", DateTime.Today.AddDays(1), null));
+                shell.CheckReminders(DateTime.Now);
                 Pump();
                 var stack = window.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "ReminderStack");
                 var panel = window.GetVisualDescendants().OfType<Border>().First(b => b.Name == "AssistantPanel");
@@ -1985,7 +1982,98 @@ internal static partial class Program
 
             shell.Settings.EmailRetrieval.Accounts[0].DeleteCommand.Execute(null);
             Pump();
-            Check(source.Mail.Count == 0, "removing the account did not reach the store");
+            Check(source.Mail.Count == 1 && shell.Dialog is { IsOpen: true, Kind: DialogKind.MailAccountRemove } && shell.Dialog.Body.Contains("me@usm.my"), $"the account was removed without asking ({source.Mail.Count} left)");
+            shell.Dialog.CancelCommand.Execute(null);
+            Pump();
+            Check(source.Mail.Count == 1 && shell.Settings.EmailRetrieval.Accounts.Count == 1 && !shell.Dialog.IsOpen, "cancel did not keep the account");
+            shell.Settings.EmailRetrieval.Accounts[0].DeleteCommand.Execute(null);
+            shell.Dialog.Buttons.First(b => b.Primary).Command.Execute(null);
+            Pump();
+            Check(source.Mail.Count == 0 && shell.Settings.EmailRetrieval.Accounts.Count == 0 && !shell.Dialog.IsOpen, "removing the account did not reach the store");
+        });
+
+        Test("email_account_provider_test_and_states", (_, _) =>
+        {
+            // design 44, R9-R12: the provider follows the address, the test waits without holding the window, and a row says what is wrong with it
+            var source = new RecordingSource { MailNote = true };
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow { DataContext = shell, Width = 1280, Height = 900 };
+            window.Show();
+            try
+            {
+                foreach (var lang in new[] { Localizer.Chinese, Localizer.English })
+                {
+                    shell.SetLanguageCommand.Execute(lang);
+                    shell.OpenSettingsSection("Section.EmailRetrieval");
+                    Pump();
+                    var mail = shell.Settings.EmailRetrieval;
+                    Check(!Find<Control>(window, "MailAccountAdd").IsEffectivelyVisible && !Find<Control>(window, "MailAccounts").IsEffectivelyVisible, $"{lang}: the block is not folded");
+                    Check(Find<Control>(window, "MailAccountsNote").IsEffectivelyVisible == mail.ShowAccountsNote, $"{lang}: the first-use note is not drawn as it should");
+                    Find<Button>(window, "MailAccountsFold").Command!.Execute(null);
+                    Pump();
+                    Check(Find<Control>(window, "MailAccountAdd").IsEffectivelyVisible && Find<TextBlock>(window, "MailAccountsEmpty").IsEffectivelyVisible, $"{lang}: the block did not open");
+                    Check(Find<TextBlock>(window, "MailAccountSecretHint").Text == Localizer.Get("Settings.Email.Secret.Hint"), $"{lang}: no hint which password");
+                    Check(Find<Control>(window, "MailAccountHost").IsEffectivelyVisible, $"{lang}: with no provider known the server has to be typed");
+
+                    mail.Address = "me@gmail.com";
+                    Pump();
+                    Check(mail is { Host: "imap.gmail.com", Port: "993", OwnServer: false } && !Find<Control>(window, "MailAccountHost").IsEffectivelyVisible, $"{lang}: a Gmail address got '{mail.Host}'");
+                    mail.Address = "me@qq.com";
+                    Pump();
+                    Check(mail.Host == "imap.qq.com" && mail.Provider?.Name == "QQ Mail", $"{lang}: a QQ address got '{mail.Host}'");
+                    // an address of nobody known: the server of the last provider must not get its password
+                    mail.Address = "me@student.example.edu";
+                    Pump();
+                    Check(mail is { Host: "", OwnServer: true }, $"{lang}: an unknown address kept the server '{mail.Host}'");
+                    mail.Host = "imap.example.edu";
+                    mail.Secret = "made-up";
+                    mail.AddCommand.Execute(null);
+                    Pump();
+                    Check(source.Mail is [{ Host: "imap.example.edu", UnreadOnly: false }], $"{lang}: added as {source.Mail.FirstOrDefault()}");
+                    Check(mail.Secret.Length == 0, $"{lang}: the password stayed in the box");
+                    mail.Provider = mail.Providers[0]; // the student's own choice (a school address kept at Gmail) stays while the address is typed
+                    mail.Address = "me@another.example.edu";
+                    Check(mail.Host == "imap.gmail.com", $"{lang}: a provider picked by hand was undone");
+                    mail.Provider = mail.Providers[^1];
+
+                    var row = mail.Accounts[0];
+                    Check(!row.HasStatus, $"{lang}: a fine account says '{row.Status}'");
+                    var waits = new TaskCompletionSource<MailAccountTest>();
+                    source.MailTestWaits = waits.Task;
+                    row.TestCommand.Execute(null);
+                    Pump();
+                    Check(row.Status == Localizer.Get("Settings.Email.Testing") && !row.CanTest, $"{lang}: while signing in the row says '{row.Status}'");
+                    waits.SetResult(new MailAccountTest(MailProblem.None, 12));
+                    PumpUntil(() => row.CanTest);
+                    Check(row.Status == string.Format(Localizer.Get("Settings.Email.TestOk"), 12), $"{lang}: after it the row says '{row.Status}'");
+                    foreach (var problem in new[] { MailProblem.SignInFailed, MailProblem.ServerUnreachable, MailProblem.CertificateBad, MailProblem.PasswordMissing })
+                    {
+                        source.MailTestWaits = Task.FromResult(new MailAccountTest(problem));
+                        row.TestCommand.Execute(null);
+                        PumpUntil(() => row.CanTest);
+                        Check(row.Status == string.Format(Localizer.Get("Mail.Error." + problem), "me@student.example.edu"), $"{lang}: {problem} reads '{row.Status}'");
+                    }
+
+                    source.Mail[0] = source.Mail[0] with { SignInFailed = true };
+                    source.Mail.Add(new EmailAccountInfo("old@outlook.com", "outlook.office365.com", 993, 7, false) { Microsoft = true });
+                    shell.OpenSettingsSection("Section.General");
+                    shell.OpenSettingsSection("Section.EmailRetrieval");
+                    shell.RefreshMailStatus();
+                    Pump();
+                    Check(mail.Accounts[0].Status.EndsWith(Localizer.Get("Settings.Email.NotToday"), StringComparison.Ordinal) && mail.Accounts[1].Status == Localizer.Get("Settings.Email.Microsoft")
+                          && !mail.Accounts[1].CanTest && mail.Accounts[0].CanTest, $"{lang}: '{mail.Accounts[0].Status}' / '{mail.Accounts[1].Status}'");
+                    source.Mail.Clear();
+                    shell.RefreshMailStatus();
+                    mail.ToggleAdvancedCommand.Execute(null);
+                    if (mail.ShowAccountsNote) Find<Button>(window, "MailAccountsNoteClose").Command!.Execute(null);
+                    Pump();
+                    Check(!source.MailNote && !Find<Control>(window, "MailAccountsNote").IsEffectivelyVisible, $"{lang}: the note was closed and is still there");
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
         });
 
         Test("email_account_add_shows_what_happened_to_the_password", (_, _) =>
@@ -2136,9 +2224,9 @@ internal static partial class Program
 
             var card = w.GetVisualDescendants().OfType<Border>().First(b => b.Name == "SandboxSectionsCard");
             Check(card.IsEffectivelyVisible, "the sections card is not on screen");
-            // the card scrolls, so its scroll bar has buttons too: count the section buttons only
+            // the card scrolls, so its scroll bar has buttons too: count the section buttons only (design 47's history apart)
             var buttons = card.GetVisualDescendants().OfType<Button>()
-                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("mini")).ToList();
+                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("mini") && b.Name is not ("SandboxSectionHistory" or "SandboxGuidanceHistory")).ToList();
             var checks = buttons.Count(b => b.Classes.Contains("check"));
             Check(buttons.Count - checks == 5 && checks == 2 && buttons.All(b => b.Bounds.Height >= 36),
                 $"guidance and each section need an edit button, the two AI texts a check button (found {buttons.Count}, {checks} check)");
@@ -3067,7 +3155,9 @@ internal static partial class Program
 
             var hot = w.GetVisualDescendants().OfType<ItemsControl>().First(c => c.Name == "StudyHotList")
                 .GetVisualDescendants().OfType<Button>().ToList();
-            Check(hot.Count == 3 && hot.All(b => b.Bounds.Height >= 36), "the most-asked pages are not three usable rows");
+            // 「练这一页」 (design 47, 3-1) is not offered for now: its button is in the row and not to be seen
+            Check(hot.Count == 6 && hot.Where(b => b.IsEffectivelyVisible).ToList() is { Count: 3 } rows && rows.All(b => b.Name != "StudyPractisePage" && b.Bounds.Height >= 36),
+                "the most-asked pages are not three usable rows");
         });
 
         // ---- before flagged text goes to the cloud (plan C2/C3/C10) ----
@@ -3264,6 +3354,25 @@ internal static partial class Program
             Check(saved.KeyPoint == "RTM: requirement → design → code → test", $"the point was not saved trimmed: '{saved.KeyPoint}'");
             Check(saved.Item.KeyPointKind == ReviewKinds.User && !saved.IsFallback, "a rewritten point must count as the user's");
             Check(!review.HasError, "the error stayed after a good save");
+        });
+
+        Test("review_a_half_typed_point_survives_a_language_switch", (vm, _) =>
+        {
+            vm.Navigate(NavPage.Study);
+            vm.Study.ShowReviewCommand.Execute(null);
+            Pump();
+            var row = vm.Study.Review.AllRows().First();
+            row.IsExpanded = true;
+            row.EditCommand.Execute(null);
+            row.EditText = "half a sentence";
+            vm.SetLanguageCommand.Execute(Localizer.English);
+            Pump();
+            var after = vm.Study.Review.AllRows().Single(r => r.Id == row.Id);
+            Check(after != row && after.IsEditing && after.EditText == "half a sentence" && after.IsExpanded, $"editing {after.IsEditing}, '{after.EditText}'");
+            after.SaveEditCommand.Execute(null);
+            Pump();
+            after = vm.Study.Review.AllRows().Single(r => r.Id == row.Id);
+            Check(!after.IsEditing && after.KeyPoint == "half a sentence", "saving did not close the box");
         });
 
         Test("review_remove_takes_two_presses", (vm, w) =>
@@ -3655,7 +3764,7 @@ internal static partial class Program
             Check(shell.Reader.Exchanges.Count == 1, "the answer was not logged");
             Check(shell.Reader.Exchanges[0].Question == "why does this matter?", "the question was lost");
             Check(shell.Reader.Exchanges[0].Answer == "answer for page 1", "wrong answer text");
-            Check(shell.Reader.Exchanges[0].PageTag == "#1", "the log lost the page tag");
+            Check(shell.Reader.Exchanges[0].PageTag == "Page 1", "the log lost the page tag");
             Check(shell.Reader.Question.Length == 0, "the input box was not cleared");
             Check(source.Reader.Asked.Count == 1 && source.Reader.Asked[0].Page == 1,
                 "the service was not asked about this page");
@@ -3846,7 +3955,7 @@ internal static partial class Program
             Check(shell.Settings.Model.HasSaveStatus, "the save failure was not shown inline");
             Check(shell.Settings.Model.SaveStatus.Contains("refused"),
                 $"the inline line hides the reason: {shell.Settings.Model.SaveStatus}");
-            Check(shell.Settings.Model.SaveStatusBrush.Contains("8E1B1B"), "a failure is not drawn as a failure");
+            Check(shell.Settings.Model.SaveStatusBrush == "UrgentInk", "a failure is not drawn as a failure");
         });
 
         Test("cloud_test_button_reports_the_round_trip", (vm, _) =>
@@ -3941,7 +4050,7 @@ internal static partial class Program
             Pump();
             Check(shell.IsListening, "the first press did not start listening");
             Check(shell.MicGlyph == "\uE71A", "the button does not look like a stop button");
-            Check(shell.MicBackground.Contains("D9534F"), "the button did not change colour");
+            Check(shell.MicBackground == "MicOnBg", "the button did not change colour");
             Check(shell.MicCommand.CanExecute(null), "a listening button must stay clickable to stop");
             Check(SaysStop(shell.VoiceHint), $"the hint does not say how to stop: {shell.VoiceHint}");
 
@@ -3953,7 +4062,7 @@ internal static partial class Program
             Check(!shell.IsListening, "the second press did not stop listening");
             Check(source.VoiceCancelled, "the recogniser was never cancelled");
             Check(shell.MicGlyph == "\uE720", "the button did not go back to the microphone");
-            Check(shell.MicBackground == "Transparent", "the colour did not go back");
+            Check(shell.MicBackground == "NoFill", "the colour did not go back");
             Check(!shell.HasVoiceHint, $"stopping by hand should say nothing (user test 12-06, #17): {shell.VoiceHint}");
             Check(shell.InputText.Length == 0, "a stopped capture added text anyway");
         });
@@ -4411,8 +4520,8 @@ internal static partial class Program
             Check(chips.Count > 0 && chips.All(c => ToolTip.GetTip(c) is string { Length: > 0 }), "a month chip has no whole-name note");
             vm.Navigate(NavPage.Today);
             Pump();
-            var stripChips = w.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("stripChip") && b.IsEffectivelyVisible).ToList();
-            Check(stripChips.Count > 0 && stripChips.All(c => ToolTip.GetTip(c) is string { Length: > 0 }), "a strip entry has no whole-name note");
+            var stripChips = w.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("stripEntry") && b.IsEffectivelyVisible).ToList();
+            Check(stripChips.Count > 0 && stripChips.All(c => ToolTip.GetTip(c) is Control && ((StripEntry)c.DataContext!).FullTip.Contains(((StripEntry)c.DataContext!).Title)), "a strip entry has no whole-name note");
         });
 
         Test("plan_guidance_chip_and_friday_afternoon", (vm, w) =>
@@ -4742,6 +4851,7 @@ internal static partial class Program
             var storage = shell.Settings.Storage;
             storage.DataRootText = "D:\\made-up-data";
             storage.ApplyDataRootCommand.Execute(null);
+            PumpUntil(() => storage.HasStatus && source.DataRootsAsked.Count == 1, "the copy to start"); // the folder is looked at first (design 49, 5-4)
             Pump();
             Check(storage.IsCopying && !storage.ApplyDataRootCommand.CanExecute(null), "the copy does not show it runs, or the button can be pressed again");
             Check(storage.Status == string.Format(Localizer.Get("Settings.Storage.Copying"), 45), $"the copy's progress is not shown: {storage.Status}");
@@ -5091,6 +5201,7 @@ internal static partial class Program
         CalendarTests();
         // ---- models (design 04): Program.Models.cs ----
         ModelTests();
+        CloudAccountTests(); // design 45, 1-4: Program.CloudAccounts.cs
         // ---- request routes, the guide, the AI notes' records (design 05): Program.Routes.cs ----
         RouteTests();
         GuideChipTests();
@@ -5098,10 +5209,18 @@ internal static partial class Program
         ChipTests(); // [C09] design 22, R20
         MailTodayTests();
         ImportantSenderTests();
+        IconTests();
         MailReportTests();
+        MailWebTests(); // review 12-24
         ReminderDoneTests();
         LinkTests();
+        PlaceTests(); // design 48, 4-10: Program.Place.cs
+        PortalChatTests(); // design 48, 4-8: Program.PortalChat.cs
+        UpgradeCopyTests(); // 12-19, pending line 1565: Program.UpgradeCopy.cs
+        UndoTests(); // design 48, 4-3: Program.Undo.cs
+        NoticeTests(); // design 48, 4-4: Program.Notices.cs
         ReaderQuickTests();
+        ExamHintTests(); // design 47, 3-2
         AvatarTests();
         ReaderKeyTests();
         WaitingTests();
@@ -5111,6 +5230,14 @@ internal static partial class Program
         FlowTests(); // design 33, N2
         TodayRoomTests(); // 12-10 window-size rulings
         ReminderFoldTests(); // 12-10 walk-through ruling
+        ReminderStayTests(); // user, 12-24: an important card waits
+        ReminderCoverTests(); // line C, 12-19: the reminder list under the cards, the folded button over To confirm's title
+        WindowWalkTests(); // 12-23, what the walk through the real window found
+        WalkTests(); // 12-24, the walk through the course version: Program.Walk.cs
+        PagesWalkTests(); // 12-24, the walk through the packed program: Program.PagesWalk.cs
+        LanguageLeftTests(); // 12-24, what was said before the language changed: Program.LanguageLeft.cs
+        InterfaceShellTests(); // 12-24, line J: the look of the shell's pages
+        KeptWordsTests(); // 12-23, what the review found: words that were lost, buttons that meant something else
         ReaderSmallTests(); // 12-10 walk-through ruling, intensive reading
         PlanIssueTests();
         CardRawTests();
@@ -5123,14 +5250,26 @@ internal static partial class Program
         MoveClashTests(); // C19 step 6b, design 31 R8b: Program.MoveClash.cs
         DayMarkTests(); // design 58: Program.DayMarks.cs
         StripTitleTests(); // open item 606: Program.StripTitle.cs
+        StripEditTests(); // user 12-24, design 62: Program.StripEdit.cs
         ChatCardTests(); // C12, design 22 4.1 and 7.2, design 40 section 3: Program.ChatCard.cs
+        ConversationTests(); // design 32
         SearchTests();
+        RevealTests(); // design 46, 2-2: Program.Reveal.cs
+        DecisionButtonTests(); // user 12-17: Program.DecisionButtons.cs
+        SearchListOverRemindersTests(); // 12-17 real-window check: Program.SearchOverReminders.cs
+        ReimportTests(); // design 46, 2-3: Program.Reimport.cs
+        LectureTests(); // design 47, 3-7: Program.Lectures.cs
+        KnowledgeFilterTests(); // design 46, 2-3 R6: Program.KnowledgeFilters.cs
         CanvasTests();
         CalendarTailTests();
+        CalendarExportTests(); // design 49, 6.4
+        CoursePlanTests(); // design 48, 4-1
+        TimetableTests(); // design 48, 4-2
         LegendHeldTests();
         UserTest1Tests();
         ReaderColumnsTests();
         ReviewFix1207Tests();
+        ReviewFix1223Tests();
         TranslateTests();
         A2Tests(); // design 23, 7.2: Program.Translate.cs
         UserTest1207Tests();
@@ -5140,18 +5279,39 @@ internal static partial class Program
         HintTests(); // design 27, R60-R62
         NamingTests(); // design 27, R10-R13
         EvidenceTests(); // design 27, R20-R31
+        EvidenceCrossTests(); // design 43
+        TextbookTests(); // design 46, 2-4
         NotesExportTests(); // design 27, R40-R47
         ReaderLanguageTests(); // design 23, S10
         ModelListTests(); // design 39, Z13c and Z7 R6
+        OldDataTests(); // design 50, C9
         QuitTests(); // design 21, Y4, Y5
+        NoteTests(); // the notes card and its editor: Program.Notes.cs
+        UpdateTests(); // line Q, 12-23: Program.Updates.cs
+        DataFolderTests();
         FoldTests(); // design 54
+        MailFileTests(); // design 55, step 4
+        MailFilesListTests(); // design 55, step 5
+        MailDateTests(); // design 55, step 6
+        MailFindDatesTests(); // design 55, step 6b (R17)
+        MailMarksTests(); // design 55, step 6c (R18, R19)
+        MailFiveTests(); // design 48, 4-6: Program.MailFive.cs
+        MailCloudLinkTests(); // design 55, step 7 (R26)
+        MailFileAnswerTests(); // design 61, R3
+        NotifyTests(); // design 45, 1-3
+        ShortcutTests(); // design 45, 1-7 D
+        SoftwareTests(); // design 45, 1-7 B
+        OfflineTests(); // design 45, 1-7 C
+        StorageTests(); // design 45, 1-7 A
+        DataMoveTests(); // design 49, 5-4
+        SecondPressTests(); // 53 #11 for the whole window (Fable 12-17 06:20)
         AvatarRotateTests(); // design 21, Y6
         PageFailTests(); // design 21, Y7
         ButtonRoleTests(); // design 24, 3.3
         WideTests(); // design 24, R2f2
         MapLanguageTests(); // design 27, P2-b
         MapTranslateTests(); // 12-10 ruling on P2-b
-        LangKeyCountTests(); // 12-10, merge check
+        LangKeyCountTests(); MalayTests(); // 12-10, merge check
         HighlightTests(); // design 27, P2-a
         TypedCompareTests(); // design 27, 10.3
         RereadTests(); // design 27, 10.8
@@ -5172,11 +5332,20 @@ internal static partial class Program
         PolishP2Tests();
         StudyKnowledgeTests();
         RawMaterialTests();
+        SmoothTests(); // 12-23, a first-time student's walk: Program.Smooth.cs
         PortalReadLinesTests();
         SpeechUiTests(); // design 29: Program.Speech.cs
+        ReaderConvertTests(); // 12-24: Word and PowerPoint files, Program.ReaderConvert.cs
+        DownloadUiTests(); // design 60, section 7 items 6 and 7: Program.Downloads.cs
         CutOffTests(); // design 25, T6
         KnowledgeRowFitTests(); // design 25, S7: the knowledge row (line B)
+        NoteVersionTests(); // design 47, 3-5: Program.NoteVersions.cs
+        PlanWeekTests(); // design 47, 3-4: Program.PlanWeeks.cs
+        ReadingQuizTests(); // design 47, 3-2 R5
+        PracticeTests(); // design 47, 3-1: Program.Practice.cs
+        QuickCardTests(); // design 47, 3-3: Program.QuickCards.cs
 
+        Console.WriteLine($"RAN {_ran} OF {_seen}");
         Console.WriteLine(_failures == 0 ? "ALL PASS" : $"{_failures} FAILURE(S)");
         return _failures == 0 ? 0 : 1;
     }
@@ -5222,16 +5391,31 @@ internal static partial class Program
     /// <summary>Run only the tests whose names start with this (for the deliberate-breakage runs).</summary>
     private static readonly string? Only = Environment.GetEnvironmentVariable("CC_UI_TESTS_ONLY");
 
+    /// <summary>Run one part of the tests, as in "2/6". Every test is in exactly one part, so the parts can run side by side.</summary>
+    private static readonly int[]? Part = Environment.GetEnvironmentVariable("CC_UI_TESTS_PART") is { Length: > 0 } part ? part.Split('/').Select(int.Parse).ToArray() : null;
+    private static int _seen, _ran;
+
     private static void Test(string name, Action<ShellViewModel, ShellWindow> body,
         int width = 1280, int height = 720)
     {
         if (!string.IsNullOrEmpty(Only) && !Only.Split(',').Any(o => name.StartsWith(o.Trim(), StringComparison.Ordinal))) return;
+        if (_seen++ % (Part?[1] ?? 1) != (Part?[0] ?? 1) - 1) return;
+        _ran++;
 
+        // a double click whose second press came too late on a busy computer is made again, in a fresh window (SlowDoubleClick)
+        for (var tries = 1; !RunOnce(name, body, width, height, tries < 6); tries++) Console.WriteLine($"again {name}: the second press came too late to be a double click");
+    }
+
+    /// <summary>One run of a test; false when it has to be run again (only while <paramref name="mayRepeat"/>).</summary>
+    private static bool RunOnce(string name, Action<ShellViewModel, ShellWindow> body, int width, int height, bool mayRepeat)
+    {
         // Every test starts from English so the order of tests cannot matter.
         Localizer.SetLanguage(Localizer.English);
 
+        SlowDoubleClick = false;
         var vm = new ShellViewModel();
         var window = new ShellWindow(vm) { Width = width, Height = height };
+        WatchLayout(window);
         window.Show();
         Pump();
 
@@ -5242,14 +5426,17 @@ internal static partial class Program
         }
         catch (Exception ex)
         {
+            if (SlowDoubleClick && mayRepeat) return false;
             _failures++;
-            Console.WriteLine($"FAIL {name}: {ex.Message}");
+            Console.WriteLine($"FAIL {name}: {ex.Message}" + (ex.InnerException is { } inner ? " <- " + inner : string.Empty) + (Environment.GetEnvironmentVariable("CC_TEST_STACK") is null ? string.Empty : Environment.NewLine + ex.StackTrace));
         }
         finally
         {
             window.Close();
             Pump();
         }
+
+        return true;
     }
 
     /// <summary>Keys declared in any resource dictionary file (x:Key).</summary>
@@ -5410,7 +5597,11 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public int NewConversations { get; private set; }
 
-    public void NewConversation() => NewConversations++;
+    public void NewConversation()
+    {
+        NewConversations++;
+        Talks?.NewConversation();
+    }
 
     public List<TaskEntry> TaskList { get; } = [];
 
@@ -5467,7 +5658,8 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public string? ChoiceRefusal { get; set; }
 
-    public Task<IReadOnlyList<ModelRoleRow>> ModelRolesAsync(bool probe = true) => Task.FromResult<IReadOnlyList<ModelRoleRow>>(RolesAnswer.ToList());
+    public Task<IReadOnlyList<ModelRoleRow>> ModelRolesAsync(bool probe = true) =>
+        RolesGate?.Task ?? Task.FromResult<IReadOnlyList<ModelRoleRow>>(RolesAnswer.ToList());
 
     public Task<string?> SetModelChoiceAsync(string role, string key)
     {
@@ -5515,7 +5707,7 @@ internal sealed partial class RecordingSource : IShellDataSource
     private bool Decided(string? reference) =>
         reference is not null && Confirmed.Concat(Ignored).Any(c => c.Ref == reference);
     public List<CardItem> Ignored { get; } = [];
-    public List<(CardItem Item, string Text)> Edited { get; } = [];
+    public List<(CardItem? Item, string Text)> Edited { get; } = [];
 
     public IReadOnlyList<ReminderItem> Today() => [new("ordinary", false), new("urgent", true)];
 
@@ -5577,19 +5769,36 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public string? IncomingIgnored(CardItem item)
     {
+        if (IgnoreThrows is not null) throw IgnoreThrows;
         Ignored.Add(item);
         PortalRows.Remove(item);
         ExtraRows.Remove(item);
         return null;
     }
 
-    public void NoteEdited(CardItem item, string text) => Edited.Add((item, text));
+    /// <summary>What saving a note answers: null when it is stored.</summary>
+    public string? NoteFailure { get; set; }
+
+    public string? NoteEdited(CardItem? item, string text)
+    {
+        if (NoteFailure is null) Edited.Add((item, text));
+        return NoteFailure;
+    }
+
+    /// <summary>Set: ignoring fails the way an unwritable database does.</summary>
+    public Exception? IgnoreThrows { get; set; }
 
     public Task<string?> AskAsync(string instruction) => Task.FromResult<string?>(null);
 
     public string LocalModelStatus() => "qwen2.5:7b（内置）";
 
     public int InstallCalls { get; private set; }
+
+    /// <summary>Design 50, C6: a download that reports this much and then waits until it is cancelled (null: it finishes at once).</summary>
+    public double? HeldAt { get; set; }
+
+    /// <summary>What the store says when 「取消下载」 stopped it.</summary>
+    public const string StoppedByStudent = "stub: cancelled";
 
     public string? InstallBuiltIn(IProgress<double> progress)
     {
@@ -5609,7 +5818,7 @@ internal sealed partial class RecordingSource : IShellDataSource
     public bool Gpu { get; private set; }
 
     public (string Model, string Url, bool Configured) CloudSettings() =>
-        (CloudModel ?? string.Empty, CloudUrl ?? string.Empty, CloudModel is not null);
+        CurrentAccount is { } account ? (account.Model, account.Url, true) : (CloudModel ?? string.Empty, CloudUrl ?? string.Empty, CloudModel is not null);
 
     public string? CloudModel { get; private set; }
     public string? CloudUrl { get; private set; }
@@ -5672,6 +5881,9 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public int MailReadCalls { get; private set; }
 
+    /// <summary>A read that breaks before anything is recorded.</summary>
+    public Exception? MailReadThrows { get; set; }
+
     /// <summary>Holds a read until it is set.</summary>
     public TaskCompletionSource? MailReadGate { get; set; }
 
@@ -5683,10 +5895,20 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public MailStatusInfo MailStatus() => MailStatusAnswer;
 
+    /// <summary>Design 48, 4-6 e: the running read's progress, for the test to report on.</summary>
+    public IProgress<(int Done, int Total)>? MailProgress;
+
+    public Task<MailReadResult> MailReadAsync(bool recheck, IProgress<(int Done, int Total)> progress, CancellationToken ct = default)
+    {
+        MailProgress = progress;
+        return MailReadAsync(ct);
+    }
+
     public async Task<MailReadResult> MailReadAsync(CancellationToken ct = default)
     {
         MailReadCalls++;
         if (MailReadGate is { } gate) await gate.Task;
+        if (MailReadThrows is { } broken) throw broken;
         MailStatusAnswer = MailStatusAnswer with { LastRead = MailReadAnswer };
         return MailReadAnswer;
     }
@@ -5743,7 +5965,20 @@ internal sealed partial class RecordingSource : IShellDataSource
         return true;
     }
 
-    public (bool Ok, string Message) TestEmailAccount(string address) => (true, "connected (fake)");
+    /// <summary>Design 44: what the next test of a mail account comes to.</summary>
+    public MailAccountTest MailTest = new(MailProblem.None, 12);
+
+    public Task<MailAccountTest>? MailTestWaits;
+
+    public Task<MailAccountTest> TestEmailAccountAsync(string address) => MailTestWaits ?? Task.FromResult(MailTest);
+
+    public IReadOnlyList<MailProviderInfo> MailProviders() => [new("Gmail", "imap.gmail.com", 993, "gmail.com"), new("QQ Mail", "imap.qq.com", 993, "qq.com")];
+
+    public bool MailNote;
+
+    public bool MailAccountsNote() => MailNote;
+
+    public void DismissMailAccountsNote() => MailNote = false;
 
     public string ImportEmailAccounts() => "imported 1";
 
@@ -5793,12 +6028,22 @@ internal sealed partial class RecordingSource : IShellDataSource
 
     public List<string> Languages { get; } = [];
 
-    public void LanguageChanged(string culture) => Languages.Add(culture);
+    /// <summary>Set: the choice cannot be stored.</summary>
+    public Exception? LanguageThrows { get; set; }
+
+    public void LanguageChanged(string culture)
+    {
+        if (LanguageThrows is not null) throw LanguageThrows;
+        Languages.Add(culture);
+    }
     public IReadOnlyList<string> WebAllowedDomains() => WebDomains;
 
     public int WebFetches { get; private set; }
 
-    public string FetchWebNow() { WebFetches++; return "read 2 pages, 1 pending"; }
+    /// <summary>Holds the read of the web pages until it is set.</summary>
+    public ManualResetEventSlim? WebFetchHold { get; set; }
+
+    public string FetchWebNow() { WebFetches++; WebFetchHold?.Wait(TimeSpan.FromSeconds(20)); return "read 2 pages, 1 pending"; }
     public List<string> WebDomains { get; } = [];
     public string? AllowWebDomain(string domain) { WebDomains.Add(domain); return null; }
     public string? RevokeWebDomain(string domain) { WebDomains.Remove(domain); return null; }
@@ -5883,7 +6128,7 @@ internal sealed partial class RecordingSource : IShellDataSource
         return (ToItem(Drafts.Count - 1), null);
     }
 
-    public IReadOnlyList<ReviewItem> ReviewItems() => Drafts.Select((_, i) => ToItem(i)).ToList();
+    public IReadOnlyList<ReviewItem> ReviewItems() => Drafts.Select((_, i) => Marked(ToItem(i))).ToList(); // Marked: Program.Reimport.cs
 
     private ReviewItem ToItem(int i)
     {
@@ -5911,9 +6156,7 @@ internal sealed class RefusingSource : IShellDataSource
 
     public string? IncomingIgnored(CardItem item) => "refused by the store";
 
-    public void NoteEdited(CardItem item, string text)
-    {
-    }
+    public string? NoteEdited(CardItem? item, string text) => "refused by the store";
 
     public Task<string?> AskAsync(string instruction) => Task.FromResult<string?>(null);
 
@@ -5962,7 +6205,7 @@ internal sealed class RefusingSource : IShellDataSource
 
     public bool RemoveEmailAccount(string address) => false;
 
-    public (bool Ok, string Message) TestEmailAccount(string address) => (false, "refused");
+    public Task<MailAccountTest> TestEmailAccountAsync(string address) => Task.FromResult(new MailAccountTest(MailProblem.ServerUnreachable));
 
     public string ImportEmailAccounts() => "refused";
 
@@ -6069,7 +6312,31 @@ internal sealed class StubReader : IReaderService
 
     public int PageCount => 5;
 
-    public string? Open(string path) => OpenFailure;
+    public string? Open(string path)
+    {
+        Opened.Add(path);
+        return OpenFailure;
+    }
+
+    public List<string> Opened { get; } = [];
+
+    /// <summary>12-24: files that Word or PowerPoint turns into a PDF first. The turning waits for the gate and gives this result.</summary>
+    public Func<string, string?>? ConvertsWithProgram { get; set; }
+
+    public ManualResetEventSlim ConvertGate { get; } = new(false);
+
+    public string? ConvertFailure { get; set; }
+
+    public int ConvertThread { get; private set; }
+
+    public string? ConvertsWith(string path) => ConvertsWithProgram?.Invoke(path);
+
+    public string? Convert(string path)
+    {
+        ConvertThread = Environment.CurrentManagedThreadId;
+        ConvertGate.Wait(TimeSpan.FromSeconds(20));
+        return ConvertFailure;
+    }
 
     public ReaderPageImage Render(int page, int targetWidth) => new(new byte[40 * 40 * 4], 40, 40);
 

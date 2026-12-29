@@ -10,7 +10,7 @@ public enum PortalItemState { Seen, Waiting, InTasks, NotTaken }
 public sealed record PortalLocalItem(string Course, PortalEventKind Kind, string Title, string Due, string? Time, PortalItemState State);
 
 /// <summary>What the last reads left on this computer: no network is touched to build it.</summary>
-public sealed record PortalLocalView(PortalReadRow? LastRead, IReadOnlyList<PortalLocalItem> Upcoming, IReadOnlyList<string> WaitingFiles, int WaitingCards);
+public sealed record PortalLocalView(PortalReadRow? LastRead, IReadOnlyList<PortalLocalItem> Upcoming, IReadOnlyList<string> WaitingFiles, int WaitingCards, bool ReadBefore = false);
 
 public sealed partial class PortalService
 {
@@ -31,7 +31,8 @@ public sealed partial class PortalService
                 : PortalItemState.Seen))
             .ToList();
         var files = waiting.Where(w => w.Kind == PortalStagedKind.File).Select(w => w.Title).ToList();
-        return new PortalLocalView(last, items, files, waiting.Count);
+        // the read rows go after 90 days, what was read stays: with any of it here, "never read on this computer" would be false
+        return new PortalLocalView(last, items, files, waiting.Count, waiting.Count > 0 || _ledger.Upcoming("0001-01-01", 1).Count > 0);
     }
 }
 
@@ -57,9 +58,12 @@ public static class PortalTools
         var lines = new List<string>();
         lines.Add(view.LastRead is { } last
             ? PromptLanguage.L($"上次读取门户：{Day(last.StartedAt.LocalDateTime)} {last.StartedAt.LocalDateTime:HH:mm}，读了 {last.PagesRead} 页。",
-                $"Last portal read: {Day(last.StartedAt.LocalDateTime)} {last.StartedAt.LocalDateTime:HH:mm}, {last.PagesRead} pages.")
-            : PromptLanguage.L("这台电脑上还没有读过学校门户（要先在 设置 › 学校门户 里登录并读取）。",
-                "The school portal has not been read on this computer yet (sign in and read it in Settings › School portal first)."));
+                $"Last portal read: {Day(last.StartedAt.LocalDateTime)} {last.StartedAt.LocalDateTime:HH:mm}, {last.PagesRead} pages.",
+                $"Bacaan portal terakhir: {Day(last.StartedAt.LocalDateTime)} {last.StartedAt.LocalDateTime:HH:mm}, {last.PagesRead} halaman.")
+            : view.ReadBefore
+                ? PromptLanguage.L($"最近 {PortalReadLog.KeepDays} 天没有读过门户，下面是更早读到的。", $"The portal has not been read in the last {PortalReadLog.KeepDays} days; below is what earlier reads found.",
+                    $"Portal tidak dibaca dalam {PortalReadLog.KeepDays} hari kebelakangan ini; yang berikut ditemui dalam bacaan terdahulu.")
+                : NeverRead());
 
         if (view.Upcoming.Count == 0)
             lines.Add(PromptLanguage.L("读到的内容里，今天以后没有要交的作业或测验。", "Nothing to hand in and no test from today on in what was read."));
@@ -89,6 +93,12 @@ public static class PortalTools
             lines.Add(PromptLanguage.L("其中课件：", "Course files among them: ") + string.Join(PromptLanguage.L("、", ", "), view.WaitingFiles.Take(5)));
         return string.Join('\n', lines);
     }
+
+    private static string NeverRead() => PromptLanguage.L("这台电脑上还没有读过学校门户（要先在 设置 › 学校门户 里登录并读取）。",
+        "The school portal has not been read on this computer yet (sign in and read it in Settings › School portal first).");
+
+    /// <summary>Design 50, A7: the lookup says that nothing was ever read here.</summary>
+    public static bool SaysNeverRead(string status) => (status ?? string.Empty).StartsWith(NeverRead(), StringComparison.Ordinal);
 
     private static readonly System.Text.RegularExpressions.Regex PortalWord = new(@"门户|\bportal\b|(?<![a-z])e-?learn",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -120,7 +130,7 @@ public static class PortalTools
         "(School portal: the program just looked up what is stored on this computer with portal.status; answer from it and add nothing that is not listed)\n" + status);
 
     private static string Day(DateTime d) =>
-        PromptLanguage.L(d.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN")), d.ToString("ddd d MMM", CultureInfo.GetCultureInfo("en-US")));
+        PromptLanguage.L(d.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN")), d.ToString("ddd d MMM", CultureInfo.GetCultureInfo("en-US")), MalayDates.Day(d));
 
     private sealed class StatusTool(PortalService portal, Func<DateTime> now) : ITool
     {
@@ -160,7 +170,7 @@ public static class PortalTools
             catch (Exception ex)
             {
                 // the host answers in values; a throw is "that did not work", never a crash of the turn
-                sentence = PromptLanguage.L($"这次没能读取门户（{ex.GetType().Name}）。", $"The portal could not be read this time ({ex.GetType().Name}).");
+                sentence = PromptLanguage.L($"这次没能读取门户（{ex.GetType().Name}）。", $"The portal could not be read this time ({ex.GetType().Name}).", $"Portal tidak dapat dibaca kali ini ({ex.GetType().Name}).");
             }
 
             var at = now();

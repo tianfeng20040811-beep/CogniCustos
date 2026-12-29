@@ -60,10 +60,12 @@ public sealed class FallbackModelProvider : IModelProvider
         {
             var seconds = Math.Max(1, (int)Math.Ceiling((until - _router.Clock()).TotalSeconds));
             reason = cloud
-                ? PromptLanguage.A($"云端模型 {Primary.Id} 刚才连不上，{seconds} 秒内先不再尝试",
-                    $"the cloud model {Primary.Id} failed a moment ago and is not retried for {seconds} seconds")
-                : PromptLanguage.A($"本机模型 {Primary.Id} 刚才没有回答，{seconds} 秒内先不再尝试",
-                    $"the local model {Primary.Id} failed a moment ago and is not retried for {seconds} seconds");
+                ? PromptLanguage.A(PlainErrors.Model(Primary.Id) + $"刚才连不上，{seconds} 秒内先不再尝试",
+                    PlainErrors.Model(Primary.Id) + $" failed a moment ago and is not retried for {seconds} seconds",
+                    PlainErrors.Model(Primary.Id) + $" gagal sebentar tadi dan tidak akan dicuba lagi selama {seconds} saat")
+                : PromptLanguage.A(PlainErrors.Model(Primary.Id) + $"刚才没有回答，{seconds} 秒内先不再尝试",
+                    PlainErrors.Model(Primary.Id) + $" failed a moment ago and is not retried for {seconds} seconds",
+                    PlainErrors.Model(Primary.Id) + $" gagal sebentar tadi dan tidak akan dicuba lagi selama {seconds} saat");
         }
         else if (cloud && turn?.LocalRequested == true)
         {
@@ -78,7 +80,7 @@ public sealed class FallbackModelProvider : IModelProvider
             var started = DateTimeOffset.Now;
             try
             {
-                var text = await Primary.CompleteAsync(system, user, cloud ? link.Token : ct).ConfigureAwait(false);
+                var text = await ModelCalls.FitAsync(Primary, system, user, cloud ? link.Token : ct).ConfigureAwait(false);
                 _router.Evidence.Record(Primary.Id, new ModelEvidence(true, "answered", DateTimeOffset.Now, Elapsed(started), ""));
                 return new ModelReply(text, Primary, null);
             }
@@ -101,14 +103,16 @@ public sealed class FallbackModelProvider : IModelProvider
             {
                 firstFailure = ex;
                 _router.Rest(Primary);
-                _router.Evidence.Record(Primary.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, Elapsed(started), Short(ex.Message)));
+                _router.Evidence.Record(Primary.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, Elapsed(started), Short(PlainErrors.Say(ex))));
                 reason = cloud
                     ? ex is TimeoutException
-                        ? PromptLanguage.A($"云端模型 {Primary.Id} 45 秒没有回答", $"the cloud model {Primary.Id} gave no answer in 45 seconds")
-                        : PromptLanguage.A($"云端模型 {Primary.Id} 这次没有连上（" + Short(ex.Message) + "）",
-                            $"the cloud model {Primary.Id} could not be reached this time (" + Short(ex.Message) + ")")
-                    : PromptLanguage.A($"本机模型 {Primary.Id} 这次没有回答（" + Short(ex.Message) + "）",
-                        $"the local model {Primary.Id} did not answer this time (" + Short(ex.Message) + ")");
+                        ? PromptLanguage.A(PlainErrors.Model(Primary.Id) + $"45 秒没有回答", PlainErrors.Model(Primary.Id) + $" gave no answer in 45 seconds", PlainErrors.Model(Primary.Id) + $" tidak memberikan jawapan dalam masa 45 saat")
+                        : PromptLanguage.A(PlainErrors.Model(Primary.Id) + $"这次没有连上（" + Short(PlainErrors.Say(ex)) + "）",
+                            PlainErrors.Model(Primary.Id) + $" could not be reached this time (" + Short(PlainErrors.Say(ex)) + ")",
+                    PlainErrors.Model(Primary.Id) + $" tidak dapat dihubungi kali ini (" + Short(PlainErrors.Say(ex)) + ")")
+                    : PromptLanguage.A(PlainErrors.Model(Primary.Id) + $"这次没有回答（" + Short(PlainErrors.Say(ex)) + "）",
+                        PlainErrors.Model(Primary.Id) + $" did not answer this time (" + Short(PlainErrors.Say(ex)) + ")",
+                    PlainErrors.Model(Primary.Id) + $" tidak menjawab kali ini (" + Short(PlainErrors.Say(ex)) + ")");
             }
             finally
             {
@@ -123,7 +127,7 @@ public sealed class FallbackModelProvider : IModelProvider
             var started = DateTimeOffset.Now;
             try
             {
-                var text = await local.CompleteAsync(system, user, ct).ConfigureAwait(false);
+                var text = await ModelCalls.FitAsync(local, system, user, ct).ConfigureAwait(false);
                 _router.Evidence.Record(local.Id, new ModelEvidence(true, "answered", DateTimeOffset.Now, Elapsed(started), ""));
                 return new ModelReply(text, local, reason);
             }
@@ -136,14 +140,15 @@ public sealed class FallbackModelProvider : IModelProvider
                 localFailure = ex;
                 // a local model that fails rests too, so the next question goes to the one after it (B2)
                 _router.Rest(local);
-                _router.Evidence.Record(local.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, Elapsed(started), Short(ex.Message)));
+                _router.Evidence.Record(local.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, Elapsed(started), Short(PlainErrors.Say(ex))));
             }
         }
 
         // nothing answered: say what was tried, in one message
         throw new InvalidOperationException(PromptLanguage.L(
-            reason + "，本地模型也没有回答" + (localFailure is null ? "" : "（" + Short(localFailure.Message) + "）") + "。",
-            reason + ", and the local model did not answer either" + (localFailure is null ? "" : " (" + Short(localFailure.Message) + ")") + "."),
+            reason + "，本机模型也没有回答" + (localFailure is null ? "" : "（" + Short(PlainErrors.Say(localFailure)) + "）") + "。",
+            reason + ", and the local model did not answer either" + (localFailure is null ? "" : " (" + Short(PlainErrors.Say(localFailure)) + ")") + ".",
+                    reason + ", dan model tempatan juga tidak menjawab" + (localFailure is null ? "" : " (" + Short(PlainErrors.Say(localFailure)) + ")") + "."),
             firstFailure ?? localFailure);
     }
 
@@ -207,24 +212,73 @@ public static class ModelCalls
         var started = DateTimeOffset.Now;
         try
         {
-            string text;
-            try
-            {
-                text = await provider.CompleteAsync(system, user, ct).ConfigureAwait(false);
-            }
-            catch (PromptTooLongException tooLong) when (Shorter(user, tooLong) is { } shorter)
-            {
-                // design 04, G13: the built-in model's window is small; the request part is cut once to fit and asked again
-                text = await provider.CompleteAsync(system, shorter, ct).ConfigureAwait(false);
-            }
+            var text = await FitAsync(provider, system, user, ct).ConfigureAwait(false);
             if (provider is not StandbyModelProvider)
                 router?.Evidence.Record(provider.Id, new ModelEvidence(true, "answered", DateTimeOffset.Now, (long)(DateTimeOffset.Now - started).TotalMilliseconds, ""));
             return new ModelReply(text, provider, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutboundRefusedException)
         {
-            router?.Evidence.Record(provider.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, (long)(DateTimeOffset.Now - started).TotalMilliseconds, ex.Message));
+            router?.Evidence.Record(provider.Id, new ModelEvidence(false, "answered", DateTimeOffset.Now, (long)(DateTimeOffset.Now - started).TotalMilliseconds, PlainErrors.Say(ex)));
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Design 27, R28 and design 33, R17: like <see cref="CompleteAsync"/>, for a call that has only so long.
+    /// <paramref name="limit"/> is the caller's own token with the time on it. A model that hands its answer over in pieces
+    /// gives what had come when the time ran out (Cut); any other model gives nothing then. A model that gives up on its own
+    /// time limit counts the same. A cancel by the student (<paramref name="ct"/>) is thrown.
+    /// </summary>
+    public static async Task<(string Text, bool Cut)> CompleteWithinAsync(IModelProvider provider, string system, string user,
+        CancellationToken limit, CancellationToken ct)
+    {
+        var came = new System.Text.StringBuilder();
+        async Task<string> Ask(string request)
+        {
+            lock (came) came.Clear();
+            var text = await ((IStreamingModelProvider)provider).CompleteAsync(system, request, piece => { lock (came) came.Append(piece); }, limit).ConfigureAwait(false);
+            limit.ThrowIfCancellationRequested(); // a model that ends quietly when it is stopped has not finished either
+            return text;
+        }
+
+        try
+        {
+            if (provider is not IStreamingModelProvider) return ((await CompleteAsync(provider, system, user, limit).ConfigureAwait(false)).Text, false);
+            try
+            {
+                return (await Ask(user).ConfigureAwait(false), false);
+            }
+            catch (PromptTooLongException tooLong) when (Shorter(user, tooLong) is { } shorter)
+            {
+                return (await Ask(shorter).ConfigureAwait(false), false);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            lock (came) return (came.ToString(), true);
+        }
+    }
+
+    /// <summary>
+    /// Design 04, G13: the built-in model's window is small; the request part is cut to fit and asked again. One cut may not be enough, as the instructions keep
+    /// their size, and the student then read "the prompt needs 5193 tokens" (review 12-23, 3): up to four. The turn is told what was left out.
+    /// </summary>
+    internal static async Task<string> FitAsync(IModelProvider provider, string system, string user, CancellationToken ct)
+    {
+        var sent = user;
+        for (var cut = 0; ; cut++)
+        {
+            try
+            {
+                var text = await provider.CompleteAsync(system, sent, ct).ConfigureAwait(false);
+                if (cut > 0 && AnswerMarks.Current is { } marks) marks.Request = (user, sent);
+                return text;
+            }
+            catch (PromptTooLongException tooLong) when (cut < 4 && Shorter(sent, tooLong) is { } shorter)
+            {
+                sent = shorter;
+            }
         }
     }
 
@@ -244,8 +298,9 @@ public static class ModelCalls
 
     /// <summary>The line put in front of an answer the local model gave instead of the cloud one.</summary>
     public static string FallbackNote(ModelReply reply) => PromptLanguage.A(
-        $"（{reply.FallbackReason}，这次由本机模型 {reply.ServedBy.Id} 回答。）",
-        $"({reply.FallbackReason}; the local model {reply.ServedBy.Id} answered instead.)");
+        $"（{reply.FallbackReason}，这次由{PlainErrors.Model(reply.ServedBy.Id)}回答。）",
+        $"({reply.FallbackReason}; {PlainErrors.Model(reply.ServedBy.Id)} answered instead.)",
+            $"({reply.FallbackReason}; jawapan ini diberikan oleh {PlainErrors.Model(reply.ServedBy.Id)}.)");
 }
 
 /// <summary>One thing a model did that tells whether it works: a test the student asked for, or a real answer.</summary>

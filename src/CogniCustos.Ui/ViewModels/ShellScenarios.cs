@@ -7,7 +7,7 @@ namespace CogniCustos.Ui.ViewModels;
 /// It lives outside the shell on purpose: the shell keeps its production surface, and
 /// this file is the only place that knows about fixture states.
 /// </summary>
-public static class ShellScenarios
+public static partial class ShellScenarios
 {
     /// <summary>Design 08, U20: the states that are another state with the assistant open.</summary>
     private static readonly HashSet<string> WithAssistant = new(StringComparer.Ordinal)
@@ -133,7 +133,13 @@ public static class ShellScenarios
                 vm.ToggleHelpCommand.Execute(null);
                 break;
             case "cards-full":
-                for (var i = 0; i < 12; i++) vm.Cards[2].AddCommand.Execute(null);
+                for (var i = 1; i <= 12; i++)
+                {
+                    vm.Cards[2].AddCommand.Execute(null);
+                    vm.Dialog.EditorText = $"{i}. {Localizer.Get("Demo.Note1")}";
+                    vm.Dialog.Buttons[0].Command.Execute(null);
+                }
+
                 break;
             case "today-list":
                 vm.Today.ToggleList();
@@ -164,6 +170,29 @@ public static class ShellScenarios
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.Navigate(NavPage.Study);
                 break;
+            // design 47, 3-1: practising weak pages: the choice of pages, a gap to fill, a multiple-choice question, a result, the numbers
+            case "practice" or "practice-zh":
+            case "practice-gap" or "practice-gap-zh":
+            case "practice-wrong" or "practice-wrong-zh":
+            case "practice-choice" or "practice-choice-zh":
+            case "practice-done" or "practice-done-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.PractiseSelectedCommand.Execute(null);
+                PractiseTo(vm.Study.Practice, state.Replace("-zh", string.Empty));
+                break;
+            // design 47, 3-3: quick cards: the words to pick, the cards, one opened, the covered test before and after the line, its end
+            case "cards-pick" or "cards-pick-zh":
+            case "cards" or "cards-zh":
+            case "cards-open" or "cards-open-zh":
+            case "cards-cover" or "cards-cover-zh":
+            case "cards-shown" or "cards-shown-zh":
+            case "cards-done" or "cards-done-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Navigate(NavPage.Study);
+                vm.Study.CardsSelectedCommand.Execute(null);
+                CardsTo(vm.Study.Cards, state.Replace("-zh", string.Empty));
+                break;
             // design 06, F7: the knowledge tab with a material's passages, and a search with its marked words
             case "knowledge-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
@@ -175,6 +204,23 @@ public static class ShellScenarios
                 vm.Navigate(NavPage.Study);
                 vm.Study.ShowKnowledgeCommand.Execute(null);
                 vm.Study.Knowledge.Query = "用例";
+                break;
+            // design 47: 3-6 the words put right after dictation, 3-7 recordings on the way, before the start, being read, kept
+            case "voice-fixed": case "voice-fixed-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.AddHeard(VoiceBox.Input, "把狂选取消掉", new VoiceFix("把框选取消掉", [("狂选", "框选")]));
+                break;
+            case "lecture-rows": case "lecture-rows-zh": case "lecture-start": case "lecture-start-zh":
+            case "lecture-read": case "lecture-read-zh": case "lecture-kept": case "lecture-kept-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                LectureShot(vm, state);
+                break;
+            // design 53, row 10: a scan being read, in the dialog and put aside
+            case "knowledge-reading-zh" or "knowledge-reading-en" or "knowledge-aside-zh" or "knowledge-aside-en":
+                vm.SetLanguageCommand.Execute(state.EndsWith("-zh", StringComparison.Ordinal) ? Localizer.Chinese : Localizer.English);
+                vm.Navigate(NavPage.Knowledge);
+                _ = vm.ImportMaterialsAsync([@"D:\Lectures\Week 5 slow scan.pdf"]);
+                if (state.StartsWith("knowledge-aside", StringComparison.Ordinal)) vm.PutImportAsideCommand.Execute(null);
                 break;
             // design 36, 5.3: the other language of a pair for the report's screenshot list
             case "knowledge-en":
@@ -417,6 +463,10 @@ public static class ShellScenarios
             case "dialog-note":
                 OpenFirstRow(vm.Cards[2]);
                 break;
+            case "dialog-note-new" or "dialog-note-new-zh":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.Cards[2].AddCommand.Execute(null);
+                break;
             case "dialog-compose":
                 OpenFirstRow(vm.Cards[2]);
                 Click(vm, primary: false, Localizer.Get("Dialog.AiHandle"));
@@ -435,7 +485,7 @@ public static class ShellScenarios
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 OpenReader(vm);
                 PinReminders(vm, 2);
-                if (state == "reader-reminder-folded-zh") vm.FoldReminders();
+                if (state == "reader-reminder-folded-zh") vm.DueReminders[0].FoldCommand.Execute(null);
                 break;
             // design 08, U20: the profile picture and its menu
             case "search-zh":
@@ -475,12 +525,79 @@ public static class ShellScenarios
                 vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == (state.StartsWith("reader-map", StringComparison.Ordinal) ?ReaderActionIds.MindMap : ReaderActionIds.Explain)))
                     .GetAwaiter().GetResult();
                 break;
+            // design 47, 3-2: under an explanation, and the whole file's list above it
+            case "reader-hints-zh":
+            case "reader-hints-en":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.ClosePanels();
+                vm.Reader.OpenPreview(DemoReaderService.HintsPath);
+                vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
+                vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == ReaderActionIds.Explain)).GetAwaiter().GetResult();
+                vm.Reader.FindHintsCommand.Execute(null);
+                break;
             case "reader-mapview-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 OpenReader(vm);
                 vm.Reader.SelectRectangle(0.10, 0.18, 0.78, 0.36);
                 vm.Reader.RunQuickAsync(vm.Reader.QuickButtons.First(b => b.Id == ReaderActionIds.MindMap)).GetAwaiter().GetResult();
                 vm.Reader.OpenMapCommand.Execute(vm.Reader.Exchanges.LastOrDefault());
+                break;
+            // design 45, 1-3: 提醒设置 as it first opens
+            case "settings-notify-zh":
+            case "settings-notify-en":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.Notifications");
+                break;
+            // design 45, 1-7 D: 快捷键, read only
+            case "settings-shortcuts-zh":
+            case "settings-shortcuts-en":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.Hotkeys");
+                break;
+            // design 45, 1-7 B: 程序详情, with the made-up facts of a packaged copy
+            case "settings-software-zh":
+            case "settings-software-en":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.Software");
+                break;
+            // design 45, 1-7 C: 离线与网络, with made-up facts (a cloud account on, the portal off, two pages)
+            case "settings-offline-zh":
+            case "settings-offline-en":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.Offline");
+                break;
+            // design 45, 1-7 A: 存储与数据 with the made-up sizes (counted at once here, so a picture has them); armed: the AI's records
+            // are one press from clearing, the longest warning on the page
+            case "settings-storage-zh":
+            case "settings-storage-en":
+            case "settings-storage-armed-zh":
+            case "settings-storage-armed-en":
+            // 53 #4 and #23: nothing downloaded (what comes here, one link); many models, one with a long file name
+            case "settings-storage-none-zh":
+            case "settings-storage-none-en":
+            case "settings-storage-many-zh":
+            case "settings-storage-many-en":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                if (vm.Source is DemoShellDataSource storageDemo && (state.Contains("-none", StringComparison.Ordinal) || state.Contains("-many", StringComparison.Ordinal)))
+                    storageDemo.SetDownloadedModels(state.Contains("-none", StringComparison.Ordinal) ? Array.Empty<DownloadedModel>() : DemoShellDataSource.ManyModels);
+                vm.OpenSettingsSection("Section.Storage");
+                vm.CountStorageNow();
+                if (state.Contains("-armed", StringComparison.Ordinal)) vm.Settings.Storage.Row(StorageKind.Process).ActionCommand.Execute(null);
+                break;
+            // design 45, 1-4: the account list, the drop-down in the panel, the old files with a key
+            case { } accounts when accounts.StartsWith("accounts-", StringComparison.Ordinal):
+                CloudAccountScenes.Show(vm, accounts);
+                break;
+            // design 49, 5-4: the question about a folder with data, and 搬到另一台电脑 with what goes along; done: after the copy, a file left out
+            case "settings-move-zh":
+            case "settings-move-en":
+            case "settings-move-done-zh":
+            case "settings-move-done-en":
+                if (state.EndsWith("-zh", StringComparison.Ordinal)) vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.OpenSettingsSection("Section.Storage");
+                vm.CountStorageNow();
+                vm.Settings.Storage.AskToUse(@"E:\CogniCustos-2026-12-23", new DataFolderLook(DataFolderKind.HasData, 42, 1, 16, new DateTime(2026, 12, 22, 21, 5, 0)));
+                if (vm.Source is DemoShellDataSource moveDemo) vm.Settings.Storage.Move.ShowSample(moveDemo, done: state.Contains("-done", StringComparison.Ordinal));
                 break;
             // design 24, 4.1: 通用, after the sample check
             case "settings-general":
@@ -596,6 +713,49 @@ public static class ShellScenarios
                 vm.PlanStudyCommand.Execute(null);
                 vm.StudyPlan.Legend.FirstOrDefault()?.PickColorCommand.Execute(null);
                 break;
+            case "plan-weeks":
+                // design 47, 3-4: two weeks, the second one on screen
+                vm.PlanStudyCommand.Execute(null);
+                PickTwoWeeks(vm);
+                vm.StudyPlan.Week2.PickCommand.Execute(null);
+                break;
+            case "plan-weeks-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                PickTwoWeeks(vm);
+                break;
+            case "plan-weeks-armed-zh":
+                // 「14 天」 pressed once over a waiting draft
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                vm.StudyPlan.Days14.PickCommand.Execute(null);
+                break;
+            case "plan-weeks-clash-zh":
+                // something was added to the calendar in the second week after the draft was made
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                PickTwoWeeks(vm);
+                if (vm.StudyPlan.Plan?.Blocks.FirstOrDefault(b => b.Date.Date >= DateTime.Today.AddDays(7)) is { } later)
+                {
+                    vm.Source.AddCalendarEntry(later.Date, StudyPlanText.Clock(later.Start),
+                        StudyPlanText.Clock(later.Start + TimeSpan.FromHours(1)), Localizer.Get("Demo.Plan.Club"));
+                    vm.StudyPlan.Open();
+                }
+
+                break;
+            case "plan-off-zh":
+                // the quiz was ticked off after the draft was made: its blocks are drawn as left out
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                (vm.Source as DemoShellDataSource)?.DropPlanTask("p3");
+                vm.StudyPlan.Open();
+                break;
+            case "inbox-plan-weeks-zh":
+                vm.SetLanguageCommand.Execute(Localizer.Chinese);
+                vm.PlanStudyCommand.Execute(null);
+                PickTwoWeeks(vm);
+                vm.Navigate(NavPage.Inbox);
+                break;
             case "plan-look-zh":
                 vm.SetLanguageCommand.Execute(Localizer.Chinese);
                 vm.PlanStudyCommand.Execute(null);
@@ -630,13 +790,14 @@ public static class ShellScenarios
     [
         "portal-noseed", "portal-signedout", "portal-signedin", "portal-reading", "portal-done", "portal-nochange",
         "portal-partial", "portal-expired", "portal-offline", "portal-unrecognised", "portal-signout",
+        "portal-nowebview2", "portal-nowebview2-again",
         "inbox-portal", "inbox-portal-download", "dialog-portal-file", "dialog-portal-keep", "home-portal",
         "privacy-portal-log",
     ];
 
     /// <summary>Mail reading (design 11, 6.7): "-zh" Chinese, "-en" English.</summary>
     public static IReadOnlyList<string> MailStates { get; } =
-        ["inbox-mail", "inbox-mail-reading", "inbox-mail-nothing", "inbox-mail-failed", "dialog-mail", "mail-original", "mail-original-html",
+        ["inbox-mail", "inbox-mail-doubt", "inbox-mail-reading", "inbox-mail-nothing", "inbox-mail-failed", "dialog-mail", "mail-original", "mail-original-html",
          "settings-mail", "settings-mail-notset"];
 
     private static bool ApplyMail(ShellViewModel vm, string state)
@@ -646,6 +807,7 @@ public static class ShellScenarios
         if (state.EndsWith("-zh", StringComparison.Ordinal)) { name = state[..^3]; language = Localizer.Chinese; }
         else if (state.EndsWith("-en", StringComparison.Ordinal)) { name = state[..^3]; language = Localizer.English; }
         if (!MailStates.Contains(name) || vm.Source is not DemoShellDataSource demo) return false;
+        demo.ShowMailTags = name == "inbox-mail-doubt"; // design 48, 4-6 d
         if (language is not null) vm.SetLanguageCommand.Execute(language);
         if (vm.Dialog.IsOpen) vm.Dialog.CancelCommand.Execute(null);
 
@@ -660,7 +822,7 @@ public static class ShellScenarios
 
         switch (name)
         {
-            case "inbox-mail":
+            case "inbox-mail" or "inbox-mail-doubt":
                 vm.Navigate(NavPage.Inbox);
                 Read();
                 break;
@@ -735,6 +897,12 @@ public static class ShellScenarios
             case "portal-signedout":
                 demo?.PortalDemoReturning();
                 break;
+            case "portal-nowebview2":
+            case "portal-nowebview2-again":
+                // 45's 1-2: signed out on a computer without WebView2; "-again": 装好了，重新检查 found nothing
+                demo?.PortalDemoReturning();
+                if (demo is not null) demo.PortalNoWebView2 = true;
+                break;
             default:
                 demo?.PortalDemoSignedIn();
                 break;
@@ -748,7 +916,12 @@ public static class ShellScenarios
             case "portal-noseed":
             case "portal-signedout":
             case "portal-signedin":
+            case "portal-nowebview2":
                 OpenSettingsAt(vm, "Section.Portal");
+                break;
+            case "portal-nowebview2-again":
+                OpenSettingsAt(vm, "Section.Portal");
+                vm.Settings.Portal.CheckWebView2Command.Execute(null);
                 break;
             case "portal-reading":
                 // a read that waits after its fifth page: the bar, "已读 5 页（最多 24 页）" and 取消
@@ -824,6 +997,52 @@ public static class ShellScenarios
     {
         var item = vm.Cards[1].Items.FirstOrDefault(i => i.Portal?.Kind == kind);
         item?.Command?.Execute(item);
+    }
+
+    /// <summary>The demo's five cards, up to where the scene's name says.</summary>
+    private static void CardsTo(QuickCardsViewModel cards, string scene)
+    {
+        if (scene == "cards-pick") return;
+        foreach (var word in cards.Words) word.IsPicked = true;
+        cards.MakeCommand.Execute(null);
+        if (scene == "cards-open") cards.Rows[1].IsOpen = true;
+        if (scene is "cards" or "cards-open") return;
+        cards.TestCommand.Execute(null);
+        if (scene == "cards-cover") return;
+        cards.ShowLineCommand.Execute(null);
+        if (scene == "cards-shown") return;
+        for (var i = 0; i < 5; i++)
+        {
+            cards.ShowLineCommand.Execute(null);
+            (i == 2 ? cards.AgainCommand : cards.KnownCommand).Execute(null);
+        }
+    }
+
+    /// <summary>A demo round up to where the scene's name says. Its three questions: a gap, multiple choice, a gap with a number.</summary>
+    private static void PractiseTo(PracticeViewModel practice, string scene)
+    {
+        if (scene == "practice") return;
+        practice.StartCommand.Execute(null);
+        if (scene == "practice-gap") return;
+        practice.Given = scene == "practice-wrong" ? "Coupling" : "cohesion";
+        practice.ShowAnswerCommand.Execute(null);
+        if (scene == "practice-wrong") return;
+        practice.NextCommand.Execute(null);
+        practice.Options[^1].IsPicked = true;
+        if (scene == "practice-choice") return;
+        practice.ShowAnswerCommand.Execute(null);
+        practice.NextCommand.Execute(null);
+        practice.Given = "4";
+        practice.Pass(95);
+        practice.ShowAnswerCommand.Execute(null);
+        practice.NextCommand.Execute(null);
+    }
+
+    /// <summary>「14 天」 over a waiting draft: pressed twice.</summary>
+    private static void PickTwoWeeks(ShellViewModel vm)
+    {
+        vm.StudyPlan.Days14.PickCommand.Execute(null);
+        vm.StudyPlan.Days14.PickCommand.Execute(null);
     }
 
     /// <summary>Click the last suggested block, as the student would, to leave it out.</summary>

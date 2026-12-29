@@ -124,6 +124,9 @@ public sealed class PortalBinViewModel : ObservableObject
     public RelayCommand PurgeAllCommand { get; }
     public RelayCommand ClearCommand { get; }
 
+    /// <summary>After 清除读到的门户内容: what the copy from before an upgrade still has (pending line 2640).</summary>
+    public UpgradeCopyNotice? Copy { get; set; }
+
     /// <summary>Open only for this run (5.2).</summary>
     public bool SetAsideOpen
     {
@@ -179,6 +182,7 @@ public sealed class PortalBinViewModel : ObservableObject
 
     public void RefreshText()
     {
+        Copy?.Reword();
         foreach (var name in new[] { nameof(HasSetAside), nameof(SetAsideHeader), nameof(HasBin), nameof(BinEmpty), nameof(Stored),
                      nameof(StoredPages), nameof(StoredCards), nameof(BinLink) })
             OnPropertyChanged(name);

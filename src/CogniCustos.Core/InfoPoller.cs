@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using CogniCustos.Contracts;
+using CogniCustos.Documents;
 
 namespace CogniCustos.Core;
 
@@ -14,7 +15,17 @@ namespace CogniCustos.Core;
 /// <param name="Folder">Thunderbird: the folder inside the mailbox; a folder source: empty.</param>
 public sealed record FetchedItem(string Kind, string Source, string Title, string Text, string? Url = null,
     string Key = "", string? From = null, DateTime? When = null,
-    ParsedMail? Mail = null, string? AltKey = null, string? Mailbox = null, string? Folder = null);
+    ParsedMail? Mail = null, string? AltKey = null, string? Mailbox = null, string? Folder = null)
+{
+    /// <summary>Design 44: "imap" for a mail read from an account; null: Thunderbird when there is a folder, else the mail folder.</summary>
+    public string? SourceKind { get; init; }
+
+    /// <summary>
+    /// Design 44, R7: set when only the head of a mail read before was fetched. The poller asks for the whole mail when it judges
+    /// it again; null then means it can no longer be had, and the source has counted it.
+    /// </summary>
+    public Func<CancellationToken, Task<FetchedItem?>>? Whole { get; init; }
+}
 
 /// <summary>A place the poller reads from. Web pages and an inbox folder are enough for v1.</summary>
 public interface IInfoSource
@@ -116,15 +127,49 @@ public sealed class InfoKeywords
     };
 
     /// <summary>True when the text states a time range ("09:00 - 11:00"), not one clock time.</summary>
-    public static bool IsRange(string text) => Regex.IsMatch(text ?? string.Empty,
-        @"\d{1,2}[:：]\d{2}\s*(?:" + Ap + @")?\s*[-–~至到]\s*\d{1,2}[:：]\d{2}", RegexOptions.IgnoreCase) // design 39, Z13a R1
-        || MeridiemRange.IsMatch(text ?? string.Empty);
+    public static bool IsRange(string text)
+    {
+        var t = WrittenTimes.OnTheClock(text);
+        return Regex.IsMatch(t, @"\d{1,2}[:：]\d{2}\s*(?:" + Ap + @")?" + Joined + @"\d{1,2}[:：]\d{2}", RegexOptions.IgnoreCase) // design 39, Z13a R1
+               || MeridiemRange.IsMatch(t) || SaidSpan(text) is not null;
+    }
+
+    /// <summary>What joins the two ends of a time range.</summary>
+    private const string Joined = @"\s*(?:[-–—~～至到]+|\b(?:to|till|until|hingga|sehingga|sampai)\b)\s*";
+
+    // design 50, C8: "9点到11点": no 上午 or 下午, and 7 to 12 are read as they are, as one such time is
+    private static readonly Regex BareSpan = new(
+        @"(?<![\d第共这那上中下晚午早晨傍夜凌半])(?<h1>\d{1,2})\s*点(?<m1>半)?\s*(?:到|至|-|–|—|~|～)\s*(?<h2>\d{1,2})\s*点(?<m2>半)?", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Design 50, C8: a time span said with 点, or one that runs past midnight, read as the same words typed in the chat are (design 40,
+    /// R10, R11): "下午2点到4点" is 14:00 to 16:00; "晚上9点到12点", "22:00-2:00" and "10pm to 2am" end at 23:59 that day, with the end
+    /// on the next day in <c>NextDay</c>. The first one in the text; null when there is none.
+    /// </summary>
+    private static (int Index, string Start, string End, string? NextDay)? SaidSpan(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var found = new List<(int Index, string Start, string End, string? NextDay)>();
+        if (SpokenTimes.Backwards(text) is { NextDay: true } late)
+            found.Add((text.IndexOf(late.Text, StringComparison.Ordinal), late.Start, "23:59", late.End));
+        if (SpokenTimes.FindAll(text).FirstOrDefault(f => f.End is not null && f.Text.IndexOfAny(['点', '时']) >= 0) is { End: { } end } said)
+            found.Add((text.IndexOf(said.Text, StringComparison.Ordinal), said.Start, end, null));
+        foreach (Match m in BareSpan.Matches(text))
+        {
+            int h1 = int.Parse(m.Groups["h1"].Value), h2 = int.Parse(m.Groups["h2"].Value);
+            if (h1 is < 7 or > 12 || h2 is < 7 or > 12 || h2 <= h1 || CountBefore.IsMatch(text[..m.Index]) || ListAfter.IsMatch(text[(m.Index + m.Length)..])) continue;
+            found.Add((m.Index, $"{h1:00}:{(m.Groups["m1"].Success ? 30 : 0):00}", $"{h2:00}:{(m.Groups["m2"].Success ? 30 : 0):00}", null));
+            break;
+        }
+
+        return found.Count == 0 ? null : found.MinBy(f => f.Index);
+    }
 
     private const string Ap = @"[ap]\.?m\.?(?![\p{L}])";
 
     /// <summary>Two times joined by -, –, to or hingga, the second with am or pm (design 11, R38).</summary>
     private static readonly Regex MeridiemRange = new(
-        @"(?<![\d.:])(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*(?<ap1>" + Ap + @")?\s*(?:-|–|\bto\b|\bhingga\b)\s*(?<h2>\d{1,2})(?:[.:](?<m2>\d{2}))?\s*(?<ap2>" + Ap + ")",
+        @"(?<![\d.:])(?<h1>\d{1,2})(?:[.:](?<m1>\d{2}))?\s*(?<ap1>" + Ap + @")?" + Joined + @"(?<h2>\d{1,2})(?:[.:](?<m2>\d{2}))?\s*(?<ap2>" + Ap + ")",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>Z13a (17:11) (1): words that make 「N点」 a count of points, right before the number (spaces or a measure word between).</summary>
@@ -175,9 +220,12 @@ public sealed class InfoKeywords
     /// <summary>The first plausible date in the text, as a date only (no time guessing).</summary>
     public DateTime? FindDate(string text, DateTime today) => FindDateWithText(text, today)?.Date;
 
+    /// <summary>A date with no year that is at most this many days before the mail was sent is the day just gone, not next year's.</summary>
+    private const int RecentDays = 60;
+
     /// <summary>
     /// The first plausible date, the words it was written as and where (R18, R20). A date without a year takes the
-    /// reference day's year (the sent date when known), or the next year when that falls before the reference.
+    /// reference day's year (the sent date when known), or the next year when that falls well before the reference.
     /// </summary>
     public (DateTime Date, string Matched, int Index)? FindDateWithText(string text, DateTime reference)
     {
@@ -188,7 +236,7 @@ public sealed class InfoKeywords
             if (Build(ymd.Groups["y"].Value, ymd.Groups["m"].Value, ymd.Groups["d"].Value) is { } full)
                 found.Add((full, ymd.Value, ymd.Index));
 
-        foreach (Match md in Regex.Matches(text, @"(?:(?<y>20\d{2})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*日"))
+        foreach (Match md in Regex.Matches(text, @"(?:(?<y>20\d{2})\s*年\s*)?(?<m>\d{1,2})\s*月\s*(?<d>\d{1,2})\s*[日号]"))
             if (Dated(md.Groups["y"], md.Groups["m"].Value, md.Groups["d"].Value, reference) is { } day)
                 found.Add((day, md.Value, md.Index));
 
@@ -202,6 +250,8 @@ public sealed class InfoKeywords
                 found.Add((day, named.Value.Trim(), named.Index));
         }
 
+        found.AddRange(WrittenDates.Read(text, reference, (month, day) => WithoutYear(month.ToString(), day.ToString(), reference)));
+
         if (found.Count == 0) return null;
         var ordered = found.OrderBy(f => f.Index).ToList();
         return ordered.FirstOrDefault(f => f.Date >= reference.Date) is { Matched: not null } upcoming ? upcoming : ordered[0];
@@ -210,10 +260,17 @@ public sealed class InfoKeywords
         static DateTime? Dated(Group year, string month, string day, DateTime reference)
         {
             if (year.Success) return Build(year.Value, month, day);
+            return WithoutYear(month, day, reference);
+        }
+
+        static DateTime? WithoutYear(string month, string day, DateTime reference)
+        {
             var sameYear = Build(reference.Year.ToString(), month, day);
-            if (sameYear is null) return null;
-            // "4 月 6 日" written in November means next year's April, not last April
-            return sameYear.Value < reference.Date ? sameYear.Value.AddYears(1) : sameYear.Value;
+            // 29 February of a year that has none is the next year's, when that has one
+            if (sameYear is null) return Build((reference.Year + 1).ToString(), month, day);
+            // "4 月 6 日" written in November means next year's April, not last April. A day just gone is that day ("as announced on
+            // 20 December, the test is on 5 January", sent on the 24th; design 11, R39): put into the next year, it won over the real one
+            return sameYear.Value < reference.Date.AddDays(-RecentDays) ? sameYear.Value.AddYears(1) : sameYear.Value;
         }
     }
 
@@ -251,7 +308,7 @@ public sealed class InfoKeywords
 
     /// <summary>"11 December 2026", "11th Dec", "December 11, 2026", "11 Disember 2026".</summary>
     private static readonly Regex MonthNameDate = new(
-        @"(?<![\p{L}\d])(?:(?<d1>\d{1,2})(?:st|nd|rd|th)?\s+(?<mon1>(?:" + MonthAlternatives + @")\.?)(?![\p{L}])(?:,?\s+(?<y1>20\d{2}))?"
+        @"(?<![\p{L}\d])(?:(?<d1>\d{1,2})(?:st|nd|rd|th|hb)?(?:\s+(?:of\s+)?|-)(?<mon1>(?:" + MonthAlternatives + @")\.?)(?![\p{L}])(?:(?:,?\s+|-)(?<y1>20\d{2}))?"
         + @"|(?<mon2>(?:" + MonthAlternatives + @")\.?)(?![\p{L}])\s+(?<d2>\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s+(?<y2>20\d{2}))?)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -266,13 +323,25 @@ public sealed class InfoKeywords
     /// am/pm ("3点开会", "Talk 2:00 - 4:00"). Such a time is not read (12-16 ruling, 待定_第二轮 line 500 (1), as 22a K2 rules
     /// for pictures and notices): a mail has nobody to ask, so the task says what it wrote instead.
     /// </summary>
-    public (string Start, string End)? FindTime(string text, out string? unsure)
+    public (string Start, string End)? FindTime(string text, out string? unsure) => FindTime(text, out unsure, out _);
+
+    /// <summary>The same; <paramref name="nextDay"/> is the end the text says on the next day ("00:00") when the end given back is 23:59 for it (design 50, C8).</summary>
+    public (string Start, string End)? FindTime(string text, out string? unsure, out string? nextDay)
     {
         unsure = null;
+        nextDay = null;
+        var said = SaidSpan(text);
+        var asWritten = text;
+        text = WrittenTimes.OnTheClock(text);
         // design 39, Z13a: the marker needs a boundary ("12:30 Amirul" is not 00:30) and either case ("PM"); R1
-        var range = Regex.Match(text,
-            @"(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*(?<ap1>" + Ap + @")?\s*[-–~至到]\s*(?<h2>\d{1,2})[:：](?<m2>\d{2})\s*(?<ap2>" + Ap + ")?",
-            RegexOptions.IgnoreCase);
+        const string Range = @"(?<h1>\d{1,2})[:：](?<m1>\d{2})\s*(?<ap1>" + Ap + @")?" + Joined + @"(?<h2>\d{1,2})[:：](?<m2>\d{2})\s*(?<ap2>" + Ap + ")?";
+        var range = Regex.Match(text, Range, RegexOptions.IgnoreCase);
+        if (said is { NextDay: { } after } late && (Regex.Match(asWritten, Range, RegexOptions.IgnoreCase) is not { Success: true } first || late.Index <= first.Index))
+        {
+            nextDay = after;
+            return (late.Start, late.End);
+        }
+
         if (range.Success)
         {
             var ap1 = range.Groups["ap1"].Value;
@@ -303,8 +372,13 @@ public sealed class InfoKeywords
             var ap1 = meridiemRange.Groups["ap1"].Success ? meridiemRange.Groups["ap1"].Value : ap2;
             var start = Clock(meridiemRange.Groups["h1"].Value, Minutes(meridiemRange.Groups["m1"]), ap1);
             var end = Clock(meridiemRange.Groups["h2"].Value, Minutes(meridiemRange.Groups["m2"]), ap2);
-            if (start is not null && end is not null) return (start, end);
+            // "11 to 1 pm" and "10-2pm" begin in the morning: the pm is the end's only
+            if (!meridiemRange.Groups["ap1"].Success && start is not null && end is not null && string.CompareOrdinal(start, end) >= 0)
+                start = Clock(meridiemRange.Groups["h1"].Value, Minutes(meridiemRange.Groups["m1"]), ap2.StartsWith("p", StringComparison.OrdinalIgnoreCase) ? "am" : "pm");
+            if (start is not null && end is not null) return string.CompareOrdinal(start, end) < 0 ? (start, end) : null;
         }
+
+        if (said is { } spoken) return (spoken.Start, spoken.End);
 
         var single = Regex.Match(text, @"(?<!\d)(?<h>\d{1,2})[:：](?<m>\d{2})\s*(?<ap>" + Ap + @")?(?!\d)", RegexOptions.IgnoreCase); // Z13a R1
         if (single.Success)
@@ -477,6 +551,9 @@ public sealed class WebInfoSource : IInfoSource
     public WebInfoSource(IReadOnlyList<string> urls, IReadOnlyList<string> notes, WebReader reader)
         : this(urls, reader) => _notes = notes;
 
+    /// <summary>Review item 29 (12-23): the pages the last read got nothing from, and why, in a sentence for the student.</summary>
+    public IReadOnlyList<WebPageMissed> Missed { get; private set; } = [];
+
     public string Kind => "web";
 
     /// <summary>Why a source contributed nothing, in one line each (shown by --fetch-now).</summary>
@@ -485,7 +562,9 @@ public sealed class WebInfoSource : IInfoSource
     public async Task<IReadOnlyList<FetchedItem>> FetchAsync(CancellationToken ct)
     {
         var items = new List<FetchedItem>();
+        Missed = [];
         if (_reader is null) return items;
+        var missed = new List<WebPageMissed>();
 
         foreach (var url in _urls)
         {
@@ -495,6 +574,10 @@ public sealed class WebInfoSource : IInfoSource
                 // the verdict is the point: "not allowed" and "needs a login" are different
                 // outcomes, and both must be visible rather than silently skipped
                 if (_notes is List<string> list) list.Add(url + " → " + page.Detail);
+                var why = page.Detail; // 读一次 on the settings page shows the same sentence with "not read" in front
+                foreach (var lead in new[] { "没读成：", "Not read: " })
+                    if (why.StartsWith(lead, StringComparison.Ordinal)) why = why[lead.Length..];
+                missed.Add(new WebPageMissed(url, page.Host, why));
                 continue;
             }
 
@@ -502,6 +585,7 @@ public sealed class WebInfoSource : IInfoSource
                 $"web:{url}|{page.Text.Length}|{StableHash(page.Text)}"));
         }
 
+        Missed = missed;
         return items;
     }
 
@@ -549,7 +633,10 @@ public sealed class InboxInfoSource : IInfoSource, IMailSourceReport
         foreach (var file in files.Take(MaxFiles))
         {
             ct.ThrowIfCancellationRequested();
-            if (file.Length > MaxBytes)
+            // design 55, R3: an .eml may carry files up to 25 MB (about 35 MB as base64 lines); a large one has its text read
+            // from its first MaxBytes, like a Thunderbird mail, and its files listed from the whole file
+            var eml = file.Extension.Equals(".eml", StringComparison.OrdinalIgnoreCase);
+            if (file.Length > (eml ? MailParts.MaxMessageBytes : MaxBytes))
             {
                 unreadable++;
                 continue;
@@ -557,14 +644,14 @@ public sealed class InboxInfoSource : IInfoSource, IMailSourceReport
 
             try
             {
-                var bytes = File.ReadAllBytes(file.FullName);
-                var text = Encoding.UTF8.GetString(bytes);
+                var bytes = ReadStart(file.FullName, MaxBytes, out var hash, out var whole);
+                var text = TextBytes.Decode(bytes);
                 // R7: the Message-ID when there is one, else a hash of the whole file; the old path-and-time key still counts
-                var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16].ToLowerInvariant();
                 var oldKey = $"inbox:{file.FullName}|{file.LastWriteTimeUtc.Ticks}";
-                if (file.Extension.Equals(".eml", StringComparison.OrdinalIgnoreCase))
+                if (eml)
                 {
-                    var mail = MailMessageParser.Parse(text);
+                    var mail = MailMessageParser.Parse(text) with { Origin = new MailOrigin(file.FullName, false) };
+                    if (!whole && mail.Attachments.Count == 0) mail = mail with { BodyTruncated = true }; // else its words are whole, only a file behind them is not
                     var key = mail.MessageId.Length > 0 ? "mail:" + mail.MessageId : "inbox:" + hash;
                     items.Add(new FetchedItem("email", name, mail.Subject, mail.Body, file.FullName, key,
                         mail.FromRaw.Length > 0 ? mail.FromRaw : null, mail.SentAt?.LocalDateTime, mail, oldKey, name, ""));
@@ -591,7 +678,22 @@ public sealed class InboxInfoSource : IInfoSource, IMailSourceReport
             files.Count == 0 ? MailTrouble.FolderEmpty : MailTrouble.None);
         return Task.FromResult<IReadOnlyList<FetchedItem>>(items);
     }
+
+    /// <summary>A file's first <paramref name="limit"/> bytes (<paramref name="whole"/>: that was all of it) and R7's hash of all of it.</summary>
+    private static byte[] ReadStart(string path, long limit, out string hash, out bool whole)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var start = new byte[(int)Math.Min(stream.Length, limit)];
+        stream.ReadExactly(start);
+        whole = start.Length == stream.Length;
+        stream.Seek(0, SeekOrigin.Begin);
+        hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))[..16].ToLowerInvariant();
+        return start;
+    }
 }
+
+/// <summary>A page the reading got nothing from: not allowed yet, a sign-in, no network.</summary>
+public sealed record WebPageMissed(string Url, string Host, string Why);
 
 /// <summary>What one poll produced.</summary>
 public sealed record PollResult(int Fetched, int Important, IReadOnlyList<string> ProposalIds,
@@ -600,16 +702,50 @@ public sealed record PollResult(int Fetched, int Important, IReadOnlyList<string
     /// <summary>The mail part of the run, when a mail source was read and the ledger is wired (design 11).</summary>
     public MailReadOutcome? Mail { get; init; }
 
+    /// <summary>The web pages that were not read (review item 29).</summary>
+    public IReadOnlyList<WebPageMissed> Missed { get; init; } = [];
+
+    /// <summary>
+    /// One press of 读取网页 in the student's words (review item 29, 12-23). It said "fetched 0, likely important 0" when every page
+    /// had been refused; now it says which page was not read and what to do. Only the first one is explained: they are all on
+    /// the settings page.
+    /// </summary>
+    public string WebSummary
+    {
+        get
+        {
+            var read = Fetched + Skipped;
+            var why = Missed.Count == 0 ? string.Empty
+                : Missed.Count == 1
+                    ? PromptLanguage.L($"{Missed[0].Host} 没有读到：{Missed[0].Why}", $"{Missed[0].Host} was not read: {Missed[0].Why}",
+                        $"{Missed[0].Host} tidak dibaca: {Missed[0].Why}")
+                    : PromptLanguage.L($"有 {Missed.Count} 个网页没有读到。{Missed[0].Host}：{Missed[0].Why}",
+                        $"{Missed.Count} pages were not read. {Missed[0].Host}: {Missed[0].Why}",
+                        $"{Missed.Count} halaman tidak dibaca. {Missed[0].Host}: {Missed[0].Why}");
+            if (read == 0 && why.Length > 0) return why;
+            var said = Fetched == 0
+                ? PromptLanguage.L("网页没有新内容。", "There is nothing new on the pages.")
+                : ProposalIds.Count == 0
+                    ? PromptLanguage.L($"读了 {Fetched} 个网页的新内容，没有像通知的。", Fetched == 1 ? "One page has new text; nothing in it looks like a notice." : $"{Fetched} pages have new text; nothing in it looks like a notice.",
+                        $"{Fetched} halaman mempunyai teks baharu; tiada satu pun yang kelihatan seperti notis.")
+                    : PromptLanguage.L($"读了 {Fetched} 个网页的新内容，{ProposalIds.Count} 条放进了待确认。",
+                        (Fetched == 1 ? "One page has new text; " : $"{Fetched} pages have new text; ") + (ProposalIds.Count == 1 ? "one item is" : $"{ProposalIds.Count} items are") + " waiting in To confirm.",
+                        $"{Fetched} halaman mempunyai teks baharu; {ProposalIds.Count} item menunggu di Pengesahan.");
+            return why.Length == 0 ? said : said + PromptLanguage.L("", " ") + why;
+        }
+    }
+
     public string Summary =>
         SourceCount == 0
             ? PromptLanguage.L("没有可以读的来源", "No sources to read from")
             : Fetched == 0 && Skipped > 0
-                ? PromptLanguage.L($"没有新内容：{Skipped} 条都读过了", $"Nothing new: {Skipped} already read")
+                ? PromptLanguage.L($"没有新内容：{Skipped} 条都读过了", $"Nothing new: {Skipped} already read", $"Tiada yang baharu: {Skipped} item sudah dibaca")
                 : PromptLanguage.L(
-                    $"抓到 {Fetched} 条" + (Skipped > 0 ? $"（跳过已读 {Skipped} 条）" : "") +
+                    $"读到 {Fetched} 条" + (Skipped > 0 ? $"（跳过已读 {Skipped} 条）" : "") +
                     $"，其中 {Important} 条像重要变化，已生成 {ProposalIds.Count} 个待确认提议",
-                    $"Fetched {Fetched}" + (Skipped > 0 ? $" (skipped {Skipped} already read)" : "") +
-                    $", likely important: {Important}, proposals to confirm: {ProposalIds.Count}");
+                    $"Read {Fetched}" + (Skipped > 0 ? $" (skipped {Skipped} already read)" : "") +
+                    $", likely important: {Important}, proposals to confirm: {ProposalIds.Count}",
+        $"{Fetched} item dibaca" + (Skipped > 0 ? $" ({Skipped} item yang sudah dibaca dilangkau)" : "") + $", mungkin penting: {Important}, cadangan untuk disahkan: {ProposalIds.Count}");
 }
 
 /// <summary>
@@ -643,11 +779,26 @@ public sealed class InfoPoller
 
     public InfoKeywords Keywords => _keywords;
 
+    /// <summary>Design 55: where a mail's files are listed and taken out; without it a mail's files are only named.</summary>
+    public MailFileStore? Files { get; set; }
+
+    /// <summary>Design 55, R3, R4: what each read may take out by itself (a new one per read).</summary>
+    public Func<MailFileAllowance> FileAllowance { get; set; } = () => new MailFileAllowance();
+
     /// <summary>
     /// Design 26 section 7 (line F's ruling 12-10 17:20, 2): whether the calendar already has an entry on this day (yyyy-MM-dd) at this
     /// start (HH:mm), so an online class mail does not make a second card for it. Null: not known (no check).
     /// </summary>
     public Func<string, string, bool>? InCalendar { get; set; }
+
+    /// <summary>Design 48, 4-4: the entries a mail that moves something or calls it off may be about; null reads every mail as something new.</summary>
+    public NoticeChanges? Notices { get; set; }
+
+    /// <summary>Design 48, 4-6 b: the senders whose mails are not read, asked for at each run.</summary>
+    public Func<IReadOnlyList<string>> NotRead { get; set; } = () => [];
+
+    /// <summary>Design 48, 4-6 c: the student's own words for advertising, asked for at each run.</summary>
+    public Func<IReadOnlyList<string>> OwnAdWords { get; set; } = () => [];
 
     /// <summary>Replace the sources (used when the user switches a mailbox on or off).</summary>
     public void UseSources(IReadOnlyList<IInfoSource> sources) => _sources = sources;
@@ -659,6 +810,12 @@ public sealed class InfoPoller
         var line = all.AsSpan(0, Math.Clamp(index, 0, all.Length)).Count('\n') - ((title ?? string.Empty).Count(c => c == '\n') + 1);
         return line >= 0 ? line : null;
     }
+
+    /// <summary>Design 50, C8: under a card whose text says an end on the next day (as T44 does for a typed one); in the interface's language.</summary>
+    public static string T142(string end, bool mail) => PromptLanguage.L(
+        $"{(mail ? "信里" : "原文")}写到第二天 {end}；日历一天一条，先记到 23:59。",
+        $"The {(mail ? "mail" : "text")} says until {end} the next day; one entry covers one day, so it ends at 23:59.",
+        $"{(mail ? "E-mel" : "Teks")} ini menyatakan hingga {end} hari berikutnya; satu entri hanya meliputi satu hari, jadi entri ini tamat pada pukul 23:59.");
 
     /// <summary>The body under a card's head: addresses shown as [链接 host] (design 26, R22), at most 2000 characters.</summary>
     public static string ShownBody(string text)
@@ -692,6 +849,9 @@ public sealed class InfoPoller
     /// <summary>User test 12-06 (#25): how far back "check again" goes.</summary>
     public const int RecheckDays = 14;
 
+    /// <summary>The start of a mail that says what it is about; the older mails quoted below have words of their own (12-29).</summary>
+    public const int JudgedChars = 4000;
+
     /// <summary>The sources the scheduled run reads (the runtime picks the mail ones out of them).</summary>
     public IReadOnlyList<IInfoSource> Sources => _sources;
 
@@ -705,12 +865,12 @@ public sealed class InfoPoller
     public bool Busy => Volatile.Read(ref _running) > 0;
 
     public async Task<PollResult> RunSourcesAsync(IReadOnlyList<IInfoSource> sources, DateTime today,
-        CancellationToken ct = default, string trigger = "manual", bool recheckRecent = false)
+        CancellationToken ct = default, string trigger = "manual", bool recheckRecent = false, IProgress<(int Done, int Total)>? progress = null)
     {
         Interlocked.Increment(ref _running);
         try
         {
-            return await RunSourcesCoreAsync(sources, today, ct, trigger, recheckRecent).ConfigureAwait(false);
+            return await RunSourcesCoreAsync(sources, today, ct, trigger, recheckRecent, progress).ConfigureAwait(false);
         }
         finally
         {
@@ -719,7 +879,7 @@ public sealed class InfoPoller
     }
 
     private async Task<PollResult> RunSourcesCoreAsync(IReadOnlyList<IInfoSource> sources, DateTime today,
-        CancellationToken ct, string trigger, bool recheckRecent)
+        CancellationToken ct, string trigger, bool recheckRecent, IProgress<(int Done, int Total)>? progress)
     {
         var fetched = 0;
         var important = 0;
@@ -733,11 +893,22 @@ public sealed class InfoPoller
         if (hasMail) readId = _mail!.Begin(trigger, startedAt);
         int newMails = 0, alreadyRead = 0, cards = 0, routine = 0, promo = 0, unreadable = 0, rechecked = 0, listedCount = 0;
         var (importantList, importantSince) = _important();
+        var notReadList = NotRead();
+        var ownAdWords = OwnAdWords();
         var reports = new List<MailSourceReport>();
+        // design 55: files are listed and taken while mail is read, within one allowance for the whole read
+        var allowance = hasMail && Files is not null ? FileAllowance() : null;
+        int filesTaken = 0, filesLeft = 0;
+        var places = new Dictionary<string, Dictionary<string, (long From, long To)>>(StringComparer.OrdinalIgnoreCase);
 
+        // design 44: a mail account's connection stays open until its mails were handled, and closes however this ends
+        await using var held = new HeldConnection();
+        int looked = 0, listedSoFar = 0; // design 48, 4-6 e: "mail 3 of 20"; a source further on adds its mails to the total when it is opened
         foreach (var source in sources)
         {
             IReadOnlyList<FetchedItem> items;
+            await held.TakeAsync(source as IHoldsConnection).ConfigureAwait(false);
+            var remote = source as IRemoteMails;
             try
             {
                 items = await source.FetchAsync(ct).ConfigureAwait(false);
@@ -748,15 +919,21 @@ public sealed class InfoPoller
             }
             catch
             {
-                if (source.Kind == "email") reports.Add(new MailSourceReport(source is ThunderbirdMailSource ? "thunderbird" : "folder", "", 0, 0, 0, MailTrouble.Failed));
+                if (source.Kind == "email") reports.Add(source is ImapMailSource account ? account.LastReport with { Trouble = MailTrouble.Failed }
+                    : new MailSourceReport(source is ThunderbirdMailSource ? "thunderbird" : "folder", "", 0, 0, 0, MailTrouble.Failed));
                 continue;
             }
 
-            if (source is IMailSourceReport reporting && source.Kind == "email") reports.Add(reporting.LastReport);
+            var passedOver = 0;
+            listedSoFar += items.Count;
+            var recheckedBefore = rechecked;
 
-            foreach (var item in items)
+            foreach (var fetchedItem in items)
             {
+                progress?.Report((++looked, listedSoFar));
+                var item = fetchedItem;
                 var isMail = item.Kind == "email";
+                string? begun = null;
                 try
                 {
                     // a message that was already read is not news; the ledger remembers every key (and the key it had
@@ -776,15 +953,41 @@ public sealed class InfoPoller
                     var hit = isMail ? ImportantSenders.Match(importantList, sender.Name, sender.Address) : null;
                     var listed = hit is not null && (item.When is not { } sentDay || importantSince is null || sentDay.Date >= importantSince.Value.Date);
                     var readBefore = readUnderOldKey || _raw.WasIngested(key);
+                    // design 48, 4-6 b: not read, not kept, not judged again; only counted, each mail once. It is not marked as read:
+                    // when the sender comes off the list the next read takes it as new
+                    if (isMail && NotReadSenders.Blocks(notReadList, importantList, sender.Name, sender.Address))
+                    {
+                        skipped++;
+                        var once = "not-read|" + key;
+                        if (readBefore) alreadyRead++;
+                        else if (!_raw.WasIngested(once))
+                        {
+                            _raw.MarkIngested(once, item.Source);
+                            passedOver++;
+                        }
+                        continue;
+                    }
+
                     var row = listed && readBefore && !again ? _mail?.ByKey(key) : null;
                     // R9: read before, from a listed sender, never sorted: handled once more and counted as rechecked
                     var backfill = listed && readBefore && !again && hasMail && (row is null || row.ImpSender is null);
+                    // design 44, R7: only the head of a mail read before was fetched; one judged again is fetched whole now
+                    if ((again || backfill) && item.Whole is { } whole)
+                    {
+                        if (await whole(ct).ConfigureAwait(false) is not { } full) continue;
+                        item = full;
+                    }
+
                     if (backfill && row is { ProposalId: { Length: > 0 } })
                     {
                         // a card exists: the raw text is not stored again and no new card is made; the row moves to this read
-                        _mail!.Add(row with { ReadId = readId }
+                        var known = allowance is null ? null : PartsOf(item.Mail, key, items, places, ct);
+                        _mail!.Add(row with { ReadId = readId, Attachments = NamesOf(known) ?? row.Attachments }
                             with { ImpSender = hit, Topic = MailDigest.RuleTopic(_keywords, item.Title, item.Text), TopicBy = "rule",
-                                   LinkHosts = item.Mail?.LinkHosts ?? [] });
+                                   LinkHosts = item.Mail?.LinkHosts ?? [], SenderFlag = item.Mail?.SenderFlag ?? row.SenderFlag,
+                                   Marked = item.Mail?.Marked ?? row.Marked, // design 55, R18
+                                   CloudLinks = item.Mail?.CloudLinks ?? row.CloudLinks }); // design 55, R26
+                        if (known is not null) Count(KeepFiles(key, item.Mail!.Origin!, known, auto: true, allowance!, ct, remote));
                         rechecked++;
                         listedCount++;
                         continue;
@@ -802,24 +1005,39 @@ public sealed class InfoPoller
 
                     // an empty body is stored as its title line, never as nothing (R11, Q5)
                     var stored = item.Text.Trim().Length > 0 ? item.Text : item.Title.Trim().Length > 0 ? item.Title : "(no text)";
+                    // review 12-23: a mail counts as read once its card and row are written. Its files are read in between, which can take a
+                    // while: stopped or closed there, it was never handled and its card was lost. A mail begun before and not finished is
+                    // handled without looking into its files, so a file that brings the program down does so once
+                    var unfinished = isMail && !again && _raw.WasIngested(Begun + key);
                     var artifact = _raw.Put(item.Kind, item.Source, stored, item.Title);
-                    _raw.MarkIngested(key, item.Source);
+                    if (!isMail || again) _raw.MarkIngested(key, item.Source);
+                    else
+                    {
+                        _raw.MarkIngested(Begun + key, item.Source);
+                        begun = key;
+                    }
                     fetched++;
                     // review T4 (12-07): a mail judged again is not new mail
                     if (isMail && again) rechecked++;
                     else if (isMail) newMails++;
 
-                    var label = hit is not null ? _keywords.LabelListed(item.Title, item.Text) : _keywords.Label(item.Title, item.Text);
+                    // what a mail is about is judged by its start: far below, the older mails of the same exchange have words of their own (12-29)
+                    var start = isMail && item.Text.Length > JudgedChars ? item.Text[..JudgedChars] : item.Text;
+                    var label = hit is not null ? _keywords.LabelListed(item.Title, start) : _keywords.Label(item.Title, start);
+                    // design 48, 4-6 c: the student's own words decide before the program's; an important sender's mail is never folded away
+                    if (isMail && hit is null && AdWords.Match(ownAdWords, item.Title, sender.Name) is not null) label = "promo";
                     if (listed) listedCount++;
                     _raw.SetLabel(artifact.Id, label);
 
-                    var bucket = _keywords.Bucket(item.Title, item.Text);
+                    var bucket = _keywords.Bucket(item.Title, start);
                     // dates come from the subject and the body only, never the headers; a year left out is the sent date's (R18)
                     var reference = item.When ?? today;
-                    var found = _keywords.FindDateWithText(item.Title + "\n" + item.Text, reference);
+                    // when a mail quoted below was sent is no date of this one (a real mailbox, 12-29)
+                    var words = isMail ? MailQuote.WithoutSent(item.Text) : item.Text;
+                    var found = _keywords.FindDateWithText(item.Title + "\n" + words, reference);
                     var due = found?.Date;
-                    string? unsureTime = null;
-                    var time = due is null ? null : _keywords.FindTime(item.Text, out unsureTime);
+                    string? unsureTime = null, nextDay = null;
+                    var time = due is null ? null : _keywords.FindTime(words, out unsureTime, out nextDay);
                     // design 26 section 7 (line F's ruling 12-10 17:20, 2): a class mail is routine unless it says the class is online
                     // (an online word, a platform or a meeting link) and gives a date the program reads; then it gets a card with the
                     // link, but not when the calendar already has an entry on that day at that start. Class words are not important words
@@ -830,14 +1048,89 @@ public sealed class InfoPoller
                         label = "important";
                         _raw.SetLabel(artifact.Id, label);
                     }
-                    // a homework or fee notice's clock time is when it is due, never an event of its own (design 12, R13)
-                    var isRange = time is not null && InfoKeywords.IsRange(item.Text) && time.Value.Start != time.Value.End;
+                    // design 48, 4-4: a mail that says something moved or is called off is about an entry the calendar has; the first day it
+                    // gives is the old one, so the card's day and hours are the new time's. A class mail is routine, unless it changes such an entry
+                    ChangeNotice? notice = null;
+                    NoticeChanges.Found? about = null;
+                    if (isMail && label != "promo" && Notices is { } entries && ChangeNotice.Read(item.Title, words, reference) is { HourUnsure: false } told)
+                    {
+                        (notice, about) = (told, await entries.FindAsync(told, today, ct).ConfigureAwait(false));
+                        if (label == "routine" && about.Fit != NoticeChanges.Fit.None)
+                        {
+                            label = "important";
+                            _raw.SetLabel(artifact.Id, label);
+                        }
+
+                        var had = about.Fit == NoticeChanges.Fit.One ? about.Targets[0].Date : null;
+                        (due, unsureTime, nextDay) = (told.Date ?? told.Clue.OldDate ?? had ?? due, null, null);
+                        time = told.Kind == ChangeNoticeKind.Moved && told.Start is { } newStart ? (newStart, told.End ?? newStart) : null;
+                    }
+
+                    // design 55, R1, R15, R16: a mail that makes a card has its files taken before the card is written, so an
+                    // invitation's time and place, or the one date the attachments give when the mail gives none, go into the card.
+                    // The same tests as the card's below (not the past date: the invitation may move it)
+                    IReadOnlyList<MailPart>? fileParts = null;
+                    var partsRead = false;
+                    var filesKept = false;
+                    MailFileDate? fileDate = null;
+                    if (isMail && hasMail && allowance is not null && item.Mail?.Origin is { } early)
+                    {
+                        fileParts = PartsOf(item.Mail, key, items, places, ct);
+                        partsRead = true;
+                        var sentOld = item.When is { } sentWhen && sentWhen.Date < today.Date.AddDays(-14);
+                        var cardLikely = label == "important" && !noCardBefore
+                                         && !(listed ? due is null && sentOld : item.Folder is { Length: > 0 } && sentOld)
+                                         && !(due is { } bodyDue && bodyDue.Date < today.Date);
+                        if (fileParts is not null && cardLikely)
+                        {
+                            Count(KeepFiles(key, early, fileParts, auto: listed || AtHand(early), allowance, ct, remote));
+                            filesKept = true;
+                            fileDate = unfinished ? null : DateFromFiles(key, today, item.When, bodyHasDate: due is not null, ct);
+                        }
+                    }
+
+                    // R15: the invitation's time wins over the mail's words; a cancel or several events fill in nothing.
+                    // R16: one item in the attachments fills the card when the mail gave no date
+                    if (fileDate is { Source: MailDateSource.Invite or MailDateSource.File, Date: { } fromFile })
+                    {
+                        found = null;
+                        nextDay = null;
+                        due = fromFile;
+                        time = fileDate.Start is { } fileStart ? (fileStart, fileDate.End ?? fileStart) : null;
+                    }
+                    else if (fileDate is { Source: MailDateSource.InviteCancelled or MailDateSource.InviteMany })
+                    {
+                        found = null;
+                        due = null;
+                        time = null;
+                    }
+
+                    // design 48, 4-4 R6: an invitation taken back is about its own entry; a new time in an invitation wins over the mail's words
+                    if (fileDate is { Source: MailDateSource.InviteCancelled, CalledOff: { } off } && Notices is { } notices && label == "important")
+                    {
+                        notice = ChangeNotice.Of(off);
+                        about = await notices.FindAsync(notice, today, ct).ConfigureAwait(false);
+                    }
+                    else if (fileDate is { Source: MailDateSource.Invite, Date: { } invited } && notice is { Kind: ChangeNoticeKind.Moved })
+                        notice = notice with { Date = invited, Start = fileDate.Start, End = fileDate.End, EndAssumed = fileDate.EndAssumed, Place = fileDate.Place };
+
+                    // a homework or fee notice's clock time is when it is due, never an event of its own (design 12, R13); an
+                    // invitation's event is an event (R15), and a file's item says its own end (R16)
+                    var isRange = fileDate is { Start: not null } timed
+                        ? !timed.EndAssumed && time is not null && time.Value.Start != time.Value.End
+                        : notice is not null ? time is not null && !notice.EndAssumed && time.Value.Start != time.Value.End
+                        : time is not null && InfoKeywords.IsRange(words) && time.Value.Start != time.Value.End;
                     var timeKind = time is null ? "none"
-                        : bucket is "作业" or "行政" || time.Value.Start == "23:59" ? "deadline"
+                        : fileDate?.Source != MailDateSource.Invite && (bucket is "作业" or "行政" || time.Value.Start == "23:59") ? "deadline"
                         : isRange ? "range"
                         : "start";
                     if (timeKind == "deadline" && isRange) time = (time!.Value.End, time.Value.End);
-                    var place = _keywords.FindPlace(item.Text);
+                    // R15, R16: the place the invitation or the file's line gives (none when it gives none: the mail's may be another)
+                    var place = fileDate is { Source: MailDateSource.Invite or MailDateSource.File, Date: not null }
+                        ? fileDate.Place
+                        : fileDate is { Source: MailDateSource.InviteCancelled or MailDateSource.InviteMany } ? null
+                        : notice is { Kind: ChangeNoticeKind.Moved } ? notice.Place
+                        : _keywords.FindPlace(item.Text);
                     string? proposalId = null;
                     string? skipReason = null;
                     string? proposedStart = null, proposedEnd = null;
@@ -849,6 +1142,9 @@ public sealed class InfoPoller
                         // entry; an entry only for a dated, timed exam, event or notice (a deadline shows on its day already)
                         var name = SensitiveContentChecker.ClipSafely(_keywords.Headline(item.Title, item.Text), 60);
                         var isEvent = due is not null && time is not null && timeKind is "range" or "start";
+                        // the coordinator's list 1113, 3 (Fable): an all-day invitation is one all-day entry, its times empty; one over several
+                        // days is put on the first, and the card says until when
+                        var allDay = fileDate is { Source: MailDateSource.Invite, Date: not null, Start: null };
                         var changes = new List<Change>
                         {
                             new(BuiltinTools.TargetTasksAdd, System.Text.Json.JsonSerializer.Serialize(new
@@ -860,9 +1156,19 @@ public sealed class InfoPoller
                                     $"抓取自 {item.Source}" + (place is null ? "" : $"，地点：{place}")
                                     + (unsureTime is null ? "" : $"；{(isMail ? "信里" : "原文")}写的是「{unsureTime}」，没说上午还是下午"),
                                     $"Fetched from {item.Source}" + (place is null ? "" : $", place: {place}")
-                                    + (unsureTime is null ? "" : $"; {(isMail ? "the mail" : "the text")} says \"{unsureTime}\", without morning or afternoon")),
+                                    + (unsureTime is null ? "" : $"; {(isMail ? "the mail" : "the text")} says \"{unsureTime}\", without morning or afternoon"),
+                                    $"Diambil daripada {item.Source}" + (place is null ? "" : $", tempat: {place}") + (unsureTime is null ? "" : $"; {(isMail ? "e-mel" : "teks")} menyatakan \"{unsureTime}\", tanpa menyebut pagi atau petang")),
                             })),
                         };
+
+                        if (allDay)
+                        {
+                            (proposedStart, proposedEnd) = (string.Empty, string.Empty);
+                            changes = [new Change(PlannerTools.TargetScheduleAdd, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>
+                            {
+                                ["date"] = due!.Value.ToString("yyyy-MM-dd"), ["start"] = proposedStart, ["end"] = proposedEnd, ["title"] = name, ["place"] = place,
+                            }))];
+                        }
 
                         // design 26, R9, R4, R5, R11, R12: the class link the mail gives (addresses in the body and an HTML mail's link
                         // words, the one by the date when there are several) and, when the mail names no place, the online one
@@ -871,7 +1177,7 @@ public sealed class InfoPoller
                         var eventPlace = place;
                         if (isEvent)
                         {
-                            (link, linkChoices) = MeetingLinks.Pick(item.Text, BodyLine(item.Title, item.Text, found!.Value.Index),
+                            (link, linkChoices) = MeetingLinks.Pick(item.Text, found is { } foundAt ? BodyLine(item.Title, item.Text, foundAt.Index) : null,
                                 item.Mail?.Links.Select(l => (l.Url, l.Line)));
                             online = MeetingLinks.PlatformOf(item.Title + "\n" + item.Text, link, linkChoices);
                             if (place is null && online is not null) eventPlace = MeetingLinks.OnlinePlace(online);
@@ -888,8 +1194,15 @@ public sealed class InfoPoller
                                 }, link, linkChoices, online))));
                         }
 
+                        // design 48, 4-4: the change of the entry it is about, or the new entry with the question which one it is (R5)
+                        var card = notice is not null && about is not null && Notices is { } made ? made.CardFor(notice, about, changes) : null;
+                        if (card is not null) changes = [.. card.Changes];
+                        // the card changes what waits there already: that is what the mail proposed, not a correction of the student's
+                        if (card is { WaitingId: not null } && changes.FirstOrDefault(c => c.Target == PlannerTools.TargetScheduleAdd) is { } entry)
+                            (proposedStart, proposedEnd) = (NoticeChanges.Text(entry.Payload, "start"), NoticeChanges.Text(entry.Payload, "end"));
+
                         // the pending card leads with the brief: date/time first, then the category
-                        var title = _keywords.Brief(item.Title, item.Text, due, isEvent ? time : null);
+                        var title = card?.Title ?? _keywords.Brief(item.Title, item.Text, due, isEvent ? time : null);
                         // a web page is a notice, not mail (plan defect 24)
                         // design 28, R23: a listed sender's card says so
                         var tag = item.Kind == "web"
@@ -898,16 +1211,17 @@ public sealed class InfoPoller
                             : PromptLanguage.L("重要邮件", "Important mail");
                         var fromLine = string.IsNullOrWhiteSpace(item.From)
                             ? ""
-                            : PromptLanguage.L($"发件人：{item.From}\n", $"From: {item.From}\n");
+                            : PromptLanguage.L($"发件人：{item.From}\n", $"From: {item.From}\n", $"Daripada: {item.From}\n");
                         // the sent time on this computer's clock (Q3)
                         var whenLine = item.When is { } when
-                            ? PromptLanguage.L($"时间：{when:yyyy-MM-dd HH:mm}\n", $"Received: {when:yyyy-MM-dd HH:mm}\n")
+                            ? PromptLanguage.L($"时间：{when:yyyy-MM-dd HH:mm}\n", $"Received: {when:yyyy-MM-dd HH:mm}\n", $"Diterima: {when:yyyy-MM-dd HH:mm}\n")
                             : "";
                         var description = PromptLanguage.L(
                                               $"{tag} · {bucket}\n来源：{item.Source}\n",
-                                              $"{tag} · {InfoKeywords.BucketLabel(bucket)}\nSource: {item.Source}\n") +
+                                              $"{tag} · {InfoKeywords.BucketLabel(bucket)}\nSource: {item.Source}\n", $"{tag} · {InfoKeywords.BucketLabel(bucket)}\nSumber: {item.Source}\n") +
                                           fromLine + whenLine +
-                                          (eventPlace is null ? "" : PromptLanguage.L($"地点：{eventPlace}\n", $"Place: {eventPlace}\n")) + "\n" +
+                                          (eventPlace is null ? "" : PromptLanguage.L($"地点：{eventPlace}\n", $"Place: {eventPlace}\n", $"Tempat: {eventPlace}\n")) +
+                                          (isEvent && nextDay is not null ? T142(nextDay, isMail) + "\n" : "") + (card?.Line is { } line ? line + "\n" : "") + "\n" +
                                           ShownBody(item.Text);
 
                         // design 11, R37 (F15): a change already waiting in To confirm gets no second card;
@@ -915,6 +1229,11 @@ public sealed class InfoPoller
                         var same = isMail
                             ? changes.Select(c => BuiltinTools.WaitingAlready(_gate, c.Target, c.Payload)).FirstOrDefault(p => p is not null)
                             : null;
+                        // review 12-24: a web page is read again whenever its text differs, a visitor counter or a date is enough, and
+                        // each time the same card came back, also after it was confirmed or ignored. The very same thing is asked once
+                        same ??= _gate.All().LastOrDefault(p => p.Changes.Count == changes.Count
+                            && changes.All(c => p.Changes.Any(x => string.Equals(x.Target, c.Target, StringComparison.OrdinalIgnoreCase) && x.Payload == c.Payload))
+                            && (!isMail || p.Status == ProposalStatus.Pending));
                         // design 11, R41 (F12): Thunderbird mail sent more than 14 days before today and any mail whose
                         // date has passed get no card. Mail with no sent time is not old; the folder source is not filtered by age.
                         if (noCardBefore)
@@ -931,6 +1250,15 @@ public sealed class InfoPoller
                         if (skipReason is not null)
                         {
                             // logged, not proposed
+                        }
+                        else if (card is { Same: true })
+                        {
+                            skipReason = "same"; // design 48, 4-4: the calendar is like that already
+                        }
+                        else if (card?.WaitingId is { } waitingId && _gate.Revise(waitingId, changes, card.Title, description).Ok)
+                        {
+                            proposalId = waitingId; // R4: the card that waits for the same entry is changed, no second one
+                            skipReason = "changed";
                         }
                         else if (same is not null)
                         {
@@ -956,15 +1284,19 @@ public sealed class InfoPoller
                     if (isMail && hasMail)
                     {
                         var mail = item.Mail;
+                        // design 55: the files as the mail holds them; their names replace the parser's, so both places agree
+                        var parts = partsRead ? fileParts : allowance is null ? null : PartsOf(mail, key, items, places, ct);
                         _mail!.Add(new MailFacts(key, readId, artifact.Id,
-                            item.Folder is { Length: > 0 } ? "thunderbird" : "folder",
+                            item.SourceKind ?? (item.Folder is { Length: > 0 } ? "thunderbird" : "folder"),
                             item.Mailbox ?? item.Source, item.Folder ?? "",
                             mail?.Subject ?? item.Title, mail?.From.Name ?? "", mail?.From.Address ?? "",
                             mail?.SentAt ?? (item.When is { } w ? new DateTimeOffset(w) : null),
-                            MailMessageParser.Preview(mail?.Body ?? item.Text), mail?.Attachments ?? [], mail?.BodyWasHtml ?? false,
+                            MailMessageParser.Preview(mail?.Body ?? item.Text), NamesOf(parts) ?? mail?.Attachments ?? [], mail?.BodyWasHtml ?? false,
                             mail?.BodyTruncated ?? false, label, InfoKeywords.Category(bucket),
                             due?.ToString("yyyy-MM-dd"), time?.Start, timeKind == "range" ? time?.End : null, place,
-                            found is { } f ? InfoKeywords.EvidenceLine(item.Title + "\n" + item.Text, f.Index) : null,
+                            fileDate is { Source: MailDateSource.File, Line: { } fileLine } ? fileLine
+                            : notice is not null ? notice.Said
+                            : found is { } f ? InfoKeywords.EvidenceLine(item.Title + "\n" + item.Text, f.Index) : null,
                             timeKind, due?.ToString("yyyy-MM-dd"), proposedStart, proposedEnd, proposalId, skipReason)
                         {
                             // design 28, R11
@@ -972,20 +1304,55 @@ public sealed class InfoPoller
                             Topic = listed ? MailDigest.RuleTopic(_keywords, item.Title, item.Text) : null,
                             TopicBy = listed ? "rule" : null,
                             LinkHosts = listed ? mail?.LinkHosts ?? [] : [],
+                            SenderFlag = mail?.SenderFlag,
+                            Marked = mail?.Marked ?? [], // design 55, R18: what the sender marked, for the top of the mail's text
+                            CloudLinks = mail?.CloudLinks ?? [], // design 55, R26: listed after the mail's files
+                            DateFrom = fileDate?.ToJson(), // design 55, R15, R16: the card's line says where the date came from
                         });
+                        // R1: taken now when the sender is on the list, the mail made a card, or the sender marked it important
+                        // and it is not advertising; otherwise only listed (R2). A card mail's were taken before its card
+                        if (parts is not null && !filesKept)
+                            Count(KeepFiles(key, mail!.Origin!, parts,
+                                listed || ((proposalId is not null || (mail.SenderFlag == "high" && label != "promo")) && AtHand(mail.Origin!)), allowance!, ct, remote));
                     }
+
+                    Finished();
                 }
                 catch (OperationCanceledException)
                 {
+                    // stopped by the student: the next read takes this mail up again, its files too
+                    if (begun is not null && _mail?.ByKey(begun) is null) _raw.ForgetIngested(Begun + begun);
+                    else Finished();
                     throw;
                 }
                 catch
                 {
                     // one mail that cannot be handled is skipped and counted; the rest go on (R29)
                     if (isMail) unreadable++;
+                    Finished();
+                }
+
+                void Finished()
+                {
+                    if (begun is null) return;
+                    _raw.MarkIngested(begun, item.Source);
+                    _raw.ForgetIngested(Begun + begun);
                 }
             }
+
+            // after the mails: an account's report also counts what could not be fetched while they were handled (design 44)
+            if (source.Kind == "email")
+            {
+                var report = (source is IMailSourceReport reporting ? reporting.LastReport : new MailSourceReport("folder", "", items.Count, 0, 0, MailTrouble.None)) with { NotRead = passedOver };
+                reports.Add(rechecked > recheckedBefore ? report with { Rechecked = rechecked - recheckedBefore } : report);
+            }
+
+            // design 55, section 7: of a mail on the network only an important sender's files are fetched while reading; a mail that
+            // came whole (up to 256 KB) already has its files here, so R1 applies to it as to a mail on this computer
+            bool AtHand(MailOrigin origin) => !ImapRules.IsRef(origin.Path) || remote?.AtHand(origin.Path) == true;
         }
+
+        await held.TakeAsync(null).ConfigureAwait(false);
 
         MailReadOutcome? outcome = null;
         if (hasMail)
@@ -996,11 +1363,159 @@ public sealed class InfoPoller
                 : MailTrouble.None;
             outcome = new MailReadOutcome(readId, startedAt, trigger, newMails, alreadyRead, cards, routine, promo,
                 unreadable + mailSources.Sum(r => r.Unreadable), mailSources.Sum(r => r.LeftOut), trouble, mailSources)
-                { Rechecked = rechecked, Listed = listedCount };
+                { Rechecked = rechecked, Listed = listedCount, FilesTaken = filesTaken, FilesLeft = filesLeft };
             _mail!.End(outcome);
+            // design 48, 4-6 a: mail programs also write to their files when nothing came in; such a look is not "the last read"
+            if (trigger == "watch" && outcome is { NewMails: 0, Listed: 0, Unreadable: 0 } && mailSources.All(r => r is { NotRead: 0, Trouble: MailTrouble.None or MailTrouble.FolderEmpty }))
+                _mail.Drop(readId);
         }
 
-        return new PollResult(fetched, important, proposalIds, titles, sources.Count, skipped) { Mail = outcome };
+        return new PollResult(fetched, important, proposalIds, titles, sources.Count, skipped)
+        {
+            Mail = outcome, Missed = sources.OfType<WebInfoSource>().SelectMany(s => s.Missed).ToList(),
+        };
+
+        void Count((int Taken, int Left) files)
+        {
+            filesTaken += files.Taken;
+            filesLeft += files.Left;
+        }
+    }
+
+    /// <summary>The source whose connection is open now; the one before it is let go when the next begins, or when the read ends.</summary>
+    private sealed class HeldConnection : IAsyncDisposable
+    {
+        private IHoldsConnection? _source;
+
+        public async Task TakeAsync(IHoldsConnection? next)
+        {
+            var before = _source;
+            _source = next;
+            if (before is not null) await before.ReleaseAsync().ConfigureAwait(false);
+        }
+
+        public async ValueTask DisposeAsync() => await TakeAsync(null).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Design 55: a mail's files where it was read (R27); null when it was not read from a file or cannot be read again. A mailbox
+    /// mail read line by line (an important sender's) has no place yet: the first of a mailbox finds all of them in one walk.
+    /// </summary>
+    private static IReadOnlyList<MailPart>? PartsOf(ParsedMail? mail, string key, IReadOnlyList<FetchedItem> items,
+        Dictionary<string, Dictionary<string, (long From, long To)>> places, CancellationToken ct)
+    {
+        if (mail?.Origin is not { } origin) return null;
+        try
+        {
+            if (origin is { Mailbox: true, From: < 0 } && mail.MessageId.Length > 0)
+            {
+                if (!places.TryGetValue(origin.Path, out var known))
+                    places[origin.Path] = known = ThunderbirdMail.SpansOf(origin.Path, items
+                        .Where(i => i.Mail?.Origin is { Mailbox: true, From: < 0 } o && string.Equals(o.Path, origin.Path, StringComparison.OrdinalIgnoreCase))
+                        .Select(i => i.Mail!.MessageId), ct);
+                if (!known.TryGetValue(mail.MessageId, out var at)) return null;
+                origin = origin with { From = at.From, To = at.To };
+            }
+
+            return MailFileStore.ListParts(origin, key, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;   // the mail keeps the names the parser found
+        }
+    }
+
+    /// <summary>
+    /// Design 55, R15, R16: what a mail's taken files say about its date, by rules only. An invitation's event wins over the
+    /// mail's own words (R15); the attachments are read only when the mail gives no date (R16), and each one read keeps how
+    /// many dated items it holds. A file that cannot be read is passed over.
+    /// </summary>
+    private MailFileDate? DateFromFiles(string key, DateTime today, DateTime? sent, bool bodyHasDate, CancellationToken ct)
+    {
+        List<MailFile> taken;
+        try
+        {
+            taken = Files!.OfMail(key).Where(f => f.State == MailFileState.Taken).OrderBy(f => f.Ord).ToList();
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return null;
+        }
+
+        foreach (var invite in taken.Where(f => f.Kind == MailFileKind.Calendar))
+        {
+            try
+            {
+                if (Files.TextOf(invite.Id, 512 * 1024) is { } ics && MailFileDates.FromInvite(invite.Name, IcsReader.Read(ics.Text), today) is { } fromInvite)
+                    return fromInvite;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // an invitation that cannot be read says nothing
+            }
+        }
+
+        if (bodyHasDate) return null;
+        var read = new List<(string Name, bool Paged, IReadOnlyList<MailFileItem> Items)>();
+        foreach (var file in taken.Where(f => !f.InText && MailFileDates.Readable(f.Name)))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                // review 12-23: a PDF that never ends does not hold up the whole read; its count stays unknown, 「认日程」 can still try it
+                BeforeFileRead?.Invoke();
+                ct.ThrowIfCancellationRequested();
+                var reading = Task.Run(() => MailFileDates.PagesOf(Files!, file), ct);
+                if (!reading.Wait(FileReadLimit, ct) || reading.Result is not { } pages) continue;
+                var items = MailFileDates.ItemsIn(pages.Pages, today, sent);
+                Files.SetDatesFound(file.Id, items.Count);
+                read.Add((file.Name, pages.Paged, items));
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // a file that cannot be read is passed over; its count stays unknown
+            }
+        }
+
+        return MailFileDates.FromFiles(read);
+    }
+
+    /// <summary>How long one attachment may take to be read for its dates while mail is read.</summary>
+    public static TimeSpan FileReadLimit { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>For the self-tests: called just before a file is read for its dates.</summary>
+    public static Action? BeforeFileRead { get; set; }
+
+    /// <summary>Before a mail's key: it was begun and not finished.</summary>
+    private const string Begun = "begun|";
+
+    /// <summary>The names the ledger keeps: the files the program shows (R8), cleaned (R11).</summary>
+    private static IReadOnlyList<string>? NamesOf(IReadOnlyList<MailPart>? parts) =>
+        parts?.Where(MailFileStore.Shown).Select(p => MailFileRules.SafeName(p.Name)).Take(MailMessageParser.MaxAttachmentNames).ToList();
+
+    /// <summary>Design 55: records a mail's files and, when <paramref name="auto"/> (R1), takes them within the allowance (R3, R4).</summary>
+    private (int Taken, int Left) KeepFiles(string key, MailOrigin origin, IReadOnlyList<MailPart> parts, bool auto,
+        MailFileAllowance allowance, CancellationToken ct, IRemoteMails? remote)
+    {
+        try
+        {
+            var rows = Files!.Record(key, MailFileStore.SourceRefOf(origin, key), parts);
+            if (auto) rows = Files.TakeAuto(key, allowance, ct, remote);
+            var taken = rows.Count(r => r.State == MailFileState.Taken);
+            return (taken, rows.Count - taken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return (0, 0);   // the mail itself was read; its files can be taken later
+        }
     }
 }
 
@@ -1044,9 +1559,10 @@ public sealed class WebSourcesService
 
         var approved = IsAllowed(url);
         return (true, approved
-            ? PromptLanguage.L($"已添加 {uri.Host}", $"Added {uri.Host}")
-            : PromptLanguage.L($"已添加 {uri.Host}，但还没有允许读取这个域名（点「允许」之后才会读）。",
-                $"Added {uri.Host}, but this domain is not allowed yet (it is read only after you click \"Allow domain\")."));
+            ? PromptLanguage.L($"已添加 {uri.Host}", $"Added {uri.Host}", $"{uri.Host} ditambah")
+            : PromptLanguage.L($"已添加 {uri.Host}，但还没有允许读取这个域名（点「允许此域名」之后才会读）。",
+                $"Added {uri.Host}, but this domain is not allowed yet (it is read only after you click \"Allow domain\").",
+                $"{uri.Host} ditambah, tetapi domain ini belum dibenarkan (domain ini hanya dibaca selepas anda mengklik \"Benarkan domain\")."));
     }
 
     public bool Remove(string url)
@@ -1067,21 +1583,22 @@ public sealed class WebSourcesService
         var settings = SettingsStore.Load(_settingsPath);
         var domains = (settings.WebAllowedDomains ?? []).ToList();
         if (domains.Any(d => WebReader.DomainAllows(d, domain))) return (true, PromptLanguage.L($"{domain} 已经在允许列表里",
-            $"{domain} is already on the allowed list"));
+            $"{domain} is already on the allowed list", $"{domain} sudah ada dalam senarai yang dibenarkan"));
 
         domains.Add(domain.ToLowerInvariant());
         SettingsStore.Save(_settingsPath, settings with { WebAllowedDomains = domains });
-        return (true, PromptLanguage.L($"已允许读取 {domain}", $"Reading {domain} is now allowed"));
+        return (true, PromptLanguage.L($"已允许读取 {domain}", $"Reading {domain} is now allowed", $"{domain} kini boleh dibaca"));
     }
 
     public (bool Ok, string Message) Revoke(string domain)
     {
         var settings = SettingsStore.Load(_settingsPath);
+        // every entry that lets this host be read goes, a parent domain too: "no longer read" has to be true
         var domains = (settings.WebAllowedDomains ?? [])
-            .Where(d => !string.Equals(d, domain, StringComparison.OrdinalIgnoreCase))
+            .Where(d => !WebReader.DomainAllows(d, domain))
             .ToList();
         SettingsStore.Save(_settingsPath, settings with { WebAllowedDomains = domains });
-        return (true, PromptLanguage.L($"已撤销 {domain}", $"Withdrew {domain}"));
+        return (true, PromptLanguage.L($"已撤销 {domain}", $"Withdrew {domain}", $"Kebenaran untuk {domain} ditarik balik"));
     }
 }
 

@@ -107,7 +107,17 @@ internal static partial class Program
             var (hidden, _) = RunDemoFlow(vm, id => id == ReaderActionIds.Approach
                 ? new ReaderActionResult(ReaderActionStatus.Ok, "1. 审题\n2. 写过程\n3. 结果是 ＿＿", "", "", 40, 40, HiddenNumbers: 1)
                 : null);
-            Check(hidden.IsFlow && hidden.Notes.Contains(string.Format(Localizer.Get("Reader.Flow.Hidden"), 1)), "Q7 missing");
+            var said = string.Format(Localizer.Get("Reader.Flow.Hidden"), 1);
+            Check(hidden.IsFlow && hidden.Notes.Contains(said), "Q7 missing");
+            // ＿＿ says what it is wherever the text goes: copied, the three files, the note; and only when a number was hidden
+            var day = new DateTime(2026, 12, 24);
+            string[] Out(ReaderExchange e) => [e.CopyText, ReaderExport.Txt(e, day), ReaderExport.Md(e, day),
+                string.Join("\n", ReaderDocx.Blocks(e, true, day).Select(b => b.Text)), e.NoteBody()];
+            var ways = Out(hidden);
+            Check(ways.All(t => t.Contains("＿＿") && t.Contains(said)), $"without Q7: {string.Join(",", ways.Select((t, i) => (t, i)).Where(p => !p.t.Contains(said)).Select(p => p.i))}");
+            vm.Reader.Close();
+            var (plain, _) = RunDemoFlow(vm);
+            Check(Out(plain).All(t => !t.Contains(string.Format(Localizer.Get("Reader.Flow.Hidden"), 0)) && !t.Contains("＿＿")), "Q7 with no number hidden");
             vm.Reader.Close();
         });
 

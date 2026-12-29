@@ -98,8 +98,8 @@ public sealed class HttpWebFetcher : IWebFetcher
         // request, to any host (found 11-29 with a loopback server: the session reached a second host).
         // No cookie jar either: the only cookie sent is the one this request was given.
         using var http = _handler is null
-            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-            : new HttpClient(_handler, disposeHandler: false);
+            ? new HttpClient(NetworkContacts.Counting(NetworkContacts.Web, new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }))
+            : new HttpClient(NetworkContacts.Counting(NetworkContacts.Web, _handler), disposeHandler: false);
         http.Timeout = _timeout;
         http.DefaultRequestHeaders.UserAgent.ParseAdd("CogniCustos/1.0 (read-only; +https://example.invalid)");
 
@@ -122,7 +122,7 @@ public sealed class HttpWebFetcher : IWebFetcher
                 var target = location.IsAbsoluteUri ? location : new Uri(finalUrl, location);
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, status, mediaType,
                     string.Empty, string.Empty, WebVerdict.Redirect,
-                    PromptLanguage.L("转到 " + target, "Redirects to " + target), target.ToString());
+                    PromptLanguage.L("转到 " + target, "Redirects to " + target, "Dialihkan ke " + target), target.ToString());
             }
 
             // a sign-in wall can come with an error status (plan defect 27): 401 and 403 say so,
@@ -131,34 +131,35 @@ public sealed class HttpWebFetcher : IWebFetcher
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, status, mediaType,
                     string.Empty, string.Empty, WebVerdict.NeedsLogin,
                     PromptLanguage.L("服务器拒绝访问（HTTP " + status + "）：这一页可能需要登录，或者没有权限。",
-                        "Access refused (HTTP " + status + "): the page may need a sign-in, or you may not have access."));
+                        "Access refused (HTTP " + status + "): the page may need a sign-in, or you may not have access.",
+                        "Akses ditolak (HTTP " + status + "): halaman ini mungkin memerlukan log masuk, atau anda tidak mempunyai akses."));
 
             if (!response.IsSuccessStatusCode)
             {
                 if (mediaType.Contains("html", StringComparison.OrdinalIgnoreCase))
                 {
-                    var errorText = ReadableText(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                    var errorText = ReadableText(await TextOf(response, ct).ConfigureAwait(false));
                     if (LooksLikeLogin(finalUrl, errorText))
                         return new WebPage(finalUrl.ToString(), finalUrl.Host, status, mediaType,
                             string.Empty, string.Empty, WebVerdict.NeedsLogin,
                             PromptLanguage.L("这一页是登录页（HTTP " + status + "）：需要登录后才能读到正文。",
-                                "This is a sign-in page (HTTP " + status + "): the text can only be read after signing in."));
+                                "This is a sign-in page (HTTP " + status + "): the text can only be read after signing in.",
+                                "Ini ialah halaman log masuk (HTTP " + status + "): teksnya hanya dapat dibaca selepas log masuk."));
                 }
 
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     string.Empty, string.Empty, WebVerdict.HttpError,
-                    PromptLanguage.L("服务器返回 HTTP " + (int)response.StatusCode + "（" + response.ReasonPhrase + "）",
-                        "The server returned HTTP " + (int)response.StatusCode + " (" + response.ReasonPhrase + ")"));
+                    PromptLanguage.L("没读成：", "Not read: ") + PlainErrors.Status((int)response.StatusCode) + PromptLanguage.L("。", "."));
             }
 
             if (mediaType.Length > 0 && !mediaType.Contains("html", StringComparison.OrdinalIgnoreCase))
             {
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     string.Empty, string.Empty, WebVerdict.NotHtml,
-                    PromptLanguage.L("这不是 HTML 页面（" + mediaType + "）", "This is not an HTML page (" + mediaType + ")"));
+                    PromptLanguage.L("这不是 HTML 页面（" + mediaType + "）", "This is not an HTML page (" + mediaType + ")", "Ini bukan halaman HTML (" + mediaType + ")"));
             }
 
-            var html = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var html = await TextOf(response, ct).ConfigureAwait(false);
             var title = TitleOf(html);
             var text = ReadableText(html);
 
@@ -167,7 +168,8 @@ public sealed class HttpWebFetcher : IWebFetcher
                 return new WebPage(finalUrl.ToString(), finalUrl.Host, (int)response.StatusCode, mediaType,
                     title, string.Empty, WebVerdict.NeedsLogin,
                     PromptLanguage.L("这一页是登录页（" + Host(finalUrl) + "）：需要登录后才能读到正文。",
-                        "This is a sign-in page (" + Host(finalUrl) + "): the text can only be read after signing in."));
+                        "This is a sign-in page (" + Host(finalUrl) + "): the text can only be read after signing in.",
+                        "Ini ialah halaman log masuk (" + Host(finalUrl) + "): teksnya hanya dapat dibaca selepas log masuk."));
             }
 
             if (text.Length < 40)
@@ -188,9 +190,13 @@ public sealed class HttpWebFetcher : IWebFetcher
         catch (Exception ex)
         {
             return new WebPage(url.ToString(), url.Host, 0, string.Empty, string.Empty, string.Empty,
-                WebVerdict.Failed, PromptLanguage.L("读取失败：", "Reading failed: ") + ex.Message);
+                WebVerdict.Failed, PromptLanguage.L("没读成：", "Not read: ") + PlainErrors.Say(ex) + PromptLanguage.L("。", "."));
         }
     }
+
+    /// <summary>The page's own character set: the header's, else the one its meta tag names (many Chinese school pages are GBK).</summary>
+    private static async Task<string> TextOf(HttpResponseMessage response, CancellationToken ct) =>
+        TextBytes.Decode(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false), response.Content.Headers.ContentType?.CharSet);
 
     private static string Host(Uri uri) => uri.Host;
 
@@ -337,7 +343,8 @@ public sealed class WebReader
             return new WebPage(url, uri.Host, 0, string.Empty, string.Empty, string.Empty,
                 WebVerdict.NotAllowed,
                 PromptLanguage.L("域名 " + uri.Host + " 还没有被允许读取；在设置里允许之后才会读。",
-                    "The domain " + uri.Host + " is not allowed yet; it is read only after you allow it in Settings."));
+                    "The domain " + uri.Host + " is not allowed yet; it is read only after you allow it in Settings.",
+                    "Domain " + uri.Host + " belum dibenarkan; domain ini hanya dibaca selepas anda membenarkannya dalam Tetapan."));
         }
 
         var current = uri;
@@ -349,7 +356,7 @@ public sealed class WebReader
 
             if (hop >= MaxRedirects)
                 return Stopped(current, WebVerdict.Failed, PromptLanguage.L(
-                    $"重定向超过 {MaxRedirects} 次，停止读取。", $"More than {MaxRedirects} redirects; stopped reading."));
+                    $"重定向超过 {MaxRedirects} 次，停止读取。", $"More than {MaxRedirects} redirects; stopped reading.", $"Lebih daripada {MaxRedirects} pengalihan; bacaan dihentikan."));
 
             if (!Uri.TryCreate(page.RedirectTo, UriKind.Absolute, out var next) ||
                 (next.Scheme != Uri.UriSchemeHttp && next.Scheme != Uri.UriSchemeHttps))
@@ -366,10 +373,12 @@ public sealed class WebReader
                 return HttpWebFetcher.IsLoginAddress(next)
                     ? Stopped(next, WebVerdict.NeedsLogin, PromptLanguage.L(
                         "这一页转到了登录页（" + next.Host + "）：需要登录后才能读到正文；会话没有发到那里。",
-                        "This page redirects to a sign-in page (" + next.Host + "): it can only be read after signing in; the session was not sent there."))
+                        "This page redirects to a sign-in page (" + next.Host + "): it can only be read after signing in; the session was not sent there.",
+                        "Halaman ini dialihkan ke halaman log masuk (" + next.Host + "): teksnya hanya dapat dibaca selepas log masuk; sesi log masuk tidak dihantar ke sana."))
                     : Stopped(next, WebVerdict.NotAllowed, PromptLanguage.L(
                         "这一页转到了没有允许的网站 " + next.Host + "：没有继续读，也没有把会话发过去。",
-                        "This page redirects to " + next.Host + ", which is not allowed: it was not read, and the session was not sent there."));
+                        "This page redirects to " + next.Host + ", which is not allowed: it was not read, and the session was not sent there.",
+                        "Halaman ini dialihkan ke " + next.Host + ", yang tidak dibenarkan: laman itu tidak dibaca, dan sesi log masuk tidak dihantar ke sana."));
             }
 
             current = next;

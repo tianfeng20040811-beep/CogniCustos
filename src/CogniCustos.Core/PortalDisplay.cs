@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using CogniCustos.Contracts;
 
 namespace CogniCustos.Core;
 
@@ -28,6 +29,13 @@ public static partial class PortalDisplay
         return text.Length == 0 ? original : text;
     }
 
+    /// <summary>
+    /// The files in the knowledge base, by a name that can be held against the portal's: a file is kept without the type word Moodle adds
+    /// to its title, one taken before 12-29 may still have it.
+    /// </summary>
+    internal static HashSet<string> KeptFiles(IKnowledgeBase knowledge) =>
+        knowledge.Documents().Select(d => CleanDocumentTitle(d.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>"submitted", "not-submitted" or null, from Moodle's status words ("due"/"close" are event types, not statuses).</summary>
     public static string? StatusCode(string? moodleStatus)
     {
@@ -37,7 +45,9 @@ public static partial class PortalDisplay
         if (status.Contains("no submission", StringComparison.Ordinal)
             || status.Contains("not submitted", StringComparison.Ordinal)
             || status.Contains("nothing submitted", StringComparison.Ordinal)
-            || status.Contains("no attempt", StringComparison.Ordinal))
+            || status.Contains("nothing has been submitted", StringComparison.Ordinal) // a group assignment's words (12-29)
+            || status.Contains("no attempt", StringComparison.Ordinal)
+            || status.Equals("reopened", StringComparison.Ordinal)) // returned to be handed in again (design 48, 4-7, R2)
             return "not-submitted";
 
         if (status.Contains("submitted for grading", StringComparison.Ordinal)

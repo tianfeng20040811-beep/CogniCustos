@@ -19,6 +19,11 @@ public static class OllamaPull
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json"),
         };
+        CogniCustos.Core.NetworkContacts.Touch(CogniCustos.Core.NetworkContacts.Download); // design 45, 1-7 C: Ollama fetches the model; the time is ours to show
+        // the file comes to Ollama, not through here: its size is not counted
+        var first = model.Split('/')[0];
+        using var connection = CogniCustos.Core.ConnectionLog.Begin(CogniCustos.Core.NetworkContacts.Download,
+            model.Contains('/') && first.Contains('.') ? first.Split(':')[0] : "registry.ollama.ai");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) return (false, $"Ollama: HTTP {(int)response.StatusCode}");
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -28,7 +33,7 @@ public static class OllamaPull
             if (Read(line) is not { } step) continue;
             if (step.Error is { } error) return (false, "Ollama: " + error);
             if (step.Fraction is { } fraction) progress?.Report(fraction);
-            if (step.Success) { progress?.Report(1); return (true, string.Empty); }
+            if (step.Success) { connection?.End(true, counted: false); progress?.Report(1); return (true, string.Empty); }
         }
 
         return (false, "Ollama: the pull ended without success");

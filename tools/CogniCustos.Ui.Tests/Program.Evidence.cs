@@ -1,5 +1,8 @@
+using Avalonia;
+using Avalonia.Controls;
 using CogniCustos.Ui.Localization;
 using CogniCustos.Ui.ViewModels;
+using CogniCustos.Ui.Views;
 
 namespace CogniCustos.Ui.Tests;
 
@@ -21,7 +24,7 @@ internal static partial class Program
                 var gate = new TaskCompletionSource();
                 var stub = new QuickReader();
                 stub.Results.Enqueue(new ReaderActionResult(ReaderActionStatus.Ok,
-                    "- Generalization lets a use case inherit.\n- Include always runs the other use case.", "", "", 60, 60));
+                    "- Generalization lets **a use case** inherit.\n- Include always runs the other use case.", "", "", 60, 60));
                 stub.Evidence = async (points, ct) =>
                 {
                     await gate.Task.WaitAsync(ct);
@@ -50,6 +53,7 @@ internal static partial class Program
                 var rows = ex.EvidenceRows.ToList();
                 Check(rows[0].IsFound && rows[0].Line.Contains("Generalization lets", StringComparison.Ordinal)
                       && rows[1].Line == Localizer.Get("Reader.Evidence.NotFound"), $"{lang}: rows '{rows[0].Line}' / '{rows[1].Line}'");
+                Check(rows[0].Point == "Generalization lets a use case inherit.", $"{lang}: the point reads '{rows[0].Point}'"); // 12-29: no stars around bold words
                 // FB-17 (iii), 12-16: a point with none says the look-up did not find it, not that the page lacks it (on 1.5B it is
                 // often the look-up that missed), and sends the student to the page
                 Check(rows[1].Line.Contains(lang == Localizer.Chinese ? "没有自动找到" : "found automatically", StringComparison.Ordinal)
@@ -166,6 +170,115 @@ internal static partial class Program
 {
     private static void ReaderLanguageTests()
     {
+        // design 27, 7.2 (5): a press on a source line jumps and marks the sentence; the next page and a new box take the mark away
+        Test("evidence_source_line_marks_the_sentence_on_the_page_until_the_next_page_or_box", (_, _) =>
+        {
+            var asked = new List<string>();
+            var stub = new QuickReader
+            {
+                Evidence = (points, _) => Task.FromResult<ReaderEvidenceResult?>(Found(points)),
+                Places = (_, quote) =>
+                {
+                    asked.Add(quote);
+                    return [new PageArea(0.2, 0.3, 0.8, 0.34), new PageArea(0.2, 0.35, 0.5, 0.39)];
+                },
+            };
+            var source = new RecordingSource { ReaderOverride = stub };
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            Pump();
+            try
+            {
+                shell.Navigate(NavPage.Study);
+                var vm = shell.Reader;
+                vm.OpenPreview("stub.pdf");
+                Pump();
+                vm.SelectRectangle(0.1, 0.1, 0.5, 0.5);
+                var run = vm.RunQuickAsync(vm.QuickButtons.First(b => b.Id == ReaderActionIds.Explain));
+                PumpUntil(() => run.IsCompleted && vm.Exchanges.LastOrDefault() is { HasEvidenceRows: true }, "the source lines");
+                Pump();
+                var row = vm.Exchanges.Last().EvidenceRows.First(r => r.IsFound);
+                var marks = Find<Canvas>(window, "SourceMarks");
+                var image = Find<Image>(window, "PageImage");
+                Check(marks.Children.Count == 0, "a mark before the press");
+                row.JumpCommand.Execute(null);
+                Pump();
+                Check(asked.SequenceEqual([row.Quote]), $"asked for '{string.Join("|", asked)}'");
+                Check(marks.Children.Count == 2 && vm.Notice.Length == 0, $"{marks.Children.Count} mark(s), notice '{vm.Notice}'");
+                var page = new Rect(image.TranslatePoint(new Point(0, 0), marks)!.Value, image.Bounds.Size);
+                var first = marks.Children[0];
+                Check(Math.Abs(Canvas.GetLeft(first) + 2 - (page.X + 0.2 * page.Width)) < 1 && Math.Abs(first.Width - 4 - 0.6 * page.Width) < 1
+                      && Math.Abs(Canvas.GetTop(first) + 1 - (page.Y + 0.3 * page.Height)) < 1, "the mark is not over the sentence");
+                Check(marks.Opacity is > 0.2 and < 0.8 && ((Avalonia.Controls.Shapes.Shape)first).Fill is not null, "the mark is not see-through, or has no colour");
+
+                // zoomed: the mark follows the page
+                vm.PageZoomInCommand.Execute(null);
+                Pump();
+                Pump();
+                Check(first.Width - 4 > 0.6 * page.Width + 1, "zoomed in, the mark keeps its old size");
+
+                vm.GoToPage(vm.CurrentPage + 1);
+                Pump();
+                Check(marks.Children.Count == 0, "the mark is still there on the next page");
+                row.JumpCommand.Execute(null);
+                Pump();
+                Check(marks.Children.Count == 2 && vm.CurrentPage == vm.Exchanges.Last().Page, "back at the sentence there is no mark");
+                vm.SelectRectangle(0.3, 0.3, 0.6, 0.6);
+                Pump();
+                Check(marks.Children.Count == 0, "the mark stays under a new box");
+
+                stub.Places = null;
+                row.JumpCommand.Execute(null);
+                Pump();
+                Check(marks.Children.Count == 0 && vm.Notice == string.Format(Localizer.Get("Reader.Evidence.NoPlace"), vm.CurrentPage), $"no place: '{vm.Notice}'");
+            }
+            finally
+            {
+                window.Close();
+                Pump();
+            }
+        });
+
+        Test("reader_typed_answer_in_the_wrong_language_offers_a_translation", (_, _) =>
+        {
+            var stub = new QuickReader { Answered = new ReaderAnswer("A stack keeps the newest item on top.", "模型这次没有用中文回答。", "zh", "local:x") };
+            var vm = QuickReaderVm(stub);
+            string? asked = null;
+            vm.TranslateAnswer = (answer, to, model) =>
+            {
+                asked = answer + "|" + to + "|" + model;
+                return Task.FromResult<AnswerTranslation?>(new AnswerTranslation("栈把最新的元素放在最上面。", "以上是模型翻译的。"));
+            };
+            vm.SelectRectangle(0.1, 0.1, 0.5, 0.5);
+            vm.Question = "栈是什么？";
+            vm.AskAsync().GetAwaiter().GetResult();
+            var ex = vm.Exchanges.Single();
+            Check(ex.ShowTranslate && ex.CanTranslate && ex.TranslateCommand is not null && ex.TranslateText == Localizer.Get("Assistant.Translate.ToChinese")
+                  && ex.Notes.Contains("模型这次没有用中文回答。"), $"button {ex.ShowTranslate}, notes {string.Join("/", ex.Notes)}");
+            Check(ex.Typed && ex.HasEvidenceLabel && ex.CanCompare && stub.EvidenceCalls == 0, "the label or 对照原文 is gone, or it was looked up by itself");
+            ex.TranslateCommand!.Execute(null);
+            PumpUntil(() => ex.Answer == "栈把最新的元素放在最上面。", "the translation");
+            Pump();
+            Check(asked == "A stack keeps the newest item on top.|zh|local:x" && ex.Notes.SequenceEqual(["以上是模型翻译的。"]), $"asked {asked}, notes {string.Join("/", ex.Notes)}");
+            // S11: the same button goes back to the answer as it came, with its note, and to the translation again; one call
+            asked = null;
+            Check(ex.ShowTranslate && ex.TranslateText == Localizer.Get("Assistant.Translate.Original") && ex.TranslateTip == Localizer.Get("Reader.Translate.OriginalTip"),
+                $"after the translation the button reads '{ex.TranslateText}'");
+            ex.TranslateCommand!.Execute(null);
+            Pump();
+            Check(ex.Answer == "A stack keeps the newest item on top." && ex.Notes.Contains("模型这次没有用中文回答。") && ex.TranslateTip is null
+                  && ex.TranslateText == Localizer.Get("Assistant.Translate.ToChinese"), $"看原文 gives '{ex.Answer}', notes {string.Join("/", ex.Notes)}");
+            ex.TranslateCommand!.Execute(null);
+            Pump();
+            Check(ex.Answer == "栈把最新的元素放在最上面。" && ex.Notes.SequenceEqual(["以上是模型翻译的。"]) && asked is null, $"again: '{ex.Answer}', asked {asked}");
+            stub.Answered = new ReaderAnswer("栈是后进先出的。");
+            vm.Question = "再说一遍";
+            vm.AskAsync().GetAwaiter().GetResult();
+            Check(vm.Exchanges.Last() is { ShowTranslate: false, HasNotes: false }, "an answer in the right language offers a translation");
+            vm.Close();
+        });
+
         Test("reader_result_in_the_wrong_language_offers_a_translation", (_, _) =>
         {
             var stub = new QuickReader();
@@ -188,7 +301,7 @@ internal static partial class Program
             var t = vm.TranslateAsync(ex);
             PumpUntil(() => t.IsCompleted);
             Pump();
-            Check(asked == "A stack keeps the newest item on top.|zh" && ex.Answer == "栈把最新的元素放在最上面。" && !ex.ShowTranslate
+            Check(asked == "A stack keeps the newest item on top.|zh" && ex.Answer == "栈把最新的元素放在最上面。" && ex.ShowTranslate && ex.ShowsTranslation
                   && ex.Notes.SequenceEqual(["This is the model's translation."]), $"after: '{ex.Answer}', notes {string.Join("/", ex.Notes)}");
             var plain = new QuickReader();
             var vm2 = QuickReaderVm(plain);

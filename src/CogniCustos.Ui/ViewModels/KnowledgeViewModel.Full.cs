@@ -20,8 +20,12 @@ public sealed record KnowledgeSearchRow(string DocumentId, string DocumentName, 
 /// <summary>A page of the preview: its number, "open this page", and its passages.</summary>
 public sealed class PreviewPage
 {
-    public PreviewPage(int page, IReadOnlyList<KnowledgePassageInfo> passages, bool canOpen, Action<int> open)
+    private readonly bool _minutes;
+
+    /// <param name="minutes">A recording's text: its pages are minutes (design 47, 3-7).</param>
+    public PreviewPage(int page, IReadOnlyList<KnowledgePassageInfo> passages, bool canOpen, Action<int> open, bool minutes = false)
     {
+        _minutes = minutes;
         Page = page;
         Passages = passages;
         CanOpen = canOpen && page > 0;
@@ -29,7 +33,7 @@ public sealed class PreviewPage
     }
 
     public int Page { get; }
-    public string PageText => Page > 0 ? string.Format(Localizer.Get("Knowledge.Preview.Page"), Page) : string.Empty;
+    public string PageText => Page > 0 ? string.Format(Localizer.Get(_minutes ? "Lecture.Minute" : "Knowledge.Preview.Page"), Page) : string.Empty;
     public bool HasPage => Page > 0;
     public IReadOnlyList<KnowledgePassageInfo> Passages { get; }
     public bool CanOpen { get; }
@@ -46,7 +50,7 @@ public sealed class SearchResultItem
     }
 
     public KnowledgeSearchRow Row { get; }
-    public string Heading => Row.Page is { } page ? Row.DocumentName + " · " + string.Format(Localizer.Get("Knowledge.Preview.Page"), page) : Row.DocumentName;
+    public string Heading => Row.Page is { } page ? Row.DocumentName + " · " + string.Format(Localizer.Get(Row.Origin == KnowledgeOrigin.Recording ? "Lecture.Minute" : "Knowledge.Preview.Page"), page) : Row.DocumentName;
     public string Snippet => Row.Snippet;
     public IReadOnlyList<string> Terms => Row.Terms;
     public RelayCommand PickCommand { get; }
@@ -65,6 +69,7 @@ public sealed partial class KnowledgeViewModel
     private int _previewShown;
     private int _previewTotal;
     private int? _onlyPage;
+    private int _previewFrom;
     private string? _highlight;
     private string? _previewFor;
     private RelayCommand? _more, _showAll, _clear, _ask;
@@ -105,6 +110,12 @@ public sealed partial class KnowledgeViewModel
 
     public RelayCommand AskSearchCommand => _ask ??= new RelayCommand(() => AskAssistant?.Invoke(_query.Trim()));
 
+    /// <summary>The results on screen once more, after the interface language changed.</summary>
+    internal void SearchAgain()
+    {
+        if (IsSearching) _ = SearchSoonAsync(_query);
+    }
+
     private async Task SearchSoonAsync(string query)
     {
         _searchCts?.Cancel();
@@ -133,7 +144,7 @@ public sealed partial class KnowledgeViewModel
         }
         catch (Exception ex)
         {
-            Error = Localizer.Get("Knowledge.LoadFailed") + " " + ex.Message;
+            Error = Localizer.Get("Knowledge.LoadFailed") + " " + Localizer.Reason(ex);
         }
         finally
         {
@@ -155,7 +166,7 @@ public sealed partial class KnowledgeViewModel
     {
         var row = Rows.FirstOrDefault(r => r.Info.Id == item.Row.DocumentId);
         if (row is not null) Select(row);
-        ShowPreview(item.Row.DocumentId, item.Row.Page, item.Row.PassageId);
+        ShowPassage(item.Row.DocumentId, item.Row.Page, item.Row.PassageId);
     }
 
     public bool HasPreview => Preview.Count > 0;
@@ -173,6 +184,8 @@ public sealed partial class KnowledgeViewModel
             {
                 KnowledgeOrigin.Local => string.Format(Localizer.Get("Knowledge.Preview.From.Local"), info.Path ?? info.Name),
                 KnowledgeOrigin.Portal => string.Format(Localizer.Get("Knowledge.Preview.From.Portal"), info.From ?? info.Path ?? info.Name),
+                KnowledgeOrigin.MailFile => string.Format(Localizer.Get("Knowledge.Preview.From.MailFile"), info.Path ?? info.Name), // design 55
+                KnowledgeOrigin.Recording => string.Format(Localizer.Get("Knowledge.Preview.From.Recording"), info.Path ?? info.Name), // design 47, 3-7
                 KnowledgeOrigin.AiSummary => Localizer.Get("Knowledge.Preview.From.AiSummary"),
                 KnowledgeOrigin.ReviewSheet => Localizer.Get("Knowledge.Preview.From.Review"),
                 KnowledgeOrigin.Legacy => Localizer.Get("Knowledge.Preview.From.Legacy"),
@@ -188,9 +201,12 @@ public sealed partial class KnowledgeViewModel
 
     public string MoreText => string.Format(Localizer.Get("Knowledge.Preview.More"), Math.Min(PreviewTake, _previewTotal - _previewShown));
 
-    public bool OnlyOnePage => _onlyPage is not null;
+    private bool IsRecording => Selected?.Info.Origin == KnowledgeOrigin.Recording;
 
-    public string OnlyPageText => _onlyPage is { } p ? string.Format(Localizer.Get("Knowledge.Preview.OnlyPage"), p) : string.Empty;
+    public bool OnlyOnePage => _onlyPage is not null || _previewFrom > 0;
+
+    public string OnlyPageText => _onlyPage is { } p ? string.Format(Localizer.Get(IsRecording ? "Knowledge.Preview.OnlyMinute" : "Knowledge.Preview.OnlyPage"), p)
+        : _previewFrom > 0 ? Localizer.Get("Knowledge.Preview.FromPassage") : string.Empty;
 
     public RelayCommand MoreCommand => _more ??= new RelayCommand(() => LoadPreview(append: true));
 
@@ -205,9 +221,32 @@ public sealed partial class KnowledgeViewModel
         _previewFor = documentId;
         _onlyPage = page;
         _highlight = highlight;
-        _previewShown = 0;
+        _previewShown = _previewFrom = 0;
         Preview.Clear();
         LoadPreview(append: false);
+    }
+
+    /// <summary>
+    /// The page of one passage with it marked. A text file or a mail is one long page, so its first <see cref="PreviewTake"/>
+    /// passages may not hold it: then the preview starts at the load that does, and 「显示全部」 goes back to the start.
+    /// </summary>
+    private void ShowPassage(string documentId, int? page, string? passageId)
+    {
+        ShowPreview(documentId, page, passageId);
+        if (passageId is null || !HasMore || Preview.Any(p => p.Passages.Any(x => x.Highlight))) return;
+        const int step = PreviewTake * 10;
+        for (var skip = 0; skip < _previewTotal; skip += step)
+        {
+            IReadOnlyList<KnowledgePassageInfo> some;
+            try { some = _source.KnowledgePassages(documentId, page, skip, step, passageId).Passages; }
+            catch (Exception) { return; }
+            var at = some.Select((p, i) => p.Highlight ? i : -1).FirstOrDefault(i => i >= 0, -1);
+            if (at < 0) continue;
+            _previewFrom = _previewShown = skip + at - at % PreviewTake;
+            Preview.Clear();
+            LoadPreview(append: false);
+            return;
+        }
     }
 
     private void LoadPreview(bool append)
@@ -220,7 +259,7 @@ public sealed partial class KnowledgeViewModel
         }
         catch (Exception ex)
         {
-            Error = Localizer.Get("Knowledge.LoadFailed") + " " + ex.Message;
+            Error = Localizer.Get("Knowledge.LoadFailed") + " " + Localizer.Reason(ex);
             page = KnowledgePassagePage.Empty;
         }
 
@@ -234,9 +273,9 @@ public sealed partial class KnowledgeViewModel
             if (append && Preview.LastOrDefault() is { } last && last.Page == group.Key)
             {
                 var merged = last.Passages.Concat(group).ToList();
-                Preview[^1] = new PreviewPage(group.Key, merged, canOpen, p => OpenPage(info, p));
+                Preview[^1] = new PreviewPage(group.Key, merged, canOpen, p => OpenPage(info, p), IsRecording);
             }
-            else Preview.Add(new PreviewPage(group.Key, group.ToList(), canOpen, p => OpenPage(info, p)));
+            else Preview.Add(new PreviewPage(group.Key, group.ToList(), canOpen, p => OpenPage(info, p), IsRecording));
         }
 
         foreach (var name in new[] { nameof(HasPreview), nameof(PreviewTitle), nameof(PreviewFrom), nameof(HasMore), nameof(MoreText), nameof(OnlyOnePage), nameof(OnlyPageText) })

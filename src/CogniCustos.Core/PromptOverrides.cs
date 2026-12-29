@@ -74,7 +74,7 @@ public sealed class PromptOverrides
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            error = PlainErrors.Say(ex);
             return false;
         }
     }

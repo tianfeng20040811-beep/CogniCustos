@@ -1,3 +1,5 @@
+using Avalonia.Input;
+using Avalonia.Headless;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using CogniCustos.Ui.Localization;
@@ -104,6 +106,53 @@ internal static partial class Program
             Check(vm.Study.Knowledge.Notice == Localizer.Get("Import.Cancelled"), "the cancel was not said");
         });
 
+        Test("knowledge_import_can_be_put_aside_while_it_reads", (_, _) =>
+        {
+            var source = new RecordingSource { ImportGate = new TaskCompletionSource(), NextImport = new KnowledgeImportResult([], [], null) };
+            var shell = new ShellViewModel(source);
+            var window = new ShellWindow(shell) { Width = 1280, Height = 720 };
+            window.Show();
+            try
+            {
+                shell.Navigate(NavPage.Knowledge);
+                _ = shell.ImportMaterialsAsync([@"D:\made-up\week 3.pdf"]);
+                Pump();
+                Check(shell.ImportOpen && shell.Import!.IsReading && Find<Button>(window, "ImportPutAside").IsEffectivelyVisible, "no way to put it aside while it reads");
+                shell.PutImportAsideCommand.Execute(null);
+                Pump();
+                Check(!shell.ImportOpen && shell.ImportAside && shell.Import!.IsReading && Find<StackPanel>(window, "ImportAside").IsEffectivelyVisible, "putting it aside stopped it, or it is not on the page");
+
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                Pump();
+                Check(shell.Import is { IsReading: true }, "Esc on another page cancelled the reading");
+                _ = shell.ImportMaterialsAsync([@"D:\made-up\week 4.pdf"]);
+                Check(shell.ImportOpen && shell.Import!.Rows.Single().Name == "week 3.pdf", "a second import dropped the first");
+
+                shell.PutImportAsideCommand.Execute(null);
+                shell.Navigate(NavPage.Calendar);
+                source.ImportGate!.SetResult();
+                PumpUntil(() => shell.Import?.IsPreview == true);
+                Check(shell.IsCalendarPage && !shell.ImportOpen && shell.Toast == Localizer.Get("Import.Aside.Notice"), $"the notice reads '{shell.Toast}'");
+                shell.ShowImportCommand.Execute(null);
+                Check(shell.ImportOpen && !shell.ImportAside && !shell.PutImportAsideCommand.CanExecute(null), "Show did not bring the preview");
+                shell.Import!.CancelCommand.Execute(null);
+                Check(shell.Import is null && !shell.ImportAside, "cancel left something");
+
+                // a scan with nothing to read must not be announced as read
+                source.NextImport = null;
+                source.ImportGate = new TaskCompletionSource();
+                _ = shell.ImportMaterialsAsync([@"D:\made-up\scan week 2.pdf"]);
+                Pump();
+                shell.PutImportAsideCommand.Execute(null);
+                source.ImportGate.SetResult();
+                PumpUntil(() => shell.Import?.IsPreview == true);
+                Check(shell.Toast == Localizer.Get("Import.Aside.FailedNotice") && shell.ImportAsideText == Localizer.Get("Import.Aside.Failed"),
+                    $"an import with nothing to add says '{shell.Toast}' and '{shell.ImportAsideText}'");
+                shell.Import!.CancelCommand.Execute(null);
+            }
+            finally { window.Close(); }
+        });
+
         Test("knowledge_import_refuses_a_scan_with_a_reason", (vm, w) =>
         {
             _ = vm.ImportMaterialsAsync([@"D:\made-up\scan week 2.pdf"]);
@@ -144,6 +193,8 @@ internal static partial class Program
             var portalPage = new KnowledgeRow(row.Info with { Origin = KnowledgeOrigin.PortalPage, From = "https://portal.abc-uni.example/ABC123" },
                 knowledge);
             var gone = new KnowledgeRow(row.Info with { From = null }, knowledge);
+            // line E's 2-3 filters: a portal page's text is an original from the portal, as it was before it had its own origin
+            Check(portalPage.TypeKey == "originals" && portalPage.SourceKey == "portal", $"a portal page filters as '{portalPage.TypeKey}', '{portalPage.SourceKey}'");
             foreach (var language in new[] { Localizer.English, Localizer.Chinese })
             {
                 Localizer.SetLanguage(language);

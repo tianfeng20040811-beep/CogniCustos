@@ -112,7 +112,8 @@ public sealed partial class RuntimeShellDataSource
     /// R8b (section 11, ruling 3): a portal card whose one calendar write is <c>schedule.update</c> says what the entry's new date
     /// and times overlap, the entry itself left out (<c>entry:{id}</c>); what waits in To confirm counts as for any card.
     /// <paramref name="pending"/> is To confirm without the study plan's draft (R1). A start that is empty or not written HH:mm
-    /// gives no line (ruling 8: "9:00" neither), nor does a payload that cannot be read.
+    /// gives no line (ruling 8: "9:00" neither), nor does a payload that cannot be read. Design 50 B5 asks the same of a change
+    /// typed in the chat.
     /// </summary>
     private IReadOnlyList<ClashInfo> MovedClashes(Proposal proposal, IReadOnlyList<Proposal> pending)
     {
@@ -143,5 +144,6 @@ public sealed partial class RuntimeShellDataSource
         }
     }
 
-    private static ClashInfo InfoOf(ClashHit hit) => new(hit.Title, ScheduleClash.Time(hit), hit.Waiting);
+    // Fable 12-19 (pending list line 1294): what it overlaps is named as the window shows that title
+    private static ClashInfo InfoOf(ClashHit hit) => new(StoredTitles.Show(hit.Title), ScheduleClash.Time(hit), hit.Waiting);
 }

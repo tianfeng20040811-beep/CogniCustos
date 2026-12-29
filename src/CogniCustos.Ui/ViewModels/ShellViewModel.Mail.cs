@@ -52,7 +52,7 @@ public sealed partial class ShellViewModel
         }
 
         MailReport.UseGroups(() => _source.MailBySender(), list.Count > 0);
-        MailReport.Open(read, items, key => OpenMailOriginalCommand.Execute(key));
+        MailReport.Open(read, items, key => OpenMailOriginalCommand.Execute(key), ReportFilesOf);
     }
 
     public bool MailReading
@@ -76,6 +76,7 @@ public sealed partial class ShellViewModel
         get
         {
             if (!_mailStatus.Available || !_mailStatus.IsSetUp) return string.Empty;
+            if (_mailReading && _mailAt is { Total: > 0 } at) return string.Format(Localizer.Get("Mail.Status.ReadingAt"), at.Done, at.Total); // design 48, 4-6 e
             if (_mailReading || _mailStatus.Busy) return Localizer.Get("Mail.Status.Reading");
             return _mailStatus.LastRead is { } read ? MailText.LastRead(read, DateTime.Now) : Localizer.Get("Mail.Status.Never");
         }
@@ -119,8 +120,11 @@ public sealed partial class ShellViewModel
         var facts = card?.Mail ?? _dialogItem?.Mail;
         // the facts stay when the kept text is gone (R26)
         original ??= facts is null ? null : new MailOriginal(key, facts.Subject, facts.SenderName, facts.SenderAddress, facts.SentAt,
-            facts.Source, facts.Mailbox, facts.Folder, facts.Attachments, null, false, false);
-        if (original is not null) MailViewer.Open(original);
+            facts.Source, facts.Mailbox, facts.Folder, facts.Attachments, null, false, false)
+            { SenderFlagged = facts.SenderFlagged }; // design 55, R19; the highlights (R18) are the text's words and go with it
+        if (original is null) return;
+        MailViewer.Open(original);
+        ViewerFiles.Load(original.Key); // design 55, step 4
     });
 
     /// <summary>「检查邮件」: nothing set up opens the mail settings; otherwise one read of the mail sources.</summary>
@@ -155,19 +159,22 @@ public sealed partial class ShellViewModel
 
     public string RecheckMailText => Localizer.Get("Mail.Recheck");
 
-    public async Task<MailReadResult> ReadMailCoreAsync(bool recheck = false)
+    /// <param name="arrived">Design 48, 4-6 a: not a press of a button, so nothing is said when it does not run.</param>
+    public async Task<MailReadResult> ReadMailCoreAsync(bool recheck = false, bool arrived = false)
     {
         if (_mailReading)
         {
-            SetToast(Localizer.Get("Mail.Error.Busy"));
+            if (!arrived) SetToast(Localizer.Get("Mail.Error.Busy"));
             return MailReadResult.NotWired with { Problem = MailProblem.Busy };
         }
 
+        _mailAt = null;
         MailReading = true;
         MailReadResult result;
         try
         {
-            result = recheck ? await _source.MailRecheckAsync() : await _source.MailReadAsync();
+            var progress = new Progress<(int Done, int Total)>(ShowMailProgress);
+            result = arrived ? await _source.MailReadArrivedAsync(progress) : await _source.MailReadAsync(recheck, progress);
         }
         catch (Exception)
         {
@@ -178,12 +185,28 @@ public sealed partial class ShellViewModel
             MailReading = false;
         }
 
-        if (result.Problem == MailProblem.Busy) SetToast(Localizer.Get("Mail.Error.Busy"));
+        // a read that never started leaves no row in the record, so the status line went on telling the read before it (review 12-24)
+        _mailFailed = result is { ReadId.Length: 0, Problem: not (MailProblem.None or MailProblem.Busy) } ? result : null;
+        if (!arrived && (result.Problem == MailProblem.Busy || _mailFailed is not null)) SetToast(MailText.Problem(result.Problem));
         ReloadBoards();
         RefreshMailStatus();
         Settings.EmailRetrieval.Important.Reload();
         if (result.Problem == MailProblem.None) StartMailDigest(); // design 28, R14
         return result;
+    }
+
+    /// <summary>The last press failed before anything was recorded; the status line says so until a read ends.</summary>
+    private MailReadResult? _mailFailed;
+
+    /// <summary>Design 48, 4-6 e: the mail the running read is at, and how many it found so far.</summary>
+    private (int Done, int Total)? _mailAt;
+
+    private void ShowMailProgress((int Done, int Total) at)
+    {
+        if (!_mailReading) return; // one posted late, after the read ended
+        _mailAt = at;
+        OnPropertyChanged(nameof(MailStatusText));
+        Settings.EmailRetrieval.ShowProgress(at);
     }
 
     /// <summary>Reads how mail is set up and how the last read went; the inbox line and the settings card follow.</summary>
@@ -198,8 +221,13 @@ public sealed partial class ShellViewModel
             // a status that cannot be read leaves the line as it was
         }
 
+        if (_mailFailed is { } failed && (_mailStatus.LastRead is not { } last || last.At <= failed.At))
+            _mailStatus = _mailStatus with { LastRead = failed };
+
         Settings.EmailRetrieval.ShowMail(_mailStatus, _mailReading);
+        RefreshEmailAccounts(); // design 44: a read may have found that an account cannot sign in
         RefreshMailStatusText();
+        RefreshMailFileTotals(); // design 55, R4: a read may have taken files out
     }
 
     private void RefreshMailStatusText()
@@ -257,6 +285,7 @@ public sealed partial class ShellViewModel
         };
         Settings.EmailRetrieval.ReadNowRequested += () => _ = ReadMailCoreAsync();
         WireImportantSenders();
+        WireMailWatch(); // design 48, 4-6 a
         Settings.EmailRetrieval.SeeInboxRequested += () => Navigate(NavPage.Inbox);
     }
 }

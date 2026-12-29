@@ -4,7 +4,7 @@
              x:Class="CogniCustos.Ui.Views.ImportantSendersCard"
              x:DataType="vm:ImportantSendersViewModel">
   <!-- design 28, 4: Settings › Mail reading, between the Thunderbird card and "Read now" -->
-  <Border Name="ImportantSendersBox" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
+  <Border Name="ImportantSendersBox" Classes="greyCard" Background="{DynamicResource CardAlt}" CornerRadius="12" Padding="16,12">
     <StackPanel Spacing="8">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Text="{DynamicResource Mail.Imp.Title}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
@@ -14,7 +14,12 @@
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
         <!-- 12-11 review (T6 m8): in English at the smallest window the long placeholder did not fit; it wraps instead -->
         <TextBox Name="ImportantInput" Classes="field" Text="{Binding Input, Mode=TwoWay}" PlaceholderText="{DynamicResource Mail.Imp.Placeholder}"
-                 TextWrapping="Wrap" />
+                 TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="120">
+          <!-- several entries can be pasted, one on each line; Enter adds them -->
+          <TextBox.KeyBindings>
+            <KeyBinding Gesture="Enter" Command="{Binding AddCommand}" />
+          </TextBox.KeyBindings>
+        </TextBox>
         <Button Grid.Column="1" Name="ImportantAdd" Classes="mini filled" MinHeight="36" Content="{DynamicResource Mail.Imp.Add}" Command="{Binding AddCommand}" />
       </Grid>
       <TextBlock Text="{DynamicResource Mail.Imp.NameHint}" FontSize="12.5" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
@@ -54,6 +59,10 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+      <WrapPanel Name="ImportantRemoved" IsVisible="{Binding HasRemoved}">
+        <TextBlock Text="{Binding RemovedText}" FontSize="13" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
+        <Button Name="ImportantPutBack" Classes="link" FontSize="13" Content="{DynamicResource Mail.Imp.PutBack}" Command="{Binding PutBackCommand}" />
+      </WrapPanel>
       <StackPanel Spacing="4" IsVisible="{Binding HasEntries}">
         <Grid ColumnDefinitions="Auto,140,Auto" ColumnSpacing="8">
           <TextBlock Text="{DynamicResource Mail.Imp.Since}" FontSize="13" Foreground="{DynamicResource Text1}" VerticalAlignment="Center" />

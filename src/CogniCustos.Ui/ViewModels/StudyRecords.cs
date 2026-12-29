@@ -43,7 +43,9 @@ public sealed record ReviewItem(
     string KeyPointKind,
     string Excerpt,
     string Answer,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    int? WasPage = null,
+    bool NotFound = false);
 
 /// <summary>What the reader hands over when the user presses "add to review sheet".</summary>
 public sealed record ReviewDraft(
@@ -67,6 +69,9 @@ public static class ReviewKinds
 
     /// <summary>The user rewrote it.</summary>
     public const string User = "user";
+
+    /// <summary>A sentence of the material itself: a practice question answered wrong (design 47, 3-1 R15).</summary>
+    public const string Source = "source";
 }
 
 /// <summary>The key point that needs no model: one sentence cut from the explanation.</summary>

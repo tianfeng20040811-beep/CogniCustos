@@ -12,14 +12,15 @@ using CogniCustos.Ui.Mvvm;
 namespace CogniCustos.Ui.ViewModels;
 
 /// <summary>Search result groups, in the order the panel shows them.</summary>
-public enum SearchGroupKind { Task, Calendar, Pending, Material, Review, Notes }
+/// <summary>The groups in the order shown, numbered as the runtime's SearchKind; MailFile: design 55, R24.</summary>
+public enum SearchGroupKind { Task, Calendar, Pending, Material, MailFile, Review, Notes, Chat }
 
 /// <summary>
 /// One result as the source hands it over (三层规划 十.2). <paramref name="Detail"/> is the kind's own extra
 /// text (a summary, an excerpt, "讲义名|要点", a notes section); the second line is worded here.
 /// </summary>
 public sealed record SearchResult(SearchGroupKind Kind, string Title, string Detail, string Ref,
-    DateTime? Date = null, TimeSpan? Start = null, TimeSpan? End = null, int? Page = null, bool Done = false);
+    DateTime? Date = null, TimeSpan? Start = null, TimeSpan? End = null, int? Page = null, bool Done = false, bool Recording = false, string? PassageId = null);
 
 /// <summary>One row of the panel: two lines, the matched words marked.</summary>
 public sealed class SearchRow : ObservableObject
@@ -38,13 +39,18 @@ public sealed class SearchRow : ObservableObject
     public string SecondLine { get; }
     public bool IsLate { get; }
 
+    /// <summary>What a screen reader says for the row.</summary>
+    public string FullText => SecondLine.Length == 0 ? Title : Title + ", " + SecondLine;
+
     public string Glyph => Result.Kind switch
     {
         SearchGroupKind.Task => "\uE73A",
         SearchGroupKind.Calendar => "\uE787",
         SearchGroupKind.Pending => "\uE8F4",
         SearchGroupKind.Material => "\uE8A5",
+        SearchGroupKind.MailFile => "\uE723", // design 55, R24: the paper clip of the files from mail
         SearchGroupKind.Review => "\uE82D",
+        SearchGroupKind.Chat => "\uE8BD", // design 32, R34
         _ => "\uE70B",
     };
 
@@ -212,6 +218,10 @@ public sealed class SearchViewModel : ObservableObject
 
     public bool ShowBox => !_narrow || _expanded;
     public bool ShowGlassOnly => _narrow && !_expanded;
+
+    /// <summary>12-24: the box was opened from the magnifier on a narrow page: it lies over what stands beside the magnifier.</summary>
+    public bool IsOverPage => _narrow && _expanded;
+
     public double BoxWidth => 220;
 
     public bool Focused
@@ -407,6 +417,15 @@ public sealed class SearchViewModel : ObservableObject
 
     private bool IsLate(SearchResult r) => r.Kind == SearchGroupKind.Task && !r.Done && r.Date is { } due && due.Date < _clock().Date;
 
+    private static string DueLine(DateTime due, DateTime today)
+    {
+        var days = (due.Date - today).Days;
+        var left = days < 0 ? string.Format(Localizer.Get("Search.Task.Late"), -days)
+            : days == 0 ? Localizer.Get("Search.Task.Today")
+            : string.Format(Localizer.Get("Search.Task.Left"), days);
+        return string.Format(Localizer.Get("Search.Task.Due"), Day(due), left);
+    }
+
     /// <summary>The second line of a row, by kind (三层规划 十.2, 结果面板).</summary>
     public string SecondLine(SearchResult r)
     {
@@ -415,23 +434,27 @@ public sealed class SearchViewModel : ObservableObject
         {
             case SearchGroupKind.Task:
                 if (r.Done) return Localizer.Get("Search.Task.Done");
-                if (r.Date is not { } due) return Localizer.Get("Search.Task.NoDue");
-                var days = (due.Date - today).Days;
-                var left = days < 0 ? string.Format(Localizer.Get("Search.Task.Late"), -days)
-                    : days == 0 ? Localizer.Get("Search.Task.Today")
-                    : string.Format(Localizer.Get("Search.Task.Left"), days);
-                return string.Format(Localizer.Get("Search.Task.Due"), Day(due), left);
+                return r.Date is { } due ? DueLine(due, today) : Localizer.Get("Search.Task.NoDue");
             case SearchGroupKind.Calendar:
                 var when = r.Date is { } d ? Day(d) : string.Empty;
                 return r.Start is { } s && r.End is { } e ? $"{when} {s:hh\\:mm}–{e:hh\\:mm}" : when;
             case SearchGroupKind.Pending:
-                return r.Detail.Length > 0 ? string.Format(Localizer.Get("Search.Pending.With"), r.Detail) : Localizer.Get("Search.Pending");
+                var facts = r.Detail.Length == 0 && r.Date is { } until ? DueLine(until, today) : r.Detail;
+                return facts.Length > 0 ? string.Format(Localizer.Get("Search.Pending.With"), facts) : Localizer.Get("Search.Pending");
             case SearchGroupKind.Material:
                 var excerpt = r.Detail.Length > 0 ? " · " + r.Detail : string.Empty;
-                return string.Format(Localizer.Get("Search.Material.Page"), r.Page ?? 1) + excerpt;
+                return (r.Recording && r.Page is null ? Localizer.Get("Knowledge.Origin.Recording")
+                    : string.Format(Localizer.Get(r.Recording ? "Search.Material.Minute" : "Search.Material.Page"), r.Page ?? 1)) + excerpt;
+            case SearchGroupKind.MailFile:
+                // design 55, R24: the mail it came in, and the day it was taken out
+                var came = r.Detail.Length > 0 ? string.Format(Localizer.Get("Search.MailFile.From"), r.Detail) : Localizer.Get("Search.MailFile");
+                return r.Date is { } taken ? came + " · " + Day(taken) : came;
             case SearchGroupKind.Review:
                 var parts = r.Detail.Split('|', 2);
                 return string.Format(Localizer.Get("Search.Review.Line"), parts[0], r.Page ?? 1, parts.Length > 1 ? parts[1] : string.Empty);
+            case SearchGroupKind.Chat:
+                // design 32, R34: the conversation it was said in, and when
+                return r.Date is { } said ? r.Detail + " · " + (r.Start is { } clock ? WhenText.Stamp(said.Date + clock, today) : WhenText.StampDay(said, today)) : r.Detail;
             default:
                 var section = Localizer.HasKey("Search.Notes." + r.Detail) ? Localizer.Get("Search.Notes." + r.Detail) : Localizer.Get("Search.Notes.Other");
                 // design 25, R11 (C11): when the note was written, without a weekday
@@ -445,6 +468,7 @@ public sealed class SearchViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(ShowBox));
         OnPropertyChanged(nameof(ShowGlassOnly));
+        OnPropertyChanged(nameof(IsOverPage));
         OnPropertyChanged(nameof(ShowRecent));
         OnPropertyChanged(nameof(ShowResults));
         OnPropertyChanged(nameof(ShowNone));

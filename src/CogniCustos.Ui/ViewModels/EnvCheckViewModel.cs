@@ -58,6 +58,14 @@ public sealed class EnvCheckViewModel : ObservableObject
         Changed();
     }
 
+    /// <summary>The lines are in the language the check ran in (12-24, real window: fourteen Chinese lines on the English page): one more press says them again.</summary>
+    internal void ForgetSaid()
+    {
+        if (_running || Lines.Count == 0) return;
+        Lines.Clear();
+        Changed();
+    }
+
     public void RefreshText() => OnPropertyChanged(nameof(RunText));
 
     private void Changed()

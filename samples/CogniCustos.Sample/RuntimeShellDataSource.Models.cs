@@ -51,7 +51,10 @@ public sealed partial class RuntimeShellDataSource
             ? null
             : new CloudWait(call.ModelId.StartsWith("cloud:", StringComparison.Ordinal) ? call.ModelId["cloud:".Length..] : call.ModelId,
                 call.FirstSentAt.LocalDateTime, call.LocalId is null ? null : StampOf(call.LocalId).Name, call.CapSeconds));
-        var reply = await _rt.ChatReplyAsync(instruction, turn).ConfigureAwait(false);
+        // a button of an answer goes by its id: the program acts on what it stands under, and says so when that is over (12-23)
+        var reply = progress.Action is { } action
+            ? await _rt.ChatChoiceAsync(action, instruction, progress.Stop, turn).ConfigureAwait(false)
+            : await _rt.ChatReplyAsync(instruction, turn, progress.Stop).ConfigureAwait(false);
         var stamp = reply.ByProgram ? new AnswerStamp("program", string.Empty, false)
             : reply.ServedBy is "standby" ? new AnswerStamp("none", string.Empty, false)
             : reply.ServedBy is { } id ? StampOf(id) with { FellBack = reply.FellBack }
@@ -59,12 +62,12 @@ public sealed partial class RuntimeShellDataSource
         if (reply.StudyPlan is { } answer)
         {
             var plan = answer.Outcome == PlanOutcome.Status && answer.ProposalId is null ? null : SnapshotOf(answer);
-            return new AssistantReply(reply.Answer.Trim(), reply.Notes, plan, answer.OfferPlan) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy, Chip = ChipOf(reply) };
+            return ReplyOf(reply, plan, answer.OfferPlan, stamp);
         }
 
         // [C09] the panel calls this overload: the chip goes along (an empty answer with a chip still shows it, under the panel's own line)
         if (string.IsNullOrWhiteSpace(reply.Answer) && reply.Notes.Count == 0 && reply.Chip is null) return null;
-        return new AssistantReply(reply.Answer.Trim(), reply.Notes) { ClashLine = reply.ClashLine, Cards = reply.Cards, ChoiceIds = ChoiceIdsOf(reply), Stamp = stamp, Route = RouteOf(reply.Route), Sources = SourcesOf(reply), Unconfirmed = UnconfirmedOf(reply), Choices = reply.Choices, TranslateTo = reply.TranslateTo, AnsweredBy = reply.ServedBy, Chip = ChipOf(reply) };
+        return ReplyOf(reply, stamp: stamp);
     }
 
     /// <summary>A provider Id as the stamp writes it: built-in · Qwen2.5 1.5B, Ollama · qwen2.5:3b, cloud · model.</summary>
@@ -113,6 +116,7 @@ public sealed partial class RuntimeShellDataSource
     {
         ModelState.Ready => "ready",
         ModelState.NotRunning => "not-running",
+        ModelState.NotFound => "not-found",
         ModelState.NotInstalled => "not-installed",
         ModelState.NotConfigured => "not-configured",
         ModelState.Untested => "untested",

@@ -1,0 +1,191 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.QuickCardsView"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 47, 3-3: quick cards of one document, over the study page's documents -->
+  <Grid RowDefinitions="Auto,*">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="0,0,0,12">
+      <Button Grid.Column="0" Name="CardsBack" Classes="mini" VerticalAlignment="Top" Margin="0,0,14,0"
+              Content="{DynamicResource Practice.Back}" Command="{Binding Study.Cards.CloseCommand}" />
+      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+        <TextBlock Name="CardsTitle" Classes="sectionTitle" Text="{Binding Study.Cards.Title}" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding Study.Cards.Title}" />
+        <TextBlock Name="CardsMessage" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}"
+                   Text="{Binding Study.Cards.Message}" IsVisible="{Binding Study.Cards.HasMessage}" AutomationProperties.LiveSetting="Polite" />
+      </StackPanel>
+    </Grid>
+
+    <Border Grid.Row="1" Name="CardsCard" Classes="surface" Padding="0" VerticalAlignment="Top">
+      <Panel>
+        <!-- reading the document -->
+        <StackPanel Name="CardsReading" Margin="28,22,28,24" Spacing="12" IsVisible="{Binding Study.Cards.IsReading}">
+          <TextBlock Classes="body" TextWrapping="Wrap" Text="{DynamicResource Cards.Reading}" AutomationProperties.LiveSetting="Polite" />
+          <ProgressBar IsIndeterminate="{Binding Study.Cards.IsReading}" Height="4" Width="360" HorizontalAlignment="Left" />
+        </StackPanel>
+
+        <!-- the words: pick, add, make -->
+        <Grid Name="CardsChoosing" RowDefinitions="Auto,Auto,*,Auto" Margin="28,20,28,20" IsVisible="{Binding Study.Cards.IsChoosing}">
+          <StackPanel Grid.Row="0" Spacing="6">
+            <TextBlock Classes="body" TextWrapping="Wrap" Text="{DynamicResource Cards.About}" />
+            <TextBlock Name="CardsWordsNote" Classes="caption" FontSize="13" TextWrapping="Wrap" Text="{Binding Study.Cards.WordsNote}"
+                       IsVisible="{Binding Study.Cards.HasWordsNote}" />
+          </StackPanel>
+          <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,12,0,4">
+            <TextBox Name="CardsOwn" Classes="field" Width="200" Margin="0,0,8,8" MaxLength="60" Text="{Binding Study.Cards.Own}"
+                     PlaceholderText="{DynamicResource Cards.Own}" AutomationProperties.Name="{DynamicResource Cards.Own}" />
+            <TextBox Name="CardsOther" Classes="field" Width="200" Margin="0,0,8,8" MaxLength="60" Text="{Binding Study.Cards.Other}"
+                     PlaceholderText="{DynamicResource Cards.Other}" AutomationProperties.Name="{DynamicResource Cards.Other}" />
+            <Button Name="CardsAdd" Classes="mini" Margin="0,0,0,8" VerticalAlignment="Center" Content="{DynamicResource Cards.Add}"
+                    Command="{Binding Study.Cards.AddWordCommand}" />
+          </WrapPanel>
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding Study.Cards.HasWords}">
+            <ItemsControl Name="CardsWords" ItemsSource="{Binding Study.Cards.Words}" Margin="0,0,12,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:QuickCardWordRow">
+                  <CheckBox IsChecked="{Binding IsPicked, Mode=TwoWay}" IsEnabled="{Binding CanPick}" HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding Quote}" AutomationProperties.Name="{Binding Front}"
+                            AutomationProperties.HelpText="{Binding Quote}">
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,3">
+                      <TextBlock Grid.Column="0" FontSize="14" Text="{Binding Front}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+                      <TextBlock Grid.Column="1" Classes="caption" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" Text="{Binding PageText}" />
+                      <!-- the program guessed most of these: the sentence says at a glance whether the word is worth a card -->
+                      <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Name="CardsWordQuote" Classes="caption" FontSize="12" TextWrapping="Wrap" MaxLines="2"
+                                 TextTrimming="CharacterEllipsis" Text="{Binding Quote}" />
+                    </Grid>
+                  </CheckBox>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <WrapPanel Grid.Row="3" Orientation="Horizontal" Margin="0,12,0,0">
+            <Button Name="CardsMake" Classes="mini filled" Margin="0,0,8,0" Content="{Binding Study.Cards.MakeText}" Command="{Binding Study.Cards.MakeCommand}" />
+            <Button Name="CardsToList" Classes="mini" Content="{DynamicResource Cards.ToList}" Command="{Binding Study.Cards.ListCommand}"
+                    IsVisible="{Binding Study.Cards.CanGoToList}" />
+          </WrapPanel>
+        </Grid>
+
+        <!-- the cards -->
+        <Grid Name="CardsListPage" RowDefinitions="Auto,Auto,*" Margin="28,18,28,18" IsVisible="{Binding Study.Cards.IsList}">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+            <TextBlock Name="CardsSummary" Classes="caption" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Text="{Binding Study.Cards.Summary}" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <Button Name="CardsTest" Classes="mini filled" Content="{DynamicResource Cards.Test}" Command="{Binding Study.Cards.TestCommand}"
+                      IsVisible="{Binding Study.Cards.HasRows}" />
+              <Button Name="CardsMore" Classes="mini" Content="{DynamicResource Cards.More}" Command="{Binding Study.Cards.MoreCommand}" />
+              <Button Name="CardsExport" Classes="mini" Content="{DynamicResource Review.Export}" Click="OnExportClicked"
+                      IsVisible="{Binding Study.Cards.HasRows}" />
+            </StackPanel>
+          </Grid>
+          <StackPanel Grid.Row="1" Name="CardsMaking" Spacing="6" Margin="0,12,0,0" IsVisible="{Binding Study.Cards.IsMaking}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Name="CardsMakingText" Classes="body" VerticalAlignment="Center" Text="{Binding Study.Cards.MakingText}" />
+              <Button Grid.Column="1" Name="CardsStop" Classes="mini" Content="{DynamicResource Practice.Stop}" Command="{Binding Study.Cards.StopMakingCommand}" />
+            </Grid>
+            <ProgressBar Height="4" Minimum="0" Maximum="100" Value="{Binding Study.Cards.MakingPercent}" />
+          </StackPanel>
+          <TextBlock Grid.Row="2" Name="CardsEmpty" Classes="body" TextWrapping="Wrap" Margin="0,14,0,0" Text="{DynamicResource Cards.Empty}"
+                     IsVisible="{Binding Study.Cards.ShowsEmpty}" />
+          <ScrollViewer Grid.Row="2" Name="CardsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,10,0,0"
+                        IsVisible="{Binding Study.Cards.HasRows}">
+            <ItemsControl Name="CardsRows" ItemsSource="{Binding Study.Cards.Rows}" Margin="0,0,12,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:QuickCardRow">
+                  <StackPanel>
+                    <Button Name="CardRow" Classes="plainRow" Padding="0,8" Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Front}">
+                      <Grid ColumnDefinitions="168,*">
+                        <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,14,0">
+                          <TextBlock Name="CardFront" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding Front}" Foreground="{DynamicResource Text1}" />
+                          <TextBlock Classes="caption" FontSize="12" TextWrapping="Wrap" Text="{Binding PageText}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                          <!-- one line at the smallest window: 60 letters or 24 characters (R3) -->
+                          <TextBlock Name="CardLine" FontSize="14" TextTrimming="CharacterEllipsis" Text="{Binding LineText}" Foreground="{DynamicResource Text1}" />
+                          <TextBlock Name="CardState" Classes="caption" FontSize="12" TextTrimming="CharacterEllipsis" Text="{Binding StateText}" IsVisible="{Binding HasStateText}" />
+                        </StackPanel>
+                      </Grid>
+                    </Button>
+
+                    <!-- behind the card: the material's sentence, the way to remember, what can be done with it -->
+                    <StackPanel Name="CardBack" Spacing="10" Margin="0,2,0,12" IsVisible="{Binding IsOpen}">
+                      <Border BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Padding="12,2,0,2">
+                        <StackPanel Spacing="4">
+                          <TextBlock Classes="caption" FontSize="12" Text="{Binding QuoteHeading}" />
+                          <SelectableTextBlock Name="CardQuote" FontSize="14" LineHeight="21" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" Text="{Binding Quote}" />
+                          <TextBlock Classes="caption" FontSize="12" Margin="0,6,0,0" Text="{Binding OtherHeading}" IsVisible="{Binding IsPair}" />
+                          <SelectableTextBlock Name="CardOtherQuote" FontSize="14" LineHeight="21" TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
+                                               Text="{Binding OtherQuote}" IsVisible="{Binding IsPair}" />
+                        </StackPanel>
+                      </Border>
+                      <StackPanel Spacing="2" IsVisible="{Binding ShowsHint}">
+                        <TextBlock Classes="caption" FontSize="12" Text="{Binding HintHeading}" />
+                        <TextBlock Name="CardHint" FontSize="14" TextWrapping="Wrap" Text="{Binding HintText}" Foreground="{DynamicResource Text1}" />
+                      </StackPanel>
+                      <WrapPanel Orientation="Horizontal" IsVisible="{Binding IsShowing}">
+                        <Button Name="CardGo" Classes="mini" Margin="0,0,8,8" Content="{Binding GoText}" Command="{Binding OpenPageCommand}" />
+                        <Button Name="CardGoOther" Classes="mini" Margin="0,0,8,8" Content="{Binding GoOtherText}" Command="{Binding OpenOtherPageCommand}"
+                                IsVisible="{Binding GoesToOther}" />
+                        <Button Name="CardCopy" Classes="mini" Margin="0,0,8,8" Content="{Binding CopyLabel}" Click="OnCopyClicked" />
+                        <Button Name="CardToReview" Classes="mini" Margin="0,0,8,8" Content="{Binding ReviewText}" Command="{Binding ReviewCommand}" />
+                        <Button Name="CardEdit" Classes="mini" Margin="0,0,8,8" Content="{DynamicResource Cards.Edit}" Command="{Binding EditCommand}" />
+                        <Button Name="CardDelete" Classes="mini" Classes.danger="{Binding Armed}" Margin="0,0,8,8" Content="{Binding DeleteText}" Command="{Binding DeleteCommand}" />
+                      </WrapPanel>
+                      <StackPanel Name="CardEditing" Spacing="8" IsVisible="{Binding IsEditing}">
+                        <TextBox Name="CardLineBox" Classes="field" MaxLength="60" Text="{Binding Line}" PlaceholderText="{DynamicResource Cards.Line}"
+                                 AutomationProperties.Name="{DynamicResource Cards.Line}" />
+                        <TextBox Name="CardHintBox" Classes="field" MaxLength="200" Text="{Binding Hint}" PlaceholderText="{DynamicResource Cards.Hint}"
+                                 AutomationProperties.Name="{DynamicResource Cards.Hint}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Button Name="CardSave" Classes="mini filled" Content="{DynamicResource Cards.Save}" Command="{Binding SaveCommand}" />
+                          <Button Name="CardCancel" Classes="mini" Content="{DynamicResource Cards.Cancel}" Command="{Binding CancelCommand}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </StackPanel>
+                    <Border Height="1" Background="{DynamicResource Hairline}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+
+        <!-- covered: the word first, the line when asked for -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding Study.Cards.IsTesting}">
+          <StackPanel Name="CardsTesting" Margin="28,22,28,24" Spacing="16">
+            <TextBlock Name="CardsTestCount" Classes="caption" FontSize="13" Text="{Binding Study.Cards.TestCount}" />
+            <TextBlock Name="CardsTestFront" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding Study.Cards.TestFront}"
+                       Foreground="{DynamicResource Text1}" AutomationProperties.LiveSetting="Polite" />
+            <Button Name="CardsShowLine" Classes="mini filled" HorizontalAlignment="Left" Content="{DynamicResource Cards.ShowLine}"
+                    Command="{Binding Study.Cards.ShowLineCommand}" IsVisible="{Binding Study.Cards.IsCovered}" />
+            <StackPanel Name="CardsUncovered" Spacing="14" IsVisible="{Binding Study.Cards.IsUncovered}">
+              <TextBlock Name="CardsTestLine" FontSize="17" LineHeight="26" TextWrapping="Wrap" Text="{Binding Study.Cards.TestLine}" Foreground="{DynamicResource Text1}"
+                         AutomationProperties.LiveSetting="Polite" />
+              <Border BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Padding="12,2,0,2">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="caption" FontSize="12" Text="{DynamicResource Cards.Quote}" />
+                  <SelectableTextBlock Name="CardsTestQuote" FontSize="14" LineHeight="21" TextWrapping="Wrap" Foreground="{DynamicResource Text1}" Text="{Binding Study.Cards.TestQuote}" />
+                </StackPanel>
+              </Border>
+              <WrapPanel Orientation="Horizontal">
+                <Button Name="CardsKnown" Classes="mini filled" Margin="0,0,8,8" Content="{DynamicResource Cards.Known}" Command="{Binding Study.Cards.KnownCommand}" />
+                <Button Name="CardsAgain" Classes="mini" Margin="0,0,8,8" Content="{DynamicResource Cards.Again}" ToolTip.Tip="{DynamicResource Cards.Again.Tip}"
+                        Command="{Binding Study.Cards.AgainCommand}" />
+                <Button Name="CardsTestPage" Classes="mini" Margin="0,0,8,8" Content="{Binding Study.Cards.TestPageText}" Command="{Binding Study.Cards.TestPageCommand}" />
+              </WrapPanel>
+            </StackPanel>
+            <Button Name="CardsTestStop" Classes="mini" HorizontalAlignment="Left" Content="{DynamicResource Practice.Stop}" Command="{Binding Study.Cards.ListCommand}" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Name="CardsTested" Margin="28,22,28,24" Spacing="14" IsVisible="{Binding Study.Cards.IsTested}">
+          <TextBlock Name="CardsTestedText" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding Study.Cards.TestedText}" Foreground="{DynamicResource Text1}" />
+          <WrapPanel Orientation="Horizontal">
+            <Button Name="CardsTestAgain" Classes="mini filled" Margin="0,0,8,8" Content="{DynamicResource Cards.TestAgain}" Command="{Binding Study.Cards.TestCommand}" />
+            <Button Name="CardsTestedToList" Classes="mini" Margin="0,0,8,8" Content="{DynamicResource Cards.ToList}" Command="{Binding Study.Cards.ListCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Panel>
+    </Border>
+  </Grid>
+</UserControl>

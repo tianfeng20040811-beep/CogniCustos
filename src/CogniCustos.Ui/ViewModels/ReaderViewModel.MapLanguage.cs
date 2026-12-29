@@ -15,6 +15,9 @@ public sealed partial class ReaderViewModel
     public const string MapEnglish = "en";
     public const string MapBoth = "both";
 
+    /// <summary>Design 49, 5-2: offered in the Malay interface only.</summary>
+    public const string MapMalay = "ms";
+
     private string? _mapLanguage;
     private RelayCommand? _chooseMapLanguage;
 
@@ -28,8 +31,18 @@ public sealed partial class ReaderViewModel
     /// The language the buttons show as chosen. 12-10 walk-through ruling: the language the open map is really in
     /// (an English map lights English even when 中文 was chosen, so pressing 中文 translates it); the choice otherwise.
     /// </summary>
-    public string MapLanguage => ContentMapLanguage(MapView.Exchange is { IsMap: true } map ? map.Answer : null)
-                                 ?? (_mapLanguage ??= DefaultMapLanguage());
+    public string MapLanguage => LanguageOf(MapView.Exchange is { IsMap: true } map ? map.Answer : null);
+
+    private string LanguageOf(string? answer)
+    {
+        var chosen = _mapLanguage ??= DefaultMapLanguage();
+        var content = ContentMapLanguage(answer);
+        // by its letters a Malay map looks like an English one: the choice says which
+        return content == MapEnglish && chosen == MapMalay ? MapMalay : content ?? chosen;
+    }
+
+    public bool MapLanguageMs => MapLanguage == MapMalay;
+    public bool OffersMalayMap => Localizer.Current == Localizer.Malay;
 
     /// <summary>
     /// The language a map's nodes are written in: most nodes with Chinese, most of them starting with an English word
@@ -49,17 +62,23 @@ public sealed partial class ReaderViewModel
     [System.Text.RegularExpressions.GeneratedRegex(@"^[\s\p{P}\d]*[A-Za-z]{3,}")]
     private static partial System.Text.RegularExpressions.Regex EnglishFirst();
 
+    /// <summary>What a node's card is written in: the language chosen for the map (not what a model made of it); for 中英对照 the interface's.</summary>
+    private string CardLanguage => (_mapLanguage ??= DefaultMapLanguage()) is var chosen && chosen != MapBoth ? chosen : string.Empty;
+
     public bool MapLanguageZh => MapLanguage == MapChinese;
     public bool MapLanguageEn => MapLanguage == MapEnglish;
     public bool MapLanguageBoth => MapLanguage == MapBoth;
 
-    public bool CanSwitchMapLanguage => !_isAsking && _service is not null && MapView.Exchange is { IsMap: true };
+    // 12-23: not an answer approach: drawn again in another language it came back as a mind map
+    public bool CanSwitchMapLanguage => !_isAsking && _service is not null && MapView.Exchange is { IsMap: true, IsFlow: false };
 
     public RelayCommand ChooseMapLanguageCommand => _chooseMapLanguage ??= new RelayCommand(p =>
     {
-        if (p is not string language || language is not (MapChinese or MapEnglish or MapBoth) || language == MapLanguage) return;
+        if (p is not string language || language is not (MapChinese or MapEnglish or MapBoth or MapMalay) || language == MapLanguage || MapView.IsFlow) return;
+        if (_isAsking || MapView.Exchange?.IsTranslating == true) return; // one map at a time: the one being made takes this one's place
+        if (ShowDrawnMap(language)) return;
         // 12-10 walk-through ruling: an English map and 中文 or 中英对照 pressed: its nodes are translated (the same tree)
-        if (language != MapEnglish && MapLanguage == MapEnglish && MapView.Exchange is { IsMap: true } map && TranslateAnswer is not null)
+        if (language is MapChinese or MapBoth && MapLanguage is MapEnglish or MapMalay && MapView.Exchange is { IsMap: true } map && TranslateAnswer is not null)
         {
             _mapLanguage = language;
             SaveMapLanguage?.Invoke(language);
@@ -69,6 +88,34 @@ public sealed partial class ReaderViewModel
 
         _ = SwitchMapLanguageAsync(language);
     });
+
+    /// <summary>
+    /// 12-24 (real window, F26): a language this box already has a map in shows that map again, the first one drawn by itself included,
+    /// with its folds and node cards; nothing is asked. The open map is kept under the language it is really in.
+    /// </summary>
+    private bool ShowDrawnMap(string language)
+    {
+        if (MapView.Exchange is not { IsMap: true } open) return false;
+        open.MapVersions.TryAdd(MapLanguage, open);
+        if (!open.MapVersions.TryGetValue(language, out var drawn) || ReferenceEquals(drawn, open)) return false;
+        drawn.InReview |= open.InReview; // one result, on the review sheet once
+        PutInPlace(open, drawn);
+        KeepMapLanguage(language);
+        return true;
+    }
+
+    /// <summary>The choice is kept for the next map; one that could not be kept still holds for this map.</summary>
+    private void KeepMapLanguage(string language)
+    {
+        SaveMapLanguage?.Invoke(language);
+        _mapLanguage = language;
+        OnPropertyChanged(nameof(MapLanguage));
+        OnPropertyChanged(nameof(MapLanguageZh));
+        OnPropertyChanged(nameof(MapLanguageEn));
+        OnPropertyChanged(nameof(MapLanguageBoth));
+        OnPropertyChanged(nameof(MapLanguageMs));
+        OnPropertyChanged(nameof(OffersMalayMap));
+    }
 
     private string DefaultMapLanguage()
     {
@@ -83,8 +130,9 @@ public sealed partial class ReaderViewModel
         }
 
         if (prefs?.MapLanguage is MapChinese or MapEnglish or MapBoth) return prefs.MapLanguage;
+        if (prefs?.MapLanguage == MapMalay && OffersMalayMap) return MapMalay;
         if (prefs?.Language is MapChinese or MapEnglish) return prefs.Language;
-        return Localizer.Current == Localizer.Chinese ? MapChinese : MapEnglish;
+        return Localizer.Current == Localizer.Chinese ? MapChinese : OffersMalayMap ? MapMalay : MapEnglish;
     }
 
     /// <summary>The panel opened or the settings changed: read the choice again.</summary>
@@ -95,6 +143,8 @@ public sealed partial class ReaderViewModel
         OnPropertyChanged(nameof(MapLanguageZh));
         OnPropertyChanged(nameof(MapLanguageEn));
         OnPropertyChanged(nameof(MapLanguageBoth));
+        OnPropertyChanged(nameof(MapLanguageMs));
+        OnPropertyChanged(nameof(OffersMalayMap));
         OnPropertyChanged(nameof(CanSwitchMapLanguage));
     }
 
@@ -107,18 +157,16 @@ public sealed partial class ReaderViewModel
 
     public async Task SwitchMapLanguageAsync(string language)
     {
-        if (_service is not { } service || MapView.Exchange is not { IsMap: true } old || _isAsking) return;
+        if (_service is not { } service || MapView.Exchange is not { IsMap: true, IsFlow: false } old || _isAsking) return;
         var session = _session;
         Status = string.Empty;
         Notice = string.Empty;
         IsAsking = true;
         BusyText = string.Format(Localizer.Get("Reader.Quick.Running"), old.Question);
-        _actionCts?.Dispose();
-        _actionCts = new CancellationTokenSource();
         try
         {
             var (x0, y0, x1, y1) = old.Box;
-            var result = await service.RunActionAsync(old.Page, x0, y0, x1, y1, old.ActionId, language, _actionCts.Token).ConfigureAwait(true);
+            var result = await UntilStoppedAsync(ct => service.RunActionAsync(old.Page, x0, y0, x1, y1, old.ActionId, language, ct)).ConfigureAwait(true);
             if (session != _session) return;
             var fresh = result.IsOk
                 ? BuildQuickExchange(old.Page, old.DocumentTitle, old.ActionId, old.Question, ReaderActionForms.Map, result, old.Excerpt, old.Box)
@@ -130,6 +178,8 @@ public sealed partial class ReaderViewModel
             }
 
             fresh.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(fresh));
+            old.MapVersions.TryAdd(MapLanguage, old); // F26: the map before this one is one press away
+            old.ShareMapsWith(fresh);
             var at = Exchanges.IndexOf(old);
             if (at >= 0) Exchanges[at] = fresh;
             else Exchanges.Add(fresh);
@@ -137,16 +187,11 @@ public sealed partial class ReaderViewModel
             WireNote(fresh);
             WireTranslate(fresh);
             MapView.Open(fresh);
-            SaveMapLanguage?.Invoke(language); // a choice that could not be kept still holds for this map
-            _mapLanguage = language;
-            OnPropertyChanged(nameof(MapLanguage));
-            OnPropertyChanged(nameof(MapLanguageZh));
-            OnPropertyChanged(nameof(MapLanguageEn));
-            OnPropertyChanged(nameof(MapLanguageBoth));
+            KeepMapLanguage(language);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (session != _session || _stopping)
         {
-            // the reader was closed
+            SayStopped(session);
         }
         catch (Exception)
         {

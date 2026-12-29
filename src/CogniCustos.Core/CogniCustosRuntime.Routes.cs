@@ -21,7 +21,7 @@ public sealed partial class CogniCustosRuntime
         // design 42, C (R9-R10): an answer made from a guide topic names the buttons in the question's language; when the screen
         // is in the other language, one line under it says so. Not for "the guide has nothing", nor for the README and source.
         if (trace.Did is not ("guide" or "guide-verbatim" or "guide-page" or "guide-names")) return reply;
-        return GuideAnswers.ScreenLanguageLine(AnswerLanguage.Of(userMessage), PromptLanguage.Code) is { } line
+        return GuideAnswers.ScreenLanguageLine(PromptLanguage.AnswerMalay ? "ms" : AnswerLanguage.Of(userMessage), PromptLanguage.Malay ? "ms" : PromptLanguage.Code) is { } line
             ? reply with { Answer = reply.Answer.TrimEnd() + "\n\n" + line }
             : reply;
     }
@@ -35,12 +35,31 @@ public sealed partial class CogniCustosRuntime
         {
             trace.Model = "program:guide";
             trace.Did = did;
-            return ChatReply.Of(answer) with { ByProgram = true };
+            return ChatReply.Of(Shown(answer)) with { ByProgram = true };
+        }
+
+        // 12-29: a question in Malay is looked for in the English pages, and what is found is shown from the same page in Malay
+        string Shown(string answer)
+        {
+            if (!PromptLanguage.AnswerMalay) return answer;
+            for (var i = 0; i < trace.Guide.Count; i++) if (Manual.MalayPage(trace.Guide[i].Id) is { } its) trace.Guide[i] = trace.Guide[i] with { Title = its.Title };
+            return Manual.InMalay(answer);
         }
 
         if (!carried)
             return ByProgram(PromptLanguage.A("这份程序没有带使用说明文件，所以这个问题我答不了。",
                 "This copy of the program has no guide files, so I cannot answer this."), "guide-none");
+
+        // "How do I add an event?", "can I undo it": the topic the question is still about says so itself (design 50, A2)
+        if (StagedTruth.AsksToUndoLast(userMessage) && !(decision.Basis == "follow-guide" && StagedTruth.AsksIfUndone(userMessage))) return ByProgram(StagedTruth.PlainNo(userMessage), "guide-none");
+
+        // 待定 1457: asked to put something back the way it was. No page says how, and no model words this. A model below 7 billion is not offered the
+        // topic and opened 《换到另一台电脑》 for "把知识库恢复到上周的状态" (3B, 12-24): it has said the sentence is about this program, the words say the rest
+        if (decision.Guide is [{ Id: GuidePick.NoPageId }] || StagedTruth.AsksToRestore(userMessage))
+            return ByProgram(StagedTruth.AsksToRestore(userMessage) ? StagedTruth.PlainNo(userMessage) : GuidePick.NoPageLine(), "guide-none");
+
+        // nor how to clear away all of the chat or the materials, or to give the assistant another name: 3B opened 《换到另一台电脑》 and "Add to the calendar by chatting" for these
+        if (StagedTruth.AsksToClear(userMessage) || StagedTruth.AsksToRename(userMessage)) return ByProgram(StagedTruth.PlainNo(userMessage), "guide-none");
 
         var provider = Models.Resolve(ModelRole.Reasoning);
         var hasModel = provider is not StandbyModelProvider;
@@ -64,35 +83,81 @@ public sealed partial class CogniCustosRuntime
 
             var shown = userMessage.Trim();
             if (shown.Length > 60) shown = shown[..60] + "…";
+            // C55 (built-in 1.5B, 12-24): 「考前想快速过一遍重点，有啥功能能用」 was sent away with nothing, though the page on quick cards shares its words with it
+            if (Manual.NearestTopics(userMessage, 3) is { Count: > 0 } close && close[0].Score >= GuidePick.WorthAsking)
+                return ByProgram(GuidePick.OnlyCloseLine(shown, close.Select(n => n.Topic.Title).ToList()), "guide-none");
             return ByProgram(PromptLanguage.A(
                 $"使用说明里没有找到和「{shown}」有关的内容，所以我不编步骤。可以点左下角的「帮助」看全部篇目，或者换个说法再问。",
-                $"The guide has nothing on \"{shown}\", so I will not make up steps. Click Help at the bottom left for all topics, or ask in other words."),
+                $"The guide has nothing on \"{shown}\", so I will not make up steps. Click Help at the bottom left for all topics, or ask in other words.",
+                $"Tiada apa-apa tentang \"{shown}\" dalam panduan, jadi saya tidak akan mereka-reka langkah. Klik Bantuan di kiri bawah untuk melihat semua topik, atau tanya dengan perkataan lain."),
                 "guide-none");
         }
 
+        // "how do i set up the ai", 「怎么把老师的邮件单独标出来」: the words themselves name the page (FirstDay.cs)
+        if (FdPageOf(userMessage) is { } named0)
+        {
+            if (guide[0].Id != named0 && Manual.Topic(named0, guide[0].Language) is { } its0) guide = [new GuideHit(its0.Id, its0.Language, its0.Title, its0.Body, guide[0].Score, 0)];
+        }
+        else if (hasModel && await LastPageAsync(userMessage, guide[0], ct).ConfigureAwait(false) is { } same9) guide = [same9];
         foreach (var hit in guide) trace.Guide.Add(new GuideRef(hit.Id, hit.Title));
-        trace.Retrieved.AddRange(guide.Select(h => PromptLanguage.L($"使用说明《{h.Title}》", $"Guide: {h.Title}")));
+        trace.Retrieved.AddRange(guide.Select(h => PromptLanguage.L($"使用说明《{h.Title}》", $"Guide: {h.Title}", $"Panduan: {h.Title}")));
 
-        // design 56, R5: the topics next to the one picked, under an answer the program gives itself. One the text above already points to
-        // is left out, and with none left there is no line (12-17 ruling, coordinator, after line C's window run: 《添加、修改、删除日程》
-        // ends with 「想让助手加，见《在对话里加日程》。」, and the line under it named 《在对话里加日程》 again). A model's answer points to
-        // a topic by its name alone, with or without the marks
+        // design 47, 3-8 R5: the sentence went on about the last answer and brought up no other topic; when the model reads nothing on it in that
+        // topic, the program says so and does not print the same page again
+        if (decision.SameTopic && await TopicSaysAsync(userMessage, guide[0], ct).ConfigureAwait(false) == "unsaid")
+            return ByProgram(NotInTopic(guide[0].Title), "guide-none");
+
+        // design 56, R5: the topics next to the one picked, after the answer's own text. One the text above already points to is left out,
+        // and with none left there is no line (12-17 ruling, coordinator, after line C's window run: 《添加、修改、删除日程》 ends with
+        // 「想让助手加，见《在对话里加日程》。」, and the line under it named 《在对话里加日程》 again). A model's answer points to a topic
+        // by its name alone, with or without the marks. Nor is a topic named that the chips under the answer list (trace.Guide): Fable
+        // 12-17 (待定 1110 起第 18 条) took away the note that named them above a model's answer, so the chips are where they are named
         string NearUnder(string above, string? written = null) => GuidePick.NearLine(decision.Near
-            .Where(title => !GuidePick.PointsTo(above, title) && written?.Contains(title, StringComparison.Ordinal) != true).ToList());
-        string WithNear(string page) => NearUnder(page) is { Length: > 0 } line ? page.TrimEnd() + "\n\n" + line : page;
+            .Where(title => !GuidePick.PointsTo(above, title) && written?.Contains(title, StringComparison.Ordinal) != true
+                            && !trace.Guide.Any(g => g.Title == title)).ToList());
+        string WithNear(string text, string? written = null) =>
+            NearUnder(text, written) is { Length: > 0 } line ? text.TrimEnd() + "\n\n" + line : text;
 
         // design 42, A (R1-R4): a small model on this computer does not reword the guide (12-14: the built-in 1.5B took seconds
         // and made up the buttons "Reminders" and "Add"); the topic as written is the answer, at once, and is not a failure. The
-        // second topic stays as a chip only when the see-also line names it.
+        // second topic stays as a chip only when it is R3's see-also topic: named by the see-also line, or by the first topic's own text
+        // when that already points to it (Fable 12-17, the line is then left out).
         // design 56, R9: nor does any model when the question is answered by yes or no. The 3B wrote "a plan for the next month" where the
         // guide says seven days; the 7B opened with a flat "no" on a topic that was about something else. The topic as written, with one
         // line above it that the model chose from four
         var yesOrNo = AsksYesOrNo(userMessage);
-        if (hasModel && (OnDevice.IsSmall(provider) || yesOrNo))
+        // 12-17: nor does the 3B: in 4 of 11 answers about the app it added steps the guide has not ("check your notification settings", "点击右上角的「提醒卡」"),
+        // with no made-up button name for the check below to find
+        if (hasModel && (OnDevice.IsUnder(provider, GuidePick.Trusted) || yesOrNo))
         {
             var seeAlso = GuideAnswers.SeeAlso(guide);
             trace.Guide.RemoveAll(g => g.Id != guide[0].Id && g.Id != seeAlso?.Id);
+            _guideUnsaid = false;
             var canIt = yesOrNo ? await CanItAsync(userMessage, guide[0], ct).ConfigureAwait(false) : string.Empty;
+            var shown9 = _guidePage is { } page9 && page9.Id == guide[0].Id && _turnNo - page9.Turn <= 2;
+            _guidePage = (guide[0].Id, _turnNo);
+            // the sentence of the page that answers it stands above the page, and alone when the page was shown just before (12-28)
+            var small9 = OnDevice.IsUnder(provider, 3);
+            var line = !shown9 && GuideLine.AsksHow.IsMatch(userMessage) ? null : await PageLineAsync(userMessage, guide[0], ct).ConfigureAwait(false);
+            // "if i switch laptops can i bring it": the sentence only names another page ("To change computers, see \"Move to another computer\"."), and that page is what was asked for (12-28). "1. Download the local speech model first (see …)" says something itself and is no such sentence
+            if (NwReader && line is ({ Length: > 0 and < 120 } points9, _) && System.Text.RegularExpressions.Regex.Match(points9, "^\\W*(?:(?:to|for)\\b[^.;]{3,60},\\s*)?see\\s+[\"“](?<t>[^\"”]+)[\"”]\\W*$|^\\W*(?:想[^，。；]{2,18}，|[^，。；]{2,8})?见《(?<t>[^》]+)》\\W*$", Loose) is { Success: true } other9
+                && Manual.Topics(guide[0].Language).FirstOrDefault(t => t.Title.Equals(other9.Groups["t"].Value.Trim(), StringComparison.OrdinalIgnoreCase)) is { } there9 && there9.Id != guide[0].Id)
+            {
+                _guidePage = (there9.Id, _turnNo);
+                return ByProgram(WithNear(GuideAnswers.Page([new GuideHit(there9.Id, there9.Language, there9.Title, there9.Body, guide[0].Score, 0)])), "guide-page");
+            }
+
+            // the same model said that the page does not tell it: only a sentence it is very sure of goes before that (「整个电脑都会变暗吗」, "does it go back when i restart")
+            if (line is ({ Length: > 0 } its, var sure) && sure >= (small9 ? GuideLine.SureSmall : GuideLine.Sure) && !(_guideUnsaid && sure < 0.85))
+                return ByProgram((canIt.Length == 0 ? "" : canIt + "\n\n") + (shown9 && sure >= (small9 ? GuideLine.AloneSmall : GuideLine.Alone) ? FrameMessages.T442(guide[0].Title, its)
+                    : (GuideLine.Sentences(guide[0].Body) is [var top9, ..] && top9 == its ? string.Empty : its + "\n\n") + WithNear(GuideAnswers.Page(guide))), "guide-line");   // the page itself begins with it
+            if (line is (null, >= GuideLine.SureOfNone) && !small9 && canIt.Length == 0) _guideUnsaid = true;
+            if (_guideUnsaid && canIt.Length == 0)
+            {
+                if (shown9) return ByProgram(FrameMessages.T439(guide[0].Title), "guide-unsaid");
+                canIt = FrameMessages.T440();
+            }
+
             return ByProgram((canIt.Length == 0 ? "" : canIt + "\n\n") + WithNear(GuideAnswers.Page(guide)), "guide-page");
         }
 
@@ -100,7 +165,9 @@ public sealed partial class CogniCustosRuntime
         {
             var parts = new List<string>();
             var size = 0;
-            foreach (var hit in guide)
+            // in Malay the model reads the Malay pages: the names of the buttons are then those on the screen
+            var pages = PromptLanguage.AnswerMalay ? guide.Select(h => Manual.MalayPage(h.Id) is { } own ? h with { Title = own.Title, Body = own.Body } : h).ToList() : guide;
+            foreach (var hit in pages)
             {
                 var body = SensitiveContentChecker.ClipSafely(hit.Body, GuideClip);
                 if (parts.Count > 0 && size + body.Length > GuideBudget) break;
@@ -109,11 +176,14 @@ public sealed partial class CogniCustosRuntime
             }
 
             var guideText = string.Join("\n\n", parts);
-            var answer = await AskGuideModelAsync(provider, userMessage, guideText, trace, ct).ConfigureAwait(false);
+            // design 47, 3-8: "那删除呢" alone does not say what is asked; what it follows on from goes with it, when both are in one language
+            var question = decision.AskedBefore is { } earlier && AnswerLanguage.Of(earlier) == AnswerLanguage.Of(userMessage)
+                ? PromptLanguage.A($"（刚才问过：{earlier.Replace('\n', ' ')}）", $"(Asked just before: {earlier.Replace('\n', ' ')}) ", $"(Ditanya sebentar tadi: {earlier.Replace('\n', ' ')}) ") + userMessage.Trim() : userMessage;
+            var answer = await AskGuideModelAsync(provider, question, guideText, trace, ct).ConfigureAwait(false);
             // design 42, B (R5-R8): every interface name in the answer has to be in the guide text the model was given or in the
             // question; one made up (12-16, 3B: "Reminders" section, "Add" / "New Reminder" button) and the whole answer is the
             // first topic as written, not asked again. An answer that names nothing is kept.
-            if (answer is not null && GuideNames.Unsourced(answer, guideText, userMessage, guide.Select(h => h.Title)) is { Count: > 0 } madeUp)
+            if (answer is not null && GuideNames.Unsourced(answer, guideText, userMessage, pages.Select(h => h.Title)) is { Count: > 0 } madeUp)
             {
                 trace.GuideLanguageWrong = false;
                 Log?.Invoke("guide answer replaced, names not in the guide: " + string.Join(" | ", madeUp));   // R7: the model's words, not the student's
@@ -124,12 +194,12 @@ public sealed partial class CogniCustosRuntime
             if (answer is not null)
             {
                 trace.Did = "guide";
-                // the topics named above the answer (design 05, 5.2 when the chips are not built)
-                var named = PromptLanguage.A("出自使用说明：", "From the guide: ")
-                            + string.Join(PromptLanguage.A("、", ", "), trace.Guide.Select(g => PromptLanguage.A($"《{g.Title}》", $"\"{g.Title}\"")));
-                var nearLine = NearUnder(named, answer);
-                var from = named + (nearLine.Length == 0 ? "" : PromptLanguage.A("。", ". ") + nearLine);
-                return new ChatReply(answer, trace.GuideLanguageWrong ? [from, NotInLanguage(AnswerLanguage.Of(userMessage))] : [from]);
+                // Fable 12-17 (待定 1110 起第 18 条), on line C's window run (3B, 「怎么换到另一台电脑」): one topic was named three times, in
+                // a note above the answer (「出自使用说明：《…》」, with R5's line after it), in the chips under the answer and in the stamp.
+                // The note is gone: the chips list the topics the model was given. R5's line goes after the answer's own text, where the
+                // program's answers have always had it
+                var worded = Shown(WithNear(answer, answer));
+                return new ChatReply(worded, trace.GuideLanguageWrong ? [NotInLanguage(AnswerLanguage.Of(userMessage))] : []);
             }
         }
 
@@ -137,8 +207,10 @@ public sealed partial class CogniCustosRuntime
         var first = guide[0];
         trace.Guide.RemoveAll(g => g.Id != first.Id);
         var lead = hasModel
-            ? PromptLanguage.A($"模型这次没有答上来，下面是使用说明《{first.Title}》的原文：", $"The model could not answer this time; here is the guide topic \"{first.Title}\" as written:")
-            : PromptLanguage.A($"现在没有可用的模型，下面是使用说明《{first.Title}》的原文：", $"No model is available, so here is the guide topic \"{first.Title}\" as written:");
+            ? PromptLanguage.A($"模型这次没有答上来，下面是使用说明《{first.Title}》的原文：", $"The model could not answer this time; here is the guide topic \"{first.Title}\" as written:",
+                $"Model tidak dapat menjawab kali ini; berikut ialah teks asal topik panduan \"{first.Title}\":")
+            : PromptLanguage.A($"现在没有可用的模型，下面是使用说明《{first.Title}》的原文：", $"No model is available, so here is the guide topic \"{first.Title}\" as written:",
+                $"Tiada model yang tersedia, jadi berikut ialah teks asal topik panduan \"{first.Title}\":");
         var text = first.Body.Length <= GuideVerbatimClip ? first.Body : first.Body[..GuideVerbatimClip] + "…";
         return ByProgram(WithNear(lead + "\n\n" + text), "guide-verbatim");
     }
@@ -192,7 +264,7 @@ public sealed partial class CogniCustosRuntime
             }
 
             var (text, _) = ToolSyntax.Remove(raw);
-            text = DropLabels(DropLanguageTalk(text.Trim()));
+            text = DropLabels(DropLanguageTalk(PromptEcho.StripReworded(text.Trim(), system, question, guideBlock)));   // 12-24: our own lines, a few words changed
             return text.Length == 0 || text.StartsWith("(内置模型调用失败", StringComparison.Ordinal) ? null : text;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -279,7 +351,7 @@ public sealed partial class CogniCustosRuntime
         }
         catch (Exception ex)
         {
-            return (false, ex.Message);
+            return (false, PlainErrors.Say(ex));
         }
     }
 

@@ -22,12 +22,23 @@ internal static class Program
     private static readonly string[] States =
     [
         "home", "settings", "help",
-        "toast", "settings-zh", "settings-deep", "appearance", "calendar", "dialog-incoming", "dialog-note", "dialog-compose", "dialog-revise-zh", "sandbox", "sandbox-zh", "sandbox-edit-zh", "settings-privacy-zh", "help-zh", "cards-full", "settings-model", "settings-model-zh", "settings-ollama", "settings-email", "settings-web", "today-list", "today-list-long", "language-menu", "reader", "reader-ask", "advanced",
-        "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "plan-stale-zh", "plan-covered-zh", "plan-late-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
+        "toast", "settings-zh", "settings-deep", "appearance", "calendar", "dialog-incoming", "dialog-note", "dialog-note-new", "dialog-note-new-zh", "dialog-compose", "dialog-revise-zh", "sandbox", "sandbox-zh", "sandbox-edit-zh", "settings-privacy-zh", "help-zh", "cards-full", "settings-model", "settings-model-zh", "settings-ollama", "settings-email", "settings-web", "today-list", "today-list-long", "language-menu", "reader", "reader-ask", "advanced",
+        "plan", "plan-zh", "plan-assistant-zh", "plan-deselected-zh", "plan-unplaced-zh", "plan-conflict-zh", "plan-empty-zh", "plan-stale-zh", "plan-covered-zh", "plan-late-zh", "plan-weeks", "plan-weeks-zh", "plan-weeks-armed-zh", "plan-weeks-clash-zh", "plan-off-zh", "inbox-plan-weeks-zh", "inbox-plan-zh", "home-plan-zh", "calendar-plan-zh", "plan-color-zh", "plan-look-zh", "plan-navy-zh",
         "inbox", "study", "chat", "home-zh", "assistant", "assistant-zh", "calendar-zh", "calendar-assistant", "inbox-zh", "study-zh", "knowledge-zh", "knowledge-search-zh", "study-assistant", "study-empty", "review-zh", "review-cover-zh", "review-open", "reader-review-zh", "privacy-zh", "inbox-mail-zh", "inbox-mail-en", "inbox-mail-reading-zh", "inbox-mail-nothing-zh", "inbox-mail-failed-zh", "dialog-mail-zh", "dialog-mail-en", "mail-original-zh", "mail-original-html-zh", "settings-mail-zh", "settings-mail-en", "settings-mail-notset-zh", "reminder-zh", "reminder-fixed-zh", "reader-reminder-zh", "reader-reminder-folded-zh", "reminder-more-zh", "calendar-deadline-zh", "today-list-en", "ask-multiline-zh", "chat-note-zh", "chat-markdown-zh", "tasks", "tasks-zh", "tasks-edit-zh", "tasks-delete-zh", "tasks-assistant-zh",
         // the school portal (plan section 十.3): the settings card in each state, the cards in To confirm, the record
         "portal-noseed-zh", "portal-signedout-zh", "portal-signedin-zh", "portal-reading-zh", "portal-done-zh", "portal-nochange-zh",
         "portal-partial-zh", "portal-expired-zh", "portal-offline-zh", "portal-unrecognised-zh", "portal-signout-zh", "portal-done-en",
+        "portal-nowebview2-zh", "portal-nowebview2-en", "portal-nowebview2-again-zh", "portal-nowebview2-again-en",   // 45's 1-2
+        "settings-notify-zh", "settings-notify-en",   // 45's 1-3
+        "settings-shortcuts-zh", "settings-shortcuts-en",   // 45's 1-7 D
+        "settings-software-zh", "settings-software-en",     // 45's 1-7 B
+        "settings-offline-zh", "settings-offline-en",       // 45's 1-7 C
+        "settings-storage-zh", "settings-storage-en", "settings-storage-armed-zh", "settings-storage-armed-en",   // 45's 1-7 A
+        "settings-storage-none-zh", "settings-storage-none-en", "settings-storage-many-zh", "settings-storage-many-en",
+        // 45's 1-4
+        "accounts-list-zh", "accounts-list-en", "accounts-armed-zh", "accounts-armed-en", "accounts-form-zh", "accounts-form-en",
+        "accounts-none-zh", "accounts-none-en", "accounts-panel-zh", "accounts-panel-en", "accounts-oldkeys-zh", "accounts-oldkeys-en",
+        "settings-move-zh", "settings-move-en", "settings-move-done-zh", "settings-move-done-en",   // 49's 5-4
         "inbox-portal-zh", "inbox-portal-en", "inbox-portal-download-zh", "dialog-portal-file-zh", "dialog-portal-keep-zh",
         "home-portal-zh", "privacy-portal-log-zh",
         // design 08, U20: the assistant open on each page (G1), the mail settings in Chinese, notices
@@ -35,15 +46,24 @@ internal static class Program
         "home-plan-assistant-zh", "home-portal-assistant", "settings-email-zh", "settings-email-off-zh", "settings-privacy",
         "notice-zh", "notice-settings-zh",
         // design 14, 5.7
-        "reader-quick", "reader-quick-zh", "reader-map-zh", "settings-reader-zh", "settings-reader-edit-zh",
+        "reader-quick", "reader-quick-zh", "reader-hints-zh", "reader-hints-en", "reader-map-zh", "settings-reader-zh", "settings-reader-edit-zh",
         "avatar-menu-zh", "avatar-set-zh", "avatar-set-menu", "reader-mapview-zh",
         // global search (三层规划 十.2)
         "search-zh", "search-recent-zh", "search-none-zh", "search-assistant-zh",
         // design 24, 4.1
         "settings-general", "settings-general-zh",
         // design 36, 5.3: the other language of a pair in scripts\report\screens.csv
-        "knowledge-en", "settings-reader", "settings-web-zh", "reader-zh", "reader-map",
+        "knowledge-en", "knowledge-reading-zh", "knowledge-reading-en", "knowledge-aside-zh", "knowledge-aside-en", "settings-reader", "settings-web-zh", "reader-zh", "reader-map",
         "reader-contents", "reader-contents-zh", "chat-confirm", "chat-confirm-zh",
+        // design 47, 3-1
+        "practice", "practice-zh", "practice-gap", "practice-gap-zh", "practice-wrong", "practice-wrong-zh", "practice-choice", "practice-choice-zh",
+        "practice-done", "practice-done-zh",
+        // 3-3
+        "cards-pick", "cards-pick-zh", "cards", "cards-zh", "cards-open", "cards-open-zh", "cards-cover", "cards-cover-zh", "cards-shown", "cards-shown-zh",
+        "cards-done", "cards-done-zh",
+        // design 47: 3-6 and 3-7
+        "voice-fixed", "voice-fixed-zh", "lecture-rows", "lecture-rows-zh", "lecture-start", "lecture-start-zh",
+        "lecture-read", "lecture-read-zh", "lecture-kept", "lecture-kept-zh",
         // design 58: overlaps and a full day
         "calendar-marks", "calendar-marks-zh", "calendar-marks-assistant-zh", "home-marks", "home-marks-zh", "home-marks-assistant-zh", "plan-marks-zh",
     ];
@@ -51,6 +71,14 @@ internal static class Program
     /// <summary>Only the states whose names start with one of these (CC_SHOTS_ONLY, comma-separated), for a quick look at one area.</summary>
     private static readonly string[] Only =
         (Environment.GetEnvironmentVariable("CC_SHOTS_ONLY") ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>CC_SHOTS_PART=i/n: every nth state, starting at the ith, so a full set can be drawn by several runs at once.</summary>
+    private static bool InPart(int index) =>
+        (Environment.GetEnvironmentVariable("CC_SHOTS_PART") ?? string.Empty).Split('/') is not [var i, var n] || index % int.Parse(n) == int.Parse(i) - 1;
+
+    /// <summary>CC_SHOTS_SCALE=2 draws the same layout with twice the pixels each way, for print (12-24).</summary>
+    private static readonly double Scale =
+        double.TryParse(Environment.GetEnvironmentVariable("CC_SHOTS_SCALE"), System.Globalization.CultureInfo.InvariantCulture, out var scale) && scale is >= 1 and <= 4 ? scale : 1;
 
     [STAThread]
     public static int Main(string[] args)
@@ -83,6 +111,8 @@ internal static class Program
             .UseSkia()
             .WithInterFont()
             .SetupWithoutStarting();
+        // design 49, 5-1: CC_SHOTS_THEME=dark|warm|windows draws every state in that colour set
+        CogniCustos.Ui.Mvvm.AppThemes.Apply(Environment.GetEnvironmentVariable("CC_SHOTS_THEME"));
 
         Directory.CreateDirectory(outDir);
         var failures = 0;
@@ -93,6 +123,7 @@ internal static class Program
         foreach (var state in States)
         {
             if (Only.Length > 0 && !Only.Any(prefix => state.StartsWith(prefix, StringComparison.Ordinal))) continue;
+            if (!InPart(Array.IndexOf(States, state))) continue;
             failures += Snap(outDir, state, w, h) ? 0 : 1;
         }
 
@@ -129,6 +160,7 @@ internal static class Program
 
         var window = new ShellWindow(vm) { Width = width, Height = height };
         window.Show();
+        if (Scale != 1) window.SetRenderScaling(Scale);
         Dispatcher.UIThread.RunJobs();
         for (var i = 0; i < 24; i++)
         {

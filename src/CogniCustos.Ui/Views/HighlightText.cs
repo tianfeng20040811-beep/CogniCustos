@@ -72,13 +72,14 @@ public sealed class HighlightText : TextBlock
         Inlines ??= new InlineCollection();
         Inlines.Clear();
         var at = 0;
-        IBrush? chip = null;
-        if (Application.Current?.TryFindResource("TodayChip", Application.Current.ActualThemeVariant, out var found) == true)
-            chip = found as IBrush ?? (found is Color c ? new SolidColorBrush(c) : null);
         foreach (var (start, length) in Marks(text, Words))
         {
             if (start > at) Inlines.Add(new Run(text[at..start]));
-            Inlines.Add(new Run(text.Substring(start, length)) { FontWeight = FontWeight.SemiBold, Background = chip });
+            Inlines.Add(new Run(text.Substring(start, length))
+            {
+                FontWeight = FontWeight.SemiBold,
+                [!TextElement.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("TodayChip"),
+            });
             at = start + length;
         }
 

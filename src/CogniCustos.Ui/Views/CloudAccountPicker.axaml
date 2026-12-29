@@ -1,0 +1,17 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.CloudAccountPicker"
+             x:DataType="vm:CloudAccountsViewModel">
+  <!-- design 45, 1-4 (R4): above the assistant's input box: 本机模型, then every cloud account; not there while there is no account.
+       The same value as 先问云端 on Settings. A long name is cut with …, whole in the tooltip of the open list's line. -->
+  <ComboBox Name="CloudAccountPickerBox" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
+            HorizontalAlignment="Stretch" MinHeight="32" FontSize="13" Padding="10,4,0,4" CornerRadius="10"
+            ToolTip.Tip="{Binding PickerTip}" AutomationProperties.Name="{Binding PickerName}">
+    <ComboBox.ItemTemplate>
+      <DataTemplate x:DataType="vm:CloudAccountChoice">
+        <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text}" />
+      </DataTemplate>
+    </ComboBox.ItemTemplate>
+  </ComboBox>
+</UserControl>

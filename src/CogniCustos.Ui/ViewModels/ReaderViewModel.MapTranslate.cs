@@ -34,7 +34,9 @@ public sealed partial class ReaderViewModel
 
             var note = MindMapTranslation.InChinese(text) ? done!.Note : Localizer.Get("Reader.Map.Lang.Wrong");
             var result = new ReaderActionResult(ReaderActionStatus.Ok, text, string.Empty, note, 0, 0, exchange.Cloud, exchange.ModelId);
-            var fresh = BuildQuickExchange(exchange.Page, exchange.DocumentTitle, exchange.ActionId, exchange.Question, ReaderActionForms.Map,
+            // 12-23: a translated answer approach stays one (it came back as a mind map)
+            var form = exchange.IsFlow ? ReaderActionForms.Flow : ReaderActionForms.Map;
+            var fresh = BuildQuickExchange(exchange.Page, exchange.DocumentTitle, exchange.ActionId, exchange.Question, form,
                 result, exchange.Excerpt, exchange.Box);
             if (fresh is not { IsMap: true })
             {
@@ -43,20 +45,30 @@ public sealed partial class ReaderViewModel
             }
 
             fresh.AddToReviewCommand = new RelayCommand(() => _ = AddToReviewAsync(fresh));
-            var at = Exchanges.IndexOf(exchange);
-            if (at >= 0) Exchanges[at] = fresh;
-            else Exchanges.Add(fresh);
+            exchange.PairWith(fresh);
+            exchange.ShareMapsWith(fresh);
+            fresh.InReview = exchange.InReview;
+            WireTranslate(fresh);
+            PutInPlace(exchange, fresh);
             WireEvidence(fresh);
             WireNote(fresh);
-            if (MapView.IsOpen && ReferenceEquals(MapView.Exchange, exchange)) MapView.Open(fresh);
         }
         catch (Exception ex)
         {
-            if (session == _session) Status = Localizer.Get("Assistant.Translate.Failed") + " " + ex.Message;
+            if (session == _session) Status = Localizer.Get("Assistant.Translate.Failed") + " " + Localizer.Reason(ex);
         }
         finally
         {
             exchange.SetTranslating(false);
         }
+    }
+
+    /// <summary>The map that takes another's place in the log, and in the map window when that one is open there.</summary>
+    private void PutInPlace(ReaderExchange old, ReaderExchange shown)
+    {
+        var at = Exchanges.IndexOf(old);
+        if (at >= 0) Exchanges[at] = shown;
+        else Exchanges.Add(shown);
+        if (MapView.IsOpen && ReferenceEquals(MapView.Exchange, old)) MapView.Open(shown);
     }
 }

@@ -53,6 +53,15 @@ public sealed record GuideTopic(string Id, string Language, string Title, IReadO
 {
     /// <summary>Design 56, R1: in one line, what a student comes to this topic for. Empty when the file has no such line.</summary>
     public string About { get; init; } = string.Empty;
+
+    /// <summary>12-29: the way there, click by click ("Calendar (left) → click the day → New entry"); the Help panel shows it above the steps.</summary>
+    public string Where { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 12-25: other wordings of a question that is answered here. A sentence that is one of them opens the topic (<see cref="SelfDocs.AskedFor"/>); they are not among the words the
+    /// topics are ranked by, so a page does not come nearer to a sentence it has nothing to do with for having many of them.
+    /// </summary>
+    public IReadOnlyList<string> Also { get; init; } = [];
 }
 
 /// <summary>Design 56, R2: a topic and how near it is to a sentence by words (BM25; from 6 up the words say something, see R6).</summary>
@@ -66,7 +75,7 @@ public sealed record GuideHit(string Id, string Language, string Title, string B
 /// can answer "how do I use this?" from facts instead of inventing them
 /// (proposal objective 7 / UC14; design 05, U1–U9).
 /// </summary>
-public sealed class SelfDocs : ISelfDocs
+public sealed partial class SelfDocs : ISelfDocs
 {
     /// <summary>A guide topic counts as found from this score up (design 05, U5).</summary>
     public const double GuideThreshold = 0.5;
@@ -74,9 +83,16 @@ public sealed class SelfDocs : ISelfDocs
     private sealed record Doc(string Source, string Text, string[] Tokens);
 
     private readonly List<Doc> _docs = new();
+    private IReadOnlyList<Lazy<IReadOnlyList<Doc>>> _source = [];
     private readonly List<GuideTopic> _topics = new();
+    // the same pages in Malay, line for line: for reading only, a question is looked for in the English ones
+    private Dictionary<string, GuideTopic> _malay = new(StringComparer.Ordinal);
     private Dictionary<string, GuideRanker> _rankers = new(StringComparer.Ordinal);
+    private Dictionary<string, GuideTopic> _asked = new(StringComparer.Ordinal);
     private readonly object _sync = new();
+
+    /// <summary>The program's own files were read; before that, or when reading them failed, nothing can be said about what they hold.</summary>
+    public bool Indexed { get; private set; }
 
     public SelfDocs(string root) : this(SelfDocsLayout.ForRoot(root)) { }
 
@@ -112,6 +128,14 @@ public sealed class SelfDocs : ISelfDocs
             }
         }
 
+        var malay = new Dictionary<string, GuideTopic>(StringComparer.Ordinal);
+        if (Layout.GuideRoot is { } pages && Path.Combine(pages, "ms") is var inMalay && Directory.Exists(inMalay))
+            foreach (var file in Directory.EnumerateFiles(inMalay, "*.md"))
+            {
+                try { if (ReadTopic(file, "ms") is var page) malay[page.Id] = page; }
+                catch (IOException) { /* the English page is shown in its place */ }
+            }
+
         // README, split by heading so a hit points at a section.
         if (Layout.Readme is { } readme && File.Exists(readme))
         {
@@ -136,26 +160,23 @@ public sealed class SelfDocs : ISelfDocs
         }
 
         // Source files: path + the leading summary, enough to answer "where is X implemented".
-        foreach (var sourceRoot in Layout.SourceRoots.Where(Directory.Exists))
-        {
-            foreach (var file in Directory.EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories))
-            {
-                if (file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") ||
-                    file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")) continue;
-                var text = File.ReadAllText(file);
-                var rel = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
-                var head = string.Join("\n", text.Split('\n').Take(40));
-                AddDoc(fresh, rel, head);
-            }
-        }
+        // Some six hundred files, seconds on a computer that has just been started and looks at each of them for viruses: read behind the start, or when somebody asks for it
+        var source = Layout.SourceRoots.Where(Directory.Exists).Select(r => Sources.GetOrAdd(r, root => new Lazy<IReadOnlyList<Doc>>(() => SourceDocs(root)))).ToList();
+        if (source.Any(s => !s.IsValueCreated)) _ = ReadBehindAsync(source);
 
         lock (_sync)
         {
             _docs.Clear();
             _docs.AddRange(fresh);
+            _source = source;
+            Indexed = true;
             _topics.Clear();
             _topics.AddRange(topics);
+            _malay = malay;
             _rankers = topics.GroupBy(t => t.Language).ToDictionary(g => g.Key, g => new GuideRanker(g), StringComparer.Ordinal);
+            // a question two pages have is left to the words and the model
+            _asked = topics.SelectMany(t => t.Asks.Concat(t.Also).Select(a => (Core: GuideAsk.Core(a), Topic: t))).Where(a => a.Core.Length > 2).GroupBy(a => a.Core)
+                .Where(g => g.Select(a => a.Topic.Id).Distinct().Count() == 1).ToDictionary(g => g.Key, g => g.First().Topic, StringComparer.Ordinal);
         }
         return Task.FromResult(fresh.Count + topics.Count);
     }
@@ -164,7 +185,7 @@ public sealed class SelfDocs : ISelfDocs
     {
         var id = Path.GetFileNameWithoutExtension(file);
         var lines = File.ReadAllText(file).Replace("\r\n", "\n").Split('\n').ToList();
-        string title = id, asks = string.Empty, about = string.Empty;
+        string title = id, asks = string.Empty, about = string.Empty, also = string.Empty, where = string.Empty;
         var order = 999;
         if (lines.Count > 0 && lines[0].Trim() == "---")
         {
@@ -181,6 +202,8 @@ public sealed class SelfDocs : ISelfDocs
                     else if (key == "asks") asks = value;
                     else if (key == "order" && int.TryParse(value, out var n)) order = n;
                     else if (key == "about") about = value;
+                    else if (key == "also") also = value;
+                    else if (key == "where") where = value;
                 }
                 lines = lines.Skip(end + 1).ToList();
             }
@@ -191,8 +214,51 @@ public sealed class SelfDocs : ISelfDocs
             lines = lines.Skip(1).ToList();
         }
 
-        var askList = asks.Split(['；', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new GuideTopic(id, language, title, askList, string.Join("\n", lines).Trim(), order) { About = about };
+        static string[] Each(string questions) => questions.Split(['；', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return new GuideTopic(id, language, title, Each(asks), string.Join("\n", lines).Trim(), order) { About = about, Also = Each(also), Where = where };
+    }
+
+    /// <summary>README and the source; it waits for the source when nobody has read it yet.</summary>
+    private List<Doc> AllDocs()
+    {
+        List<Doc> docs;
+        IReadOnlyList<Lazy<IReadOnlyList<Doc>>> source;
+        lock (_sync) (docs, source) = ([.. _docs], _source);
+        foreach (var part in source) docs.AddRange(part.Value);
+        return docs;
+    }
+
+    /// <summary>The source is read a while after the start, when the window stands and the models have been looked for.</summary>
+    private static async Task ReadBehindAsync(IReadOnlyList<Lazy<IReadOnlyList<Doc>>> source)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+        foreach (var part in source) _ = part.Value;
+    }
+
+    /// <summary>
+    /// The source as this process first saw it. A running program looks once; the self-tests make a program for every small conversation, some thousands of them, and reading all of the source for each
+    /// one, with the folders of old builds, took most of their time (12-27).
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<IReadOnlyList<Doc>>> Sources = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Path and first lines of every source file, a folder before the ones below it; what a build left behind is not looked into.</summary>
+    private static IReadOnlyList<Doc> SourceDocs(string root)
+    {
+        var docs = new List<Doc>();
+        var folders = new Queue<string>([root]);
+        while (folders.TryDequeue(out var folder))
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(folder, "*.cs"))
+                    AddDoc(docs, Path.GetRelativePath(root, file).Replace('\\', '/'), string.Join("\n", File.ReadLines(file).Take(40)));
+                foreach (var below in Directory.EnumerateDirectories(folder))
+                    if (Path.GetFileName(below) is not ("bin" or "obj")) folders.Enqueue(below);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* what cannot be read is left out */ }
+        }
+
+        return docs;
     }
 
     private static void AddDoc(List<Doc> target, string source, string text)
@@ -201,16 +267,48 @@ public sealed class SelfDocs : ISelfDocs
         target.Add(new Doc(source, text, KeywordKnowledgeBase.Tokenize(text)));
     }
 
-    /// <summary>The topics of one language, in their order.</summary>
+    /// <summary>The topics of one language, in their order. "ms": the Malay pages, and the English one where there is none.</summary>
     public IReadOnlyList<GuideTopic> Topics(string language)
     {
-        lock (_sync) return _topics.Where(t => t.Language == language).OrderBy(t => t.Order).ThenBy(t => t.Id).ToList();
+        lock (_sync) return _topics.Where(t => t.Language == (language == "ms" ? "en" : language)).Select(t => language == "ms" && _malay.GetValueOrDefault(t.Id) is { } own ? own : t).OrderBy(t => t.Order).ThenBy(t => t.Id).ToList();
     }
 
     public GuideTopic? Topic(string id, string language)
     {
-        lock (_sync) return _topics.FirstOrDefault(t => t.Id == id && t.Language == language);
+        lock (_sync) return language == "ms" && _malay.GetValueOrDefault(id) is { } own ? own : _topics.FirstOrDefault(t => t.Id == id && t.Language == (language == "ms" ? "en" : language));
     }
+
+    /// <summary>The Malay page of this topic; null when there is none.</summary>
+    public GuideTopic? MalayPage(string id)
+    {
+        lock (_sync) return _malay.GetValueOrDefault(id);
+    }
+
+    /// <summary>
+    /// A text made of the English pages, with the Malay pages' own words in their place: titles, whole pages, and single sentences (the two have the same lines, one for one, so the
+    /// line a sentence stands in is shown). The question is matched with the English pages; what is read is Malay (12-29).
+    /// </summary>
+    public string InMalay(string text)
+    {
+        List<(GuideTopic En, GuideTopic Ms)> pairs;
+        lock (_sync) pairs = _topics.Where(t => t.Language == "en" && _malay.ContainsKey(t.Id)).Select(t => (t, _malay[t.Id])).ToList();
+        foreach (var (en, ms) in pairs)
+        {
+            // every page that is quoted is named as well
+            if (!text.Contains($"\"{en.Title}\"", StringComparison.Ordinal)) continue;
+            text = text.Replace(en.Body, ms.Body, StringComparison.Ordinal);
+            var (from, to) = (LinesOf(en.Body), LinesOf(ms.Body));
+            for (var i = 0; from.Count == to.Count && i < from.Count; i++)
+                foreach (var said in GuideLine.Sentences(from[i]).Prepend(from[i]).Where(s => s.Length >= 12))
+                    text = text.Replace(said, to[i], StringComparison.Ordinal);
+            text = text.Replace($"\"{en.Title}\" (dalam bahasa Inggeris)", $"\"{ms.Title}\"", StringComparison.Ordinal).Replace($"\"{en.Title}\"", $"\"{ms.Title}\"", StringComparison.Ordinal);
+        }
+
+        return text;
+    }
+
+    private static List<string> LinesOf(string body) =>
+        body.Replace("\r", string.Empty).Split('\n').Select(l => Regex.Replace(l.Trim(), @"^(?:\d+\.|[-*])\s+", string.Empty)).Where(l => l.Length > 0).ToList();
 
     public int TopicCount(string language)
     {
@@ -312,6 +410,13 @@ public sealed class SelfDocs : ISelfDocs
         return ranker?.Rank(sentence ?? string.Empty, topK) ?? [];
     }
 
+    /// <summary>The page that has this very question among its own (<see cref="GuideAsk"/>); null for any other sentence.</summary>
+    public GuideTopic? AskedFor(string? sentence)
+    {
+        if (sentence is null || sentence.Length > 90 || GuideAsk.Core(sentence) is not { Length: > 2 } core) return null;
+        lock (_sync) return _asked.GetValueOrDefault(core);
+    }
+
     private GuideHit Prefer(GuideHit hit, string language) =>
         Topic(hit.Id, language) is { } other ? hit with { Language = language, Title = other.Title, Body = other.Body } : hit;
 
@@ -320,29 +425,26 @@ public sealed class SelfDocs : ISelfDocs
     {
         var q = KeywordKnowledgeBase.Tokenize(query);
         if (q.Length == 0) return Array.Empty<KnowledgeHit>();
-        lock (_sync)
-        {
-            return _docs
-                .Select(d => new KnowledgeHit(d.Source,
-                    KeywordKnowledgeBase.Snippet(d.Text, q),
-                    (double)q.Count(t => d.Tokens.Contains(t, StringComparer.OrdinalIgnoreCase)) / q.Length))
-                .Where(h => h.Score > 0)
-                .OrderBy(h => h.Source.StartsWith("README", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                .ThenByDescending(h => h.Score)
-                .Take(topK)
-                .ToList();
-        }
+        return AllDocs()
+            .Select(d => new KnowledgeHit(d.Source,
+                KeywordKnowledgeBase.Snippet(d.Text, q),
+                (double)q.Count(t => d.Tokens.Contains(t, StringComparer.OrdinalIgnoreCase)) / q.Length))
+            .Where(h => h.Score > 0)
+            .OrderBy(h => h.Source.StartsWith("README", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenByDescending(h => h.Score)
+            .Take(topK)
+            .ToList();
     }
 
     /// <summary>The guide first, then README, then source (U9).</summary>
     public IReadOnlyList<KnowledgeHit> Search(string query, int topK = 5)
     {
         var guide = SearchGuide(query, 2)
-            .Select(h => new KnowledgeHit(PromptLanguage.L($"使用说明《{h.Title}》", $"Guide: {h.Title}"), Clip(h.Body, 600), h.Score));
-        return guide.Concat(SearchNotes(query, topK)).Take(topK).ToList();
+            .Select(h => new KnowledgeHit(PromptLanguage.L($"使用说明《{h.Title}》", $"Guide: {h.Title}", $"Panduan: {h.Title}"), Clip(h.Body, 600), h.Score));
+        return guide.Concat(SearchSource(query, topK)).Take(topK).ToList();   // design 42, R11 and R12: SelfDocs.Source.cs
     }
 
     private static string Clip(string text, int length) => text.Length <= length ? text : text[..length] + "…";
 
-    public int Count { get { lock (_sync) return _docs.Count + _topics.Count; } }
+    public int Count => AllDocs().Count + Topics("zh").Count + Topics("en").Count;
 }

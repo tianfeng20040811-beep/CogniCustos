@@ -118,6 +118,9 @@ internal sealed partial class RecordingSource
 
     /// <summary>User test 12-06 (#17): a scripted dictation: these phrases, then this end. Null: one utterance as before.</summary>
     public VoiceEnd? DictationEnds { get; set; }
+
+    /// <summary>The words of a scripted <see cref="VoiceEnd.Failed"/>.</summary>
+    public string DictationError { get; set; } = string.Empty;
     public List<string> DictationPhrases { get; } = [];
 
     public async Task<VoiceDictation> DictateAsync(Action<string> phrase, CancellationToken ct = default)
@@ -130,6 +133,6 @@ internal sealed partial class RecordingSource
         }
 
         foreach (var p in DictationPhrases) phrase(p);
-        return new VoiceDictation(end);
+        return new VoiceDictation(end, end == VoiceEnd.Failed ? DictationError : string.Empty);
     }
 }

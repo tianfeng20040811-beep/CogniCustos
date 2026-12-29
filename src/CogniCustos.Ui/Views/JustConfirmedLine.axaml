@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             xmlns:views="using:CogniCustos.Ui.Views"
+             x:Class="CogniCustos.Ui.Views.JustConfirmedLine"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 48, 4-3 R7: 「已确认：…  撤销」 on the page where it was confirmed (To confirm, Today, the calendar after a study plan),
+       until the student leaves the page -->
+  <ContentControl Content="{Binding JustConfirmed}" IsVisible="{Binding HasJustConfirmed}" HorizontalContentAlignment="Stretch">
+    <ContentControl.ContentTemplate>
+      <DataTemplate x:DataType="vm:UndoGroupViewModel">
+        <StackPanel Spacing="4">
+          <WrapPanel Orientation="Horizontal">
+            <TextBlock Name="JustConfirmedText" Text="{Binding JustText}" FontSize="13" TextWrapping="Wrap" Margin="0,0,8,4"
+                       VerticalAlignment="Center" Foreground="{DynamicResource OkInk}" />
+            <Button Name="JustConfirmedUndo" Classes="mini" Margin="0,0,0,4" Content="{DynamicResource Undo.Ask}"
+                    IsVisible="{Binding ShowAsk}" Command="{Binding AskCommand}" />
+          </WrapPanel>
+          <views:UndoGroupView />
+        </StackPanel>
+      </DataTemplate>
+    </ContentControl.ContentTemplate>
+  </ContentControl>
+</UserControl>

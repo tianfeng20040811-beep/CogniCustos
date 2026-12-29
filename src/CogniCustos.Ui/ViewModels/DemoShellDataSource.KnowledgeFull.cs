@@ -13,6 +13,13 @@ public sealed partial class DemoShellDataSource
         "活动图展示一个流程里各步骤的先后和分支。",
     ];
 
+    /// <summary>Tests (review 12-23, item 20): makes one material as long as a real text file.</summary>
+    public void SetPassages(string documentId, int count)
+    {
+        var at = Knowledge.FindIndex(d => d.Id == documentId);
+        Knowledge[at] = Knowledge[at] with { Passages = count };
+    }
+
     /// <summary>The demo material's passages: its count, spread over its pages, sentences from a fixed list.</summary>
     private List<KnowledgePassageInfo> DemoPassages(KnowledgeDocumentInfo doc, string? highlight)
     {

@@ -1,0 +1,102 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.SandboxHistoryView"
+             x:DataType="vm:ShellViewModel">
+  <!-- design 47, 3-5: the versions of one section of the AI notes (or of the guidance), over the AI notes page -->
+  <Grid RowDefinitions="Auto,*">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="0,0,0,12">
+      <Button Grid.Column="0" Name="SandboxHistoryBack" Classes="mini" VerticalAlignment="Top" Margin="0,0,14,0"
+              Content="{DynamicResource Sandbox.History.Back}" Command="{Binding Sandbox.History.CloseCommand}" />
+      <StackPanel Grid.Column="1" Spacing="2">
+        <TextBlock Name="SandboxHistoryTitle" Classes="sectionTitle" Text="{Binding Sandbox.History.Title}" TextWrapping="Wrap" />
+        <TextBlock Name="SandboxHistoryKept" Classes="caption" FontSize="13" TextWrapping="Wrap" Text="{Binding Sandbox.History.KeptText}" />
+        <TextBlock Name="SandboxHistoryMessage" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}"
+                   Text="{Binding Sandbox.History.Message}" IsVisible="{Binding Sandbox.History.HasMessage}" />
+      </StackPanel>
+    </Grid>
+
+    <Grid Grid.Row="1" ColumnDefinitions="*,28,1.4*">
+      <!-- R2: when, who, the first 40 characters; the newest on top -->
+      <Border Grid.Column="0" Name="SandboxHistoryListCard" Classes="surface" Padding="0">
+        <Grid RowDefinitions="*,Auto">
+          <ListBox Grid.Row="0" Name="SandboxHistoryList" Classes="settings" Margin="10,10,10,6"
+                   ItemsSource="{Binding Sandbox.History.Versions}" SelectedItem="{Binding Sandbox.History.Selected}"
+                   AutomationProperties.Name="{Binding Sandbox.History.Title}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:SandboxVersionRow">
+                <StackPanel Spacing="3">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Stamp}" FontSize="12" Foreground="{DynamicResource Text3}" VerticalAlignment="Center" />
+                    <Border Classes="fallbackTag" IsVisible="{Binding Current}" VerticalAlignment="Center">
+                      <TextBlock Text="{DynamicResource Sandbox.History.InUse}" />
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Text="{Binding Preview}" FontSize="14" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text1}" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock Grid.Row="1" Name="SandboxHistoryOnlyOne" Classes="caption" FontSize="13" TextWrapping="Wrap" Margin="20,0,16,14"
+                     Text="{DynamicResource Sandbox.History.OnlyOne}" IsVisible="{Binding Sandbox.History.OnlyOne}" />
+        </Grid>
+      </Border>
+
+      <!-- the version picked: all its lines, the ones the version in use does not have marked; use it again or delete it -->
+      <Border Grid.Column="2" Name="SandboxHistoryDetailCard" Classes="surface" Padding="0">
+        <Grid RowDefinitions="Auto,*,Auto" Margin="22,16,20,14" IsVisible="{Binding Sandbox.History.HasSelected}">
+          <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Name="SandboxHistoryStamp" Text="{Binding Sandbox.History.Selected.Stamp, FallbackValue=''}" FontSize="13"
+                         Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+              <Border Classes="fallbackTag" IsVisible="{Binding Sandbox.History.Selected.Current, FallbackValue=False}" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource Sandbox.History.InUse}" />
+              </Border>
+            </StackPanel>
+            <TextBlock Name="SandboxHistoryDiff" Classes="caption" FontSize="12" TextWrapping="Wrap"
+                       Text="{Binding Sandbox.History.Selected.DiffText, FallbackValue=''}"
+                       IsVisible="{Binding Sandbox.History.Selected.HasDiffText, FallbackValue=False}" />
+          </StackPanel>
+
+          <ScrollViewer Grid.Row="1" Name="SandboxHistoryText" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <TextBlock Classes="caption" Text="{DynamicResource Sandbox.History.Blank}"
+                         IsVisible="{Binding Sandbox.History.Selected.IsBlank, FallbackValue=False}" />
+              <ItemsControl Name="SandboxHistoryLines" ItemsSource="{Binding Sandbox.History.Selected.Lines, FallbackValue={x:Null}}"
+                            IsVisible="{Binding Sandbox.History.Selected.HasText, FallbackValue=False}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:SandboxVersionLine">
+                    <Grid ColumnDefinitions="3,*" Margin="0,1">
+                      <Border Grid.Column="0" Background="{DynamicResource Accent}" CornerRadius="2" IsVisible="{Binding Differs}" />
+                      <Border Grid.Column="1" Padding="10,3,4,3" CornerRadius="0,6,6,0"
+                              Background="{DynamicResource AccentSoft}" IsVisible="{Binding Differs}" />
+                      <SelectableTextBlock Grid.Column="1" Margin="10,3,4,3" Text="{Binding Text}" FontSize="14" LineHeight="20"
+                                           TextWrapping="Wrap" Foreground="{DynamicResource Text1}"
+                                           AutomationProperties.Name="{Binding SpokenText}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+
+          <StackPanel Grid.Row="2" Spacing="8" Margin="0,12,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Name="SandboxHistoryUse" Classes="mini filled" Content="{DynamicResource Sandbox.History.Use}"
+                      Command="{Binding Sandbox.History.UseCommand}" />
+              <Button Name="SandboxHistoryDelete" Classes="mini" Classes.danger="{Binding Sandbox.History.DeleteArmed}"
+                      Content="{Binding Sandbox.History.DeleteLabel}" Command="{Binding Sandbox.History.DeleteCommand}" />
+              <Button Name="SandboxHistoryDeleteCancel" Classes="mini" Content="{DynamicResource Sandbox.Cancel}"
+                      IsVisible="{Binding Sandbox.History.DeleteArmed}" Command="{Binding Sandbox.History.CancelDeleteCommand}" />
+            </StackPanel>
+            <TextBlock Name="SandboxHistoryReason" Classes="caption" FontSize="12" TextWrapping="Wrap"
+                       Text="{Binding Sandbox.History.Selected.Reason, FallbackValue=''}"
+                       IsVisible="{Binding Sandbox.History.Selected.HasReason, FallbackValue=False}" />
+            <TextBlock Name="SandboxHistoryDeleteWarn" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource PendingInk}"
+                       Text="{Binding Sandbox.History.DeleteWarn}" IsVisible="{Binding Sandbox.History.DeleteArmed}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

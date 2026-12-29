@@ -151,7 +151,7 @@ public sealed class ReaderSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Message = Localizer.Get("Settings.Reader.SaveFailed") + " " + ex.Message;
+            Message = Localizer.Get("Settings.Reader.SaveFailed") + " " + Localizer.Reason(ex);
         }
 
         Rebuild();
@@ -388,7 +388,7 @@ public sealed class ReaderSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            refused = ex.Message;
+            refused = Localizer.Reason(ex);
         }
 
         if (refused is not null)
@@ -447,7 +447,7 @@ public sealed class ReaderSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            refused = ex.Message;
+            refused = Localizer.Reason(ex);
         }
 
         Message = refused is null ? string.Empty : Localizer.Get("Settings.Reader.SaveFailed") + " " + refused;
@@ -573,7 +573,7 @@ public sealed class ReaderSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            refused = ex.Message;
+            refused = Localizer.Reason(ex);
         }
 
         if (refused is null) _prefs = next;
@@ -617,6 +617,13 @@ public sealed class ReaderSettingsViewModel : ObservableObject
                      nameof(ShowHighlights), nameof(HighlightColour), nameof(ColourIsYellow), nameof(ColourIsGreen), nameof(ColourIsBlue),
                      nameof(ColourIsPink), nameof(ColourIsOrange) })
             OnPropertyChanged(name);
+    }
+
+    /// <summary>A sentence about the last press is in the language before (12-24): it goes when the language changes.</summary>
+    internal void ForgetSaid()
+    {
+        Message = string.Empty;
+        Error = string.Empty;
     }
 
     public void RefreshText()

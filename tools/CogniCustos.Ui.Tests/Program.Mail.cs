@@ -160,9 +160,10 @@ internal static partial class Program
                 vm.OpenSettingsSection("Section.EmailRetrieval");
                 Pump();
                 var claims = vm.Settings.EmailRetrieval.Claims;
-                Check(claims.Count == 6 && claims.All(c => c.Length > 0) && !vm.Settings.EmailRetrieval.ShowManualAccounts, $"{language}: six true sentences, no manual account");
+                Check(claims.Count == 6 && claims.All(c => c.Length > 0) && vm.Settings.EmailRetrieval is { ShowManualAccounts: true, AdvancedOpen: false }, $"{language}: six true sentences, the accounts folded");
                 var shown = string.Join(" ", w.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? ""));
-                foreach (var word in new[] { "每日抓取", "IMAP", "应用密码", "daily fetch", "app password" })
+                // design 44, R9: the mail accounts are read now, so their block is there, folded: its form is not drawn until it is opened
+                foreach (var word in new[] { "每日抓取", "IMAP", "应用专用密码", "daily fetch", "app password" })
                     // the page's own words; a made-up mailbox's host name (imap.example) is not one
                     Check(!shown.Contains(word, word == "IMAP" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase), $"{language}: the page still says '{word}': "
                         + string.Join(" | ", w.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && (t.Text ?? "").Contains(word, StringComparison.OrdinalIgnoreCase))

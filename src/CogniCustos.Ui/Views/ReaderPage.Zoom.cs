@@ -23,7 +23,11 @@ public sealed partial class ReaderPage
         PageHost.AddHandler(PointerWheelChangedEvent, OnPageWheel, RoutingStrategies.Tunnel);
         PageHost.AddHandler(KeyDownEvent, OnPageKeyDown, RoutingStrategies.Tunnel);
         PageHost.PropertyChanged += (_, e) => { if (e.Property == BoundsProperty) ApplyZoom(); };
-        scroll.ScrollChanged += (_, _) => { if (_watched?.HasSelection == true) DrawCommitted(); };
+        scroll.ScrollChanged += (_, _) =>
+        {
+            if (_watched?.HasSelection == true) DrawCommitted();
+            DrawSource();
+        };
         DataContextChanged += (_, _) => WatchZoom();
         WatchZoom();
     }

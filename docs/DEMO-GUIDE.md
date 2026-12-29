@@ -9,7 +9,7 @@
 
 | 中文 | English |
 |---|---|
-| 一个本地优先的 AI 学习助手：AI 只能提议，人确认后才写入。 | A local-first AI study assistant. The AI only *proposes* — nothing is written until you confirm. |
+| 一个本地优先的 AI 学习助手：AI 只能提议，人确认后才写入；你自己说要改期的，当场改好，可以撤销。 | A local-first AI study assistant. The AI only *proposes*, and a proposal is written only when you confirm it. A move that you ask for yourself is made at once and can be undone. |
 | 它把课程门户、邮件、任务、日历和知识库接到一个受控的 AI 上。 | It connects the course portal, email, tasks, calendar and a knowledge base to one *controlled* AI. |
 | 所有数据留在本机；云端模型是可选项，不是前提。 | Everything stays on this machine; a cloud model is optional, not required. |
 

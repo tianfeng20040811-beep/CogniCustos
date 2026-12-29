@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CogniCustos.Ui.ViewModels"
+             x:Class="CogniCustos.Ui.Views.SettingsShortcuts">
+  <!-- design 45, 1-7 D: 快捷键, read only, in its own file (design 52, section 4). The rows are filled in code from the shell's
+       KeyBindings plus the keys the views handle themselves (ShortcutTable), so the table follows the code; nothing here can be
+       changed, and the one line above the table says so. -->
+  <ScrollViewer Padding="0,0,16,0" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="16">
+      <TextBlock Name="ShortcutsNote" Classes="caption" Text="{DynamicResource Shortcuts.Note}" TextWrapping="Wrap" />
+      <ItemsControl Name="ShortcutRows" Grid.IsSharedSizeScope="True">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:ShortcutRow">
+            <Grid Margin="0,0,0,12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" SharedSizeGroup="ShortcutKeys" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <Border Background="{DynamicResource ChipBrush}" CornerRadius="6" Padding="10,4"
+                      HorizontalAlignment="Left" VerticalAlignment="Top">
+                <TextBlock Text="{Binding Keys}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Text1}" />
+              </Border>
+              <TextBlock Grid.Column="1" Margin="16,4,0,0" Text="{Binding Text}" FontSize="13.5"
+                         Foreground="{DynamicResource Text1}" TextWrapping="Wrap" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

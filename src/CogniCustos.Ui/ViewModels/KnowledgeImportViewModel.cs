@@ -9,6 +9,8 @@ public sealed class KnowledgeImportRow : ObservableObject
 {
     private string _state = string.Empty;
     private KnowledgeImportItem? _item;
+    private bool _isTextbook;
+    private bool _textbookSet;
 
     public KnowledgeImportRow(string path)
     {
@@ -33,6 +35,12 @@ public sealed class KnowledgeImportRow : ObservableObject
         {
             if (!Set(ref _item, value) || value is null) return;
             Name = value.Name;
+            // read again, a textbook starts ticked; a change of the language brings the same item back and keeps the student's tick
+            if (!_textbookSet) (_textbookSet, _isTextbook) = (true, value.WasTextbook);
+            OnPropertyChanged(nameof(ShowsTextbook));
+            OnPropertyChanged(nameof(IsTextbook));
+            OnPropertyChanged(nameof(TextbookNote));
+            OnPropertyChanged(nameof(HasTextbookNote));
             OnPropertyChanged(nameof(Name));
             OnPropertyChanged(nameof(Notes));
             OnPropertyChanged(nameof(HasNotes));
@@ -54,6 +62,7 @@ public sealed class KnowledgeImportRow : ObservableObject
         KnowledgeImportProblem.TooLarge => Localizer.Get("Import.Problem.TooLarge"),
         KnowledgeImportProblem.NoText => Localizer.Get("Import.Problem.NoText")
                                          + (_item.NoVision ? " " + Localizer.Get("Import.Problem.NoVision") : string.Empty),
+        KnowledgeImportProblem.Protected => Localizer.Get("Import.Problem.Protected"),
         KnowledgeImportProblem.Unreadable => Localizer.Get(_item.IsOffice ? "Import.Problem.UnreadableOffice" : "Import.Problem.Unreadable"),
         _ => Localizer.Get("Import.Problem.Unreadable"),
     };
@@ -78,6 +87,31 @@ public sealed class KnowledgeImportRow : ObservableObject
     }
 
     public bool HasNotes => Notes.Length > 0;
+
+    // ---- design 46, 2-4 R1: 「这是教材」 ----
+
+    /// <summary>A file with more pages than this is worth asking about; it is never ticked for the student.</summary>
+    public const int LongFile = 150;
+
+    public bool ShowsTextbook => _item is { Problem: KnowledgeImportProblem.None };
+
+    public bool IsTextbook
+    {
+        get => _isTextbook;
+        set
+        {
+            if (!Set(ref _isTextbook, value)) return;
+            OnPropertyChanged(nameof(TextbookNote));
+            OnPropertyChanged(nameof(HasTextbookNote));
+        }
+    }
+
+    /// <summary>Ticked: what is kept of the book. Not ticked and a long file: that it may be one.</summary>
+    public string TextbookNote => !ShowsTextbook ? string.Empty
+        : _isTextbook ? Localizer.Get("Import.Textbook.Note")
+        : _item!.Pages > LongFile ? string.Format(Localizer.Get("Import.Textbook.Long"), _item.Pages) : string.Empty;
+
+    public bool HasTextbookNote => TextbookNote.Length > 0;
 }
 
 /// <summary>
@@ -90,8 +124,10 @@ public sealed class KnowledgeImportViewModel : ObservableObject
     private readonly Action<KnowledgeImportResult?, bool> _done;
     private CancellationTokenSource? _reading;
     private KnowledgeImportPreview? _preview;
+    private KnowledgeImportRow? _progress;
     private bool _isReading;
     private bool _isAdding;
+    private bool _cloudAllowed;
     private string _failure = string.Empty;
 
     /// <param name="done">Called when the dialog closes: the result of adding (null when cancelled), and whether it was cancelled.</param>
@@ -115,6 +151,9 @@ public sealed class KnowledgeImportViewModel : ObservableObject
         }
     }
 
+    /// <summary>The file being read and how far, on one line.</summary>
+    public string Progress => (_progress ?? Rows.FirstOrDefault()) is { } row ? row.Name + "  " + row.State : string.Empty;
+
     public bool IsPreview => !_isReading && _preview is not null;
 
     public bool IsAdding
@@ -137,7 +176,28 @@ public sealed class KnowledgeImportViewModel : ObservableObject
         : ReadyCount > 1 ? string.Format(Localizer.Get("Import.Confirm.Many"), ReadyCount)
         : Localizer.Get("Import.Confirm.One");
 
-    public string Note => Localizer.Get("Import.Note");
+    /// <summary>
+    /// What adding does. When every file to add came with a mail, the general line's cloud sentence would say the opposite of the
+    /// switch under it (12-17 window pass), so only its first half is said and the switch says the rest.
+    /// </summary>
+    public string Note => Localizer.Get(OnlyFromMail ? "Import.Note.Mail" : "Import.Note");
+
+    private bool OnlyFromMail => _preview is { FromMail: true } preview
+                                 && preview.Items.Where(i => i.Problem == KnowledgeImportProblem.None).All(i => i.FromMail);
+
+    /// <summary>Design 55, R22: a file to add came with a mail, so the preview asks whether a cloud model may read it too.</summary>
+    public bool ShowsCloud => IsPreview && _preview?.FromMail == true;
+
+    /// <summary>R22: 「云端模型也可以看」, off until the student turns it on (mail often holds names and marks).</summary>
+    public bool CloudAllowed
+    {
+        get => _cloudAllowed;
+        set => Set(ref _cloudAllowed, value);
+    }
+
+    public string CloudText => Localizer.Get("Import.Cloud");
+
+    public string CloudNote => Localizer.Get("Import.Cloud.Note");
 
     public string TrimmedText => _preview?.Trimmed == true ? Localizer.Get("Import.TooMany") : string.Empty;
 
@@ -162,8 +222,10 @@ public sealed class KnowledgeImportViewModel : ObservableObject
     public async Task StartAsync(IReadOnlyList<string> paths)
     {
         Rows.Clear();
+        _progress = null;
         foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase)) Rows.Add(new KnowledgeImportRow(path));
         _preview = null;
+        CloudAllowed = false;
         Failure = string.Empty;
         _reading?.Cancel();
         var reading = _reading = new CancellationTokenSource();
@@ -175,6 +237,8 @@ public sealed class KnowledgeImportViewModel : ObservableObject
             Rows[p.File - 1].State = p.Converting ? Localizer.Get("Import.Reading.Converting")
                 : p.Pages > 0 ? string.Format(Localizer.Get(p.FromPictures ? "Import.Reading.Picture" : "Import.Reading.Page"), p.Page, p.Pages)
                 : Localizer.Get("Import.Reading.Waiting");
+            _progress = Rows[p.File - 1];
+            OnPropertyChanged(nameof(Progress));
         });
 
         KnowledgeImportPreview preview;
@@ -190,11 +254,15 @@ public sealed class KnowledgeImportViewModel : ObservableObject
         {
             preview = new KnowledgeImportPreview(string.Empty,
                 Rows.Select(r => new KnowledgeImportItem(r.Path, r.Name, KnowledgeImportProblem.Unreadable, 0, 0, [], false, false)).ToList(), false);
-            Failure = string.Format(Localizer.Get("Import.Failed"), ex.Message);
+            Console.Error.WriteLine("[kb] import: " + ex.Message);   // the library's words are for the log
+            Failure = string.Format(Localizer.Get("Import.Failed"), Localizer.Reason(ex));
         }
 
         if (reading.IsCancellationRequested) return;
         _preview = preview;
+        // design 55, Fable 12-17 ⑥: files from mail read again start with the answer they had (on only when every one had a yes);
+        // the switch stays in sight, so the student sees it and can change it
+        CloudAllowed = preview.FromMail && preview.Items.Where(i => i.FromMail && i.Problem == KnowledgeImportProblem.None).All(i => i.WasCloud);
         for (var i = 0; i < Rows.Count; i++)
             Rows[i].Item = preview.Items.FirstOrDefault(item => string.Equals(item.Path, Rows[i].Path, StringComparison.OrdinalIgnoreCase))
                            ?? new KnowledgeImportItem(Rows[i].Path, Rows[i].Name,
@@ -211,11 +279,15 @@ public sealed class KnowledgeImportViewModel : ObservableObject
         KnowledgeImportResult result;
         try
         {
-            result = await _source.KnowledgeImportAsync(preview.Id).ConfigureAwait(true);
+            // design 55, R22: the answer about the cloud goes only with files from mail; the others keep the default
+            var textbooks = Rows.Where(r => r.ShowsTextbook && r.IsTextbook).Select(r => r.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            result = await _source.KnowledgeImportAsync(preview.Id, preview.FromMail ? _cloudAllowed : null, textbooks).ConfigureAwait(true);
+            if (preview.FromMail) result = result with { KeptHere = !_cloudAllowed };
         }
         catch (Exception ex)
         {
-            result = new KnowledgeImportResult([], [], ex.Message);
+            Console.Error.WriteLine("[kb] import: " + ex.Message);
+            result = new KnowledgeImportResult([], [], Localizer.WriteFailed(Localizer.Reason(ex)));
         }
 
         IsAdding = false;
@@ -252,6 +324,10 @@ public sealed class KnowledgeImportViewModel : ObservableObject
         OnPropertyChanged(nameof(ConfirmText));
         OnPropertyChanged(nameof(TrimmedText));
         OnPropertyChanged(nameof(HasTrimmed));
+        OnPropertyChanged(nameof(ShowsCloud));
+        OnPropertyChanged(nameof(CloudText));
+        OnPropertyChanged(nameof(CloudNote));
+        OnPropertyChanged(nameof(Note));
         ConfirmCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
     }

@@ -30,14 +30,18 @@ public enum DocxKind
 
     /// <summary>A supporting sentence after its item, 9 pt grey, left indent 360.</summary>
     Evidence,
+
+    /// <summary>A fenced block of the result, as written: its own spaces and lines, a fixed-width font, <c>**</c> is not bold.</summary>
+    Code,
 }
 
 /// <summary>One paragraph; paired <c>**X**</c> in <see cref="Text"/> is bold, a line break stays a break in the paragraph.</summary>
 public sealed record DocxBlock(DocxKind Kind, string Text, int Level = 0, int Number = 0);
 
 /// <summary>
-/// Design 33, R30–R38 (N3): a Word document written by hand, with no package: exactly five parts in a fixed order, no
-/// document properties (no author, no computer name), no numbering part, no pictures. UTF-8 without a BOM.
+/// Design 33, R30–R38 (N3): a Word document written by hand, with no package: the five parts of R31 and the settings
+/// part (12-10 ruling: Word opens it as a current file, not in compatibility mode) in a fixed order, no document
+/// properties (no author, no computer name), no numbering part, no pictures. UTF-8 without a BOM.
 /// </summary>
 public static class DocxWriter
 {
@@ -48,7 +52,10 @@ public static class DocxWriter
 
     /// <summary>R31: the part names, in the order they are written.</summary>
     public static readonly IReadOnlyList<string> Parts =
-        ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels"];
+        ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels", "word/settings.xml"];
+
+    /// <summary>What Word 2013 and later write for a new file; without it Word says 「兼容性模式」.</summary>
+    public const string CompatibilityMode = "15";
 
     private static readonly Regex Bold = new(@"\*\*(?=\S)(.+?)(?<=\S)\*\*", RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
@@ -59,10 +66,11 @@ public static class DocxWriter
         using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
         {
             Part(zip, Parts[0], ContentTypes);
-            Part(zip, Parts[1], w => Relationships(w, "officeDocument", "word/document.xml"));
+            Part(zip, Parts[1], w => Relationships(w, ("officeDocument", "word/document.xml")));
             Part(zip, Parts[2], w => Document(w, blocks));
             Part(zip, Parts[3], Styles);
-            Part(zip, Parts[4], w => Relationships(w, "styles", "styles.xml"));
+            Part(zip, Parts[4], w => Relationships(w, ("styles", "styles.xml"), ("settings", "settings.xml")));
+            Part(zip, Parts[5], Settings);
         }
 
         return memory.ToArray();
@@ -116,6 +124,7 @@ public static class DocxWriter
         Default(w, "xml", "application/xml");
         Override(w, "/word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml");
         Override(w, "/word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
+        Override(w, "/word/settings.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml");
         w.WriteEndElement();
 
         static void Default(XmlWriter w, string extension, string type)
@@ -135,13 +144,26 @@ public static class DocxWriter
         }
     }
 
-    private static void Relationships(XmlWriter w, string type, string target)
+    private static void Relationships(XmlWriter w, params (string Type, string Target)[] links)
     {
         w.WriteStartElement("Relationships", PackageRelNs);
-        w.WriteStartElement("Relationship", PackageRelNs);
-        w.WriteAttributeString("Id", "rId1");
-        w.WriteAttributeString("Type", RelBase + type);
-        w.WriteAttributeString("Target", target);
+        for (var k = 0; k < links.Length; k++)
+        {
+            w.WriteStartElement("Relationship", PackageRelNs);
+            w.WriteAttributeString("Id", "rId" + (k + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            w.WriteAttributeString("Type", RelBase + links[k].Type);
+            w.WriteAttributeString("Target", links[k].Target);
+            w.WriteEndElement();
+        }
+
+        w.WriteEndElement();
+    }
+
+    private static void Settings(XmlWriter w)
+    {
+        w.WriteStartElement("w", "settings", WordNs);
+        w.WriteStartElement("w", "compat", WordNs);
+        Empty(w, "compatSetting", ("name", "compatibilityMode"), ("uri", "http://schemas.microsoft.com/office/word"), ("val", CompatibilityMode));
         w.WriteEndElement();
         w.WriteEndElement();
     }
@@ -193,6 +215,13 @@ public static class DocxWriter
             w.WriteEndElement();
         }
 
+        if (block.Kind == DocxKind.Code)
+        {
+            Run(w, text.Replace("\t", "    "), false, false, code: true);
+            w.WriteEndElement();
+            return;
+        }
+
         if (prefix.Length > 0) Run(w, prefix, false, small);
         var at = 0;
         foreach (Match bold in Bold.Matches(text))
@@ -206,13 +235,14 @@ public static class DocxWriter
         w.WriteEndElement();
     }
 
-    /// <summary>R33–R34: one run; its only property is bold (and the small grey of the source, label and evidence lines).</summary>
-    private static void Run(XmlWriter w, string text, bool bold, bool small)
+    /// <summary>R33–R34: one run; its only property is bold (the small grey of the source, label and evidence lines, and the font of code, aside).</summary>
+    private static void Run(XmlWriter w, string text, bool bold, bool small, bool code = false)
     {
         w.WriteStartElement("w", "r", WordNs);
-        if (bold || small)
+        if (bold || small || code)
         {
             w.WriteStartElement("w", "rPr", WordNs);
+            if (code) Empty(w, "rFonts", ("ascii", "Consolas"), ("hAnsi", "Consolas"), ("eastAsia", "Microsoft YaHei"), ("cs", "Consolas"));
             if (bold) Empty(w, "b");
             if (small)
             {
