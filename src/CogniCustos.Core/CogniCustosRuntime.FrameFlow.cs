@@ -2869,7 +2869,7 @@ public sealed partial class CogniCustosRuntime
                 ? held with { Date = day.Date, Basis = moved ? "said" : held.Basis, Words = moved ? day.Text : held.Words, Start = clock.Start, End = clock.End, EndAssumed = clock.EndAssumed, AmPmUnclear = false,
                     EndNextDay = clock.Start == held.Start && clock.End == held.End ? held.EndNextDay : null }   // a new hour said for it has its own end
                 : PastedClass(new ImageEventCandidate(night is null ? day.Date : SpokenTimes.OnNight(night, day.Date).Day, clock.Start, clock.End, f.Title, f.Place,
-                    string.Join(" ", new[] { day.Text, clock.Text }.Where(w => !string.IsNullOrEmpty(w))), "said", today,
+                    string.Join(" ", new[] { SbAsTyped(day.Text, day.Date), clock.Text }.Where(w => !string.IsNullOrEmpty(w))), "said", today,
                     false, false, clock.EndAssumed, false, message), f.Said == message ? message : f.Said + "\n" + message);
             // 40 R11 (C03): the said end on the next day is kept in the payload (from.endNextDay). A typed card has no picture
             // origin and keeps the line in its summary; a picture's or a paste's card shows it among its caution lines

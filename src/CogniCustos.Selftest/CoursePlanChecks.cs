@@ -236,7 +236,11 @@ internal static partial class Program
                 Item | Share
                 Mid-semester test (Weeks 1-6) | 25%
                 Test 2, covers Weeks 7-11 | 20%
-                """, "10-26 exam Mid-semester test; 10-26 class Revision"),
+                Essay due Week 8 10%
+                Test 3 in Week 9, covers Weeks 1-7 20%
+                Test 4 | in Week 10, covers Weeks 8-9 | 20%
+                Final exam all topics 40%
+                """, "10-26 exam Mid-semester test; 10-26 class Revision; 11-02 deadline Essay due 10%; 11-09 exam Test 3; 11-16 exam Test 4"),   // 01-01: the week a test is in stands before those it covers; the exam without a week has none
             ("weeks written with the month first", "2026-2027学年第一学期\n周次 | 日期 | 内容 | 考核\n1 | 9/7-9/11 | 绪论 |\n2 | 9/14-9/18 | 进程 | 9/16 测验\n3 | 9.21-9.25 | 死锁 |", "09-07 class 绪论; 09-16 exam 测验; 09-14 class 进程; 09-21 class 死锁"),
         })
             await Check("course plan: " + name, () =>

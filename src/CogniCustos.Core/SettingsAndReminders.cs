@@ -612,6 +612,14 @@ public static class ReminderRules
     /// <summary>Design 63, B11: one marked as an exam is one, whatever it is called ("CAT304 Paper 2"); one marked as study time is none.</summary>
     public static bool IsExam(string? title, string? category) => category == ScheduleCategory.Exam || category != ScheduleCategory.Study && IsExam(title);
 
+    /// <summary>An entry that is an exam itself: by its kind or, where none was given (one from a mail), by its name; not the time set aside to study for it.</summary>
+    public static bool IsExamEntry(string? title, string? category) =>
+        string.IsNullOrEmpty(category) ? IsExam(title) && !StudyFor.IsMatch(title!) : category == ScheduleCategory.Exam;
+
+    private static readonly System.Text.RegularExpressions.Regex StudyFor = new(
+        @"(?<![A-Za-z])(?:revis(?:e|ing|ion)|stud(?:y|ying)|prepar(?:e|ing|ation)|practi[cs](?:e|ing)|review(?:ing)?)(?![A-Za-z])|复习|学习|温习|预习|准备|备考|(?<![A-Za-z])(?:ulang\s?kaji|belajar|persediaan)(?![A-Za-z])",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private static readonly System.Text.RegularExpressions.Regex ExamWord = new(
         @"(?<![参思])考(?![虑勤古研察])|测验|小测|期中|期末|笔试|口试|(?<![A-Za-z])(?:exams?|examinations?|tests?|quiz(?:zes)?|mid-?terms?|mid[-\s]?sem(?:ester)?s?(?!\s+break)|finals?|viva|(?<!(?:self|risk|needs)[-\s])assessments?|peperiksaan|ujian|kuiz)(?![A-Za-z])",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);

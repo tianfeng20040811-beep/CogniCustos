@@ -407,7 +407,12 @@ public sealed partial class CogniCustosRuntime
     private static readonly string[] PpNths = "third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".Split(' ')
         .Concat("first second third fourth fifth sixth seventh eighth ninth".Split(' ').Select(x => "twenty " + x)).Concat(["thirtieth", "thirty first"]).ToArray();
 
-    internal static string PlainTimes(string message, DateTime now) => InARow(PlainTimesOf(HourBehind(Thirds(AsUsual(message), now)), now));
+    /// <summary>A text to translate, to word anew or to write for somebody: "before Friday" in it stays as it is. Said on a Friday, the date of the next one had been put there, and the translation said "before January 8th" (01-01).</summary>
+    private static bool PpKeepsWords(string said) => WorkNow.Parts(said) is { } given && WorkNow.NamesRewrite(given.Request) || PpToTranslate.IsMatch(said) || WorkNow.WantsText(said) || WorkNow.TextFor(said) is not null;
+
+    private static readonly Regex PpToTranslate = new(@"^\W*(?:(?:请|麻烦|帮我|你|能不能|可以)\s*|(?:please|pls|can\s+you|could\s+you|tolong)\s+)*(?:翻译|翻成|translate\b|terjemah)|成(?:英文|英语|中文|汉语|华语|华文|马来文|马来语|国语)", Loose);
+
+    internal static string PlainTimes(string message, DateTime now) => InARow(PlainTimesOf(HourBehind(Thirds(AsUsual(message, now), now)), now));
 
     private static readonly Regex
         // "that will be the tenth then", "push it to the twenty first"
@@ -435,10 +440,10 @@ public sealed partial class CogniCustosRuntime
     private const string PpDayWord = "mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|today|tomorrow|tmr|tonight";
 
     /// <summary>「提前半个钟」, 「几时开始」, 「拜三」, "at half four", "half hr earlier": the words of every day for what the rules know in other words (12-27).</summary>
-    internal static string AsUsual(string message)
+    internal static string AsUsual(string message, DateTime now)
     {
         if (message.Length > 300) return message;
-        message = RelativeDates.WeekendsSaid(message, TurnClock.Today);
+        message = RelativeDates.WeekendsSaid(message, now.Date);
         if (!message.Any(SearchTerms.IsCjk)) message = PpNth.Replace(message, m => Array.IndexOf(PpNths, Regex.Replace(m.Groups["n"].Value.ToLowerInvariant(), @"[-\s]+", " ")) + 3 is var n && n % 10 is 1 or 2 or 3 && n is not (11 or 12 or 13) ? n + (n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : "rd") : n + "th");
         // "30 min not an hour", 「开半小时，不是一小时」: how long it was is said as well, and only the new length counts (12-27)
         message = PpNotSoLong.Replace(message, m => m.Groups["a"].Success ? m.Groups["a"].Value : string.Empty);
@@ -594,7 +599,7 @@ public sealed partial class CogniCustosRuntime
             said = SlEitherHourZh.Replace(said, "${p}${a}${o}${p}${b}");   // 「下午两点或者三点」: the afternoon is said of both
             said = PpHourSpan.Replace(said, m => $"{m.Groups["a"].Value}点到{m.Groups["b"].Value}点");
             said = PpWeekZh.Replace(said, "${a}${w}");
-            if (PpBeforeDayZh.Match(said) is { Success: true } beforeZh && "日一二三四五六天".IndexOf(beforeZh.Groups["d"].Value[0]) % 7 == (int)now.DayOfWeek) said = said.Remove(beforeZh.Index, beforeZh.Length).Insert(beforeZh.Index, $"{now.AddDays(7).Month}月{now.AddDays(7).Day}日");
+            if (!PpKeepsWords(said) && PpBeforeDayZh.Match(said) is { Success: true } beforeZh && "日一二三四五六天".IndexOf(beforeZh.Groups["d"].Value[0]) % 7 == (int)now.DayOfWeek) said = said.Remove(beforeZh.Index, beforeZh.Length).Insert(beforeZh.Index, $"{now.AddDays(7).Month}月{now.AddDays(7).Day}日");
             said = PpDayRowZh.Replace(said, m => m.Groups["d"].Value is var row && row.Zip(row.Skip(1)).All(p => "一二三四五六日".IndexOf(p.First) < "一二三四五六日".IndexOf(p.Second)) ? string.Join("和", row.Select(d => "周" + d)) : m.Value);   // 「那就一三五晚上七点」
             said = PpOneAlone.Replace(said, "${a}1点${v}");
             said = SlDayNow.Replace(said, string.Empty);
@@ -644,7 +649,7 @@ public sealed partial class CogniCustosRuntime
         said = PpDaySuits.Replace(said, "${d}, ");   // "saturday sounds good, 10am hike"
         said = PpHalfBeforeEn.Replace(said, m => HourSaid.IsMatch(m.Groups["a"].Value) || Regex.IsMatch(m.Groups["a"].Value, @"\d") ? m.Value : $"{m.Groups["a"].Value}, {m.Groups["v"].Value}at {m.Groups["h"].Value} {(m.Groups["p"].Value.StartsWith("m", StringComparison.OrdinalIgnoreCase) ? "am" : "pm")}");   // "i need to get up early on tuesday morning, wake me at 6"
         said = PpDayAbbr.Replace(said, m => m.Value[..2].ToLowerInvariant() switch { "mo" => "monday", "tu" => "tuesday", "we" => "wednesday", "th" => "thursday", "fr" => "friday", "sa" => "saturday", _ => "sunday" });
-        if (PpBeforeDayEn.Match(said) is { Success: true } beforeEn && beforeEn.Groups["d"].Value.StartsWith(now.DayOfWeek.ToString()[..3], StringComparison.OrdinalIgnoreCase)) said = said.Remove(beforeEn.Groups["d"].Index, beforeEn.Groups["d"].Length).Insert(beforeEn.Groups["d"].Index, now.AddDays(7).ToString("d MMMM", CultureInfo.InvariantCulture));
+        if (!PpKeepsWords(said) && PpBeforeDayEn.Match(said) is { Success: true } beforeEn && beforeEn.Groups["d"].Value.StartsWith(now.DayOfWeek.ToString()[..3], StringComparison.OrdinalIgnoreCase)) said = said.Remove(beforeEn.Groups["d"].Index, beforeEn.Groups["d"].Length).Insert(beforeEn.Groups["d"].Index, now.AddDays(7).ToString("d MMMM", CultureInfo.InvariantCulture));
         // "gym mon wed fri at 7pm": was the Friday alone, and "mon wed" went into the name (12-26)
         said = PpDayRow.Replace(said, m =>
         {

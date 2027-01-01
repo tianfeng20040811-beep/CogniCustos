@@ -368,6 +368,7 @@ public static class CoursePlanReader
         var weekColumn = false;
         var work = (At: -1, Of: 0, Only: false);
         PlanRow? above = null;
+        var aboveLine = string.Empty;
         var under = 0;
         foreach (var line in lines)
         {
@@ -380,9 +381,12 @@ public static class CoursePlanReader
             (int A, int? B)? week = null;
             // "Mid-semester test (Weeks 1-6)" in the table of the marks says what the test is about: it was an exam that lasted six weeks (12-25)
             var itself = WeekAsked.Itself(line.Text);
+            // "Test 1 in Week 9, covers Weeks 1-7": the week that stands before what it covers is its own. The whole line was left out, test and all (01-01)
+            var opens = cells.Length > 1 && (WeekWord.IsMatch(cells[0]) || NumberAlone.IsMatch(cells[0]));
+            var inItsOwn = !opens && days.Count == 0 && InItsOwn(text);
             if (WeekWord.Match(itself) is { Success: true } w) week = (Number(w.Groups["a"].Value), w.Groups["b"].Success ? Number(w.Groups["b"].Value) : null);
             else if (weekColumn && cells.Length > 1 && NumberAlone.Match(cells[0]) is { Success: true } n) week = (Number(n.Groups["a"].Value), n.Groups["b"].Success ? Number(n.Groups["b"].Value) : null);
-            if (week is { A: < 1 or > 30 } or { B: > 30 } || OfWeeks.IsMatch(text) && !(cells.Length > 1 && (WeekWord.IsMatch(cells[0]) || NumberAlone.IsMatch(cells[0])))) week = null;
+            if (week is { A: < 1 or > 30 } or { B: > 30 } || !inItsOwn && !opens && OfWeeks.IsMatch(text)) week = null;
             if (days.Count == 0 && week is null)
             {
                 if (cells.Length == 1 && OfWeeks.IsMatch(text) || WeekWord.IsMatch(line.Text) && !WeekWord.IsMatch(itself)) { above = null; continue; }
@@ -394,8 +398,11 @@ public static class CoursePlanReader
                     continue;
                 }
 
+                // "Final exam all topics 40%" under "Assignment 2 group project due Week 12 25%": a list of what is marked, each line with its week behind its name. This one
+                // names none, and the week of the line above is not its own: no day is better than a wrong one (01-01)
+                var listed = cells.Length == 1 && above is { Kind: "exam" or "deadline" } && (KindOf(text) == "exam" || KindOf(text) == "deadline" && Share.IsMatch(text)) && NamedFirst(aboveLine, start);
                 // nothing of its own: it belongs to the row above it (a table's cell that is empty, or the next line of the same entry)
-                var follows = above is not null && line.Page - above.Page <= 1 && (cells.Length > 1 && cells[0].Length == 0 || cells.Length == 1 && under < 1 && !Regex.IsMatch(text, @"^[A-Z][A-Z \-&]{3,}$|[:：]$|^\d+[.、)]"));
+                var follows = !listed && above is not null && line.Page - above.Page <= 1 && (cells.Length > 1 && cells[0].Length == 0 || cells.Length == 1 && under < 1 && !Regex.IsMatch(text, @"^[A-Z][A-Z \-&]{3,}$|[:：]$|^\d+[.、)]"));
                 if (follows && above is not null)
                 {
                     under++;
@@ -420,13 +427,15 @@ public static class CoursePlanReader
                 // under "Assignments" or 「作业」 everything is one, whatever it is called ("Picobot program"), but not what is to be read; under "Assessment" only what is named so
                 var owed = work.At >= 0 && cells.Length == work.Of && (WorkSaid.IsMatch(cells[work.At]) || work.Only && cells[work.At].Count(char.IsLetter) >= 3 && !ToRead.IsMatch(cells[work.At]))
                     && !HandedOut.IsMatch(cells[work.At]) && KindOf(cells[work.At]) == "class" ? cells[work.At] : null;
+                if (inItsOwn) cells = [.. cells.Select(ByItself)];
                 var row = OfCells(line, cells, week, start, owed);
                 rows.AddRange(row);
-                above = row[^1];
+                (above, aboveLine) = (row[^1], text);
                 continue;
             }
 
             var span = SpanOf(text, start);
+            var name = inItsOwn ? ByItself(text) : text;
             // "due on 12 Oct (extended from 5 Oct)", "Lab 1: 5 Oct, Lab 2: 19 Oct" on one line of prose: an item for each day, cut before the next one
             var parts = span.Until is null && days.Count > 1 ? Pieces(text, days) : [(text, span.From)];
             foreach (var (piece, day) in parts)
@@ -435,10 +444,10 @@ public static class CoursePlanReader
                 var (s, e) = TimeIn(piece);
                 // "Week 5 (2-6 Nov): normal forms, assignment 1 due 6 Nov": the hand-in has its own day beside those of the week
                 var own = kind != "class" && span.Beside is { } beside ? beside : (DateTime?)null;
-                rows.Add(new PlanRow(line.Page, Clip(piece), own ?? day, own is null ? span.Until : null, week?.A, week?.B, s, e, WhatOf(piece, kind), kind) { OfWeek = week is not null && own is null });
+                rows.Add(new PlanRow(line.Page, Clip(piece), own ?? day, own is null ? span.Until : null, week?.A, week?.B, s, e, WhatOf(piece == text && KindOf(name) == kind && kind != "class" ? name : piece, kind), kind) { OfWeek = week is not null && own is null });
             }
 
-            above = rows[^1];
+            (above, aboveLine) = (rows[^1], text);
         }
 
         rows.RemoveAll(r => Section.IsMatch(r.What));
@@ -660,6 +669,32 @@ public static class CoursePlanReader
     // "the midterm covers the material of weeks 1 to 7": those weeks are not when it is
     private static readonly Regex OfWeeks = new(@"\b(?:covers?|covering|material|contents?|topics|based\s+on|taught\s+in)\b[^.;]{0,60}\bweeks?\s*\d|周(?:的|所学|讲授)?(?:全部)?内容|(?:范围|覆盖|包括)[^。；]{0,12}第.{1,6}周", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    // the week of a thing with the word before it: "in Week 9"; "hand in week 9" keeps its "in"
+    private static readonly Regex BeforeWeek = new(@"(?:^|(?<!\b(?:hand(?:s|ed|ing)?|turn(?:s|ed|ing)?))\s+)(?:in|during|di|dalam|pada)\s+(?=" + WeekWord + ")", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>"Test 1 in Week 9, covers Weeks 1-7": its own week stands before the weeks it is about.</summary>
+    private static bool InItsOwn(string said) => OfWeeks.Match(said) is { Success: true } about && WeekWord.Match(said) is { Success: true } its && its.Index + its.Length <= about.Index;
+
+    /// <summary>"Test 1 in Week 9" of "Test 1 in Week 9, covers Weeks 1-7", 「第9周测验」 of 「第9周测验（考第1-7周内容）」: what stands before the weeks it is about.</summary>
+    private static string ByItself(string said)
+    {
+        if (!InItsOwn(said)) return said;
+        var at = OfWeeks.Match(said).Index;
+        if (WeekWord.Matches(said).FirstOrDefault(w => w.Index < at && w.Index + w.Length > at) is { } about) at = about.Index;   // 「第1-7周内容」: the words begin inside the weeks
+        return Regex.Replace(said[..at], @"[\s,，;；(（]*考?\s*$", string.Empty).Trim();
+    }
+
+    // how much a thing counts
+    private static readonly Regex Share = new(@"(?<!\d)\d{1,3}(?:\.\d)?\s*(?:%|％|(?:marks?|points?|markah)\b|分(?!钟))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>The line names an exam or a piece of work first and its week or its day after it ("Assignment 2 group project due Week 12").</summary>
+    private static bool NamedFirst(string source, DateTime start)
+    {
+        var plain = Plain(source);
+        var at = WeekWord.Match(plain) is { Success: true } week ? week.Index : Days(source, start) is [var (said, _), ..] ? plain.IndexOf(said, StringComparison.Ordinal) : -1;
+        return at > 0 && (KindOf(plain[..at]) != "class" || WorkSaid.IsMatch(plain[..at]));
+    }
+
     // the head of a part of the paper, no exam: "Tests and Quizzes", "Exams"
     private static readonly Regex Section = new(@"^(?:tests|quizzes|exams|examinations|assignments|homeworks?|projects|assessments?)(?:\s*(?:,|&|/|and)\s*(?:tests|quizzes|exams|examinations|assignments|homeworks?|projects))+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -677,7 +712,7 @@ public static class CoursePlanReader
     /// <summary>A break or a revision week takes all of its days; "public holiday: Christmas Day" in a week's row is one of them.</summary>
     internal static bool TakesTheWeek(string what) => WholeWeek.IsMatch(what);
 
-    internal static string WithoutDays(string text) => Bare(text);
+    internal static string WithoutDays(string text) => Bare(ByItself(text));
 
     // "8 p.m.)" with no bracket before it is the end of "(7 to 8 p.m.)" whose start stands on another line: no hour is better than that one
     private static readonly Regex HalfHour = new(@"^[^(（]*?\b\d{1,2}(?:[:.]\d{2})?\s*(?:[ap]\.?\s?m\b\.?)?\s*[)）]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -735,7 +770,7 @@ public static class CoursePlanReader
 
     private static string Bare(string cell)
     {
-        var t = Regex.Replace(WeekWord.Replace(Plain(cell), " "), @"[,，;；]\s*[^,，;；]*另行(?:通知|安排)[。.]?$", " ");   // "停课一次，补课时间另行通知"
+        var t = Regex.Replace(WeekWord.Replace(BeforeWeek.Replace(Plain(cell), " "), " "), @"[,，;；]\s*[^,，;；]*另行(?:通知|安排)[。.]?$", " ");   // "停课一次，补课时间另行通知"
         t = Regex.Replace(t, @"^[\s•]*weeks?\b(?!\s*of\b)[\s•]*(?:\d{1,2}\s*(?:[-–]\s*\d{1,2})?(?![\d\w]))?[\s•]*", string.Empty, RegexOptions.IgnoreCase);   // the word was left alone, its number stands elsewhere in the row
         t = Regex.Replace(t, @"(?<=\d\s*[日号])\s*(?:之前|以前|前)(?!端)", " ");   // "提交作业2（11月6日前）"
         t = FirstOfSpan.Replace(t, " ");   // "15" of "15-21 February 2027", or it stays behind as if it were the thing's own number

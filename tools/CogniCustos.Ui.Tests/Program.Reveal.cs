@@ -44,7 +44,7 @@ internal static partial class Program
 
                 OpenFirstResult(shell, "item gone");
                 Check(shell.CurrentPage == NavPage.Inbox, "a card that is gone left the page");
-                Check(shell.Toast == Localizer.Get("Search.Gone"), $"a card that is gone is not said: '{shell.Toast}'");
+                Check(SaidOnOpening() == Localizer.Get("Search.Gone"), $"a card that is gone is not said: '{SaidOnOpening()}'");
                 Check(Outlined(w).Count == 0, "something is outlined for a card that is gone");
             });
 
@@ -83,7 +83,7 @@ internal static partial class Program
 
                 OpenFirstResult(shell, "Question gone");
                 Check(shell.CurrentPage == NavPage.Study && shell.Study.ShowReview, "an item that is gone left the review sheet");
-                Check(shell.Toast == Localizer.Get("Search.Gone"), $"an item that is gone is not said: '{shell.Toast}'");
+                Check(SaidOnOpening() == Localizer.Get("Search.Gone"), $"an item that is gone is not said: '{SaidOnOpening()}'");
             });
 
             Test($"reveal_ai_notes_47th_record_beyond_the_30_shown_a_section_and_the_guidance_{lang}", (_, w) =>
@@ -133,7 +133,7 @@ internal static partial class Program
                 CheckOutlineGoes(guidance);
 
                 OpenFirstResult(shell, "question gone");
-                Check(shell.CurrentPage == NavPage.Sandbox && shell.Toast == Localizer.Get("Search.Gone"), $"a record that is gone is not said: '{shell.Toast}'");
+                Check(shell.CurrentPage == NavPage.Sandbox && SaidOnOpening() == Localizer.Get("Search.Gone"), $"a record that is gone is not said: '{SaidOnOpening()}'");
                 Check(Outlined(w).Count == 0, "something is outlined for a record that is gone");
             });
 
@@ -169,7 +169,7 @@ internal static partial class Program
                 CheckOutlineGoes(done);
 
                 OpenFirstResult(shell, "Task gone");
-                Check(shell.CurrentPage == NavPage.Tasks && shell.Toast == Localizer.Get("Search.Gone"), $"a task that is gone is not said: '{shell.Toast}'");
+                Check(shell.CurrentPage == NavPage.Tasks && SaidOnOpening() == Localizer.Get("Search.Gone"), $"a task that is gone is not said: '{SaidOnOpening()}'");
                 Check(Outlined(w).Count == 0, "something is outlined for a task that is gone");
             });
 
@@ -200,7 +200,7 @@ internal static partial class Program
                 CheckOutlineGoes(row);
 
                 OpenFirstResult(shell, "Meeting gone");
-                Check(shell.CurrentPage == NavPage.Calendar && shell.Toast == Localizer.Get("Search.Gone"), $"an entry that is gone is not said: '{shell.Toast}'");
+                Check(shell.CurrentPage == NavPage.Calendar && SaidOnOpening() == Localizer.Get("Search.Gone"), $"an entry that is gone is not said: '{SaidOnOpening()}'");
                 Check(Outlined(w).Count == 0, "something is outlined for an entry that is gone");
             });
         }
@@ -250,17 +250,33 @@ internal static partial class Program
     }
 
     /// <summary>Type the words, wait for the results, open the first one the way Enter does.</summary>
+    private static readonly List<string> _saidOnOpening = [];
+
+    /// <summary>
+    /// What was said while the last result was opened. A notice goes by itself after six seconds, and on a busy computer
+    /// fifty cards can take longer than that to draw: looked at afterwards, it was gone again (01-02).
+    /// </summary>
+    private static string SaidOnOpening() => _saidOnOpening.LastOrDefault() ?? string.Empty;
+
     private static void OpenFirstResult(ShellViewModel shell, string words)
     {
+        void Note(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(ShellViewModel.Toast) && shell.HasToast) _saidOnOpening.Add(shell.Toast);
+        }
+
+        _saidOnOpening.Clear();
         var s = shell.Search;
         s.Focused = true;
         s.Query = words;
         Await(s.RunAsync());
         Pump();
         Check(s.VisibleRows.Count > 0, $"no result for '{words}'");
+        shell.PropertyChanged += Note;
         s.Enter();
         Pump();
         Pump();
+        shell.PropertyChanged -= Note;
     }
 
     private static List<Control> Outlined(ShellWindow w) =>

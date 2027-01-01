@@ -1997,7 +1997,7 @@ public sealed partial class CogniCustosRuntime
         var s = Regex.Replace(sentence, chinese ? @"(?:任务|卡片|日程)\s*[：:]\s*(?=\S)" : @"\b(?:task|card|entry)\s*:\s*", m => m.Index < 12 && Regex.IsMatch(sentence, chinese ? "^加个任务" : @"^add\s+a\s+task", RegexOptions.IgnoreCase) ? m.Value : string.Empty, RegexOptions.IgnoreCase).Trim().TrimEnd('.', '。', ' ');
         if (!chinese) said = Respelled.Of(said, lines.Select(l => l.Name).ToList());
         // 「礼拜六六点半」, 「提前半个钟」: the same everyday words as in what is typed
-        if (chinese) s = AsUsual(s);
+        if (chinese) s = AsUsual(s, FrameClock());
         // "Drop the haircut idea.", "Move the essay to wednesday at morning."
         if (!chinese) s = Regex.Replace(Regex.Replace(s, @"^drop\s+(?!the\s+card\b)(?:the\s+|my\s+)?(?<x>[^,;]{2,50}?)(?:\s+(?:idea|plan|thing))?(?<e>[.]?)$", "Delete ${x}${e}", Loose), @"\bat\s+(?=(?:morning|afternoon|evening)\b)", "in the ", Loose);
         if (!chinese && MeantHalfPast.Match(s) is { Success: true } halfPast && (Regex.Matches(MeantHalfPast.Replace(said, " "), @"\b(\d{1,2})[:.]\d{2}\b") is { Count: 1 } clock1 ? clock1[0].Groups[1].Value

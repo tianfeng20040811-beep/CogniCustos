@@ -85,7 +85,7 @@ public sealed partial class RuntimeShellDataSource : IShellDataSource
             .Select(i => new CalendarItemView(i.Ref, i.Kind, i.Day.ToDateTime(TimeOnly.MinValue), i.Start?.ToTimeSpan(), i.End?.ToTimeSpan(), StoredTitles.Show(i.Title),
                 AllDay: i.Clock == CalendarItem.AllDay && i.Kind == CalendarItem.Entry, RawTime: i.RawTime,
                 PairedRef: i.PairedTaskId is { } paired ? $"{CalendarItem.Deadline}:{paired}" : null, Link: LinkOf(i.Link, trusted), Place: i.Place, Category: i.Category)
-                { Clashes = marks.GetValueOrDefault(i.Ref) ?? [] })
+                { Clashes = marks.GetValueOrDefault(i.Ref) ?? [], IsExam = i.Kind == CalendarItem.Entry && ReminderRules.IsExamEntry(i.Title, i.Category) })
             .ToList();
         items.AddRange(waiting
             .Select(w => new CalendarItemView($"{CalendarWaiting.Kind}:{w.ProposalId}", w.Kind == "task" ? CalendarItemView.Deadline : CalendarItemView.Entry,

@@ -23,6 +23,9 @@ public sealed record CalendarItemView(
 
     public bool IsDeadline => Kind == Deadline;
 
+    /// <summary>An exam, a test or a quiz, by its kind or by its name: the source says so, for the line of the week.</summary>
+    public bool IsExam { get; init; }
+
     /// <summary>The number after the colon: the entry's or the task's id.</summary>
     public string Id => Ref[(Ref.IndexOf(':') + 1)..];
 

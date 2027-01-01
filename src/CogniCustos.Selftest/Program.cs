@@ -1781,7 +1781,7 @@ internal static partial class Program
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(chatRoot, true); } catch { }
             var today = DateTime.Today;
-            var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7).ToString("yyyy-MM-dd");
+            var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 6) % 7 + 1).ToString("yyyy-MM-dd");   // "before Friday", said on a Friday: the next one
             var first = scripted.Users.ElementAtOrDefault(0) ?? string.Empty;
             var second = scripted.Users.ElementAtOrDefault(1) ?? string.Empty;
             var third = scripted.Users.ElementAtOrDefault(2) ?? string.Empty;

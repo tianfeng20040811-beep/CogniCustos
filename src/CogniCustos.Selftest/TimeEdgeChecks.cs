@@ -962,6 +962,15 @@ internal static partial class Program
                 ("这个月最后一个周五", "2026-12-25"), ("三十号小组会", ""), ("十二月二十九号晚上", "2026-12-29"), ("在三号楼开会", ""), ("第三号作业", ""),
             })
                 if (string.Join(" ", ImageEvents.DatesIn(RelativeDates.SpelledOut(said, today), today).Select(d => d.Date.ToString("yyyy-MM-dd"))) is var got && got != want) problems.Add($"'{said}' = '{RelativeDates.SpelledOut(said, today)}' = '{got}', want '{want}'");
+            // the weekend beside a holiday: on that weekend itself it is this one; later it is next year's, and no day of this year (01-02)
+            foreach (var (now, said, want) in new[]
+            {
+                ("2026-12-24", "the weekend after new year", "2027-01-02 2027-01-03"), ("2027-01-01", "the weekend after new year", "2027-01-02 2027-01-03"), ("2027-01-02", "the weekend after new year", "2027-01-02 2027-01-03"),
+                ("2027-01-03", "元旦后的那个周末", "2027-01-02 2027-01-03"), ("2027-01-02", "元旦后的那个周末", "2027-01-02 2027-01-03"), ("2027-01-04", "元旦后的那个周末", "2028-01-08 2028-01-09"), ("2027-01-07", "the weekend after new year", "2028-01-08 2028-01-09"),
+                ("2026-12-26", "the weekend after christmas", "2026-12-26 2026-12-27"), ("2026-12-28", "圣诞节后的那个周末", "2028-01-01 2028-01-02"), ("2027-01-02", "the weekend before christmas", "2027-12-18 2027-12-19"), ("2027-01-04", "the weekend after 10 January", "2027-01-16 2027-01-17"),
+            })
+                if (DateTime.Parse(now, CultureInfo.InvariantCulture) is var on && string.Join(" ", ImageEvents.DatesIn(RelativeDates.SpelledOut(said, on), on).Select(d => d.Date.ToString("yyyy-MM-dd"))) is var got && got != want)
+                    problems.Add($"on {now}, '{said}' = '{RelativeDates.SpelledOut(said, on)}' = '{got}', want '{want}'");
             // in a mail, a notice or a picture the line stays as it is, and the whole saying is the day
             foreach (var (line, want) in new[]
             {

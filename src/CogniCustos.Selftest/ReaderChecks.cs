@@ -94,7 +94,7 @@ internal static partial class Program
     /// <summary>One conversation in the home the unseen talks were written for: Friday 25 December 2026, 17:20.</summary>
     /// <param name="Said">The sentences in order; "!name" presses the button of the last answer with that label.</param>
     /// <param name="Readings">Sentence and what the model reads of it, "about|kind".</param>
-    /// <param name="Wants">"says X", "not X", "has day hour-hour title", "due day title", "card day hour-hour title", "cards N", "read N" (how often the reader was asked), "asked N" (how often the first step was), "plain N".</param>
+    /// <param name="Wants">"says X", "not X", "has day hour-hour title", "due day title", "card day hour-hour title", "quotes X" (the words a card says it is based on), "cards N", "read N" (how often the reader was asked), "asked N" (how often the first step was), "plain N".</param>
     private sealed record TalkCase(string Name, bool Chinese, string[] Said, (string Said, string Reading)[] Readings, string[] Wants, string Model = "ollama:reader-test", string Word = "嗯。", bool Plan = false, bool Lecture = false, bool Trained = false, string? Page = null, bool Empty = false, bool EnglishLecture = false);
 
     private static async Task<List<string>> TalkCaseAsync(TalkCase c)
@@ -144,6 +144,7 @@ internal static partial class Program
                 string F(string n) => root.TryGetProperty(n, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString()! : string.Empty;
                 return $"{F("date")}{F("due")} {F("start")}-{F("end")} {F("title")}";
             }).ToList();
+            var quotes = runtime.Gate.Pending().SelectMany(p => p.Changes).Select(x => System.Text.Json.JsonDocument.Parse(x.Payload).RootElement.TryGetProperty("from", out var from) && from.TryGetProperty("words", out var w) ? w.GetString() : null).ToList();
             foreach (var want in c.Wants)
             {
                 var (what, value) = (want.Split(' ')[0], want[(want.IndexOf(' ') + 1)..]);
@@ -154,6 +155,7 @@ internal static partial class Program
                     "has" => entries.Contains(value),
                     "due" => tasks.Contains(value),
                     "card" => cards.Contains(value),
+                    "quotes" => quotes.Contains(value),
                     "cards" => cards.Count == int.Parse(value),
                     "read" => model.Read.Count == int.Parse(value),
                     "plain" => model.PlainCalls == int.Parse(value),

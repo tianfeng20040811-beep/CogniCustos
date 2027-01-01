@@ -78,11 +78,11 @@ internal static partial class Program
             foreach (var language in new[] { Localizer.English, Localizer.Chinese })
             {
                 Localizer.SetLanguage(language);
-                foreach (var did in new[] { "guide-verbatim", "guide-page", "guide-names", "guide-none" })
+                foreach (var (did, words) in new[] { ("guide-verbatim", "guide-verbatim"), ("guide-page", "guide-page"), ("guide-names", "guide-names"), ("guide-none", "guide-none"), ("guide-line", "guide-page"), ("guide-unsaid", "guide-none") })
                 {
                     var line = RouteText.Line(new AnswerRoute("how-to", did, 1), stamp);
                     Console.WriteLine($"      {language} {did}: {line}");
-                    Check(!line.Contains('!') && line.EndsWith(" · " + Localizer.Get("Assistant.Route.Did." + did), StringComparison.Ordinal),
+                    Check(!line.Contains('!') && line.EndsWith(" · " + Localizer.Get("Assistant.Route.Did." + words), StringComparison.Ordinal),
                         $"the line reads '{line}'");
                 }
             }

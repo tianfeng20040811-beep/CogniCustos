@@ -192,7 +192,31 @@ internal static partial class Program
                         return doc.RootElement.TryGetProperty("from", out var from) && from.TryGetProperty("words", out var w) ? w.GetString() : null;
                     }).ToList();
                 Console.WriteLine($"      words: {string.Join(" | ", words.Select(w => $"\"{w}\""))}");
-                return words is ["tomorrow 15:00-16:00"];
+                // 01-01: a day that stands there as its date since is quoted as it was typed, on an entry and on a task
+                var wrong = new List<string>();
+                foreach (var (said, frame, title, expected) in new[]
+                {
+                    ("Add a call with Mum the day after tomorrow at 6:30 pm", J("add", date: "19 December", time: "6:30 pm", title: "call with Mum"), "call with Mum", "the day after tomorrow 6:30 pm"),
+                    ("Add a phone call in 3 days at 9 am", J("add", date: "20 December", time: "9 am", title: "phone call"), "phone call", "in 3 days 9 am"),
+                    ("Add yoga on 22 December at 7 am", J("add", date: "22 December", time: "7 am", title: "yoga"), "yoga", "22 December 7 am"),
+                    ("Remind me to return the library book by tomorrow", J("add", kind: "task", date: "18 December", title: "return the library book"), "return the library book", "tomorrow"),
+                    ("Remind me to pay the fee by next Friday", J("add", kind: "task", date: "next Friday", title: "pay the fee"), "pay the fee", "next Friday"),
+                })
+                {
+                    rt = CogniCustosRuntime.Create(Path.Combine(own, Guid.NewGuid().ToString("N")[..6]));
+                    rt.FrameClock = () => new DateTime(2026, 12, 17, 9, 0, 0);
+                    rt.AddModel(new FrameModel(frame));
+                    await rt.ChatReplyAsync(said);
+                    var quoted = rt.Gate.All().Where(p => p.Status == ProposalStatus.Pending && p.Payload.Contains(title, StringComparison.Ordinal)).Select(p =>
+                    {
+                        using var doc = System.Text.Json.JsonDocument.Parse(p.Payload);
+                        return doc.RootElement.TryGetProperty("from", out var from) && from.TryGetProperty("words", out var w) ? w.GetString() : null;
+                    }).ToList();
+                    if (quoted is not [{ } one] || one != expected) wrong.Add($"{said} -> {string.Join(" | ", quoted.Select(q => $"\"{q}\""))}");
+                }
+
+                foreach (var w in wrong) Console.WriteLine("      quoted otherwise: " + w);
+                return words is ["tomorrow 15:00-16:00"] && wrong.Count == 0;
             }
             finally
             {

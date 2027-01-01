@@ -140,7 +140,7 @@ public sealed partial class CogniCustosRuntime
     private static readonly Regex SbLeadsToDay = new(@"(?:^|\b(?:on|by|to|until|till|for|from|before|after|since|about|around|is|are|was|next|this|and|or)|['’]s|[,;:(])\s*$", Loose);
 
     /// <summary>What was typed for the day that stands in its place since: for the answer to "why that day".</summary>
-    private (string Shown, string Said, DateTime Day, string Typed, string Plain)? _sbDayTyped;
+    private (string Shown, string Said, DateTime Day, string Typed, string Plain, int From)? _sbDayTyped;
 
     /// <summary>
     /// Days that are said by counting, written as the date they come to: "the day after tomorrow", "two weeks from today", "next week on Tuesday".
@@ -156,7 +156,7 @@ public sealed partial class CogniCustosRuntime
         {
             var front = plain[..its.Index];
             var instead = front + (SbLeadsToDay.IsMatch(front) ? string.Empty : "on ") + shown + plain[(its.Index + its.Length)..];
-            _sbDayTyped = (shown, its.Value, day, typed, instead);
+            _sbDayTyped = (shown, its.Value, day, typed, instead, _sentenceFrom);
             plain = instead;
         }
 
@@ -220,6 +220,37 @@ public sealed partial class CogniCustosRuntime
         return kept is { Length: > 1 } ? kept.Trim() : words;
     }
 
+    /// <summary>"in 3 days", 「三天后」, "3 hari lagi": a day said by how far off it is.</summary>
+    private static readonly Regex SbInDays = new(@"\bin\s+(?<n>an?|one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\s+(?<u>day|week)s?\b(?:['’]?\s+time\b)?|(?<n>[一二两三四五六七八九十]|\d{1,2})\s*个?(?<u>天|周|星期|礼拜)(?:之后|以后|后)|\b(?<n>\d{1,2})\s+(?<u>hari|minggu)\s+lagi\b", Loose);
+
+    /// <summary>
+    /// The words for a day as the student typed them, for the card that quotes them. Several ways to say a day are written as their date before the sentence is read, so a card quoted
+    /// "3 January" for "the day after tomorrow" and "2 January" for "by tomorrow" (01-01). Words that were typed stay; so do words when nothing that was typed means this day.
+    /// </summary>
+    private string SbAsTyped(string? words, DateTime? day)
+    {
+        if (words is not { Length: > 0 } || day is not { } on || _rawSaid is not { Length: > 0 and <= 400 } now) return words ?? string.Empty;
+        var today = FrameClock().Date;
+        // the day was counted in this very sentence, or in the one before it, and the reading says the rest of it in words of its own ("Add call with Mum on 3 January at 6:30 pm.")
+        if (_sbDayTyped is { } its9 && its9.Day.Date == on.Date && !its9.Typed.Contains(words, StringComparison.OrdinalIgnoreCase)
+            && (its9.From == _sentenceFrom || its9.From == _sentenceBefore && !(_meant?.Typed ?? now).Contains(words, StringComparison.OrdinalIgnoreCase))) return its9.Said;
+        foreach (var typed in _talkSoFar.Where(t => _turnNo - t.Turn is > 0 and <= 2).Select(t => t.Said).Append(now).Reverse())
+        {
+            // SbDaysSaid wrote the date into this very sentence, or into the one it is a part of
+            if (_sbDayTyped is { } counted && counted.Day.Date == on.Date && counted.Shown.Equals(words, StringComparison.OrdinalIgnoreCase)
+                && typed.Trim() is var its && (its == counted.Plain.Trim() || its.Length >= words.Length + 10 && counted.Plain.Contains(its, StringComparison.Ordinal))) return counted.Said;
+            if (typed.Contains(words, StringComparison.OrdinalIgnoreCase)) return words;
+            var said = RelativeDates.FindAll(typed, today).Where(d => d.Date.Date == on.Date).Select(d => d.Text.Trim())
+                .Concat(SbInDays.Matches(typed).Where(m => today.AddDays(SbCount(m.Groups["n"].Value) * (char.ToLowerInvariant(m.Groups["u"].Value[0]) is 'd' or '天' or 'h' ? 1 : 7)) == on.Date).Select(m => m.Value.Trim()))
+                .Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (said.Count > 0) return said.Count == 1 ? said[0] : words;
+        }
+
+        return words;
+    }
+
+    private static int SbCount(string n) => "一二三四五六七八九十".IndexOf(n, StringComparison.Ordinal) is >= 0 and var at && n.Length == 1 ? at + 1 : n == "两" ? 2 : n.Equals("an", StringComparison.OrdinalIgnoreCase) ? 1 : RelativeDates.Count(n);
+
     private static readonly Regex SbCancelMs = new(@"^\W*(?:tolong\s+)?batal(?:kan)?(?:\s+(?:saja|sahaja|je|lah|itu|tu|perubahan|tadi))*\W*$", Loose);
 
     /// <summary>The change that was undone last, and when.</summary>
@@ -255,7 +286,7 @@ public sealed partial class CogniCustosRuntime
             var kind = from.TryGetProperty("kind", out var k) ? k.GetString() : null;
             var when = WhenOf(change.Payload);
             // the day stands there as the date it comes to: what was typed for it is quoted
-            var quoted = _sbDayTyped is var (shown, itsWords, day, _, _) && (Field(change.Payload, "date") ?? string.Empty).StartsWith(day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), StringComparison.Ordinal) && words.IndexOf(shown, StringComparison.OrdinalIgnoreCase) is >= 0 and var at
+            var quoted = _sbDayTyped is var (shown, itsWords, day, _, _, _) && (Field(change.Payload, "date") ?? string.Empty).StartsWith(day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), StringComparison.Ordinal) && words.IndexOf(shown, StringComparison.OrdinalIgnoreCase) is >= 0 and var at
                 ? words.Remove(at, shown.Length).Insert(at, itsWords) : words;
             quoted = SbStill(SbSaid(quoted), Field(change.Payload, "start"));
             return kind == "typed" ? FrameReply(FrameMessages.T482(quoted, FrameMessages.Day(FrameClock().Date), when)) : FrameReply(FrameMessages.T482Read(words, when));

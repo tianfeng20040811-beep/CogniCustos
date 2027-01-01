@@ -139,6 +139,12 @@ internal static partial class Program
                 foreach (var other in new[] { "Mid-semester break", "Self-assessment form" })
                     if (ReminderRules.IsExam(other)) problems.Add("an exam: " + other);
                 if (!ReminderRules.IsExam("CAT304 Paper 2", ScheduleCategory.Exam) || ReminderRules.IsExam("CAT304 Paper 2", null) || ReminderRules.IsExam("Midterm", ScheduleCategory.Study) || !ReminderRules.IsExam("Midterm", ScheduleCategory.Class)) problems.Add("the type of the entry is not heeded");
+                // the line of the week, "1 exam": one from a mail has a name and no type; the time to study for it is none
+                foreach (var exam in new[] { "Exam: ABC123 Quiz 2", "期中考试", "Peperiksaan akhir ABC101", "ABC101 midterm" })
+                    if (!ReminderRules.IsExamEntry(exam, null)) problems.Add("not counted in the week: " + exam);
+                foreach (var other in new[] { "Revise for the midterm", "study for quiz 2", "复习期末考试", "Ulang kaji kuiz 2", "Badminton", "", null })
+                    if (ReminderRules.IsExamEntry(other, null)) problems.Add("counted in the week: " + other);
+                if (!ReminderRules.IsExamEntry("CAT304 Paper 2", ScheduleCategory.Exam) || ReminderRules.IsExamEntry("Quiz 2", ScheduleCategory.Class)) problems.Add("the type does not decide in the line of the week");
 
                 foreach (var p in problems) Console.WriteLine("      " + p);
                 return Task.FromResult(problems.Count == 0);

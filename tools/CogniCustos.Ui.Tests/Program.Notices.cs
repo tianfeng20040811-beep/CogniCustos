@@ -144,6 +144,12 @@ internal static partial class Program
                 Check(calendar.WeekLoad.Text.EndsWith(one, StringComparison.Ordinal) && calendar.WeekLoad.Tip.Contains("ABC123 Final", StringComparison.Ordinal) && Drawn(window, "WeekLoad") == calendar.WeekLoad.Text, $"{lang}: '{calendar.WeekLoad.Text}' / '{calendar.WeekLoad.Tip}'");
                 Stage4Shot(window, "week-load-" + lang);
 
+                // one from a mail has no kind and is an exam by its name; it is a task too, and still one thing. A task that is due stays due
+                var mixed = WeekLoad.Of(day, [
+                    new CalendarItemView("entry:1", CalendarItemView.Entry, day, TimeSpan.FromHours(10), TimeSpan.FromHours(11), "Exam: ABC123 Quiz 2", PairedRef: "deadline:9") { IsExam = true },
+                    new CalendarItemView("deadline:2", CalendarItemView.Deadline, day, null, null, "ABC214 Lab report 3")]);
+                Check(mixed is { Due: 1, Exams: 1 }, $"{lang}: an exam from a mail and a task: '{mixed.Text}'");
+
                 // another day of the week says the same, the week after says nothing
                 calendar.SelectDay(day.AddDays(day.DayOfWeek == DayOfWeek.Sunday ? -1 : 1));
                 Check(calendar.WeekLoad.Any, $"{lang}: another day of that week");

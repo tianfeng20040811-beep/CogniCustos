@@ -39,8 +39,10 @@ internal static partial class Program
             var made = CoursePlanAsk.Take("""{"r1": {"kind": "class", "what": "Normal forms"}, "r2": {"kind": "exam", "what": "assessment of SQL"}, "r3": {"kind": "class", "what": "B-trees"}, "r4": {"kind": "deadline", "what": "report  2"}, "r5": {"kind": "party", "what": "Views"}}""", rows, out var answered);
             var got = string.Join("; ", made.Select(r => r.Kind + ":" + r.What));
             var broken = CoursePlanAsk.Take("sorry, I cannot", rows, out var none);
-            Console.WriteLine("      " + got);
-            return Task.FromResult(got == "exam:Quiz 1; exam:assessment of SQL; class:Indexes and hashing; deadline:Report 2 due; class:Views" && answered == 4 && none == 0 && broken.SequenceEqual(rows)
+            // 01-01: the whole line copied: what is left is the name, not "Test 1 in, covers 20%"
+            var whole = CoursePlanAsk.Take("""{"r1": {"kind": "exam", "what": "Test 1 in Week 9, covers Weeks 1-7 20%"}}""", [Of("Test 1 in Week 9, covers Weeks 1-7 20%", "Test 1", "exam")], out _)[0].What;
+            Console.WriteLine("      " + got + " || " + whole);
+            return Task.FromResult(whole == "Test 1" && got == "exam:Quiz 1; exam:assessment of SQL; class:Indexes and hashing; deadline:Report 2 due; class:Views" && answered == 4 && none == 0 && broken.SequenceEqual(rows)
                 && CoursePlanAsk.Output(2).Gbnf.Contains("r2") && JsonDocument.Parse(CoursePlanAsk.Output(12).JsonSchema).RootElement.GetProperty("required").GetArrayLength() == 12);
         });
 

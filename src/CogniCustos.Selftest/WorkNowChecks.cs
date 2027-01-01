@@ -157,6 +157,15 @@ internal static partial class Program
                 // a weekday that is not the text's gets a line under the answer ("Khamis" is Thursday)
                 var (khamis, _, _) = await Turn("转成马来文：请在星期五之前回复", "reply", "rewrite", "Silakan balas sebelum Khamis.", Frame("ask"));
                 var (jumaat, _, _) = await Turn("转成马来文：请在星期五之前回复", "reply", "rewrite", "Silakan balas sebelum Jumaat.", Frame("ask"));
+                // "before Friday" in a text, asked for on a Friday: the text goes to the model as it is, without the date of the next one (01-01: "Please reply before January 8th.")
+                var (thisDay, hariIni) = ("周" + "日一二三四五六"[(int)DateTime.Today.DayOfWeek], DateTime.Today.DayOfWeek);
+                foreach (var (ask, keeps) in new[] { ($"转成马来文：请在{thisDay}之前回复", $"请在{thisDay}之前回复"), ($"Translate into Chinese: Please reply before {hariIni}.", $"before {hariIni}"), ($"帮我给组员写条消息，说{thisDay}之前把稿子发给我", $"{thisDay}之前") })
+                    if (await Turn(ask, "reply", "rewrite", "Baik.", Frame("ask")) is var (_, asked, _) && !(asked.Users.Count > 0 && asked.Users.All(u => u.Contains(keeps, StringComparison.Ordinal))))
+                    {
+                        atOnce = false;
+                        Console.WriteLine($"      the weekday of today in a text: '{ask}' went to the model as '{string.Join(" | ", asked.Users)}'");
+                    }
+
                 var days = new (string Text, string Result, bool Agree)[]
                 {
                     ("周六日图书馆不开", "The library is closed on Saturday and Sunday.", true), ("周二、四有课", "Classes are on Tuesday and Thursday.", true),
@@ -300,7 +309,7 @@ internal static partial class Program
                 }
 
                 static string Task_(string title, string date = "") => Frame("add", title, date).Replace("\"kind\": \"event\"", "\"kind\": \"task\"");
-                var friday = RelativeDates.FindAll("周五", DateTime.Today)[0].Date;
+                var friday = RelativeDates.FindAll("周五", DateTime.Today)[0].Date is var on && on == DateTime.Today ? on.AddDays(7) : on;   // "before Friday", said on a Friday: the next one
                 const string madeUp = "安排如下：\n\n- 日期：明天\n- 时间：09:00 - 10:00\n- 事项：带电脑";
                 var (memo, one, _) = await Turn("备忘：明天带电脑", Task_("带电脑", "明天"), "plan", madeUp);
                 var asks = one.Systems.Count == 0 && memo is { ByProgram: true, Route.Kind: "planner" } && memo.Answer.Contains("几点") && !memo.Answer.Contains("09:00");

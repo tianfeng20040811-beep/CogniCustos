@@ -281,7 +281,7 @@ public sealed partial class CogniCustosRuntime
         var payload = JsonSerializer.Serialize(new
         {
             title = f.Title, due, level = "short",
-            from = new { kind = OriginKind(f), words = dueDay is null ? string.Empty : f.DateWords ?? string.Empty },   // design 40, section 10: the card's source
+            from = new { kind = OriginKind(f), words = dueDay is null ? string.Empty : SbAsTyped(f.DateWords, f.Date) },   // design 40, section 10: the card's source
         });
         var code = PromptLanguage.Code;
         var shownDue = dueDay is { } sd

@@ -312,8 +312,9 @@ public sealed record WeekLoad(string Text, string Tip, int Due = 0, int Exams = 
     public static WeekLoad Of(DateTime monday, IReadOnlyList<CalendarItemView> items)
     {
         var there = items.Where(i => !i.Waiting).ToList();
-        var exams = there.Where(i => i.Category == "exam").ToList();
-        var due = there.Where(i => i.Category != "exam" && (i.IsDeadline || i.PairedRef is not null)).ToList();
+        static bool IsExam(CalendarItemView i) => i.Category == "exam" || i.IsExam;   // one from a mail has no kind: "3 due, 0 exams" stood above "Exam: ABC123 Quiz 2" (01-01)
+        var exams = there.Where(IsExam).ToList();
+        var due = there.Where(i => !IsExam(i) && (i.IsDeadline || i.PairedRef is not null)).ToList();
         if (exams.Count + due.Count == 0) return None;
         string Named(string key, List<CalendarItemView> which) => string.Join("\n", which.Select(i => string.Format(Localizer.Get(key), $"{WhenText.Date(i.Day)} {i.Title}")));
         return new WeekLoad(

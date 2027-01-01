@@ -78,9 +78,15 @@ public static partial class RelativeDates
         {
             var chinese = m.Groups["zh"].Success;
             if (ImageEvents.DatesIn(Holidays.Dated(chinese ? m.Groups["zh"].Value : "on " + Regex.Replace(m.Groups["h"].Value, """^new\s+year(?:['’]?s)?$""", "new year's day", Loose), today), today) is not [var one]) return m.Value;
-            var day = one.Date.Date;
-            do { day = day.AddDays(m.Groups["way"].Value is "before" or "前" ? -1 : 1); } while (day.DayOfWeek != DayOfWeek.Saturday);
-            return chinese ? $"{day.Month}月{day.Day}日到{day.AddDays(1).Month}月{day.AddDays(1).Day}日" : $"{(WhatIsOn.IsMatch(said[..m.Index]) && m.Value.StartsWith("on ", StringComparison.OrdinalIgnoreCase) ? "on " : string.Empty)}from {day.ToString("d MMMM", CultureInfo.InvariantCulture)} to {day.AddDays(1).ToString("d MMMM", CultureInfo.InvariantCulture)}";
+            var way = m.Groups["way"].Value.ToLowerInvariant() is "before" or "前" ? -1 : 1;
+            DateTime Beside(DateTime day) { do { day = day.AddDays(way); } while (day.DayOfWeek != DayOfWeek.Saturday); return day; }
+            var day = Beside(one.Date.Date);
+            // said on that weekend itself the holiday has just gone by, and the one that was found is next year's: the weekend it is now is meant (01-02)
+            if (way > 0 && Beside(one.Date.Date.AddYears(-1)) is var its && its.AddDays(1) >= today.Date) day = its;
+            // a day of next year that this year has as well is written with its year: "the weekend after new year" on 4 January had been 8 and 9 January, a Friday and a Saturday
+            var far = (day - today.Date).TotalDays > 300;
+            return chinese ? $"{(far ? $"{day.Year}年" : string.Empty)}{day.Month}月{day.Day}日到{(far ? $"{day.AddDays(1).Year}年" : string.Empty)}{day.AddDays(1).Month}月{day.AddDays(1).Day}日"
+                : $"{(WhatIsOn.IsMatch(said[..m.Index]) && m.Value.StartsWith("on ", StringComparison.OrdinalIgnoreCase) ? "on " : string.Empty)}from {day.ToString(far ? "d MMMM yyyy" : "d MMMM", CultureInfo.InvariantCulture)} to {day.AddDays(1).ToString(far ? "d MMMM yyyy" : "d MMMM", CultureInfo.InvariantCulture)}";
         });
 
     /// <summary>The sentence with each of these sayings written as the date it is.</summary>

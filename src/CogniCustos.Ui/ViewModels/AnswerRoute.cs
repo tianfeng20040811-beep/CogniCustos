@@ -42,6 +42,9 @@ public static class RouteText
         "" => string.Empty,
         "mail" when route.Count == 1 => string.Format(Localizer.Get("Assistant.Route.Did.mail.One"), 1),
         "guide" or "passages" or "proposals" or "mail" => string.Format(Localizer.Get("Assistant.Route.Did." + route.Did), route.Count),
+        // the page with its own sentence above it, and the page that does not say it: the words of the two they are like ("!Assistant.Route.Did.guide-line!" stood there, 01-01)
+        "guide-line" => Localizer.Get("Assistant.Route.Did.guide-page"),
+        "guide-unsaid" => Localizer.Get("Assistant.Route.Did.guide-none"),
         _ => Localizer.Get("Assistant.Route.Did." + route.Did),
     };
 
